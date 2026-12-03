@@ -138,7 +138,8 @@ def main():
         command("forge print $7FFFFFFFFFFFFFFF+1", "Forge result -9223372036854775808")
         command("forge print -9223372036854775808", "Forge result -9223372036854775808")
         command("forge print $FEDCBA9876543210", "Forge result -81985529216486896")
-        for expression in ("(1+2", "2(3)", "missing", "9223372036854775808"):
+        command("forge print Inkey() + 8 * iNkEy ( )", "Forge result 0")
+        for expression in ("(1+2", "2(3)", "missing", "9223372036854775808", "Inkey(1)", "Inkey("):
             reply = command("forge print " + expression, None)
             assert "!! Forge line 1," in reply and "Forge result" not in reply, reply
 
@@ -164,6 +165,15 @@ def main():
         assert "!! Forge line 1," in command("forge compile OUT.PMF", None)
         assert "LASTRUN 00000000 00 00 00" in command("last run", None)
         command("boot OUT.PMF", "The payload returned, r1 = $000000000000002A")
+
+        command("forge add Procedure.q Main()", None)
+        command("forge add Protected Inkey.q = 42", None)
+        command("forge add ProcedureReturn Inkey + Inkey() + Inkey()", None)
+        command("forge add EndProcedure", None)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile KEYS.PMF", None)
+        command("boot KEYS.PMF", "The payload returned, r1 = $000000000000002A")
+        command("echo INPUT RESTORED", "INPUT RESTORED")
 
         client.socket.sendall(b"halt\r")
         assert process.wait(timeout=30) == 0

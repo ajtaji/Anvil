@@ -1,5 +1,6 @@
 ; Bounded PureMetal-to-Zentaji compiler. The caller supplies guest-owned source
 ; and output spans. Each accepted expression emits scalar CPU instructions.
+XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_SOURCE_BYTES=8192
 #ZF_CODE_BYTES=65536
 #ZF_VARIABLES=32
@@ -13,7 +14,9 @@
 #ZF_ADD=$10
 #ZF_SUB=$11
 #ZF_MUL=$1D
+#ZF_CALL=$9B
 #ZF_JR=$9C
+#ZF_KEY_SAVE=14
 
 Structure ZfVariable
  start.i
@@ -23,7 +26,7 @@ Global Dim zfVariables.ZfVariable[#ZF_VARIABLES]
 Global Dim zfOperators.a[#ZF_OPERATORS]
 Global zfSource.i,zfPos.i,zfEnd.i,zfLine.i,zfLineStart.i
 Global zfCode.i,zfCapacity.i,zfUsed.i,zfVariableCount.i,zfValues.i,zfOps.i
-Global zfError.i
+Global zfError.i,zfKeyCallSite.i
 
 Procedure.i ZfFail(*reason)
  zfError=*reason
@@ -116,6 +119,34 @@ Procedure.i ZfAlu(op.i,rd.i,ra.i,rb.i)
  ProcedureReturn ZfEmit(op|(rd<<8)|(ra<<16)|(rb<<24))
 EndProcedure
 
+Procedure.i ZfEmitKeyPoll(destination.i)
+ Protected offset.i
+ If ZfAlu(#ZF_ADD,#ZF_KEY_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
+ offset=zfUsed
+ ; Until relocation, the high word points to the previous call site.
+ If ZfEmit(#ZF_CALL|(254<<8)|(zfKeyCallSite<<32))=0 : ProcedureReturn 0 : EndIf
+ zfKeyCallSite=offset+8
+ If ZfAlu(#ZF_ADD,254,#ZF_KEY_SAVE,0)=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn ZfAlu(#ZF_ADD,destination,1,0)
+EndProcedure
+
+Procedure.i ZfAppendKeyPoll()
+ Protected begin.i=ZfKeyTemplate(0),bytes.i=ZfKeyTemplate(1)-begin
+ Protected routine.i=zfUsed,link.i=zfKeyCallSite,offset.i,word.q
+ If bytes<=0 Or (bytes&7)<>0 : ProcedureReturn ZfFail("invalid keyboard routine") : EndIf
+ If bytes>zfCapacity-zfUsed : ProcedureReturn ZfFail("generated code is too large") : EndIf
+ For offset=0 To bytes-8 Step 8
+  PokeQ(zfCode+routine+offset,PeekQ(begin+offset))
+ Next
+ zfUsed=zfUsed+bytes
+ While link<>0
+  offset=link-8 : word=PeekQ(zfCode+offset)
+  link=word>>32
+  PokeQ(zfCode+offset,(word&$FFFFFFFF)|(((routine-offset)/8)<<32))
+ Wend
+ ProcedureReturn 1
+EndProcedure
+
 Procedure.i ZfNumber(rd.i)
  Protected base.i=10,c.i,digit.i,start.i,value.q
  If ZfByte()=36 : base=16 : zfPos=zfPos+1 : EndIf
@@ -204,11 +235,17 @@ Procedure.i ZfExpression(destination.i)
     If c=36 Or (c>=48 And c<=57)
      If ZfNumber(rd)=0 : ProcedureReturn 0 : EndIf
     Else
-     start=zfPos : n=ZfName()
-     If n=0 : ProcedureReturn ZfFail("expected an integer, variable, or parenthesis") : EndIf
-     reg=ZfFind(start,n)
-     If reg=0 : ProcedureReturn ZfFail("unknown variable") : EndIf
-     If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
+     start=zfPos
+     If ZfKeyword("inkey")<>0 And ZfTake(40)<>0
+      If ZfTake(41)=0 : ProcedureReturn ZfFail("Inkey() takes no arguments") : EndIf
+      If ZfEmitKeyPoll(rd)=0 : ProcedureReturn 0 : EndIf
+     Else
+      zfPos=start : n=ZfName()
+      If n=0 : ProcedureReturn ZfFail("expected an integer, variable, or parenthesis") : EndIf
+      reg=ZfFind(start,n)
+      If reg=0 : ProcedureReturn ZfFail("unknown variable") : EndIf
+      If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
+     EndIf
     EndIf
     zfValues=zfValues+1 : need=0
    EndIf
@@ -265,6 +302,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i)
  Protected nextLine.i,phase.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
+ zfKeyCallSite=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -309,5 +347,8 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i)
   If phase<>3 : ProcedureReturn ZfFail("program requires Procedure.q Main(), ProcedureReturn, and EndProcedure") : EndIf
  EndIf
  If ZfEmit(#ZF_JR|(254<<8))=0 : ProcedureReturn 0 : EndIf
+ If zfKeyCallSite<>0
+  If ZfAppendKeyPoll()=0 : ProcedureReturn 0 : EndIf
+ EndIf
  ProcedureReturn zfUsed
 EndProcedure

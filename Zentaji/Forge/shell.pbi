@@ -37,16 +37,29 @@ Procedure.i ZfContainer(source.i,n.i)
  ProcedureReturn #PMF_HDR_LEN_V2+bytes
 EndProcedure
 
-; The in-memory compiler emits a leaf with only ALU instructions, literal
-; words and the return. Its registers are volatile under the Zentaji ABI.
-; Enter only this compiler-owned buffer. Saved programs use Anvil's PMF loader.
+; Enter only this compiler-owned buffer. Keyboard programs temporarily
+; take the same input ownership as ordinary saved PMF payloads.
 Procedure ZfRun(source.i,n.i,immediate.i)
- Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q
+ Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q,keyboard.i
  If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate)=0
   ZfDiagnostic()
   ProcedureReturn
  EndIf
+ keyboard=Bool(zfKeyCallSite<>0)
+ If keyboard<>0
+  If ZentajiInputPayload(1,0)=0
+   PrintN("!! Forge cannot borrow the native keyboard.")
+   ProcedureReturn
+  EndIf
+ EndIf
+ ZentajiCodeSync()
  value=CallFunctionFast(code)
+ If keyboard<>0
+  If ZentajiInputPayload(0,0)=0
+   ZentajiPayloadRecoveryFailed($5B06,"Forge input return failed (0x5B06): native input ownership changed.")
+  EndIf
+  ZentajiInputPromptResume()
+ EndIf
  Print("Forge result ") : PrintDec(value) : PrintNl()
 EndProcedure
 
@@ -170,6 +183,7 @@ EndProcedure
 Procedure ZfHelp()
  PrintN("Forge for Zentaji")
  PrintN("  print <integer expression>      compile and run an immediate expression")
+ PrintN("  Inkey() in expressions          poll the native keyboard without waiting")
  PrintN("  add <source>                    append a line to the program")
  PrintN("  list | new | run                view, clear or run the current program")
  PrintN("  load <path> | save <path>        read or write PureMetal source")

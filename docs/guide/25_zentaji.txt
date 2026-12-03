@@ -480,6 +480,19 @@ PureMetal dollar-prefixed hexadecimal integers, parentheses, unary signs,
 addition, subtraction and multiplication. Arithmetic wraps to 64 bits.
 Diagnostics report the source line and column.
 
+`Inkey()` polls the native Zentaji keyboard once without waiting. It returns
+0 when no press is ready, ASCII 32 to 126 for printable text, or 256 plus
+the USB HID usage for other keys. For example, Right Arrow is 335.
+Each call checks up to 32 queued events and skips key releases, auto-repeat,
+modifier-only events, Ctrl/Alt/GUI chords and non-ASCII text. It works in
+Forge expressions, editor runs and saved PMF programs. It reads the machine
+keyboard, so UART and network input remain with the monitor. Each run starts
+with a fresh keyboard focus and returns it when the program exits.
+
+@FRAG
+forge print Inkey()
+@ENDFRAG
+
 Use the one-command file build from Anvil or the Forge editor when the source
 is already on disk. It keeps the current editor program available.
 
