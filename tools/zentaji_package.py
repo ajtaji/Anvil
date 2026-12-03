@@ -54,10 +54,12 @@ if ($modes -contains '--radios') {
   $machine='machine-radios.txt'
 };
 $a=@($machine,'--fast','--window-size','1024x768','--serial-listen','0');
+$window=@{NoNewWindow=$true};
 if ($modes -contains '--headless') {
+  $window=@{WindowStyle='Hidden'};
   $a+=@('--headless','--live','--live-seconds','300','--max','4000000000','--screenshot','screen.png')
 };
-$child=Start-Process -FilePath (Join-Path $p 'zenwin.exe') -WorkingDirectory $p -ArgumentList $a -WindowStyle Hidden -RedirectStandardOutput (Join-Path $p 'zentaji.log') -RedirectStandardError (Join-Path $p 'zentaji-errors.log') -PassThru;
+$child=Start-Process -FilePath (Join-Path $p 'zenwin.exe') -WorkingDirectory $p -ArgumentList $a @window -RedirectStandardOutput (Join-Path $p 'zentaji.log') -RedirectStandardError (Join-Path $p 'zentaji-errors.log') -PassThru;
 [IO.File]::WriteAllText((Join-Path $p 'zentaji.pid'),[string]$child.Id);
 """
 LAUNCHER = ('@echo off\nsetlocal\nset "ZENTAJI_PACKAGE=%~dp0"\n'
