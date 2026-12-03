@@ -145,6 +145,29 @@ Procedure.q Main()
 EndProcedure
 """
 
+TYPED_BUFFER_SOURCE = b"""Global Dim text.a[3]
+Global Dim signedByte.b[1]
+Global Dim word.u[1]
+Procedure.q Main()
+ text[0] = 70
+ text[1] = 111
+ text[2] = 114
+ signedByte[0] = 200
+ word[0] = -1
+ If word[0] <> 65535
+  ProcedureReturn -20
+ EndIf
+ ProcedureReturn text[2]-text[0]+signedByte[0]+54
+EndProcedure
+"""
+
+LARGE_BUFFER_SOURCE = b"""Global Dim bytes.a[32768]
+Procedure.q Main()
+ bytes[32767] = 42
+ ProcedureReturn bytes[0]+bytes[32767]
+EndProcedure
+"""
+
 BAD_STORE_SOURCE = b"""Global Dim values.q[2]
 Procedure.q Main()
  ProcedureReturn Bad()+100
@@ -412,6 +435,16 @@ def main():
         assert "Forge wrote " in command("forge compile BOUNDS.PMF", None)
         command("boot BOUNDS.PMF", "The payload returned, r1 = $FFFFFFFFFFFFFFF9")
         command("echo ARRAY INPUT RESTORED", "ARRAY INPUT RESTORED")
+
+        set_editor(TYPED_BUFFER_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile TYPED.PMF", None)
+        command("boot TYPED.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(LARGE_BUFFER_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile BUFFER.PMF", None)
+        command("boot BUFFER.PMF", "The payload returned, r1 = $000000000000002A")
+        command("echo BUFFER INPUT RESTORED", "BUFFER INPUT RESTORED")
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -437,9 +470,15 @@ def main():
         assert len(payload) > 128 + 4096 * 8
         assert payload[-4096 * 8:] == bytes(4096 * 8)
         assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
+        for name, storage in (("TYPED.PMF", 8), ("BUFFER.PMF", 32768)):
+            payload = files[name]
+            assert len(payload) > 128 + storage
+            assert struct.unpack_from("<I", payload, 56)[0] == 1
+            assert payload[-storage:] == bytes(storage)
+            assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

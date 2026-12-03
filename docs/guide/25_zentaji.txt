@@ -497,14 +497,23 @@ Arithmetic wraps to 64 bits. Signed comparisons `=`, `<>`, `<`, `<=`,
 `>` and `>=` produce 0 or 1 and bind below arithmetic.
 Diagnostics report the source line and column.
 
-Declare program-wide quad arrays before the first procedure with
-`Global Dim name.q[count]`. Square brackets give the exact element count,
-so `Global Dim values.q[4]` provides indices 0 through 3. Use
-`values[index] = expression` to store and `values[index]` inside an
-expression to read. All procedures share the array and every editor run
-or PMF boot starts with zeroed elements. Programs can declare up to 16
-arrays and 4096 quad elements in total, subject to the generated image
-capacity. A negative or out-of-range index ends the run with -7.
+Declare program-wide integer arrays before the first procedure with
+`Global Dim name.type[count]`. Square brackets give the exact element count.
+`Global Dim values.q[4]` provides indices 0 through 3. Use
+`values[index] = expression` to store and `values[index]` in an expression
+to read. Every editor run or PMF boot starts with zeroed elements.
+
+Use `.a` for unsigned byte buffers, `.b` or `.c` for signed bytes,
+`.w` for signed 16-bit words, `.u` for unsigned 16-bit words, `.l` for
+signed 32-bit integers, and `.i` or `.q` for 64-bit integers. Stores keep
+the low bits that fit. Reads extend the value using the element's
+signedness. For example, a stored byte of 200 reads as 200 in an `.a`
+array and -56 in a `.b` array.
+
+Programs can declare up to 16 arrays in a naturally aligned 32 KiB data
+area. That fits 32768 byte elements or 4096 quad elements, subject to the
+generated image capacity. A negative or out-of-range index ends the run
+with -7.
 
 @FRAG
 Global Dim values.q[4]

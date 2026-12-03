@@ -20,7 +20,6 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_LIQ=$34
 #ZF_LAPC=$35
 #ZF_LD64=$5E
-#ZF_ST64=$63
 #ZF_LDM=$66
 #ZF_STM=$67
 #ZF_BEQ=$80
@@ -395,7 +394,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
     If c<>93 : ProcedureReturn ZfFail("expected closing array bracket") : EndIf
     target=zfArguments[zfOps-1]\target
     rd=#ZF_TEMP_FIRST+zfArguments[zfOps-1]\base
-    If ZfArrayBounds(target,rd)=0 Or ZfArrayAccess(target,#ZF_LD64,rd,rd)=0 : ProcedureReturn 0 : EndIf
+    If ZfArrayBounds(target,rd)=0 Or ZfArrayAccess(target,0,rd,rd)=0 : ProcedureReturn 0 : EndIf
     zfOps=zfOps-1
    ElseIf c=93
     ProcedureReturn ZfFail("unexpected closing array bracket")
@@ -435,7 +434,7 @@ Procedure.i ZfArrayAssignment(array.i)
  If ZfArrayBounds(array,#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
  ; Keep the computed index live while calls evaluate the right-hand side.
  If ZfExpression(#ZF_TEMP_FIRST+1,0,0,1)=0 : ProcedureReturn 0 : EndIf
- ProcedureReturn ZfArrayAccess(array,#ZF_ST64,#ZF_TEMP_FIRST+1,#ZF_TEMP_FIRST)
+ ProcedureReturn ZfArrayAccess(array,1,#ZF_TEMP_FIRST+1,#ZF_TEMP_FIRST)
 EndProcedure
 
 Procedure.i ZfAssignment(declare.i)
@@ -493,7 +492,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
- zfDrawCallSite=0 : zfArrayCount=0 : zfArrayWords=0
+ zfDrawCallSite=0 : zfArrayCount=0 : zfArrayBytes=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
