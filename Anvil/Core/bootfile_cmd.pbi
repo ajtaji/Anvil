@@ -23,7 +23,7 @@
 ;  sha256.pi4.
 ;
 ;  INCLUDE ORDER: after Anvil/Core/pmfboot.pbi, after the settings store,
-;  after Anvil/Core/parse.pbi, and after the board's storage bring-up
+;  after Anvil/Core/fs_cmd.pbi, and after the board's storage bring-up
 ;  (HwStorageUp).
 ; ======================================================================
 
@@ -388,10 +388,7 @@ Procedure PmfPutStatus()
 EndProcedure
 
 Procedure CmdBoot()
-  Define nm.i
   Define a.i
-  Define i.i
-  Define c.i
   Define n.i
 
   SkipSpace()
@@ -581,19 +578,14 @@ Procedure CmdBoot()
     ProcedureReturn
   EndIf
 
-  ; The name, copied out of the line editor's buffer. gLine is overwritten
-  ; by the next ReadLine and the load below prints, so it is copied rather
-  ; than pointed at - the same reason CmdSave copies into gName.
-  n = gWordLen
-  If n > 30
-    n = 30
+  ; Re-read the file operand with the same path rules as load and save.
+  ; The first word scan above still selects the existing boot subcommands.
+  gPos = gWordAt
+  n = ParseStoragePath()
+  SkipSpace()
+  If n <= 0 Or gLine[gPos] <> 0
+    PrintN("!! boot expects one storage path. Quote paths that contain spaces.")
+    ProcedureReturn
   EndIf
-  i = 0
-  While i < n
-    gPmfName[i] = gLine[gWordAt + i]
-    i = i + 1
-  Wend
-  gPmfName[n] = 0
-
-  PmfBootFile(@gPmfName[0])
+  PmfBootFile(@gName[0])
 EndProcedure

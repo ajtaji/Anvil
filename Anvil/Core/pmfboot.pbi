@@ -1204,8 +1204,7 @@ Procedure.i PmfBootFile(*name)
     Print("   The medium said: ")
     UartWriteStr(HwFileErrorText())    ; a POINTER - never Print, see hal.pi4
     PrintNl()
-    PrintN("   The name has to be a short 8.3 name on the boot medium; case does")
-    PrintN("   not matter. Type fatls to see what is there.")
+    PrintN("   Use fatls to list files on the selected volume.")
     ProcedureReturn 0
   EndIf
 
