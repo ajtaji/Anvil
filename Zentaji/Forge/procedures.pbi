@@ -106,11 +106,15 @@ Procedure.i ZfReadSignature(record.i)
 EndProcedure
 
 Procedure.i ZfScanProcedures(bytes.i)
- Protected cursor.i,nextLine.i,first.i=zfPos,line.i=zfLine
+ Protected cursor.i,nextLine.i,first.i=zfPos,line.i=zfLine,inRecord.i
  While zfPos<bytes
   nextLine=ZfNextLine(bytes,1)
   ZfSpace() : cursor=zfPos
-  If ZfKeyword("procedure")<>0 And ZfTake(46)<>0
+  If inRecord<>0
+   If ZfKeyword("endstructure")<>0 : inRecord=0 : EndIf
+  ElseIf ZfKeyword("structure")<>0
+   inRecord=1
+  ElseIf ZfKeyword("procedure")<>0 And ZfTake(46)<>0
    zfPos=cursor
    If ZfReadSignature(1)=0 : ProcedureReturn 0 : EndIf
   EndIf

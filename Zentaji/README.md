@@ -87,7 +87,9 @@ accept lists and inclusive ranges. Counted `For` loops support mutable
 limits, signed steps and `Continue` or `Break`. Logical expressions support
 short-circuit `And` and `Or`, plus `XOr`, `Not` and `Bool()`. File-scope
 integer constants can name values and set array dimensions. Scalar globals
-share initialized 64-bit state across procedures for one run.
+share initialized 64-bit state across procedures for one run. Global
+structures and record arrays support nested integer fields and checked
+subscripts.
 Programs can define named quad procedures with trailing integer defaults,
 share fixed integer arrays and
 issue drawing statements on the retained Forge canvas. Use `.a` arrays for

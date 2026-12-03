@@ -716,6 +716,36 @@ def capacity_sources():
     return units, sum(range(1, 97)) * sum(range(1, 65))
 
 
+RECORD_SOURCE = br"""XIncludeFile "LEXICAL.PBI"
+#ZF_VARIABLES=8
+Global Dim letters.a[4]
+Procedure.i ZfSameName(first.i, second.i, bytes.i)
+ Protected n.i=0
+ For n=0 To bytes-1
+  If ZfLower(letters[first+n])<>ZfLower(letters[second+n])
+   ProcedureReturn 0
+  EndIf
+ Next
+ ProcedureReturn 1
+EndProcedure
+XIncludeFile "VARIABLES.PBI"
+#ExpectedRow=SizeOf(ZfVariable)
+Procedure.i Main()
+ If #ExpectedRow<>16 Or zfVariableCount<>0 Or zfVariables[4]\length<>0
+  ProcedureReturn -1
+ EndIf
+ letters[0]=65 : letters[1]=66 : letters[2]=97 : letters[3]=98
+ zfVariables[4]\start=0
+ zfVariables[4]\length=2
+ zfVariableCount=5
+ If ZfFind(2,2)<>20 Or ZfFind(1,1)<>0
+  ProcedureReturn -2
+ EndIf
+ ProcedureReturn ZfFind(2,2)+22
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -1118,6 +1148,14 @@ def main():
         command("forge run", "Forge result 98304")
         command("boot WIDE.PMF", "The payload returned, r1 = $000000000000002A")
 
+        stage_forge_source("variables.pbi", scratch)
+        set_editor(RECORD_SOURCE)
+        command("forge run", "Forge result 42")
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile RECORDS.PMF", None)
+        command("boot RECORDS.PMF", "The payload returned, r1 = $000000000000002A")
+        command("boot RECORDS.PMF", "The payload returned, r1 = $000000000000002A")
+
 
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
@@ -1218,10 +1256,15 @@ def main():
         assert struct.unpack_from("<Q", wide, 32)[0] == 98304
         assert wide[128:] == expected_wide
         assert hashlib.sha256(expected_wide).digest() == wide[64:96]
+        record = files["RECORDS.PMF"]
+        assert struct.unpack_from("<I", record, 56)[0] == 1
+        assert record.endswith(bytes(144))
+        assert hashlib.sha256(record[128:]).digest() == record[64:96]
+        assert files["VARIABLES.PBI"] == (ROOT / "Zentaji/Forge/variables.pbi").read_bytes()
         (out / "guest-encoded.pmf").write_bytes(generated)
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, resident_truth=True, capacity=dict(source_bytes=source_bytes, code_bytes=code_bytes, returned=expected_sum, packed_bytes=len(wide)-128), transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, resident_truth=True, resident_records=True, capacity=dict(source_bytes=source_bytes, code_bytes=code_bytes, returned=expected_sum, packed_bytes=len(wide)-128), transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

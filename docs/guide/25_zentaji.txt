@@ -563,6 +563,29 @@ Procedure.q Main()
 EndProcedure
 @ENDFRAG
 
+Define a record with Structure and EndStructure at file scope. Members
+may be integers, fixed arrays, or an earlier structure. Fields are
+packed by default. Use Align #PB_Structure_AlignC for natural member
+alignment. SizeOf(Type) returns the layout size in bytes.
+
+@FRAG
+Structure Entry Align #PB_Structure_AlignC
+ tag.a
+ values.w[4]
+EndStructure
+Global Dim rows.Entry[8]
+Procedure.i Main()
+ rows[3]\tag=7
+ rows[3]\values[2]=35
+ ProcedureReturn rows[3]\tag+rows[3]\values[2]
+EndProcedure
+@ENDFRAG
+
+Use Global name.Type for a single record. Each run or boot starts with
+zeroed record storage. A backslash selects a member, and square
+brackets select an element in a fixed array. Each subscript is checked
+before the data is accessed.
+
 In editor runs and saved PMFs, `FileSize(path)` returns the byte length.
 `FileRead(path, buffer, offset, count)` starts at a zero-based file offset
 and places up to count bytes at element zero of a global `.a` array.

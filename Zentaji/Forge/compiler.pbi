@@ -3,6 +3,7 @@
 XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_SOURCE_BYTES=262144
 #ZF_CODE_BYTES=2097152
+#ZF_STORAGE_BYTES=1048576
 #ZF_VARIABLES=32
 #ZF_TEMP_FIRST=48
 #ZF_TEMPS=32
@@ -26,15 +27,10 @@ XIncludeFile "Zentaji/Forge/opcodes.pbi"
 #ZF_COMPLEMENT=125
 #ZF_NEGATE=126
 
-Structure ZfVariable
- start.i
- length.i
-EndStructure
-Global Dim zfVariables.ZfVariable[#ZF_VARIABLES]
 Global Dim zfOperators.a[#ZF_OPERATORS]
 Global Dim zfTruthValues.a[#ZF_TEMPS]
 Global zfSource.i,zfPos.i,zfEnd.i,zfLine.i,zfLineStart.i
-Global zfCode.i,zfCapacity.i,zfUsed.i,zfVariableCount.i,zfValues.i,zfOps.i
+Global zfCode.i,zfCapacity.i,zfUsed.i,zfValues.i,zfOps.i
 Global zfError.i,zfKeyCallSite.i,zfLoopDepth.i,zfSelectDepth.i
 
 Procedure.i ZfFail(*reason)
@@ -150,15 +146,7 @@ Procedure.i ZfNameIs(start.i,bytes.i,*word)
  ProcedureReturn Bool(PeekA(*word+bytes)=0)
 EndProcedure
 
-Procedure.i ZfFind(start.i,n.i)
- Protected v.i
- For v=0 To zfVariableCount-1
-  If zfVariables[v]\length=n
-   If ZfSameName(start,zfVariables[v]\start,n)<>0 : ProcedureReturn v+16 : EndIf
-  EndIf
- Next
- ProcedureReturn 0
-EndProcedure
+XIncludeFile "Zentaji/Forge/variables.pbi"
 
 Procedure.i ZfEmit(word.q)
  If zfUsed>zfCapacity-8 : ProcedureReturn ZfFail("generated code is too large") : EndIf
@@ -192,9 +180,11 @@ Procedure ZfPatchChain(link.i,target.i)
 EndProcedure
 
 XIncludeFile "Zentaji/Forge/constants.pbi"
+XIncludeFile "Zentaji/Forge/records.pbi"
 XIncludeFile "Zentaji/Forge/arrays.pbi"
 XIncludeFile "Zentaji/Forge/globals.pbi"
 XIncludeFile "Zentaji/Forge/procedures.pbi"
+XIncludeFile "Zentaji/Forge/record_access.pbi"
 XIncludeFile "Zentaji/Forge/logic.pbi"
 XIncludeFile "Zentaji/Forge/file_calls.pbi"
 XIncludeFile "Zentaji/Forge/graphics_calls.pbi"
@@ -328,7 +318,7 @@ Procedure.i ZfReduce()
   If c=#ZF_NEGATE : ProcedureReturn ZfAlu(#ZF_SUB,right,0,right) : EndIf
   ProcedureReturn ZfAlu(#ZF_XNOR,right,0,right)
  EndIf
- If c=#ZF_ARRAY_MARK : ProcedureReturn ZfFail("missing closing array bracket") : EndIf
+ If c=#ZF_ARRAY_MARK Or c=#ZF_MEMBER_MARK : ProcedureReturn ZfFail("missing closing array bracket") : EndIf
  If c=40 Or c=#ZF_CALL_MARK Or c=#ZF_FILE_MARK Or c=#ZF_BOOL_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
  zfValues=zfValues-1
@@ -381,7 +371,7 @@ Procedure.i ZfOpenBool()
 EndProcedure
 
 Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0,condition.i=0,constant.i=0,stopAlso.i=0)
- Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i
+ Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i,selected.i,record.i
  zfValues=kept : zfOps=0 : zfBoolDepth=0 : zfTruthMode=condition
  zfConstantMode=Bool(constant<>0)
  If drawing<>0
@@ -410,7 +400,9 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
     EndIf
     If zfValues>=#ZF_TEMPS : ProcedureReturn ZfFail("too many pending expression values") : EndIf
     rd=#ZF_TEMP_FIRST+zfValues : zfTruthValues[zfValues]=0
-    If c=36 Or c=37 Or (c>=48 And c<=57)
+    If ZfSizeIsOperand()<>0
+     If ZfSizeOperand(rd)=0 : ProcedureReturn 0 : EndIf
+    ElseIf c=36 Or c=37 Or (c>=48 And c<=57)
      If ZfNumber(rd)=0 : ProcedureReturn 0 : EndIf
     ElseIf c=35
      If ZfConstantOperand(rd)=0 : ProcedureReturn 0 : EndIf
@@ -465,9 +457,21 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
        If reg<>0
         If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
        Else
-        target=ZfFindScalar(start,n)
+        target=ZfFindStorage(start,n)
         If target<0 : ProcedureReturn ZfFail("unknown variable") : EndIf
-        If ZfStorageAccess(target,0,rd,0)=0 : ProcedureReturn 0 : EndIf
+        If zfStorage[target]\count<>0 : ProcedureReturn ZfFail("array requires a subscript") : EndIf
+        record=zfStorage[target]\record
+        If record=0
+         If ZfStorageAccess(target,0,rd,0)=0 : ProcedureReturn 0 : EndIf
+        Else
+         If ZfStorageAddress(target,rd)=0 : ProcedureReturn 0 : EndIf
+         selected=ZfMemberRead(record,rd)
+         If selected=0 : ProcedureReturn 0 : EndIf
+         If selected=2
+          zfValues=zfValues+1
+          Continue
+         EndIf
+        EndIf
        EndIf
       EndIf
      EndIf
@@ -477,20 +481,19 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
   ElseIf c=41 Or c=44 Or c=93
    While zfOps>0
     marker=zfOperators[zfOps-1]
-    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK Or marker=#ZF_FILE_MARK Or marker=#ZF_BOOL_MARK : Break : EndIf
+    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK Or marker=#ZF_MEMBER_MARK Or marker=#ZF_FILE_MARK Or marker=#ZF_BOOL_MARK : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If zfOps=0
     If c=stopAt Or c=stopAlso : Break : EndIf
     ProcedureReturn ZfFail("unexpected expression delimiter")
    EndIf
-   If marker=#ZF_ARRAY_MARK
+   If marker=#ZF_ARRAY_MARK Or marker=#ZF_MEMBER_MARK
     If c<>93 : ProcedureReturn ZfFail("expected closing array bracket") : EndIf
-    target=zfArguments[zfOps-1]\target
-    rd=#ZF_TEMP_FIRST+zfArguments[zfOps-1]\base
-    If ZfArrayBounds(target,rd)=0 Or ZfStorageAccess(target,0,rd,rd)=0 : ProcedureReturn 0 : EndIf
-    zfTruthValues[rd-#ZF_TEMP_FIRST]=0
-    zfOps=zfOps-1
+    selected=ZfFinishSubscript(marker)
+    If selected=0 : ProcedureReturn 0 : EndIf
+    need=Bool(selected=2)
+    Continue
    ElseIf c=93
     ProcedureReturn ZfFail("unexpected closing array bracket")
    ElseIf marker=#ZF_BOOL_MARK
@@ -541,8 +544,14 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
 EndProcedure
 
 Procedure.i ZfArrayAssignment(array.i)
+ Protected record.i=zfStorage[array]\record
  If ZfExpression(#ZF_TEMP_FIRST,93)=0 : ProcedureReturn 0 : EndIf
- If ZfTake(93)=0 Or ZfTake(61)=0 : ProcedureReturn ZfFail("expected ] = after array index") : EndIf
+ If ZfTake(93)=0 : ProcedureReturn ZfFail("expected ] after array index") : EndIf
+ If record<>0
+  If ZfRecordElement(array,#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn ZfMemberAssignment(record)
+ EndIf
+ If ZfTake(61)=0 : ProcedureReturn ZfFail("expected = after array index") : EndIf
  If ZfArrayBounds(array,#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
  ; Keep the computed index live while calls evaluate the right-hand side.
  If ZfExpression(#ZF_TEMP_FIRST+1,0,0,1)=0 : ProcedureReturn 0 : EndIf
@@ -589,7 +598,7 @@ XIncludeFile "Zentaji/Forge/control.pbi"
 
 ; Prefer a named assignment when a local overlaps a block keyword.
 Procedure.i ZfBodyStatement()
- Protected start.i=zfPos,assignment.i,drawing.i,n.i,array.i
+ Protected start.i=zfPos,assignment.i,drawing.i,n.i,array.i,record.i
  n=ZfName()
  If n<>0
   assignment=ZfTake(61)
@@ -597,6 +606,14 @@ Procedure.i ZfBodyStatement()
    array=ZfFindArray(start,n)
    If array<0 : ProcedureReturn ZfFail("unknown array") : EndIf
    ProcedureReturn ZfArrayAssignment(array)
+  EndIf
+  If assignment=0 And ZfByte()=92
+   array=ZfFindStorage(start,n)
+   If array<0 Or ZfFind(start,n)<>0 : ProcedureReturn ZfFail("expected a global structure") : EndIf
+   record=zfStorage[array]\record
+   If record=0 Or zfStorage[array]\count<>0 : ProcedureReturn ZfFail("expected a scalar structure") : EndIf
+   If ZfStorageAddress(array,#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
+   ProcedureReturn ZfMemberAssignment(record)
   EndIf
  EndIf
  zfPos=start
@@ -612,12 +629,22 @@ EndProcedure
 ; Collect file-scope declarations in flattened source order. Procedure
 ; bodies are left for the signature and code passes.
 Procedure.i ZfScanGlobals(bytes.i)
- Protected nextLine.i,inProcedure.i
+ Protected nextLine.i,inProcedure.i,inRecord.i
  While zfPos<bytes
   nextLine=ZfNextLine(bytes,1)
   If ZfLineDone()=0
    If inProcedure<>0
     If ZfKeyword("endprocedure")<>0 And ZfLineDone()<>0 : inProcedure=0 : EndIf
+   ElseIf inRecord<>0
+    If ZfKeyword("endstructure")<>0
+     If ZfCloseRecord()=0 : ProcedureReturn 0 : EndIf
+     inRecord=0
+    ElseIf ZfRecordMember()=0
+     ProcedureReturn 0
+    EndIf
+   ElseIf ZfKeyword("structure")<>0
+    If ZfOpenRecord()=0 : ProcedureReturn 0 : EndIf
+    inRecord=1
    ElseIf ZfByte()=35
     If ZfReadConstantDefinition()=0 : ProcedureReturn 0 : EndIf
    ElseIf ZfKeyword("global")<>0
@@ -628,6 +655,7 @@ Procedure.i ZfScanGlobals(bytes.i)
   EndIf
   ZfAdvanceStatement(nextLine,bytes)
  Wend
+ If inRecord<>0 : ProcedureReturn ZfFail("Structure requires EndStructure") : EndIf
  zfPos=0 : zfLine=1 : zfLineStart=0
  ProcedureReturn 1
 EndProcedure
@@ -635,13 +663,13 @@ EndProcedure
 ; The entry is a returning integer Main(). RUN binds local services
 ; directly. Saved programs resolve their services through the PMF ABI.
 Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0,fileService.i=0)
- Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,savedFile.i,entry.i,i.i,clause.i
+ Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,savedFile.i,entry.i,i.i,clause.i,inRecord.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfSelectDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
  zfDrawCallSite=0 : zfFileCallSite=0 : zfArrayCount=0 : zfStorageCount=0 : zfStorageBytes=0
- zfConstantCount=0
+ zfConstantCount=0 : zfRecordCount=0 : zfMemberCount=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -659,7 +687,11 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
    If ZfLineDone()=0
     Select phase
      Case 0
-      If ZfByte()<>35 And ZfKeyword("global")=0
+      If inRecord<>0
+       If ZfKeyword("endstructure")<>0 : inRecord=0 : EndIf
+      ElseIf ZfKeyword("structure")<>0
+       inRecord=1
+      ElseIf ZfByte()<>35 And ZfKeyword("global")=0
        If ZfReadSignature(0)=0 : ProcedureReturn 0 : EndIf
        phase=1
       EndIf
