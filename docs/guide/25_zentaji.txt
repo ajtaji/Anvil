@@ -579,6 +579,13 @@ when its value is nonzero. `Break` leaves the innermost loop and `Continue`
 moves to its condition. A conditional `ProcedureReturn` exits immediately.
 Blocks nest 16 levels deep. Declare `Protected` variables outside blocks.
 
+`Select` evaluates an integer expression once. Put each `Case` and optional
+`Default` on its own line, and close with `EndSelect`. A case can list values
+and inclusive signed ranges, such as `Case 0, 10 To 19, 99`. Tests run in
+source order and the first matching arm runs. A case body ends at the next
+clause or the end of the selection. `Break` and `Continue` still control an
+enclosing loop.
+
 Press Ctrl+C to stop a running loop. It works through the native keyboard,
 UART, and the network console for editor runs. A saved PMF accepts Ctrl+C
 through the native keyboard or UART and returns -1 on cancellation.

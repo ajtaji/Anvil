@@ -31,6 +31,8 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_STM=$67
 #ZF_BEQ=$80
 #ZF_BNE=$81
+#ZF_BLT=$82
+#ZF_BGE=$83
 #ZF_BLTUI=$8E
 #ZF_DJNZ=$95
 #ZF_JMP=$9A
@@ -55,7 +57,7 @@ Global Dim zfVariables.ZfVariable[#ZF_VARIABLES]
 Global Dim zfOperators.a[#ZF_OPERATORS]
 Global zfSource.i,zfPos.i,zfEnd.i,zfLine.i,zfLineStart.i
 Global zfCode.i,zfCapacity.i,zfUsed.i,zfVariableCount.i,zfValues.i,zfOps.i
-Global zfError.i,zfKeyCallSite.i,zfLoopDepth.i
+Global zfError.i,zfKeyCallSite.i,zfLoopDepth.i,zfSelectDepth.i
 
 Procedure.i ZfFail(*reason)
  zfError=*reason
@@ -354,7 +356,7 @@ Procedure.i ZfArgumentBoundary(separator.i)
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
+Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0)
  Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i
  zfValues=kept : zfOps=0
  If drawing<>0
@@ -455,6 +457,10 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
    EndIf
    zfPos=zfPos+1
   Else
+   If stopWord<>0
+    start=zfPos
+    If ZfKeyword(stopWord)<>0 : zfPos=start : Break : EndIf
+   EndIf
    c=ZfReadOperator()
    If c=0 : ProcedureReturn ZfFail("expected arithmetic, comparison, or end of expression") : EndIf
    While zfOps>0
@@ -531,11 +537,11 @@ EndProcedure
 ; The entry is a returning Procedure.q Main(). RUN binds local services
 ; directly. Saved programs resolve their services through the PMF ABI.
 Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0,fileService.i=0)
- Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,savedFile.i,entry.i,i.i
+ Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,savedFile.i,entry.i,i.i,clause.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
- zfLoopDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
+ zfLoopDepth=0 : zfSelectDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
  zfDrawCallSite=0 : zfFileCallSite=0 : zfArrayCount=0 : zfArrayBytes=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
@@ -557,7 +563,11 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
       If ZfReadSignature(0)=0 : ProcedureReturn 0 : EndIf
       phase=1
      Case 1
-      If ZfKeyword("procedurereturn")<>0
+      If ZfSelectAwaitsArm()<>0
+       clause=ZfSelectClause()
+       If clause<0 : ProcedureReturn ZfFail("expected Case, Default, or EndSelect") : EndIf
+       If clause=0 : ProcedureReturn 0 : EndIf
+      ElseIf ZfKeyword("procedurereturn")<>0
        If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
        If zfBlockDepth=0
         phase=2

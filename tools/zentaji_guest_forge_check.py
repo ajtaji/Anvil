@@ -389,9 +389,11 @@ Procedure.q Main()
  If bytes < 17
   ProcedureReturn -20
  EndIf
- If LoadWord(0, 7) <> $202C317220494C
-  ProcedureReturn -21
- EndIf
+ Select LoadWord(0, 7)
+  Case $202C317220494C
+  Default
+   ProcedureReturn -21
+ EndSelect
  While at < bytes
   digit = text[at] - 48
   If digit < 0
@@ -436,6 +438,64 @@ Procedure.q Main()
   ProcedureReturn -30
  EndIf
  ProcedureReturn value
+EndProcedure
+"""
+
+
+SELECT_SOURCE = b"""Global Dim hits.q[2]
+Procedure.q Main()
+ Protected n.q = 0
+ Protected total.q = 0
+ Select Probe()
+  Case 0, FileSize("SOURCE.ZEN") - 3 To FileSize("SOURCE.ZEN") + 3, Never()
+   total = 40
+  Default
+   ProcedureReturn -41
+ EndSelect
+ Select hits[0]
+  Case 1
+   Select hits[1]
+    Case 0
+     total = total + 2
+    Default
+     ProcedureReturn -42
+   EndSelect
+  Default
+   ProcedureReturn -43
+ EndSelect
+ Repeat
+  n = n + 1
+  Select n
+   Case 1
+    Continue
+   Case 2
+    Break
+   Default
+    ProcedureReturn -44
+  EndSelect
+ Until n > 10
+ If n <> 2
+  ProcedureReturn -45
+ EndIf
+ ProcedureReturn total
+EndProcedure
+Procedure.q Probe()
+ hits[0] = hits[0] + 1
+ ProcedureReturn FileSize("SOURCE.ZEN") + 1
+EndProcedure
+Procedure.q Never()
+ hits[1] = 1
+ ProcedureReturn 0
+EndProcedure
+"""
+
+BAD_SELECT_SOURCE = b"""Procedure.q Main()
+Select 1
+Case 1
+Default
+Case 2
+EndSelect
+ProcedureReturn 42
 EndProcedure
 """
 
@@ -748,6 +808,14 @@ def main():
         command("forge save INPUT.ASM", "Forge source saved")
         command("boot GENERATE.PMF", "The payload returned, r1 = $FFFFFFFFFFFFFFEA")
         command("boot TARGET.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(SELECT_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile SELECT.PMF", None)
+        command("boot SELECT.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(BAD_SELECT_SOURCE)
+        reply = command("forge run", None)
+        assert re.search(r"!! Forge line 5, column \d+: Case or Default cannot follow Default", reply), reply
+        command("boot SELECT.PMF", "The payload returned, r1 = $000000000000002A")
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -803,9 +871,12 @@ def main():
             expected = struct.pack("<QQ", encode("LI", rd=1, imm32=value), encode("JR", ra=254))
             assert image[128:] == expected
             assert image[64:96] == hashlib.sha256(expected).digest()
+        selected = files["SELECT.PMF"]
+        assert struct.unpack_from("<I", selected, 56)[0] == 5
+        assert hashlib.sha256(selected[128:]).digest() == selected[64:96]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

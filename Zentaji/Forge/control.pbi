@@ -142,6 +142,7 @@ EndProcedure
 #ZF_BLOCK_IF=1
 #ZF_BLOCK_WHILE=2
 #ZF_BLOCK_REPEAT=3
+#ZF_BLOCK_SELECT=4
 #ZF_LOOP_INTERVAL=64
 
 Structure ZfBlock
@@ -249,7 +250,7 @@ Procedure.i ZfLoopJump(continueLoop.i)
  Protected i.i,*block.ZfBlock
  For i=zfBlockDepth-1 To 0 Step -1
   *block=@zfBlocks[i]
-  If *block\kind<>#ZF_BLOCK_IF
+  If *block\kind=#ZF_BLOCK_WHILE Or *block\kind=#ZF_BLOCK_REPEAT
    If ZfLineDone()=0 : ProcedureReturn ZfFail("expected end of Break or Continue line") : EndIf
    If continueLoop<>0
     *block\continues=ZfEmitPending(#ZF_JMP,*block\continues)
@@ -279,7 +280,13 @@ Procedure.i ZfDelayStatement()
  ProcedureReturn 1
 EndProcedure
 
+XIncludeFile "Zentaji/Forge/select.pbi"
+
 Procedure.i ZfControlStatement()
+ Protected clause.i
+ If ZfKeyword("select")<>0 : ProcedureReturn ZfOpenSelect() : EndIf
+ clause=ZfSelectClause()
+ If clause>=0 : ProcedureReturn clause : EndIf
  If ZfKeyword("delay")<>0 : ProcedureReturn ZfDelayStatement() : EndIf
  If ZfKeyword("if")<>0
   If ZfPushBlock(#ZF_BLOCK_IF)=0 : ProcedureReturn 0 : EndIf

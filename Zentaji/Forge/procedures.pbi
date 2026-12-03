@@ -131,6 +131,7 @@ EndProcedure
 
 Procedure.i ZfInvoke(target.i,base.i,arguments.i)
  Protected i.i,lastLocal.i=15+zfVariableCount,lastLive.i=#ZF_TEMP_FIRST+base-1
+ Protected keepControl.i=Bool(zfLoopDepth<>0 Or zfSelectDepth<>0)
  If target=zfMainProc : ProcedureReturn ZfFail("Main is the program entry and cannot be called") : EndIf
  If arguments<>zfProcedures[target]\arguments : ProcedureReturn ZfFail("wrong argument count for procedure") : EndIf
  If ZfRecordCall(target)=0 : ProcedureReturn 0 : EndIf
@@ -138,7 +139,7 @@ Procedure.i ZfInvoke(target.i,base.i,arguments.i)
  lastLive=lastLive|1
  If ZfAlu(#ZF_ADD,#ZF_LINK_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(#ZF_LINK_SAVE,lastLive,0)=0 : ProcedureReturn 0 : EndIf
- If zfLoopDepth<>0
+ If keepControl<>0
   If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,0)=0 : ProcedureReturn 0 : EndIf
  EndIf
  For i=0 To arguments-1
@@ -146,7 +147,7 @@ Procedure.i ZfInvoke(target.i,base.i,arguments.i)
  Next
  zfProcedures[target]\calls=ZfEmitPending(#ZF_CALL|(254<<8),zfProcedures[target]\calls)
  If zfProcedures[target]\calls=0 : ProcedureReturn 0 : EndIf
- If zfLoopDepth<>0
+ If keepControl<>0
   If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,1)=0 : ProcedureReturn 0 : EndIf
  EndIf
  If ZfRegisterFrame(#ZF_LINK_SAVE,lastLive,1)=0 : ProcedureReturn 0 : EndIf

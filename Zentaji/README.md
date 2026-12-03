@@ -82,7 +82,8 @@ session, `forge print 2+2`, `forge load PROGRAM.ZEN`, `forge run`, and
 `forge compile PROGRAM.PMF` leave the normal Anvil prompt available. The
 compiler emits Zentaji scalar instructions for an integer PureMetal core.
 Immediate expressions and editor runs execute native Zentaji code, including
-signed division, remainder, shifts, and bitwise operations.
+signed division, remainder, shifts, and bitwise operations. `Select` cases
+accept lists and inclusive ranges.
 Programs can define named quad procedures, share fixed integer arrays and
 issue drawing statements on the retained Forge canvas. Use `.a` arrays for
 raw byte buffers with `FileSize`, `FileRead`, and `FileWrite` on Anvil's
