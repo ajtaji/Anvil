@@ -550,8 +550,8 @@ signedness. For example, a stored byte of 200 reads as 200 in an `.a`
 array and -56 in a `.b` array.
 
 Programs can declare up to 16 arrays and 64 scalar globals in a naturally
-aligned 32 KiB data area. That fits 32768 byte elements or 4096 quad elements, subject to the
-generated image capacity. A negative or out-of-range index ends the run
+aligned 1 MiB data area. That fits 1,048,576 byte elements or 131,072
+quad elements, subject to the generated image capacity. A negative or out-of-range index ends the run
 with -7.
 
 @FRAG
@@ -657,10 +657,11 @@ An editor buffer loaded from disk keeps that directory for `run` and
 `compile`. A new editor buffer starts at the root of partition 1. A
 `data:/` or partition prefix resolves through Anvil's storage paths.
 
-A build can read up to 64 KiB of ASCII source across 32 files, with up to
-eight levels including the main file. Expanded source must also fit in
-64 KiB. The editor holds 8 KiB. Diagnostics identify the source file and
-line, and a failed build preserves any previous PMF at the output path.
+A build can read up to 256 KiB of ASCII source across 32 files, with up
+to eight levels including the main file. Expanded source must also fit
+in 256 KiB. The generated code and static data must fit in 2 MiB before
+the PMF header. The editor holds 8 KiB. Diagnostics identify the source
+file and line, and a failed build preserves the previous output.
 
 @FRAG
 forge build "MY ANSWER.ZEN" "MY ANSWER.PMF"

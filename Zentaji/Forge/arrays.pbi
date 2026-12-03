@@ -2,7 +2,7 @@
 #ZF_ARRAY_MAX=16
 #ZF_GLOBAL_MAX=64
 #ZF_STORAGE_MAX=#ZF_ARRAY_MAX+#ZF_GLOBAL_MAX
-#ZF_STORAGE_BYTES=32768
+#ZF_STORAGE_BYTES=1048576
 #ZF_LD8U=$58
 #ZF_LD8S=$59
 #ZF_LD16U=$5A
@@ -77,17 +77,23 @@ Procedure.i ZfReadArrayDeclaration()
  If count<=0 Or ZfTake(93)=0 Or ZfLineDone()=0
   ProcedureReturn ZfFail("array count must be a positive integer constant")
  EndIf
- If count>available : ProcedureReturn ZfFail("global arrays exceed 32 KiB") : EndIf
+ If count>available : ProcedureReturn ZfFail("global storage exceeds 1 MiB") : EndIf
  ZfRegisterStorage(start,n,offset,count,shift,loadOp,0)
  zfArrayCount=zfArrayCount+1 : zfStorageBytes=offset+count*width
  ProcedureReturn 1
 EndProcedure
 
 Procedure.i ZfArrayBounds(array.i,reg.i)
- Protected valid.i=zfUsed
- ; The last index fits in the branch's signed immediate even for a
- ; full 32 KiB byte buffer. Negative indices compare above it as unsigned.
- If ZfEmit(#ZF_BLEUI|(reg<<8)|((zfStorage[array]\count-1)<<16))=0 : ProcedureReturn 0 : EndIf
+ Protected valid.i=zfUsed,count.i=zfStorage[array]\count
+ ; The immediate is sign-extended before the unsigned comparison.
+ ; Use r12 for the exact positive bound when it will not fit.
+ If count<=32768
+  If ZfEmit(#ZF_BLEUI|(reg<<8)|((count-1)<<16))=0 : ProcedureReturn 0 : EndIf
+ Else
+  If ZfEmit(#ZF_LI|(12<<8)|(count<<32))=0 : ProcedureReturn 0 : EndIf
+  valid=zfUsed
+  If ZfEmit(#ZF_BLTU|(reg<<8)|(12<<16))=0 : ProcedureReturn 0 : EndIf
+ EndIf
  If ZfEmit(#ZF_LI|(1<<8)|((#ZF_INDEX_ERROR&$FFFFFFFF)<<32))=0 : ProcedureReturn 0 : EndIf
  If ZfEmitReturn(1)=0 : ProcedureReturn 0 : EndIf
  ZfPatchBranch(valid,zfUsed)

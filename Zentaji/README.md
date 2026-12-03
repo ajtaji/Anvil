@@ -96,6 +96,8 @@ mounted storage. Saved PMFBOOT v2 files use Anvil's validated payload
 loader and resolve the canvas and file services they need.
 The host compiler builds the monitor image.
 The running guest compiles editor input and files using its own CPU.
+Disk builds accept up to 256 KiB of source and generate up to 2 MiB
+of code and static data.
 `XIncludeFile` resolves source dependencies relative to the importing file
 and reports compiler diagnostics at the original file and line.
 A guest code generator can use `PmfWrite` to save its position-independent

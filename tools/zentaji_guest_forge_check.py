@@ -319,7 +319,7 @@ EndProcedure
 """,
 }
 
-LARGE_SOURCE_WRITER = b"""Global Dim data.a[32512]
+LARGE_SOURCE_WRITER = b"""Global Dim data.a[131072]
 Global Dim tail.a[256]
 Procedure.q Main()
  Protected i.q = 1
@@ -347,14 +347,14 @@ Procedure.q Main()
  EndIf
  data[0] = 59
  i = 1
- While i < 32512
+ While i < 131072
   data[i] = 32
   i = i + 1
  Wend
- If FileWrite("FULL1.ZEN", data, 32512) <> 32512
+ If FileWrite("FULL1.ZEN", data, 131072) <> 131072
   ProcedureReturn -4
  EndIf
- If FileWrite("FULL2.ZEN", data, 32512) <> 32512
+ If FileWrite("FULL2.ZEN", data, 131072) <> 131072
   ProcedureReturn -5
  EndIf
  ProcedureReturn 42
@@ -676,6 +676,46 @@ EndProcedure
 """
 
 
+WIDE_WRITER = b"""XIncludeFile "OPCODES.PBI"
+#WideBytes=98304
+Global Dim output.a[#WideBytes]
+Procedure.q StoreWord(offset.q, value.q)
+ Protected at.q=0
+ For at=0 To 7
+  output[offset+at]=(value>>(at*8))&$FF
+ Next
+ ProcedureReturn 1
+EndProcedure
+Procedure.q Main()
+ If Not StoreWord(0, #ZF_LI | (1<<8) | (42<<32))
+  ProcedureReturn -1
+ EndIf
+ If Not StoreWord(8, #ZF_JR | (254<<8))
+  ProcedureReturn -2
+ EndIf
+ output[#WideBytes-1]=$A5
+ ProcedureReturn PmfWrite("WIDE.PMF", output, #WideBytes)
+EndProcedure
+"""
+
+
+def capacity_sources():
+    units = {}
+    for group in range(4):
+        rows = []
+        for part in range(group * 24 + 1, (group + 1) * 24 + 1):
+            rows.extend((f"Procedure.i Part{part}()", " Protected total.i=0"))
+            rows.extend(f" total = total + {part * item}" for item in range(1, 65))
+            rows.extend((" ProcedureReturn total", "EndProcedure"))
+        units[f"PART{group}.PBI"] = ("\n".join(rows) + "\n").encode("ascii")
+    root = [f'XIncludeFile "{name}"' for name in units]
+    root.extend(("Procedure.i Main()", " Protected total.i=0"))
+    root.extend(f" total=total+Part{part}()" for part in range(1, 97))
+    root.extend((" ProcedureReturn total", "EndProcedure"))
+    units["CAPACITY.ZEN"] = ("\n".join(root) + "\n").encode("ascii")
+    return units, sum(range(1, 97)) * sum(range(1, 65))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -697,7 +737,7 @@ def main():
     assert digest == metadata["image_sha256"]
 
     # Keep all proof files in the root cluster read by the independent oracle.
-    disk = exfat.build(4096, cluster_shift=4)
+    disk = exfat.build(4096, cluster_shift=5)
     exfat.seed_file(disk, SOURCE, "SOURCE.ZEN")
     fixture = Fixture(
         ram_size=128 << 20,
@@ -720,7 +760,7 @@ def main():
     executable = tools / ("zenwin.exe" if sys.platform == "win32" else "zenwin")
     process = subprocess.Popen(
         [str(executable), str(machine), "--headless", "--live", "--mute", "--max", "-1",
-         "--live-seconds", "150", "--serial-listen", "0", "--screenshot", str(out / "frame.png")],
+         "--live-seconds", "240", "--serial-listen", "0", "--screenshot", str(out / "frame.png")],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
     )
@@ -779,16 +819,19 @@ def main():
             assert not data.endswith(b"\npmf> "), data
         return bytes(data)
 
-    def stage_forge_source(name, scratch):
-        source = (ROOT / "Zentaji/Forge" / name).read_bytes()
+    def stage_binary_file(name, source, scratch):
         header = f"receive {scratch:X} {len(source):X} {zlib.crc32(source):08X}"
         reply = start_binary_command(header, b"rdy\r\n")
         client.socket.sendall(source)
         reply = (reply + client.prompt()).decode("ascii")
         transcript.append(reply)
         assert "ok" in reply.splitlines(), reply
-        reply = command(f"save {name.upper()} {scratch:X} {len(source):X}", None)
+        reply = command(f"save {name} {scratch:X} {len(source):X}", None)
         assert "!!" not in reply, reply
+
+    def stage_forge_source(name, scratch):
+        source = (ROOT / "Zentaji/Forge" / name).read_bytes()
+        stage_binary_file(name.upper(), source, scratch)
 
     def interrupt(text, ready, expected):
         client.history = start_binary_command(text, ready)
@@ -1064,6 +1107,18 @@ def main():
         assert "Forge wrote " in command("forge compile TRUTH.PMF", None)
         command("boot TRUTH.PMF", "The payload returned, r1 = $000000000000002A")
 
+        units, expected_sum = capacity_sources()
+        source_bytes = sum(map(len, units.values()))
+        assert 131072 < source_bytes < 262144
+        for name, source in units.items():
+            stage_binary_file(name, source, scratch)
+        assert "Forge wrote " in command("forge build CAPACITY.ZEN CAPACITY.PMF", None)
+        command("boot CAPACITY.PMF", f"The payload returned, r1 = ${expected_sum:016X}")
+        set_editor(WIDE_WRITER)
+        command("forge run", "Forge result 98304")
+        command("boot WIDE.PMF", "The payload returned, r1 = $000000000000002A")
+
+
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -1107,7 +1162,7 @@ def main():
         code = files["INCLUDE.PMF"]
         assert hashlib.sha256(code[128:]).digest() == code[64:96]
         assert files["BIG.ZEN"] == b";" + b" " * 8749 + b"\n" + SOURCE
-        assert files["FULL1.ZEN"] == files["FULL2.ZEN"] == b";" + b" " * 32511
+        assert files["FULL1.ZEN"] == files["FULL2.ZEN"] == b";" + b" " * 131071
         assert files["BIG.PMF"] == files["OUT.PMF"]
         assert "BAD.BIN" not in files
         for name, value in (("EDIT73.PMF", 73), ("TARGET.PMF", 42)):
@@ -1151,10 +1206,22 @@ def main():
         assert struct.unpack_from("<I", truth, 56)[0] == 1
         assert hashlib.sha256(truth[128:]).digest() == truth[64:96]
         assert files["TRUTH.PBI"] == (ROOT / "Zentaji/Forge/truth.pbi").read_bytes()
+        for name, source in units.items():
+            assert files[name] == source
+        scaled = files["CAPACITY.PMF"]
+        code_bytes = struct.unpack_from("<Q", scaled, 32)[0]
+        assert 65536 < code_bytes == len(scaled) - 128
+        assert hashlib.sha256(scaled[128:]).digest() == scaled[64:96]
+        wide = files["WIDE.PMF"]
+        expected_wide = struct.pack("<QQ", encode("LI", rd=1, imm32=42), encode("JR", ra=254))
+        expected_wide += bytes(98304 - len(expected_wide) - 1) + b"\xA5"
+        assert struct.unpack_from("<Q", wide, 32)[0] == 98304
+        assert wide[128:] == expected_wide
+        assert hashlib.sha256(expected_wide).digest() == wide[64:96]
         (out / "guest-encoded.pmf").write_bytes(generated)
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, resident_truth=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, resident_truth=True, capacity=dict(source_bytes=source_bytes, code_bytes=code_bytes, returned=expected_sum, packed_bytes=len(wide)-128), transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

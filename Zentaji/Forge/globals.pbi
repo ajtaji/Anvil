@@ -23,7 +23,7 @@ Procedure.i ZfReadGlobal()
    If ZfExpression(0,44,0,0,0,0,@value)=0 : ProcedureReturn 0 : EndIf
   EndIf
   offset=(zfStorageBytes+7)&-8
-  If offset>#ZF_STORAGE_BYTES-8 : ProcedureReturn ZfFail("global storage exceeds 32 KiB") : EndIf
+  If offset>#ZF_STORAGE_BYTES-8 : ProcedureReturn ZfFail("global storage exceeds 1 MiB") : EndIf
   ZfRegisterStorage(start,bytes,offset,0,3,#ZF_LD64,value)
   zfStorageBytes=offset+8
   If ZfTake(44)=0 : Break : EndIf
