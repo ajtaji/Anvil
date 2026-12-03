@@ -4,6 +4,7 @@ import hashlib
 import json
 import queue
 import re
+import socket
 import struct
 import subprocess
 import sys
@@ -21,6 +22,48 @@ SOURCE = (
     "  ProcedureReturn base - 6\r\n"
     "EndProcedure"
 ).encode("ascii")
+
+
+CONTROL_SOURCE = b"""Procedure.q Main()
+Protected count.q = 0
+Protected total.q = 0
+While count < 130
+ count = count + 1
+ Repeat
+  total = total + 1
+  Continue
+  total = -1
+ Until 1
+ If count = 2
+  Continue
+ ElseIf count >= 130
+  Break
+ Else
+  total = total + 1
+ EndIf
+Wend
+If Inkey() = 0
+ ProcedureReturn total
+EndIf
+ProcedureReturn -3
+EndProcedure
+"""
+STOP_SOURCE = b"""Procedure.q Main()
+Repeat
+ While 1
+  Continue
+ Wend
+ForEver
+ProcedureReturn -2
+EndProcedure
+"""
+BAD_SOURCE = b"""Procedure.q Main()
+If 1
+ Wend
+EndIf
+ProcedureReturn 0
+EndProcedure
+"""
 
 
 def check_container(container, encode):
@@ -56,6 +99,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
     parser.add_argument("--keep", type=Path, required=True)
+    parser.add_argument("--network-cancel", action="store_true")
     args = parser.parse_args()
     tools = args.zen_tools.resolve()
     out = args.keep.resolve()
@@ -71,7 +115,7 @@ def main():
     metadata = json.loads(Path(str(image) + ".boot.json").read_text())
     assert digest == metadata["image_sha256"]
 
-    disk = exfat.build(4096)
+    disk = exfat.build(4096, cluster_shift=1)
     exfat.seed_file(disk, SOURCE, "SOURCE.ZEN")
     fixture = Fixture(
         ram_size=128 << 20,
@@ -80,6 +124,13 @@ def main():
         disks={0: (disk, False)},
         display_modes=[(1024, 768, 60000)],
     )
+    port = None
+    if args.network_cancel:
+        fixture.net_attached = True
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        fixture.directives.append(f"forward udp {port} 5555 127.0.0.1")
     fixture.power_on(0, 0)
     machine = fixture.write(out)
     machine.write_text(machine.read_text().replace("disk-memory 0 ", "disk 0 "), encoding="utf-8")
@@ -124,12 +175,37 @@ def main():
             assert expected in reply.splitlines(), reply
         return reply
 
+    def set_editor(source):
+        command("forge new", None)
+        for line in source.decode("ascii").splitlines():
+            command(f"forge add {line}", None)
+
+    def interrupt(text, ready, expected):
+        client.socket.sendall(text.encode("ascii") + b"\r")
+        deadline = time.monotonic() + client.timeout
+        data = bytearray()
+        while ready not in data:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Cancellation test did not reach {ready!r}")
+            client.socket.settimeout(remaining)
+            part = client.socket.recv(65536)
+            if not part:
+                raise ConnectionError(f"UART closed while waiting for {text!r}")
+            data.extend(part)
+            assert not data.endswith(b"\npmf> "), data
+        client.history = bytes(data)
+        client.socket.sendall(b"\x03")
+        reply = client.prompt().decode("ascii")
+        assert expected in reply.splitlines(), reply
+        transcript.append(reply)
+
     thread = threading.Thread(target=collect, daemon=True)
     thread.start()
     try:
-        port = int(re.fullmatch(r"SERIAL_LISTEN 127\.0\.0\.1 (\d+) UART0\n",
+        uart_port = int(re.fullmatch(r"SERIAL_LISTEN 127\.0\.0\.1 (\d+) UART0\n",
                                 listener.get(timeout=30))[1])
-        client = Console(port, 40)
+        client = Console(uart_port, 40)
         startup = client.prompt().decode("ascii")
         assert "Zentaji boot ROM v1" in startup
         transcript.append(startup)
@@ -174,6 +250,36 @@ def main():
         assert "Forge wrote " in command("forge compile KEYS.PMF", None)
         command("boot KEYS.PMF", "The payload returned, r1 = $000000000000002A")
         command("echo INPUT RESTORED", "INPUT RESTORED")
+
+        command("forge print (2+3*4 = 14) * ($8000000000000000 < 0)", "Forge result 1")
+        set_editor(CONTROL_SOURCE)
+        command("forge run", "Forge result 258")
+        assert "Forge wrote " in command("forge compile CONTROL.PMF", None)
+        command("boot CONTROL.PMF", "The payload returned, r1 = $0000000000000102")
+        set_editor(BAD_SOURCE)
+        assert "loop terminator does not match" in command("forge run", None)
+        set_editor(STOP_SOURCE)
+        assert "Forge wrote " in command("forge compile STOP.PMF", None)
+        interrupt("forge run", b"forge run\r\n", "Forge run cancelled.")
+        interrupt("boot STOP.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
+        command("echo LOOP INPUT RESTORED", "LOOP INPUT RESTORED")
+
+        if args.network_cancel:
+            from anvil_wifi_update import recv_text
+            assert "already has a tracked DHCP lease" in command("dhcp", None)
+            target = ("127.0.0.1", port)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as owner, \
+                 socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+                owner.sendto(b"forge run\r", target)
+                assert "forge run" in recv_text(owner, "forge run\r\n", 15)
+                other.sendto(b"\x03", target)
+                assert recv_text(other, "BUSY\r\n", 15) == "BUSY\r\n"
+                owner.sendto(b"\x03", target)
+                reply = recv_text(owner, "pmf> ", 15)
+                assert "Forge run cancelled." in reply.splitlines() and reply.endswith("pmf> "), reply
+                transcript.append("UDP owner cancelled its Forge run. Other peer received BUSY.\n" + reply)
+            assert b"Forge run cancelled." in client.prompt()
+            command("echo NETWORK INPUT RESTORED", "NETWORK INPUT RESTORED")
 
         client.socket.sendall(b"halt\r")
         assert process.wait(timeout=30) == 0

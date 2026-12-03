@@ -6,6 +6,7 @@ Global Dim zfProgram.a[#ZF_SOURCE_BYTES]
 Global Dim zfIncoming.a[#ZF_SOURCE_BYTES]
 Global Dim zfImage.q[(#ZF_CODE_BYTES+#PMF_HDR_LEN_V2)/8]
 Global zfProgramBytes.i
+Global zfPollLast.q,zfPollInterval.q
 
 Procedure ZfDiagnostic()
  Print("!! Forge line ") : PrintDec(zfLine)
@@ -37,15 +38,33 @@ Procedure.i ZfContainer(source.i,n.i)
  ProcedureReturn #PMF_HDR_LEN_V2+bytes
 EndProcedure
 
-; Enter only this compiler-owned buffer. Keyboard programs temporarily
+Procedure.i ZfPollResident()
+ Protected now.q
+ If ZfLoopTemplate(2)<>0
+  gAbort=1
+  ProcedureReturn 1
+ EndIf
+ now=Ticks()
+ If now-zfPollLast<zfPollInterval : ProcedureReturn 0 : EndIf
+ zfPollLast=now
+ If OutBreakCtrlC()<>0 : ProcedureReturn 1 : EndIf
+ ScreenServiceTick()
+ ProcedureReturn 0
+EndProcedure
+
+; Enter only this compiler-owned buffer. Polling programs temporarily
 ; take the same input ownership as ordinary saved PMF payloads.
 Procedure ZfRun(source.i,n.i,immediate.i)
  Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q,keyboard.i
- If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate)=0
+ If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident)=0
   ZfDiagnostic()
   ProcedureReturn
  EndIf
- keyboard=Bool(zfKeyCallSite<>0)
+ keyboard=Bool(zfKeyCallSite<>0 Or zfLoopCallSite<>0)
+ If zfLoopCallSite<>0
+  zfPollInterval=TickHz()/100
+  zfPollLast=Ticks()-zfPollInterval
+ EndIf
  If keyboard<>0
   If ZentajiInputPayload(1,0)=0
    PrintN("!! Forge cannot borrow the native keyboard.")
@@ -60,7 +79,11 @@ Procedure ZfRun(source.i,n.i,immediate.i)
   EndIf
   ZentajiInputPromptResume()
  EndIf
- Print("Forge result ") : PrintDec(value) : PrintNl()
+ If zfLoopCallSite<>0 And OutBroke()<>0
+  PrintN("Forge run cancelled.")
+ Else
+  Print("Forge result ") : PrintDec(value) : PrintNl()
+ EndIf
 EndProcedure
 
 Procedure ZfStorageError()
@@ -206,7 +229,9 @@ Procedure ZfHelp()
  CompilerEndIf
  PrintN("  exit                            return to Anvil")
  PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
- PrintN("Protected name.q = expression, assignment, ProcedureReturn and EndProcedure.")
+ PrintN("Protected name.q = expression, assignments and ProcedureReturn.")
+ PrintN("Blocks: If/ElseIf/Else/EndIf, While/Wend, Repeat/Until/ForEver.")
+ PrintN("Break and Continue affect the innermost loop. Ctrl+C cancels a loop.")
 EndProcedure
 
 CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)

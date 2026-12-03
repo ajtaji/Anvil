@@ -475,19 +475,33 @@ The editor also accepts source lines directly. Use `list` to see the
 current buffer and `load <path>` to replace it from disk. Quote paths with
 spaces. The editor accepts up to 8192 ASCII bytes. The compiler accepts a
 single `Procedure.q Main()` with initialized `Protected` quad variables,
-assignments and one final `ProcedureReturn`. Expressions accept decimal and
-PureMetal dollar-prefixed hexadecimal integers, parentheses, unary signs,
-addition, subtraction and multiplication. Arithmetic wraps to 64 bits.
+assignments and a final `ProcedureReturn` in the outer procedure body.
+Expressions accept decimal and dollar-prefixed hexadecimal integers,
+parentheses, unary signs, addition, subtraction and multiplication.
+Arithmetic wraps to 64 bits. Signed comparisons `=`, `<>`, `<`, `<=`,
+`>` and `>=` produce 0 or 1 and bind below arithmetic.
 Diagnostics report the source line and column.
+
+Use multiline `If`, `ElseIf`, `Else` and `EndIf` for branches.
+`While` tests before its body and closes with `Wend`. `Repeat` tests
+after its body with `Until`, or loops with `ForEver`. A condition is true
+when its value is nonzero. `Break` leaves the innermost loop and `Continue`
+moves to its condition. A conditional `ProcedureReturn` exits immediately.
+Blocks nest 16 levels deep. Declare `Protected` variables outside blocks.
+
+Press Ctrl+C to stop a running loop. It works through the native keyboard,
+UART, and the network console for editor runs. A saved PMF accepts Ctrl+C
+through the native keyboard or UART and returns -1 on cancellation.
+Send the next command after the prompt returns.
 
 `Inkey()` polls the native Zentaji keyboard once without waiting. It returns
 0 when no press is ready, ASCII 32 to 126 for printable text, or 256 plus
 the USB HID usage for other keys. For example, Right Arrow is 335.
 Each call checks up to 32 queued events and skips key releases, auto-repeat,
 modifier-only events, Ctrl/Alt/GUI chords and non-ASCII text. It works in
-Forge expressions, editor runs and saved PMF programs. It reads the machine
-keyboard, so UART and network input remain with the monitor. Each run starts
-with a fresh keyboard focus and returns it when the program exits.
+Forge expressions, editor runs and saved PMF programs. It reads the
+machine keyboard. Each run starts with a fresh keyboard focus and returns
+it when the program exits.
 
 @FRAG
 forge print Inkey()

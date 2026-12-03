@@ -10,13 +10,25 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 
 ; Zentaji v1 scalar instruction fields. The native compiler check verifies
 ; these encodings against tools/zentaji/opcodes.py.
-#ZF_LIQ=$34
 #ZF_ADD=$10
 #ZF_SUB=$11
 #ZF_MUL=$1D
+#ZF_CMP=$23
+#ZF_LI=$28
+#ZF_LIQ=$34
+#ZF_LDM=$66
+#ZF_STM=$67
+#ZF_BEQ=$80
+#ZF_BNE=$81
+#ZF_DJNZ=$95
+#ZF_JMP=$9A
 #ZF_CALL=$9B
 #ZF_JR=$9C
-#ZF_KEY_SAVE=14
+#ZF_CALLR=$9D
+#ZF_LINK_SAVE=14
+
+; A comparison token is 128 plus its native CMP condition.
+#ZF_COMPARE=128
 
 Structure ZfVariable
  start.i
@@ -119,31 +131,45 @@ Procedure.i ZfAlu(op.i,rd.i,ra.i,rb.i)
  ProcedureReturn ZfEmit(op|(rd<<8)|(ra<<16)|(rb<<24))
 EndProcedure
 
-Procedure.i ZfEmitKeyPoll(destination.i)
+; Pending branches use a biased byte offset, with zero marking the end
+; of a chain. Before relocation the high word holds the preceding site.
+Procedure.i ZfEmitPending(word.q,link.i)
+ Protected offset.i=zfUsed
+ If ZfEmit(word|(link<<32))=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn offset+8
+EndProcedure
+
+Procedure ZfPatchBranch(offset.i,target.i)
+ Protected word.q=PeekQ(zfCode+offset)&$FFFFFFFF
+ PokeQ(zfCode+offset,word|(((target-offset)/8)<<32))
+EndProcedure
+
+Procedure ZfPatchChain(link.i,target.i)
  Protected offset.i
- If ZfAlu(#ZF_ADD,#ZF_KEY_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
- offset=zfUsed
- ; Until relocation, the high word points to the previous call site.
- If ZfEmit(#ZF_CALL|(254<<8)|(zfKeyCallSite<<32))=0 : ProcedureReturn 0 : EndIf
- zfKeyCallSite=offset+8
- If ZfAlu(#ZF_ADD,254,#ZF_KEY_SAVE,0)=0 : ProcedureReturn 0 : EndIf
+ While link<>0
+  offset=link-8
+  link=PeekQ(zfCode+offset)>>32
+  ZfPatchBranch(offset,target)
+ Wend
+EndProcedure
+
+Procedure.i ZfEmitKeyPoll(destination.i)
+ If ZfAlu(#ZF_ADD,#ZF_LINK_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
+ zfKeyCallSite=ZfEmitPending(#ZF_CALL|(254<<8),zfKeyCallSite)
+ If zfKeyCallSite=0 : ProcedureReturn 0 : EndIf
+ If ZfAlu(#ZF_ADD,254,#ZF_LINK_SAVE,0)=0 : ProcedureReturn 0 : EndIf
  ProcedureReturn ZfAlu(#ZF_ADD,destination,1,0)
 EndProcedure
 
-Procedure.i ZfAppendKeyPoll()
- Protected begin.i=ZfKeyTemplate(0),bytes.i=ZfKeyTemplate(1)-begin
- Protected routine.i=zfUsed,link.i=zfKeyCallSite,offset.i,word.q
- If bytes<=0 Or (bytes&7)<>0 : ProcedureReturn ZfFail("invalid keyboard routine") : EndIf
+Procedure.i ZfCopyRoutine(begin.i,finish.i,link.i)
+ Protected bytes.i=finish-begin,routine.i=zfUsed,offset.i
+ If bytes<=0 Or (bytes&7)<>0 : ProcedureReturn ZfFail("invalid generated runtime routine") : EndIf
  If bytes>zfCapacity-zfUsed : ProcedureReturn ZfFail("generated code is too large") : EndIf
  For offset=0 To bytes-8 Step 8
   PokeQ(zfCode+routine+offset,PeekQ(begin+offset))
  Next
  zfUsed=zfUsed+bytes
- While link<>0
-  offset=link-8 : word=PeekQ(zfCode+offset)
-  link=word>>32
-  PokeQ(zfCode+offset,(word&$FFFFFFFF)|(((routine-offset)/8)<<32))
- Wend
+ ZfPatchChain(link,routine)
  ProcedureReturn 1
 EndProcedure
 
@@ -185,11 +211,35 @@ EndProcedure
 ; '(' is a stack barrier. Unary '-' is represented by '~' on this stack.
 Procedure.i ZfPrecedence(c.i)
  Select c
-  Case 126 : ProcedureReturn 3
-  Case 42 : ProcedureReturn 2
-  Case 43,45 : ProcedureReturn 1
+  Case 126 : ProcedureReturn 4
+  Case 42 : ProcedureReturn 3
+  Case 43,45 : ProcedureReturn 2
+  Case #ZF_COMPARE To #ZF_COMPARE+7 : ProcedureReturn 1
  EndSelect
  ProcedureReturn 0
+EndProcedure
+
+Procedure.i ZfReadOperator()
+ Protected c.i=ZfByte(),nextByte.i,result.i
+ If c=42 Or c=43 Or c=45 : zfPos=zfPos+1 : ProcedureReturn c : EndIf
+ If c<>60 And c<>61 And c<>62 : ProcedureReturn 0 : EndIf
+ zfPos=zfPos+1 : nextByte=ZfByte()
+ Select c
+  Case 61 : result=#ZF_COMPARE
+  Case 60
+   Select nextByte
+    Case 61 : result=#ZF_COMPARE+7 : zfPos=zfPos+1
+    Case 62 : result=#ZF_COMPARE+1 : zfPos=zfPos+1
+    Default : result=#ZF_COMPARE+2
+   EndSelect
+  Case 62
+   If nextByte=61
+    result=#ZF_COMPARE+3 : zfPos=zfPos+1
+   Else
+    result=#ZF_COMPARE+6
+   EndIf
+ EndSelect
+ ProcedureReturn result
 EndProcedure
 
 Procedure.i ZfPush(c.i)
@@ -208,12 +258,15 @@ Procedure.i ZfReduce()
  EndIf
  If c=40 : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
+ zfValues=zfValues-1
+ If c>=#ZF_COMPARE
+  ProcedureReturn ZfEmit(#ZF_CMP|(left<<8)|(left<<16)|(right<<24)|((c-#ZF_COMPARE)<<32))
+ EndIf
  Select c
   Case 43 : op=#ZF_ADD
   Case 45 : op=#ZF_SUB
   Case 42 : op=#ZF_MUL
  EndSelect
- zfValues=zfValues-1
  ProcedureReturn ZfAlu(op,left,left,right)
 EndProcedure
 
@@ -257,13 +310,14 @@ Procedure.i ZfExpression(destination.i)
    If zfOps=0 : ProcedureReturn ZfFail("unexpected closing parenthesis") : EndIf
    zfOps=zfOps-1 : zfPos=zfPos+1
   Else
-   If c<>43 And c<>45 And c<>42 : ProcedureReturn ZfFail("expected +, -, *, or end of expression") : EndIf
+   c=ZfReadOperator()
+   If c=0 : ProcedureReturn ZfFail("expected arithmetic, comparison, or end of expression") : EndIf
    While zfOps>0
     If ZfPrecedence(zfOperators[zfOps-1])<ZfPrecedence(c) : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If ZfPush(c)=0 : ProcedureReturn 0 : EndIf
-   zfPos=zfPos+1 : need=1
+   need=1
   EndIf
  Wend
  If need<>0 : ProcedureReturn ZfFail("expression ends before an operand") : EndIf
@@ -296,13 +350,24 @@ Procedure.i ZfAssignment(declare.i)
  ProcedureReturn 1
 EndProcedure
 
-; A program has exactly one returning Procedure.q Main(). Immediate mode
-; compiles one expression using the same emitter and the same return ABI.
-Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i)
+XIncludeFile "Zentaji/Forge/control.pbi"
+
+; Prefer a named assignment when a local overlaps a block keyword.
+Procedure.i ZfBodyStatement()
+ Protected start.i=zfPos,assignment.i
+ If ZfName()<>0 : assignment=ZfTake(61) : EndIf
+ zfPos=start
+ If assignment<>0 : ProcedureReturn ZfAssignment(0) : EndIf
+ ProcedureReturn ZfControlStatement()
+EndProcedure
+
+; Entry remains a returning Procedure.q Main(). Only in-memory RUN may
+; bind a monitor service. Independently saved programs have their own leaf.
+Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0)
  Protected nextLine.i,phase.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
- zfKeyCallSite=0
+ zfKeyCallSite=0 : zfLoopCallSite=0 : zfBlockDepth=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -328,11 +393,16 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i)
      Case 1
       If ZfKeyword("procedurereturn")<>0
        If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
-       phase=2
+       If zfBlockDepth=0
+        phase=2
+       ElseIf ZfEmit(#ZF_JR|(254<<8))=0
+        ProcedureReturn 0
+       EndIf
       ElseIf ZfKeyword("protected")<>0
+       If zfBlockDepth<>0 : ProcedureReturn ZfFail("Protected requires the outer procedure body") : EndIf
        If ZfAssignment(1)=0 : ProcedureReturn 0 : EndIf
       Else
-       If ZfAssignment(0)=0 : ProcedureReturn 0 : EndIf
+       If ZfBodyStatement()=0 : ProcedureReturn 0 : EndIf
       EndIf
      Case 2
       If ZfKeyword("endprocedure")=0 Or ZfLineDone()=0 : ProcedureReturn ZfFail("expected EndProcedure after ProcedureReturn") : EndIf
@@ -344,11 +414,19 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i)
    zfPos=nextLine : zfLine=zfLine+1
   Wend
   zfLineStart=zfPos
+  If zfBlockDepth<>0 : ProcedureReturn ZfFail("program ends with an open control block") : EndIf
   If phase<>3 : ProcedureReturn ZfFail("program requires Procedure.q Main(), ProcedureReturn, and EndProcedure") : EndIf
  EndIf
  If ZfEmit(#ZF_JR|(254<<8))=0 : ProcedureReturn 0 : EndIf
  If zfKeyCallSite<>0
-  If ZfAppendKeyPoll()=0 : ProcedureReturn 0 : EndIf
+  If ZfCopyRoutine(ZfKeyTemplate(0),ZfKeyTemplate(1),zfKeyCallSite)=0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If zfLoopCallSite<>0
+  If service<>0
+   If ZfAppendResidentPoll(service)=0 : ProcedureReturn 0 : EndIf
+  ElseIf ZfCopyRoutine(ZfLoopTemplate(0),ZfLoopTemplate(1),zfLoopCallSite)=0
+   ProcedureReturn 0
+  EndIf
  EndIf
  ProcedureReturn zfUsed
 EndProcedure
