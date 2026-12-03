@@ -81,8 +81,9 @@ Anvil's `forge` command opens the guest editor. From an unattended UART
 session, `forge print 2+2`, `forge load PROGRAM.ZEN`, `forge run`, and
 `forge compile PROGRAM.PMF` leave the normal Anvil prompt available. The
 compiler emits Zentaji scalar instructions for an integer PureMetal core.
-Immediate expressions and editor runs call the compiler's own native
-leaf code. Saved PMFBOOT v2 files use Anvil's validated payload loader.
+Immediate expressions and editor runs execute native Zentaji code.
+Programs can define named quad procedures. Saved PMFBOOT v2 files use
+Anvil's validated payload loader.
 The host compiler builds the monitor image.
 The running guest compiles editor input and files using its own CPU.
 

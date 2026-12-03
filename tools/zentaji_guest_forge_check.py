@@ -88,6 +88,31 @@ EndProcedure
 """
 
 
+PROCEDURES_SOURCE = b"""Procedure.q Bump(value.q)
+ Protected local.q = value + 1
+ ProcedureReturn Add(local,2)
+EndProcedure
+Procedure.q Main()
+ Protected local.q = 39
+ ProcedureReturn Bump(local) + Add(-1,0) + 1
+EndProcedure
+Procedure.q Add(first.q,second.q)
+ If second = 0
+  ProcedureReturn first
+ EndIf
+ ProcedureReturn first + second
+EndProcedure
+"""
+NESTED_WAIT_SOURCE = b"""Procedure.q Main()
+ ProcedureReturn Pause(30000)+50
+EndProcedure
+Procedure.q Pause(milliseconds.q)
+ Delay(milliseconds)
+ ProcedureReturn 42
+EndProcedure
+"""
+
+
 def check_container(container, encode):
     magic, version, header, load, entry, size, bss, bss_size, flags, reserved = (
         struct.unpack_from("<8sIIQQQQQII", container)
@@ -137,7 +162,7 @@ def main():
     metadata = json.loads(Path(str(image) + ".boot.json").read_text())
     assert digest == metadata["image_sha256"]
 
-    disk = exfat.build(4096, cluster_shift=1)
+    disk = exfat.build(4096, cluster_shift=2)
     exfat.seed_file(disk, SOURCE, "SOURCE.ZEN")
     fixture = Fixture(
         ram_size=128 << 20,
@@ -159,7 +184,7 @@ def main():
 
     executable = tools / ("zenwin.exe" if sys.platform == "win32" else "zenwin")
     process = subprocess.Popen(
-        [str(executable), str(machine), "--headless", "--live", "--max", "2000000000",
+        [str(executable), str(machine), "--headless", "--live", "--mute", "--max", "2000000000",
          "--live-seconds", "150", "--serial-listen", "0", "--screenshot", str(out / "frame.png")],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
@@ -318,6 +343,18 @@ def main():
         interrupt("forge run", b"forge run\r\n", "Forge run cancelled.")
         interrupt("boot WAIT.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
         command("echo DELAY INPUT RESTORED", "DELAY INPUT RESTORED")
+
+        set_editor(PROCEDURES_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile PROC.PMF", None)
+        command("boot PROC.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(NESTED_WAIT_SOURCE)
+        assert "Forge wrote " in command("forge compile NESTED.PMF", None)
+        interrupt("forge run", b"forge run\r\n", "Forge run cancelled.")
+        interrupt("boot NESTED.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
+        command("echo PROCEDURE INPUT RESTORED", "PROCEDURE INPUT RESTORED")
+        command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
+        command("forge sound off", "Forge sound idle")
 
         client.socket.sendall(b"halt\r")
         assert process.wait(timeout=30) == 0

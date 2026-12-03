@@ -7,6 +7,8 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_TEMP_FIRST=48
 #ZF_TEMPS=32
 #ZF_OPERATORS=64
+#ZF_BLOCK_MAX=16
+#ZF_LOOP_COUNTER=80
 
 ; Zentaji v1 scalar instruction fields. The native compiler check verifies
 ; these encodings against tools/zentaji/opcodes.py.
@@ -38,7 +40,7 @@ Global Dim zfVariables.ZfVariable[#ZF_VARIABLES]
 Global Dim zfOperators.a[#ZF_OPERATORS]
 Global zfSource.i,zfPos.i,zfEnd.i,zfLine.i,zfLineStart.i
 Global zfCode.i,zfCapacity.i,zfUsed.i,zfVariableCount.i,zfValues.i,zfOps.i
-Global zfError.i,zfKeyCallSite.i
+Global zfError.i,zfKeyCallSite.i,zfLoopDepth.i
 
 Procedure.i ZfFail(*reason)
  zfError=*reason
@@ -103,18 +105,39 @@ Procedure.i ZfLineDone()
  ProcedureReturn Bool(zfPos=zfEnd Or ZfByte()=59)
 EndProcedure
 
+Procedure.i ZfNextLine(bytes.i)
+ Protected nextLine.i
+ zfLineStart=zfPos : zfEnd=zfPos
+ While zfEnd<bytes
+  If PeekA(zfSource+zfEnd)=10 Or PeekA(zfSource+zfEnd)=13 : Break : EndIf
+  zfEnd=zfEnd+1
+ Wend
+ nextLine=zfEnd+1
+ If nextLine<bytes And PeekA(zfSource+zfEnd)=13 And PeekA(zfSource+nextLine)=10 : nextLine=nextLine+1 : EndIf
+ ProcedureReturn nextLine
+EndProcedure
+
+Procedure.i ZfSameName(first.i,second.i,bytes.i)
+ Protected i.i
+ For i=0 To bytes-1
+  If ZfLower(PeekA(zfSource+first+i))<>ZfLower(PeekA(zfSource+second+i)) : ProcedureReturn 0 : EndIf
+ Next
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZfNameIs(start.i,bytes.i,*word)
+ Protected i.i
+ For i=0 To bytes-1
+  If ZfLower(PeekA(zfSource+start+i))<>PeekA(*word+i) : ProcedureReturn 0 : EndIf
+ Next
+ ProcedureReturn Bool(PeekA(*word+bytes)=0)
+EndProcedure
+
 Procedure.i ZfFind(start.i,n.i)
- Protected v.i,k.i,a.i,b.i
+ Protected v.i
  For v=0 To zfVariableCount-1
   If zfVariables[v]\length=n
-   k=0
-   While k<n
-    a=ZfLower(PeekA(zfSource+start+k))
-    b=ZfLower(PeekA(zfSource+zfVariables[v]\start+k))
-    If a<>b : Break : EndIf
-    k=k+1
-   Wend
-   If k=n : ProcedureReturn v+16 : EndIf
+   If ZfSameName(start,zfVariables[v]\start,n)<>0 : ProcedureReturn v+16 : EndIf
   EndIf
  Next
  ProcedureReturn 0
@@ -152,6 +175,8 @@ Procedure ZfPatchChain(link.i,target.i)
   ZfPatchBranch(offset,target)
  Wend
 EndProcedure
+
+XIncludeFile "Zentaji/Forge/procedures.pbi"
 
 Procedure.i ZfEmitKeyPoll(destination.i)
  If ZfAlu(#ZF_ADD,#ZF_LINK_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
@@ -256,7 +281,7 @@ Procedure.i ZfReduce()
   right=#ZF_TEMP_FIRST+zfValues-1
   ProcedureReturn ZfAlu(#ZF_SUB,right,0,right)
  EndIf
- If c=40 : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
+ If c=40 Or c=#ZF_CALL_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
  zfValues=zfValues-1
  If c>=#ZF_COMPARE
@@ -270,8 +295,23 @@ Procedure.i ZfReduce()
  ProcedureReturn ZfAlu(op,left,left,right)
 EndProcedure
 
+Procedure.i ZfArgumentBoundary(separator.i)
+ Protected index.i=zfOps-1,*args.ZfArgumentList,n.i
+ *args=@zfArguments[index]
+ n=*args\completed+1
+ If separator=44
+  If n>=zfProcedures[*args\target]\arguments : ProcedureReturn ZfFail("too many arguments for procedure") : EndIf
+  *args\completed=n
+  ProcedureReturn 1
+ EndIf
+ If ZfInvoke(*args\target,*args\base,n)=0 : ProcedureReturn 0 : EndIf
+ zfValues=*args\base+1
+ zfOps=zfOps-1
+ ProcedureReturn 1
+EndProcedure
+
 Procedure.i ZfExpression(destination.i,closingArgument.i=0)
- Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i
+ Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i
  zfValues=0 : zfOps=0
  While ZfLineDone()=0
   c=ZfByte()
@@ -295,23 +335,44 @@ Procedure.i ZfExpression(destination.i,closingArgument.i=0)
      Else
       zfPos=start : n=ZfName()
       If n=0 : ProcedureReturn ZfFail("expected an integer, variable, or parenthesis") : EndIf
-      reg=ZfFind(start,n)
-      If reg=0 : ProcedureReturn ZfFail("unknown variable") : EndIf
-      If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
+      If ZfTake(40)<>0
+       target=ZfFindProcedure(start,n)
+       If target<0 : ProcedureReturn ZfFail("unknown procedure") : EndIf
+       If ZfTake(41)<>0
+        If ZfInvoke(target,zfValues,0)=0 : ProcedureReturn 0 : EndIf
+       Else
+        index=zfOps
+        If ZfPush(#ZF_CALL_MARK)=0 : ProcedureReturn 0 : EndIf
+        zfArguments[index]\target=target : zfArguments[index]\base=zfValues
+        zfArguments[index]\completed=0
+        Continue
+       EndIf
+      Else
+       reg=ZfFind(start,n)
+       If reg=0 : ProcedureReturn ZfFail("unknown variable") : EndIf
+       If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
+      EndIf
      EndIf
     EndIf
     zfValues=zfValues+1 : need=0
    EndIf
-  ElseIf c=41
+  ElseIf c=41 Or c=44
    While zfOps>0
-    If zfOperators[zfOps-1]=40 : Break : EndIf
+    If zfOperators[zfOps-1]=40 Or zfOperators[zfOps-1]=#ZF_CALL_MARK : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If zfOps=0
-    If closingArgument<>0 : Break : EndIf
-    ProcedureReturn ZfFail("unexpected closing parenthesis")
+    If c=41 And closingArgument<>0 : Break : EndIf
+    ProcedureReturn ZfFail("unexpected comma or closing parenthesis")
    EndIf
-   zfOps=zfOps-1 : zfPos=zfPos+1
+   If zfOperators[zfOps-1]=#ZF_CALL_MARK
+    If ZfArgumentBoundary(c)=0 : ProcedureReturn 0 : EndIf
+    need=Bool(c=44)
+   Else
+    If c=44 : ProcedureReturn ZfFail("commas separate procedure arguments") : EndIf
+    zfOps=zfOps-1
+   EndIf
+   zfPos=zfPos+1
   Else
    c=ZfReadOperator()
    If c=0 : ProcedureReturn ZfFail("expected arithmetic, comparison, or end of expression") : EndIf
@@ -367,38 +428,35 @@ EndProcedure
 ; Entry remains a returning Procedure.q Main(). Only in-memory RUN may
 ; bind a monitor service. Independently saved programs have their own leaf.
 Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0)
- Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i
+ Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,i.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
+ zfLoopDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
  If immediate<>0
   If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
+  If ZfEmitReturn(0)=0 : ProcedureReturn 0 : EndIf
  Else
+  If ZfScanProcedures(bytes)=0 : ProcedureReturn 0 : EndIf
+  If zfMainProc<>0
+   If ZfEmit(#ZF_JMP)=0 : ProcedureReturn 0 : EndIf
+  EndIf
   While zfPos<bytes
-   zfLineStart=zfPos
-   zfEnd=zfPos
-   While zfEnd<bytes
-    If PeekA(source+zfEnd)=10 Or PeekA(source+zfEnd)=13 : Break : EndIf
-    zfEnd=zfEnd+1
-   Wend
-   nextLine=zfEnd+1
-   If nextLine<bytes And PeekA(source+zfEnd)=13 And PeekA(source+nextLine)=10 : nextLine=nextLine+1 : EndIf
+   nextLine=ZfNextLine(bytes)
    If ZfLineDone()=0
     Select phase
      Case 0
-      If ZfKeyword("procedure")=0 Or ZfTake(46)=0 Or ZfTake(113)=0 : ProcedureReturn ZfFail("expected Procedure.q Main()") : EndIf
-      ZfSpace()
-      If ZfKeyword("main")=0 Or ZfTake(40)=0 Or ZfTake(41)=0 Or ZfLineDone()=0 : ProcedureReturn ZfFail("expected Procedure.q Main()") : EndIf
+      If ZfReadSignature(0)=0 : ProcedureReturn 0 : EndIf
       phase=1
      Case 1
       If ZfKeyword("procedurereturn")<>0
        If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
        If zfBlockDepth=0
         phase=2
-       ElseIf ZfEmit(#ZF_JR|(254<<8))=0
+       ElseIf ZfEmitReturn(0)=0
         ProcedureReturn 0
        EndIf
       ElseIf ZfKeyword("protected")<>0
@@ -409,18 +467,21 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
       EndIf
      Case 2
       If ZfKeyword("endprocedure")=0 Or ZfLineDone()=0 : ProcedureReturn ZfFail("expected EndProcedure after ProcedureReturn") : EndIf
-      phase=3
-     Case 3
-      ProcedureReturn ZfFail("unexpected source after EndProcedure")
+      If ZfEmitReturn(0)=0 : ProcedureReturn 0 : EndIf
+      phase=0
     EndSelect
    EndIf
    zfPos=nextLine : zfLine=zfLine+1
   Wend
   zfLineStart=zfPos
   If zfBlockDepth<>0 : ProcedureReturn ZfFail("program ends with an open control block") : EndIf
-  If phase<>3 : ProcedureReturn ZfFail("program requires Procedure.q Main(), ProcedureReturn, and EndProcedure") : EndIf
+  If phase<>0 : ProcedureReturn ZfFail("procedure requires ProcedureReturn and EndProcedure") : EndIf
+  For i=0 To zfProcedureCount-1
+   If zfProcedures[i]\entry<0 : ProcedureReturn ZfFail("procedure has no body") : EndIf
+   ZfPatchChain(zfProcedures[i]\calls,zfProcedures[i]\entry)
+  Next
+  If zfMainProc<>0 : ZfPatchBranch(0,zfProcedures[zfMainProc]\entry) : EndIf
  EndIf
- If ZfEmit(#ZF_JR|(254<<8))=0 : ProcedureReturn 0 : EndIf
  If zfKeyCallSite<>0
   If ZfCopyRoutine(ZfKeyTemplate(0),ZfKeyTemplate(1),zfKeyCallSite)=0 : ProcedureReturn 0 : EndIf
  EndIf

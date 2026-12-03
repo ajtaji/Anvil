@@ -473,9 +473,24 @@ boot ANSWER.PMF
 
 The editor also accepts source lines directly. Use `list` to see the
 current buffer and `load <path>` to replace it from disk. Quote paths with
-spaces. The editor accepts up to 8192 ASCII bytes. The compiler accepts a
-single `Procedure.q Main()` with initialized `Protected` quad variables,
-assignments and a final `ProcedureReturn` in the outer procedure body.
+spaces. The editor accepts up to 8192 ASCII bytes. A program can define
+up to 16 named `Procedure.q` routines, including one parameterless
+`Main()` in any position. End each procedure with a final outer
+`ProcedureReturn` and `EndProcedure`. Procedures have their own
+initialized `Protected` variables and up to eight by-value quad parameters.
+Call a procedure in an expression. Arguments evaluate left to right and
+can themselves contain calls. Procedure names match regardless of case.
+Recursive calls and calls to Main are rejected.
+
+@FRAG
+Procedure.q Twice(value.q)
+  ProcedureReturn value * 2
+EndProcedure
+Procedure.q Main()
+  ProcedureReturn Twice(21)
+EndProcedure
+@ENDFRAG
+
 Expressions accept decimal and dollar-prefixed hexadecimal integers,
 parentheses, unary signs, addition, subtraction and multiplication.
 Arithmetic wraps to 64 bits. Signed comparisons `=`, `<>`, `<`, `<=`,

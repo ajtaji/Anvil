@@ -139,11 +139,9 @@ zf_loop_poll_end:
  EndASM
 EndProcedure
 
-#ZF_BLOCK_MAX=16
 #ZF_BLOCK_IF=1
 #ZF_BLOCK_WHILE=2
 #ZF_BLOCK_REPEAT=3
-#ZF_LOOP_COUNTER=80
 #ZF_LOOP_INTERVAL=64
 
 Structure ZfBlock
@@ -154,7 +152,7 @@ Structure ZfBlock
  continues.i
 EndStructure
 
-Global Dim zfBlocks.ZfBlock[#ZF_BLOCK_MAX-1]
+Global Dim zfBlocks.ZfBlock[#ZF_BLOCK_MAX]
 Global zfBlockDepth.i,zfLoopCallSite.i,zfDelayCallSite.i
 
 Procedure.i ZfPushBlock(kind.i)
@@ -206,6 +204,7 @@ EndProcedure
 Procedure.i ZfOpenLoop(kind.i)
  Protected *block.ZfBlock,counter.i
  If ZfPushBlock(kind)=0 : ProcedureReturn 0 : EndIf
+ zfLoopDepth=zfLoopDepth+1
  counter=#ZF_LOOP_COUNTER+zfBlockDepth-1
  If ZfEmit(#ZF_LI|(counter<<8)|(#ZF_LOOP_INTERVAL<<32))=0 : ProcedureReturn 0 : EndIf
  *block=@zfBlocks[zfBlockDepth-1] : *block\start=zfUsed
@@ -223,7 +222,7 @@ Procedure.i ZfBackedge(counter.i,target.i)
  If ZfAlu(#ZF_ADD,254,#ZF_LINK_SAVE,0)=0 : ProcedureReturn 0 : EndIf
  If ZfEmitBranchTo(#ZF_BEQ|(1<<8),target)=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_LI| (1<<8) | ($FFFFFFFF<<32))=0 : ProcedureReturn 0 : EndIf
- ProcedureReturn ZfEmit(#ZF_JR|(254<<8))
+ ProcedureReturn ZfEmitReturn(1)
 EndProcedure
 
 Procedure.i ZfCloseLoop(kind.i,untilCondition.i)
@@ -242,7 +241,7 @@ Procedure.i ZfCloseLoop(kind.i,untilCondition.i)
  If ZfBackedge(#ZF_LOOP_COUNTER+zfBlockDepth-1,*block\start)=0 : ProcedureReturn 0 : EndIf
  If *block\pending>=0 : ZfPatchBranch(*block\pending,zfUsed) : EndIf
  ZfPatchChain(*block\leaves,zfUsed)
- zfBlockDepth=zfBlockDepth-1
+ zfBlockDepth=zfBlockDepth-1 : zfLoopDepth=zfLoopDepth-1
  ProcedureReturn 1
 EndProcedure
 
@@ -264,6 +263,7 @@ Procedure.i ZfLoopJump(continueLoop.i)
 EndProcedure
 
 Procedure.i ZfDelayStatement()
+ Protected success.i
  If ZfTake(40)=0 : ProcedureReturn ZfFail("expected Delay(milliseconds)") : EndIf
  If ZfExpression(1,1)=0 : ProcedureReturn 0 : EndIf
  If ZfTake(41)=0 Or ZfLineDone()=0 : ProcedureReturn ZfFail("expected one Delay argument and end of line") : EndIf
@@ -272,8 +272,11 @@ Procedure.i ZfDelayStatement()
  If zfDelayCallSite=0 : ProcedureReturn 0 : EndIf
  If ZfAlu(#ZF_ADD,254,#ZF_LINK_SAVE,0)=0 : ProcedureReturn 0 : EndIf
  ; Return the error or cancellation without proceeding to the next statement.
- If ZfEmitBranchTo(#ZF_BEQ|(1<<8),zfUsed+16)=0 : ProcedureReturn 0 : EndIf
- ProcedureReturn ZfEmit(#ZF_JR|(254<<8))
+ success=zfUsed
+ If ZfEmit(#ZF_BEQ|(1<<8))=0 : ProcedureReturn 0 : EndIf
+ If ZfEmitReturn(1)=0 : ProcedureReturn 0 : EndIf
+ ZfPatchBranch(success,zfUsed)
+ ProcedureReturn 1
 EndProcedure
 
 Procedure.i ZfControlStatement()
@@ -301,13 +304,13 @@ EndProcedure
 Procedure.i ZfAppendResidentService(service.i,calls.i)
  Protected offset.i=zfUsed
  If ZfAlu(#ZF_ADD,13,254,0)=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_STM|(13<<8)|(255<<16)|(48<<24)|(2<<32))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_STM|(#ZF_LOOP_COUNTER<<8)|(255<<16)|((#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1)<<24)|(2<<32))=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(13,48,0)=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,0)=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_LIQ|(12<<8))=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(service)=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_CALLR|(12<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_LDM|(#ZF_LOOP_COUNTER<<8)|(255<<16)|((#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1)<<24)|(1<<32))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_LDM|(13<<8)|(255<<16)|(48<<24)|(1<<32))=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,1)=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(13,48,1)=0 : ProcedureReturn 0 : EndIf
  If ZfAlu(#ZF_ADD,254,13,0)=0 Or ZfEmit(#ZF_JR|(254<<8))=0 : ProcedureReturn 0 : EndIf
  ZfPatchChain(calls,offset)
  ProcedureReturn 1

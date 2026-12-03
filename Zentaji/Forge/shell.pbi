@@ -261,15 +261,16 @@ Procedure ZfHelp()
  PrintN("  sprite unload <slot>            release an unused image")
  CompilerEndIf
  PrintN("  exit                            return to Anvil")
- PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
- PrintN("Protected name.q = expression, assignments and ProcedureReturn.")
+ PrintN("Enter source lines directly at forge>. Procedure.q Main() is the entry.")
+ PrintN("Declare helpers with Procedure.q Name(arg.q) and finish with EndProcedure.")
+ PrintN("Use Protected name.q = expression, assignments and ProcedureReturn.")
  PrintN("Blocks: If/ElseIf/Else/EndIf, While/Wend, Repeat/Until/ForEver.")
  PrintN("Break and Continue affect the innermost loop.")
  PrintN("Delay(milliseconds) sleeps on the native timer. Ctrl+C cancels a loop or delay.")
 EndProcedure
 
 CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
-Global Dim zfPlayNotes.ZentajiSoundNote[#ZEN_TONE_MAX_NOTES-1]
+Global Dim zfPlayNotes.ZentajiSoundNote[#ZEN_TONE_MAX_NOTES]
 
 Procedure.i ZfReadNote(*note.ZentajiSoundNote)
  *note\frequency=ParseDec()
