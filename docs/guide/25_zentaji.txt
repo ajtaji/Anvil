@@ -474,20 +474,25 @@ boot ANSWER.PMF
 The editor also accepts source lines directly. Use `list` to see the
 current buffer and `load <path>` to replace it from disk. Quote paths with
 spaces. The editor accepts up to 8192 ASCII bytes. A program can define
-up to 16 named `Procedure.i` or `Procedure.q` routines, including one parameterless
-`Main()` in any position. End each procedure with a final outer
-`ProcedureReturn` and `EndProcedure`. Procedures have their own
-initialized `Protected` variables and up to eight by-value quad parameters.
-Call a procedure in an expression. Arguments evaluate left to right and
-can themselves contain calls. Procedure names match regardless of case.
-Recursive calls and calls to Main are rejected.
+up to 128 named `Procedure.i` or `Procedure.q` routines, including one
+parameterless `Main()` in any position. End each procedure with a final
+outer `ProcedureReturn` and `EndProcedure`. Procedures have their own
+initialized `Protected` variables and up to 15 by-value integer
+parameters. Call a procedure in an expression. Arguments evaluate left
+to right and can themselves contain calls. Procedure names match
+case-insensitively. The compiler refuses recursive calls, calls to
+`Main()`, and call chains whose saved frames exceed 10 KiB.
+
+A trailing parameter can have an integer constant default. Every
+parameter after the first default also needs a default. A call can omit
+these arguments from the end of its argument list.
 
 @FRAG
-Procedure.q Twice(value.q)
+Procedure.q Twice(value.q = 21)
   ProcedureReturn value * 2
 EndProcedure
 Procedure.q Main()
-  ProcedureReturn Twice(21)
+  ProcedureReturn Twice()
 EndProcedure
 @ENDFRAG
 

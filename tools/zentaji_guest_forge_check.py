@@ -636,6 +636,46 @@ EndProcedure
 """
 
 
+TRUTH_SOURCE = b"""XIncludeFile "OPCODES.PBI"
+#ZF_TEMP_FIRST=48
+Global Dim zfTruthValues.a[4]
+Global Dim zfConstValues.q[4]
+Global zfConstantMode.i=1, emitted.q
+Procedure.i ZfEmit(word.q)
+ emitted=word
+ ProcedureReturn 1
+EndProcedure
+XIncludeFile "TRUTH.PBI"
+Procedure.i Main()
+ zfConstValues[0]=-7
+ If ZfTruth(49,48)<>1 Or zfConstValues[1]<>1 Or zfTruthValues[1]<>1
+  ProcedureReturn -1
+ EndIf
+ If ZfTruth(50,48,1)<>1 Or zfConstValues[2]<>0 Or zfTruthValues[2]<>1
+  ProcedureReturn -2
+ EndIf
+ zfConstantMode=0
+ If ZfTruth(49,48)<>1 Or emitted<>$0000000100303123
+  ProcedureReturn -3
+ EndIf
+ If ZfTruth(51,48,1)<>1 Or emitted<>$0000000000303323
+  ProcedureReturn -4
+ EndIf
+ If Wide(1,2,3,4,5,6,7)<>1240
+  ProcedureReturn -5
+ EndIf
+ If Wide(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15)<>1240
+  ProcedureReturn -6
+ EndIf
+ ProcedureReturn 42
+EndProcedure
+#FirstDefault = 2*4
+Procedure.i Wide(a.i,b.i,c.i,d.i,e.i,f.i,g.i,h.i=#FirstDefault,i.i=9,j.i=10,k.i=11,l.i=12,m.i=13,n.i=14,o.i=15)
+ ProcedureReturn a+b*2+c*3+d*4+e*5+f*6+g*7+h*8+i*9+j*10+k*11+l*12+m*13+n*14+o*15
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -656,7 +696,8 @@ def main():
     metadata = json.loads(Path(str(image) + ".boot.json").read_text())
     assert digest == metadata["image_sha256"]
 
-    disk = exfat.build(4096, cluster_shift=3)
+    # Keep all proof files in the root cluster read by the independent oracle.
+    disk = exfat.build(4096, cluster_shift=4)
     exfat.seed_file(disk, SOURCE, "SOURCE.ZEN")
     fixture = Fixture(
         ram_size=128 << 20,
@@ -1017,6 +1058,12 @@ def main():
         command("boot LEXER.PMF", "The payload returned, r1 = $000000000000002A")
         command("boot LEXER.PMF", "The payload returned, r1 = $000000000000002A")
 
+        stage_forge_source("truth.pbi", scratch)
+        set_editor(TRUTH_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile TRUTH.PMF", None)
+        command("boot TRUTH.PMF", "The payload returned, r1 = $000000000000002A")
+
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -1100,10 +1147,14 @@ def main():
         assert lexer.endswith(initial) and struct.unpack_from("<I", lexer, 56)[0] == 1
         assert hashlib.sha256(lexer[128:]).digest() == lexer[64:96]
         assert files["LEXICAL.PBI"] == (ROOT / "Zentaji/Forge/lexical.pbi").read_bytes()
+        truth = files["TRUTH.PMF"]
+        assert struct.unpack_from("<I", truth, 56)[0] == 1
+        assert hashlib.sha256(truth[128:]).digest() == truth[64:96]
+        assert files["TRUTH.PBI"] == (ROOT / "Zentaji/Forge/truth.pbi").read_bytes()
         (out / "guest-encoded.pmf").write_bytes(generated)
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, resident_truth=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

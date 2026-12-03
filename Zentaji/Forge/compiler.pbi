@@ -380,7 +380,7 @@ Procedure.i ZfOpenBool()
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0,condition.i=0,constant.i=0)
+Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0,condition.i=0,constant.i=0,stopAlso.i=0)
  Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i
  zfValues=kept : zfOps=0 : zfBoolDepth=0 : zfTruthMode=condition
  zfConstantMode=Bool(constant<>0)
@@ -481,7 +481,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If zfOps=0
-    If c=stopAt : Break : EndIf
+    If c=stopAt Or c=stopAlso : Break : EndIf
     ProcedureReturn ZfFail("unexpected expression delimiter")
    EndIf
    If marker=#ZF_ARRAY_MARK
@@ -692,6 +692,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
   zfLineStart=zfPos
   If zfBlockDepth<>0 : ProcedureReturn ZfFail("program ends with an open control block") : EndIf
   If phase<>0 : ProcedureReturn ZfFail("procedure requires ProcedureReturn and EndProcedure") : EndIf
+  If ZfCheckStack()=0 : ProcedureReturn 0 : EndIf
   For i=0 To zfProcedureCount-1
    If zfProcedures[i]\entry<0 : ProcedureReturn ZfFail("procedure has no body") : EndIf
    ZfPatchChain(zfProcedures[i]\calls,zfProcedures[i]\entry)

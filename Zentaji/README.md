@@ -88,7 +88,8 @@ limits, signed steps and `Continue` or `Break`. Logical expressions support
 short-circuit `And` and `Or`, plus `XOr`, `Not` and `Bool()`. File-scope
 integer constants can name values and set array dimensions. Scalar globals
 share initialized 64-bit state across procedures for one run.
-Programs can define named quad procedures, share fixed integer arrays and
+Programs can define named quad procedures with trailing integer defaults,
+share fixed integer arrays and
 issue drawing statements on the retained Forge canvas. Use `.a` arrays for
 raw byte buffers with `FileSize`, `FileRead`, and `FileWrite` on Anvil's
 mounted storage. Saved PMFBOOT v2 files use Anvil's validated payload
