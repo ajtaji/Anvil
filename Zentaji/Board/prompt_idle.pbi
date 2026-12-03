@@ -119,6 +119,7 @@ EndProcedure
 ; retain their original 2ms bound. Foreign ownership uses that same safe wait.
 #ZEN_IDLE_SERIAL=$FFFF000000100000
 #ZEN_IDLE_INPUT=$FFFF0000000A0000
+#ZEN_IDLE_KEY_IRQ=1
 #ZEN_IDLE_GRAPHICS=$FFFF0000000E0000
 #ZEN_IDLE_GRAPHICS_LINE=$280
 #ZEN_IDLE_GRAPHICS_BIT=$1000
@@ -155,11 +156,13 @@ Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i,graphicsPending.i=0)
  PokeQ(#ZEN_IDLE_INTC+$200,priority) : PokeQ(#ZEN_IDLE_INTC+$208,route)
  PokeQ(#ZEN_IDLE_INTC+$2C0,priority) : PokeQ(#ZEN_IDLE_INTC+$2C8,route)
  PokeQ(#ZEN_IDLE_INTC+$F008,enabled|wakeMask)
- PokeQ(#ZEN_IDLE_SERIAL+$20,1) : PokeQ(#ZEN_IDLE_INPUT+$20,3)
+ ; The command-line provider drains the keyboard FIFO. A pending pointer
+ ; reason belongs to the UI provider and must not keep the prompt awake.
+ PokeQ(#ZEN_IDLE_SERIAL+$20,1) : PokeQ(#ZEN_IDLE_INPUT+$20,#ZEN_IDLE_KEY_IRQ)
  If graphicsWake<>0 : PokeQ(#ZEN_IDLE_GRAPHICS+$20,3) : EndIf
  PokeQ(#ZEN_IDLE_TIMER,Ticks()+period) : PokeQ(#ZEN_IDLE_TIMER+$10,3)
  ; Completion may already be visible when the interrupt is enabled.
- If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 And PeekQ(#ZEN_IDLE_INPUT+$48)=0 And (PeekQ(#ZEN_IDLE_INPUT+$18)&3)=0
+ If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 And PeekQ(#ZEN_IDLE_INPUT+$48)=0 And (PeekQ(#ZEN_IDLE_INPUT+$18)&#ZEN_IDLE_KEY_IRQ)=0
   If graphicsWake=0 Or (PeekQ(#ZEN_IDLE_GRAPHICS+8)&1)<>0 : ZenCpuWait() : EndIf
  EndIf
  If graphicsWake<>0 : PokeQ(#ZEN_IDLE_GRAPHICS+$20,0) : EndIf

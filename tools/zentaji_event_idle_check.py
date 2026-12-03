@@ -29,7 +29,7 @@ Procedure.i Main(scenario.i)
   If PeekQ(#ZEN_IDLE_SERIAL+$48)<>65 Or PeekQ(#ZEN_IDLE_SERIAL+$50)<>0 Or (PeekQ(#ZEN_IDLE_SERIAL+$18)&1)=0 : ProcedureReturn 14 : EndIf
  EndIf
  If scenario=13 : AnvilPromptIdleWaitBind(@TestActiveIdleWait) : EndIf
- If scenario>=14 : AnvilPromptIdleWaitBind(@TestShortIdleWait) : EndIf
+ If scenario=14 Or scenario=15 : AnvilPromptIdleWaitBind(@TestShortIdleWait) : EndIf
  status=ZenCpuStatus() : before=Ticks()
  AnvilSchedulerIdleIfSafe()
  elapsed=Ticks()-before
@@ -40,21 +40,24 @@ Procedure.i Main(scenario.i)
  ElseIf scenario=15
   If elapsed>=TickHz()*2/1000 Or PeekQ(#ZEN_IDLE_TIMER+$30)<>0 : ProcedureReturn 18 : EndIf
   If PeekQ(#ZEN_IDLE_INPUT+$48)<>1 Or (PeekQ(#ZEN_IDLE_INPUT+$18)&1)=0 : ProcedureReturn 19 : EndIf
- ElseIf scenario=0 Or scenario>=11
+ ElseIf scenario=3 Or scenario=16
+  If elapsed<TickHz()*16/1000 Or elapsed>TickHz()*18/1000 Or PeekQ(#ZEN_IDLE_TIMER+$30)<>1 : ProcedureReturn 20 : EndIf
+ ElseIf scenario=0 Or (scenario>=11 And scenario<=13)
   If elapsed<TickHz()*16/1000 Or elapsed>TickHz()*18/1000 Or PeekQ(#ZEN_IDLE_TIMER+$30)<>1 : ProcedureReturn 4 : EndIf
   If scenario=12 And (PeekQ(#ZEN_IDLE_SERIAL+$18)&1)<>0 : ProcedureReturn 15 : EndIf
   If scenario=13 And testRebind<>0 : ProcedureReturn 16 : EndIf
- ElseIf scenario<=5
+ ElseIf scenario<=5 Or scenario=17
   If elapsed>=TickHz()/100 Or PeekQ(#ZEN_IDLE_TIMER+$30)<>0 : ProcedureReturn 5 : EndIf
   If scenario=1 Or scenario=4
    If PeekQ(#ZEN_IDLE_SERIAL+$50)<>1 Or PeekQ(#ZEN_IDLE_SERIAL+$48)<>65 : ProcedureReturn 6 : EndIf
-  ElseIf scenario=2 Or scenario=5
+  ElseIf scenario=2 Or scenario=5 Or scenario=17
    If PeekQ(#ZEN_IDLE_INPUT+$48)<>1 Or (PeekQ(#ZEN_IDLE_INPUT+$18)&1)=0 : ProcedureReturn 7 : EndIf
-  ElseIf scenario=3
-   If PeekQ(#ZEN_IDLE_INPUT+$80)<>11 Or PeekQ(#ZEN_IDLE_INPUT+$88)<>12 Or (PeekQ(#ZEN_IDLE_INPUT+$18)&2)=0 : ProcedureReturn 8 : EndIf
   EndIf
  Else
   If elapsed<TickHz()*2/1000 Or elapsed>TickHz()*4/1000 Or PeekQ(#ZEN_IDLE_TIMER+$30)<>1 : ProcedureReturn 9 : EndIf
+ EndIf
+ If scenario=3 Or scenario>=16
+  If PeekQ(#ZEN_IDLE_INPUT+$80)<>11 Or PeekQ(#ZEN_IDLE_INPUT+$88)<>12 Or (PeekQ(#ZEN_IDLE_INPUT+$18)&2)=0 : ProcedureReturn 8 : EndIf
  EndIf
  If PeekQ(#ZEN_IDLE_INTC+$200)<>config Or PeekQ(#ZEN_IDLE_INTC+$208)<>route Or PeekQ(#ZEN_IDLE_INTC+$2C0)<>0 Or PeekQ(#ZEN_IDLE_INTC+$2C8)<>0 : ProcedureReturn 10 : EndIf
  If PeekQ(#ZEN_IDLE_INTC+$F008)<>2 Or PeekQ(#ZEN_IDLE_INTC+$F010)<>0 Or PeekQ(#ZEN_IDLE_SERIAL+$20)<>serialEnable Or PeekQ(#ZEN_IDLE_INPUT+$20)<>inputEnable : ProcedureReturn 11 : EndIf
@@ -73,15 +76,15 @@ def main():
   built=subprocess.run([str(cc),'--compile',str(src),'-o',str(image)],cwd=ROOT,env=dict(os.environ,PMF_ROOT=str(ROOT)),capture_output=True,text=True,timeout=120)
   assert built.returncode==0,built.stdout+built.stderr
   for owner in (0,1):
-   for scenario in range(16):
+   for scenario in range(18):
     m=I.Fixture(ram_size=1<<20,cores=2,display_modes=[(1,1,60000)]);m.load_image(image.read_bytes())
     pc=m.cores[0].pc;m.cores[0].state='PARKED';c=m.cores[owner];c.pc=pc;c.state='RUNNING';c.r[255]=0xF0000;c.r[1]=scenario
     when=0 if scenario in (4,5,12) else 500000
     if scenario in (1,4,12):m.serial_feed(0,b'A',when)
-    if scenario in (2,5,15):m.input_feed(100000 if scenario==15 else when,'key',4,1,0,0,97)
-    if scenario==3:m.input_feed(when,'mouse',11,12,0,0)
+    if scenario in (2,5,15,17):m.input_feed(100000 if scenario==15 else when,'key',4,1,0,0,97)
+    if scenario in (3,16,17):m.input_feed(when if scenario==3 else 0,'mouse',11,12,0,0)
     observed=runner.execute(m,1000000,td);c=observed.cores[owner]
     assert c.state=='HALTED' and c.r[1]==42,(owner,scenario,c.state,c.r[1],observed.output[-1500:])
     print('PASS core',owner,'scenario',scenario,flush=True)
- print('PASS 32 native event-idle cases: short and standard timer, serial/key/mouse wake, queued input, foreign ownership, legacy wait, IE restoration, stale RX and active rebind refusal')
+ print('PASS 36 native event-idle cases: short and standard timer, serial/key wake, preserved pointer input, foreign ownership, legacy wait, IE restoration, stale RX and active rebind refusal')
 if __name__=='__main__':main()
