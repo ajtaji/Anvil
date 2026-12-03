@@ -4,6 +4,9 @@
 ; No global timer, other core's timer, IRQ enable, route or threshold is changed.
 ; Other users must not access the reserved timer until Release succeeds.
 XIncludeFile "Zentaji/Board/clock.pbi"
+CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+ XIncludeFile "Zentaji/Board/sound.pbi"
+CompilerEndIf
 
 Global zenIdleOwner.i=-1
 Global zenIdlePeriod.q=0
@@ -109,7 +112,9 @@ Procedure.i ZentajiPromptIdleRelease()
 EndProcedure
 
 Procedure HwPromptBoardService()
-  ; No optional board maintenance hook is installed by this backend.
+  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+    ZentajiSoundPump()
+  CompilerEndIf
 EndProcedure
 
 ; Prompt-only event sleep. Borrow only unconfigured interrupt lines and disabled

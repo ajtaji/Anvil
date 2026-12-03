@@ -175,10 +175,50 @@ Procedure ZfHelp()
  PrintN("  load <path> | save <path>        read or write PureMetal source")
  PrintN("  compile <path.pmf>              build the current editor program")
  PrintN("  build <source> <output.pmf>     compile a file without changing the editor")
+ CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+ PrintN("  sound [<Hz> <ms> | off]         play, stop or check a tone")
+ CompilerEndIf
  PrintN("  exit                            return to Anvil")
  PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
  PrintN("Protected name.q = expression, assignment, ProcedureReturn and EndProcedure.")
 EndProcedure
+
+CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+Procedure ZfSound()
+ Protected start.i=gPos,frequency.i,milliseconds.i
+ If gLine[gPos]=0
+  ZentajiSoundPump()
+  If ZentajiSoundOwned()<>0 : PrintN("Forge sound playing")
+  Else : PrintN("Forge sound idle")
+  EndIf
+  ProcedureReturn
+ EndIf
+ gWordAt=gPos
+ While gLine[gPos]<>0 And gLine[gPos]<>32 And gLine[gPos]<>9 : gPos=gPos+1 : Wend
+ gWordLen=gPos-gWordAt
+ SkipSpace()
+ If WordIs("off")<>0 And gLine[gPos]=0
+  If ZentajiSoundStop()<>0 : PrintN("Forge sound idle")
+  Else : PrintN("!! Forge lost the sound device. Its current owner was left alone.")
+  EndIf
+  ProcedureReturn
+ EndIf
+ gPos=start
+ frequency=ParseDec()
+ If gParseOk<>0 And (gLine[gPos]=32 Or gLine[gPos]=9)
+  milliseconds=ParseDec() : SkipSpace()
+  If gParseOk<>0 And gLine[gPos]=0
+   Select ZentajiSoundStart(frequency,milliseconds)
+    Case #ZEN_TONE_OK : PrintN("Forge sound playing") : ProcedureReturn
+    Case #ZEN_TONE_BUSY : PrintN("!! The sound device is already in use.") : ProcedureReturn
+    Case #ZEN_TONE_NO_DEVICE : PrintN("!! No supported Zentaji sound device is available.") : ProcedureReturn
+    Case #ZEN_TONE_REFUSED : PrintN("!! The sound device refused the tone ring.") : ProcedureReturn
+   EndSelect
+  EndIf
+ EndIf
+ PrintN("!! Forge sound expects 20 to 8000 Hz below half the device rate and 1 to 500 ms, or off.")
+EndProcedure
+CompilerEndIf
 
 Procedure.i ZfCommand(interactive.i)
  Protected start.i,pathBytes.i
@@ -189,6 +229,9 @@ Procedure.i ZfCommand(interactive.i)
  gWordAt=start : gWordLen=gPos-start
  SkipSpace()
  If gWordLen=0 : ProcedureReturn 1 : EndIf
+ CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+ If WordIs("sound")<>0 : ZfSound() : ProcedureReturn 1 : EndIf
+ CompilerEndIf
  If WordIs("print")<>0
   ZfRun(@gLine[0]+gPos,gLineLen-gPos,1)
  ElseIf WordIs("add")<>0

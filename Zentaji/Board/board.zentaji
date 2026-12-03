@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 78 ; pmf:build
+#ANVIL_BUILD = 79 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 000411 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 002424 ; pmf:buildtime
 #CAP_TOUCH=0
 #CAP_PWM=0
 #CAP_NET=1
@@ -26,6 +26,7 @@ EnableFloatingPoint
 #CAP_PARALLEL=0
 #ANVIL_PAYLOAD_NET=1
 #SVC_BOARD_ID=5
+#ANVIL_ZENTAJI_FORGE_SOUND=1
 XIncludeFile "Zentaji/Board/console.pbi"
 XIncludeFile "Anvil/Core/state.pbi"
 XIncludeFile "Anvil/Core/input_events.pbi"
@@ -463,6 +464,7 @@ Procedure.i Main(table.i,source.i,context.i)
  PrintN("Type help for the available commands.")
  ZentajiTrailStep($5A07)
  AnvilCommandLoop()
+ ZentajiSoundStop()
  If zeOpen<>0
   If HwLinkClose()=0 : ZentajiPayloadRecoveryFailed($5B08,"Monitor exit failed (0x5B08): Ethernet ownership changed.") : EndIf
  EndIf

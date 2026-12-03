@@ -161,6 +161,9 @@ Procedure.i HwPayloadRun(entry.i,argument.i,stack.i,stackBytes.i)
  UartOff()
  EndIf
  gGoAddr=entry
+ CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+ ZentajiSoundStop()
+ CompilerEndIf
  startUs=HwMicros()
  CompilerIf Defined(ANVIL_ZENTAJI_KEPT_SHOT,#PB_Constant)
  ZentajiKeptBegin()
