@@ -117,6 +117,9 @@ EndProcedure
 ; retain their original 2ms bound. Foreign ownership uses that same safe wait.
 #ZEN_IDLE_SERIAL=$FFFF000000100000
 #ZEN_IDLE_INPUT=$FFFF0000000A0000
+#ZEN_IDLE_GRAPHICS=$FFFF0000000E0000
+#ZEN_IDLE_GRAPHICS_LINE=$280
+#ZEN_IDLE_GRAPHICS_BIT=$1000
 Procedure.i ZentajiPromptEventIdleReady()
  If PeekQ(#ZEN_IDLE_INTC+$200)<>0 Or PeekQ(#ZEN_IDLE_INTC+$208)<>0 Or PeekQ(#ZEN_IDLE_INTC+$2C0)<>0 Or PeekQ(#ZEN_IDLE_INTC+$2C8)<>0 : ProcedureReturn 0 : EndIf
  If (PeekQ(#ZEN_IDLE_SERIAL)&$FFFF)<>17 Or PeekQ(#ZEN_IDLE_SERIAL+$20)<>0 Or (PeekQ(#ZEN_IDLE_SERIAL+8)&$30)<>0 : ProcedureReturn 0 : EndIf
@@ -125,8 +128,8 @@ Procedure.i ZentajiPromptEventIdleReady()
  ProcedureReturn 1
 EndProcedure
 
-Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i)
- Protected status.i,enabled.q,priority.i,route.q,period.q
+Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i,graphicsPending.i=0)
+ Protected status.i,enabled.q,wakeMask.q,priority.i,route.q,period.q,graphicsWake.i
  If HwPromptIdleReady()=0 : ProcedureReturn : EndIf
  status=ZenCpuIrqDisable()
  If HwPromptIdleReady()=0 : ZenCpuSwapStatus(status) : ProcedureReturn : EndIf
@@ -134,20 +137,37 @@ Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i)
   ZenCpuSwapStatus(status) : HwPromptIdleWait() : ProcedureReturn
  EndIf
  enabled=PeekQ(#ZEN_IDLE_INTC+$F008)
+ wakeMask=$4100
  priority=PeekQ(#ZEN_IDLE_INTC+$F010)+1 : route=1<<ZenCpuCoreId()
  period=(TickHz()*intervalUs)/1000000
+ If graphicsPending<>0
+  If (enabled&#ZEN_IDLE_GRAPHICS_BIT)=0 And PeekQ(#ZEN_IDLE_INTC+#ZEN_IDLE_GRAPHICS_LINE)=0 And PeekQ(#ZEN_IDLE_INTC+#ZEN_IDLE_GRAPHICS_LINE+8)=0 And PeekQ(#ZEN_IDLE_GRAPHICS+$20)=0
+   graphicsWake=1 : wakeMask=wakeMask|#ZEN_IDLE_GRAPHICS_BIT
+   PokeQ(#ZEN_IDLE_INTC+#ZEN_IDLE_GRAPHICS_LINE,priority)
+   PokeQ(#ZEN_IDLE_INTC+#ZEN_IDLE_GRAPHICS_LINE+8,route)
+  EndIf
+ EndIf
  ; RX reasons are latched. Acknowledge only an already drained console RX
  ; reason, then recheck its FIFO after arming so an arrival cannot be lost.
  If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 : PokeQ(#ZEN_IDLE_SERIAL+$18,1) : EndIf
  PokeQ(#ZEN_IDLE_INTC+$200,priority) : PokeQ(#ZEN_IDLE_INTC+$208,route)
  PokeQ(#ZEN_IDLE_INTC+$2C0,priority) : PokeQ(#ZEN_IDLE_INTC+$2C8,route)
- PokeQ(#ZEN_IDLE_INTC+$F008,enabled|$4100)
+ PokeQ(#ZEN_IDLE_INTC+$F008,enabled|wakeMask)
  PokeQ(#ZEN_IDLE_SERIAL+$20,1) : PokeQ(#ZEN_IDLE_INPUT+$20,3)
+ If graphicsWake<>0 : PokeQ(#ZEN_IDLE_GRAPHICS+$20,3) : EndIf
  PokeQ(#ZEN_IDLE_TIMER,Ticks()+period) : PokeQ(#ZEN_IDLE_TIMER+$10,3)
- If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 And PeekQ(#ZEN_IDLE_INPUT+$48)=0 And (PeekQ(#ZEN_IDLE_INPUT+$18)&3)=0 : ZenCpuWait() : EndIf
+ ; Completion may already be visible when the interrupt is enabled.
+ If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 And PeekQ(#ZEN_IDLE_INPUT+$48)=0 And (PeekQ(#ZEN_IDLE_INPUT+$18)&3)=0
+  If graphicsWake=0 Or (PeekQ(#ZEN_IDLE_GRAPHICS+8)&1)<>0 : ZenCpuWait() : EndIf
+ EndIf
+ If graphicsWake<>0 : PokeQ(#ZEN_IDLE_GRAPHICS+$20,0) : EndIf
  PokeQ(#ZEN_IDLE_SERIAL+$20,0) : PokeQ(#ZEN_IDLE_INPUT+$20,0)
  PokeQ(#ZEN_IDLE_TIMER+$10,0) : PokeQ(#ZEN_IDLE_TIMER+$18,1) : PokeQ(#ZEN_IDLE_TIMER,zenIdleOldCompare)
  PokeQ(#ZEN_IDLE_INTC+$F008,enabled)
+ If graphicsWake<>0
+  PokeQ(#ZEN_IDLE_INTC+#ZEN_IDLE_GRAPHICS_LINE+8,0)
+  PokeQ(#ZEN_IDLE_INTC+#ZEN_IDLE_GRAPHICS_LINE,0)
+ EndIf
  PokeQ(#ZEN_IDLE_INTC+$208,0) : PokeQ(#ZEN_IDLE_INTC+$200,0)
  PokeQ(#ZEN_IDLE_INTC+$2C8,0) : PokeQ(#ZEN_IDLE_INTC+$2C0,0)
  ZenCpuSwapStatus(status)

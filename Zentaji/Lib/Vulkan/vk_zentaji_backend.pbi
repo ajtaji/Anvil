@@ -12,6 +12,7 @@ XIncludeFile "Zentaji/Board/dma_transfer.pbi"
 Global avkZenQueue.ZentajiGraphicsQueue
 Global avkZenDma.ZentajiDmaTransfer
 Global avkZenUp.i,avkZenHeapBase.i,avkZenHeapBytes.i,avkZenLease.i,avkZenPending.i,avkZenNativeError.i
+Global avkZenPollNoSleep.i
 Global avkZenListActive.i,avkZenListBase.i,avkZenListCount.i,avkZenListIndex.i
 Global Dim avkZenCommand.q[8]
 
@@ -282,7 +283,7 @@ Procedure.i avkZenPollOne()
  Protected result.i
  If avkZenPending=0 : ProcedureReturn 1 : EndIf
  result=ZentajiGraphicsPoll(@avkZenQueue)
- If result=0 And HwPromptIdleReady()<>0
+ If result=0 And avkZenPollNoSleep=0 And HwPromptIdleReady()<>0
   ZentajiGraphicsIdleWait(@avkZenQueue)
   result=ZentajiGraphicsPoll(@avkZenQueue)
  EndIf

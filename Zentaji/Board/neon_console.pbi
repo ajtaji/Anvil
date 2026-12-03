@@ -136,12 +136,14 @@ EndProcedure
 ;16-pixel face fits the measured line box; each dirty row is restored in full.
 ; This is the same public Chrome transaction layer used by the Pi4 monitor.
 ; 1 retired (or no frame), 0 still pending, -1 failed.
-Procedure.i zngRetireFrame()
+Procedure.i zngRetireFrame(waitForDraw.i=0)
  Protected rc.i
  If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
  zngPainting=1
  If znsPresentToken=0
+  avkZenPollNoSleep=Bool(waitForDraw=0)
   rc=NeonVkChromeFinishWithin(0)
+  avkZenPollNoSleep=0
   If rc=#VK_TIMEOUT
    zngPainting=0 : ProcedureReturn 0
   EndIf
@@ -169,7 +171,7 @@ Procedure.i zngDrainFrame()
  Protected stalledSince.q=HwMicros(),now.q
  If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
  For polls=1 To #ANVIL_VK_WAIT_MAX_POLLS
-  result=zngRetireFrame()
+  result=zngRetireFrame(1)
   If result<>0 : ProcedureReturn Bool(result=1) : EndIf
   If znsPresentToken<>0
    If HwPromptIdleReady()=0 : Break : EndIf
@@ -424,8 +426,12 @@ EndProcedure
 ; The prompt checks input between bounded screen turns. Keep its event wait
 ; short while there are queued bytes or a native draw still in flight.
 Procedure ZentajiNeonPromptIdleWait()
+ Protected graphicsPending.i
  If ZentajiNeonConsoleReady()<>0
-  ZentajiPromptEventIdleWaitFor(2000)
+  If avkZenPending<>0 And avkZenQueue\state=3
+   graphicsPending=ZentajiGraphicsOwned(@avkZenQueue)
+  EndIf
+  ZentajiPromptEventIdleWaitFor(2000,graphicsPending)
  Else
   ZentajiPromptEventIdleWait()
  EndIf
