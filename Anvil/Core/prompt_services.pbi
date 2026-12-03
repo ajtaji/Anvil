@@ -17,6 +17,8 @@
 #APS_NET_LINKLOCAL=13
 #APS_HTTP=14
 #APS_TCP=15
+; Query only. A provider can request an extra screen turn while there is work.
+#APS_SCREEN_READY=16
 #APS_ERR_OPERATION=1
 #APS_ERR_ACTIVE=2
 ; KEYBOARD result: 0 none, 1..255 transport byte, 256 accepted normalized
@@ -53,7 +55,7 @@ Procedure.i AnvilPromptServicesPresent() : ProcedureReturn anvil_promptServicesB
 Procedure.i AnvilPromptServicesLastError() : ProcedureReturn anvil_promptServicesError : EndProcedure
 Procedure.i AnvilPromptService(operation.i)
  Protected result.i
- If operation<#APS_POINTER Or operation>#APS_TCP Or operation=#APS_KEYBOARD Or operation=#APS_CLAIM_LOCAL Or operation=#APS_NET_INPUT Or operation=#APS_NET_PUMP
+ If operation<#APS_POINTER Or operation>#APS_SCREEN_READY Or operation=#APS_KEYBOARD Or operation=#APS_CLAIM_LOCAL Or operation=#APS_NET_INPUT Or operation=#APS_NET_PUMP
   anvil_promptServicesError=#APS_ERR_OPERATION : ProcedureReturn -2
  EndIf
  If anvil_promptServicesActive<>0 Or anvil_promptInputsActive<>0 Or anvil_promptPumpActive<>0

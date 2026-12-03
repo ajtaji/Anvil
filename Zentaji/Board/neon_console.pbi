@@ -404,10 +404,15 @@ Procedure.i ZentajiNeonConsoleResume()
  zngSuspended=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
  ProcedureReturn ZentajiNeonConsolePump()
 EndProcedure
-; Screen service retires one native draw per scheduler cycle. While a
-; frame is pending, keep input-aware sleep bounded to a normal device wait.
+Procedure.i ZentajiNeonConsoleReady()
+ If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn Bool(NeonVkChromeFramePending()<>0 Or gConDirty<>0 Or UartMirrorCount()<>0)
+EndProcedure
+
+; The prompt checks input between bounded screen turns. Keep its event wait
+; short while there are queued bytes or a native draw still in flight.
 Procedure ZentajiNeonPromptIdleWait()
- If zngUp<>0 And zngBlanked=0 And zngSuspended=0 And zngFault=0 And NeonVkChromeFramePending()<>0
+ If ZentajiNeonConsoleReady()<>0
   ZentajiPromptEventIdleWaitFor(2000)
  Else
   ZentajiPromptEventIdleWait()
@@ -415,6 +420,7 @@ Procedure ZentajiNeonPromptIdleWait()
 EndProcedure
 
 Procedure.i ZentajiNeonConsoleService(operation.i)
+ If operation=#APS_SCREEN_READY : ProcedureReturn ZentajiNeonConsoleReady() : EndIf
  If operation=#APS_SCREEN
   If ZentajiNeonConsolePump()<>1 : ZentajiPayloadRecoveryFailed($5C01,"Console graphics failed (0x5C01): display ownership or presentation was lost.") : EndIf
  Else

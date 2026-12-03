@@ -76,6 +76,9 @@ EndProcedure
 
 Procedure AnvilPromptServiceOne()
   UartMessageBegin()
+  If anvil_promptServiceSlot<>1 And AnvilPromptService(#APS_SCREEN_READY)=1
+    AnvilPromptService(#APS_SCREEN)
+  EndIf
   Select anvil_promptServiceSlot
     Case 0
       AnvilPromptService(#APS_POINTER)
