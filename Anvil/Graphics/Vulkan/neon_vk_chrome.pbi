@@ -2484,7 +2484,7 @@ EndProcedure
 
 Global nvcQuadLeft.i, nvcQuadTop.i, nvcQuadRight.i, nvcQuadBottom.i
 
-Procedure nvcBoundedQuad(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+Procedure nvcIncludeQuadBounds(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i)
   ; Record ink geometry while emitting the draw's vertices, including font bearings.
   If first = groupFirst
     nvcQuadLeft = x0 : nvcQuadRight = x1
@@ -2495,6 +2495,10 @@ Procedure nvcBoundedQuad(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0
     If y0 < nvcQuadTop : nvcQuadTop = y0 : EndIf
     If y1 > nvcQuadBottom : nvcQuadBottom = y1 : EndIf
   EndIf
+EndProcedure
+
+Procedure nvcBoundedQuad(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+  nvcIncludeQuadBounds(first, groupFirst, x0, y0, x1, y1)
   nvcQuad(first, x0, y0, x1, y1, u0, v0, u1, v1)
 EndProcedure
 
@@ -4105,6 +4109,7 @@ Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, sp
       vv0 = GraphicsF32RatioBits(nvcTTY[entry], nvcAtlasH)
       vv1 = GraphicsF32RatioBits(nvcTTY[entry] + nvcTTH[entry], nvcAtlasH)
       If mapped <> 0
+        nvcIncludeQuadBounds(nvcVertices, first, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], nvcTTMapX1Q8[i], nvcTTMapY1Q8[i])
         nvcSpriteVertexQ8(nvcVertices + 0, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], uv0, vv0)
         nvcSpriteVertexQ8(nvcVertices + 1, nvcTTMapX0Q8[i], nvcTTMapY1Q8[i], uv0, vv1)
         nvcSpriteVertexQ8(nvcVertices + 2, nvcTTMapX1Q8[i], nvcTTMapY1Q8[i], uv1, vv1)
@@ -4121,10 +4126,13 @@ Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, sp
   Next
   If visible = 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
   If mapped <> 0
-    rc = nvcDraw(first, visible * 6, colour)
-  Else
-    rc = nvcDrawQuads(first, visible * 6, colour, 0, 0)
+    ; Mapped vertices use Q8. Round the union outward once per text draw.
+    nvcQuadLeft = nvcTTFixed16Floor(nvcQuadLeft * 256)
+    nvcQuadTop = nvcTTFixed16Floor(nvcQuadTop * 256)
+    nvcQuadRight = -nvcTTFixed16Floor(-nvcQuadRight * 256)
+    nvcQuadBottom = -nvcTTFixed16Floor(-nvcQuadBottom * 256)
   EndIf
+  rc = nvcDrawQuads(first, visible * 6, colour, 0, 0)
   If rc <> #NEON_VK_CHROME_OK : nvcTTErrorStage = 8 : EndIf
   ProcedureReturn rc
 EndProcedure
