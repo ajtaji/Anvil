@@ -2,6 +2,7 @@
 ; payload entry. The generated program executes through Zentaji's CPU.
 XIncludeFile "Zentaji/Forge/compiler.pbi"
 XIncludeFile "Zentaji/Forge/sources.pbi"
+XIncludeFile "Zentaji/Forge/payload.pbi"
 
 Global Dim zfProgram.a[#ZF_EDITOR_BYTES]
 Global Dim zfIncoming.a[#ZF_EDITOR_BYTES]
@@ -11,29 +12,14 @@ Global zfPollLast.q,zfPollInterval.q,zfDelayFailure.i,zfDrawFailure.i
 XIncludeFile "Zentaji/Forge/file_service.pbi"
 
 Procedure.i ZfContainer(source.i,n.i)
- Protected header.i=@zfImage[0],code.i,bytes.i,load.i,stack.i,i.i,flags.i
- code=header+#PMF_HDR_LEN_V2
- bytes=ZfCompile(source,n,code,#ZF_CODE_BYTES,0)
+ Protected header.i=@zfImage[0],bytes.i,flags.i,total.i
+ bytes=ZfCompile(source,n,header+#PMF_HDR_LEN_V2,#ZF_CODE_BYTES,0)
  If bytes=0 : ZfDiagnostic() : ProcedureReturn 0 : EndIf
- load=HwStageAddr()
- stack=((load+bytes+15)&-16)+HwPmfInitialStackBytes()
- If load=0 Or InPayload(load,stack-1)=0
-  PrintN("!! Forge needs a payload window for the code and the initial stack.")
-  ProcedureReturn 0
- EndIf
- For i=0 To #PMF_HDR_LEN_V2-8 Step 8 : PokeQ(header+i,0) : Next
- PokeQ(header+#PMF_OFF_MAGIC,$00544F4F42464D50)
- PokeL(header+#PMF_OFF_VERSION,#PMF_VERSION_V2)
- PokeL(header+#PMF_OFF_HDRLEN,#PMF_HDR_LEN_V2)
- PokeQ(header+#PMF_OFF_LOAD,load) : PokeQ(header+#PMF_OFF_ENTRY,load)
- PokeQ(header+#PMF_OFF_IMGLEN,bytes) : PokeQ(header+#PMF_OFF_BSSBASE,load+bytes)
  flags=#PMF_FLAG_RETURNS
  If zfDrawCallSite<>0 Or zfFileCallSite<>0 : flags=flags|#PMF_FLAG_WANTS_SERVICES : EndIf
- PokeL(header+#PMF_OFF_FLAGS,flags)
- PokeL(header+#PMF_OFF_ARCH,#PMF_ARCH_ZENTAJI) : PokeL(header+#PMF_OFF_TARGET,#PMF_TARGET_ZENTAJI)
- PokeQ(header+#PMF_OFF_STACK,stack)
- Sha256Of(code,bytes,header+#PMF_OFF_SHA)
- ProcedureReturn #PMF_HDR_LEN_V2+bytes
+ total=ZfPmfHeader(header,bytes,flags)
+ If total=0 : PrintN("!! Forge needs a payload window for the code and the initial stack.") : EndIf
+ ProcedureReturn total
 EndProcedure
 
 Procedure.i ZfPollResident()
@@ -165,11 +151,7 @@ Procedure ZfLoad()
 EndProcedure
 
 Procedure.i ZfPmfPath(bytes.i)
- If bytes>=5
-  If gName[bytes-4]=46 And ZfLower(gName[bytes-3])=112 And ZfLower(gName[bytes-2])=109 And ZfLower(gName[bytes-1])=102
-   ProcedureReturn 1
-  EndIf
- EndIf
+ If ZfHasPmfSuffix(@gName[0],bytes)<>0 : ProcedureReturn 1 : EndIf
  PrintN("!! Forge output requires a .pmf path.")
  ProcedureReturn 0
 EndProcedure
@@ -271,6 +253,7 @@ Procedure ZfHelp()
  PrintN("Global Dim name.type[count] gives shared indexed storage. Use name[index].")
  PrintN("Array types: .a, .b, .c, .w, .u, .l, .i, .q. Use .a for raw bytes.")
  PrintN("FileSize(path), FileRead(path,buffer,offset,count), FileWrite(path,buffer,count).")
+ PrintN("PmfWrite(path,buffer,count) saves a bootable native payload.")
  PrintN("Delay(milliseconds) sleeps on the native timer. Ctrl+C cancels a loop or delay.")
  PrintN("In a program use Color(...), Plot(...), Line(...), Circle(...), Fill(...),")
  PrintN("Sprite(...), CanvasClear() and Present() to draw on the Forge canvas.")

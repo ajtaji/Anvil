@@ -16,6 +16,7 @@ Procedure.i ZfFileName(start.i,bytes.i)
  If ZfNameIs(start,bytes,"filesize")<>0 : ProcedureReturn #ZFF_SIZE : EndIf
  If ZfNameIs(start,bytes,"fileread")<>0 : ProcedureReturn #ZFF_READ : EndIf
  If ZfNameIs(start,bytes,"filewrite")<>0 : ProcedureReturn #ZFF_WRITE : EndIf
+ If ZfNameIs(start,bytes,"pmfwrite")<>0 : ProcedureReturn #ZFF_PMF_WRITE : EndIf
  ProcedureReturn 0
 EndProcedure
 

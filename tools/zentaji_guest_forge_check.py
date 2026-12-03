@@ -361,6 +361,85 @@ EndProcedure
 """
 
 
+PMF_GENERATOR = b"""Global Dim text.a[32]
+Global Dim code.a[16]
+Procedure.q LoadWord(offset.q, count.q)
+ Protected at.q = 0
+ Protected value.q = 0
+ While at < count
+  value = value | (text[offset + at] << (at * 8))
+  at = at + 1
+ Wend
+ ProcedureReturn value
+EndProcedure
+Procedure.q StoreWord(offset.q, value.q)
+ Protected at.q = 0
+ While at < 8
+  code[offset + at] = (value >> (at * 8)) & $FF
+  at = at + 1
+ Wend
+ ProcedureReturn 0
+EndProcedure
+Procedure.q Main()
+ Protected bytes.q = FileRead("INPUT.ASM", text, 0, 32)
+ Protected at.q = 7
+ Protected digit.q = 0
+ Protected value.q = 0
+ Protected ignored.q = 0
+ If bytes < 17
+  ProcedureReturn -20
+ EndIf
+ If LoadWord(0, 7) <> $202C317220494C
+  ProcedureReturn -21
+ EndIf
+ While at < bytes
+  digit = text[at] - 48
+  If digit < 0
+   Break
+  EndIf
+  If digit > 9
+   Break
+  EndIf
+  value = value * 10 + digit
+  If value > 2147483647
+   ProcedureReturn -22
+  EndIf
+  at = at + 1
+ Wend
+ If at = 7
+  ProcedureReturn -23
+ EndIf
+ If bytes - at <> 9
+  ProcedureReturn -24
+ EndIf
+ If LoadWord(at, 8) <> $3435327220524A0A
+  ProcedureReturn -25
+ EndIf
+ If text[at + 8] <> 10
+  ProcedureReturn -25
+ EndIf
+ ignored = StoreWord(0, $128 | (value << 32))
+ ignored = StoreWord(8, $FE9C)
+ If PmfWrite("TARGET.PMF", code, 16) <> 16
+  ProcedureReturn -26
+ EndIf
+ If PmfWrite("TARGET.PMF", code, 15) <> -8
+  ProcedureReturn -27
+ EndIf
+ If PmfWrite("TARGET.PMF", code, 24) <> -8
+  ProcedureReturn -28
+ EndIf
+ If PmfWrite("TARGET.PMF", code, 0) <> -8
+  ProcedureReturn -29
+ EndIf
+ If PmfWrite("BAD.BIN", code, 16) <> -8
+  ProcedureReturn -30
+ EndIf
+ ProcedureReturn value
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -651,6 +730,24 @@ def main():
             assert "!!" not in command(f"rm {path}", None)
         for path in ("PROJECT/lib", "PROJECT"):
             assert "!!" not in command(f"rmdir {path}", None)
+
+        set_editor(b"LI r1, 73\nJR r254\n")
+        command("forge save INPUT.ASM", "Forge source saved")
+        set_editor(PMF_GENERATOR)
+        command("forge run", "Forge result 73")
+        command("boot TARGET.PMF", "The payload returned, r1 = $0000000000000049")
+        assert "!!" not in command("rename TARGET.PMF EDIT73.PMF", None)
+        assert "Forge wrote " in command("forge compile GENERATE.PMF", None)
+
+        set_editor(b"LI r1, 42\nJR r254\n")
+        command("forge save INPUT.ASM", "Forge source saved")
+        command("boot GENERATE.PMF", "The payload returned, r1 = $000000000000002A")
+        command("boot TARGET.PMF", "The payload returned, r1 = $000000000000002A")
+
+        set_editor(b"LI r1, 2147483648\nJR r254\n")
+        command("forge save INPUT.ASM", "Forge source saved")
+        command("boot GENERATE.PMF", "The payload returned, r1 = $FFFFFFFFFFFFFFEA")
+        command("boot TARGET.PMF", "The payload returned, r1 = $000000000000002A")
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -696,9 +793,19 @@ def main():
         assert files["BIG.ZEN"] == b";" + b" " * 8749 + b"\n" + SOURCE
         assert files["FULL1.ZEN"] == files["FULL2.ZEN"] == b";" + b" " * 32511
         assert files["BIG.PMF"] == files["OUT.PMF"]
+        assert "BAD.BIN" not in files
+        for name, value in (("EDIT73.PMF", 73), ("TARGET.PMF", 42)):
+            image = files[name]
+            assert struct.unpack_from("<8sII", image) == (b"PMFBOOT\0", 2, 128)
+            load, entry, length, bss, bss_length, flags = struct.unpack_from("<QQQQQI", image, 16)
+            assert (entry, length, bss, bss_length, flags) == (load, 16, load + 16, 0, 1)
+            assert struct.unpack_from("<IIQ", image, 96) == (2, 1, ((load + 31) & -16) + 16384)
+            expected = struct.pack("<QQ", encode("LI", rd=1, imm32=value), encode("JR", ra=254))
+            assert image[128:] == expected
+            assert image[64:96] == hashlib.sha256(expected).digest()
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

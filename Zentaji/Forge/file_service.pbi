@@ -1,9 +1,12 @@
 XIncludeFile "Zentaji/Forge/file_abi.pbi"
 
+; An editor run can be executing from zfImage when it calls PmfWrite.
+Global Dim zfPackedImage.q[(#PMF_HDR_LEN_V2+#ZF_ARRAY_BYTES)/8]
+
 Procedure.i ZfProgramFile(kind.i,path.i,pathBytes.i,buffer.i,bufferBytes.i,offset.i,count.i)
- Protected i.i,c.i,result.i,size.i
+ Protected i.i,c.i,result.i,size.i,image.i,bytes.i=count
  Dim name.a[#ZFF_PATH_BYTES]
- If kind<#ZFF_SIZE Or kind>#ZFF_WRITE : ProcedureReturn #ZFF_BAD : EndIf
+ If kind<#ZFF_SIZE Or kind>#ZFF_PMF_WRITE : ProcedureReturn #ZFF_BAD : EndIf
  If path=0 Or pathBytes<1 Or pathBytes>#ZFF_PATH_BYTES : ProcedureReturn #ZFF_BAD : EndIf
  If kind<>#ZFF_SIZE
   If buffer=0 Or bufferBytes<1 Or bufferBytes>#ZF_ARRAY_BYTES Or offset<0 Or count<0 Or count>bufferBytes
@@ -19,9 +22,19 @@ Procedure.i ZfProgramFile(kind.i,path.i,pathBytes.i,buffer.i,bufferBytes.i,offse
  Next
  If i=0 Or i>=pathBytes : ProcedureReturn #ZFF_BAD : EndIf
  name[i]=0
+ If kind=#ZFF_PMF_WRITE
+  If count<8 Or (count&7)<>0 Or ZfHasPmfSuffix(@name[0],i)=0 : ProcedureReturn #ZFF_BAD : EndIf
+ EndIf
  If HwStorageUp()=0 : ProcedureReturn #ZFF_NO_STORAGE : EndIf
- If kind=#ZFF_WRITE
-  If SvcFileWriteAll(@name[0],buffer,count)<>1 : ProcedureReturn #ZFF_IO : EndIf
+ If kind=#ZFF_PMF_WRITE
+  image=@zfPackedImage[0]
+  For i=0 To count-1 : PokeA(image+#PMF_HDR_LEN_V2+i,PeekA(buffer+i)) : Next
+  bytes=ZfPmfHeader(image,count,#PMF_FLAG_RETURNS)
+  If bytes=0 : ProcedureReturn #ZFF_IMAGE : EndIf
+  buffer=image
+ EndIf
+ If kind>=#ZFF_WRITE
+  If SvcFileWriteAll(@name[0],buffer,bytes)<>1 : ProcedureReturn #ZFF_IO : EndIf
   ProcedureReturn count
  EndIf
  If SvcFileOpen(@name[0])<>1 : ProcedureReturn #ZFF_IO : EndIf
