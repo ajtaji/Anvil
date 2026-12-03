@@ -153,6 +153,7 @@ Structure ZfBlock
  leaves.i
  continues.i
  iterator.i
+ iteratorStorage.i
  stepStart.i
  stepEnd.i
  stepLine.i
@@ -311,7 +312,7 @@ Procedure.i ZfControlStatement()
  If ZfKeyword("forever")<>0 : ProcedureReturn ZfCloseLoop(#ZF_BLOCK_REPEAT,0) : EndIf
  If ZfKeyword("break")<>0 : ProcedureReturn ZfLoopJump(0) : EndIf
  If ZfKeyword("continue")<>0 : ProcedureReturn ZfLoopJump(1) : EndIf
- ProcedureReturn ZfAssignment(0)
+ ProcedureReturn ZfAssignment()
 EndProcedure
 
 ; A monitor service can clobber all ABI scratch registers. Preserve

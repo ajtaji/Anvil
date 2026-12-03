@@ -33,8 +33,8 @@ EndProcedure
 
 Procedure.i ZfReadSignature(record.i)
  Protected n.i,start.i,entry.i,index.i,isMain.i,i.i
- If ZfKeyword("procedure")=0 Or ZfTake(46)=0 Or ZfTake(113)=0
-  ProcedureReturn ZfFail("expected Procedure.q Name(...)")
+ If ZfKeyword("procedure")=0 Or ZfIntType()=0
+  ProcedureReturn ZfFail("expected Procedure.i or Procedure.q Name(...)")
  EndIf
  ZfSpace()
  start=zfPos : n=ZfName()
@@ -42,7 +42,7 @@ Procedure.i ZfReadSignature(record.i)
  index=ZfFindProcedure(start,n)
  isMain=ZfNameIs(start,n,"main")
  If record<>0
-  If index>=0 Or ZfFindArray(start,n)>=0 : ProcedureReturn ZfFail("procedure is already defined") : EndIf
+  If index>=0 Or ZfFindStorage(start,n)>=0 : ProcedureReturn ZfFail("procedure is already defined") : EndIf
   If ZfNameIs(start,n,"inkey")<>0 Or ZfNameIs(start,n,"delay")<>0 Or ZfDrawingName(start,n)<>0
    ProcedureReturn ZfFail("this procedure name is reserved")
   EndIf
@@ -56,7 +56,7 @@ Procedure.i ZfReadSignature(record.i)
    entry=zfPos : i=ZfName()
    If i=0 : ProcedureReturn ZfFail("expected parameter name") : EndIf
    If ZfFind(entry,i)<>0 Or ZfFindArray(entry,i)>=0 : ProcedureReturn ZfFail("parameter is already declared") : EndIf
-   If ZfTake(46)=0 Or ZfTake(113)=0 : ProcedureReturn ZfFail("parameters require .q") : EndIf
+   If ZfIntType()=0 : ProcedureReturn ZfFail("parameters require .i or .q") : EndIf
    If zfVariableCount>=#ZF_PARAMETERS : ProcedureReturn ZfFail("at most eight parameters are supported") : EndIf
    zfVariables[zfVariableCount]\start=entry : zfVariables[zfVariableCount]\length=i
    zfVariableCount=zfVariableCount+1
@@ -85,15 +85,15 @@ EndProcedure
 Procedure.i ZfScanProcedures(bytes.i)
  Protected cursor.i,nextLine.i,first.i=zfPos,line.i=zfLine
  While zfPos<bytes
-  nextLine=ZfNextLine(bytes)
+  nextLine=ZfNextLine(bytes,1)
   ZfSpace() : cursor=zfPos
   If ZfKeyword("procedure")<>0 And ZfTake(46)<>0
    zfPos=cursor
    If ZfReadSignature(1)=0 : ProcedureReturn 0 : EndIf
   EndIf
-  zfPos=nextLine : zfLine=zfLine+1
+  ZfAdvanceStatement(nextLine,bytes)
  Wend
- If zfMainProc<0 : ProcedureReturn ZfFail("program must define Procedure.q Main()") : EndIf
+ If zfMainProc<0 : ProcedureReturn ZfFail("program must define an integer Main()") : EndIf
  zfPos=first : zfLine=line : zfLineStart=first
  ProcedureReturn 1
 EndProcedure

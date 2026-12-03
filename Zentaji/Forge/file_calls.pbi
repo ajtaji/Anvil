@@ -29,7 +29,7 @@ Procedure.i ZfReadFileArray()
   ZfFail("expected a declared .a array")
   ProcedureReturn -1
  EndIf
- If zfArrays[array]\loadOp<>#ZF_LD8U
+ If zfStorage[array]\loadOp<>#ZF_LD8U
   ZfFail("file paths and buffers use global .a arrays")
   ProcedureReturn -1
  EndIf
@@ -50,7 +50,7 @@ Procedure.i ZfFilePrefix(index.i,kind.i)
  Else
   *file\pathArray=ZfReadFileArray()
   If *file\pathArray<0 : ProcedureReturn 0 : EndIf
-  *file\pathBytes=zfArrays[*file\pathArray]\count
+  *file\pathBytes=zfStorage[*file\pathArray]\count
   If *file\pathBytes>#ZFF_PATH_BYTES : *file\pathBytes=#ZFF_PATH_BYTES : EndIf
  EndIf
  zfArguments[index]\base=zfValues : zfArguments[index]\completed=0
@@ -67,7 +67,7 @@ EndProcedure
 
 Procedure.i ZfFilePath(*file.ZfFileArguments)
  Protected branch.i,at.i,offset.i
- If *file\pathArray>=0 : ProcedureReturn ZfArrayAddress(*file\pathArray,2) : EndIf
+ If *file\pathArray>=0 : ProcedureReturn ZfStorageAddress(*file\pathArray,2) : EndIf
  branch=zfUsed
  If ZfEmit(#ZF_JMP)=0 : ProcedureReturn 0 : EndIf
  at=zfUsed
@@ -86,8 +86,8 @@ Procedure.i ZfEmitFile(index.i)
  If ZfFilePath(*file)=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_LI|(3<<8)|(*file\pathBytes<<32))=0 : ProcedureReturn 0 : EndIf
  If *file\buffer>=0
-  If ZfArrayAddress(*file\buffer,4)=0 : ProcedureReturn 0 : EndIf
-  If ZfEmit(#ZF_LI|(5<<8)|(zfArrays[*file\buffer]\count<<32))=0 : ProcedureReturn 0 : EndIf
+  If ZfStorageAddress(*file\buffer,4)=0 : ProcedureReturn 0 : EndIf
+  If ZfEmit(#ZF_LI|(5<<8)|(zfStorage[*file\buffer]\count<<32))=0 : ProcedureReturn 0 : EndIf
   If *file\kind=#ZFF_READ
    If ZfAlu(#ZF_ADD,6,rd,0)=0 Or ZfAlu(#ZF_ADD,7,rd+1,0)=0 : ProcedureReturn 0 : EndIf
   Else

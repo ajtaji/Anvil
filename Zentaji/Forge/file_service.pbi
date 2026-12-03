@@ -1,7 +1,7 @@
 XIncludeFile "Zentaji/Forge/file_abi.pbi"
 
 ; An editor run can be executing from zfImage when it calls PmfWrite.
-Global Dim zfPackedImage.q[(#PMF_HDR_LEN_V2+#ZF_ARRAY_BYTES)/8]
+Global Dim zfPackedImage.q[(#PMF_HDR_LEN_V2+#ZF_STORAGE_BYTES)/8]
 
 Procedure.i ZfProgramFile(kind.i,path.i,pathBytes.i,buffer.i,bufferBytes.i,offset.i,count.i)
  Protected i.i,c.i,result.i,size.i,image.i,bytes.i=count
@@ -9,7 +9,7 @@ Procedure.i ZfProgramFile(kind.i,path.i,pathBytes.i,buffer.i,bufferBytes.i,offse
  If kind<#ZFF_SIZE Or kind>#ZFF_PMF_WRITE : ProcedureReturn #ZFF_BAD : EndIf
  If path=0 Or pathBytes<1 Or pathBytes>#ZFF_PATH_BYTES : ProcedureReturn #ZFF_BAD : EndIf
  If kind<>#ZFF_SIZE
-  If buffer=0 Or bufferBytes<1 Or bufferBytes>#ZF_ARRAY_BYTES Or offset<0 Or count<0 Or count>bufferBytes
+  If buffer=0 Or bufferBytes<1 Or bufferBytes>#ZF_STORAGE_BYTES Or offset<0 Or count<0 Or count>bufferBytes
    ProcedureReturn #ZFF_BAD
   EndIf
  EndIf

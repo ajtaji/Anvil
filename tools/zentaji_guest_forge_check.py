@@ -577,6 +577,7 @@ EndProcedure
 XIncludeFile "ALU.PBI"
 #Second = (49 + Bool(%10 And Not 0)) - 34
 Procedure.q Main()
+ If FileSize("1:/SOURCE.ZEN") <= 0 : ProcedureReturn -9 : EndIf ; : ignored
  If Not ZfEmit(#ZF_LI | (2 << 8) | (#First << 32))
   ProcedureReturn -1
  EndIf
@@ -590,6 +591,47 @@ Procedure.q Main()
   ProcedureReturn -4
  EndIf
  ProcedureReturn PmfWrite("ARITH.PMF", output, used[0])
+EndProcedure
+"""
+
+
+LEXER_SOURCE = b"""XIncludeFile "LEXICAL.PBI"
+Global Dim pad.a[3]
+Global admitted.i=-5, folded.i=4, scanned.i, runs.q
+Global marker.q=$F102030405060708
+Global Dim tail.a[3]
+Procedure.i ScanNames(first.i, last.i)
+ Protected c.i, previous.q, one.i=1
+ For scanned = first To last
+  c = scanned
+  If ZfNameByte(c)
+   admitted = admitted + one
+   If ZfLower(c) <> c
+    folded = folded + 1
+   EndIf
+  EndIf
+  previous = c
+ Next
+ ProcedureReturn previous
+EndProcedure
+Procedure.i Shadow(admitted.i)
+ admitted = admitted + 1
+ ProcedureReturn admitted
+EndProcedure
+Procedure.i Main()
+ If runs <> 0 Or marker <> $F102030405060708
+  ProcedureReturn -1
+ EndIf
+ runs = runs + 1
+ If ScanNames(0, 127) <> 127
+  ProcedureReturn -2
+ EndIf
+ If admitted <> 58 Or folded <> 30 Or scanned <> 128
+  ProcedureReturn -3
+ EndIf
+ pad[2] = ZfLower(95)
+ tail[2] = Shadow(13)
+ ProcedureReturn admitted - folded + tail[2] + pad[2] - 95
 EndProcedure
 """
 
@@ -695,6 +737,17 @@ def main():
             data.extend(part)
             assert not data.endswith(b"\npmf> "), data
         return bytes(data)
+
+    def stage_forge_source(name, scratch):
+        source = (ROOT / "Zentaji/Forge" / name).read_bytes()
+        header = f"receive {scratch:X} {len(source):X} {zlib.crc32(source):08X}"
+        reply = start_binary_command(header, b"rdy\r\n")
+        client.socket.sendall(source)
+        reply = (reply + client.prompt()).decode("ascii")
+        transcript.append(reply)
+        assert "ok" in reply.splitlines(), reply
+        reply = command(f"save {name.upper()} {scratch:X} {len(source):X}", None)
+        assert "!!" not in reply, reply
 
     def interrupt(text, ready, expected):
         client.history = start_binary_command(text, ready)
@@ -931,15 +984,7 @@ def main():
         loaded = command("load SOURCE.ZEN", None)
         scratch = int(re.search(r"filling ([0-9A-F]+)", loaded)[1], 16)
         for name in ("opcodes.pbi", "alu.pbi"):
-            source = (ROOT / "Zentaji/Forge" / name).read_bytes()
-            header = f"receive {scratch:X} {len(source):X} {zlib.crc32(source):08X}"
-            reply = start_binary_command(header, b"rdy\r\n")
-            client.socket.sendall(source)
-            reply = (reply + client.prompt()).decode("ascii")
-            transcript.append(reply)
-            assert "ok" in reply.splitlines(), reply
-            reply = command(f"save {name.upper()} {scratch:X} {len(source):X}", None)
-            assert "!!" not in reply, reply
+            stage_forge_source(name, scratch)
         set_editor(ENCODER_SOURCE)
         command("forge save ENCODE.ZEN", "Forge source saved")
         assert "Forge wrote " in command("forge build ENCODE.ZEN ENCODER.PMF", None)
@@ -957,6 +1002,20 @@ def main():
         command("boot ENCODER.PMF", "The payload returned, r1 = $0000000000000020")
         for name in ("WRONG.PBI", "BADCONST.ZEN"):
             assert "!!" not in command(f"rm {name}", None)
+
+        stage_forge_source("lexical.pbi", scratch)
+        bad_line = b"If 1 : ProcedureReturn Missing() : EndIf"
+        set_editor(b"Procedure.i Main()\n" + bad_line + b"\nProcedureReturn 42\nEndProcedure\n")
+        reply = command("forge run", None)
+        column = bad_line.index(b")") + 1
+        assert f"!! Forge line 2, column {column}: unknown procedure" in reply, reply
+        set_editor(LEXER_SOURCE)
+        command("forge run", "Forge result 42")
+        command("forge run", "Forge result 42")
+        command("forge save CHECKLEX.ZEN", "Forge source saved")
+        assert "Forge wrote " in command("forge build CHECKLEX.ZEN LEXER.PMF", None)
+        command("boot LEXER.PMF", "The payload returned, r1 = $000000000000002A")
+        command("boot LEXER.PMF", "The payload returned, r1 = $000000000000002A")
 
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
@@ -1036,10 +1095,15 @@ def main():
         for name in ("opcodes.pbi", "alu.pbi"):
             source = (ROOT / "Zentaji/Forge" / name).read_bytes()
             assert files[name.upper()] == source
+        lexer = files["LEXER.PMF"]
+        initial = struct.pack("<8xqqqqQ8x", -5, 4, 0, 0, 0xF102030405060708)
+        assert lexer.endswith(initial) and struct.unpack_from("<I", lexer, 56)[0] == 1
+        assert hashlib.sha256(lexer[128:]).digest() == lexer[64:96]
+        assert files["LEXICAL.PBI"] == (ROOT / "Zentaji/Forge/lexical.pbi").read_bytes()
         (out / "guest-encoded.pmf").write_bytes(generated)
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, resident_lexer=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

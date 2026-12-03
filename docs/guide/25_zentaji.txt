@@ -474,7 +474,7 @@ boot ANSWER.PMF
 The editor also accepts source lines directly. Use `list` to see the
 current buffer and `load <path>` to replace it from disk. Quote paths with
 spaces. The editor accepts up to 8192 ASCII bytes. A program can define
-up to 16 named `Procedure.q` routines, including one parameterless
+up to 16 named `Procedure.i` or `Procedure.q` routines, including one parameterless
 `Main()` in any position. End each procedure with a final outer
 `ProcedureReturn` and `EndProcedure`. Procedures have their own
 initialized `Protected` variables and up to eight by-value quad parameters.
@@ -521,6 +521,15 @@ Use `#Name` after its declaration, including in files brought in with
 the previous value. Constant arithmetic wraps at 64 bits. Division and
 remainder by zero and shift counts outside 0–63 are compile errors here.
 
+Use `Global count.i = 4, pending.q` at file scope to share native
+64-bit scalar values among procedures. Initializers are integer constant
+expressions. An omitted initializer starts at zero. Every run or boot
+restores the initial values. A parameter or `Protected` local with the
+same name takes precedence inside its procedure. Use `.i` or `.q` for
+integer procedure returns, parameter types and `Protected` declarations.
+A `Protected` declaration accepts a comma list, such as
+`Protected count.i = 4, nextValue.q`.
+
 Declare program-wide integer arrays at file scope with
 `Global Dim name.type[count]`. Use a positive integer constant expression
 in the square brackets to set the exact element count.
@@ -535,8 +544,8 @@ the low bits that fit. Reads extend the value using the element's
 signedness. For example, a stored byte of 200 reads as 200 in an `.a`
 array and -56 in a `.b` array.
 
-Programs can declare up to 16 arrays in a naturally aligned 32 KiB data
-area. That fits 32768 byte elements or 4096 quad elements, subject to the
+Programs can declare up to 16 arrays and 64 scalar globals in a naturally
+aligned 32 KiB data area. That fits 32768 byte elements or 4096 quad elements, subject to the
 generated image capacity. A negative or out-of-range index ends the run
 with -7.
 
@@ -585,7 +594,9 @@ Use position-independent instructions, with the entry at the first word.
 The normal `boot` command validates the PMF and loads the code. The
 payload uses r1 for its result and returns to Anvil with `JR r254`.
 
-Use multiline `If`, `ElseIf`, `Else` and `EndIf` for branches.
+Use `If`, `ElseIf`, `Else` and `EndIf` for branches. Put statements on
+separate lines or separate them with `:`. In quoted text and after the
+start of a comment, a colon stays part of that text.
 `While` tests before its body and closes with `Wend`. `Repeat` tests
 after its body with `Until`, or loops with `ForEver`. A condition is true
 when its value is nonzero. `Break` leaves the innermost loop. In `While`
@@ -593,8 +604,8 @@ or `Repeat`, `Continue` moves to the condition. A conditional
 `ProcedureReturn` exits immediately. Blocks nest 16 levels deep.
 Declare `Protected` variables outside blocks.
 
-Use `For counter = first To limit [Step amount]` with a declared quad
-local and close the block with `Next`. The compiler initializes the
+Use `For counter = first To limit [Step amount]` with a declared integer
+local or global and close the block with `Next`. The compiler initializes the
 counter once and reevaluates the inclusive limit and step at each test.
 A negative step counts down. The default step is 1. `Next` and `Continue`
 evaluate the step again and advance the counter before the next test.

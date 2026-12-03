@@ -42,10 +42,7 @@ Procedure.i ZfFail(*reason)
  ProcedureReturn 0
 EndProcedure
 
-Procedure.i ZfLower(c.i)
- If c>=65 And c<=90 : ProcedureReturn c+32 : EndIf
- ProcedureReturn c
-EndProcedure
+XIncludeFile "Zentaji/Forge/lexical.pbi"
 
 Procedure.i ZfByte()
  If zfPos>=zfEnd : ProcedureReturn 0 : EndIf
@@ -59,11 +56,6 @@ Procedure ZfSpace()
   If c<>32 And c<>9 : Break : EndIf
   zfPos=zfPos+1
  Wend
-EndProcedure
-
-Procedure.i ZfNameByte(c.i)
- c=ZfLower(c)
- ProcedureReturn Bool((c>=97 And c<=122) Or c=95 Or (c>=48 And c<=57))
 EndProcedure
 
 Procedure.i ZfName()
@@ -95,21 +87,51 @@ Procedure.i ZfTake(c.i)
  ProcedureReturn 1
 EndProcedure
 
+Procedure.i ZfIntType()
+ Protected c.i
+ If ZfTake(46)=0 : ProcedureReturn 0 : EndIf
+ ZfSpace()
+ c=ZfLower(ZfByte())
+ If c<>105 And c<>113 : ProcedureReturn 0 : EndIf
+ zfPos=zfPos+1
+ ProcedureReturn 1
+EndProcedure
+
 Procedure.i ZfLineDone()
  ZfSpace()
  ProcedureReturn Bool(zfPos=zfEnd Or ZfByte()=59)
 EndProcedure
 
-Procedure.i ZfNextLine(bytes.i)
- Protected nextLine.i
- zfLineStart=zfPos : zfEnd=zfPos
+; Source expansion uses physical lines. The compiler also stops at an
+; unquoted colon, keeping the physical line origin for diagnostics.
+Procedure.i ZfNextLine(bytes.i,statement.i=0)
+ Protected nextLine.i,c.i,quoted.i
+ If statement=0 : zfLineStart=zfPos : EndIf
+ zfEnd=zfPos
  While zfEnd<bytes
-  If PeekA(zfSource+zfEnd)=10 Or PeekA(zfSource+zfEnd)=13 : Break : EndIf
+  c=PeekA(zfSource+zfEnd)
+  If c=10 Or c=13 : Break : EndIf
+  If statement<>0
+   If c=34
+    quoted=1-quoted
+   ElseIf quoted=0
+    If c=58 : Break : EndIf
+    If c=59 : statement=0 : EndIf
+   EndIf
+  EndIf
   zfEnd=zfEnd+1
  Wend
  nextLine=zfEnd+1
  If nextLine<bytes And PeekA(zfSource+zfEnd)=13 And PeekA(zfSource+nextLine)=10 : nextLine=nextLine+1 : EndIf
  ProcedureReturn nextLine
+EndProcedure
+
+Procedure ZfAdvanceStatement(nextLine.i,bytes.i)
+ If zfEnd>=bytes Or PeekA(zfSource+zfEnd)<>58
+  zfLine=zfLine+1
+  zfLineStart=nextLine
+ EndIf
+ zfPos=nextLine
 EndProcedure
 
 Procedure.i ZfSameName(first.i,second.i,bytes.i)
@@ -171,6 +193,7 @@ EndProcedure
 
 XIncludeFile "Zentaji/Forge/constants.pbi"
 XIncludeFile "Zentaji/Forge/arrays.pbi"
+XIncludeFile "Zentaji/Forge/globals.pbi"
 XIncludeFile "Zentaji/Forge/procedures.pbi"
 XIncludeFile "Zentaji/Forge/logic.pbi"
 XIncludeFile "Zentaji/Forge/file_calls.pbi"
@@ -379,7 +402,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
    Else
     start=zfPos
     If ZfKeyword("not")<>0
-     If ZfFind(start,3)=0 And ZfFindArray(start,3)<0 And ZfFindProcedure(start,3)<0
+     If ZfFind(start,3)=0 And ZfFindStorage(start,3)<0 And ZfFindProcedure(start,3)<0
       If ZfPush(#ZF_LOG_NOT)=0 : ProcedureReturn 0 : EndIf
       Continue
      EndIf
@@ -439,8 +462,13 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
        EndIf
       Else
        reg=ZfFind(start,n)
-       If reg=0 : ProcedureReturn ZfFail("unknown variable") : EndIf
-       If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
+       If reg<>0
+        If ZfAlu(#ZF_ADD,rd,reg,0)=0 : ProcedureReturn 0 : EndIf
+       Else
+        target=ZfFindScalar(start,n)
+        If target<0 : ProcedureReturn ZfFail("unknown variable") : EndIf
+        If ZfStorageAccess(target,0,rd,0)=0 : ProcedureReturn 0 : EndIf
+       EndIf
       EndIf
      EndIf
     EndIf
@@ -460,7 +488,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
     If c<>93 : ProcedureReturn ZfFail("expected closing array bracket") : EndIf
     target=zfArguments[zfOps-1]\target
     rd=#ZF_TEMP_FIRST+zfArguments[zfOps-1]\base
-    If ZfArrayBounds(target,rd)=0 Or ZfArrayAccess(target,0,rd,rd)=0 : ProcedureReturn 0 : EndIf
+    If ZfArrayBounds(target,rd)=0 Or ZfStorageAccess(target,0,rd,rd)=0 : ProcedureReturn 0 : EndIf
     zfTruthValues[rd-#ZF_TEMP_FIRST]=0
     zfOps=zfOps-1
    ElseIf c=93
@@ -518,30 +546,43 @@ Procedure.i ZfArrayAssignment(array.i)
  If ZfArrayBounds(array,#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
  ; Keep the computed index live while calls evaluate the right-hand side.
  If ZfExpression(#ZF_TEMP_FIRST+1,0,0,1)=0 : ProcedureReturn 0 : EndIf
- ProcedureReturn ZfArrayAccess(array,1,#ZF_TEMP_FIRST+1,#ZF_TEMP_FIRST)
+ ProcedureReturn ZfStorageAccess(array,1,#ZF_TEMP_FIRST+1,#ZF_TEMP_FIRST)
 EndProcedure
 
-Procedure.i ZfAssignment(declare.i)
+Procedure.i ZfDeclareLocal()
  Protected start.i,n.i,reg.i
+ Repeat
+  ZfSpace()
+  start=zfPos : n=ZfName()
+  If n=0 Or ZfIntType()=0 : ProcedureReturn ZfFail("expected Protected name.i or name.q") : EndIf
+  If ZfFind(start,n)<>0 Or ZfFindArray(start,n)>=0 : ProcedureReturn ZfFail("variable is already declared") : EndIf
+  If zfVariableCount>=#ZF_VARIABLES : ProcedureReturn ZfFail("too many local variables") : EndIf
+  reg=16+zfVariableCount
+  If ZfTake(61)<>0
+   If ZfExpression(reg,44)=0 : ProcedureReturn 0 : EndIf
+  Else
+   If ZfAlu(#ZF_ADD,reg,0,0)=0 : ProcedureReturn 0 : EndIf
+  EndIf
+  zfVariables[zfVariableCount]\start=start : zfVariables[zfVariableCount]\length=n
+  zfVariableCount=zfVariableCount+1
+  If ZfTake(44)=0 : Break : EndIf
+ ForEver
+ If ZfLineDone()=0 : ProcedureReturn ZfFail("expected comma or end of Protected declaration") : EndIf
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZfAssignment()
+ Protected start.i,n.i,reg.i,slot.i
  ZfSpace()
  start=zfPos : n=ZfName()
  If n=0 : ProcedureReturn ZfFail("expected a variable name") : EndIf
  reg=ZfFind(start,n)
- If declare<>0
-  If reg<>0 Or ZfFindArray(start,n)>=0 : ProcedureReturn ZfFail("variable is already declared") : EndIf
-  If ZfTake(46)=0 Or ZfTake(113)=0 : ProcedureReturn ZfFail("Protected variables require .q") : EndIf
-  If zfVariableCount>=#ZF_VARIABLES : ProcedureReturn ZfFail("too many local variables") : EndIf
-  reg=16+zfVariableCount
- ElseIf reg=0
-  ProcedureReturn ZfFail("assignment requires a declared variable")
- EndIf
  If ZfTake(61)=0 : ProcedureReturn ZfFail("expected =") : EndIf
- If ZfExpression(reg)=0 : ProcedureReturn 0 : EndIf
- If declare<>0
-  zfVariables[zfVariableCount]\start=start : zfVariables[zfVariableCount]\length=n
-  zfVariableCount=zfVariableCount+1
- EndIf
- ProcedureReturn 1
+ If reg<>0 : ProcedureReturn ZfExpression(reg) : EndIf
+ slot=ZfFindScalar(start,n)
+ If slot<0 : ProcedureReturn ZfFail("assignment requires a declared variable") : EndIf
+ If ZfExpression(#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn ZfStorageAccess(slot,1,#ZF_TEMP_FIRST,0)
 EndProcedure
 
 XIncludeFile "Zentaji/Forge/control.pbi"
@@ -559,7 +600,7 @@ Procedure.i ZfBodyStatement()
   EndIf
  EndIf
  zfPos=start
- If assignment<>0 : ProcedureReturn ZfAssignment(0) : EndIf
+ If assignment<>0 : ProcedureReturn ZfAssignment() : EndIf
  drawing=ZfDrawAtLine()
  If drawing<>0
   ZfName() : ZfTake(40)
@@ -573,25 +614,25 @@ EndProcedure
 Procedure.i ZfScanGlobals(bytes.i)
  Protected nextLine.i,inProcedure.i
  While zfPos<bytes
-  nextLine=ZfNextLine(bytes)
+  nextLine=ZfNextLine(bytes,1)
   If ZfLineDone()=0
    If inProcedure<>0
     If ZfKeyword("endprocedure")<>0 And ZfLineDone()<>0 : inProcedure=0 : EndIf
    ElseIf ZfByte()=35
     If ZfReadConstantDefinition()=0 : ProcedureReturn 0 : EndIf
    ElseIf ZfKeyword("global")<>0
-    If ZfReadArrayDeclaration()=0 : ProcedureReturn 0 : EndIf
+    If ZfReadGlobal()=0 : ProcedureReturn 0 : EndIf
    ElseIf ZfKeyword("procedure")<>0 And ZfTake(46)<>0
     inProcedure=1
    EndIf
   EndIf
-  zfPos=nextLine : zfLine=zfLine+1
+  ZfAdvanceStatement(nextLine,bytes)
  Wend
  zfPos=0 : zfLine=1 : zfLineStart=0
  ProcedureReturn 1
 EndProcedure
 
-; The entry is a returning Procedure.q Main(). RUN binds local services
+; The entry is a returning integer Main(). RUN binds local services
 ; directly. Saved programs resolve their services through the PMF ABI.
 Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0,fileService.i=0)
  Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,savedFile.i,entry.i,i.i,clause.i
@@ -599,7 +640,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfSelectDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
- zfDrawCallSite=0 : zfFileCallSite=0 : zfArrayCount=0 : zfArrayBytes=0
+ zfDrawCallSite=0 : zfFileCallSite=0 : zfArrayCount=0 : zfStorageCount=0 : zfStorageBytes=0
  zfConstantCount=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
@@ -614,7 +655,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
    If ZfEmit(#ZF_JMP)=0 : ProcedureReturn 0 : EndIf
   EndIf
   While zfPos<bytes
-   nextLine=ZfNextLine(bytes)
+   nextLine=ZfNextLine(bytes,1)
    If ZfLineDone()=0
     Select phase
      Case 0
@@ -636,7 +677,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
        EndIf
       ElseIf ZfKeyword("protected")<>0
        If zfBlockDepth<>0 : ProcedureReturn ZfFail("Protected requires the outer procedure body") : EndIf
-       If ZfAssignment(1)=0 : ProcedureReturn 0 : EndIf
+       If ZfDeclareLocal()=0 : ProcedureReturn 0 : EndIf
       Else
        If ZfBodyStatement()=0 : ProcedureReturn 0 : EndIf
       EndIf
@@ -646,7 +687,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
       phase=0
     EndSelect
    EndIf
-   zfPos=nextLine : zfLine=zfLine+1
+   ZfAdvanceStatement(nextLine,bytes)
   Wend
   zfLineStart=zfPos
   If zfBlockDepth<>0 : ProcedureReturn ZfFail("program ends with an open control block") : EndIf
@@ -671,7 +712,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  If savedLoop<>0 Or savedDelay<>0
   If ZfAppendSavedRuntime(savedLoop,savedDelay)=0 : ProcedureReturn 0 : EndIf
  EndIf
- If ZfLinkArrays()=0 : ProcedureReturn 0 : EndIf
+ If ZfLinkStorage()=0 : ProcedureReturn 0 : EndIf
  If zfDrawCallSite<>0
   savedDraw=128*Bool(drawService=0)
   If ZfAppendResidentService(drawService,zfDrawCallSite,savedDraw)=0 : ProcedureReturn 0 : EndIf
