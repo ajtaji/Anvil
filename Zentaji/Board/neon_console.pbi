@@ -181,7 +181,7 @@ EndProcedure
 
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
- Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i
+ Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i
  If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
  zngGlintPoll()
@@ -213,7 +213,11 @@ Procedure zngPaint()
  Else
   If NeonVkChromeBeginLoad()<>0 : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
   If glint<>0
+   logoX=zngBanner\width-zngBanner\logoWidth-12
+   If logoX<0 : logoX=0 : EndIf
+   NeonVkChromeScissorSet(logoX-1,11,zngBanner\logoWidth+2,zngBanner\logoHeight+2)
    If NeonVkBannerGlintRender(@zngBanner,1)<>0 : zngFault=12 : zngPainting=0 : ProcedureReturn : EndIf
+   NeonVkChromeScissorClear()
   EndIf
   If clock<>0
    If NeonVkBannerClockRender(@zngBanner,1)<>0 : zngFault=9 : zngPainting=0 : ProcedureReturn : EndIf
@@ -224,6 +228,7 @@ Procedure zngPaint()
   If zngRows[row]<>0
    py=#ZNG_CONSOLE_TOP+row*zngLineHeight
    If full=0
+    NeonVkChromeScissorSet(0,py,znsWidth,zngLineHeight)
     If NeonVkChromeBox(0,py,znsWidth,zngLineHeight,Neon_RGB(6,9,14))<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
    EndIf
    col=0
@@ -241,9 +246,11 @@ Procedure zngPaint()
   EndIf
  Next
  If cursor>=0 And cursor<ConGridRows()
+  If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,znsWidth,zngLineHeight) : EndIf
   x=8.0+MathFFromInt(pen)/65536.0 : y=MathFFromInt(#ZNG_CONSOLE_TOP+(cursor+1)*zngLineHeight-2)
   If NeonVkPortBox(x,y,2.0,1.0,0.35,0.85,0.95,1.0,1,1)<>0 : zngFault=5 : zngPainting=0 : ProcedureReturn : EndIf
  EndIf
+ If full=0 : NeonVkChromeScissorClear() : EndIf
  If NeonVkChromeEnd()<>0 : zngFault=6 : zngPainting=0 : ProcedureReturn : EndIf
  zngCursorRow=cursor : zngCursorPen=pen : zngClockDirty=0 : zngGlintDirty=0
  ; Later UART output can dirty the grid while this frame owns the target.
