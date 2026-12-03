@@ -1,10 +1,13 @@
-; Running only at loop safepoints, this leaf uses the current program's
-; keyboard scope. Mode 2 is the monitor's held-chord check. Modes 0 and
-; 1 return the movable routine's exclusive bounds for saved PMFs.
-ProcedureNaked.i ZfLoopTemplate(mode.i)
+; Runtime for saved PMFs. Modes 0 and 1 return its copy boundaries,
+; mode 2 checks only the native Ctrl+C chord, mode 3 returns the Delay
+; entry, and mode 4 sleeps once for the requested number of ticks.
+ProcedureNaked.i ZfRuntimeTemplate(mode.i,ticks.q)
  ASM
   BEQI r1,0,zf_loop_address
   BEQI r1,1,zf_loop_address_end
+  BEQI r1,3,zf_delay_address
+  BEQI r1,4,zf_delay_slice
+  LI r5,3
   JMP zf_loop_keyboard
 zf_loop_address:
   LIQ r1,zf_loop_poll_start
@@ -12,10 +15,36 @@ zf_loop_address:
 zf_loop_address_end:
   LIQ r1,zf_loop_poll_end
   JR r254
+zf_delay_address:
+  LIQ r1,zf_delay_start
+  JR r254
+zf_delay_slice:
+  LI r5,2
+  ADD r9,r2,r0
+  JMP zf_delay_timer
 zf_loop_poll_start:
-  LI r1,0
+  LI r5,0
+  JMP zf_loop_keyboard
+zf_delay_start:
+  BEQI r1,0,zf_delay_done
+  LI r2,86400000
+  BLTU r2,r1,zf_delay_failed
+  LIQ r2,$FFFF000000050000
+  LD64 r3,[r2+$48]
+  LI r2,1000000000
+  BLTU r2,r3,zf_delay_failed
+  BLTUI r3,1000,zf_delay_failed
+  LI r2,500
+  DIVU r8,r3,r2
+  LI r2,1000
+  MUL r6,r1,r3
+  ADDI r6,r6,999
+  DIVU r6,r6,r2
+  MFCR r2,TIME
+  ADD r7,r2,r6
+  BLTU r7,r2,zf_delay_failed
+  LI r5,1
 zf_loop_keyboard:
-  ADD r5,r1,r0
   LIQ r2,$FFFF0000000A0000
   LD64 r3,[r2]
   ANDI r3,r3,$FFFF
@@ -28,7 +57,7 @@ zf_loop_keyboard:
   AND r3,r3,r4
   BNEI r3,0,zf_loop_stop
 zf_loop_check_uart:
-  BNEI r5,0,zf_loop_keep
+  BEQI r5,3,zf_loop_keep
   LIQ r2,$FFFF000000100000
   LD64 r3,[r2]
   ANDI r3,r3,$FFFF
@@ -41,10 +70,69 @@ zf_loop_check_uart:
   LD64 r3,[r2+$48]
   BNEI r3,3,zf_loop_keep
 zf_loop_stop:
+  BEQI r5,1,zf_delay_cancelled
   LI r1,1
   JR r254
 zf_loop_keep:
+  BEQI r5,1,zf_delay_next
   LI r1,0
+  JR r254
+zf_delay_cancelled:
+  LI r1,-1
+  JR r254
+zf_delay_next:
+  MFCR r2,TIME
+  BGEU r2,r7,zf_delay_done
+  SUB r9,r7,r2
+  BGEU r8,r9,zf_delay_timer
+  ADD r9,r8,r0
+zf_delay_timer:
+  BEQI r9,0,zf_delay_done
+  LI r1,1
+  MTCR.CLEAR r13,r1,STATUS
+  ANDI r1,r13,$1E
+  BNEI r1,0,zf_delay_restore_failure
+  LIQ r10,$FFFF00000004F000
+  LD64 r1,[r10+$28]
+  BNEI r1,0,zf_delay_restore_failure
+  LD64 r1,[r10+$08]
+  ANDI r1,r1,2
+  BEQI r1,0,zf_delay_restore_failure
+  LIQ r2,$FFFF000000040120
+  LD64 r3,[r2]
+  ANDI r3,r3,$FFFF
+  BEQI r3,0,zf_delay_restore_failure
+  BGTUI r3,15,zf_delay_restore_failure
+  LD64 r1,[r10+$10]
+  BGEU r1,r3,zf_delay_restore_failure
+  LIQ r10,$FFFF00000005F000
+  LD64 r1,[r10+$08]
+  LD64 r2,[r10+$10]
+  OR r1,r1,r2
+  LD64 r2,[r10+$18]
+  OR r1,r1,r2
+  BNEI r1,0,zf_delay_restore_failure
+  LD64 r11,[r10]
+  MFCR r2,TIME
+  ADD r12,r2,r9
+  BLTU r12,r2,zf_delay_restore_failure
+  ST64 r12,[r10]
+  LI r1,3
+  ST64 r1,[r10+$10]
+  WFI
+  ST64 r0,[r10+$10]
+  LI r1,1
+  ST64 r1,[r10+$18]
+  ST64 r11,[r10]
+  MTCR r0,r13,STATUS
+  BEQI r5,1,zf_loop_keyboard
+zf_delay_done:
+  LI r1,0
+  JR r254
+zf_delay_restore_failure:
+  MTCR r0,r13,STATUS
+zf_delay_failed:
+  LI r1,-2
   JR r254
 zf_loop_poll_end:
   JR r254
@@ -67,7 +155,7 @@ Structure ZfBlock
 EndStructure
 
 Global Dim zfBlocks.ZfBlock[#ZF_BLOCK_MAX-1]
-Global zfBlockDepth.i,zfLoopCallSite.i
+Global zfBlockDepth.i,zfLoopCallSite.i,zfDelayCallSite.i
 
 Procedure.i ZfPushBlock(kind.i)
  Protected *block.ZfBlock
@@ -175,7 +263,21 @@ Procedure.i ZfLoopJump(continueLoop.i)
  ProcedureReturn ZfFail("Break and Continue require an open loop")
 EndProcedure
 
+Procedure.i ZfDelayStatement()
+ If ZfTake(40)=0 : ProcedureReturn ZfFail("expected Delay(milliseconds)") : EndIf
+ If ZfExpression(1,1)=0 : ProcedureReturn 0 : EndIf
+ If ZfTake(41)=0 Or ZfLineDone()=0 : ProcedureReturn ZfFail("expected one Delay argument and end of line") : EndIf
+ If ZfAlu(#ZF_ADD,#ZF_LINK_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
+ zfDelayCallSite=ZfEmitPending(#ZF_CALL|(254<<8),zfDelayCallSite)
+ If zfDelayCallSite=0 : ProcedureReturn 0 : EndIf
+ If ZfAlu(#ZF_ADD,254,#ZF_LINK_SAVE,0)=0 : ProcedureReturn 0 : EndIf
+ ; Return the error or cancellation without proceeding to the next statement.
+ If ZfEmitBranchTo(#ZF_BEQ|(1<<8),zfUsed+16)=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn ZfEmit(#ZF_JR|(254<<8))
+EndProcedure
+
 Procedure.i ZfControlStatement()
+ If ZfKeyword("delay")<>0 : ProcedureReturn ZfDelayStatement() : EndIf
  If ZfKeyword("if")<>0
   If ZfPushBlock(#ZF_BLOCK_IF)=0 : ProcedureReturn 0 : EndIf
   ProcedureReturn ZfFalseBranch(@zfBlocks[zfBlockDepth-1])
@@ -196,16 +298,26 @@ EndProcedure
 ; A monitor service can clobber all ABI scratch registers. Preserve
 ; program locals, both return links and all loop counters. The stack
 ; stays 16-byte aligned. Expressions have retired before the safepoint.
-Procedure.i ZfAppendResidentPoll(service.i)
+Procedure.i ZfAppendResidentService(service.i,calls.i)
  Protected offset.i=zfUsed
  If ZfAlu(#ZF_ADD,13,254,0)=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_STM|(13<<8)|(255<<16)|(48<<24)|(2<<32))=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_STM|(#ZF_LOOP_COUNTER<<8)|(255<<16)|((#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1)<<24)|(2<<32))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_LIQ|(1<<8))=0 Or ZfEmit(service)=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_CALLR|(1<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
+ If ZfEmit(#ZF_LIQ|(12<<8))=0 : ProcedureReturn 0 : EndIf
+ If ZfEmit(service)=0 : ProcedureReturn 0 : EndIf
+ If ZfEmit(#ZF_CALLR|(12<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_LDM|(#ZF_LOOP_COUNTER<<8)|(255<<16)|((#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1)<<24)|(1<<32))=0 : ProcedureReturn 0 : EndIf
  If ZfEmit(#ZF_LDM|(13<<8)|(255<<16)|(48<<24)|(1<<32))=0 : ProcedureReturn 0 : EndIf
  If ZfAlu(#ZF_ADD,254,13,0)=0 Or ZfEmit(#ZF_JR|(254<<8))=0 : ProcedureReturn 0 : EndIf
- ZfPatchChain(zfLoopCallSite,offset)
+ ZfPatchChain(calls,offset)
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZfAppendSavedRuntime(loopCalls.i,delayCalls.i)
+ Protected first.i=ZfRuntimeTemplate(0,0),finish.i=ZfRuntimeTemplate(1,0)
+ Protected firstDelay.i=ZfRuntimeTemplate(3,0),imageStart.i=zfUsed
+ If firstDelay<first Or firstDelay>=finish : ProcedureReturn ZfFail("invalid generated Delay entry") : EndIf
+ If ZfCopyRoutine(first,finish,loopCalls)=0 : ProcedureReturn 0 : EndIf
+ ZfPatchChain(delayCalls,imageStart+firstDelay-first)
  ProcedureReturn 1
 EndProcedure

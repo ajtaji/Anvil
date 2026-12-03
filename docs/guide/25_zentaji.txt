@@ -494,6 +494,13 @@ UART, and the network console for editor runs. A saved PMF accepts Ctrl+C
 through the native keyboard or UART and returns -1 on cancellation.
 Send the next command after the prompt returns.
 
+Use `Delay(milliseconds)` as a program statement to pause on the native
+timer. For example, `Delay(16)` spaces two updates by at least 16 ms.
+It accepts an integer expression from 0 through 86400000 milliseconds.
+Zero returns immediately. Ctrl+C aborts the run through the same console
+paths as looping code. A saved PMF returns -2 if the duration is invalid
+or the calling core's timer is unavailable.
+
 `Inkey()` polls the native Zentaji keyboard once without waiting. It returns
 0 when no press is ready, ASCII 32 to 126 for printable text, or 256 plus
 the USB HID usage for other keys. For example, Right Arrow is 335.

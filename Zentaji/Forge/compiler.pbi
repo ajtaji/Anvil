@@ -270,7 +270,7 @@ Procedure.i ZfReduce()
  ProcedureReturn ZfAlu(op,left,left,right)
 EndProcedure
 
-Procedure.i ZfExpression(destination.i)
+Procedure.i ZfExpression(destination.i,closingArgument.i=0)
  Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i
  zfValues=0 : zfOps=0
  While ZfLineDone()=0
@@ -307,7 +307,10 @@ Procedure.i ZfExpression(destination.i)
     If zfOperators[zfOps-1]=40 : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
-   If zfOps=0 : ProcedureReturn ZfFail("unexpected closing parenthesis") : EndIf
+   If zfOps=0
+    If closingArgument<>0 : Break : EndIf
+    ProcedureReturn ZfFail("unexpected closing parenthesis")
+   EndIf
    zfOps=zfOps-1 : zfPos=zfPos+1
   Else
    c=ZfReadOperator()
@@ -363,11 +366,11 @@ EndProcedure
 
 ; Entry remains a returning Procedure.q Main(). Only in-memory RUN may
 ; bind a monitor service. Independently saved programs have their own leaf.
-Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0)
- Protected nextLine.i,phase.i
+Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0)
+ Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
- zfKeyCallSite=0 : zfLoopCallSite=0 : zfBlockDepth=0
+ zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -421,12 +424,16 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  If zfKeyCallSite<>0
   If ZfCopyRoutine(ZfKeyTemplate(0),ZfKeyTemplate(1),zfKeyCallSite)=0 : ProcedureReturn 0 : EndIf
  EndIf
- If zfLoopCallSite<>0
-  If service<>0
-   If ZfAppendResidentPoll(service)=0 : ProcedureReturn 0 : EndIf
-  ElseIf ZfCopyRoutine(ZfLoopTemplate(0),ZfLoopTemplate(1),zfLoopCallSite)=0
-   ProcedureReturn 0
-  EndIf
+ If zfLoopCallSite<>0 And service<>0
+  If ZfAppendResidentService(service,zfLoopCallSite)=0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If zfDelayCallSite<>0 And delayService<>0
+  If ZfAppendResidentService(delayService,zfDelayCallSite)=0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If service=0 : savedLoop=zfLoopCallSite : EndIf
+ If delayService=0 : savedDelay=zfDelayCallSite : EndIf
+ If savedLoop<>0 Or savedDelay<>0
+  If ZfAppendSavedRuntime(savedLoop,savedDelay)=0 : ProcedureReturn 0 : EndIf
  EndIf
  ProcedureReturn zfUsed
 EndProcedure

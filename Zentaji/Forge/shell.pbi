@@ -6,7 +6,7 @@ Global Dim zfProgram.a[#ZF_SOURCE_BYTES]
 Global Dim zfIncoming.a[#ZF_SOURCE_BYTES]
 Global Dim zfImage.q[(#ZF_CODE_BYTES+#PMF_HDR_LEN_V2)/8]
 Global zfProgramBytes.i
-Global zfPollLast.q,zfPollInterval.q
+Global zfPollLast.q,zfPollInterval.q,zfDelayFailure.i
 
 Procedure ZfDiagnostic()
  Print("!! Forge line ") : PrintDec(zfLine)
@@ -40,7 +40,7 @@ EndProcedure
 
 Procedure.i ZfPollResident()
  Protected now.q
- If ZfLoopTemplate(2)<>0
+ If ZfRuntimeTemplate(2,0)<>0
   gAbort=1
   ProcedureReturn 1
  EndIf
@@ -52,16 +52,45 @@ Procedure.i ZfPollResident()
  ProcedureReturn 0
 EndProcedure
 
+Procedure.i ZfDelayResident(milliseconds.q)
+ Protected hz.q,period.q,start.q,elapsed.q,slice.q,sliceLimit.q
+ If milliseconds=0 : ProcedureReturn 0 : EndIf
+ If milliseconds<0 Or milliseconds>86400000
+  zfDelayFailure=1
+  ProcedureReturn -2
+ EndIf
+ hz=TickHz()
+ If hz<1000 Or hz>1000000000
+  zfDelayFailure=2
+  ProcedureReturn -2
+ EndIf
+ period=(hz*milliseconds+999)/1000 : start=Ticks() : sliceLimit=hz/500
+ Repeat
+  If ZfPollResident()<>0 : ProcedureReturn -1 : EndIf
+  HwPromptBoardService()
+  elapsed=Ticks()-start
+  If elapsed>=period : ProcedureReturn 0 : EndIf
+  slice=period-elapsed
+  If slice>sliceLimit : slice=sliceLimit : EndIf
+  If HwPromptIdleReady()<>0
+   If ZfRuntimeTemplate(4,slice)=0 : Continue : EndIf
+  EndIf
+  zfDelayFailure=2
+  ProcedureReturn -2
+ ForEver
+EndProcedure
+
 ; Enter only this compiler-owned buffer. Polling programs temporarily
 ; take the same input ownership as ordinary saved PMF payloads.
 Procedure ZfRun(source.i,n.i,immediate.i)
  Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q,keyboard.i
- If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident)=0
+ If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident,@ZfDelayResident)=0
   ZfDiagnostic()
   ProcedureReturn
  EndIf
- keyboard=Bool(zfKeyCallSite<>0 Or zfLoopCallSite<>0)
- If zfLoopCallSite<>0
+ keyboard=Bool(zfKeyCallSite<>0 Or zfLoopCallSite<>0 Or zfDelayCallSite<>0)
+ zfDelayFailure=0
+ If zfLoopCallSite<>0 Or zfDelayCallSite<>0
   zfPollInterval=TickHz()/100
   zfPollLast=Ticks()-zfPollInterval
  EndIf
@@ -79,8 +108,12 @@ Procedure ZfRun(source.i,n.i,immediate.i)
   EndIf
   ZentajiInputPromptResume()
  EndIf
- If zfLoopCallSite<>0 And OutBroke()<>0
+ If (zfLoopCallSite<>0 Or zfDelayCallSite<>0) And OutBroke()<>0
   PrintN("Forge run cancelled.")
+ ElseIf zfDelayFailure=1
+  PrintN("!! Forge Delay expects 0 to 86400000 milliseconds.")
+ ElseIf zfDelayFailure=2
+  PrintN("!! Forge Delay could not take the native timer.")
  Else
   Print("Forge result ") : PrintDec(value) : PrintNl()
  EndIf
@@ -231,7 +264,8 @@ Procedure ZfHelp()
  PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
  PrintN("Protected name.q = expression, assignments and ProcedureReturn.")
  PrintN("Blocks: If/ElseIf/Else/EndIf, While/Wend, Repeat/Until/ForEver.")
- PrintN("Break and Continue affect the innermost loop. Ctrl+C cancels a loop.")
+ PrintN("Break and Continue affect the innermost loop.")
+ PrintN("Delay(milliseconds) sleeps on the native timer. Ctrl+C cancels a loop or delay.")
 EndProcedure
 
 CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)

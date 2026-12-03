@@ -66,6 +66,28 @@ EndProcedure
 """
 
 
+DELAY_SOURCE = b"""Procedure.q Main()
+Protected n.q = 0
+Delay(0)
+Repeat
+ Delay((1+2)*2+1)
+ n = n + 1
+Until n = 3
+ProcedureReturn n + 39
+EndProcedure
+"""
+WAIT_SOURCE = b"""Procedure.q Main()
+Delay(30000)
+ProcedureReturn 42
+EndProcedure
+"""
+BAD_DELAY_SOURCE = b"""Procedure.q Main()
+Delay(-1)
+ProcedureReturn 42
+EndProcedure
+"""
+
+
 def check_container(container, encode):
     magic, version, header, load, entry, size, bss, bss_size, flags, reserved = (
         struct.unpack_from("<8sIIQQQQQII", container)
@@ -144,6 +166,7 @@ def main():
     )
     listener = queue.Queue()
     lines, transcript = [], []
+    delay_millis = None
     client = None
 
     def collect():
@@ -281,6 +304,21 @@ def main():
             assert b"Forge run cancelled." in client.prompt()
             command("echo NETWORK INPUT RESTORED", "NETWORK INPUT RESTORED")
 
+        set_editor(DELAY_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile DELAY.PMF", None)
+        command("boot DELAY.PMF", "The payload returned, r1 = $000000000000002A")
+        last = next(line.split() for line in command("last run", None).splitlines() if line.startswith("LASTRUN "))
+        delay_millis = int(last[7], 16)
+        assert 21 <= delay_millis < 1000, last
+        set_editor(BAD_DELAY_SOURCE)
+        command("forge run", "!! Forge Delay expects 0 to 86400000 milliseconds.")
+        set_editor(WAIT_SOURCE)
+        assert "Forge wrote " in command("forge compile WAIT.PMF", None)
+        interrupt("forge run", b"forge run\r\n", "Forge run cancelled.")
+        interrupt("boot WAIT.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
+        command("echo DELAY INPUT RESTORED", "DELAY INPUT RESTORED")
+
         client.socket.sendall(b"halt\r")
         assert process.wait(timeout=30) == 0
         thread.join(timeout=3)
@@ -297,7 +335,7 @@ def main():
         check_container(files["OUT.PMF"], encode)
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")
