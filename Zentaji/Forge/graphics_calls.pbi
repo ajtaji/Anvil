@@ -53,11 +53,20 @@ Procedure.i ZfEmitDraw(drawing.i,arguments.i)
  ProcedureReturn 1
 EndProcedure
 
-; Enter through the ordinary PMF services ABI. Only this saved-program
-; wrapper uses the kept r128/r129 registers. All exits restore both.
-Procedure.i ZfAppendDrawEntry(main.i)
+Procedure.i ZfBindProgramSlot(slot.i,reg.i,missing.i)
+ If ZfEmit(#ZF_LI|(1<<8)|(#ZFG_SEAM<<32))=0 : ProcedureReturn 0 : EndIf
+ If ZfEmit(#ZF_LI|(2<<8)|(slot<<32))=0 : ProcedureReturn 0 : EndIf
+ If ZfEmit(#ZF_CALLR|(131<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
+ missing=ZfEmitPending(#ZF_BEQ|(1<<8),missing)
+ If missing=0 Or ZfAlu(#ZF_ADD,reg,1,0)=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn missing
+EndProcedure
+
+; The program keeps its canvas and file callbacks in r128 and r130.
+; Only the wrapper owns r129 (caller link) and r131 (seam resolver).
+Procedure.i ZfAppendProgramEntry(main.i,canvas.i,files.i)
  Protected missing.i,done.i
- If ZfRegisterFrame(128,129,0)=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(128,131,0)=0 : ProcedureReturn 0 : EndIf
  If ZfAlu(#ZF_ADD,129,254,0)=0 : ProcedureReturn 0 : EndIf
  missing=ZfEmitPending(#ZF_BEQ|(1<<8),0)
  If missing=0 : ProcedureReturn 0 : EndIf
@@ -72,12 +81,15 @@ Procedure.i ZfAppendDrawEntry(main.i)
  If ZfEmit(#ZF_LD64|(12<<8)|(1<<16)|(#ZFG_SEAM_GET_OFFSET<<40))=0 : ProcedureReturn 0 : EndIf
  missing=ZfEmitPending(#ZF_BEQ|(12<<8),missing)
  If missing=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_LI|(1<<8)|(#ZFG_SEAM<<32))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_LI|(2<<8)|(#ZFG_SEAM_SLOT<<32))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_CALLR|(12<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
- missing=ZfEmitPending(#ZF_BEQ|(1<<8),missing)
- If missing=0 : ProcedureReturn 0 : EndIf
- If ZfAlu(#ZF_ADD,128,1,0)=0 : ProcedureReturn 0 : EndIf
+ If ZfAlu(#ZF_ADD,131,12,0)=0 : ProcedureReturn 0 : EndIf
+ If canvas<>0
+  missing=ZfBindProgramSlot(#ZFG_SEAM_SLOT,128,missing)
+  If missing=0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If files<>0
+  missing=ZfBindProgramSlot(#ZFF_SLOT,130,missing)
+  If missing=0 : ProcedureReturn 0 : EndIf
+ EndIf
  If ZfEmit(#ZF_CALL|(254<<8)|(((main-zfUsed)/8)<<32))=0 : ProcedureReturn 0 : EndIf
  done=zfUsed
  If ZfEmit(#ZF_JMP)=0 : ProcedureReturn 0 : EndIf
@@ -85,6 +97,6 @@ Procedure.i ZfAppendDrawEntry(main.i)
  If ZfEmit(#ZF_LI|(1<<8)|((#ZFG_UNAVAILABLE&$FFFFFFFF)<<32))=0 : ProcedureReturn 0 : EndIf
  ZfPatchBranch(done,zfUsed)
  If ZfAlu(#ZF_ADD,254,129,0)=0 : ProcedureReturn 0 : EndIf
- If ZfRegisterFrame(128,129,1)=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(128,131,1)=0 : ProcedureReturn 0 : EndIf
  ProcedureReturn ZfEmit(#ZF_JR|(254<<8))
 EndProcedure

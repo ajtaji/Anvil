@@ -1,5 +1,6 @@
 EnableFloatingPoint
 XIncludeFile "Zentaji/Board/console.pbi"
+XIncludeFile "Zentaji/Forge/file_abi.pbi"
 XIncludeFile "Anvil/Hal/hal.pbi"
 XIncludeFile "Anvil/Core/format.pbi"
 XIncludeFile "Zentaji/Board/memory.pbi"
@@ -531,7 +532,9 @@ Procedure.i ZentajiForgeDrawPayload(kind.i,x.i,y.i,a.i,b.i,c.i)
 EndProcedure
 
 Procedure.i HwBoardSeamFn(seam.i,index.i)
- If seam=#ZFG_SEAM And index=#ZFG_SEAM_SLOT And svcPayloadScope=1 And GraphicsServiceState()=1 And zngUp=1
+ If seam<>#ZFG_SEAM Or svcPayloadScope<>1 : ProcedureReturn 0 : EndIf
+ If index=#ZFF_SLOT : ProcedureReturn @ZfFilePayload : EndIf
+ If index=#ZFG_SEAM_SLOT And GraphicsServiceState()=1 And zngUp=1
   ProcedureReturn @ZentajiForgeDrawPayload
  EndIf
  ProcedureReturn 0

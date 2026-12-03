@@ -181,6 +181,7 @@ EndProcedure
 
 XIncludeFile "Zentaji/Forge/arrays.pbi"
 XIncludeFile "Zentaji/Forge/procedures.pbi"
+XIncludeFile "Zentaji/Forge/file_calls.pbi"
 XIncludeFile "Zentaji/Forge/graphics_calls.pbi"
 
 Procedure.i ZfEmitKeyPoll(destination.i)
@@ -287,7 +288,7 @@ Procedure.i ZfReduce()
   ProcedureReturn ZfAlu(#ZF_SUB,right,0,right)
  EndIf
  If c=#ZF_ARRAY_MARK : ProcedureReturn ZfFail("missing closing array bracket") : EndIf
- If c=40 Or c=#ZF_CALL_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
+ If c=40 Or c=#ZF_CALL_MARK Or c=#ZF_FILE_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
  zfValues=zfValues-1
  If c>=#ZF_COMPARE
@@ -322,7 +323,7 @@ Procedure.i ZfArgumentBoundary(separator.i)
 EndProcedure
 
 Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
- Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i
+ Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i
  zfValues=kept : zfOps=0
  If drawing<>0
   If ZfTake(41)<>0 : ProcedureReturn ZfEmitDraw(drawing,0) : EndIf
@@ -361,8 +362,16 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
        Continue
       ElseIf ZfTake(40)<>0
        target=ZfFindProcedure(start,n)
-       If target<0 : ProcedureReturn ZfFail("unknown procedure") : EndIf
-       If ZfTake(41)<>0
+       If target<0
+        fileKind=ZfFileName(start,n)
+        If fileKind=0 : ProcedureReturn ZfFail("unknown procedure") : EndIf
+        index=zfOps
+        If ZfPush(#ZF_FILE_MARK)=0 : ProcedureReturn 0 : EndIf
+        If ZfFilePrefix(index,fileKind)=0 : ProcedureReturn 0 : EndIf
+        If fileKind<>#ZFF_SIZE : Continue : EndIf
+        If ZfEmitFile(index)=0 : ProcedureReturn 0 : EndIf
+        zfOps=zfOps-1
+       ElseIf ZfTake(41)<>0
         If ZfInvoke(target,zfValues,0)=0 : ProcedureReturn 0 : EndIf
        Else
         index=zfOps
@@ -383,7 +392,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
   ElseIf c=41 Or c=44 Or c=93
    While zfOps>0
     marker=zfOperators[zfOps-1]
-    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK : Break : EndIf
+    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK Or marker=#ZF_FILE_MARK : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If zfOps=0
@@ -398,6 +407,9 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
     zfOps=zfOps-1
    ElseIf c=93
     ProcedureReturn ZfFail("unexpected closing array bracket")
+   ElseIf marker=#ZF_FILE_MARK
+    If ZfFileBoundary(c)=0 : ProcedureReturn 0 : EndIf
+    need=Bool(c=44)
    ElseIf marker=#ZF_CALL_MARK
     If c=41 And zfArguments[zfOps-1]\target>=#ZF_DRAW_TARGET
      zfPos=zfPos+1
@@ -484,15 +496,15 @@ Procedure.i ZfBodyStatement()
  ProcedureReturn ZfControlStatement()
 EndProcedure
 
-; Entry remains a returning Procedure.q Main(). RUN binds these services
-; directly. Saved drawing programs resolve the canvas through the PMF ABI.
-Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0)
- Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,entry.i,i.i
+; The entry is a returning Procedure.q Main(). RUN binds local services
+; directly. Saved programs resolve their services through the PMF ABI.
+Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0,fileService.i=0)
+ Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,savedFile.i,entry.i,i.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
- zfDrawCallSite=0 : zfArrayCount=0 : zfArrayBytes=0
+ zfDrawCallSite=0 : zfFileCallSite=0 : zfArrayCount=0 : zfArrayBytes=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -559,25 +571,29 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  EndIf
  If ZfLinkArrays()=0 : ProcedureReturn 0 : EndIf
  If zfDrawCallSite<>0
-  savedDraw=Bool(drawService=0)
+  savedDraw=128*Bool(drawService=0)
   If ZfAppendResidentService(drawService,zfDrawCallSite,savedDraw)=0 : ProcedureReturn 0 : EndIf
-  If savedDraw<>0
-   entry=zfUsed
-   If ZfAppendDrawEntry(zfProcedures[zfMainProc]\entry)=0 : ProcedureReturn 0 : EndIf
-   If zfMainProc=0
-    ; Main occupies byte zero. Move the linked program one word forward
-    ; to make room for the entry jump. Relative offsets stay valid.
-    If zfUsed>zfCapacity-8 : ProcedureReturn ZfFail("generated code is too large") : EndIf
-    i=zfUsed
-    While i>0
-     PokeQ(zfCode+i,PeekQ(zfCode+i-8))
-     i=i-8
-    Wend
-    PokeQ(zfCode,#ZF_JMP)
-    zfUsed=zfUsed+8 : entry=entry+8
-   EndIf
-   ZfPatchBranch(0,entry)
+ EndIf
+ If zfFileCallSite<>0
+  savedFile=130*Bool(fileService=0)
+  If ZfAppendResidentService(fileService,zfFileCallSite,savedFile,1)=0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If savedDraw<>0 Or savedFile<>0
+  entry=zfUsed
+  If ZfAppendProgramEntry(zfProcedures[zfMainProc]\entry,savedDraw,savedFile)=0 : ProcedureReturn 0 : EndIf
+  If zfMainProc=0
+   ; Main occupies byte zero. Move the linked program one word forward
+   ; to make room for the entry jump. Relative offsets stay valid.
+   If zfUsed>zfCapacity-8 : ProcedureReturn ZfFail("generated code is too large") : EndIf
+   i=zfUsed
+   While i>0
+    PokeQ(zfCode+i,PeekQ(zfCode+i-8))
+    i=i-8
+   Wend
+   PokeQ(zfCode,#ZF_JMP)
+   zfUsed=zfUsed+8 : entry=entry+8
   EndIf
+  ZfPatchBranch(0,entry)
  EndIf
  ProcedureReturn zfUsed
 EndProcedure

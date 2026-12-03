@@ -300,21 +300,22 @@ EndProcedure
 
 ; A monitor service can clobber all ABI scratch registers. Preserve
 ; program locals, both return links and all loop counters. The stack
-; stays 16-byte aligned. Expressions have retired before the safepoint.
-Procedure.i ZfAppendResidentService(service.i,calls.i,savedDraw.i=0)
- Protected offset.i=zfUsed
+; stays 16-byte aligned. File calls can also have live expression values.
+Procedure.i ZfAppendResidentService(service.i,calls.i,serviceRegister.i=0,saveTemps.i=0)
+ Protected offset.i=zfUsed,first.i=13,last.i=48
+ If saveTemps<>0 : first=12 : last=#ZF_TEMP_FIRST+#ZF_TEMPS-1 : EndIf
  If ZfAlu(#ZF_ADD,13,254,0)=0 : ProcedureReturn 0 : EndIf
- If ZfRegisterFrame(13,48,0)=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(first,last,0)=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,0)=0 : ProcedureReturn 0 : EndIf
- If savedDraw<>0
-  If ZfAlu(#ZF_ADD,12,128,0)=0 : ProcedureReturn 0 : EndIf
+ If serviceRegister<>0
+  If ZfAlu(#ZF_ADD,12,serviceRegister,0)=0 : ProcedureReturn 0 : EndIf
  Else
   If ZfEmit(#ZF_LIQ|(12<<8))=0 : ProcedureReturn 0 : EndIf
   If ZfEmit(service)=0 : ProcedureReturn 0 : EndIf
  EndIf
  If ZfEmit(#ZF_CALLR|(12<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,1)=0 : ProcedureReturn 0 : EndIf
- If ZfRegisterFrame(13,48,1)=0 : ProcedureReturn 0 : EndIf
+ If ZfRegisterFrame(first,last,1)=0 : ProcedureReturn 0 : EndIf
  If ZfAlu(#ZF_ADD,254,13,0)=0 Or ZfEmit(#ZF_JR|(254<<8))=0 : ProcedureReturn 0 : EndIf
  ZfPatchChain(calls,offset)
  ProcedureReturn 1

@@ -7,6 +7,7 @@ Global Dim zfIncoming.a[#ZF_SOURCE_BYTES]
 Global Dim zfImage.q[(#ZF_CODE_BYTES+#PMF_HDR_LEN_V2)/8]
 Global zfProgramBytes.i
 Global zfPollLast.q,zfPollInterval.q,zfDelayFailure.i,zfDrawFailure.i
+XIncludeFile "Zentaji/Forge/file_service.pbi"
 
 Procedure ZfDiagnostic()
  Print("!! Forge line ") : PrintDec(zfLine)
@@ -32,7 +33,7 @@ Procedure.i ZfContainer(source.i,n.i)
  PokeQ(header+#PMF_OFF_LOAD,load) : PokeQ(header+#PMF_OFF_ENTRY,load)
  PokeQ(header+#PMF_OFF_IMGLEN,bytes) : PokeQ(header+#PMF_OFF_BSSBASE,load+bytes)
  flags=#PMF_FLAG_RETURNS
- If zfDrawCallSite<>0 : flags=flags|#PMF_FLAG_WANTS_SERVICES : EndIf
+ If zfDrawCallSite<>0 Or zfFileCallSite<>0 : flags=flags|#PMF_FLAG_WANTS_SERVICES : EndIf
  PokeL(header+#PMF_OFF_FLAGS,flags)
  PokeL(header+#PMF_OFF_ARCH,#PMF_ARCH_ZENTAJI) : PokeL(header+#PMF_OFF_TARGET,#PMF_TARGET_ZENTAJI)
  PokeQ(header+#PMF_OFF_STACK,stack)
@@ -100,7 +101,7 @@ EndProcedure
 ; take the same input ownership as ordinary saved PMF payloads.
 Procedure ZfRun(source.i,n.i,immediate.i)
  Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q,keyboard.i
- If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident,@ZfDelayResident,@ZfDrawProgram)=0
+ If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident,@ZfDelayResident,@ZfDrawProgram,@ZfProgramFile)=0
   ZfDiagnostic()
   ProcedureReturn
  EndIf
@@ -286,6 +287,7 @@ Procedure ZfHelp()
  PrintN("Break and Continue affect the innermost loop.")
  PrintN("Global Dim name.type[count] gives shared indexed storage. Use name[index].")
  PrintN("Array types: .a, .b, .c, .w, .u, .l, .i, .q. Use .a for raw bytes.")
+ PrintN("FileSize(path), FileRead(path,buffer,offset,count), FileWrite(path,buffer,count).")
  PrintN("Delay(milliseconds) sleeps on the native timer. Ctrl+C cancels a loop or delay.")
  PrintN("In a program use Color(...), Plot(...), Line(...), Circle(...), Fill(...),")
  PrintN("Sprite(...), CanvasClear() and Present() to draw on the Forge canvas.")

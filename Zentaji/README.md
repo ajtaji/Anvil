@@ -84,8 +84,9 @@ compiler emits Zentaji scalar instructions for an integer PureMetal core.
 Immediate expressions and editor runs execute native Zentaji code.
 Programs can define named quad procedures, share fixed integer arrays and
 issue drawing statements on the retained Forge canvas. Use `.a` arrays for
-raw byte buffers. Saved PMFBOOT v2 files use Anvil's validated
-payload loader and resolve drawing through the Zentaji canvas service.
+raw byte buffers with `FileSize`, `FileRead`, and `FileWrite` on Anvil's
+mounted storage. Saved PMFBOOT v2 files use Anvil's validated payload
+loader and resolve the canvas and file services they need.
 The host compiler builds the monitor image.
 The running guest compiles editor input and files using its own CPU.
 

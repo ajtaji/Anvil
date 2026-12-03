@@ -524,6 +524,31 @@ Procedure.q Main()
 EndProcedure
 @ENDFRAG
 
+In editor runs and saved PMFs, `FileSize(path)` returns the byte length.
+`FileRead(path, buffer, offset, count)` starts at a zero-based file offset
+and places up to count bytes at element zero of a global `.a` array.
+The result is the number of bytes copied, with zero at end of file.
+`FileWrite(path, buffer, count)` replaces the whole file with exactly count
+bytes from element zero of the array and returns the number written.
+
+A path may be quoted text or a global `.a` array with a zero terminator
+within its first 256 bytes. Paths use Anvil's mounted storage. The offset
+and count must be nonnegative, and count must fit the buffer. Check for
+negative results before reusing the count. Invalid arguments return -8,
+file errors return -9, and an absent medium returns -10. A saved PMF
+returns -4 if the monitor lacks its required service.
+
+@FRAG
+Global Dim bytes.a[32]
+Procedure.q Main()
+ Protected n.q = FileRead("SOURCE.ZEN", bytes, 0, 32)
+ If n < 0
+  ProcedureReturn n
+ EndIf
+ ProcedureReturn FileWrite("COPY.BIN", bytes, n)
+EndProcedure
+@ENDFRAG
+
 Use multiline `If`, `ElseIf`, `Else` and `EndIf` for branches.
 `While` tests before its body and closes with `Wend`. `Repeat` tests
 after its body with `Until`, or loops with `ForEver`. A condition is true

@@ -208,6 +208,71 @@ def check_container(container, encode):
     assert code == struct.pack(f"<{len(words)}Q", *words)
 
 
+FILE_SOURCE = b"""Global Dim data.a[8]
+Global Dim path.a[9]
+Procedure.q Main()
+ Protected n.q = FileSize("SOURCE.ZEN")
+ If n <> SOURCE_BYTES
+  ProcedureReturn -21
+ EndIf
+ If FileSize("MISSING.ZEN") <> -9
+  ProcedureReturn -22
+ EndIf
+ If FileRead("SOURCE.ZEN", data, 1, 2) <> 2
+  ProcedureReturn -23
+ EndIf
+ If data[0] <> 114
+  ProcedureReturn -24
+ EndIf
+ If data[1] <> 111
+  ProcedureReturn -25
+ EndIf
+ If FileRead("SOURCE.ZEN", data, n - 1, 8) <> 1
+  ProcedureReturn -26
+ EndIf
+ If data[0] <> 101
+  ProcedureReturn -27
+ EndIf
+ If FileRead("SOURCE.ZEN", data, n, 8) <> 0
+  ProcedureReturn -28
+ EndIf
+ If FileRead("SOURCE.ZEN", data, -1, 1) <> -8
+  ProcedureReturn -29
+ EndIf
+ If FileRead("SOURCE.ZEN", data, 0, 9) <> -8
+  ProcedureReturn -30
+ EndIf
+ If FileSize(path) <> -8
+  ProcedureReturn -31
+ EndIf
+ path[0] = 79
+ path[1] = 85
+ path[2] = 84
+ path[3] = 66
+ path[4] = 46
+ path[5] = 66
+ path[6] = 73
+ path[7] = 78
+ data[0] = 0
+ data[1] = 255
+ data[2] = 42
+ If FileWrite(path, data, 3) <> 3
+  ProcedureReturn -32
+ EndIf
+ If FileSize(path) <> 3
+  ProcedureReturn -33
+ EndIf
+ If FileRead(path, path, 0, 3) <> 3
+  ProcedureReturn -34
+ EndIf
+ If path[1] <> 255
+  ProcedureReturn -35
+ EndIf
+ ProcedureReturn path[0] + path[2]
+EndProcedure
+""".replace(b"SOURCE_BYTES", str(len(SOURCE)).encode("ascii"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -445,6 +510,12 @@ def main():
         assert "Forge wrote " in command("forge compile BUFFER.PMF", None)
         command("boot BUFFER.PMF", "The payload returned, r1 = $000000000000002A")
         command("echo BUFFER INPUT RESTORED", "BUFFER INPUT RESTORED")
+
+        set_editor(FILE_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile FILES.PMF", None)
+        command("boot FILES.PMF", "The payload returned, r1 = $000000000000002A")
+        command("echo FILE INPUT RESTORED", "FILE INPUT RESTORED")
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -476,9 +547,13 @@ def main():
             assert struct.unpack_from("<I", payload, 56)[0] == 1
             assert payload[-storage:] == bytes(storage)
             assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
+        assert files["OUTB.BIN"] == b"\x00\xff\x2a"
+        payload = files["FILES.PMF"]
+        assert struct.unpack_from("<I", payload, 56)[0] == 5
+        assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

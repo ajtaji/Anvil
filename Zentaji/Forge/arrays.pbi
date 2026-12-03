@@ -101,10 +101,14 @@ Procedure.i ZfArrayBounds(array.i,reg.i)
  ProcedureReturn 1
 EndProcedure
 
+Procedure.i ZfArrayAddress(array.i,reg.i)
+ zfArrays[array]\uses=ZfEmitPending(#ZF_LAPC|(reg<<8),zfArrays[array]\uses)
+ ProcedureReturn Bool(zfArrays[array]\uses<>0)
+EndProcedure
+
 Procedure.i ZfArrayAccess(array.i,write.i,reg.i,index.i)
  Protected *descriptor.ZfArray=@zfArrays[array],op.i=*descriptor\loadOp
- *descriptor\uses=ZfEmitPending(#ZF_LAPC|(12<<8),*descriptor\uses)
- If *descriptor\uses=0 : ProcedureReturn 0 : EndIf
+ If ZfArrayAddress(array,12)=0 : ProcedureReturn 0 : EndIf
  If write<>0 : op=#ZF_ST8+*descriptor\shift : EndIf
  ProcedureReturn ZfEmit(op|(reg<<8)|(12<<16)|(index<<24)|(*descriptor\shift<<32))
 EndProcedure
