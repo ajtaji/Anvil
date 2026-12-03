@@ -42,7 +42,7 @@ Procedure.i ZfReadSignature(record.i)
  index=ZfFindProcedure(start,n)
  isMain=ZfNameIs(start,n,"main")
  If record<>0
-  If index>=0 : ProcedureReturn ZfFail("procedure is already defined") : EndIf
+  If index>=0 Or ZfFindArray(start,n)>=0 : ProcedureReturn ZfFail("procedure is already defined") : EndIf
   If ZfNameIs(start,n,"inkey")<>0 Or ZfNameIs(start,n,"delay")<>0 Or ZfDrawingName(start,n)<>0
    ProcedureReturn ZfFail("this procedure name is reserved")
   EndIf
@@ -55,7 +55,7 @@ Procedure.i ZfReadSignature(record.i)
    ZfSpace()
    entry=zfPos : i=ZfName()
    If i=0 : ProcedureReturn ZfFail("expected parameter name") : EndIf
-   If ZfFind(entry,i)<>0 : ProcedureReturn ZfFail("parameter is already declared") : EndIf
+   If ZfFind(entry,i)<>0 Or ZfFindArray(entry,i)>=0 : ProcedureReturn ZfFail("parameter is already declared") : EndIf
    If ZfTake(46)=0 Or ZfTake(113)=0 : ProcedureReturn ZfFail("parameters require .q") : EndIf
    If zfVariableCount>=#ZF_PARAMETERS : ProcedureReturn ZfFail("at most eight parameters are supported") : EndIf
    zfVariables[zfVariableCount]\start=entry : zfVariables[zfVariableCount]\length=i
@@ -83,7 +83,7 @@ Procedure.i ZfReadSignature(record.i)
 EndProcedure
 
 Procedure.i ZfScanProcedures(bytes.i)
- Protected cursor.i,nextLine.i
+ Protected cursor.i,nextLine.i,first.i=zfPos,line.i=zfLine
  While zfPos<bytes
   nextLine=ZfNextLine(bytes)
   ZfSpace() : cursor=zfPos
@@ -94,7 +94,7 @@ Procedure.i ZfScanProcedures(bytes.i)
   zfPos=nextLine : zfLine=zfLine+1
  Wend
  If zfMainProc<0 : ProcedureReturn ZfFail("program must define Procedure.q Main()") : EndIf
- zfPos=0 : zfLine=1 : zfLineStart=0
+ zfPos=first : zfLine=line : zfLineStart=first
  ProcedureReturn 1
 EndProcedure
 

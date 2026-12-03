@@ -2,8 +2,6 @@ XIncludeFile "Zentaji/Forge/graphics_abi.pbi"
 
 #ZF_DRAW_TARGET=32
 #ZF_LD32U=$5C
-#ZF_LD64=$5E
-#ZF_BLTUI=$8E
 
 Global zfDrawCallSite.i
 

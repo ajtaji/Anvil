@@ -497,6 +497,24 @@ Arithmetic wraps to 64 bits. Signed comparisons `=`, `<>`, `<`, `<=`,
 `>` and `>=` produce 0 or 1 and bind below arithmetic.
 Diagnostics report the source line and column.
 
+Declare program-wide quad arrays before the first procedure with
+`Global Dim name.q[count]`. Square brackets give the exact element count,
+so `Global Dim values.q[4]` provides indices 0 through 3. Use
+`values[index] = expression` to store and `values[index]` inside an
+expression to read. All procedures share the array and every editor run
+or PMF boot starts with zeroed elements. Programs can declare up to 16
+arrays and 4096 quad elements in total, subject to the generated image
+capacity. A negative or out-of-range index ends the run with -7.
+
+@FRAG
+Global Dim values.q[4]
+Procedure.q Main()
+ Protected index.q = 2
+ values[index] = 6
+ ProcedureReturn values[index] * 7
+EndProcedure
+@ENDFRAG
+
 Use multiline `If`, `ElseIf`, `Else` and `EndIf` for branches.
 `While` tests before its body and closes with `Wend`. `Repeat` tests
 after its body with `Until`, or loops with `ForEver`. A condition is true

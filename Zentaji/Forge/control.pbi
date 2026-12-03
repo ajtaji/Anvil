@@ -265,7 +265,7 @@ EndProcedure
 Procedure.i ZfDelayStatement()
  Protected success.i
  If ZfTake(40)=0 : ProcedureReturn ZfFail("expected Delay(milliseconds)") : EndIf
- If ZfExpression(1,1)=0 : ProcedureReturn 0 : EndIf
+ If ZfExpression(1,41)=0 : ProcedureReturn 0 : EndIf
  If ZfTake(41)=0 Or ZfLineDone()=0 : ProcedureReturn ZfFail("expected one Delay argument and end of line") : EndIf
  If ZfAlu(#ZF_ADD,#ZF_LINK_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
  zfDelayCallSite=ZfEmitPending(#ZF_CALL|(254<<8),zfDelayCallSite)

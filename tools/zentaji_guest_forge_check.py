@@ -113,6 +113,49 @@ EndProcedure
 """
 
 
+ARRAY_SOURCE = b"""Global Dim values.q[4]
+Global Dim calls.q[3]
+Procedure.q SelectIndex()
+ calls[0] = calls[0]*10+1
+ ProcedureReturn values[0]
+EndProcedure
+Procedure.q Value(value.q)
+ calls[0] = calls[0]*10+2
+ values[0] = 1
+ ProcedureReturn value
+EndProcedure
+Procedure.q Main()
+ If values[3] <> 0
+  ProcedureReturn -10
+ EndIf
+ If calls[0] <> 0
+  ProcedureReturn -11
+ EndIf
+ values[0] = 3
+ values[SelectIndex()] = Value(40)
+ ProcedureReturn values[values[0]+2] + calls[0] - 10
+EndProcedure
+"""
+
+LARGE_ARRAY_SOURCE = b"""Global Dim values.q[4096]
+Procedure.q Main()
+ values[0] = 40
+ values[4095] = 2
+ ProcedureReturn values[0] + values[4095]
+EndProcedure
+"""
+
+BAD_STORE_SOURCE = b"""Global Dim values.q[2]
+Procedure.q Main()
+ ProcedureReturn Bad()+100
+EndProcedure
+Procedure.q Bad()
+ values[2] = 42
+ ProcedureReturn 0
+EndProcedure
+"""
+
+
 def check_container(container, encode):
     magic, version, header, load, entry, size, bss, bss_size, flags, reserved = (
         struct.unpack_from("<8sIIQQQQQII", container)
@@ -184,7 +227,7 @@ def main():
 
     executable = tools / ("zenwin.exe" if sys.platform == "win32" else "zenwin")
     process = subprocess.Popen(
-        [str(executable), str(machine), "--headless", "--live", "--mute", "--max", "2000000000",
+        [str(executable), str(machine), "--headless", "--live", "--mute", "--max", "-1",
          "--live-seconds", "150", "--serial-listen", "0", "--screenshot", str(out / "frame.png")],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
@@ -353,6 +396,22 @@ def main():
         interrupt("forge run", b"forge run\r\n", "Forge run cancelled.")
         interrupt("boot NESTED.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
         command("echo PROCEDURE INPUT RESTORED", "PROCEDURE INPUT RESTORED")
+
+        set_editor(ARRAY_SOURCE)
+        command("forge run", "Forge result 42")
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile ARRAY.PMF", None)
+        for _ in range(2):
+            command("boot ARRAY.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(LARGE_ARRAY_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile LARGE.PMF", None)
+        command("boot LARGE.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(BAD_STORE_SOURCE)
+        command("forge run", "Forge result -7")
+        assert "Forge wrote " in command("forge compile BOUNDS.PMF", None)
+        command("boot BOUNDS.PMF", "The payload returned, r1 = $FFFFFFFFFFFFFFF9")
+        command("echo ARRAY INPUT RESTORED", "ARRAY INPUT RESTORED")
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -370,9 +429,17 @@ def main():
             b"  ProcedureReturn test\nEndProcedure\n"
         )
         check_container(files["OUT.PMF"], encode)
+        payload = files["ARRAY.PMF"]
+        assert struct.unpack_from("<I", payload, 56)[0] == 1
+        assert payload[-(4 + 3) * 8:] == bytes((4 + 3) * 8)
+        assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
+        payload = files["LARGE.PMF"]
+        assert len(payload) > 128 + 4096 * 8
+        assert payload[-4096 * 8:] == bytes(4096 * 8)
+        assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

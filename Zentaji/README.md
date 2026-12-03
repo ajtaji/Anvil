@@ -82,8 +82,8 @@ session, `forge print 2+2`, `forge load PROGRAM.ZEN`, `forge run`, and
 `forge compile PROGRAM.PMF` leave the normal Anvil prompt available. The
 compiler emits Zentaji scalar instructions for an integer PureMetal core.
 Immediate expressions and editor runs execute native Zentaji code.
-Programs can define named quad procedures and issue drawing statements on
-the retained Forge canvas. Saved PMFBOOT v2 files use Anvil's validated
+Programs can define named quad procedures, share fixed quad arrays and issue
+drawing statements on the retained Forge canvas. Saved PMFBOOT v2 files use Anvil's validated
 payload loader and resolve drawing through the Zentaji canvas service.
 The host compiler builds the monitor image.
 The running guest compiles editor input and files using its own CPU.

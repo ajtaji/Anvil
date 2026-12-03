@@ -18,10 +18,14 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_CMP=$23
 #ZF_LI=$28
 #ZF_LIQ=$34
+#ZF_LAPC=$35
+#ZF_LD64=$5E
+#ZF_ST64=$63
 #ZF_LDM=$66
 #ZF_STM=$67
 #ZF_BEQ=$80
 #ZF_BNE=$81
+#ZF_BLTUI=$8E
 #ZF_DJNZ=$95
 #ZF_JMP=$9A
 #ZF_CALL=$9B
@@ -176,6 +180,7 @@ Procedure ZfPatchChain(link.i,target.i)
  Wend
 EndProcedure
 
+XIncludeFile "Zentaji/Forge/arrays.pbi"
 XIncludeFile "Zentaji/Forge/procedures.pbi"
 XIncludeFile "Zentaji/Forge/graphics_calls.pbi"
 
@@ -282,6 +287,7 @@ Procedure.i ZfReduce()
   right=#ZF_TEMP_FIRST+zfValues-1
   ProcedureReturn ZfAlu(#ZF_SUB,right,0,right)
  EndIf
+ If c=#ZF_ARRAY_MARK : ProcedureReturn ZfFail("missing closing array bracket") : EndIf
  If c=40 Or c=#ZF_CALL_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
  zfValues=zfValues-1
@@ -316,9 +322,9 @@ Procedure.i ZfArgumentBoundary(separator.i)
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfExpression(destination.i,closingArgument.i=0,drawing.i=0)
- Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i
- zfValues=0 : zfOps=0
+Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
+ Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i
+ zfValues=kept : zfOps=0
  If drawing<>0
   If ZfTake(41)<>0 : ProcedureReturn ZfEmitDraw(drawing,0) : EndIf
   If ZfPush(#ZF_CALL_MARK)=0 : ProcedureReturn 0 : EndIf
@@ -347,7 +353,14 @@ Procedure.i ZfExpression(destination.i,closingArgument.i=0,drawing.i=0)
      Else
       zfPos=start : n=ZfName()
       If n=0 : ProcedureReturn ZfFail("expected an integer, variable, or parenthesis") : EndIf
-      If ZfTake(40)<>0
+      If ZfTake(91)<>0
+       target=ZfFindArray(start,n)
+       If target<0 : ProcedureReturn ZfFail("unknown array") : EndIf
+       index=zfOps
+       If ZfPush(#ZF_ARRAY_MARK)=0 : ProcedureReturn 0 : EndIf
+       zfArguments[index]\target=target : zfArguments[index]\base=zfValues
+       Continue
+      ElseIf ZfTake(40)<>0
        target=ZfFindProcedure(start,n)
        If target<0 : ProcedureReturn ZfFail("unknown procedure") : EndIf
        If ZfTake(41)<>0
@@ -368,16 +381,25 @@ Procedure.i ZfExpression(destination.i,closingArgument.i=0,drawing.i=0)
     EndIf
     zfValues=zfValues+1 : need=0
    EndIf
-  ElseIf c=41 Or c=44
+  ElseIf c=41 Or c=44 Or c=93
    While zfOps>0
-    If zfOperators[zfOps-1]=40 Or zfOperators[zfOps-1]=#ZF_CALL_MARK : Break : EndIf
+    marker=zfOperators[zfOps-1]
+    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If zfOps=0
-    If c=41 And closingArgument<>0 : Break : EndIf
-    ProcedureReturn ZfFail("unexpected comma or closing parenthesis")
+    If c=stopAt : Break : EndIf
+    ProcedureReturn ZfFail("unexpected expression delimiter")
    EndIf
-   If zfOperators[zfOps-1]=#ZF_CALL_MARK
+   If marker=#ZF_ARRAY_MARK
+    If c<>93 : ProcedureReturn ZfFail("expected closing array bracket") : EndIf
+    target=zfArguments[zfOps-1]\target
+    rd=#ZF_TEMP_FIRST+zfArguments[zfOps-1]\base
+    If ZfArrayBounds(target,rd)=0 Or ZfArrayAccess(target,#ZF_LD64,rd,rd)=0 : ProcedureReturn 0 : EndIf
+    zfOps=zfOps-1
+   ElseIf c=93
+    ProcedureReturn ZfFail("unexpected closing array bracket")
+   ElseIf marker=#ZF_CALL_MARK
     If c=41 And zfArguments[zfOps-1]\target>=#ZF_DRAW_TARGET
      zfPos=zfPos+1
      ProcedureReturn ZfEmitDraw(drawing,zfArguments[zfOps-1]\completed+1)
@@ -404,7 +426,16 @@ Procedure.i ZfExpression(destination.i,closingArgument.i=0,drawing.i=0)
  While zfOps>0
   If ZfReduce()=0 : ProcedureReturn 0 : EndIf
  Wend
- ProcedureReturn ZfAlu(#ZF_ADD,destination,#ZF_TEMP_FIRST,0)
+ ProcedureReturn ZfAlu(#ZF_ADD,destination,#ZF_TEMP_FIRST+kept,0)
+EndProcedure
+
+Procedure.i ZfArrayAssignment(array.i)
+ If ZfExpression(#ZF_TEMP_FIRST,93)=0 : ProcedureReturn 0 : EndIf
+ If ZfTake(93)=0 Or ZfTake(61)=0 : ProcedureReturn ZfFail("expected ] = after array index") : EndIf
+ If ZfArrayBounds(array,#ZF_TEMP_FIRST)=0 : ProcedureReturn 0 : EndIf
+ ; Keep the computed index live while calls evaluate the right-hand side.
+ If ZfExpression(#ZF_TEMP_FIRST+1,0,0,1)=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn ZfArrayAccess(array,#ZF_ST64,#ZF_TEMP_FIRST+1,#ZF_TEMP_FIRST)
 EndProcedure
 
 Procedure.i ZfAssignment(declare.i)
@@ -414,7 +445,7 @@ Procedure.i ZfAssignment(declare.i)
  If n=0 : ProcedureReturn ZfFail("expected a variable name") : EndIf
  reg=ZfFind(start,n)
  If declare<>0
-  If reg<>0 : ProcedureReturn ZfFail("variable is already declared") : EndIf
+  If reg<>0 Or ZfFindArray(start,n)>=0 : ProcedureReturn ZfFail("variable is already declared") : EndIf
   If ZfTake(46)=0 Or ZfTake(113)=0 : ProcedureReturn ZfFail("Protected variables require .q") : EndIf
   If zfVariableCount>=#ZF_VARIABLES : ProcedureReturn ZfFail("too many local variables") : EndIf
   reg=16+zfVariableCount
@@ -434,8 +465,16 @@ XIncludeFile "Zentaji/Forge/control.pbi"
 
 ; Prefer a named assignment when a local overlaps a block keyword.
 Procedure.i ZfBodyStatement()
- Protected start.i=zfPos,assignment.i,drawing.i
- If ZfName()<>0 : assignment=ZfTake(61) : EndIf
+ Protected start.i=zfPos,assignment.i,drawing.i,n.i,array.i
+ n=ZfName()
+ If n<>0
+  assignment=ZfTake(61)
+  If assignment=0 And ZfTake(91)<>0
+   array=ZfFindArray(start,n)
+   If array<0 : ProcedureReturn ZfFail("unknown array") : EndIf
+   ProcedureReturn ZfArrayAssignment(array)
+  EndIf
+ EndIf
  zfPos=start
  If assignment<>0 : ProcedureReturn ZfAssignment(0) : EndIf
  drawing=ZfDrawAtLine()
@@ -454,7 +493,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
- zfDrawCallSite=0
+ zfDrawCallSite=0 : zfArrayCount=0 : zfArrayWords=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -462,6 +501,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
   If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
   If ZfEmitReturn(0)=0 : ProcedureReturn 0 : EndIf
  Else
+  If ZfScanArrays(bytes)=0 : ProcedureReturn 0 : EndIf
   If ZfScanProcedures(bytes)=0 : ProcedureReturn 0 : EndIf
   If zfMainProc<>0
    If ZfEmit(#ZF_JMP)=0 : ProcedureReturn 0 : EndIf
@@ -518,6 +558,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  If savedLoop<>0 Or savedDelay<>0
   If ZfAppendSavedRuntime(savedLoop,savedDelay)=0 : ProcedureReturn 0 : EndIf
  EndIf
+ If ZfLinkArrays()=0 : ProcedureReturn 0 : EndIf
  If zfDrawCallSite<>0
   savedDraw=Bool(drawService=0)
   If ZfAppendResidentService(drawService,zfDrawCallSite,savedDraw)=0 : ProcedureReturn 0 : EndIf
