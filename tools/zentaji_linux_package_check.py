@@ -13,7 +13,7 @@ import time
 import zipfile
 import zlib
 
-from zentaji_web_peer import check_payload_peers, web_test_identity, web_test_peer
+from zentaji_web_peer import check_payload_peers, wait_zentaji_lease, web_test_identity, web_test_peer
 
 
 def verify(archive, probe, evidence):
@@ -77,7 +77,7 @@ def verify(archive, probe, evidence):
                         assert expected.encode() in reply, (line, reply[-1200:])
                         return reply.decode("ascii")
 
-                    command("dhcp", "Lease accepted")
+                    wait_zentaji_lease(lambda line: command(line, "Zentaji Ethernet"))
                     command("dns localhost", "10.0.2.2")
                     if boot == "first":
                         stage = int(re.search(r"stage a file at\s+([0-9A-F]+)", command("map", "stage a file at"))[1], 16)

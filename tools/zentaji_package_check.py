@@ -414,6 +414,15 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
             transcript.append(startup)
             assert "Zentaji boot ROM v1" in startup and "Type help for the available commands." in startup
             assert f"build {manifest['anvil_build']} " in startup
+            if label == "first":
+                from zentaji_web_peer import wait_zentaji_lease
+
+                def status(line):
+                    reply = client.command(line).decode("ascii")
+                    transcript.append(reply)
+                    return reply
+
+                wait_zentaji_lease(status)
             if label == "first" and "AUXUART.MOD" in manifest.get("seed_modules", []):
                 for line, expected in (("mod devices", "FFFF000000110000"),
                                        ("mod load AUXUART.MOD", "bound to Zentaji serial port 1"),
@@ -509,8 +518,7 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
                    ("forge save SAVED.ZEN", "Forge source saved"),
                    ("forge compile SAVED.PMF", "Forge wrote "),
                    ("boot SAVED.PMF", "The payload returned, r1 = $000000000000002A"),
-                   ("net", "Zentaji Ethernet is attached."),
-                   ("dhcp", "Lease accepted on Zentaji Ethernet"),
+                   ("net", "IPv4 10.0.2.15"),
                    ("dns localhost", "localhost resolves to 10.0.2.2")])
     disk_hash = digest(folder / "data.img")
     assert disk_hash != digest(folder / "data-seed.img"), "The runtime disk did not change"

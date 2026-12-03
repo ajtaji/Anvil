@@ -438,7 +438,9 @@ def main():
                     transcript.append(vectors)
                     result["crypto_vectors"] = 273
             if no_entropy:
-                command("dhcp", "Lease accepted")
+                from zentaji_web_peer import wait_zentaji_lease
+
+                wait_zentaji_lease(lambda line: command(line, "Zentaji Ethernet"))
                 command("settings set tls.roots 1:/ROOTS.PEM", "pmf> ")
                 command("tls reload", "1 roots registered")
                 with web_test_peer(web_body, keys / "good") as peer:
@@ -446,11 +448,10 @@ def main():
                     assert "random generator" in text and not peer.requests
                 result["tls_without_entropy_refused"] = True
             elif attached:
-                command("net", "Zentaji Ethernet is attached.")
-                lease = command("dhcp", "Lease accepted on Zentaji Ethernet")
-                for expected in ("10.0.2.15", "255.255.255.0", "10.0.2.2", "10.0.2.3"):
-                    assert expected in lease, lease
-                command("net", "IPv4 10.0.2.15")
+                from zentaji_web_peer import wait_zentaji_lease
+
+                wait_zentaji_lease(lambda line: command(line, "Zentaji Ethernet"))
+                command("dhcp", "already has a tracked DHCP lease")
                 command("dns localhost", "localhost resolves to 10.0.2.2")
                 client.socket.sendall(b"ping 10.0.2.2\r")
                 reply = bytearray()

@@ -355,7 +355,7 @@ Add-Content -Encoding ascii transfer.txt 'forward udp 5555 5555 127.0.0.1'
 .\zenwin.exe transfer.txt --fast --window-size 1024x768 --serial-listen 0
 @ENDFRAG
 
-Acquire a lease with dhcp. From the host, run the shared uploader in
+Wait for net to show the guest IPv4 address. From the host, run the shared uploader in
 receive-only mode to stage the file in guest RAM. Use readback over UART
 to retrieve the staged bytes or save them to a guest file.
 
@@ -387,7 +387,7 @@ to check every module, or crypto sha256 to check the digest alone.
 
 @SECTION HTTP and verified HTTPS
 
-After dhcp, fetch an HTTP response with http get URL. To serve Anvil's
+Once net shows a lease, fetch an HTTP response with http get URL. To serve Anvil's
 built-in page and health check, add a TCP forward to your test machine
 description before launching it.
 
@@ -667,7 +667,9 @@ require a guest peripheral that implements their operations.
 
 Networking from a running program
 
-In Anvil, type dhcp before booting a PMF that requests services. While the
+Anvil requests a lease in the background on attached Ethernet. Use net to
+check that it has an address before booting a PMF that requests services.
+Use dhcp to retry the lease. While the
 program runs, Anvil keeps the native Ethernet rings and lease. Through the
 service table, use slots 72-75 for link readiness, link kind, IPv4 address
 and DNS. Slots 76-79 open, send, receive and close TCP. Poll connection

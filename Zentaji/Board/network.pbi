@@ -176,7 +176,15 @@ Procedure HwLinkSayCounters()
 EndProcedure
 
 Procedure.i ZentajiNetworkPump(operation.i)
- If zeOpen<>0 : NetConsolePump() : EndIf
+ If zeOpen<>0
+  ; The UDP console only drains addressed interfaces while it is enabled.
+  ; In the other cases the shared interface pump handles DHCP and TCP too.
+  If NetConsoleOn()<>0 And NetIfUsable(#HW_LINK_WIRED)<>0
+   NetConsolePump()
+  Else
+   NetConsolePumpInterface(#HW_LINK_WIRED)
+  EndIf
+ EndIf
  ProcedureReturn 0
 EndProcedure
 
@@ -199,6 +207,15 @@ Procedure ZentajiNetworkInit()
  TcpInit()
  NtpServiceBoot()
  AnvilPromptPumpBind(@ZentajiNetworkPump)
+ ; An attached machine starts the shared DHCP client. Prompt services
+ ; advance it after startup without waiting here for an offer.
+ If ZentajiEthernetCarrier()<>0
+  If HwLinkOpen(0)<>0
+   If NetDhcpStart(#HW_LINK_WIRED,1)<>1
+    PrintN("!! Ethernet is open. Use dhcp to retry address configuration.")
+   EndIf
+  EndIf
+ EndIf
 EndProcedure
 
 Procedure ZentajiNetworkStatus()

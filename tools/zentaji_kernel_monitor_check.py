@@ -26,7 +26,7 @@ def get_kernel(command, files):
             if not server.is_running.wait(3):
                 worker.result(timeout=1)
                 raise RuntimeError("The loopback TFTP listener did not start")
-            command("dhcp","Lease accepted")
+            command("dhcp","10.0.2.15")
             command("settings set net.server 10.0.2.2","Set net.server to 10.0.2.2")
             command("get SHORT.BIN","Fetched ")
             command("booti","complete kernel body")

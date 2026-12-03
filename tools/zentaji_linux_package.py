@@ -13,11 +13,22 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 case "${1:-}" in
   '') mode=(--quit) ;;
+  --stats) mode=(--quit --stats) ;;
+  --gpu-info) mode=() ;;
   --headless) mode=(--headless --live --live-seconds 600 --max 300000000000) ;;
-  *) echo 'Usage: ./start-zentaji.sh [--headless]' >&2; exit 2 ;;
+  *) echo 'Usage: ./start-zentaji.sh [--headless | --stats | --gpu-info]' >&2; exit 2 ;;
 esac
 (( $# <= 1 )) || exit 2
 sha256sum --check --status SHA256SUMS || { echo 'Package integrity check failed.' >&2; exit 1; }
+if [[ -e /dev/dxg && -n "${WSL_DISTRO_NAME:-}" ]]; then
+  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-d3d12}"
+fi
+if [[ "${1:-}" == --gpu-info ]]; then
+  exec ./zenwin --gpu-info
+fi
+if [[ "${1:-}" == --stats ]]; then
+  ./zenwin --gpu-info
+fi
 exec 9>.zentaji.lock
 flock -n 9 || { echo 'This disk is already in use by another launch.' >&2; exit 1; }
 if [[ ! -e data.img ]]; then
@@ -26,9 +37,6 @@ if [[ ! -e data.img ]]; then
   cp -- data-seed.img "$temp"
   mv -- "$temp" data.img
   trap - EXIT
-fi
-if [[ -e /dev/dxg && -n "${WSL_DISTRO_NAME:-}" ]]; then
-  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-d3d12}"
 fi
 exec ./zenwin machine.txt --fast --window-size 1024x768 --serial-listen 0 "${mode[@]}"
 """
@@ -65,7 +73,10 @@ Open the extracted Zentaji-Anvil{number}-linux-x86_64 directory and run
   ./start-zentaji.sh
 If your extractor lost the executable bits, run chmod +x zenwin start-zentaji.sh.
 The launcher starts the machine ROM, which loads the included Anvil image.
-Type dhcp at the pmf> prompt to configure the emulated Ethernet interface.
+The attached Ethernet interface gets its address in the background. Use net
+at the pmf> prompt to see the lease, or dhcp to retry. Try dns example.com
+and http get http://example.com/. HTTPS also needs trusted time and a CA
+bundle on the guest disk. The Anvil guide explains tls.roots.
 Programs that request Anvil services can then use DNS, TCP and authenticated
 TLS over IPv4. Windows host Wi-Fi and Bluetooth management are platform-specific.
 
@@ -77,6 +88,9 @@ Automation can use ./start-zentaji.sh --headless. The terminal prints
 SERIAL_LISTEN with the allocated loopback port. From a second Linux terminal:
   python3 zen_console.py --port PORT --command "version"
 The headless session has a 600-second limit. Ordinary window runs use halt.
+For display diagnostics, ./start-zentaji.sh --stats prints the driver and
+GPU capabilities, followed by machine and presentation timings. Use
+./start-zentaji.sh --gpu-info to check capabilities without starting Anvil.
 
 The native runner requires x86-64 Linux, GTK 3, X11 and hardware OpenGL compute
 with 64-bit integer and floating-point support. WSLg on this laptop uses Mesa

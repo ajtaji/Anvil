@@ -5,6 +5,20 @@ import hashlib
 import re
 import ssl
 import threading
+import time
+
+
+def wait_zentaji_lease(command, timeout=20):
+    """Check background DHCP without initiating a foreground lease."""
+    deadline = time.monotonic() + timeout
+    while True:
+        status = command("net")
+        if re.search(r"IPv4 10\.0\.2\.15\s+netmask 255\.255\.255\.0\s+gateway 10\.0\.2\.2\b", status):
+            assert "automatic on" in status, status
+            return status
+        if time.monotonic() >= deadline:
+            raise TimeoutError(status)
+        time.sleep(0.2)
 
 def web_test_identity(folder, hostname):
     from cryptography import x509

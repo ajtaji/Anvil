@@ -89,10 +89,12 @@ TRY
   help
   forge print 2+2
   net
-  dhcp
   dns localhost
   wifi status
   bt devices
+
+Anvil requests a DHCP lease in the background when Ethernet is attached.
+Use net to inspect the lease or dhcp to retry address configuration.
 
 HOST RADIOS
 The normal launcher enables radio discovery on supported live Windows builds.

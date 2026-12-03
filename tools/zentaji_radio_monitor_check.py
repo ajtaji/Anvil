@@ -158,7 +158,7 @@ def run(args):
                         assert "already paired" in command("bt pair " + bond[1])
                         result["existing_bond_verified"] = True
                     assert "There is no result for this radio." in command("wifi result")
-                    assert "Lease accepted" in command("dhcp")
+                    assert "10.0.2.15" in command("dhcp")
                     result["bt_classic_inquiry"] = True
                     result["ethernet_dhcp_after_radio_use"] = True
                 client.socket.sendall(b"halt\r")
