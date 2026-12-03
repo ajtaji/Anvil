@@ -118,6 +118,23 @@ def check_automation(client, transcript, container):
     return dict(payload_readback_bytes=len(container), multiblock_bytes=count)
 
 
+def check_colour_bars(client, transcript):
+    from pmfshot import decode
+
+    reply = client.command("display pattern").decode("ascii")
+    transcript.append(reply)
+    assert "Native colour bars kept as picture" in reply, reply
+    picture = client.command("shot").decode("ascii")
+    transcript.append(picture)
+    width, height, rows = decode(picture)
+    assert (width, height) == (1024, 768)
+    colours = (0xffffff, 0xffff00, 0xff00ff, 0xff0000, 0x00ffff, 0x00ff00, 0x0000ff, 0)
+    expected = b"".join(colour.to_bytes(3, "big") * (width // 8) for colour in colours)
+    for y, row in enumerate(rows):
+        assert row == expected, f"Vulkan colour bars differ on scanline {y}"
+    return width * height
+
+
 def check_machine_diagnostics(client, transcript):
     def command(line):
         reply = client.command(line).decode("ascii")
@@ -461,6 +478,7 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
                 result["file_transfer"] = check_file_transfer(client, transcript, keep)
             if diagnostics and label == "second":
                 result["machine_diagnostics"] = check_machine_diagnostics(client, transcript)
+                result["colour_bar_pixels"] = check_colour_bars(client, transcript)
             if loaders and label == "second":
                 result["serial_loaders"] = check_serial_loaders(client, transcript)
             if memory and label == "second":

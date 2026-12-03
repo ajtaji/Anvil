@@ -2482,6 +2482,22 @@ Procedure nvcQuad(first.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
   PokeI(p + 120, c3) : PokeI(p + 128, uv3) : PokeI(p + 136, one)
 EndProcedure
 
+Global nvcQuadLeft.i, nvcQuadTop.i, nvcQuadRight.i, nvcQuadBottom.i
+
+Procedure nvcBoundedQuad(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+  ; Record ink geometry while emitting the draw's vertices, including font bearings.
+  If first = groupFirst
+    nvcQuadLeft = x0 : nvcQuadRight = x1
+    nvcQuadTop = y0 : nvcQuadBottom = y1
+  Else
+    If x0 < nvcQuadLeft : nvcQuadLeft = x0 : EndIf
+    If x1 > nvcQuadRight : nvcQuadRight = x1 : EndIf
+    If y0 < nvcQuadTop : nvcQuadTop = y0 : EndIf
+    If y1 > nvcQuadBottom : nvcQuadBottom = y1 : EndIf
+  EndIf
+  nvcQuad(first, x0, y0, x1, y1, u0, v0, u1, v1)
+EndProcedure
+
 ; Neon's DrawGLSprite rotates around the centre after camera translation and
 ; zoom. Q8 positions retain subpixel corners without changing the monitor's
 ; floating-point mode; the Vulkan vertex format stays float32.
@@ -2894,6 +2910,36 @@ Procedure.i nvcDraw(first.i, count.i, colour.i)
   ProcedureReturn rc
 EndProcedure
 
+; The Vulkan scissor bounds the native GPU transaction. Restrict one integer
+; quad span to its emitted geometry while preserving the caller's clip.
+Procedure.i nvcDrawQuads(first.i, count.i, colour.i, setHandle.i, textured.i)
+  Define savedX.i, savedY.i, savedW.i, savedH.i, savedOn.i, rc.i
+  Define left.i, top.i, right.i, bottom.i, clip.VkRect2D
+  savedX = nvcClipX : savedY = nvcClipY : savedW = nvcClipW : savedH = nvcClipH : savedOn = nvcClipOn
+  ; Scaled viewports have fractional pixel edges. Keep their original scissor.
+  If nvcViewportW = nvcPhysicalW And nvcViewportH = nvcPhysicalH
+    nvcLogicalClip(@clip)
+    left = clip\offset\x : top = clip\offset\y
+    right = left + clip\extent\width : bottom = top + clip\extent\height
+    If nvcQuadLeft > left : left = nvcQuadLeft : EndIf
+    If nvcQuadTop > top : top = nvcQuadTop : EndIf
+    If nvcQuadRight < right : right = nvcQuadRight : EndIf
+    If nvcQuadBottom < bottom : bottom = nvcQuadBottom : EndIf
+    If right <= left Or bottom <= top
+      NeonVkChromeScissorSet(0, 0, 0, 0)
+    Else
+      NeonVkChromeScissorSet(left, top, right - left, bottom - top)
+    EndIf
+  EndIf
+  If textured <> 0
+    rc = nvcDrawSet(first, count, colour, setHandle)
+  Else
+    rc = nvcDraw(first, count, colour)
+  EndIf
+  nvcClipX = savedX : nvcClipY = savedY : nvcClipW = savedW : nvcClipH = savedH : nvcClipOn = savedOn
+  ProcedureReturn rc
+EndProcedure
+
 ; FILLED TRIANGLES IN BULK (2026-10-14, for map areas: water, land, parks). A reserved quad is six
 ; vertices, so it holds two triangles: NeonVkChromeTriAt writes one triangle's three vertices (72 bytes)
 ; at p, corners in pixels, with the same white texel and clip-coordinate table as the line quads, and
@@ -2949,9 +2995,9 @@ Procedure.i nvcSpriteRegion(x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i
   If nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
   nvcBudgetVertices(1, 6)
   first = nvcVertices
-  nvcQuad(first, x, y, x + drawW, y + drawH, u0, v0, u1, v1)
+  nvcBoundedQuad(first, first, x, y, x + drawW, y + drawH, u0, v0, u1, v1)
   nvcVertices = nvcVertices + 6
-  ProcedureReturn nvcDrawSet(first, 6, colour, nvcDescriptorSet)
+  ProcedureReturn nvcDrawQuads(first, 6, colour, nvcDescriptorSet, 1)
 EndProcedure
 
 Procedure.i NeonVkChromeSprite(x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i, drawW.i, drawH.i, colour.i)
@@ -2990,9 +3036,9 @@ Procedure.i NeonVkChromeImageSpriteDrawId(id.i, x.i, y.i, sourceX.i, sourceY.i, 
   If nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
   nvcBudgetVertices(1, 6)
   first = nvcVertices
-  nvcQuad(first, x, y, x + drawW, y + drawH, u0, v0, u1, v1)
+  nvcBoundedQuad(first, first, x, y, x + drawW, y + drawH, u0, v0, u1, v1)
   nvcVertices = nvcVertices + 6
-  ProcedureReturn nvcDrawSet(first, 6, colour, setHandle)
+  ProcedureReturn nvcDrawQuads(first, 6, colour, setHandle, 1)
 EndProcedure
 
 Procedure.i NeonVkChromeImageSpriteDraw(x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i, drawW.i, drawH.i, colour.i)
@@ -3243,16 +3289,16 @@ Procedure.i NeonVkChromeBox(x.i, y.i, w.i, h.i, colour.i)
       ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
     EndIf
     nvcBudgetVertices(0, 6) : nvcBoxes = nvcBoxes + 1
-    nvcQuad(nvcVertices, x, y, x + w, y + h, nvcWhiteU0, nvcWhiteV0, nvcWhiteU1, nvcWhiteV1)
+    nvcBoundedQuad(nvcVertices, nvcBoxBatchFirst, x, y, x + w, y + h, nvcWhiteU0, nvcWhiteV0, nvcWhiteU1, nvcWhiteV1)
     nvcVertices = nvcVertices + 6 : nvcBoxBatchCount = nvcBoxBatchCount + 6
     ProcedureReturn #NEON_VK_CHROME_OK
   EndIf
   nvcBudgetVertices(0, 6) : nvcBoxes = nvcBoxes + 1
   first = nvcVertices
   ; Boxes sample only Neon's dedicated opaque-white atlas texel.
-  nvcQuad(first, x, y, x + w, y + h, nvcWhiteU0, nvcWhiteV0, nvcWhiteU1, nvcWhiteV1)
+  nvcBoundedQuad(first, first, x, y, x + w, y + h, nvcWhiteU0, nvcWhiteV0, nvcWhiteU1, nvcWhiteV1)
   nvcVertices = nvcVertices + 6
-  ProcedureReturn nvcDraw(first, 6, colour)
+  ProcedureReturn nvcDrawQuads(first, 6, colour, 0, 0)
 EndProcedure
 
 ; The table stores entry + 1, so zero remains an unambiguous empty marker.
@@ -3637,7 +3683,7 @@ Procedure.i nvcGridGlyphAppend(glyph.i, pixelHeight.i, cellX.i, cellY.i, cellW.i
   If nvcDrawCount >= nvcMaxQuads Or nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
   nvcTexGlyphs = nvcTexGlyphs + 1
   nvcBudgetVertices(1, 6)
-  nvcQuad(nvcVertices, glyphLeft, glyphTop, glyphRight, glyphBottom, u0, v0, u1, v1)
+  nvcBoundedQuad(nvcVertices, nvcGridBatchFirst, glyphLeft, glyphTop, glyphRight, glyphBottom, u0, v0, u1, v1)
   nvcVertices = nvcVertices + 6
   ProcedureReturn #NEON_VK_CHROME_OK
 EndProcedure
@@ -3680,7 +3726,7 @@ Procedure.i NeonVkChromeGridGlyphAppendPositioned(glyph.i, pixelHeight.i, penXFi
   If nvcDrawCount >= nvcMaxQuads Or nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
   nvcTexGlyphs = nvcTexGlyphs + 1
   nvcBudgetVertices(1, 6)
-  nvcQuad(nvcVertices, left, top, left + nvcTTW[entry], top + nvcTTH[entry], u0, v0, u1, v1)
+  nvcBoundedQuad(nvcVertices, nvcGridBatchFirst, left, top, left + nvcTTW[entry], top + nvcTTH[entry], u0, v0, u1, v1)
   nvcVertices = nvcVertices + 6
   ProcedureReturn #NEON_VK_CHROME_OK
 EndProcedure
@@ -3700,7 +3746,7 @@ Procedure.i NeonVkChromeGridBatchFlush(colour.i)
   count = nvcVertices - nvcGridBatchFirst
   If count = 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
   If (count % 6) <> 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-  rc = nvcDrawSet(nvcGridBatchFirst, count, colour, nvcDescriptorSet)
+  rc = nvcDrawQuads(nvcGridBatchFirst, count, colour, nvcDescriptorSet, 1)
   If rc = #NEON_VK_CHROME_OK : nvcGridBatchFirst = nvcVertices : EndIf
   ProcedureReturn rc
 EndProcedure
@@ -4068,13 +4114,17 @@ Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, sp
       Else
         originX = anchorX + nvcTTFixed16Floor(nvcTTLayoutX[i])
         baseline = anchorY + lineAscent - nvcTTFixed16Floor(nvcTTLayoutY[i])
-        nvcQuad(nvcVertices, originX + nvcTTBearingX[entry], baseline - nvcTTBearingY[entry], originX + nvcTTBearingX[entry] + nvcTTW[entry], baseline - nvcTTBearingY[entry] + nvcTTH[entry], uv0, vv0, uv1, vv1)
+        nvcBoundedQuad(nvcVertices, first, originX + nvcTTBearingX[entry], baseline - nvcTTBearingY[entry], originX + nvcTTBearingX[entry] + nvcTTW[entry], baseline - nvcTTBearingY[entry] + nvcTTH[entry], uv0, vv0, uv1, vv1)
       EndIf
       nvcVertices + 6
     EndIf
   Next
   If visible = 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
-  rc = nvcDraw(first, visible * 6, colour)
+  If mapped <> 0
+    rc = nvcDraw(first, visible * 6, colour)
+  Else
+    rc = nvcDrawQuads(first, visible * 6, colour, 0, 0)
+  EndIf
   If rc <> #NEON_VK_CHROME_OK : nvcTTErrorStage = 8 : EndIf
   ProcedureReturn rc
 EndProcedure
@@ -4252,7 +4302,7 @@ Procedure.i NeonVkChromeText(font.i, x.i, y.i, *s, colour.i)
     If ch = 0 : Break : EndIf
     If ch >= 32 And ch <> 127
       If nvcBitmapPlanLive[i] <> 0
-        nvcQuad(nvcVertices, cx, y, cx + adv, y + cellH, nvcBitmapPlan[i]\left, nvcBitmapPlan[i]\top, nvcBitmapPlan[i]\right, nvcBitmapPlan[i]\bottom)
+        nvcBoundedQuad(nvcVertices, first, cx, y, cx + adv, y + cellH, nvcBitmapPlan[i]\left, nvcBitmapPlan[i]\top, nvcBitmapPlan[i]\right, nvcBitmapPlan[i]\bottom)
         nvcVertices = nvcVertices + 6
       EndIf
       If cx >= nvcLogicalW : Break : EndIf
@@ -4260,7 +4310,7 @@ Procedure.i NeonVkChromeText(font.i, x.i, y.i, *s, colour.i)
     EndIf
     i = i + 1
   Wend
-  ProcedureReturn nvcDraw(first, glyphCount * 6, colour)
+  ProcedureReturn nvcDrawQuads(first, glyphCount * 6, colour, 0, 0)
 EndProcedure
 
 ; Text along a direction: the bitmap font's glyphs laid out on a baseline through (cx, cy), the middle of
@@ -4353,7 +4403,7 @@ Procedure.i NeonVkChromeBoxBatchEnd()
   count = nvcBoxBatchCount : first = nvcBoxBatchFirst : colour = nvcBoxBatchColour
   nvcBoxBatchActive = 0 : nvcBoxBatchCount = 0
   If count = 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
-  ProcedureReturn nvcDraw(first, count, colour)
+  ProcedureReturn nvcDrawQuads(first, count, colour, 0, 0)
 EndProcedure
 
 ; The public textured-text primitive has native bitmap metrics and rejection
@@ -4393,7 +4443,7 @@ Procedure.i NeonVkChromeTextTex(font.i, x.i, y.i, *s, colour.i)
     If ch = 0 : Break : EndIf
     If ch >= 32 And ch <> 127
       If nvcBitmapPlanLive[i] <> 0
-        nvcQuad(nvcVertices, cx, y, cx + adv, y + cellH, nvcBitmapPlan[i]\left, nvcBitmapPlan[i]\top, nvcBitmapPlan[i]\right, nvcBitmapPlan[i]\bottom)
+        nvcBoundedQuad(nvcVertices, first, cx, y, cx + adv, y + cellH, nvcBitmapPlan[i]\left, nvcBitmapPlan[i]\top, nvcBitmapPlan[i]\right, nvcBitmapPlan[i]\bottom)
         nvcVertices = nvcVertices + 6
       EndIf
       If cx >= nvcLogicalW : Break : EndIf
@@ -4401,7 +4451,7 @@ Procedure.i NeonVkChromeTextTex(font.i, x.i, y.i, *s, colour.i)
     EndIf
     i = i + 1
   Wend
-  ProcedureReturn nvcDrawSet(first, glyphCount * 6, colour, nvcDescriptorSet)
+  ProcedureReturn nvcDrawQuads(first, glyphCount * 6, colour, nvcDescriptorSet, 1)
 EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_line_stream.pbi"
