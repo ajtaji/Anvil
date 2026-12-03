@@ -500,6 +500,59 @@ EndProcedure
 """
 
 
+COUNTED_SOURCE = b"""Global Dim hits.q[2]
+Procedure.q Main()
+ Protected i.q = 0
+ Protected total.q = 0
+ Protected limit.q = 4
+ Protected flag.q = 0
+ For i = 1 To limit
+  If i = 2 And (FileSize("SOURCE.ZEN") > 0 Or Skipped())
+   limit = 3
+   Continue
+  EndIf
+  total = total + i
+ Next
+ If i <> 4 Or total <> 4
+  ProcedureReturn -21
+ EndIf
+ For i = 6 To 2 Step -(1+1)
+  Select i
+   Case 4
+    Continue
+   Case 2
+    Break
+  EndSelect
+  total = total + i
+ Next
+ If i <> 2 Or total <> 10
+  ProcedureReturn -22
+ EndIf
+ flag = Bool(FileSize("SOURCE.ZEN") And (0 XOr Touch()))
+ If Not flag Or hits[0] <> 1 Or hits[1] <> 0
+  ProcedureReturn -23
+ EndIf
+ ProcedureReturn total + 32
+EndProcedure
+Procedure.q Skipped()
+ hits[1] = hits[1] + 1
+ ProcedureReturn 0
+EndProcedure
+Procedure.q Touch()
+ hits[0] = hits[0] + 1
+ ProcedureReturn -7
+EndProcedure
+"""
+
+COUNTED_STOP = b"""Procedure.q Main()
+ Protected i.q = 0
+ For i = 0 To 0 Step 0
+ Next
+ ProcedureReturn 42
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -816,6 +869,21 @@ def main():
         reply = command("forge run", None)
         assert re.search(r"!! Forge line 5, column \d+: Case or Default cannot follow Default", reply), reply
         command("boot SELECT.PMF", "The payload returned, r1 = $000000000000002A")
+        command("forge print Bool(2 And -7)", "Forge result 1")
+        assert "use Bool()" in command("forge print 2 And 1", None)
+        set_editor(COUNTED_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile COUNTED.PMF", None)
+        command("boot COUNTED.PMF", "The payload returned, r1 = $000000000000002A")
+        set_editor(b"Procedure.q Main()\n Next\nEndProcedure\n")
+        reply = command("forge run", None)
+        assert re.search(r"!! Forge line 2, column \d+: Next requires an open For", reply), reply
+        set_editor(COUNTED_STOP)
+        assert "Forge wrote " in command("forge compile FORSTOP.PMF", None)
+        interrupt("forge run", b"forge run\r\n", "Forge run cancelled.")
+        interrupt("boot FORSTOP.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
+        command("echo FOR INPUT RESTORED", "FOR INPUT RESTORED")
+
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -874,9 +942,12 @@ def main():
         selected = files["SELECT.PMF"]
         assert struct.unpack_from("<I", selected, 56)[0] == 5
         assert hashlib.sha256(selected[128:]).digest() == selected[64:96]
+        counted = files["COUNTED.PMF"]
+        assert struct.unpack_from("<I", counted, 56)[0] == 5
+        assert hashlib.sha256(counted[128:]).digest() == counted[64:96]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

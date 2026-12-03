@@ -111,6 +111,7 @@ Procedure.i ZfFileBoundary(separator.i)
  EndIf
  If n<>expected : ProcedureReturn ZfFail("wrong argument count for file operation") : EndIf
  If ZfEmitFile(index)=0 : ProcedureReturn 0 : EndIf
+ zfTruthValues[zfArguments[index]\base]=0
  zfValues=zfArguments[index]\base+1
  zfOps=zfOps-1
  ProcedureReturn 1

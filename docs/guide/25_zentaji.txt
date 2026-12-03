@@ -495,13 +495,19 @@ Expressions accept decimal integers, hexadecimal with a dollar sign, and
 binary with a percent sign. For example, `%1010` is 10. Binary literals
 accept up to 64 digits. Diagnostics report the source line and column.
 
-The PureMetal operator order, from tightest to loosest, is unary signs
-and bitwise complement `~`, followed by `*`, `/`, `%`, `&`, `|`, and `!`
-on the same level. Then come `+` and `-`, shifts `<<` and `>>`, and the
-signed comparisons `=`, `<>`, `<`, `<=`, `>` and `>=`. Use parentheses
-to override that order. Operators on the same level associate to the left.
-Comparisons produce 0 or 1. Infix `%` computes the remainder. `!` computes
-bitwise XOR.
+The PureMetal operator order, from tightest to loosest, is unary signs,
+bitwise complement `~` and logical `Not`, followed by `*`, `/`, `%`, `&`,
+`|` and `!` on the same level. Then come `+` and `-`, shifts `<<` and
+`>>`, the signed comparisons `=`, `<>`, `<`, `<=`, `>` and `>=`, and
+finally `And`, `Or` and `XOr`. Use parentheses to override that order.
+Operators on the same level associate to the left.
+
+Comparisons and logical operations produce 0 or 1. Infix `%` computes
+the remainder. `!` computes bitwise XOR. `And` skips its right operand
+when its left operand is false. `Or` skips it when its left operand is
+true. `XOr` evaluates both. Conditions and `Bool(expression)` treat
+any nonzero value as true. Use `Bool()` to combine arbitrary integers
+with logical operators in ordinary value expressions.
 
 Arithmetic wraps to 64 bits. Signed division truncates toward zero and
 remainder has the dividend's sign. Division or remainder by zero returns
@@ -575,9 +581,17 @@ payload uses r1 for its result and returns to Anvil with `JR r254`.
 Use multiline `If`, `ElseIf`, `Else` and `EndIf` for branches.
 `While` tests before its body and closes with `Wend`. `Repeat` tests
 after its body with `Until`, or loops with `ForEver`. A condition is true
-when its value is nonzero. `Break` leaves the innermost loop and `Continue`
-moves to its condition. A conditional `ProcedureReturn` exits immediately.
-Blocks nest 16 levels deep. Declare `Protected` variables outside blocks.
+when its value is nonzero. `Break` leaves the innermost loop. In `While`
+or `Repeat`, `Continue` moves to the condition. A conditional
+`ProcedureReturn` exits immediately. Blocks nest 16 levels deep.
+Declare `Protected` variables outside blocks.
+
+Use `For counter = first To limit [Step amount]` with a declared quad
+local and close the block with `Next`. The compiler initializes the
+counter once and reevaluates the inclusive limit and step at each test.
+A negative step counts down. The default step is 1. `Next` and `Continue`
+evaluate the step again and advance the counter before the next test.
+`Break` leaves the current counter value intact.
 
 `Select` evaluates an integer expression once. Put each `Case` and optional
 `Default` on its own line, and close with `EndSelect`. A case can list values

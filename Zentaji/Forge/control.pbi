@@ -143,6 +143,7 @@ EndProcedure
 #ZF_BLOCK_WHILE=2
 #ZF_BLOCK_REPEAT=3
 #ZF_BLOCK_SELECT=4
+#ZF_BLOCK_FOR=5
 #ZF_LOOP_INTERVAL=64
 
 Structure ZfBlock
@@ -151,6 +152,11 @@ Structure ZfBlock
  pending.i
  leaves.i
  continues.i
+ iterator.i
+ stepStart.i
+ stepEnd.i
+ stepLine.i
+ stepLineStart.i
 EndStructure
 
 Global Dim zfBlocks.ZfBlock[#ZF_BLOCK_MAX]
@@ -183,7 +189,7 @@ Procedure.i ZfCloseIf()
 EndProcedure
 
 Procedure.i ZfFalseBranch(*block.ZfBlock)
- If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
+ If ZfExpression(1,0,0,0,0,1)=0 : ProcedureReturn 0 : EndIf
  *block\pending=zfUsed
  ProcedureReturn ZfEmit(#ZF_BEQ|(1<<8))
 EndProcedure
@@ -233,7 +239,7 @@ Procedure.i ZfCloseLoop(kind.i,untilCondition.i)
  If *block\kind<>kind : ProcedureReturn ZfFail("loop terminator does not match the open block") : EndIf
  ZfPatchChain(*block\continues,zfUsed)
  If untilCondition<>0
-  If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
+  If ZfExpression(1,0,0,0,0,1)=0 : ProcedureReturn 0 : EndIf
   *block\pending=zfUsed
   If ZfEmit(#ZF_BNE|(1<<8))=0 : ProcedureReturn 0 : EndIf
  ElseIf ZfLineDone()=0
@@ -250,7 +256,7 @@ Procedure.i ZfLoopJump(continueLoop.i)
  Protected i.i,*block.ZfBlock
  For i=zfBlockDepth-1 To 0 Step -1
   *block=@zfBlocks[i]
-  If *block\kind=#ZF_BLOCK_WHILE Or *block\kind=#ZF_BLOCK_REPEAT
+  If *block\kind=#ZF_BLOCK_WHILE Or *block\kind=#ZF_BLOCK_REPEAT Or *block\kind=#ZF_BLOCK_FOR
    If ZfLineDone()=0 : ProcedureReturn ZfFail("expected end of Break or Continue line") : EndIf
    If continueLoop<>0
     *block\continues=ZfEmitPending(#ZF_JMP,*block\continues)
@@ -281,6 +287,7 @@ Procedure.i ZfDelayStatement()
 EndProcedure
 
 XIncludeFile "Zentaji/Forge/select.pbi"
+XIncludeFile "Zentaji/Forge/for.pbi"
 
 Procedure.i ZfControlStatement()
  Protected clause.i
@@ -299,6 +306,8 @@ Procedure.i ZfControlStatement()
  If ZfKeyword("wend")<>0 : ProcedureReturn ZfCloseLoop(#ZF_BLOCK_WHILE,0) : EndIf
  If ZfKeyword("repeat")<>0 : ProcedureReturn ZfOpenLoop(#ZF_BLOCK_REPEAT) : EndIf
  If ZfKeyword("until")<>0 : ProcedureReturn ZfCloseLoop(#ZF_BLOCK_REPEAT,1) : EndIf
+ If ZfKeyword("for")<>0 : ProcedureReturn ZfOpenFor() : EndIf
+ If ZfKeyword("next")<>0 : ProcedureReturn ZfCloseFor() : EndIf
  If ZfKeyword("forever")<>0 : ProcedureReturn ZfCloseLoop(#ZF_BLOCK_REPEAT,0) : EndIf
  If ZfKeyword("break")<>0 : ProcedureReturn ZfLoopJump(0) : EndIf
  If ZfKeyword("continue")<>0 : ProcedureReturn ZfLoopJump(1) : EndIf

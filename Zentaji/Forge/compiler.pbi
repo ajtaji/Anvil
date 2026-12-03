@@ -43,6 +43,11 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 
 ; A comparison token is 128 plus its native CMP condition.
 #ZF_COMPARE=128
+#ZF_LOG_AND=113
+#ZF_LOG_OR=114
+#ZF_LOG_XOR=115
+#ZF_LOG_NOT=116
+#ZF_BOOL_MARK=117
 #ZF_BIT_OR=119
 #ZF_SHIFT_LEFT=120
 #ZF_SHIFT_RIGHT=121
@@ -195,6 +200,7 @@ EndProcedure
 
 XIncludeFile "Zentaji/Forge/arrays.pbi"
 XIncludeFile "Zentaji/Forge/procedures.pbi"
+XIncludeFile "Zentaji/Forge/logic.pbi"
 XIncludeFile "Zentaji/Forge/file_calls.pbi"
 XIncludeFile "Zentaji/Forge/graphics_calls.pbi"
 
@@ -255,6 +261,7 @@ Procedure.i ZfNumber(rd.i)
  Wend
  If zfPos=start : ProcedureReturn ZfFail("expected digits") : EndIf
  If ZfNameByte(ZfByte())<>0 : ProcedureReturn ZfFail("invalid integer literal") : EndIf
+ zfTruthValues[rd-#ZF_TEMP_FIRST]=Bool(value=0 Or value=1)
  If ZfEmit(#ZF_LIQ|(rd<<8))=0 : ProcedureReturn 0 : EndIf
  ProcedureReturn ZfEmit(value)
 EndProcedure
@@ -263,17 +270,21 @@ EndProcedure
 ; have precedence zero and protect the operands of an enclosing expression.
 Procedure.i ZfPrecedence(c.i)
  Select c
-  Case #ZF_NEGATE,#ZF_COMPLEMENT : ProcedureReturn 5
-  Case 33,37,38,42,47,#ZF_BIT_OR : ProcedureReturn 4
-  Case 43,45 : ProcedureReturn 3
-  Case #ZF_SHIFT_LEFT,#ZF_SHIFT_RIGHT : ProcedureReturn 2
-  Case #ZF_COMPARE To #ZF_COMPARE+7 : ProcedureReturn 1
+  Case #ZF_NEGATE,#ZF_COMPLEMENT,#ZF_LOG_NOT : ProcedureReturn 6
+  Case 33,37,38,42,47,#ZF_BIT_OR : ProcedureReturn 5
+  Case 43,45 : ProcedureReturn 4
+  Case #ZF_SHIFT_LEFT,#ZF_SHIFT_RIGHT : ProcedureReturn 3
+  Case #ZF_COMPARE To #ZF_COMPARE+7 : ProcedureReturn 2
+  Case #ZF_LOG_AND,#ZF_LOG_OR,#ZF_LOG_XOR : ProcedureReturn 1
  EndSelect
  ProcedureReturn 0
 EndProcedure
 
 Procedure.i ZfReadOperator()
  Protected c.i=ZfByte(),nextByte.i,result.i
+ If ZfKeyword("and")<>0 : ProcedureReturn #ZF_LOG_AND : EndIf
+ If ZfKeyword("or")<>0 : ProcedureReturn #ZF_LOG_OR : EndIf
+ If ZfKeyword("xor")<>0 : ProcedureReturn #ZF_LOG_XOR : EndIf
  Select c
   Case 33,37,38,42,43,45,47 : result=c
   Case 124 : result=#ZF_BIT_OR
@@ -309,15 +320,19 @@ EndProcedure
 Procedure.i ZfReduce()
  Protected c.i,op.i,left.i,right.i
  zfOps=zfOps-1 : c=zfOperators[zfOps]
- If c=#ZF_NEGATE Or c=#ZF_COMPLEMENT
+ If c=#ZF_NEGATE Or c=#ZF_COMPLEMENT Or c=#ZF_LOG_NOT
   right=#ZF_TEMP_FIRST+zfValues-1
+  If c=#ZF_LOG_NOT : ProcedureReturn ZfTruth(right,right,1) : EndIf
+  zfTruthValues[right-#ZF_TEMP_FIRST]=0
   If c=#ZF_NEGATE : ProcedureReturn ZfAlu(#ZF_SUB,right,0,right) : EndIf
   ProcedureReturn ZfAlu(#ZF_XNOR,right,0,right)
  EndIf
  If c=#ZF_ARRAY_MARK : ProcedureReturn ZfFail("missing closing array bracket") : EndIf
- If c=40 Or c=#ZF_CALL_MARK Or c=#ZF_FILE_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
+ If c=40 Or c=#ZF_CALL_MARK Or c=#ZF_FILE_MARK Or c=#ZF_BOOL_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
  zfValues=zfValues-1
+ If c>=#ZF_LOG_AND And c<=#ZF_LOG_XOR : ProcedureReturn ZfReduceLogic(c,left,right) : EndIf
+ zfTruthValues[left-#ZF_TEMP_FIRST]=Bool(c>=#ZF_COMPARE)
  If c>=#ZF_COMPARE
   ProcedureReturn ZfEmit(#ZF_CMP|(left<<8)|(left<<16)|(right<<24)|((c-#ZF_COMPARE)<<32))
  EndIf
@@ -351,14 +366,15 @@ Procedure.i ZfArgumentBoundary(separator.i)
   ProcedureReturn 1
  EndIf
  If ZfInvoke(*args\target,*args\base,n)=0 : ProcedureReturn 0 : EndIf
+ zfTruthValues[*args\base]=0
  zfValues=*args\base+1
  zfOps=zfOps-1
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0)
+Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0,condition.i=0)
  Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i
- zfValues=kept : zfOps=0
+ zfValues=kept : zfOps=0 : zfBoolDepth=0 : zfTruthMode=condition
  If drawing<>0
   If ZfTake(41)<>0 : ProcedureReturn ZfEmitDraw(drawing,0) : EndIf
   If ZfPush(#ZF_CALL_MARK)=0 : ProcedureReturn 0 : EndIf
@@ -375,8 +391,16 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
    ElseIf c=43
     zfPos=zfPos+1
    Else
+    start=zfPos
+    If ZfKeyword("not")<>0
+     If ZfFind(start,3)=0 And ZfFindArray(start,3)<0 And ZfFindProcedure(start,3)<0
+      If ZfPush(#ZF_LOG_NOT)=0 : ProcedureReturn 0 : EndIf
+      Continue
+     EndIf
+     zfPos=start
+    EndIf
     If zfValues>=#ZF_TEMPS : ProcedureReturn ZfFail("too many pending expression values") : EndIf
-    rd=#ZF_TEMP_FIRST+zfValues
+    rd=#ZF_TEMP_FIRST+zfValues : zfTruthValues[zfValues]=0
     If c=36 Or c=37 Or (c>=48 And c<=57)
      If ZfNumber(rd)=0 : ProcedureReturn 0 : EndIf
     Else
@@ -397,6 +421,11 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
       ElseIf ZfTake(40)<>0
        target=ZfFindProcedure(start,n)
        If target<0
+        If ZfNameIs(start,n,"bool")<>0
+         If ZfPush(#ZF_BOOL_MARK)=0 : ProcedureReturn 0 : EndIf
+         zfBoolDepth=zfBoolDepth+1
+         Continue
+        EndIf
         fileKind=ZfFileName(start,n)
         If fileKind=0 : ProcedureReturn ZfFail("unknown procedure") : EndIf
         index=zfOps
@@ -426,7 +455,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
   ElseIf c=41 Or c=44 Or c=93
    While zfOps>0
     marker=zfOperators[zfOps-1]
-    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK Or marker=#ZF_FILE_MARK : Break : EndIf
+    If marker=40 Or marker=#ZF_CALL_MARK Or marker=#ZF_ARRAY_MARK Or marker=#ZF_FILE_MARK Or marker=#ZF_BOOL_MARK : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
    If zfOps=0
@@ -438,9 +467,15 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
     target=zfArguments[zfOps-1]\target
     rd=#ZF_TEMP_FIRST+zfArguments[zfOps-1]\base
     If ZfArrayBounds(target,rd)=0 Or ZfArrayAccess(target,0,rd,rd)=0 : ProcedureReturn 0 : EndIf
+    zfTruthValues[rd-#ZF_TEMP_FIRST]=0
     zfOps=zfOps-1
    ElseIf c=93
     ProcedureReturn ZfFail("unexpected closing array bracket")
+   ElseIf marker=#ZF_BOOL_MARK
+    If c<>41 : ProcedureReturn ZfFail("Bool() takes one expression") : EndIf
+    rd=#ZF_TEMP_FIRST+zfValues-1
+    If ZfTruth(rd,rd)=0 : ProcedureReturn 0 : EndIf
+    zfBoolDepth=zfBoolDepth-1 : zfOps=zfOps-1
    ElseIf marker=#ZF_FILE_MARK
     If ZfFileBoundary(c)=0 : ProcedureReturn 0 : EndIf
     need=Bool(c=44)
@@ -467,7 +502,8 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
     If ZfPrecedence(zfOperators[zfOps-1])<ZfPrecedence(c) : Break : EndIf
     If ZfReduce()=0 : ProcedureReturn 0 : EndIf
    Wend
-   If ZfPush(c)=0 : ProcedureReturn 0 : EndIf
+   index=zfOps
+   If ZfPush(c)=0 Or ZfOpenLogic(c,index)=0 : ProcedureReturn 0 : EndIf
    need=1
   EndIf
  Wend
