@@ -10,35 +10,7 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 #ZF_BLOCK_MAX=16
 #ZF_LOOP_COUNTER=80
 
-; Zentaji v1 scalar instruction fields. The native compiler check verifies
-; these encodings against tools/zentaji/opcodes.py.
-#ZF_ADD=$10
-#ZF_SUB=$11
-#ZF_AND=$12
-#ZF_OR=$13
-#ZF_XOR=$14
-#ZF_XNOR=$17
-#ZF_SHL=$18
-#ZF_SAR=$1A
-#ZF_MUL=$1D
-#ZF_DIVS=$21
-#ZF_CMP=$23
-#ZF_LI=$28
-#ZF_LIQ=$34
-#ZF_LAPC=$35
-#ZF_LD64=$5E
-#ZF_LDM=$66
-#ZF_STM=$67
-#ZF_BEQ=$80
-#ZF_BNE=$81
-#ZF_BLT=$82
-#ZF_BGE=$83
-#ZF_BLTUI=$8E
-#ZF_DJNZ=$95
-#ZF_JMP=$9A
-#ZF_CALL=$9B
-#ZF_JR=$9C
-#ZF_CALLR=$9D
+XIncludeFile "Zentaji/Forge/opcodes.pbi"
 #ZF_LINK_SAVE=14
 
 ; A comparison token is 128 plus its native CMP condition.
@@ -60,6 +32,7 @@ Structure ZfVariable
 EndStructure
 Global Dim zfVariables.ZfVariable[#ZF_VARIABLES]
 Global Dim zfOperators.a[#ZF_OPERATORS]
+Global Dim zfTruthValues.a[#ZF_TEMPS]
 Global zfSource.i,zfPos.i,zfEnd.i,zfLine.i,zfLineStart.i
 Global zfCode.i,zfCapacity.i,zfUsed.i,zfVariableCount.i,zfValues.i,zfOps.i
 Global zfError.i,zfKeyCallSite.i,zfLoopDepth.i,zfSelectDepth.i
@@ -172,9 +145,7 @@ Procedure.i ZfEmit(word.q)
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfAlu(op.i,rd.i,ra.i,rb.i)
- ProcedureReturn ZfEmit(op|(rd<<8)|(ra<<16)|(rb<<24))
-EndProcedure
+XIncludeFile "Zentaji/Forge/alu.pbi"
 
 ; Pending branches use a biased byte offset, with zero marking the end
 ; of a chain. Before relocation the high word holds the preceding site.
@@ -198,6 +169,7 @@ Procedure ZfPatchChain(link.i,target.i)
  Wend
 EndProcedure
 
+XIncludeFile "Zentaji/Forge/constants.pbi"
 XIncludeFile "Zentaji/Forge/arrays.pbi"
 XIncludeFile "Zentaji/Forge/procedures.pbi"
 XIncludeFile "Zentaji/Forge/logic.pbi"
@@ -261,9 +233,7 @@ Procedure.i ZfNumber(rd.i)
  Wend
  If zfPos=start : ProcedureReturn ZfFail("expected digits") : EndIf
  If ZfNameByte(ZfByte())<>0 : ProcedureReturn ZfFail("invalid integer literal") : EndIf
- zfTruthValues[rd-#ZF_TEMP_FIRST]=Bool(value=0 Or value=1)
- If ZfEmit(#ZF_LIQ|(rd<<8))=0 : ProcedureReturn 0 : EndIf
- ProcedureReturn ZfEmit(value)
+ ProcedureReturn ZfLiteral(rd,value)
 EndProcedure
 
 ; Match the PureMetal arithmetic and bitwise precedence. Stack markers
@@ -324,6 +294,14 @@ Procedure.i ZfReduce()
   right=#ZF_TEMP_FIRST+zfValues-1
   If c=#ZF_LOG_NOT : ProcedureReturn ZfTruth(right,right,1) : EndIf
   zfTruthValues[right-#ZF_TEMP_FIRST]=0
+  If zfConstantMode<>0
+   If c=#ZF_NEGATE
+    zfConstValues[right-#ZF_TEMP_FIRST]=-zfConstValues[right-#ZF_TEMP_FIRST]
+   Else
+    zfConstValues[right-#ZF_TEMP_FIRST]=~zfConstValues[right-#ZF_TEMP_FIRST]
+   EndIf
+   ProcedureReturn 1
+  EndIf
   If c=#ZF_NEGATE : ProcedureReturn ZfAlu(#ZF_SUB,right,0,right) : EndIf
   ProcedureReturn ZfAlu(#ZF_XNOR,right,0,right)
  EndIf
@@ -331,6 +309,7 @@ Procedure.i ZfReduce()
  If c=40 Or c=#ZF_CALL_MARK Or c=#ZF_FILE_MARK Or c=#ZF_BOOL_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
  right=#ZF_TEMP_FIRST+zfValues-1 : left=right-1
  zfValues=zfValues-1
+ If zfConstantMode<>0 : ProcedureReturn ZfFoldBinary(c,left-#ZF_TEMP_FIRST,right-#ZF_TEMP_FIRST) : EndIf
  If c>=#ZF_LOG_AND And c<=#ZF_LOG_XOR : ProcedureReturn ZfReduceLogic(c,left,right) : EndIf
  zfTruthValues[left-#ZF_TEMP_FIRST]=Bool(c>=#ZF_COMPARE)
  If c>=#ZF_COMPARE
@@ -372,9 +351,16 @@ Procedure.i ZfArgumentBoundary(separator.i)
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0,condition.i=0)
+Procedure.i ZfOpenBool()
+ If ZfPush(#ZF_BOOL_MARK)=0 : ProcedureReturn 0 : EndIf
+ zfBoolDepth=zfBoolDepth+1
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.i=0,condition.i=0,constant.i=0)
  Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i,marker.i,fileKind.i
  zfValues=kept : zfOps=0 : zfBoolDepth=0 : zfTruthMode=condition
+ zfConstantMode=Bool(constant<>0)
  If drawing<>0
   If ZfTake(41)<>0 : ProcedureReturn ZfEmitDraw(drawing,0) : EndIf
   If ZfPush(#ZF_CALL_MARK)=0 : ProcedureReturn 0 : EndIf
@@ -403,6 +389,15 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
     rd=#ZF_TEMP_FIRST+zfValues : zfTruthValues[zfValues]=0
     If c=36 Or c=37 Or (c>=48 And c<=57)
      If ZfNumber(rd)=0 : ProcedureReturn 0 : EndIf
+    ElseIf c=35
+     If ZfConstantOperand(rd)=0 : ProcedureReturn 0 : EndIf
+    ElseIf zfConstantMode<>0
+     n=ZfName()
+     If ZfNameIs(start,n,"bool")=0 Or ZfTake(40)=0
+      ProcedureReturn ZfFail("integer constant requires literals or defined constants")
+     EndIf
+     If ZfOpenBool()=0 : ProcedureReturn 0 : EndIf
+     Continue
     Else
      start=zfPos
      If ZfKeyword("inkey")<>0 And ZfTake(40)<>0
@@ -422,8 +417,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
        target=ZfFindProcedure(start,n)
        If target<0
         If ZfNameIs(start,n,"bool")<>0
-         If ZfPush(#ZF_BOOL_MARK)=0 : ProcedureReturn 0 : EndIf
-         zfBoolDepth=zfBoolDepth+1
+         If ZfOpenBool()=0 : ProcedureReturn 0 : EndIf
          Continue
         EndIf
         fileKind=ZfFileName(start,n)
@@ -511,6 +505,10 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0,stopWord.
  While zfOps>0
   If ZfReduce()=0 : ProcedureReturn 0 : EndIf
  Wend
+ If constant<>0
+  PokeQ(constant,zfConstValues[0])
+  ProcedureReturn 1
+ EndIf
  ProcedureReturn ZfAlu(#ZF_ADD,destination,#ZF_TEMP_FIRST+kept,0)
 EndProcedure
 
@@ -570,6 +568,29 @@ Procedure.i ZfBodyStatement()
  ProcedureReturn ZfControlStatement()
 EndProcedure
 
+; Collect file-scope declarations in flattened source order. Procedure
+; bodies are left for the signature and code passes.
+Procedure.i ZfScanGlobals(bytes.i)
+ Protected nextLine.i,inProcedure.i
+ While zfPos<bytes
+  nextLine=ZfNextLine(bytes)
+  If ZfLineDone()=0
+   If inProcedure<>0
+    If ZfKeyword("endprocedure")<>0 And ZfLineDone()<>0 : inProcedure=0 : EndIf
+   ElseIf ZfByte()=35
+    If ZfReadConstantDefinition()=0 : ProcedureReturn 0 : EndIf
+   ElseIf ZfKeyword("global")<>0
+    If ZfReadArrayDeclaration()=0 : ProcedureReturn 0 : EndIf
+   ElseIf ZfKeyword("procedure")<>0 And ZfTake(46)<>0
+    inProcedure=1
+   EndIf
+  EndIf
+  zfPos=nextLine : zfLine=zfLine+1
+ Wend
+ zfPos=0 : zfLine=1 : zfLineStart=0
+ ProcedureReturn 1
+EndProcedure
+
 ; The entry is a returning Procedure.q Main(). RUN binds local services
 ; directly. Saved programs resolve their services through the PMF ABI.
 Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0,fileService.i=0)
@@ -579,6 +600,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfSelectDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
  zfDrawCallSite=0 : zfFileCallSite=0 : zfArrayCount=0 : zfArrayBytes=0
+ zfConstantCount=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -586,7 +608,7 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
   If ZfExpression(1)=0 : ProcedureReturn 0 : EndIf
   If ZfEmitReturn(0)=0 : ProcedureReturn 0 : EndIf
  Else
-  If ZfScanArrays(bytes)=0 : ProcedureReturn 0 : EndIf
+  If ZfScanGlobals(bytes)=0 : ProcedureReturn 0 : EndIf
   If ZfScanProcedures(bytes)=0 : ProcedureReturn 0 : EndIf
   If zfMainProc<>0
    If ZfEmit(#ZF_JMP)=0 : ProcedureReturn 0 : EndIf
@@ -596,8 +618,10 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
    If ZfLineDone()=0
     Select phase
      Case 0
-      If ZfReadSignature(0)=0 : ProcedureReturn 0 : EndIf
-      phase=1
+      If ZfByte()<>35 And ZfKeyword("global")=0
+       If ZfReadSignature(0)=0 : ProcedureReturn 0 : EndIf
+       phase=1
+      EndIf
      Case 1
       If ZfSelectAwaitsArm()<>0
        clause=ZfSelectClause()

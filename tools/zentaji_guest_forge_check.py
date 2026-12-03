@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import zentaji_exfat_oracle as exfat
@@ -553,6 +554,46 @@ EndProcedure
 """
 
 
+ENCODER_SOURCE = b"""XIncludeFile "OPCODES.PBI"
+#WordBytes = -~7
+#Capacity = #WordBytes << 2
+#First = (3 + 10) * 2
+#FIRST = $1A
+#Wrapped = $7FFFFFFFFFFFFFFF + 1
+#WRAPPED = $8000000000000000
+Global Dim output.a[#Capacity]
+Global Dim used.q[1]
+Procedure.q ZfEmit(word.q)
+ Protected byte.q = 0
+ If used[0] + #WordBytes > #Capacity
+  ProcedureReturn 0
+ EndIf
+ For byte = 0 To #WordBytes - 1
+  output[used[0] + byte] = (word >> (byte * 8)) & $FF
+ Next
+ used[0] = used[0] + #WordBytes
+ ProcedureReturn 1
+EndProcedure
+XIncludeFile "ALU.PBI"
+#Second = (49 + Bool(%10 And Not 0)) - 34
+Procedure.q Main()
+ If Not ZfEmit(#ZF_LI | (2 << 8) | (#First << 32))
+  ProcedureReturn -1
+ EndIf
+ If Not ZfEmit(#ZF_LI | (3 << 8) | (#second << 32))
+  ProcedureReturn -2
+ EndIf
+ If Not ZfAlu(#ZF_ADD, 1, 2, 3)
+  ProcedureReturn -3
+ EndIf
+ If Not ZfEmit(#ZF_JR | (254 << 8))
+  ProcedureReturn -4
+ EndIf
+ ProcedureReturn PmfWrite("ARITH.PMF", output, used[0])
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -639,21 +680,24 @@ def main():
         for line in source.decode("ascii").splitlines():
             command(f"forge add {line}", None)
 
-    def interrupt(text, ready, expected):
+    def start_binary_command(text, ready):
         client.socket.sendall(text.encode("ascii") + b"\r")
         deadline = time.monotonic() + client.timeout
         data = bytearray()
         while ready not in data:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError(f"Cancellation test did not reach {ready!r}")
+                raise TimeoutError(f"UART command did not reach {ready!r}")
             client.socket.settimeout(remaining)
             part = client.socket.recv(65536)
             if not part:
                 raise ConnectionError(f"UART closed while waiting for {text!r}")
             data.extend(part)
             assert not data.endswith(b"\npmf> "), data
-        client.history = bytes(data)
+        return bytes(data)
+
+    def interrupt(text, ready, expected):
+        client.history = start_binary_command(text, ready)
         client.socket.sendall(b"\x03")
         reply = client.prompt().decode("ascii")
         assert expected in reply.splitlines(), reply
@@ -884,6 +928,36 @@ def main():
         interrupt("boot FORSTOP.PMF", b"come back when it is finished.", "The payload returned, r1 = $FFFFFFFFFFFFFFFF")
         command("echo FOR INPUT RESTORED", "FOR INPUT RESTORED")
 
+        loaded = command("load SOURCE.ZEN", None)
+        scratch = int(re.search(r"filling ([0-9A-F]+)", loaded)[1], 16)
+        for name in ("opcodes.pbi", "alu.pbi"):
+            source = (ROOT / "Zentaji/Forge" / name).read_bytes()
+            header = f"receive {scratch:X} {len(source):X} {zlib.crc32(source):08X}"
+            reply = start_binary_command(header, b"rdy\r\n")
+            client.socket.sendall(source)
+            reply = (reply + client.prompt()).decode("ascii")
+            transcript.append(reply)
+            assert "ok" in reply.splitlines(), reply
+            reply = command(f"save {name.upper()} {scratch:X} {len(source):X}", None)
+            assert "!!" not in reply, reply
+        set_editor(ENCODER_SOURCE)
+        command("forge save ENCODE.ZEN", "Forge source saved")
+        assert "Forge wrote " in command("forge build ENCODE.ZEN ENCODER.PMF", None)
+        command("boot ENCODER.PMF", "The payload returned, r1 = $0000000000000020")
+        command("boot ARITH.PMF", "The payload returned, r1 = $000000000000002A")
+
+        set_editor(b"#zf_add = 1\n")
+        command("forge save WRONG.PBI", "Forge source saved")
+        set_editor(b'XIncludeFile "OPCODES.PBI"\nXIncludeFile "WRONG.PBI"\n'
+                   b'Procedure.q Main()\n ProcedureReturn 42\nEndProcedure\n')
+        command("forge save BADCONST.ZEN", "Forge source saved")
+        reply = command("forge build BADCONST.ZEN ENCODER.PMF", None)
+        assert re.search(r"!! Forge line 1, column \d+ in 1:/WRONG\.PBI: conflicting integer constant definition", reply), reply
+        assert "undefined integer constant" in command("forge print #ZF_ADD", None)
+        command("boot ENCODER.PMF", "The payload returned, r1 = $0000000000000020")
+        for name in ("WRONG.PBI", "BADCONST.ZEN"):
+            assert "!!" not in command(f"rm {name}", None)
+
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -945,9 +1019,27 @@ def main():
         counted = files["COUNTED.PMF"]
         assert struct.unpack_from("<I", counted, 56)[0] == 5
         assert hashlib.sha256(counted[128:]).digest() == counted[64:96]
+        generated = files["ARITH.PMF"]
+        expected = struct.pack(
+            "<QQQQ",
+            encode("LI", rd=2, imm32=26),
+            encode("LI", rd=3, imm32=16),
+            encode("ADD", rd=1, ra=2, rb=3),
+            encode("JR", ra=254),
+        )
+        assert struct.unpack_from("<8sII", generated) == (b"PMFBOOT\0", 2, 128)
+        load, entry, size, bss, bss_size, flags = struct.unpack_from("<QQQQQI", generated, 16)
+        assert (entry, size, bss, bss_size, flags) == (load, len(expected), load + len(expected), 0, 1)
+        assert generated[128:] == expected
+        assert hashlib.sha256(expected).digest() == generated[64:96]
+        assert struct.unpack_from("<I", files["ENCODER.PMF"], 56)[0] == 5
+        for name in ("opcodes.pbi", "alu.pbi"):
+            source = (ROOT / "Zentaji/Forge" / name).read_bytes()
+            assert files[name.upper()] == source
+        (out / "guest-encoded.pmf").write_bytes(generated)
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, payload_writer=True, select=True, counted=True, resident_encoder=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

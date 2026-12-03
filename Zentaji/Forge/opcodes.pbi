@@ -1,0 +1,29 @@
+; Zentaji v1 scalar instruction fields. The native compiler check verifies
+; these encodings against tools/zentaji/opcodes.py.
+#ZF_ADD=$10
+#ZF_SUB=$11
+#ZF_AND=$12
+#ZF_OR=$13
+#ZF_XOR=$14
+#ZF_XNOR=$17
+#ZF_SHL=$18
+#ZF_SAR=$1A
+#ZF_MUL=$1D
+#ZF_DIVS=$21
+#ZF_CMP=$23
+#ZF_LI=$28
+#ZF_LIQ=$34
+#ZF_LAPC=$35
+#ZF_LD64=$5E
+#ZF_LDM=$66
+#ZF_STM=$67
+#ZF_BEQ=$80
+#ZF_BNE=$81
+#ZF_BLT=$82
+#ZF_BGE=$83
+#ZF_BLTUI=$8E
+#ZF_DJNZ=$95
+#ZF_JMP=$9A
+#ZF_CALL=$9B
+#ZF_JR=$9C
+#ZF_CALLR=$9D

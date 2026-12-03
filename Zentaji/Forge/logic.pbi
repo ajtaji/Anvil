@@ -2,11 +2,14 @@
 ; value is normalized before the branch, so a skipped expression has
 ; the same 0/1 result as an evaluated expression.
 Global Dim zfLogicSkip.i[#ZF_OPERATORS]
-Global Dim zfTruthValues.a[#ZF_TEMPS]
 Global zfTruthMode.i,zfBoolDepth.i
 
 Procedure.i ZfTruth(reg.i,source.i,negate.i=0)
  zfTruthValues[reg-#ZF_TEMP_FIRST]=1
+ If zfConstantMode<>0
+  zfConstValues[reg-#ZF_TEMP_FIRST]=Bool((zfConstValues[source-#ZF_TEMP_FIRST]=0) = (negate<>0))
+  ProcedureReturn 1
+ EndIf
  ProcedureReturn ZfEmit(#ZF_CMP|(reg<<8)|(source<<16)|(Bool(negate=0)<<32))
 EndProcedure
 
@@ -19,6 +22,7 @@ EndProcedure
 
 Procedure.i ZfOpenLogic(op.i,index.i)
  Protected reg.i=#ZF_TEMP_FIRST+zfValues-1,branch.i
+ If zfConstantMode<>0 : ProcedureReturn 1 : EndIf
  If op<>#ZF_LOG_AND And op<>#ZF_LOG_OR : ProcedureReturn 1 : EndIf
  If ZfLogicOperand(reg)=0 Or ZfTruth(reg,reg)=0 : ProcedureReturn 0 : EndIf
  zfLogicSkip[index]=zfUsed

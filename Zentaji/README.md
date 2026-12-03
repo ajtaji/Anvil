@@ -85,7 +85,8 @@ Immediate expressions and editor runs execute native Zentaji code, including
 signed division, remainder, shifts, and bitwise operations. `Select` cases
 accept lists and inclusive ranges. Counted `For` loops support mutable
 limits, signed steps and `Continue` or `Break`. Logical expressions support
-short-circuit `And` and `Or`, plus `XOr`, `Not` and `Bool()`.
+short-circuit `And` and `Or`, plus `XOr`, `Not` and `Bool()`. File-scope
+integer constants can name values and set array dimensions.
 Programs can define named quad procedures, share fixed integer arrays and
 issue drawing statements on the retained Forge canvas. Use `.a` arrays for
 raw byte buffers with `FileSize`, `FileRead`, and `FileWrite` on Anvil's

@@ -515,8 +515,15 @@ zero. Right shift preserves the sign. A shift count outside 0–63 yields
 zero for left shift and sign fill for right shift. Use masks to extract
 bytes, as in the expression `(word >> 8) & $FF`.
 
-Declare program-wide integer arrays before the first procedure with
-`Global Dim name.type[count]`. Square brackets give the exact element count.
+At file scope, write `#Name = expression` to define an integer constant.
+Use `#Name` after its declaration, including in files brought in with
+`XIncludeFile`. Names ignore case. A repeated definition must agree with
+the previous value. Constant arithmetic wraps at 64 bits. Division and
+remainder by zero and shift counts outside 0–63 are compile errors here.
+
+Declare program-wide integer arrays at file scope with
+`Global Dim name.type[count]`. Use a positive integer constant expression
+in the square brackets to set the exact element count.
 `Global Dim values.q[4]` provides indices 0 through 3. Use
 `values[index] = expression` to store and `values[index]` in an expression
 to read. Every editor run or PMF boot starts with zeroed elements.

@@ -33,7 +33,7 @@ Procedure.i ZfFindArray(start.i,bytes.i)
 EndProcedure
 
 Procedure.i ZfReadArrayDeclaration()
- Protected start.i,n.i,count.i,digit.i,shift.i,loadOp.i,width.i,offset.i,available.i
+ Protected start.i,n.i,count.q,shift.i,loadOp.i,width.i,offset.i,available.i
  Protected *array.ZfArray
  ZfSpace()
  If ZfKeyword("dim")=0 : ProcedureReturn ZfFail("expected Global Dim name.type[count]") : EndIf
@@ -57,36 +57,15 @@ Procedure.i ZfReadArrayDeclaration()
  width=1<<shift
  offset=(zfArrayBytes+width-1)&-width
  available=(#ZF_ARRAY_BYTES-offset)/width
- ZfSpace()
- digit=ZfByte()-48
- While digit>=0 And digit<=9
-  count=count*10+digit
-  If count>available : ProcedureReturn ZfFail("global arrays exceed 32 KiB") : EndIf
-  zfPos=zfPos+1 : digit=ZfByte()-48
- Wend
- If count=0 Or ZfTake(93)=0 Or ZfLineDone()=0
-  ProcedureReturn ZfFail("array count must be a positive decimal literal")
+ If ZfExpression(0,93,0,0,0,0,@count)=0 : ProcedureReturn 0 : EndIf
+ If count<=0 Or ZfTake(93)=0 Or ZfLineDone()=0
+  ProcedureReturn ZfFail("array count must be a positive integer constant")
  EndIf
+ If count>available : ProcedureReturn ZfFail("global arrays exceed 32 KiB") : EndIf
  *array=@zfArrays[zfArrayCount]
  *array\nameStart=start : *array\nameBytes=n : *array\count=count
  *array\offset=offset : *array\shift=shift : *array\loadOp=loadOp : *array\uses=0
  zfArrayCount=zfArrayCount+1 : zfArrayBytes=offset+count*width
- ProcedureReturn 1
-EndProcedure
-
-Procedure.i ZfScanArrays(bytes.i)
- Protected nextLine.i
- While zfPos<bytes
-  nextLine=ZfNextLine(bytes)
-  If ZfLineDone()=0
-   If ZfKeyword("global")=0
-    zfPos=zfLineStart
-    ProcedureReturn 1
-   EndIf
-   If ZfReadArrayDeclaration()=0 : ProcedureReturn 0 : EndIf
-  EndIf
-  zfPos=nextLine : zfLine=zfLine+1
- Wend
  ProcedureReturn 1
 EndProcedure
 
