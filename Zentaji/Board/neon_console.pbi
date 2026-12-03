@@ -34,6 +34,7 @@ XIncludeFile "Anvil/Core/font_cmd.pbi"
 XIncludeFile "Anvil/Core/font_boot_embedded.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_state.pbi"
 
+#ZNG_FORGE_PAYLOAD=3
 Global zngUp.i,zngFault.i,zngLineHeight.i,zngSuspended.i
 Global zngFont.NeonVkPortFontRef
 Global Dim zngPrintable.a[96]
@@ -194,7 +195,7 @@ EndProcedure
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
  Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i
- If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
+ If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
  zngGlintPoll()
  zngPainting=1
@@ -355,7 +356,7 @@ Procedure.i ZentajiNeonConsoleStart()
 EndProcedure
 Procedure.i ZentajiNeonConsolePump()
  Protected resized.i,retired.i
- If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 : ProcedureReturn 1 : EndIf
+ If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) : ProcedureReturn 1 : EndIf
  If zngPainting<>0 : ProcedureReturn 1 : EndIf
  If zngFault<>0 : ProcedureReturn 0 : EndIf
  retired=zngRetireFrame()
@@ -401,12 +402,16 @@ Procedure.i ZentajiNeonConsoleSuspend()
 EndProcedure
 Procedure.i ZentajiNeonConsoleResume()
  If zngUp=0 : ProcedureReturn 1 : EndIf
- If zngSuspended=2
-  ; Shared PmfEnter also calls Leave, idempotently, after HwPayloadRun. Retire
-  ; it here before the console can submit work or reuse a payload font cache.
+ If zngSuspended=2 Or zngSuspended=#ZNG_FORGE_PAYLOAD
+  ; Shared PmfEnter also calls Leave after the board finishes returning.
+  If zngSuspended=#ZNG_FORGE_PAYLOAD
+   If zngDrainFrame()<>1 : ProcedureReturn 0 : EndIf
+  EndIf
   If GraphicsServiceLeave()<>0 : ProcedureReturn 0 : EndIf
   If ZentajiGraphicsDisplayOwned()<>1 Or znsState<>2 : ProcedureReturn 0 : EndIf
-  If ZentajiForgeSpritesRestore()<>1 : ProcedureReturn 0 : EndIf
+  If zngSuspended=2
+   If ZentajiForgeSpritesRestore()<>1 : ProcedureReturn 0 : EndIf
+  EndIf
   If zngBlanked<>0
    If ZentajiGraphicsDisplayBlank()<>1 : ProcedureReturn 0 : EndIf
   EndIf
@@ -491,6 +496,48 @@ Procedure.i AvsSurfacePresent()
  ProcedureReturn 0
 EndProcedure
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_service.pbi"
+
+Procedure.i ZentajiForgeCanvasPresent()
+ Protected pass.i
+ If zngUp=0 Or zngFault<>0 Or zngBlanked<>0 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+ If zfgVisible<>0 And ZentajiForgeCanvasTop()=znsHeight : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+ If zngDrainFrame()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+ For pass=1 To #ZFG_LIMIT/#ZFG_PER_FRAME+1
+  If ZentajiNeonConsolePump()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+  If zngDrainFrame()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+  If ZentajiForgeCanvasPending()=0 : ProcedureReturn 0 : EndIf
+ Next
+ ProcedureReturn #ZFG_UNAVAILABLE
+EndProcedure
+
+Procedure.i ZentajiForgeDrawProgram(kind.i,x.i,y.i,a.i,b.i,c.i)
+ If kind=#ZFG_PRESENT : ProcedureReturn ZentajiForgeCanvasPresent() : EndIf
+ ProcedureReturn ZentajiForgeCanvasDraw(kind,x,y,a,b,c)
+EndProcedure
+
+CompilerIf Defined(ANVIL_BOARD_SEAM_LOOKUP,#PB_Constant)
+Procedure.i ZentajiForgeDrawPayload(kind.i,x.i,y.i,a.i,b.i,c.i)
+ If svcPayloadScope<>1 Or GraphicsServiceState()<>1 Or ZenCpuCoreId()<>0 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+ If zngSuspended<>#ZNG_FORGE_PAYLOAD
+  If zngSuspended<>2 Or avsContext<>0 Or avsFrame<>0 Or AvsSurfaceRetireReady()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+  If ZentajiForgeSpritesRestore()<>1
+   If ZentajiForgeSpritesDetach()<>1 : ZentajiPayloadRecoveryFailed($5C01,"Forge could not restore the retained sprites or release its attempted acquisition.") : EndIf
+   ProcedureReturn #ZFG_UNAVAILABLE
+  EndIf
+  zngSuspended=#ZNG_FORGE_PAYLOAD
+  zngPresented=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
+ EndIf
+ ProcedureReturn ZentajiForgeDrawProgram(kind,x,y,a,b,c)
+EndProcedure
+
+Procedure.i HwBoardSeamFn(seam.i,index.i)
+ If seam=#ZFG_SEAM And index=#ZFG_SEAM_SLOT And svcPayloadScope=1 And GraphicsServiceState()=1 And zngUp=1
+  ProcedureReturn @ZentajiForgeDrawPayload
+ EndIf
+ ProcedureReturn 0
+EndProcedure
+CompilerEndIf
+
 Procedure.i ZentajiNeonConsoleStop()
  If zngUp=0 : ProcedureReturn 1 : EndIf
  If zngSuspended<>0 Or zngPainting<>0 : ProcedureReturn 0 : EndIf

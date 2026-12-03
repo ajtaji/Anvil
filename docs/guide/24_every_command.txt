@@ -110,7 +110,7 @@ RUNNING IT
                   uncompressed arm64 Linux kernel is booted; a FIT
                   (.itb) is refused (no device-tree parser here); a bare
                   Image is sent to booti. Anything else is refused by name.
-  boot <name>
+  boot <path>     quote paths that contain spaces
                   THE BOOTLOADER. Read a payload container off the
                   boot medium, place its image at the address the
                   payload was BUILT for, check its SHA-256, and only

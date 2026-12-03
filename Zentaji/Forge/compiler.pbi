@@ -177,6 +177,7 @@ Procedure ZfPatchChain(link.i,target.i)
 EndProcedure
 
 XIncludeFile "Zentaji/Forge/procedures.pbi"
+XIncludeFile "Zentaji/Forge/graphics_calls.pbi"
 
 Procedure.i ZfEmitKeyPoll(destination.i)
  If ZfAlu(#ZF_ADD,#ZF_LINK_SAVE,254,0)=0 : ProcedureReturn 0 : EndIf
@@ -296,11 +297,16 @@ Procedure.i ZfReduce()
 EndProcedure
 
 Procedure.i ZfArgumentBoundary(separator.i)
- Protected index.i=zfOps-1,*args.ZfArgumentList,n.i
+ Protected index.i=zfOps-1,*args.ZfArgumentList,n.i,expected.i
  *args=@zfArguments[index]
  n=*args\completed+1
  If separator=44
-  If n>=zfProcedures[*args\target]\arguments : ProcedureReturn ZfFail("too many arguments for procedure") : EndIf
+  If *args\target>=#ZF_DRAW_TARGET
+   expected=ZfDrawArity(*args\target-#ZF_DRAW_TARGET)
+  Else
+   expected=zfProcedures[*args\target]\arguments
+  EndIf
+  If n>=expected : ProcedureReturn ZfFail("too many call arguments") : EndIf
   *args\completed=n
   ProcedureReturn 1
  EndIf
@@ -310,9 +316,15 @@ Procedure.i ZfArgumentBoundary(separator.i)
  ProcedureReturn 1
 EndProcedure
 
-Procedure.i ZfExpression(destination.i,closingArgument.i=0)
+Procedure.i ZfExpression(destination.i,closingArgument.i=0,drawing.i=0)
  Protected need.i=1,c.i,rd.i,start.i,n.i,reg.i,target.i,index.i
  zfValues=0 : zfOps=0
+ If drawing<>0
+  If ZfTake(41)<>0 : ProcedureReturn ZfEmitDraw(drawing,0) : EndIf
+  If ZfPush(#ZF_CALL_MARK)=0 : ProcedureReturn 0 : EndIf
+  zfArguments[0]\target=#ZF_DRAW_TARGET+drawing
+  zfArguments[0]\base=0 : zfArguments[0]\completed=0
+ EndIf
  While ZfLineDone()=0
   c=ZfByte()
   If need<>0
@@ -366,6 +378,10 @@ Procedure.i ZfExpression(destination.i,closingArgument.i=0)
     ProcedureReturn ZfFail("unexpected comma or closing parenthesis")
    EndIf
    If zfOperators[zfOps-1]=#ZF_CALL_MARK
+    If c=41 And zfArguments[zfOps-1]\target>=#ZF_DRAW_TARGET
+     zfPos=zfPos+1
+     ProcedureReturn ZfEmitDraw(drawing,zfArguments[zfOps-1]\completed+1)
+    EndIf
     If ZfArgumentBoundary(c)=0 : ProcedureReturn 0 : EndIf
     need=Bool(c=44)
    Else
@@ -418,21 +434,27 @@ XIncludeFile "Zentaji/Forge/control.pbi"
 
 ; Prefer a named assignment when a local overlaps a block keyword.
 Procedure.i ZfBodyStatement()
- Protected start.i=zfPos,assignment.i
+ Protected start.i=zfPos,assignment.i,drawing.i
  If ZfName()<>0 : assignment=ZfTake(61) : EndIf
  zfPos=start
  If assignment<>0 : ProcedureReturn ZfAssignment(0) : EndIf
+ drawing=ZfDrawAtLine()
+ If drawing<>0
+  ZfName() : ZfTake(40)
+  ProcedureReturn ZfExpression(1,0,drawing)
+ EndIf
  ProcedureReturn ZfControlStatement()
 EndProcedure
 
-; Entry remains a returning Procedure.q Main(). Only in-memory RUN may
-; bind a monitor service. Independently saved programs have their own leaf.
-Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0)
- Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,i.i
+; Entry remains a returning Procedure.q Main(). RUN binds these services
+; directly. Saved drawing programs resolve the canvas through the PMF ABI.
+Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0,delayService.i=0,drawService.i=0)
+ Protected nextLine.i,phase.i,savedLoop.i,savedDelay.i,savedDraw.i,entry.i,i.i
  zfSource=source : zfCode=code : zfCapacity=capacity : zfUsed=0
  zfPos=0 : zfEnd=bytes : zfLine=1 : zfLineStart=0 : zfVariableCount=0 : zfError=0
  zfKeyCallSite=0 : zfLoopCallSite=0 : zfDelayCallSite=0 : zfBlockDepth=0
  zfLoopDepth=0 : zfProcedureCount=0 : zfMainProc=-1 : zfCurrentProc=-1
+ zfDrawCallSite=0
  If source=0 Or bytes<1 Or bytes>#ZF_SOURCE_BYTES Or code=0 Or capacity<8 Or (code&7)<>0
   ProcedureReturn ZfFail("invalid compiler input or output span")
  EndIf
@@ -495,6 +517,27 @@ Procedure.i ZfCompile(source.i,bytes.i,code.i,capacity.i,immediate.i,service.i=0
  If delayService=0 : savedDelay=zfDelayCallSite : EndIf
  If savedLoop<>0 Or savedDelay<>0
   If ZfAppendSavedRuntime(savedLoop,savedDelay)=0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If zfDrawCallSite<>0
+  savedDraw=Bool(drawService=0)
+  If ZfAppendResidentService(drawService,zfDrawCallSite,savedDraw)=0 : ProcedureReturn 0 : EndIf
+  If savedDraw<>0
+   entry=zfUsed
+   If ZfAppendDrawEntry(zfProcedures[zfMainProc]\entry)=0 : ProcedureReturn 0 : EndIf
+   If zfMainProc=0
+    ; Main occupies byte zero. Move the linked program one word forward
+    ; to make room for the entry jump. Relative offsets stay valid.
+    If zfUsed>zfCapacity-8 : ProcedureReturn ZfFail("generated code is too large") : EndIf
+    i=zfUsed
+    While i>0
+     PokeQ(zfCode+i,PeekQ(zfCode+i-8))
+     i=i-8
+    Wend
+    PokeQ(zfCode,#ZF_JMP)
+    zfUsed=zfUsed+8 : entry=entry+8
+   EndIf
+   ZfPatchBranch(0,entry)
+  EndIf
  EndIf
  ProcedureReturn zfUsed
 EndProcedure

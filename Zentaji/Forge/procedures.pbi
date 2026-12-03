@@ -43,7 +43,7 @@ Procedure.i ZfReadSignature(record.i)
  isMain=ZfNameIs(start,n,"main")
  If record<>0
   If index>=0 : ProcedureReturn ZfFail("procedure is already defined") : EndIf
-  If ZfNameIs(start,n,"inkey")<>0 Or ZfNameIs(start,n,"delay")<>0
+  If ZfNameIs(start,n,"inkey")<>0 Or ZfNameIs(start,n,"delay")<>0 Or ZfDrawingName(start,n)<>0
    ProcedureReturn ZfFail("this procedure name is reserved")
   EndIf
   If zfProcedureCount>=#ZF_PROCEDURES : ProcedureReturn ZfFail("at most 16 procedures are supported") : EndIf

@@ -301,13 +301,17 @@ EndProcedure
 ; A monitor service can clobber all ABI scratch registers. Preserve
 ; program locals, both return links and all loop counters. The stack
 ; stays 16-byte aligned. Expressions have retired before the safepoint.
-Procedure.i ZfAppendResidentService(service.i,calls.i)
+Procedure.i ZfAppendResidentService(service.i,calls.i,savedDraw.i=0)
  Protected offset.i=zfUsed
  If ZfAlu(#ZF_ADD,13,254,0)=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(13,48,0)=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,0)=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(#ZF_LIQ|(12<<8))=0 : ProcedureReturn 0 : EndIf
- If ZfEmit(service)=0 : ProcedureReturn 0 : EndIf
+ If savedDraw<>0
+  If ZfAlu(#ZF_ADD,12,128,0)=0 : ProcedureReturn 0 : EndIf
+ Else
+  If ZfEmit(#ZF_LIQ|(12<<8))=0 : ProcedureReturn 0 : EndIf
+  If ZfEmit(service)=0 : ProcedureReturn 0 : EndIf
+ EndIf
  If ZfEmit(#ZF_CALLR|(12<<8)|(254<<16))=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(#ZF_LOOP_COUNTER,#ZF_LOOP_COUNTER+#ZF_BLOCK_MAX-1,1)=0 : ProcedureReturn 0 : EndIf
  If ZfRegisterFrame(13,48,1)=0 : ProcedureReturn 0 : EndIf

@@ -6,7 +6,7 @@ Global Dim zfProgram.a[#ZF_SOURCE_BYTES]
 Global Dim zfIncoming.a[#ZF_SOURCE_BYTES]
 Global Dim zfImage.q[(#ZF_CODE_BYTES+#PMF_HDR_LEN_V2)/8]
 Global zfProgramBytes.i
-Global zfPollLast.q,zfPollInterval.q,zfDelayFailure.i
+Global zfPollLast.q,zfPollInterval.q,zfDelayFailure.i,zfDrawFailure.i
 
 Procedure ZfDiagnostic()
  Print("!! Forge line ") : PrintDec(zfLine)
@@ -15,7 +15,7 @@ Procedure ZfDiagnostic()
 EndProcedure
 
 Procedure.i ZfContainer(source.i,n.i)
- Protected header.i=@zfImage[0],code.i,bytes.i,load.i,stack.i,i.i
+ Protected header.i=@zfImage[0],code.i,bytes.i,load.i,stack.i,i.i,flags.i
  code=header+#PMF_HDR_LEN_V2
  bytes=ZfCompile(source,n,code,#ZF_CODE_BYTES,0)
  If bytes=0 : ZfDiagnostic() : ProcedureReturn 0 : EndIf
@@ -31,7 +31,9 @@ Procedure.i ZfContainer(source.i,n.i)
  PokeL(header+#PMF_OFF_HDRLEN,#PMF_HDR_LEN_V2)
  PokeQ(header+#PMF_OFF_LOAD,load) : PokeQ(header+#PMF_OFF_ENTRY,load)
  PokeQ(header+#PMF_OFF_IMGLEN,bytes) : PokeQ(header+#PMF_OFF_BSSBASE,load+bytes)
- PokeL(header+#PMF_OFF_FLAGS,#PMF_FLAG_RETURNS)
+ flags=#PMF_FLAG_RETURNS
+ If zfDrawCallSite<>0 : flags=flags|#PMF_FLAG_WANTS_SERVICES : EndIf
+ PokeL(header+#PMF_OFF_FLAGS,flags)
  PokeL(header+#PMF_OFF_ARCH,#PMF_ARCH_ZENTAJI) : PokeL(header+#PMF_OFF_TARGET,#PMF_TARGET_ZENTAJI)
  PokeQ(header+#PMF_OFF_STACK,stack)
  Sha256Of(code,bytes,header+#PMF_OFF_SHA)
@@ -80,16 +82,30 @@ Procedure.i ZfDelayResident(milliseconds.q)
  ForEver
 EndProcedure
 
+Procedure ZfDrawReport(result.i)
+ Select result
+  Case #ZFG_BAD : PrintN("!! Invalid Forge drawing arguments. Use help for syntax and canvas for the drawing area.")
+  Case #ZFG_UNAVAILABLE : PrintN("!! The native Forge canvas is unavailable.")
+  Case #ZFG_FULL : PrintN("!! The Forge canvas holds 128 shapes. Clear it or fill the whole canvas.")
+  Case #ZFG_NO_SPRITE : PrintN("!! Load a PNG into that Forge sprite slot first.")
+ EndSelect
+EndProcedure
+
+Procedure.i ZfDrawProgram(kind.i,x.i,y.i,a.i,b.i,c.i)
+ zfDrawFailure=ZentajiForgeDrawProgram(kind,x,y,a,b,c)
+ ProcedureReturn zfDrawFailure
+EndProcedure
+
 ; Enter only this compiler-owned buffer. Polling programs temporarily
 ; take the same input ownership as ordinary saved PMF payloads.
 Procedure ZfRun(source.i,n.i,immediate.i)
  Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q,keyboard.i
- If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident,@ZfDelayResident)=0
+ If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident,@ZfDelayResident,@ZfDrawProgram)=0
   ZfDiagnostic()
   ProcedureReturn
  EndIf
  keyboard=Bool(zfKeyCallSite<>0 Or zfLoopCallSite<>0 Or zfDelayCallSite<>0)
- zfDelayFailure=0
+ zfDelayFailure=0 : zfDrawFailure=0
  If zfLoopCallSite<>0 Or zfDelayCallSite<>0
   zfPollInterval=TickHz()/100
   zfPollLast=Ticks()-zfPollInterval
@@ -114,6 +130,8 @@ Procedure ZfRun(source.i,n.i,immediate.i)
   PrintN("!! Forge Delay expects 0 to 86400000 milliseconds.")
  ElseIf zfDelayFailure=2
   PrintN("!! Forge Delay could not take the native timer.")
+ ElseIf zfDrawFailure<>0
+  ZfDrawReport(zfDrawFailure)
  Else
   Print("Forge result ") : PrintDec(value) : PrintNl()
  EndIf
@@ -267,6 +285,8 @@ Procedure ZfHelp()
  PrintN("Blocks: If/ElseIf/Else/EndIf, While/Wend, Repeat/Until/ForEver.")
  PrintN("Break and Continue affect the innermost loop.")
  PrintN("Delay(milliseconds) sleeps on the native timer. Ctrl+C cancels a loop or delay.")
+ PrintN("In a program use Color(...), Plot(...), Line(...), Circle(...), Fill(...),")
+ PrintN("Sprite(...), CanvasClear() and Present() to draw on the Forge canvas.")
 EndProcedure
 
 CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
@@ -362,11 +382,7 @@ Procedure ZfCanvas()
 EndProcedure
 
 Procedure.i ZfDrawRead(kind.i,*values)
- Protected n.i=4,i.i,value.i,x.i,y.i,a.i,b.i
- Select kind
-  Case #ZFG_PLOT : n=2
-  Case #ZFG_CIRCLE,#ZFG_COLOR : n=3
- EndSelect
+ Protected n.i=ZfDrawArity(kind),i.i,value.i
  For i=0 To n-1
   value=ParseDec()
   If gParseOk=0 Or value<0 : ProcedureReturn 0 : EndIf
@@ -374,29 +390,16 @@ Procedure.i ZfDrawRead(kind.i,*values)
   PokeI(*values+8*i,value)
  Next
  SkipSpace()
- If gLine[gPos]<>0 : ProcedureReturn 0 : EndIf
- x=PeekI(*values) : y=PeekI(*values+8) : a=PeekI(*values+16) : b=PeekI(*values+24)
- If kind=#ZFG_COLOR : ProcedureReturn Bool(x<=255 And y<=255 And a<=255) : EndIf
- If x>=#ZFG_WIDTH Or y>=#ZFG_HEIGHT : ProcedureReturn 0 : EndIf
- Select kind
-  Case #ZFG_PLOT : ProcedureReturn 1
-  Case #ZFG_LINE : ProcedureReturn Bool(a<#ZFG_WIDTH And b<#ZFG_HEIGHT)
-  Case #ZFG_CIRCLE : ProcedureReturn Bool(a>=1 And a<=#ZFG_WIDTH)
-  Case #ZFG_FILL : ProcedureReturn Bool(a>0 And a<=#ZFG_WIDTH-x And b>0 And b<=#ZFG_HEIGHT-y)
- EndSelect
- ProcedureReturn 0
+ ProcedureReturn Bool(gLine[gPos]=0)
 EndProcedure
 
 Procedure ZfDraw(kind.i)
  Dim values.i[4]
+ values[2]=0 : values[3]=0
  If ZfDrawRead(kind,@values[0])=0
-  PrintN("!! Invalid Forge drawing arguments. Use help for syntax and canvas for the drawing area.")
- ElseIf kind=#ZFG_COLOR
-  zfgColour=Neon_RGB(values[0],values[1],values[2])
- ElseIf zngUp=0 Or zngFault<>0
-  PrintN("!! Forge drawing needs the native Vulkan console.")
- ElseIf ZentajiForgeCanvasAdd(kind,values[0],values[1],values[2],values[3])=0
-  PrintN("!! The Forge canvas holds 128 shapes. Clear it or fill the whole canvas.")
+  ZfDrawReport(#ZFG_BAD)
+ Else
+  ZfDrawReport(ZentajiForgeCanvasDraw(kind,values[0],values[1],values[2],values[3]))
  EndIf
 EndProcedure
 CompilerEndIf

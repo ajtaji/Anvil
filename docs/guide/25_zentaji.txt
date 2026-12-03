@@ -586,6 +586,35 @@ forge canvas clear
 forge sprite unload 1
 @ENDFRAG
 
+Programs can use the same canvas with integer expressions as arguments.
+The drawing statements are `Plot(x,y)`, `Line(x1,y1,x2,y2)`,
+`Circle(x,y,radius)`, `Fill(x,y,width,height)`, `Color(red,green,blue)`,
+and `Sprite(slot,x,y,width,height)`. Use zero for both sprite dimensions
+to use the PNG's source size. Load the sprite slot from the Forge prompt
+before running the program. `CanvasClear()` removes retained shapes and
+`Present()` waits for pending canvas updates to reach the display.
+The canvas retains up to 128 shapes. A full-canvas fill replaces them.
+
+@FRAG
+Procedure.q Main()
+ Protected step.q = 0
+ Color(255,148,48)
+ While step < 8
+  Fill(20+step*30,30,24,24)
+  Present()
+  Delay(30)
+  step = step + 1
+ Wend
+ ProcedureReturn 0
+EndProcedure
+@ENDFRAG
+
+Drawing programs work with `forge run` and with `boot` after
+`forge compile`. The saved program uses the running monitor's Forge
+canvas service. A drawing failure ends the run. The editor reports the
+reason and a saved program returns -3 for invalid arguments, -4 if the
+canvas is unavailable, -5 for a full canvas, or -6 for an empty sprite slot.
+
 The guest compiler emits native Zentaji code. `compile` writes a hashed
 PMFBOOT v2 container using the running monitor's payload window. Use
 `boot` to run that file from Anvil. The image's load and stack addresses

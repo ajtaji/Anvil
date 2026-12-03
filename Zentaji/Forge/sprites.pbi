@@ -66,7 +66,7 @@ Procedure ZfSpriteUnload(slot.i)
 EndProcedure
 
 Procedure.i ZfSpritePlace(slot.i)
- Protected n.i,value.i
+ Protected n.i,value.i,result.i
  Dim fields.i[4]
  If zfgSprites[slot]\width=0 : PrintN("!! Load a PNG into that Forge sprite slot first.") : ProcedureReturn 1 : EndIf
  While gLine[gPos]<>0 And n<4
@@ -77,12 +77,14 @@ Procedure.i ZfSpritePlace(slot.i)
   SkipSpace()
  Wend
  If gLine[gPos]<>0 Or (n<>2 And n<>4) : ProcedureReturn 0 : EndIf
- If fields[0]>=#ZFG_WIDTH Or fields[1]>=#ZFG_HEIGHT : ProcedureReturn 0 : EndIf
- If n=2 : fields[2]=zfgSprites[slot]\width : fields[3]=zfgSprites[slot]\height : EndIf
- If fields[2]<1 Or fields[2]>#ZFG_WIDTH Or fields[3]<1 Or fields[3]>#ZFG_HEIGHT : ProcedureReturn 0 : EndIf
- If ZentajiForgeCanvasAdd(#ZFG_SPRITE,fields[0],fields[1],fields[2],fields[3],slot)=0
-  PrintN("!! The Forge canvas holds 128 shapes. Clear it or fill the whole canvas.")
+ If n=2
+  fields[2]=0 : fields[3]=0
+ ElseIf fields[2]=0 Or fields[3]=0
+  ProcedureReturn 0
  EndIf
+ result=ZentajiForgeCanvasPlaceSprite(slot,fields[0],fields[1],fields[2],fields[3])
+ If result=#ZFG_BAD : ProcedureReturn 0 : EndIf
+ ZfDrawReport(result)
  ProcedureReturn 1
 EndProcedure
 

@@ -1,4 +1,5 @@
 ; Resident Forge drawing uses the console's existing GPU transaction.
+XIncludeFile "Zentaji/Forge/graphics_abi.pbi"
 XIncludeFile "Anvil/Graphics/neon_canvas_viewport.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pbi"
 #ZFG_WIDTH=320
@@ -9,12 +10,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pbi"
 ; Reserve a box for the background and up to one quad per outline segment.
 #ZFG_VERTEX_QUADS=1+#ZFG_PER_FRAME*#ZFG_CIRCLE_SIDES
 #ZFG_BACKGROUND=$FF101820
-#ZFG_PLOT=1
-#ZFG_LINE=2
-#ZFG_CIRCLE=3
-#ZFG_FILL=4
-#ZFG_COLOR=5
-#ZFG_SPRITE=6
 #ZFG_SPRITE_SLOTS=4
 #ZFG_SPRITE_DIM=128
 #ZFG_SPRITE_BYTES=#ZFG_SPRITE_DIM*#ZFG_SPRITE_DIM*4
@@ -119,6 +114,44 @@ Procedure.i ZentajiForgeCanvasAdd(kind.i,x.i,y.i,a.i,b.i,asset.i=-1)
  ZentajiForgeCanvasShow(1)
  gConDirty=1
  ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZentajiForgeCanvasPlaceSprite(slot.i,x.i,y.i,width.i,height.i)
+ Protected *sprite.ZentajiForgeSprite
+ If slot<0 Or slot>=#ZFG_SPRITE_SLOTS : ProcedureReturn #ZFG_BAD : EndIf
+ If x<0 Or x>=#ZFG_WIDTH Or y<0 Or y>=#ZFG_HEIGHT : ProcedureReturn #ZFG_BAD : EndIf
+ *sprite=@zfgSprites[slot]
+ If *sprite\width=0 : ProcedureReturn #ZFG_NO_SPRITE : EndIf
+ If width=0 And height=0
+  width=*sprite\width : height=*sprite\height
+ EndIf
+ If width<1 Or width>#ZFG_WIDTH Or height<1 Or height>#ZFG_HEIGHT : ProcedureReturn #ZFG_BAD : EndIf
+ If ZentajiForgeCanvasAdd(#ZFG_SPRITE,x,y,width,height,slot)=0 : ProcedureReturn #ZFG_FULL : EndIf
+ ProcedureReturn 0
+EndProcedure
+
+Procedure.i ZentajiForgeCanvasDraw(kind.i,x.i,y.i,a.i,b.i,c.i=0)
+ If kind=#ZFG_COLOR
+  If x<0 Or x>255 Or y<0 Or y>255 Or a<0 Or a>255 : ProcedureReturn #ZFG_BAD : EndIf
+  zfgColour=Neon_RGB(x,y,a)
+  ProcedureReturn 0
+ EndIf
+ If zngUp=0 Or zngFault<>0 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+ If kind=#ZFG_CLEAR : ZentajiForgeCanvasClear() : ProcedureReturn 0 : EndIf
+ If kind=#ZFG_SPRITE : ProcedureReturn ZentajiForgeCanvasPlaceSprite(x-1,y,a,b,c) : EndIf
+ If x<0 Or x>=#ZFG_WIDTH Or y<0 Or y>=#ZFG_HEIGHT : ProcedureReturn #ZFG_BAD : EndIf
+ Select kind
+  Case #ZFG_PLOT
+  Case #ZFG_LINE
+   If a<0 Or a>=#ZFG_WIDTH Or b<0 Or b>=#ZFG_HEIGHT : ProcedureReturn #ZFG_BAD : EndIf
+  Case #ZFG_CIRCLE
+   If a<1 Or a>#ZFG_WIDTH : ProcedureReturn #ZFG_BAD : EndIf
+  Case #ZFG_FILL
+   If a<1 Or a>#ZFG_WIDTH-x Or b<1 Or b>#ZFG_HEIGHT-y : ProcedureReturn #ZFG_BAD : EndIf
+  Default : ProcedureReturn #ZFG_BAD
+ EndSelect
+ If ZentajiForgeCanvasAdd(kind,x,y,a,b)=0 : ProcedureReturn #ZFG_FULL : EndIf
+ ProcedureReturn 0
 EndProcedure
 
 Procedure.i ZentajiForgeCanvasPending()
