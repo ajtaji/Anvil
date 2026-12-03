@@ -480,6 +480,14 @@ PureMetal dollar-prefixed hexadecimal integers, parentheses, unary signs,
 addition, subtraction and multiplication. Arithmetic wraps to 64 bits.
 Diagnostics report the source line and column.
 
+Use the one-command file build from Anvil or the Forge editor when the source
+is already on disk. It keeps the current editor program available.
+
+@FRAG
+forge build "MY ANSWER.ZEN" "MY ANSWER.PMF"
+boot "MY ANSWER.PMF"
+@ENDFRAG
+
 The guest compiler emits native Zentaji code. `compile` writes a hashed
 PMFBOOT v2 container using the running monitor's payload window. Use
 `boot` to run that file from Anvil. The image's load and stack addresses

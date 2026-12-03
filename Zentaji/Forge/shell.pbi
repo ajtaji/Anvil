@@ -61,33 +61,76 @@ Procedure.i ZfPath()
   PrintN("!! Forge expects one storage path. Quote paths containing spaces.")
   ProcedureReturn 0
  EndIf
- ProcedureReturn 1
+ ProcedureReturn n
 EndProcedure
 
-Procedure ZfLoad()
+Procedure.i ZfReadSource(path.i)
  Protected bytes.i,got.i,i.i,c.i
- If HwFileOpen(@gName[0])=0 : ZfStorageError() : ProcedureReturn : EndIf
+ If HwFileOpen(path)=0 : ZfStorageError() : ProcedureReturn -1 : EndIf
  bytes=HwFileSize()
  If bytes<0 Or bytes>#ZF_SOURCE_BYTES
   HwFileClose()
-  PrintN("!! Forge source exceeds the 8192-byte editor limit.")
-  ProcedureReturn
+  PrintN("!! Forge source exceeds 8192 bytes.")
+  ProcedureReturn -1
  EndIf
  If bytes>0 : got=HwFileReadAt(0,@zfIncoming[0],bytes) : EndIf
  If got<>bytes
-  ZfStorageError() : HwFileClose() : ProcedureReturn
+  ZfStorageError() : HwFileClose() : ProcedureReturn -1
  EndIf
  HwFileClose()
  For i=0 To bytes-1
   c=zfIncoming[i]
   If (c<32 And c<>9 And c<>10 And c<>13) Or c>126
    PrintN("!! Forge source must use ASCII text.")
-   ProcedureReturn
+   ProcedureReturn -1
   EndIf
  Next
+ ProcedureReturn bytes
+EndProcedure
+
+Procedure ZfLoad()
+ Protected bytes.i=ZfReadSource(@gName[0]),i.i
+ If bytes<0 : ProcedureReturn : EndIf
  For i=0 To bytes-1 : zfProgram[i]=zfIncoming[i] : Next
  zfProgramBytes=bytes
  Print("Forge loaded ") : PrintDec(bytes) : PrintN(" bytes")
+EndProcedure
+
+Procedure.i ZfPmfPath(bytes.i)
+ If bytes>=5
+  If gName[bytes-4]=46 And ZfLower(gName[bytes-3])=112 And ZfLower(gName[bytes-2])=109 And ZfLower(gName[bytes-1])=102
+   ProcedureReturn 1
+  EndIf
+ EndIf
+ PrintN("!! Forge output requires a .pmf path.")
+ ProcedureReturn 0
+EndProcedure
+
+Procedure ZfWriteProgram(source.i,bytes.i)
+ Protected n.i=ZfContainer(source,bytes)
+ If n=0 : ProcedureReturn : EndIf
+ If HwFileWriteAll(@gName[0],@zfImage[0],n)=0
+  ZfStorageError()
+ Else
+  Print("Forge wrote ") : PrintDec(n) : PrintN(" bytes")
+ EndIf
+EndProcedure
+
+Procedure ZfBuild()
+ Protected sourceBytes.i=ParseStoragePath(),outBytes.i,i.i
+ If sourceBytes>0
+  For i=0 To sourceBytes : gName2[i]=gName[i] : Next
+  outBytes=ParseStoragePath()
+ EndIf
+ SkipSpace()
+ If sourceBytes<1 Or outBytes<1 Or gLine[gPos]<>0
+  PrintN("!! Forge build expects a source path and a .pmf output path.")
+  ProcedureReturn
+ EndIf
+ If ZfPmfPath(outBytes)=0 : ProcedureReturn : EndIf
+ If HwStorageUp()=0 : ProcedureReturn : EndIf
+ sourceBytes=ZfReadSource(@gName2[0])
+ If sourceBytes>=0 : ZfWriteProgram(@zfIncoming[0],sourceBytes) : EndIf
 EndProcedure
 
 Procedure ZfList()
@@ -130,14 +173,15 @@ Procedure ZfHelp()
  PrintN("  add <source>                    append a line to the program")
  PrintN("  list | new | run                view, clear or run the current program")
  PrintN("  load <path> | save <path>        read or write PureMetal source")
- PrintN("  compile <path.pmf>              write a Zentaji PMFBOOT image")
+ PrintN("  compile <path.pmf>              build the current editor program")
+ PrintN("  build <source> <output.pmf>     compile a file without changing the editor")
  PrintN("  exit                            return to Anvil")
  PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
  PrintN("Protected name.q = expression, assignment, ProcedureReturn and EndProcedure.")
 EndProcedure
 
 Procedure.i ZfCommand(interactive.i)
- Protected start.i,n.i,pathBytes.i
+ Protected start.i,pathBytes.i
  If gLineCtrlC<>0 : ProcedureReturn 1 : EndIf
  If gLineTrunc<>0 : PrintN("!! Forge input line was truncated.") : ProcedureReturn 1 : EndIf
  SkipSpace() : start=gPos
@@ -157,18 +201,12 @@ Procedure.i ZfCommand(interactive.i)
    Else : PrintN("Forge source saved") : EndIf
   EndIf
  ElseIf WordIs("compile")<>0
-  If ZfPath()<>0 And HwStorageUp()<>0
-   While gName[pathBytes]<>0 : pathBytes=pathBytes+1 : Wend
-   If pathBytes<5 Or gName[pathBytes-4]<>46 Or ZfLower(gName[pathBytes-3])<>112 Or ZfLower(gName[pathBytes-2])<>109 Or ZfLower(gName[pathBytes-1])<>102
-    PrintN("!! Forge output requires a .pmf path.")
-   Else
-    n=ZfContainer(@zfProgram[0],zfProgramBytes)
-    If n>0
-     If HwFileWriteAll(@gName[0],@zfImage[0],n)=0 : ZfStorageError()
-     Else : Print("Forge wrote ") : PrintDec(n) : PrintN(" bytes") : EndIf
-    EndIf
-   EndIf
+  pathBytes=ZfPath()
+  If pathBytes>0
+   If ZfPmfPath(pathBytes)<>0 And HwStorageUp()<>0 : ZfWriteProgram(@zfProgram[0],zfProgramBytes) : EndIf
   EndIf
+ ElseIf WordIs("build")<>0
+  ZfBuild()
  ElseIf WordIs("list")<>0 Or WordIs("new")<>0 Or WordIs("run")<>0 Or WordIs("exit")<>0 Or WordIs("help")<>0
   If gLine[gPos]<>0
    PrintN("!! This Forge command takes no arguments.")
