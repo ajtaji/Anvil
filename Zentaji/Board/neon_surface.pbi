@@ -7,6 +7,7 @@ Global znsState.i,znsError.i,znsWidth.i,znsHeight.i
 Global znsInst.i,znsPhys.i,znsDev.i,znsQueue.i,znsPool.i
 Global znsImage.i,znsMemory.i,znsView.i,znsPass.i,znsFramebuffer.i
 Global znsImageBase.i,znsImagePitch.i
+Global znsPresentToken.q
 Procedure.i znsFail(code.i)
  znsError=code : znsState=3 : ProcedureReturn 0
 EndProcedure
@@ -131,15 +132,36 @@ Procedure.i ZentajiNeonSurfaceStart(maxQuads.i)
  ProcedureReturn ZentajiNeonSurfaceStartCapacities(maxQuads,0)
 EndProcedure
 
-Procedure.i ZentajiNeonSurfacePresent()
+Procedure.i ZentajiNeonSurfacePresentStart()
  Protected token.q
- If znsState<>2 Or nvcInFrame<>0 Or NeonVkChromePresentValidate()<>1 : ProcedureReturn 0 : EndIf
+ If znsState<>2 Or znsPresentToken<>0 Or nvcInFrame<>0 Or NeonVkChromePresentValidate()<>1 : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsDisplayOwned()<>1 : ProcedureReturn znsFail(6) : EndIf
  token=AnvilVkZentajiPresentBegin(znsImage)
  If token<1 : ProcedureReturn znsFail(7) : EndIf
- If AnvilVkZentajiPresentCommit(token,250000)<>1 : ProcedureReturn znsFail(8) : EndIf
+ If AnvilVkZentajiPresentSubmit(token,250000)<>1 : ProcedureReturn znsFail(8) : EndIf
+ znsPresentToken=token
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i znsPresentConsume()
+ znsPresentToken=0
  If NeonVkChromePresentConsume()<>1 : ProcedureReturn znsFail(9) : EndIf
  ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZentajiNeonSurfacePresentPoll()
+ Protected status.i
+ If znsState<>2 Or znsPresentToken=0 : ProcedureReturn -1 : EndIf
+ status=AnvilVkZentajiPresentPoll(znsPresentToken)
+ If status<0 : znsFail(8) : ProcedureReturn -1 : EndIf
+ If status=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn 2*znsPresentConsume()-1
+EndProcedure
+
+Procedure.i ZentajiNeonSurfacePresent()
+ If ZentajiNeonSurfacePresentStart()<>1 : ProcedureReturn 0 : EndIf
+ If AnvilVkZentajiPresentWait(znsPresentToken)<>1 : ProcedureReturn znsFail(8) : EndIf
+ ProcedureReturn znsPresentConsume()
 EndProcedure
 
 ; End an application Chrome scope while retaining the board's checked Vulkan

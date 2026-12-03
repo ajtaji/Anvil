@@ -138,22 +138,26 @@ EndProcedure
 ; 1 retired (or no frame), 0 still pending, -1 failed.
 Procedure.i zngRetireFrame()
  Protected rc.i
- If NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
+ If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
  zngPainting=1
- rc=NeonVkChromeFinishWithin(0)
- If rc=#VK_TIMEOUT
-  zngPainting=0 : ProcedureReturn 0
+ If znsPresentToken=0
+  rc=NeonVkChromeFinishWithin(0)
+  If rc=#VK_TIMEOUT
+   zngPainting=0 : ProcedureReturn 0
+  EndIf
+  If rc=#VK_SUCCESS : rc=NeonVkChromeAsync(0) : EndIf
+  If rc<>#VK_SUCCESS
+   zngFault=6 : zngPainting=0 : ProcedureReturn -1
+  EndIf
+  If ZentajiNeonSurfacePresentStart()<>1
+   zngFault=7 : zngPainting=0 : ProcedureReturn -1
+  EndIf
  EndIf
- If rc=#VK_SUCCESS : rc=NeonVkChromeAsync(0) : EndIf
- If rc<>#VK_SUCCESS
-  zngFault=6
- ElseIf ZentajiNeonSurfacePresent()<>1
-  zngFault=7
- Else
-  zngPresented=1
- EndIf
+ rc=ZentajiNeonSurfacePresentPoll()
+ If rc>0 : zngPresented=1 : EndIf
+ If rc<0 : zngFault=7 : EndIf
  zngPainting=0
- ProcedureReturn 1-2*Bool(zngFault<>0)
+ ProcedureReturn rc
 EndProcedure
 
 ; The native backend retires a finite ordered draw list one draw at a time.
@@ -163,10 +167,15 @@ EndProcedure
 Procedure.i zngDrainFrame()
  Protected draw.i=avkZenListIndex,result.i,polls.i
  Protected stalledSince.q=HwMicros(),now.q
- If NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
+ If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
  For polls=1 To #ANVIL_VK_WAIT_MAX_POLLS
   result=zngRetireFrame()
   If result<>0 : ProcedureReturn Bool(result=1) : EndIf
+  If znsPresentToken<>0
+   If HwPromptIdleReady()=0 : Break : EndIf
+   HwPromptIdleWait()
+   Continue
+  EndIf
   now=HwMicros()
   If now<stalledSince : Break : EndIf
   If avkZenListIndex>draw
@@ -182,7 +191,7 @@ EndProcedure
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
  Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i
- If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
+ If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
  zngGlintPoll()
  zngPainting=1
@@ -246,9 +255,11 @@ Procedure zngPaint()
   EndIf
  Next
  If cursor>=0 And cursor<ConGridRows()
-  If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,znsWidth,zngLineHeight) : EndIf
-  x=8.0+MathFFromInt(pen)/65536.0 : y=MathFFromInt(#ZNG_CONSOLE_TOP+(cursor+1)*zngLineHeight-2)
-  If NeonVkPortBox(x,y,2.0,1.0,0.35,0.85,0.95,1.0,1,1)<>0 : zngFault=5 : zngPainting=0 : ProcedureReturn : EndIf
+  If zngRows[cursor]<>0
+   If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,znsWidth,zngLineHeight) : EndIf
+   x=8.0+MathFFromInt(pen)/65536.0 : y=MathFFromInt(#ZNG_CONSOLE_TOP+(cursor+1)*zngLineHeight-2)
+   If NeonVkPortBox(x,y,2.0,1.0,0.35,0.85,0.95,1.0,1,1)<>0 : zngFault=5 : zngPainting=0 : ProcedureReturn : EndIf
+  EndIf
  EndIf
  If full=0 : NeonVkChromeScissorClear() : EndIf
  If NeonVkChromeEnd()<>0 : zngFault=6 : zngPainting=0 : ProcedureReturn : EndIf
@@ -370,8 +381,9 @@ Procedure.i zngDmaDown()
 EndProcedure
 Procedure.i ZentajiNeonConsoleSuspend()
  If zngUp=0 : ProcedureReturn 1 : EndIf
- If zngSuspended<>0 Or zngPainting<>0 Or nvcInFrame<>0 Or NeonVkChromePresentPending()<>0 : ProcedureReturn 0 : EndIf
+ If zngSuspended<>0 Or zngPainting<>0 Or nvcInFrame<>0 : ProcedureReturn 0 : EndIf
  If zngDrainFrame()<>1 : ProcedureReturn 0 : EndIf
+ If NeonVkChromePresentPending()<>0 : ProcedureReturn 0 : EndIf
  ; Service applications borrow this resident owner. Ordinary supervisor
  ; payloads receive released hardware, as before; they may own another driver.
  If GraphicsServiceState()=1
@@ -406,7 +418,7 @@ Procedure.i ZentajiNeonConsoleResume()
 EndProcedure
 Procedure.i ZentajiNeonConsoleReady()
  If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 : ProcedureReturn 0 : EndIf
- ProcedureReturn Bool(NeonVkChromeFramePending()<>0 Or gConDirty<>0 Or UartMirrorCount()<>0)
+ ProcedureReturn Bool(znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 Or gConDirty<>0 Or UartMirrorCount()<>0)
 EndProcedure
 
 ; The prompt checks input between bounded screen turns. Keep its event wait

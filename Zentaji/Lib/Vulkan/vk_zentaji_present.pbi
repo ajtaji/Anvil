@@ -2,13 +2,18 @@
 ; vk_zentaji_backend and backend_select; the composition starts the managed
 ; display outside the Vulkan heap BEFORE creating any resources.
 ; Begin pins both image and memory and takes the external GPU lease. Abort
-; releases only an unsubmitted writer. Commit copies with native DMA and waits
-; through the real display latch using timer/WFI. No CPU pixel fallback.
+; releases only an unsubmitted writer. Submit copies with native DMA and
+; requests scanout. Poll retires the real display latch. Commit is the blocking
+; entry point for callers that need the display latched before returning.
 ; Uncertain DMA/display retirement retains both pins and quarantines the lease
 ; until machine reset. This is not a swapchain or the resident Neon adapter.
 XIncludeFile "Zentaji/Board/graphics_display.pbi"
 Global avkZenPresentState.i,avkZenPresentImage.i,avkZenPresentMemory.i
 Global avkZenPresentSource.i,avkZenPresentPitch.i,avkZenPresentToken.q
+Global avkZenPresentSince.q,avkZenPresentUntil.q
+#AVK_ZEN_PRESENT_WRITER=1
+#AVK_ZEN_PRESENT_LOST=2
+#AVK_ZEN_PRESENT_LATCH=3
 
 ; Split the existing permanently protected arena before Vulkan heap discovery.
 ; Commands/fences retain its first page. Exactly the descriptor's two or three
@@ -44,6 +49,7 @@ Procedure avkZenPresentUnpin()
  avkMemInFlight[avkZenPresentMemory]=avkMemInFlight[avkZenPresentMemory]-1
  avkZenPresentState=0 : avkZenPresentImage=0 : avkZenPresentMemory=0
  avkZenPresentSource=0 : avkZenPresentPitch=0 : avkZenPresentToken=0
+ avkZenPresentSince=0 : avkZenPresentUntil=0
 EndProcedure
 
 Procedure.q AnvilVkZentajiPresentBegin(image.i)
@@ -76,35 +82,75 @@ Procedure.q AnvilVkZentajiPresentBegin(image.i)
  EndIf
  avkImgInFlight[s]=avkImgInFlight[s]+1 : avkMemInFlight[m]=avkMemInFlight[m]+1
  avkZenPresentImage=s : avkZenPresentMemory=m : avkZenPresentToken=token
- avkZenPresentSource=source : avkZenPresentPitch=pitch : avkZenPresentState=1
+ avkZenPresentSource=source : avkZenPresentPitch=pitch : avkZenPresentState=#AVK_ZEN_PRESENT_WRITER
  ProcedureReturn token
 EndProcedure
 
 Procedure.i AnvilVkZentajiPresentAbort(token.q)
  If ZenCpuStatus()<>0 Or ZenCpuCoreId()<>0 : ProcedureReturn 0 : EndIf
- If avkZenPresentState<>1 Or token<1 Or token<>avkZenPresentToken : ProcedureReturn 0 : EndIf
+ If avkZenPresentState<>#AVK_ZEN_PRESENT_WRITER Or token<1 Or token<>avkZenPresentToken : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsDisplayWriteAbort(token)<>1 : ProcedureReturn 0 : EndIf
  If avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL)<>1
-  avkZenPresentState=2 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL) : ProcedureReturn 0
+  avkZenPresentState=#AVK_ZEN_PRESENT_LOST : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL) : ProcedureReturn 0
  EndIf
  avkZenPresentUnpin() : ProcedureReturn 1
 EndProcedure
 
-Procedure.i AnvilVkZentajiPresentCommit(token.q,timeoutUs.i)
+Procedure avkZenPresentQuarantine()
+ avkZenPresentState=#AVK_ZEN_PRESENT_LOST
+ avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL)
+EndProcedure
+
+Procedure.i AnvilVkZentajiPresentSubmit(token.q,timeoutUs.i)
+ Protected now.q
  If ZenCpuStatus()<>0 Or ZenCpuCoreId()<>0 : ProcedureReturn 0 : EndIf
- If avkZenPresentState<>1 Or token<1 Or token<>avkZenPresentToken : ProcedureReturn 0 : EndIf
+ If avkZenPresentState<>#AVK_ZEN_PRESENT_WRITER Or token<1 Or token<>avkZenPresentToken : ProcedureReturn 0 : EndIf
  If timeoutUs<1 Or timeoutUs>250000 Or HwPromptIdleReady()=0 : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsDisplayCopyWrite(token,@avkZenDma,avkZenPresentSource,avkZenPresentPitch,@avkZenQueue,timeoutUs)<>1
   ; A refusal before submission may be aborted. An uncertain writer stays pinned.
   If zgdWriter=1 And zgdLost=0 : AnvilVkZentajiPresentAbort(token) : ProcedureReturn 0 : EndIf
   If zgdWriter>=2 : ZentajiGraphicsDisplayWriteQuarantine(token) : EndIf
-  avkZenPresentState=2 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL) : ProcedureReturn 0
+  avkZenPresentQuarantine() : ProcedureReturn 0
  EndIf
- If ZentajiGraphicsDisplayPresent(@avkZenQueue,zgdWriteIndex)<>1 Or ZentajiGraphicsDisplayWait(timeoutUs)<>1
-  avkZenPresentState=2 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL) : ProcedureReturn 0
+ now=HwMicros()
+ If now<0 Or now>$7FFFFFFFFFFFFFFF-timeoutUs Or ZentajiGraphicsDisplayPresent(@avkZenQueue,zgdWriteIndex)<>1
+  avkZenPresentQuarantine() : ProcedureReturn 0
+ EndIf
+ avkZenPresentSince=now : avkZenPresentUntil=now+timeoutUs : avkZenPresentState=#AVK_ZEN_PRESENT_LATCH
+ ProcedureReturn 1
+EndProcedure
+
+; Keep both pins until the requested plane becomes the actual scanout.
+Procedure.i AnvilVkZentajiPresentPoll(token.q)
+ Protected status.i,now.q
+ If ZenCpuStatus()<>0 Or ZenCpuCoreId()<>0 : ProcedureReturn -1 : EndIf
+ If avkZenPresentState<>#AVK_ZEN_PRESENT_LATCH Or token<1 Or token<>avkZenPresentToken : ProcedureReturn -1 : EndIf
+ status=ZentajiGraphicsDisplayPoll()
+ If status<0 : avkZenPresentQuarantine() : ProcedureReturn -1 : EndIf
+ If status=0
+  now=HwMicros()
+  If now<avkZenPresentSince Or now>=avkZenPresentUntil : avkZenPresentQuarantine() : ProcedureReturn -1 : EndIf
+  ProcedureReturn 0
  EndIf
  If avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL)<>1
-  avkZenPresentState=2 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL) : ProcedureReturn 0
+  avkZenPresentQuarantine() : ProcedureReturn -1
  EndIf
  avkZenPresentUnpin() : ProcedureReturn 1
+EndProcedure
+
+Procedure.i AnvilVkZentajiPresentWait(token.q)
+ Protected attempt.i,status.i
+ If avkZenPresentState<>#AVK_ZEN_PRESENT_LATCH Or token<1 Or token<>avkZenPresentToken : ProcedureReturn 0 : EndIf
+ For attempt=1 To 4096
+  status=AnvilVkZentajiPresentPoll(token)
+  If status<>0 : ProcedureReturn Bool(status=1) : EndIf
+  If HwPromptIdleReady()=0 : Break : EndIf
+  HwPromptIdleWait()
+ Next
+ avkZenPresentQuarantine() : ProcedureReturn 0
+EndProcedure
+
+Procedure.i AnvilVkZentajiPresentCommit(token.q,timeoutUs.i)
+ If AnvilVkZentajiPresentSubmit(token,timeoutUs)<>1 : ProcedureReturn 0 : EndIf
+ ProcedureReturn AnvilVkZentajiPresentWait(token)
 EndProcedure
