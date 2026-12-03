@@ -125,7 +125,7 @@ Procedure.i ZentajiPromptEventIdleReady()
  ProcedureReturn 1
 EndProcedure
 
-Procedure ZentajiPromptEventIdleWait()
+Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i)
  Protected status.i,enabled.q,priority.i,route.q,period.q
  If HwPromptIdleReady()=0 : ProcedureReturn : EndIf
  status=ZenCpuIrqDisable()
@@ -135,7 +135,7 @@ Procedure ZentajiPromptEventIdleWait()
  EndIf
  enabled=PeekQ(#ZEN_IDLE_INTC+$F008)
  priority=PeekQ(#ZEN_IDLE_INTC+$F010)+1 : route=1<<ZenCpuCoreId()
- period=(TickHz()*16000)/1000000
+ period=(TickHz()*intervalUs)/1000000
  ; RX reasons are latched. Acknowledge only an already drained console RX
  ; reason, then recheck its FIFO after arming so an arrival cannot be lost.
  If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 : PokeQ(#ZEN_IDLE_SERIAL+$18,1) : EndIf
@@ -151,4 +151,8 @@ Procedure ZentajiPromptEventIdleWait()
  PokeQ(#ZEN_IDLE_INTC+$208,0) : PokeQ(#ZEN_IDLE_INTC+$200,0)
  PokeQ(#ZEN_IDLE_INTC+$2C8,0) : PokeQ(#ZEN_IDLE_INTC+$2C0,0)
  ZenCpuSwapStatus(status)
+EndProcedure
+
+Procedure ZentajiPromptEventIdleWait()
+ ZentajiPromptEventIdleWaitFor(16000)
 EndProcedure
