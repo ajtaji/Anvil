@@ -67,6 +67,7 @@ Procedure.i ScreenProportionalAdvance(previous.i,current.i)
  ProcedureReturn NeonVkChromeMeasureWidthControls(zngFont\face,@zngPair[0],0,1)-total
 EndProcedure
 XIncludeFile "Anvil/Core/console_grid.pbi"
+XIncludeFile "Zentaji/Board/forge_canvas.pbi"
 Global Dim zngRows.a[#CON_MAXROWS]
 
 Procedure.i zngRunX(row.i,col.i)
@@ -216,7 +217,7 @@ Procedure zngPaint()
   If NeonVkChromeFontSelect(#ANVIL_TTS_BOOT_SLOT,AnvilTrueTypeSlotGeneration(#ANVIL_TTS_BOOT_SLOT),#NEON_FONT_SMALL,16)<>0 : zngFault=8 : zngPainting=0 : ProcedureReturn : EndIf
   If NeonVkChromeWarmTrueTypeText(16,@zngClockText[0])<0 : zngFault=8 : zngPainting=0 : ProcedureReturn : EndIf
  EndIf
- If full=0 And rows=0 And clock=0 And glint=0 : ConGridClearDirty() : zngPainting=0 : ProcedureReturn : EndIf
+ If full=0 And rows=0 And clock=0 And glint=0 And ZentajiForgeCanvasPending()=0 : ConGridClearDirty() : zngPainting=0 : ProcedureReturn : EndIf
  If NeonVkChromeAsync(1)<>#VK_SUCCESS : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
  If full<>0
   If NeonVkChromeBegin(@zngClear[0])<>0 : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
@@ -264,10 +265,12 @@ Procedure zngPaint()
   EndIf
  EndIf
  If full=0 : NeonVkChromeScissorClear() : EndIf
+ If ZentajiForgeCanvasPaint(full)<>1 : zngFault=13 : zngPainting=0 : ProcedureReturn : EndIf
  If NeonVkChromeEnd()<>0 : zngFault=6 : zngPainting=0 : ProcedureReturn : EndIf
  zngCursorRow=cursor : zngCursorPen=pen : zngClockDirty=0 : zngGlintDirty=0
  ; Later UART output can dirty the grid while this frame owns the target.
  ConGridClearDirty()
+ If ZentajiForgeCanvasPending()<>0 : gConDirty=1 : EndIf
  zngPainting=0
 EndProcedure
 ; Preflight both the header and every printable console glyph while the renderer
@@ -318,8 +321,7 @@ Procedure.i ZentajiConsoleFont(boot.i)
   height=NeonVkPortFontLineHeight(@zngFont)
   If height<1 : ProcedureReturn 0 : EndIf
   zngLineHeight=height
-  ConGridResize((znsWidth-16)/4,(znsHeight-#ZNG_CONSOLE_TOP-8)/height)
-  zngPresented=0 : zngCursorRow=-1 : ConGridMarkAll()
+  ZentajiForgeCanvasLayout()
  EndIf
  If nvpFontActivate(@zngFont)<>0 : ProcedureReturn 0 : EndIf
  AnvilTrueTypeSetPixelHeight(pixels)
@@ -338,7 +340,7 @@ Procedure.i ZentajiNeonConsoleStart()
  If AnvilFontBootEmbeddedInit()<>1 : ProcedureReturn 0 : EndIf
  If NeonVkPortFontBind(@zngFont,#ANVIL_TTS_BOOT_SLOT,#NEON_FONT_UI,16)<>0 : ProcedureReturn 0 : EndIf
  If NeonVkChromeLogoSource(?anvilPix,#ANVIL_PIC_W,#ANVIL_PIC_H)<>0 : ProcedureReturn 0 : EndIf
- If ZentajiNeonSurfaceStartCapacities(#NEON_VK_CHROME_MAX_QUADS,#CON_CELLS+1)<>1 : ProcedureReturn 0 : EndIf
+ If ZentajiNeonSurfaceStartCapacities(#NEON_VK_CHROME_MAX_QUADS,#CON_CELLS+1+#ZFG_VERTEX_QUADS)<>1 : ProcedureReturn 0 : EndIf
  zngLineHeight=NeonVkPortFontLineHeight(@zngFont)
  If zngLineHeight<1 : ProcedureReturn 0 : EndIf
  cols=(znsWidth-16)/4 : rows=(znsHeight-#ZNG_CONSOLE_TOP-8)/zngLineHeight
@@ -352,7 +354,7 @@ Procedure.i ZentajiNeonConsoleStart()
  zngUp=1 : ProcedureReturn 1
 EndProcedure
 Procedure.i ZentajiNeonConsolePump()
- Protected resized.i,cols.i,rows.i,retired.i
+ Protected resized.i,retired.i
  If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 : ProcedureReturn 1 : EndIf
  If zngPainting<>0 : ProcedureReturn 1 : EndIf
  If zngFault<>0 : ProcedureReturn 0 : EndIf
@@ -361,10 +363,8 @@ Procedure.i ZentajiNeonConsolePump()
  resized=ZentajiNeonSurfaceResize()
  If resized=0 : zngFault=11 : ProcedureReturn 0 : EndIf
  If resized=2
-  cols=(znsWidth-16)/4 : rows=(znsHeight-#ZNG_CONSOLE_TOP-8)/zngLineHeight
-  ConGridResize(cols,rows) : gConPixelWidth=znsWidth-16
-  zngPresented=0 : zngCursorRow=-1 : zngClockDirty=1
-  ConGridMarkAll()
+  ZentajiForgeCanvasLayout()
+  zngClockDirty=1
  EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn 0 : EndIf
  zngGlintPoll()

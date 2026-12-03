@@ -178,6 +178,14 @@ Procedure ZfHelp()
  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
  PrintN("  sound [<Hz> <ms> | off]         play, stop or check a tone")
  CompilerEndIf
+ CompilerIf Defined(ANVIL_ZENTAJI_FORGE_DRAW,#PB_Constant)
+ PrintN("  canvas [on | off | clear]       use the 320x180 drawing area")
+ PrintN("  color <r> <g> <b>               set the drawing color")
+ PrintN("  plot <x> <y>                    draw a point")
+ PrintN("  line <x1> <y1> <x2> <y2>        draw a line")
+ PrintN("  circle <x> <y> <radius>         draw a circle outline")
+ PrintN("  fill <x> <y> <width> <height>   fill a rectangle")
+ CompilerEndIf
  PrintN("  exit                            return to Anvil")
  PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
  PrintN("Protected name.q = expression, assignment, ProcedureReturn and EndProcedure.")
@@ -220,6 +228,73 @@ Procedure ZfSound()
 EndProcedure
 CompilerEndIf
 
+CompilerIf Defined(ANVIL_ZENTAJI_FORGE_DRAW,#PB_Constant)
+Procedure ZfCanvas()
+ If zngUp=0 Or zngFault<>0
+  PrintN("!! Forge drawing needs the native Vulkan console.")
+  ProcedureReturn
+ EndIf
+ gWordAt=gPos
+ While gLine[gPos]<>0 And gLine[gPos]<>32 And gLine[gPos]<>9 : gPos=gPos+1 : Wend
+ gWordLen=gPos-gWordAt
+ SkipSpace()
+ If gLine[gPos]<>0
+  PrintN("!! Forge canvas expects on, off or clear.")
+ ElseIf gWordLen=0
+  If ZentajiForgeCanvasTop()<znsHeight : PrintN("Forge canvas 320x180")
+  Else : PrintN("Forge canvas hidden")
+  EndIf
+ ElseIf WordIs("on")<>0
+  ZentajiForgeCanvasShow(1)
+ ElseIf WordIs("off")<>0
+  ZentajiForgeCanvasShow(0)
+ ElseIf WordIs("clear")<>0
+  ZentajiForgeCanvasClear()
+ Else
+  PrintN("!! Forge canvas expects on, off or clear.")
+ EndIf
+EndProcedure
+
+Procedure.i ZfDrawRead(kind.i,*values)
+ Protected n.i=4,i.i,value.i,x.i,y.i,a.i,b.i
+ Select kind
+  Case #ZFG_PLOT : n=2
+  Case #ZFG_CIRCLE,#ZFG_COLOR : n=3
+ EndSelect
+ For i=0 To n-1
+  value=ParseDec()
+  If gParseOk=0 Or value<0 : ProcedureReturn 0 : EndIf
+  If i<n-1 And gLine[gPos]<>32 And gLine[gPos]<>9 : ProcedureReturn 0 : EndIf
+  PokeI(*values+8*i,value)
+ Next
+ SkipSpace()
+ If gLine[gPos]<>0 : ProcedureReturn 0 : EndIf
+ x=PeekI(*values) : y=PeekI(*values+8) : a=PeekI(*values+16) : b=PeekI(*values+24)
+ If kind=#ZFG_COLOR : ProcedureReturn Bool(x<=255 And y<=255 And a<=255) : EndIf
+ If x>=#ZFG_WIDTH Or y>=#ZFG_HEIGHT : ProcedureReturn 0 : EndIf
+ Select kind
+  Case #ZFG_PLOT : ProcedureReturn 1
+  Case #ZFG_LINE : ProcedureReturn Bool(a<#ZFG_WIDTH And b<#ZFG_HEIGHT)
+  Case #ZFG_CIRCLE : ProcedureReturn Bool(a>=1 And a<=#ZFG_WIDTH)
+  Case #ZFG_FILL : ProcedureReturn Bool(a>0 And a<=#ZFG_WIDTH-x And b>0 And b<=#ZFG_HEIGHT-y)
+ EndSelect
+ ProcedureReturn 0
+EndProcedure
+
+Procedure ZfDraw(kind.i)
+ Dim values.i[4]
+ If ZfDrawRead(kind,@values[0])=0
+  PrintN("!! Invalid Forge drawing arguments. Use help for syntax and canvas for the drawing area.")
+ ElseIf kind=#ZFG_COLOR
+  zfgColour=Neon_RGB(values[0],values[1],values[2])
+ ElseIf zngUp=0 Or zngFault<>0
+  PrintN("!! Forge drawing needs the native Vulkan console.")
+ ElseIf ZentajiForgeCanvasAdd(kind,values[0],values[1],values[2],values[3])=0
+  PrintN("!! The Forge canvas holds 128 shapes. Clear it or fill the whole canvas.")
+ EndIf
+EndProcedure
+CompilerEndIf
+
 Procedure.i ZfCommand(interactive.i)
  Protected start.i,pathBytes.i
  If gLineCtrlC<>0 : ProcedureReturn 1 : EndIf
@@ -229,8 +304,17 @@ Procedure.i ZfCommand(interactive.i)
  gWordAt=start : gWordLen=gPos-start
  SkipSpace()
  If gWordLen=0 : ProcedureReturn 1 : EndIf
+ If interactive<>0 And gLine[gPos]=61 : ZfAppend(0) : ProcedureReturn 1 : EndIf
  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
  If WordIs("sound")<>0 : ZfSound() : ProcedureReturn 1 : EndIf
+ CompilerEndIf
+ CompilerIf Defined(ANVIL_ZENTAJI_FORGE_DRAW,#PB_Constant)
+ If WordIs("canvas")<>0 : ZfCanvas() : ProcedureReturn 1 : EndIf
+ If WordIs("color")<>0 Or WordIs("colour")<>0 : ZfDraw(#ZFG_COLOR) : ProcedureReturn 1 : EndIf
+ If WordIs("plot")<>0 : ZfDraw(#ZFG_PLOT) : ProcedureReturn 1 : EndIf
+ If WordIs("line")<>0 : ZfDraw(#ZFG_LINE) : ProcedureReturn 1 : EndIf
+ If WordIs("circle")<>0 : ZfDraw(#ZFG_CIRCLE) : ProcedureReturn 1 : EndIf
+ If WordIs("fill")<>0 : ZfDraw(#ZFG_FILL) : ProcedureReturn 1 : EndIf
  CompilerEndIf
  If WordIs("print")<>0
   ZfRun(@gLine[0]+gPos,gLineLen-gPos,1)
