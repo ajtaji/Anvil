@@ -386,6 +386,7 @@ Procedure.i ZentajiNeonConsoleSuspend()
  If zngSuspended<>0 Or zngPainting<>0 Or nvcInFrame<>0 : ProcedureReturn 0 : EndIf
  If zngDrainFrame()<>1 : ProcedureReturn 0 : EndIf
  If NeonVkChromePresentPending()<>0 : ProcedureReturn 0 : EndIf
+ If ZentajiForgeSpritesDetach()<>1 : ProcedureReturn 0 : EndIf
  ; Service applications borrow this resident owner. Ordinary supervisor
  ; payloads receive released hardware, as before; they may own another driver.
  If GraphicsServiceState()=1
@@ -405,6 +406,7 @@ Procedure.i ZentajiNeonConsoleResume()
   ; it here before the console can submit work or reuse a payload font cache.
   If GraphicsServiceLeave()<>0 : ProcedureReturn 0 : EndIf
   If ZentajiGraphicsDisplayOwned()<>1 Or znsState<>2 : ProcedureReturn 0 : EndIf
+  If ZentajiForgeSpritesRestore()<>1 : ProcedureReturn 0 : EndIf
   If zngBlanked<>0
    If ZentajiGraphicsDisplayBlank()<>1 : ProcedureReturn 0 : EndIf
   EndIf
@@ -415,6 +417,7 @@ Procedure.i ZentajiNeonConsoleResume()
  If ZentajiGraphicsBind(@avkZenQueue,15,zenMemoryGraphicsBase,4096,zenMemoryGraphicsBase,2048,zenMemoryGraphicsBase+2048)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiDmaBind(@avkZenDma,zenMemoryGraphicsBase,2048)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsDisplayManagedStart(zgdBase)<>1 : ProcedureReturn 0 : EndIf
+ If ZentajiForgeSpritesRestore()<>1 : ProcedureReturn 0 : EndIf
  zngSuspended=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
  ProcedureReturn ZentajiNeonConsolePump()
 EndProcedure
@@ -492,6 +495,7 @@ Procedure.i ZentajiNeonConsoleStop()
  If zngUp=0 : ProcedureReturn 1 : EndIf
  If zngSuspended<>0 Or zngPainting<>0 : ProcedureReturn 0 : EndIf
  If zngDrainFrame()<>1 : ProcedureReturn 0 : EndIf
+ If ZentajiForgeSpritesDetach()<>1 : ProcedureReturn 0 : EndIf
  CompilerIf Defined(ANVIL_ZENTAJI_KEPT_SHOT,#PB_Constant)
  ZentajiKeptRelease()
  CompilerEndIf

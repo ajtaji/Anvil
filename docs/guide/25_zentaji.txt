@@ -514,13 +514,26 @@ forge circle 160 90 34
 forge plot 160 90
 @ENDFRAG
 
+Use `sprite load <slot> <path>` to load a PNG from mounted storage. Forge
+has four sprite slots. A PNG can be up to 128 KiB and 128 pixels on each
+side. Place it with `sprite <slot> <x> <y> [width height]`. Omit the width
+and height to draw it at its source size. The canvas clips overhanging
+pixels and preserves PNG transparency. Clear the drawing before replacing
+or unloading a sprite that is still placed.
+
+@FRAG
+forge sprite load 1 "TILE ART.PNG"
+forge sprite 1 32 24 64 64
+forge canvas clear
+forge sprite unload 1
+@ENDFRAG
 
 The guest compiler emits native Zentaji code. `compile` writes a hashed
 PMFBOOT v2 container using the running monitor's payload window. Use
 `boot` to run that file from Anvil. The image's load and stack addresses
 are bound to that window. Compile from source again if a monitor build or
-machine configuration moves the window. The full PureMetal language,
-sprite assets and sequenced audio remain future work.
+machine configuration moves the window. The full PureMetal language
+and sequenced audio remain future work.
 
 @SECTION Keeping a payload frame
 

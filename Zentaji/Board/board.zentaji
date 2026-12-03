@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 80 ; pmf:build
+#ANVIL_BUILD = 81 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 003821 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 004927 ; pmf:buildtime
 #CAP_TOUCH=0
 #CAP_PWM=0
 #CAP_NET=1
@@ -169,6 +169,7 @@ Procedure.i ZentajiModulesDown()
 EndProcedure
 XIncludeFile "Zentaji/Board/kernel_boot.pbi"
 XIncludeFile "Zentaji/Forge/shell.pbi"
+XIncludeFile "Zentaji/Forge/sprites.pbi"
 
 Procedure ZentajiShellHelp()
  PrintN("Anvil Zentaji commands:")

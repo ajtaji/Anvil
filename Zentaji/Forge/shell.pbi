@@ -185,6 +185,9 @@ Procedure ZfHelp()
  PrintN("  line <x1> <y1> <x2> <y2>        draw a line")
  PrintN("  circle <x> <y> <radius>         draw a circle outline")
  PrintN("  fill <x> <y> <width> <height>   fill a rectangle")
+ PrintN("  sprite load <slot> <path>       load PNG into slot 1 through 4")
+ PrintN("  sprite <slot> <x> <y> [w h]     draw a loaded image")
+ PrintN("  sprite unload <slot>            release an unused image")
  CompilerEndIf
  PrintN("  exit                            return to Anvil")
  PrintN("Enter source lines directly at forge>. Use Procedure.q Main(),")
@@ -229,6 +232,8 @@ EndProcedure
 CompilerEndIf
 
 CompilerIf Defined(ANVIL_ZENTAJI_FORGE_DRAW,#PB_Constant)
+Declare ZfSprite()
+
 Procedure ZfCanvas()
  If zngUp=0 Or zngFault<>0
   PrintN("!! Forge drawing needs the native Vulkan console.")
@@ -315,6 +320,7 @@ Procedure.i ZfCommand(interactive.i)
  If WordIs("line")<>0 : ZfDraw(#ZFG_LINE) : ProcedureReturn 1 : EndIf
  If WordIs("circle")<>0 : ZfDraw(#ZFG_CIRCLE) : ProcedureReturn 1 : EndIf
  If WordIs("fill")<>0 : ZfDraw(#ZFG_FILL) : ProcedureReturn 1 : EndIf
+ If WordIs("sprite")<>0 : ZfSprite() : ProcedureReturn 1 : EndIf
  CompilerEndIf
  If WordIs("print")<>0
   ZfRun(@gLine[0]+gPos,gLineLen-gPos,1)

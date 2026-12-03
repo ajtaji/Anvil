@@ -1,5 +1,6 @@
 ; Resident Forge drawing uses the console's existing GPU transaction.
 XIncludeFile "Anvil/Graphics/neon_canvas_viewport.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pbi"
 #ZFG_WIDTH=320
 #ZFG_HEIGHT=180
 #ZFG_LIMIT=128
@@ -13,16 +14,71 @@ XIncludeFile "Anvil/Graphics/neon_canvas_viewport.pbi"
 #ZFG_CIRCLE=3
 #ZFG_FILL=4
 #ZFG_COLOR=5
+#ZFG_SPRITE=6
+#ZFG_SPRITE_SLOTS=4
+#ZFG_SPRITE_DIM=128
+#ZFG_SPRITE_BYTES=#ZFG_SPRITE_DIM*#ZFG_SPRITE_DIM*4
 
 Structure ZentajiForgeShape
  kind.i
  colour.i
  x.i : y.i : a.i : b.i
+ asset.i
+EndStructure
+Structure ZentajiForgeSprite
+ width.i : height.i
+ texture.NeonVkPortSpriteRef
 EndStructure
 
 Global Dim zfgShapes.ZentajiForgeShape[#ZFG_LIMIT]
+Global Dim zfgSprites.ZentajiForgeSprite[#ZFG_SPRITE_SLOTS]
+Global Dim zfgPixels.q[#ZFG_SPRITE_SLOTS*#ZFG_SPRITE_BYTES/8]
 Global zfgVisible.i,zfgCount.i,zfgDrawn.i,zfgClear.i
 Global zfgColour.i=$FFFFFFFF
+
+Procedure.i ZentajiForgeSpritePixels(slot.i)
+ ProcedureReturn @zfgPixels[slot*(#ZFG_SPRITE_BYTES/8)]
+EndProcedure
+
+Procedure.i ZentajiForgeSpriteReferenced(slot.i)
+ Protected i.i
+ For i=0 To zfgCount-1
+  If zfgShapes[i]\kind=#ZFG_SPRITE And zfgShapes[i]\asset=slot : ProcedureReturn 1 : EndIf
+ Next
+ ProcedureReturn 0
+EndProcedure
+
+Procedure.i ZentajiForgeSpriteUpload(slot.i,*pixels,width.i,height.i)
+ Protected id.i=zfgSprites[slot]\texture\id,candidate.i
+ If id=0
+  For candidate=16 To 1 Step -1
+   If NeonVkChromeImageSpriteAllocatedId(candidate)=0 : id=candidate : Break : EndIf
+  Next
+  If id=0 : ProcedureReturn #NEON_VK_PORT_ERR_SPRITE : EndIf
+ EndIf
+ ProcedureReturn NeonVkPortSpriteUpload(@zfgSprites[slot]\texture,id,*pixels,width,height,0)
+EndProcedure
+
+Procedure.i ZentajiForgeSpritesDetach()
+ Protected slot.i
+ For slot=0 To #ZFG_SPRITE_SLOTS-1
+  If zfgSprites[slot]\texture\id<>0
+   If NeonVkPortSpriteClear(@zfgSprites[slot]\texture)<>0 : ProcedureReturn 0 : EndIf
+  EndIf
+ Next
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZentajiForgeSpritesRestore()
+ Protected slot.i,*sprite.ZentajiForgeSprite
+ For slot=0 To #ZFG_SPRITE_SLOTS-1
+  *sprite=@zfgSprites[slot]
+  If *sprite\width>0
+   If ZentajiForgeSpriteUpload(slot,ZentajiForgeSpritePixels(slot),*sprite\width,*sprite\height)<>0 : ProcedureReturn 0 : EndIf
+  EndIf
+ Next
+ ProcedureReturn 1
+EndProcedure
 
 Procedure.i ZentajiForgeCanvasTop()
  Protected half.i=(znsHeight-#ZNG_CONSOLE_TOP-8)/2
@@ -49,7 +105,7 @@ Procedure ZentajiForgeCanvasClear()
  gConDirty=1
 EndProcedure
 
-Procedure.i ZentajiForgeCanvasAdd(kind.i,x.i,y.i,a.i,b.i)
+Procedure.i ZentajiForgeCanvasAdd(kind.i,x.i,y.i,a.i,b.i,asset.i=-1)
  Protected *shape.ZentajiForgeShape
  If kind=#ZFG_FILL And x=0 And y=0 And a=#ZFG_WIDTH And b=#ZFG_HEIGHT
   ZentajiForgeCanvasClear()
@@ -58,6 +114,7 @@ Procedure.i ZentajiForgeCanvasAdd(kind.i,x.i,y.i,a.i,b.i)
  *shape=@zfgShapes[zfgCount]
  *shape\kind=kind : *shape\colour=zfgColour
  *shape\x=x : *shape\y=y : *shape\a=a : *shape\b=b
+ *shape\asset=asset
  zfgCount=zfgCount+1
  ZentajiForgeCanvasShow(1)
  gConDirty=1
@@ -78,6 +135,7 @@ EndProcedure
 Procedure.i zfgShapeDraw(*shape.ZentajiForgeShape,*view.NeonCanvasViewport)
  Protected x.i,y.i,dx.i,dy.i,colour.i
  Protected rx.f,ry.f
+ Protected *texture.NeonVkPortSpriteRef
  x=*view\x+(*shape\x * *view\width)/#ZFG_WIDTH
  y=*view\y+(*shape\y * *view\height)/#ZFG_HEIGHT
  colour=*shape\colour
@@ -101,6 +159,14 @@ Procedure.i zfgShapeDraw(*shape.ZentajiForgeShape,*view.NeonCanvasViewport)
    rx=MathFFromInt(*shape\a)*MathFFromInt(*view\width)/320.0
    ry=MathFFromInt(*shape\a)*MathFFromInt(*view\height)/180.0
    ProcedureReturn NeonVkPortPolygon(MathFFromInt(x),MathFFromInt(y),rx,ry,#ZFG_CIRCLE_SIDES,MathFFromInt(Neon_R(colour))/255.0,MathFFromInt(Neon_G(colour))/255.0,MathFFromInt(Neon_B(colour))/255.0,1.0,0,0,1)
+  Case #ZFG_SPRITE
+   *texture=@zfgSprites[*shape\asset]\texture
+   dx=(*view\x+((*shape\x+*shape\a) * *view\width)/#ZFG_WIDTH)-x
+   dy=(*view\y+((*shape\y+*shape\b) * *view\height)/#ZFG_HEIGHT)-y
+   If dx<1 : dx=1 : EndIf
+   If dy<1 : dy=1 : EndIf
+   If NeonVkChromeImageSpriteGenerationId(*texture\id)<>*texture\generation : ProcedureReturn -1 : EndIf
+   ProcedureReturn NeonVkChromeImageSpriteDrawId(*texture\id,x,y,0,0,*texture\width,*texture\height,dx,dy,$FFFFFFFF)
  EndSelect
  ProcedureReturn -1
 EndProcedure
