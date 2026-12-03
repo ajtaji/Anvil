@@ -596,6 +596,17 @@ forge print Inkey()
 Use the one-command file build from Anvil or the Forge editor when the source
 is already on disk. It keeps the current editor program available.
 
+Put `XIncludeFile "lib/helper.pbi"` on its own source line to include a
+file once per build. Relative paths start at the importing file's directory.
+An editor buffer loaded from disk keeps that directory for `run` and
+`compile`. A new editor buffer starts at the root of partition 1. A
+`data:/` or partition prefix resolves through Anvil's storage paths.
+
+A build can read up to 64 KiB of ASCII source across 32 files, with up to
+eight levels including the main file. Expanded source must also fit in
+64 KiB. The editor holds 8 KiB. Diagnostics identify the source file and
+line, and a failed build preserves any previous PMF at the output path.
+
 @FRAG
 forge build "MY ANSWER.ZEN" "MY ANSWER.PMF"
 boot "MY ANSWER.PMF"

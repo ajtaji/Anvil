@@ -291,6 +291,76 @@ EndProcedure
 """
 
 
+INCLUDE_SOURCES = {
+    "PROJECT/ROOT.ZEN": b""" XIncludeFile "lib/MATH.PBI" ; load the helper
+Procedure.q Main()
+ ProcedureReturn Answer()
+EndProcedure
+XIncludeFile "./common.pbi"
+""",
+    "PROJECT/lib/MATH.PBI": b"""XIncludeFile "../COMMON.PBI"
+Procedure.q Answer()
+ ProcedureReturn Base() + 2
+EndProcedure
+""",
+    "PROJECT/COMMON.PBI": b"""Procedure.q Base()
+ ProcedureReturn 40
+EndProcedure
+""",
+    "PROJECT/CYCLE.ZEN": b'XIncludeFile "./cycle.zen"\n',
+    "PROJECT/MISSING.ZEN": b'XIncludeFile "NOT THERE.PBI"\n',
+    "PROJECT/SYNTAX.ZEN": b'XIncludeFile "BAD.PBI"\n',
+    "PROJECT/LIMIT.ZEN": (b'XIncludeFile "/FULL1.ZEN"\nXIncludeFile "/FULL2.ZEN"\n'
+                          + (b";" + b" " * 79 + b"\n") * 7),
+    "PROJECT/BAD.PBI": b"""Procedure.q Main()
+ ProcedureReturn Missing()
+EndProcedure
+""",
+}
+
+LARGE_SOURCE_WRITER = b"""Global Dim data.a[32512]
+Global Dim tail.a[256]
+Procedure.q Main()
+ Protected i.q = 1
+ Protected n.q = FileRead("SOURCE.ZEN", tail, 0, 256)
+ If n <> FileSize("SOURCE.ZEN")
+  ProcedureReturn -1
+ EndIf
+ data[0] = 59
+ While i < 8750
+  data[i] = 32
+  i = i + 1
+ Wend
+ data[8750] = 10
+ i = 0
+ While i < n
+  data[8751 + i] = tail[i]
+  i = i + 1
+ Wend
+ If FileWrite("BIG.ZEN", data, 8751 + n) <> 8751 + n
+  ProcedureReturn -2
+ EndIf
+ data[0] = 255
+ If FileWrite("NONASCII.ZEN", data, 1) <> 1
+  ProcedureReturn -3
+ EndIf
+ data[0] = 59
+ i = 1
+ While i < 32512
+  data[i] = 32
+  i = i + 1
+ Wend
+ If FileWrite("FULL1.ZEN", data, 32512) <> 32512
+  ProcedureReturn -4
+ EndIf
+ If FileWrite("FULL2.ZEN", data, 32512) <> 32512
+  ProcedureReturn -5
+ EndIf
+ ProcedureReturn 42
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -311,7 +381,7 @@ def main():
     metadata = json.loads(Path(str(image) + ".boot.json").read_text())
     assert digest == metadata["image_sha256"]
 
-    disk = exfat.build(4096, cluster_shift=2)
+    disk = exfat.build(4096, cluster_shift=3)
     exfat.seed_file(disk, SOURCE, "SOURCE.ZEN")
     fixture = Fixture(
         ram_size=128 << 20,
@@ -548,6 +618,39 @@ def main():
         command("forge run", "Forge result 42")
         assert "Forge wrote " in command("forge compile PACKED.PMF", None)
         command("boot PACKED.PMF", "The payload returned, r1 = $000000000000002A")
+
+        for path in ("PROJECT", "PROJECT/lib"):
+            command(f"mkdir {path}", None)
+        for path, source in INCLUDE_SOURCES.items():
+            set_editor(source)
+            command(f"forge save {path}", "Forge source saved")
+        set_editor(LARGE_SOURCE_WRITER)
+        command("forge run", "Forge result 42")
+        assert "Forge loaded " in command("forge load data:/PROJECT/ROOT.ZEN", None)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile EDITOR.PMF", None)
+        assert "Forge wrote " in command("forge build PROJECT/ROOT.ZEN INCLUDE.PMF", None)
+        command("boot EDITOR.PMF", "The payload returned, r1 = $000000000000002A")
+        command("boot INCLUDE.PMF", "The payload returned, r1 = $000000000000002A")
+        reply = command("forge build PROJECT/MISSING.ZEN INCLUDE.PMF", None)
+        assert "in 1:/PROJECT/MISSING.ZEN: could not read XIncludeFile 1:/PROJECT/NOT THERE.PBI" in reply
+        reply = command("forge build PROJECT/CYCLE.ZEN INCLUDE.PMF", None)
+        assert "in 1:/PROJECT/CYCLE.ZEN: cyclic XIncludeFile" in reply
+        reply = command("forge build PROJECT/SYNTAX.ZEN INCLUDE.PMF", None)
+        assert re.search(r"!! Forge line 2, column \d+ in 1:/PROJECT/BAD\.PBI: unknown procedure", reply)
+        assert "must use ASCII" in command("forge build NONASCII.ZEN INCLUDE.PMF", None)
+        reply = command("forge build PROJECT/LIMIT.ZEN INCLUDE.PMF", None)
+        assert "exceeds the remaining source capacity" in reply
+        assert "in 1:/PROJECT/LIMIT.ZEN: could not read XIncludeFile 1:/FULL2.ZEN" in reply
+        assert "exceeds the remaining source capacity" in command("forge load BIG.ZEN", None)
+        command("forge run", "Forge result 42")
+        command("boot INCLUDE.PMF", "The payload returned, r1 = $000000000000002A")
+        assert "Forge wrote " in command("forge build BIG.ZEN BIG.PMF", None)
+        command("boot BIG.PMF", "The payload returned, r1 = $000000000000002A")
+        for path in INCLUDE_SOURCES:
+            assert "!!" not in command(f"rm {path}", None)
+        for path in ("PROJECT/lib", "PROJECT"):
+            assert "!!" not in command(f"rmdir {path}", None)
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -587,9 +690,15 @@ def main():
         payload = files["PACKED.PMF"]
         assert struct.unpack_from("<I", payload, 56)[0] == 5
         assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
+        assert files["INCLUDE.PMF"] == files["EDITOR.PMF"]
+        code = files["INCLUDE.PMF"]
+        assert hashlib.sha256(code[128:]).digest() == code[64:96]
+        assert files["BIG.ZEN"] == b";" + b" " * 8749 + b"\n" + SOURCE
+        assert files["FULL1.ZEN"] == files["FULL2.ZEN"] == b";" + b" " * 32511
+        assert files["BIG.PMF"] == files["OUT.PMF"]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, includes=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")

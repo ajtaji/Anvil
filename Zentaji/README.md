@@ -90,6 +90,8 @@ mounted storage. Saved PMFBOOT v2 files use Anvil's validated payload
 loader and resolve the canvas and file services they need.
 The host compiler builds the monitor image.
 The running guest compiles editor input and files using its own CPU.
+`XIncludeFile` resolves source dependencies relative to the importing file
+and reports compiler diagnostics at the original file and line.
 
 `tools/zentaji_guest_forge_check.py` drives the real ROM-booted monitor
 over UART, inspects the written disk, and checks both emitted opcodes and

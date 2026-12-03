@@ -1,19 +1,14 @@
 ; Built-in editor and compiler shell. Anvil supplies input, files and verified
 ; payload entry. The generated program executes through Zentaji's CPU.
 XIncludeFile "Zentaji/Forge/compiler.pbi"
+XIncludeFile "Zentaji/Forge/sources.pbi"
 
-Global Dim zfProgram.a[#ZF_SOURCE_BYTES]
-Global Dim zfIncoming.a[#ZF_SOURCE_BYTES]
+Global Dim zfProgram.a[#ZF_EDITOR_BYTES]
+Global Dim zfIncoming.a[#ZF_EDITOR_BYTES]
 Global Dim zfImage.q[(#ZF_CODE_BYTES+#PMF_HDR_LEN_V2)/8]
 Global zfProgramBytes.i
 Global zfPollLast.q,zfPollInterval.q,zfDelayFailure.i,zfDrawFailure.i
 XIncludeFile "Zentaji/Forge/file_service.pbi"
-
-Procedure ZfDiagnostic()
- Print("!! Forge line ") : PrintDec(zfLine)
- Print(", column ") : PrintDec(zfPos-zfLineStart+1)
- Print(": ") : UartWriteStr(zfError) : PrintNl()
-EndProcedure
 
 Procedure.i ZfContainer(source.i,n.i)
  Protected header.i=@zfImage[0],code.i,bytes.i,load.i,stack.i,i.i,flags.i
@@ -101,6 +96,12 @@ EndProcedure
 ; take the same input ownership as ordinary saved PMF payloads.
 Procedure ZfRun(source.i,n.i,immediate.i)
  Protected code.i=@zfImage[0]+#PMF_HDR_LEN_V2,value.q,keyboard.i
+ zfSourceRunCount=0
+ If immediate=0
+  n=ZfExpandSources(source,n,@zfEditorPath[0])
+  If n<0 : ProcedureReturn : EndIf
+  source=@zfExpanded[0]
+ EndIf
  If ZfCompile(source,n,code,#ZF_CODE_BYTES,immediate,@ZfPollResident,@ZfDelayResident,@ZfDrawProgram,@ZfProgramFile)=0
   ZfDiagnostic()
   ProcedureReturn
@@ -138,10 +139,6 @@ Procedure ZfRun(source.i,n.i,immediate.i)
  EndIf
 EndProcedure
 
-Procedure ZfStorageError()
- Print("!! Forge storage: ") : UartWriteStr(HwFileErrorText()) : PrintNl()
-EndProcedure
-
 Procedure.i ZfPath()
  Protected n.i=ParseStoragePath()
  SkipSpace()
@@ -152,35 +149,18 @@ Procedure.i ZfPath()
  ProcedureReturn n
 EndProcedure
 
-Procedure.i ZfReadSource(path.i)
- Protected bytes.i,got.i,i.i,c.i
- If HwFileOpen(path)=0 : ZfStorageError() : ProcedureReturn -1 : EndIf
- bytes=HwFileSize()
- If bytes<0 Or bytes>#ZF_SOURCE_BYTES
-  HwFileClose()
-  PrintN("!! Forge source exceeds 8192 bytes.")
-  ProcedureReturn -1
- EndIf
- If bytes>0 : got=HwFileReadAt(0,@zfIncoming[0],bytes) : EndIf
- If got<>bytes
-  ZfStorageError() : HwFileClose() : ProcedureReturn -1
- EndIf
- HwFileClose()
- For i=0 To bytes-1
-  c=zfIncoming[i]
-  If (c<32 And c<>9 And c<>10 And c<>13) Or c>126
-   PrintN("!! Forge source must use ASCII text.")
-   ProcedureReturn -1
-  EndIf
- Next
- ProcedureReturn bytes
-EndProcedure
-
 Procedure ZfLoad()
- Protected bytes.i=ZfReadSource(@gName[0]),i.i
+ Protected bytes.i,i.i
+ Dim path.a[#ZF_SOURCE_PATH_BYTES]
+ If ZfCanonicalSourcePath(0,@gName[0],@path[0])=0
+  PrintN("!! Forge could not resolve the source path.") : ProcedureReturn
+ EndIf
+ bytes=ZfReadSource(@path[0],@zfIncoming[0],#ZF_EDITOR_BYTES)
  If bytes<0 : ProcedureReturn : EndIf
  For i=0 To bytes-1 : zfProgram[i]=zfIncoming[i] : Next
- zfProgramBytes=bytes
+ i=0
+ While path[i]<>0 : zfEditorPath[i]=path[i] : i=i+1 : Wend
+ zfEditorPath[i]=0 : zfProgramBytes=bytes
  Print("Forge loaded ") : PrintDec(bytes) : PrintN(" bytes")
 EndProcedure
 
@@ -194,8 +174,11 @@ Procedure.i ZfPmfPath(bytes.i)
  ProcedureReturn 0
 EndProcedure
 
-Procedure ZfWriteProgram(source.i,bytes.i)
- Protected n.i=ZfContainer(source,bytes)
+Procedure ZfWriteProgram(source.i,bytes.i,path.i)
+ Protected n.i
+ bytes=ZfExpandSources(source,bytes,path)
+ If bytes<0 : ProcedureReturn : EndIf
+ n=ZfContainer(@zfExpanded[0],bytes)
  If n=0 : ProcedureReturn : EndIf
  If HwFileWriteAll(@gName[0],@zfImage[0],n)=0
   ZfStorageError()
@@ -217,8 +200,7 @@ Procedure ZfBuild()
  EndIf
  If ZfPmfPath(outBytes)=0 : ProcedureReturn : EndIf
  If HwStorageUp()=0 : ProcedureReturn : EndIf
- sourceBytes=ZfReadSource(@gName2[0])
- If sourceBytes>=0 : ZfWriteProgram(@zfIncoming[0],sourceBytes) : EndIf
+ ZfWriteProgram(0,0,@gName2[0])
 EndProcedure
 
 Procedure ZfList()
@@ -242,7 +224,7 @@ Procedure ZfAppend(start.i)
   last=zfProgram[zfProgramBytes-1]
   separator=Bool(last<>10 And last<>13)
  EndIf
- If n<0 Or n+separator>=#ZF_SOURCE_BYTES-zfProgramBytes
+ If n<0 Or n+separator>=#ZF_EDITOR_BYTES-zfProgramBytes
   PrintN("!! Forge editor is full.")
   ProcedureReturn
  EndIf
@@ -282,6 +264,7 @@ Procedure ZfHelp()
  PrintN("  exit                            return to Anvil")
  PrintN("Enter source lines directly at forge>. Procedure.q Main() is the entry.")
  PrintN("Declare helpers with Procedure.q Name(arg.q) and finish with EndProcedure.")
+ PrintN("XIncludeFile with a quoted path loads each dependency once per build.")
  PrintN("Use Protected name.q = expression, assignments and ProcedureReturn.")
  PrintN("Blocks: If/ElseIf/Else/EndIf, While/Wend, Repeat/Until/ForEver.")
  PrintN("Break and Continue affect the innermost loop.")
@@ -445,7 +428,7 @@ Procedure.i ZfCommand(interactive.i)
  ElseIf WordIs("compile")<>0
   pathBytes=ZfPath()
   If pathBytes>0
-   If ZfPmfPath(pathBytes)<>0 And HwStorageUp()<>0 : ZfWriteProgram(@zfProgram[0],zfProgramBytes) : EndIf
+   If ZfPmfPath(pathBytes)<>0 And HwStorageUp()<>0 : ZfWriteProgram(@zfProgram[0],zfProgramBytes,@zfEditorPath[0]) : EndIf
   EndIf
  ElseIf WordIs("build")<>0
   ZfBuild()
@@ -455,7 +438,7 @@ Procedure.i ZfCommand(interactive.i)
   ElseIf WordIs("list")<>0
    ZfList()
   ElseIf WordIs("new")<>0
-   zfProgramBytes=0
+   zfProgramBytes=0 : zfEditorPath[0]=0
   ElseIf WordIs("run")<>0
    ZfRun(@zfProgram[0],zfProgramBytes,0)
   ElseIf WordIs("exit")<>0

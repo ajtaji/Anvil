@@ -1,7 +1,7 @@
 ; Bounded PureMetal-to-Zentaji compiler. The caller supplies guest-owned source
 ; and output spans. Each accepted expression emits scalar CPU instructions.
 XIncludeFile "Zentaji/Forge/inkey.pbi"
-#ZF_SOURCE_BYTES=8192
+#ZF_SOURCE_BYTES=65536
 #ZF_CODE_BYTES=65536
 #ZF_VARIABLES=32
 #ZF_TEMP_FIRST=48
