@@ -491,11 +491,23 @@ Procedure.q Main()
 EndProcedure
 @ENDFRAG
 
-Expressions accept decimal and dollar-prefixed hexadecimal integers,
-parentheses, unary signs, addition, subtraction and multiplication.
-Arithmetic wraps to 64 bits. Signed comparisons `=`, `<>`, `<`, `<=`,
-`>` and `>=` produce 0 or 1 and bind below arithmetic.
-Diagnostics report the source line and column.
+Expressions accept decimal integers, hexadecimal with a dollar sign, and
+binary with a percent sign. For example, `%1010` is 10. Binary literals
+accept up to 64 digits. Diagnostics report the source line and column.
+
+The PureMetal operator order, from tightest to loosest, is unary signs
+and bitwise complement `~`, followed by `*`, `/`, `%`, `&`, `|`, and `!`
+on the same level. Then come `+` and `-`, shifts `<<` and `>>`, and the
+signed comparisons `=`, `<>`, `<`, `<=`, `>` and `>=`. Use parentheses
+to override that order. Operators on the same level associate to the left.
+Comparisons produce 0 or 1. Infix `%` computes the remainder. `!` computes
+bitwise XOR.
+
+Arithmetic wraps to 64 bits. Signed division truncates toward zero and
+remainder has the dividend's sign. Division or remainder by zero returns
+zero. Right shift preserves the sign. A shift count outside 0–63 yields
+zero for left shift and sign fill for right shift. Use masks to extract
+bytes, as in the expression `(word >> 8) & $FF`.
 
 Declare program-wide integer arrays before the first procedure with
 `Global Dim name.type[count]`. Square brackets give the exact element count.

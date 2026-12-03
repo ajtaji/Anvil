@@ -14,7 +14,14 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 ; these encodings against tools/zentaji/opcodes.py.
 #ZF_ADD=$10
 #ZF_SUB=$11
+#ZF_AND=$12
+#ZF_OR=$13
+#ZF_XOR=$14
+#ZF_XNOR=$17
+#ZF_SHL=$18
+#ZF_SAR=$1A
 #ZF_MUL=$1D
+#ZF_DIVS=$21
 #ZF_CMP=$23
 #ZF_LI=$28
 #ZF_LIQ=$34
@@ -34,6 +41,11 @@ XIncludeFile "Zentaji/Forge/inkey.pbi"
 
 ; A comparison token is 128 plus its native CMP condition.
 #ZF_COMPARE=128
+#ZF_BIT_OR=119
+#ZF_SHIFT_LEFT=120
+#ZF_SHIFT_RIGHT=121
+#ZF_COMPLEMENT=125
+#ZF_NEGATE=126
 
 Structure ZfVariable
  start.i
@@ -206,7 +218,10 @@ EndProcedure
 
 Procedure.i ZfNumber(rd.i)
  Protected base.i=10,c.i,digit.i,start.i,value.q
- If ZfByte()=36 : base=16 : zfPos=zfPos+1 : EndIf
+ Select ZfByte()
+  Case 36 : base=16 : zfPos=zfPos+1
+  Case 37 : base=2 : zfPos=zfPos+1
+ EndSelect
  start=zfPos
  While zfPos<zfEnd
   c=ZfLower(ZfByte())
@@ -217,11 +232,14 @@ Procedure.i ZfNumber(rd.i)
   If base=16
    If zfPos-start>=16 : ProcedureReturn ZfFail("hex literal exceeds 64 bits") : EndIf
    value=(value<<4)|digit
+  ElseIf base=2
+   If zfPos-start>=64 : ProcedureReturn ZfFail("binary literal exceeds 64 bits") : EndIf
+   value=(value<<1)|digit
   Else
    If value>($7FFFFFFFFFFFFFFF-digit)/10
     ; The one extra magnitude is legal when consumed by unary minus.
     If value=922337203685477580 And digit=8 And zfOps>0
-     If zfOperators[zfOps-1]=126
+     If zfOperators[zfOps-1]=#ZF_NEGATE
       value=$8000000000000000
       zfPos=zfPos+1
       Break
@@ -239,12 +257,14 @@ Procedure.i ZfNumber(rd.i)
  ProcedureReturn ZfEmit(value)
 EndProcedure
 
-; '(' is a stack barrier. Unary '-' is represented by '~' on this stack.
+; Match the PureMetal arithmetic and bitwise precedence. Stack markers
+; have precedence zero and protect the operands of an enclosing expression.
 Procedure.i ZfPrecedence(c.i)
  Select c
-  Case 126 : ProcedureReturn 4
-  Case 42 : ProcedureReturn 3
-  Case 43,45 : ProcedureReturn 2
+  Case #ZF_NEGATE,#ZF_COMPLEMENT : ProcedureReturn 5
+  Case 33,37,38,42,47,#ZF_BIT_OR : ProcedureReturn 4
+  Case 43,45 : ProcedureReturn 3
+  Case #ZF_SHIFT_LEFT,#ZF_SHIFT_RIGHT : ProcedureReturn 2
   Case #ZF_COMPARE To #ZF_COMPARE+7 : ProcedureReturn 1
  EndSelect
  ProcedureReturn 0
@@ -252,24 +272,28 @@ EndProcedure
 
 Procedure.i ZfReadOperator()
  Protected c.i=ZfByte(),nextByte.i,result.i
- If c=42 Or c=43 Or c=45 : zfPos=zfPos+1 : ProcedureReturn c : EndIf
- If c<>60 And c<>61 And c<>62 : ProcedureReturn 0 : EndIf
- zfPos=zfPos+1 : nextByte=ZfByte()
  Select c
+  Case 33,37,38,42,43,45,47 : result=c
+  Case 124 : result=#ZF_BIT_OR
   Case 61 : result=#ZF_COMPARE
   Case 60
+   zfPos=zfPos+1 : nextByte=ZfByte()
    Select nextByte
-    Case 61 : result=#ZF_COMPARE+7 : zfPos=zfPos+1
-    Case 62 : result=#ZF_COMPARE+1 : zfPos=zfPos+1
-    Default : result=#ZF_COMPARE+2
+    Case 60 : result=#ZF_SHIFT_LEFT
+    Case 61 : result=#ZF_COMPARE+7
+    Case 62 : result=#ZF_COMPARE+1
+    Default : ProcedureReturn #ZF_COMPARE+2
    EndSelect
   Case 62
-   If nextByte=61
-    result=#ZF_COMPARE+3 : zfPos=zfPos+1
-   Else
-    result=#ZF_COMPARE+6
-   EndIf
+   zfPos=zfPos+1 : nextByte=ZfByte()
+   Select nextByte
+    Case 62 : result=#ZF_SHIFT_RIGHT
+    Case 61 : result=#ZF_COMPARE+3
+    Default : ProcedureReturn #ZF_COMPARE+6
+   EndSelect
+  Default : ProcedureReturn 0
  EndSelect
+ zfPos=zfPos+1
  ProcedureReturn result
 EndProcedure
 
@@ -283,9 +307,10 @@ EndProcedure
 Procedure.i ZfReduce()
  Protected c.i,op.i,left.i,right.i
  zfOps=zfOps-1 : c=zfOperators[zfOps]
- If c=126
+ If c=#ZF_NEGATE Or c=#ZF_COMPLEMENT
   right=#ZF_TEMP_FIRST+zfValues-1
-  ProcedureReturn ZfAlu(#ZF_SUB,right,0,right)
+  If c=#ZF_NEGATE : ProcedureReturn ZfAlu(#ZF_SUB,right,0,right) : EndIf
+  ProcedureReturn ZfAlu(#ZF_XNOR,right,0,right)
  EndIf
  If c=#ZF_ARRAY_MARK : ProcedureReturn ZfFail("missing closing array bracket") : EndIf
  If c=40 Or c=#ZF_CALL_MARK Or c=#ZF_FILE_MARK : ProcedureReturn ZfFail("missing closing parenthesis") : EndIf
@@ -298,6 +323,13 @@ Procedure.i ZfReduce()
   Case 43 : op=#ZF_ADD
   Case 45 : op=#ZF_SUB
   Case 42 : op=#ZF_MUL
+  Case 47 : op=#ZF_DIVS
+  Case 37 : ProcedureReturn ZfEmit(#ZF_DIVS|(left<<16)|(right<<24)|(left<<32))
+  Case 38 : op=#ZF_AND
+  Case #ZF_BIT_OR : op=#ZF_OR
+  Case 33 : op=#ZF_XOR
+  Case #ZF_SHIFT_LEFT : op=#ZF_SHL
+  Case #ZF_SHIFT_RIGHT : op=#ZF_SAR
  EndSelect
  ProcedureReturn ZfAlu(op,left,left,right)
 EndProcedure
@@ -334,8 +366,8 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
  While ZfLineDone()=0
   c=ZfByte()
   If need<>0
-   If c=40 Or c=45
-    If c=45 : c=126 : EndIf
+   If c=40 Or c=45 Or c=126
+    If c=45 : c=#ZF_NEGATE : ElseIf c=126 : c=#ZF_COMPLEMENT : EndIf
     If ZfPush(c)=0 : ProcedureReturn 0 : EndIf
     zfPos=zfPos+1
    ElseIf c=43
@@ -343,7 +375,7 @@ Procedure.i ZfExpression(destination.i,stopAt.i=0,drawing.i=0,kept.i=0)
    Else
     If zfValues>=#ZF_TEMPS : ProcedureReturn ZfFail("too many pending expression values") : EndIf
     rd=#ZF_TEMP_FIRST+zfValues
-    If c=36 Or (c>=48 And c<=57)
+    If c=36 Or c=37 Or (c>=48 And c<=57)
      If ZfNumber(rd)=0 : ProcedureReturn 0 : EndIf
     Else
      start=zfPos

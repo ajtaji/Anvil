@@ -273,6 +273,24 @@ EndProcedure
 """.replace(b"SOURCE_BYTES", str(len(SOURCE)).encode("ascii"))
 
 
+PACKED_SOURCE = b"""Global Dim buffer.a[10]
+Procedure.q Main()
+ Protected value.q = $FEDCBA9876543210
+ Protected i.q = 0
+ While i < 8
+  buffer[i] = (value >> (i * 8)) & %11111111
+  i = i + 1
+ Wend
+ buffer[8] = (-17 % 3) & $FF
+ buffer[9] = 2 * 3 ! 1
+ If FileWrite("PACK.BIN", buffer, 10) <> 10
+  ProcedureReturn -1
+ EndIf
+ ProcedureReturn (1 << 3 + 2) + (54 / 5)
+EndProcedure
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zen-tools", type=Path, required=True)
@@ -516,6 +534,20 @@ def main():
         assert "Forge wrote " in command("forge compile FILES.PMF", None)
         command("boot FILES.PMF", "The payload returned, r1 = $000000000000002A")
         command("echo FILE INPUT RESTORED", "FILE INPUT RESTORED")
+
+        command("forge print 2 << 1 & %11", "Forge result 4")
+        command("forge print -8 >> 64", "Forge result -1")
+        command("forge print ~%1010 & $FF", "Forge result 245")
+        for expression, problem in (
+            ("%102", "invalid integer literal"),
+            ("%1" + "0" * 64, "binary literal exceeds 64 bits"),
+            ("3 < < 2", "expected an integer, variable, or parenthesis"),
+        ):
+            assert problem in command(f"forge print {expression}", None)
+        set_editor(PACKED_SOURCE)
+        command("forge run", "Forge result 42")
+        assert "Forge wrote " in command("forge compile PACKED.PMF", None)
+        command("boot PACKED.PMF", "The payload returned, r1 = $000000000000002A")
         command("forge play " + " ".join(["440 20"] * 16), "Forge sound playing")
         command("forge sound off", "Forge sound idle")
 
@@ -551,9 +583,13 @@ def main():
         payload = files["FILES.PMF"]
         assert struct.unpack_from("<I", payload, 56)[0] == 5
         assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
+        assert files["PACK.BIN"] == bytes.fromhex("10 32 54 76 98 BA DC FE FE 07")
+        payload = files["PACKED.PMF"]
+        assert struct.unpack_from("<I", payload, 56)[0] == 5
+        assert hashlib.sha256(payload[128:]).digest() == payload[64:96]
         (out / "guest-built.pmf").write_bytes(files["OUT.PMF"])
         (out / "result.json").write_text(json.dumps(
-            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, transcript=transcript),
+            dict(image_sha256=digest, compiler="guest", returned=42, delay_millis=delay_millis, arrays=True, typed_buffers=True, file_io=True, packed_output=True, transcript=transcript),
             indent=2,
         ) + "\n")
         print("PASS built-in Zentaji Forge immediate expressions, editor, source disk I/O, and native PMF output")
