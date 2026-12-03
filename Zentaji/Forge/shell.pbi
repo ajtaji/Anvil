@@ -177,6 +177,7 @@ Procedure ZfHelp()
  PrintN("  build <source> <output.pmf>     compile a file without changing the editor")
  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
  PrintN("  sound [<Hz> <ms> | off]         play, stop or check a tone")
+ PrintN("  play <Hz> <ms> [<Hz> <ms> ...]  play notes and rests, use 0 Hz for a rest")
  CompilerEndIf
  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_DRAW,#PB_Constant)
  PrintN("  canvas [on | off | clear]       use the 320x180 drawing area")
@@ -195,8 +196,30 @@ Procedure ZfHelp()
 EndProcedure
 
 CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
+Global Dim zfPlayNotes.ZentajiSoundNote[#ZEN_TONE_MAX_NOTES-1]
+
+Procedure.i ZfReadNote(*note.ZentajiSoundNote)
+ *note\frequency=ParseDec()
+ If gParseOk=0 Or (gLine[gPos]<>32 And gLine[gPos]<>9) : ProcedureReturn 0 : EndIf
+ *note\milliseconds=ParseDec()
+ If gParseOk=0 Or (gLine[gPos]<>0 And gLine[gPos]<>32 And gLine[gPos]<>9) : ProcedureReturn 0 : EndIf
+ SkipSpace()
+ ProcedureReturn 1
+EndProcedure
+
+Procedure.i ZfSoundReply(result.i)
+ Select result
+  Case #ZEN_TONE_OK : PrintN("Forge sound playing")
+  Case #ZEN_TONE_BUSY : PrintN("!! The sound device is already in use.")
+  Case #ZEN_TONE_NO_DEVICE : PrintN("!! No supported Zentaji sound device is available.")
+  Case #ZEN_TONE_REFUSED : PrintN("!! The sound device refused the playback ring.")
+  Default : ProcedureReturn 0
+ EndSelect
+ ProcedureReturn 1
+EndProcedure
+
 Procedure ZfSound()
- Protected start.i=gPos,frequency.i,milliseconds.i
+ Protected start.i=gPos,note.ZentajiSoundNote
  If gLine[gPos]=0
   ZentajiSoundPump()
   If ZentajiSoundOwned()<>0 : PrintN("Forge sound playing")
@@ -215,19 +238,23 @@ Procedure ZfSound()
   ProcedureReturn
  EndIf
  gPos=start
- frequency=ParseDec()
- If gParseOk<>0 And (gLine[gPos]=32 Or gLine[gPos]=9)
-  milliseconds=ParseDec() : SkipSpace()
-  If gParseOk<>0 And gLine[gPos]=0
-   Select ZentajiSoundStart(frequency,milliseconds)
-    Case #ZEN_TONE_OK : PrintN("Forge sound playing") : ProcedureReturn
-    Case #ZEN_TONE_BUSY : PrintN("!! The sound device is already in use.") : ProcedureReturn
-    Case #ZEN_TONE_NO_DEVICE : PrintN("!! No supported Zentaji sound device is available.") : ProcedureReturn
-    Case #ZEN_TONE_REFUSED : PrintN("!! The sound device refused the tone ring.") : ProcedureReturn
-   EndSelect
-  EndIf
+ If ZfReadNote(@note)<>0 And gLine[gPos]=0
+  If ZfSoundReply(ZentajiSoundStart(note\frequency,note\milliseconds))<>0 : ProcedureReturn : EndIf
  EndIf
  PrintN("!! Forge sound expects 20 to 8000 Hz below half the device rate and 1 to 500 ms, or off.")
+EndProcedure
+
+Procedure ZfPlay()
+ Protected count.i,valid.i=1
+ While gLine[gPos]<>0 And count<#ZEN_TONE_MAX_NOTES
+  If ZfReadNote(@zfPlayNotes[count])=0 : valid=0 : Break : EndIf
+  count=count+1
+ Wend
+ If valid<>0 And count>0 And gLine[gPos]=0
+  If ZfSoundReply(ZentajiSoundPlay(@zfPlayNotes[0],count))<>0 : ProcedureReturn : EndIf
+ EndIf
+ PrintN("!! Forge play expects up to 16 Hz and ms pairs, lasting at most 4000 ms total.")
+ PrintN("   Use 20 to 8000 Hz below half the device rate, or 0 for a rest, and 1 to 500 ms per pair.")
 EndProcedure
 CompilerEndIf
 
@@ -312,6 +339,7 @@ Procedure.i ZfCommand(interactive.i)
  If interactive<>0 And gLine[gPos]=61 : ZfAppend(0) : ProcedureReturn 1 : EndIf
  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_SOUND,#PB_Constant)
  If WordIs("sound")<>0 : ZfSound() : ProcedureReturn 1 : EndIf
+ If WordIs("play")<>0 : ZfPlay() : ProcedureReturn 1 : EndIf
  CompilerEndIf
  CompilerIf Defined(ANVIL_ZENTAJI_FORGE_DRAW,#PB_Constant)
  If WordIs("canvas")<>0 : ZfCanvas() : ProcedureReturn 1 : EndIf

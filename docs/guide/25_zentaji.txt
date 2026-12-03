@@ -499,6 +499,15 @@ forge sound 440 200
 forge sound off
 @ENDFRAG
 
+Use `play <Hz> <ms> [<Hz> <ms> ...]` for a sequence. A frequency of 0
+inserts a rest. Play accepts up to 16 notes or rests, each 1 to 500
+milliseconds, with at most 4000 milliseconds total. `sound` reports
+whether the sequence is playing. `sound off` stops it.
+
+@FRAG
+forge play 440 120 0 80 660 160 880 120
+@ENDFRAG
+
 The built-in Forge can draw below the terminal on a 320x180 logical canvas.
 The top-left point is 0 0. `color` takes red, green and blue channels from
 0 to 255. `plot` takes a point, `line` takes two endpoints, and `circle`
@@ -533,7 +542,7 @@ PMFBOOT v2 container using the running monitor's payload window. Use
 `boot` to run that file from Anvil. The image's load and stack addresses
 are bound to that window. Compile from source again if a monitor build or
 machine configuration moves the window. The full PureMetal language
-and sequenced audio remain future work.
+remains future work.
 
 @SECTION Keeping a payload frame
 
