@@ -21,6 +21,14 @@ remains resizable. The visible machine seeds its RTC from host UTC and uses the
 existing host GPU, idle waits and NAT. Python and the host compiler are not
 needed for ordinary interactive use.
 
+To exercise Wi-Fi recovery on a test network, start the machine with
+`Start-Zentaji.cmd --radios` on Windows or `./start-zentaji.sh --radios` on
+Linux. At the Anvil prompt, `wifi join <host profile>` selects a profile and
+`wifi drop` asks the host to disconnect its active Wi-Fi link. A pending
+command can be polled with `wifi result`. Use `wifi incidents` for observed
+link transitions and `wifi health` for the automatic recovery count. The
+default launcher permits radio observation and refuses the disconnect request.
+
 The first launch copies the immutable `data-seed.img` into `data.img` without
 overwriting an existing file. AnvilFS stores guest files on this persistent
 64 MiB disk. Preserve `data.img` when upgrading or backing up a tester machine.

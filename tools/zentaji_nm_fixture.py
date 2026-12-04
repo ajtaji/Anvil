@@ -67,6 +67,12 @@ class Root(dbus.service.Object):
     def DeactivateConnection(self, active):
         assert active == ACTIVE
         state.record("release guest")
+        if Path("delay-drop").exists():
+            def disconnect():
+                Path("device-state").write_text("30")
+                state.record("link dropped")
+                return False
+            GLib.timeout_add(350, disconnect)
 
     @dbus.service.method(NM,in_signature="ooo",out_signature="o")
     def ActivateConnection(self, profile, dev, ap):

@@ -95,6 +95,8 @@ exposes only virtual Ethernet. With a Linux Bluetooth adapter and BlueZ,
 use bt status, bt devices and bt scan. Start with --radios to allow bt pair
 AA:BB:CC:DD:EE:FF. The desktop pairing agent handles confirmation. Use
 bt result while an inquiry or pairing request is pending.
+In managed mode, wifi drop disconnects the active host Wi-Fi link.
+Use wifi link and wifi heal to inspect automatic recovery.
 
 The initial window is 1024x768. This profile has two cores, 128 MiB RAM and a
 64 MiB persistent data.img. Type halt at the prompt before copying your disk.

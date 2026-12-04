@@ -104,6 +104,8 @@ Run Start-Zentaji.cmd --radios to enable Windows profile joins and Bluetooth
 Classic pairing using the signed managed-radio configuration. Use wifi profiles and wifi join <profile>, or
 bt scan and bt pair AA:BB:CC:DD:EE:FF. Use wifi result or bt result to check
 an operation that is still running. Windows may request physical confirmation.
+In managed mode, wifi drop disconnects the active host Wi-Fi link.
+Use wifi link and wifi heal to inspect automatic recovery.
 
 HOST FILE TRANSFERS
 Start a TFTP server on the host at 127.0.0.1, UDP port 69, with a directory

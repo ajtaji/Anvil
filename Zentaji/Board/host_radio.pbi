@@ -214,6 +214,7 @@ Procedure.i zeRadioRequestName(request.i)
   Case $14 : ProcedureReturn "Wi-Fi host profile join"
   Case $16 : ProcedureReturn "Wi-Fi guest profile join"
   Case $17 : ProcedureReturn "Wi-Fi channel samples"
+  Case $18 : ProcedureReturn "Wi-Fi drop"
   Case $21 : ProcedureReturn "Bluetooth status"
   Case $22 : ProcedureReturn "Bluetooth scan"
   Case $23 : ProcedureReturn "Bluetooth devices"
@@ -284,6 +285,9 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
   If state=1 : PrintN("A radio operation is pending. Use its result command.") : ProcedureReturn : EndIf
   If zeWifiTracked<>0 : PrintN("A Wi-Fi observation is waiting for guest storage.") : ProcedureReturn : EndIf
   request=kind*16+op
+  If request=$18 And (PeekQ(base+$F8) & 256)=0
+   PrintN("This runner does not support Wi-Fi drop.") : ProcedureReturn
+  EndIf
   If request=$17 And (PeekQ(base+$F8) & 32)=0
    PrintN("This runner does not support Wi-Fi channel sampling.") : ProcedureReturn
   EndIf

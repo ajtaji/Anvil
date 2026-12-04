@@ -35,7 +35,9 @@ def exercise(console, work, keep, serial, managed):
     assert "backstop) is ON." in command("wifi heal ON")
     assert "link checks: OFF." in command("wifi health")
     assert "automatic re-association is OFF." in command("wifi heal off")
+    assert "Use wifi drop" in command("wifi drop extra")
     if not managed:
+        assert "requires radios manage" in radio("wifi drop")
         assert "Read-only radio." in command("wifi heal")
         assert "Read-only radio." in command("wifi link on")
         assert "Wi-Fi adapter:" in radio("wifi status")
@@ -55,13 +57,24 @@ def exercise(console, work, keep, serial, managed):
     def samples(value):
         return sum(row == f"sample {value}" for row in events())
 
-    state.write_text("30")
+    # Accepting a disconnect does not itself establish an observed loss.
+    assert "Host Wi-Fi disconnect requested." in radio("wifi drop")
+    assert "Wi-Fi link: connected." in radio("wifi status")
+    assert events().count("release guest") == 1
+    assert not has_record(work, b"Host Wi-Fi link disconnected.")
+    (work/"delay-drop").touch()
+    assert "Host Wi-Fi disconnect requested." in radio("wifi drop")
+    until(lambda: "link dropped" in events(), 5)
+    assert "No connected host Wi-Fi link to drop." in radio("wifi drop")
+    assert events().count("release guest") == 2
+    assert "10.0.2.15" in command("wifi addr")
+    before_monitor = samples(30)
     reply = command("wifi health on")
     assert "link checks: ON." in reply and "Automatic recovery is OFF." in reply
     until(lambda: has_record(work, b"Host Wi-Fi link disconnected."), 8)
     # The third completed status read proves two disconnected samples passed with
     # healing disabled. No further command enters the guest during that interval.
-    until(lambda: samples(30) >= 3, 55)
+    until(lambda: samples(30) >= before_monitor + 3, 55)
     assert events().count("named") == 1 and events().count("guest 3") == 0
     assert state.read_text() == "30"
     assert "joined guest slot 1" in radio("wifi rejoin")
@@ -89,9 +102,10 @@ def exercise(console, work, keep, serial, managed):
     assert events().count("guest 3") == 1 and events().count("named") == 1
     assert "Automatic re-associations since boot: 0" in command("wifi health")
 
-    # Now allow a sustained disconnection. The same guest slot should heal it.
+    # A new operator drop is detected and healed with the same guest slot.
     command("wifi link off")
-    state.write_text("30")
+    assert "Host Wi-Fi disconnect requested." in radio("wifi drop")
+    until(lambda: events().count("link dropped") == 2, 5)
     command("wifi link on")
     until(lambda: events().count("guest 3") == 2, 40)
     until(lambda: has_record(work, b"Host Wi-Fi association restored.", 3), 8)
@@ -118,8 +132,8 @@ def run(package, keep):
         with private_network(work, keep) if linux else nullcontext():
             with boot(package, work, keep/"heal.log", "1024x768") as console:
                 exercise(console, work, keep, serial, linux)
-    print("PASS Wi-Fi heal, continued monitoring, manual recovery, fresh recheck and automatic guest-slot recovery."
-          if linux else "PASS Wi-Fi heal policy, independent monitor setting and read-only host status.")
+    print("PASS managed Wi-Fi drop, observed loss, manual recovery and automatic guest-slot recovery."
+          if linux else "PASS read-only Wi-Fi drop refusal and independent recovery controls.")
 
 
 if __name__ == "__main__":
