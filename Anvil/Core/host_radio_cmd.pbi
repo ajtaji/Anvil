@@ -43,8 +43,9 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    ProcedureReturn
   EndIf
   If bluetooth=0
-   If WordIs("link") Or WordIs("health")
-    HwHostRadioHealth(WifiLinkOption()) : ProcedureReturn
+   If WordIs("link") Or WordIs("health") Or WordIs("heal")
+    op=WordIs("heal")
+    HwHostRadioHealth(WifiLinkOption(),op) : ProcedureReturn
    EndIf
    If WordIs("incidents") Or WordIs("log")
     If ArgRest()<>0 : PrintN("Use wifi incidents or wifi log without arguments.") : ProcedureReturn : EndIf
@@ -89,6 +90,7 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    PrintN("Guest network address: wifi ip or wifi addr.")
    PrintN("Use wifi chan [count] or wifi channel [count] to sample the host radio.")
    PrintN("Use wifi link or wifi health [on|off] for automatic link checks.")
+   PrintN("Use wifi heal [on|off] to control automatic recovery independently.")
    PrintN("Use wifi incidents or wifi log for the guest Wi-Fi incident history.")
   EndIf
   ProcedureReturn

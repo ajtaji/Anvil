@@ -15,6 +15,7 @@ Global Dim zeWifiReason.a[256]
 
 #ZE_WIFI_INTERVAL=20000000
 Global zeHealthOn.i=1,zeHealthPending.i,zeHealthMisses.i,zeHealthRecoveries.i
+Global zeHealOn.i=1,zeHealRecheck.i
 Global zeHealthDeadline.q,zeHealthPoll.q
 Global Dim zeJoinCandidate.a[256]
 Global Dim zeHealthProfile.a[256]
@@ -120,7 +121,7 @@ Procedure zeWifiHealthTick()
   state=PeekQ(base+$110)
   If state=0
    ; The device can reset while the guest remains resident.
-   zeHealthPending=0 : zeHealthMisses=0 : ProcedureReturn
+   zeHealthPending=0 : zeHealthMisses=0 : zeHealRecheck=0 : ProcedureReturn
   EndIf
   If state<>2 Or gHwFileOpen<>0 Or FsIsOpen()<>0 : ProcedureReturn : EndIf
   observed=PeekQ(base+$118) : request=zeHealthPending : zeHealthPending=0
@@ -129,12 +130,17 @@ Procedure zeWifiHealthTick()
    If observed=3 : zeHealthRecoveries=zeHealthRecoveries+1 : EndIf
    zeHealthMisses=0
   ElseIf observed=2 And zeHealthOn<>0
-   zeHealthMisses=zeHealthMisses+1
+   If zeHealthMisses<2 : zeHealthMisses=zeHealthMisses+1 : EndIf
   Else
    zeHealthMisses=0
   EndIf
   zeWifiCollect()
-  If zeHealthMisses<2 Or zeHealthOn=0 : ProcedureReturn : EndIf
+  If request=$11 And zeHealRecheck<>0
+   ; This sample started before healing was enabled. Record it, but use
+   ; a fresh association observation for any newly permitted host join.
+   zeHealRecheck=0 : ProcedureReturn
+  EndIf
+  If zeHealthMisses<2 Or zeHealthOn=0 Or zeHealOn=0 : ProcedureReturn : EndIf
   zeHealthMisses=0
   If (PeekQ(base+$F8)&2)=0 Or zeWifiTracked<>0 Or PeekQ(base+$D0)=1 : ProcedureReturn : EndIf
   PokeQ(base+$120,0)
@@ -160,10 +166,27 @@ Procedure zeWifiHealthTick()
  PokeQ(base+$108,request) : zeHealthPending=request : zeHealthPoll=now+100000
 EndProcedure
 
-Procedure HwHostRadioHealth(setting.i)
+Procedure HwHostRadioHealth(setting.i,heal.i)
  Protected base.i=#ZEN_ETH_BASE
  If PeekQ(base+$C0)<>$31444152 : PrintN("Host radios are unavailable.") : ProcedureReturn : EndIf
  If (PeekQ(base+$F8)&128)=0 : PrintN("This runner does not support independent Wi-Fi link checks.") : ProcedureReturn : EndIf
+ If heal<>0
+  If setting>=0 And setting<>zeHealOn
+   zeHealOn=setting
+   If setting<>0 And zeHealthOn<>0
+    zeHealthDeadline=0 : zeHealRecheck=Bool(zeHealthPending=$11)
+   EndIf
+  EndIf
+  WifiHealReport(zeHealOn,setting)
+  If (PeekQ(base+$F8)&2)=0
+   PrintN("Read-only radio. Guest recovery requires radios manage.")
+  ElseIf zeHealthOn=0
+   PrintN("Link checks are OFF. Use wifi link on to resume monitoring.")
+  ElseIf zeHealthPending=$14 Or zeHealthPending=$16
+   PrintN("A previously submitted host join is finishing.")
+  EndIf
+  ProcedureReturn
+ EndIf
  If setting>=0 And setting<>zeHealthOn
   zeHealthOn=setting : zeHealthMisses=0 : zeHealthDeadline=0
  EndIf
@@ -171,7 +194,11 @@ Procedure HwHostRadioHealth(setting.i)
  If zeHealthOn : PrintN("ON.") : Else : PrintN("OFF.") : EndIf
  PrintN("Association check every 20 seconds. The host manages physical keepalives and DHCP.")
  If (PeekQ(base+$F8)&2)<>0
-  PrintN("Two disconnected checks trigger recovery using a selected profile or stored guest slots.")
+  If zeHealOn
+   PrintN("Two disconnected checks trigger recovery using a selected profile or stored guest slots.")
+  Else
+   PrintN("Automatic recovery is OFF. Link checks still record disconnects while monitoring is ON.")
+  EndIf
  Else
   PrintN("Read-only radio. Guest recovery requires radios manage.")
  EndIf

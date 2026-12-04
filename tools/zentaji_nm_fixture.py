@@ -31,6 +31,7 @@ class Fixture:
         self.active = 1
         self.scan = 200
         self.ready = False
+        self.device_reads = 0
         self.channel_sample = 0
         self.frequency = 2412
 
@@ -52,6 +53,7 @@ class Props(dbus.service.Object):
 class Root(dbus.service.Object):
     @dbus.service.method(NM,out_signature="ao")
     def GetDevices(self):
+        state.device_reads = 0
         if Path("trace-health").exists():
             state.record(f"request {time.monotonic_ns()}")
             hold = Path("hold-health")
@@ -147,6 +149,16 @@ class Profile(dbus.service.Object):
 def device(iface):
     if iface==DEVIF:
         phase = int(Path("device-state").read_text()) if Path("device-state").exists() else 100
+        state.device_reads += 1
+        # The adapter picker reads the device once; status then queries it again.
+        if Path("trace-samples").exists() and state.device_reads == 2:
+            state.record(f"sample {phase}")
+            hold = Path("hold-status-reply")
+            if hold.exists():
+                state.record(f"held status {phase}")
+                deadline = time.monotonic() + 2.7
+                while hold.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
         return {"Interface":"wlan-test","DeviceType":U(2),"State":U(phase),"ActiveConnection":P(ACTIVE)}
     assert iface==WIFI
     sequence = Path("channel-sequence")

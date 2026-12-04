@@ -544,26 +544,9 @@ Procedure CmdWifi()
   ; heal [on|off] - the automatic re-association backstop. Off lets a
   ; death PERSIST for observation; manual wifi rejoin still works.
   If WordIs("heal") <> 0
-    k = ArgWord()
-    If k <> 0
-      If (PeekA(k) | $20) = 111 And (PeekA(k + 1) | $20) = 110 And PeekA(k + 2) = 0
-        WifiHealSet(1)
-        PrintN("Wi-Fi: automatic re-association (the backstop) is ON.")
-        ProcedureReturn
-      EndIf
-      If (PeekA(k) | $20) = 111 And (PeekA(k + 1) | $20) = 102 And (PeekA(k + 2) | $20) = 102 And PeekA(k + 3) = 0
-        WifiHealSet(0)
-        PrintN("Wi-Fi: automatic re-association is OFF. A dead link will be left")
-        PrintN("dead so it can be observed; type wifi rejoin to recover by hand.")
-        ProcedureReturn
-      EndIf
-    EndIf
-    Print("Wi-Fi: automatic re-association (the backstop) is ")
-    If gWifiHealOn <> 0
-      PrintN("ON.")
-    Else
-      PrintN("OFF.")
-    EndIf
+    k=WifiLinkOption()
+    If k>=0 : WifiHealSet(k) : EndIf
+    WifiHealReport(gWifiHealOn,k)
     ProcedureReturn
   EndIf
 

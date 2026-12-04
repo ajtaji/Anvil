@@ -7,3 +7,14 @@ Procedure.i WifiLinkOption()
  EndIf
  ProcedureReturn -1
 EndProcedure
+
+; Keep the command's query and confirmation text consistent across radios.
+Procedure WifiHealReport(enabled.i,setting.i)
+ If setting=0
+  PrintN("Wi-Fi: automatic re-association is OFF. A dead link will be left")
+  PrintN("dead so it can be observed; type wifi rejoin to recover by hand.")
+ Else
+  Print("Wi-Fi: automatic re-association (the backstop) is ")
+  If enabled : PrintN("ON.") : Else : PrintN("OFF.") : EndIf
+ EndIf
+EndProcedure
