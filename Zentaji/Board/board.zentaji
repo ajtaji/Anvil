@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 103 ; pmf:build
+#ANVIL_BUILD = 105 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 073716 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 181540 ; pmf:buildtime
 #CAP_TOUCH=0
 #CAP_PWM=0
 #CAP_NET=1
@@ -68,11 +68,6 @@ XIncludeFile "Anvil/Core/time_cmd.pbi"
 XIncludeFile "Anvil/Core/crc.pbi"
 Global gBase.i
 XIncludeFile "Zentaji/Board/cache_control.pbi"
-; Zentaji payloads enter through the validated PMF boot path.
-Procedure RunAt(address.i)
- PrintN("Raw entry is unavailable. Use boot with a PMF payload.")
-EndProcedure
-XIncludeFile "Anvil/Core/memcmd.pbi"
 XIncludeFile "Zentaji/Board/raw_blocks.pbi"
 XIncludeFile "Anvil/Core/xfer.pbi"
 XIncludeFile "Anvil/Core/net_tftp_server.pbi"
@@ -139,6 +134,24 @@ XIncludeFile "Anvil/Core/tls_cmd.pbi"
 XIncludeFile "Zentaji/Board/input.pbi"
 XIncludeFile "Zentaji/Board/text_service.pbi"
 XIncludeFile "Zentaji/Board/payload.pbi"
+; Raw loads carry no declared stack. Keep a private stack above their bytes.
+Procedure RunAt(address.i)
+ Protected stack.i=(HwPayHi(0)+1)&-16, stackBytes.i=HwPmfInitialStackBytes()
+ If address<0 Or (address&7)<>0 Or address>$7FFFFFFFFFFFFFFF-7
+  PrintN("!! run needs an aligned Zentaji instruction address.") : ProcedureReturn
+ EndIf
+ If InPayload(address,address+7)=0
+  PrintN("!! run entry is outside the payload window.") : ProcedureReturn
+ EndIf
+ If stack<stackBytes Or InPayload(stack-stackBytes,stack-1)=0 Or address+7>=stack-stackBytes
+  PrintN("!! run requires a separate payload stack.") : ProcedureReturn
+ EndIf
+ If gBytes>0 And gHiHi>=stack-stackBytes And gLoLo<stack
+  PrintN("!! the loaded bytes overlap the raw payload stack.") : ProcedureReturn
+ EndIf
+ HwPayloadRun(address,0,stack,stackBytes)
+EndProcedure
+XIncludeFile "Anvil/Core/memcmd.pbi"
 XIncludeFile "Anvil/Core/pmfboot.pbi"
 XIncludeFile "Anvil/Core/bootfile_cmd.pbi"
 XIncludeFile "Anvil/Core/file_autoboot.pbi"
@@ -183,6 +196,9 @@ Procedure ZentajiShellHelp()
  PrintN("  uptime/up, trail, supertest/el3test, coretest [run|status|stop], last run, reset/reboot")
  PrintN("  net, dhcp, ping <host>, dns <name>, http, https, tls, gnss, wifi, bt")
  PrintN("  info/board, clock, cache [status|sync], receive <hex address> <hex length> <crc32>, srecord/loads")
+ PrintN("  run/go/g [hex entry]  call native code in the payload window and return to Anvil")
+ PrintN("  Hardware availability: usb, touch, gpio, i2c, spi, fan")
+ PrintN("  a = autoboot, r = reset, s = screen")
  PrintN("  tcp, wb <hex address> <hex length> <crc32>")
  PrintN("  get <name> [hex address], put <name> <hex address> <hex length>")
  PrintN("  settings set net.server <IPv4 address> selects the TFTP server")
@@ -216,6 +232,18 @@ Procedure.i HwCommandDispatch(c.i)
  If DispatchStorageCommand()<>0 : ProcedureReturn 1 : EndIf
  If WordIs("help")<>0 Or WordIs("commands")<>0 Or LetterIs(104)<>0 Or LetterIs(63)<>0
   ZentajiShellHelp()
+ ElseIf WordIs("usb")<>0
+  RequireCap(#CAP_USB,"usb","the machine exposes no USB host controller to Anvil")
+ ElseIf WordIs("touch")<>0
+  RequireCap(#CAP_TOUCH,"touch","the input device exposes no touchscreen contacts")
+ ElseIf WordIs("gpio")<>0
+  RequireCap(#CAP_GPIO,"gpio","the machine exposes no general-purpose I/O pins")
+ ElseIf WordIs("i2c")<>0
+  RequireCap(#CAP_I2C,"i2c","the machine exposes no I2C bus")
+ ElseIf WordIs("spi")<>0
+  RequireCap(#CAP_SPI,"spi","the machine exposes no SPI bus")
+ ElseIf WordIs("fan")<>0
+  RequireCap(#CAP_PWM,"fan","the machine exposes no fan control output")
  ElseIf WordIs("version")<>0 Or WordIs("ver")<>0
   CmdVersion()
  ElseIf WordIs("info")<>0 Or WordIs("board")<>0 Or LetterIs(105)<>0
@@ -234,7 +262,7 @@ Procedure.i HwCommandDispatch(c.i)
   If ZentajiConsoleFont(0)<>1 : ZentajiPayloadRecoveryFailed($5C01,"Console graphics failed while applying the selected TrueType face.") : EndIf
  ElseIf WordIs("mouse")<>0
   AnvilCmdMouse(ziUp)
- ElseIf WordIs("screen")<>0
+ ElseIf WordIs("screen")<>0 Or LetterIs(115)<>0
   ZentajiCmdScreen()
  ElseIf WordIs("shot")<>0
   CmdShot()
@@ -242,7 +270,7 @@ Procedure.i HwCommandDispatch(c.i)
   ZentajiCmdShotR()
  ElseIf WordIs("vkstat")<>0
   ZentajiCmdVkStat()
- ElseIf WordIs("autoboot")<>0
+ ElseIf WordIs("autoboot")<>0 Or LetterIs(97)<>0
   CmdFileAutoboot()
  ElseIf WordIs("booti")<>0 Or WordIs("bootm")<>0
   ZentajiCmdKernelBoot(WordIs("bootm"))
@@ -269,6 +297,8 @@ Procedure.i HwCommandDispatch(c.i)
   ZentajiCmdClock()
  ElseIf WordIs("receive")<>0 Or LetterIs(98)<>0
   CmdBlock()
+ ElseIf WordIs("run")<>0 Or WordIs("go")<>0 Or LetterIs(103)<>0
+  CmdGo()
  ElseIf WordIs("srecord")<>0 Or WordIs("loads")<>0 Or LetterIs(108)<>0
   SrecLoad()
  ElseIf WordIs("map")<>0
@@ -373,7 +403,7 @@ Procedure.i HwCommandDispatch(c.i)
   Else
    PrintN("!! last takes exactly one word: last run.")
   EndIf
- ElseIf WordIs("halt")<>0 Or WordIs("reset")<>0 Or WordIs("reboot")<>0
+ ElseIf WordIs("halt")<>0 Or WordIs("reset")<>0 Or WordIs("reboot")<>0 Or LetterIs(114)<>0
   SkipSpace()
   If gLine[gPos]<>0
    PrintN("!! halt and reset take no arguments. The monitor is still running.")

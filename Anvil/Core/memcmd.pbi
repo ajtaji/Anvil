@@ -4,7 +4,7 @@
 ; ======================================================================
 
 Procedure CmdGo()
-  Define a.i
+  Define a.i, hasAddress.i
   If gBad > 0 Or gFail <> 0
     PrintN("!! the last image did not arrive cleanly, so nothing was run. What is")
     PrintN("   in memory is part of a program and part of whatever was there")
@@ -12,7 +12,14 @@ Procedure CmdGo()
     PrintN("   explanation. Load the image again, all the way through, first.")
     ProcedureReturn
   EndIf
+  SkipSpace()
+  hasAddress = Bool(gLine[gPos] <> 0)
   a = ParseHex()
+  SkipSpace()
+  If gParseOver = 0 And (gLine[gPos] <> 0 Or (hasAddress <> 0 And gParseOk = 0))
+    PrintN("!! run takes one hexadecimal entry address, or no address to use the last load.")
+    ProcedureReturn
+  EndIf
   If gParseOk = 0
     If gParseOver <> 0
       PrintN("!! that address has more than sixteen hex digits, and sixteen is all")

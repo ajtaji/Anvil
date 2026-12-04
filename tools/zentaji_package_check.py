@@ -193,7 +193,7 @@ def check_machine_diagnostics(client, transcript):
     return dict(screen_power_cycle=True, confirmed_baud=rate, restored_baud=old, completed_presents=presents)
 
 
-def check_serial_loaders(client, transcript):
+def check_serial_loaders(client, transcript, ram_bytes=268435456):
     from anvil_readback import parse_readback
     import zlib
 
@@ -223,7 +223,7 @@ def check_serial_loaders(client, transcript):
         return reply
 
     info = command("board")
-    for text in ("RAM bytes: 268435456", "CPU cores: 2", "Current core: 0", "Boot source: host file"):
+    for text in (f"RAM bytes: {ram_bytes}", "CPU cores: 2", "Current core: 0", "Boot source: host file"):
         assert text in info, info
     assert "Nominal machine clock: 100000000 Hz" in command("clock")
     assert "read-only" in command("clock 48000000")
@@ -245,7 +245,36 @@ def check_serial_loaders(client, transcript):
     reply = transfer("loads", b"abandons it.\r\n", stream)
     assert f"{len(fragment)} bytes in all" in reply and "!!" not in reply, reply
     assert parse_readback(command(f"readback {address:X} {len(fragment):X}"), address, len(fragment)) == fragment
-    return dict(block_bytes=len(data), srecord_bytes=len(fragment))
+    # Zentaji LI r1,42 / JR r254. Put the entry after an eight-byte prefix
+    # so the no-address case also proves the S7 entry was honoured.
+    raw = bytes(8) + bytes.fromhex("280100002a0000009cfe000000000000")
+    entry = address + 8
+    stream = record(3, address, raw) + b"\r\n" + record(7, entry, b"")
+    loaded = transfer("loads", b"abandons it.\r\n", stream)
+    assert "24 bytes in all" in loaded, loaded
+    before = command("last run")
+    count = int(re.search(r"LASTRUN ([0-9A-F]{8}) ", before)[1], 16)
+    for offset, invocation in enumerate(("run", f"go {entry:X}", "g"), 1):
+        reply = command(invocation)
+        assert "The payload returned, r1 = $000000000000002A" in reply, reply
+        report = command("last run")
+        assert f"LASTRUN {(count+offset)&0xffffffff:08X} 02 00 00 000000000000002A {entry:016X}" in report, report
+    for invocation, expected in (
+        ("go xyz", "hexadecimal entry"), ("g 0x", "hexadecimal entry"),
+        (f"go {entry:X} extra", "hexadecimal entry"), ("run 123456789abcdef01", "sixteen"),
+        (f"g {entry+1:X}", "aligned"), ("go 0", "outside the payload window"),
+    ):
+        reply = command(invocation)
+        assert expected in reply, reply
+    assert f"LASTRUN {(count+3)&0xffffffff:08X} " in command("last run")
+    for name in ("gpio", "i2c", "spi", "fan", "usb", "touch"):
+        reply = command(name)
+        assert f"the {name} command is not available on this board" in reply, reply
+    assert "Screen on:" in command("s status")
+    status = command("autoboot status").splitlines()[1:]
+    assert command("a status").splitlines()[1:] == status
+    assert "take no arguments" in command("r unexpected")
+    return dict(block_bytes=len(data), srecord_bytes=len(fragment), raw_returns=3)
 
 
 def check_memory_commands(client, transcript, container):

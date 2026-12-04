@@ -1301,7 +1301,7 @@ ISA/target, flags, image/BSS/stack windows, native instruction alignment and a
 complete entry instruction, place the image, hash those placed bytes and enter
 through the same CPU boundary. Zentaji admits ISA2/target1 and refuses untagged
 legacy v1. Memory boot also proves the version-specific header and whole source
-range before the copy. Raw `run` is still outside this board's command set.
+range before the copy. The monitor also accepts run, go and g for raw Zentaji code. The optional hexadecimal address defaults to the last load entry, then the staging address. A raw call uses the upper 16 KiB of the payload window as its stack and reports the returned r1 through last run.
 
 The container engine no longer names the service table's private globals or
 file-handle implementation. `HwPayloadServicesReady/Open/Close` belongs to the

@@ -42,6 +42,9 @@ Global Dim zngPrintable.a[96]
 #ZNG_CONSOLE_TOP=128
 Global zngBanner.NeonVkBannerArgs
 Global zngBlanked.i
+; A live GPU can still be compiling its first pipeline when UART is ready.
+#ZNG_FIRST_FRAME_STALL_US=30000000
+Global zngFirstFrameComplete.i
 Global zngPresented.i,zngPainting.i,zngCursorRow.i=-1,zngCursorPen.i
 Global zngClockSecond.i=-2,zngClockDirty.i
 Global zngGlintPhase.i=-1,zngGlintTime.q,zngGlintDirty.i
@@ -159,7 +162,7 @@ Procedure.i zngRetireFrame(waitForDraw.i=0)
   EndIf
  EndIf
  rc=ZentajiNeonSurfacePresentPoll()
- If rc>0 : zngPresented=1 : EndIf
+ If rc>0 : zngPresented=1 : zngFirstFrameComplete=1 : EndIf
  If rc<0 : zngFault=7 : EndIf
  zngPainting=0
  ProcedureReturn rc
@@ -171,7 +174,8 @@ EndProcedure
 ; Backend polling sleeps on the board timer while a native draw is pending.
 Procedure.i zngDrainFrame()
  Protected draw.i=avkZenListIndex,result.i,polls.i
- Protected stalledSince.q=HwMicros(),now.q
+ Protected stalledSince.q=HwMicros(),now.q,stallLimit.q=#NEON_VK_CHROME_WAIT_NS/#ANVIL_VK_NS_PER_US
+ If zngFirstFrameComplete=0 : stallLimit=#ZNG_FIRST_FRAME_STALL_US : EndIf
  If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
  For polls=1 To #ANVIL_VK_WAIT_MAX_POLLS
   result=zngRetireFrame(1)
@@ -185,7 +189,7 @@ Procedure.i zngDrainFrame()
   If now<stalledSince : Break : EndIf
   If avkZenListIndex>draw
    draw=avkZenListIndex : stalledSince=now
-  ElseIf now-stalledSince>=#NEON_VK_CHROME_WAIT_NS/#ANVIL_VK_NS_PER_US
+  ElseIf now-stalledSince>=stallLimit
    Break
   EndIf
  Next
