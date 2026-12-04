@@ -278,10 +278,3 @@ Procedure ZentajiNetworkStatus()
  HwHostRadioGuestAddress()
  If ZentajiEthernetCarrier()<>0 : HwLinkSayCounters() : EndIf
 EndProcedure
-
-; Keep the established brief report for a bare net. Arguments go through
-; Anvil's shared command dispatcher, including setters and the TCP receiver.
-Procedure ZentajiCmdNet()
- SkipSpace()
- If gLine[gPos]=0 : ZentajiNetworkStatus() : Else : CmdNet() : EndIf
-EndProcedure

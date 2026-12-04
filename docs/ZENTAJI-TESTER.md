@@ -21,6 +21,11 @@ remains resizable. The visible machine seeds its RTC from host UTC and uses the
 existing host GPU, idle waits and NAT. Python and the host compiler are not
 needed for ordinary interactive use.
 
+At the Anvil prompt, `net` and `net show` report the current guest Ethernet
+lease, device counters, configured TFTP and DNS servers, and network-console
+status. Both commands work over UART or the network console. After `net down`,
+use UART to inspect the stopped interface or run `net up` to reopen it.
+
 To exercise Wi-Fi recovery on a test network, start the machine with
 `Start-Zentaji.cmd --radios` on Windows or `./start-zentaji.sh --radios` on
 Linux. At the Anvil prompt, `wifi join <host profile>` selects a profile and

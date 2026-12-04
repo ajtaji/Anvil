@@ -371,7 +371,9 @@ EndProcedure
 ;  step is missing. `mount` is the same idea for the boot medium and
 ;  the help text says so about that one too.
 ; ======================================================================
-Procedure CmdNet()
+; A board with a single fixed data interface can report its existing link.
+; Without a reporter, the monitor reselects the active interface as before.
+Procedure CmdNet(*currentLinkReport=0)
   Define v.i
   Define ip.i
   Define n.i
@@ -392,6 +394,7 @@ Procedure CmdNet()
 
   ; ---- net, or net show ---------------------------------------------
   If gWordLen = 0 Or WordIs("show") <> 0
+    If *currentLinkReport : currentLinkReport() : EndIf
     set = 0
     Print("  this board   ")
     v = SettingsGet(EthKeyAddress())
@@ -563,14 +566,16 @@ Procedure CmdNet()
     ; interface with a link and no address still counts: `net` is a
     ; report and not a refusal.
     ; ------------------------------------------------------------------
-    HwLinkOpen(0)
+    If *currentLinkReport=0 : HwLinkOpen(0) : EndIf
     If LinkUp() = 0
       PrintN("NOTHING IS CARRYING TRAFFIC AT THE MOMENT.")
-      Print("  ")
-      UartWriteStr(LinkWhyText())
-      PrintN(".")
-      PrintN("  net has just tried to choose one and could not, so this is the")
-      PrintN("  live answer and not a stale one.")
+      If *currentLinkReport=0
+        Print("  ")
+        UartWriteStr(LinkWhyText())
+        PrintN(".")
+        PrintN("  net has just tried to choose one and could not, so this is the")
+        PrintN("  live answer and not a stale one.")
+      EndIf
     Else
       LinkSay()
       LinkSayRate()

@@ -15,6 +15,19 @@ CLOSED = "Zentaji Ethernet is attached. Use dhcp to open it"
 RADIO_ABSENT = "Host radios are unavailable."
 
 
+def check_net_report(reply, server):
+    assert f"TFTP server  {server}" in reply, reply
+    assert "DNS server   " in reply and "network console" in reply.lower(), reply
+
+
+def nic_enabled(command):
+    address = "FFFF0000000F0010"
+    reply = command(f"mmio {address}")
+    values = [line.split(": ")[1] for line in reply.splitlines() if line.startswith(address + ": ")]
+    assert len(values) == 1 and int(values[0], 16) in (0, 1), reply
+    return int(values[0], 16)
+
+
 def check(package, keep):
     keep.mkdir(parents=True, exist_ok=False)
     config = (package / "machine.txt").read_text().splitlines()
@@ -51,11 +64,17 @@ def check(package, keep):
                         while lease not in command("net"):
                             assert time.monotonic() < deadline, "No automatic guest DHCP lease"
                             time.sleep(.25)
+                        command("net server 10.0.2.2")
+                        assert "!!" not in command("settings save")
+                        for line in ("net", "net show"):
+                            report = command(line)
+                            check_net_report(report, "10.0.2.2")
+                            assert MAC in report and lease in report and "Device drops " in report, report
                         if case == "udp":
                             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
                                 peer.connect(("127.0.0.1", port))
                                 peer.settimeout(15)
-                                for line in ("wifi ip", "wifi addr", "wifi result"):
+                                for line in ("wifi ip", "wifi addr", "wifi result", "net", "net show"):
                                     peer.send(line.encode("ascii") + b"\r")
                                     data = bytearray()
                                     while not data.endswith(b"pmf> "):
@@ -67,6 +86,8 @@ def check(package, keep):
                                         assert "no result for this radio" in reply, reply
                                     else:
                                         assert MAC in reply and lease in reply, reply
+                                        if line in ("net", "net show"):
+                                            check_net_report(reply, "10.0.2.2")
                             continue
                         for line in ("wifi ip", "wifi addr", "wifi status"):
                             reply = command(line)
@@ -76,6 +97,15 @@ def check(package, keep):
                             reply = command(line)
                             assert "without arguments" in reply and MAC not in reply, reply
                         assert "Use bt status" in command("bt addr")
+                        command("net down")
+                        assert nic_enabled(command) == 0
+                        for line in ("net show", "net"):
+                            report = command(line)
+                            check_net_report(report, "10.0.2.2")
+                            assert CLOSED in report and "NOTHING IS CARRYING TRAFFIC" in report, report
+                            assert nic_enabled(command) == 0
+                        assert "Its address is 10.0.2.15" in command("net up")
+                        assert nic_enabled(command) == 1
                         command("net down")
                         for line in ("wifi addr", "wifi ip"):
                             reply = command(line)
@@ -90,6 +120,11 @@ def check(package, keep):
                             assert MAC in reply and "IPv4 10.0.2.37 " in reply, reply
                             assert "IPv4 10.0.2.15 " not in reply, reply
                     else:
+                        for line in ("net", "net show"):
+                            report = command(line)
+                            check_net_report(report, "not set")
+                            assert DISCONNECTED in report and "NOTHING IS CARRYING TRAFFIC" in report, report
+                            assert "could not be opened" not in report, report
                         for line in ("wifi addr", "wifi ip", "wifi status"):
                             reply = command(line)
                             assert DISCONNECTED in reply and MAC not in reply, reply
