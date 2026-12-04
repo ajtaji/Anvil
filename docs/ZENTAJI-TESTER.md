@@ -38,6 +38,8 @@ The first launch copies the immutable `data-seed.img` into `data.img` without
 overwriting an existing file. AnvilFS stores guest files on this persistent
 64 MiB disk. Preserve `data.img` when upgrading or backing up a tester machine.
 Run only one emulator per folder and use `halt` before copying the disk.
+To select a startup program on that disk, use `autoboot file NAME.PMF`.
+Use `autoboot status` to inspect it and `autoboot 0` or `a 0` to clear it.
 
 The existing `zen_console.py` client is included for optional Python 3
 automation. The loopback UART port appears in `zentaji.log`. The launcher also

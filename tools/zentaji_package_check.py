@@ -316,9 +316,11 @@ def check_serial_loaders(client, transcript, ram_bytes=268435456):
         reply = command(invocation)
         assert expected in reply, reply
     assert f"LASTRUN {(count+3)&0xffffffff:08X} " in command("last run")
-    for name in ("gpio", "i2c", "spi", "fan", "usb", "touch"):
+    for name in ("gpio", "i2c", "spi", "fan", "usb"):
         reply = command(name)
         assert f"the {name} command is not available on this board" in reply, reply
+    touch = command("touch")
+    assert "No touchscreen is attached." in touch or "Zentaji touchscreen. Simultaneous contacts:" in touch, touch
     assert "Screen on:" in command("s status")
     status = command("autoboot status").splitlines()[1:]
     assert command("a status").splitlines()[1:] == status
@@ -674,7 +676,7 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
         boot("arm", [("autoboot file SAVED.PMF", "Autoboot target saved: SAVED.PMF"),
                      ("autoboot status", "SAVED.PMF")])
         sign_boot_disk("autostart")
-        boot("autostart", [("autoboot clear", "The boot target is cleared")])
+        boot("autostart", [("a 0", "The boot target is cleared")])
         sign_boot_disk("cleared")
         boot("cleared", [("echo AUTOBOOT-CLEARED", "AUTOBOOT-CLEARED")])
         result["file_autoboot"] = dict(file="SAVED.PMF", return_value=42, cleared=True)

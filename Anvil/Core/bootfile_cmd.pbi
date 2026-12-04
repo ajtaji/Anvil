@@ -387,6 +387,40 @@ Procedure PmfPutStatus()
   PrintN("takes over, by writing the setting through this same store.")
 EndProcedure
 
+Procedure PmfClearBootTarget()
+  If RequireCap(#CAP_STORAGE, "boot", "it has no storage medium Anvil can keep a boot target on") = 0
+    ProcedureReturn
+  EndIf
+  If HwStorageUp() = 0
+    PrintN("!! nothing was changed, because no medium came up.")
+    ProcedureReturn
+  EndIf
+  If SettingsLoad() = 0
+    If SettingsLastError() <> #SET_ERR_NO_FILE
+      PrintN("!! nothing was changed, because the settings could not be read and a")
+      PrintN("   save would then rewrite the file from an incomplete table.")
+      SettingsSayWhyNot()
+      ProcedureReturn
+    EndIf
+  EndIf
+  If SettingsRemove(PmfKeyFile()) = 0
+    PrintN("There was no boot target set, so nothing was changed. This board")
+    PrintN("already goes straight to its prompt when it starts.")
+    ProcedureReturn
+  EndIf
+  If SettingsSave() = 0
+    PrintN("!! boot.file was taken out of the table in memory but the file on the")
+    PrintN("   medium was NOT rewritten, so this board will still boot that target")
+    PrintN("   at its next start. Nothing has actually changed yet.")
+    SettingsSayWhyNot()
+    ProcedureReturn
+  EndIf
+  PrintN("The boot target is cleared. This board will go straight to its prompt")
+  PrintN("when it starts and run nothing by itself.")
+  PrintN("  boot.delay, boot.fails and boot.maxfails are left as they are; they")
+  PrintN("  do nothing with no target set, and they are what you had chosen.")
+EndProcedure
+
 Procedure CmdBoot()
   Define a.i
   Define n.i
@@ -449,39 +483,8 @@ Procedure CmdBoot()
     ProcedureReturn
   EndIf
 
-  ; --- boot clear -----------------------------------------------------
   If WordIs("clear") <> 0
-    If RequireCap(#CAP_STORAGE, "boot", "it has no storage medium Anvil can keep a boot target on") = 0
-      ProcedureReturn
-    EndIf
-    If HwStorageUp() = 0
-      PrintN("!! nothing was changed, because no medium came up.")
-      ProcedureReturn
-    EndIf
-    If SettingsLoad() = 0
-      If SettingsLastError() <> #SET_ERR_NO_FILE
-        PrintN("!! nothing was changed, because the settings could not be read and a")
-        PrintN("   save would then rewrite the file from an incomplete table.")
-        SettingsSayWhyNot()
-        ProcedureReturn
-      EndIf
-    EndIf
-    If SettingsRemove(PmfKeyFile()) = 0
-      PrintN("There was no boot target set, so nothing was changed. This board")
-      PrintN("already goes straight to its prompt when it starts.")
-      ProcedureReturn
-    EndIf
-    If SettingsSave() = 0
-      PrintN("!! boot.file was taken out of the table in memory but the file on the")
-      PrintN("   medium was NOT rewritten, so this board will still boot that target")
-      PrintN("   at its next start. Nothing has actually changed yet.")
-      SettingsSayWhyNot()
-      ProcedureReturn
-    EndIf
-    PrintN("The boot target is cleared. This board will go straight to its prompt")
-    PrintN("when it starts and run nothing by itself.")
-    PrintN("  boot.delay, boot.fails and boot.maxfails are left as they are; they")
-    PrintN("  do nothing with no target set, and they are what you had chosen.")
+    PmfClearBootTarget()
     ProcedureReturn
   EndIf
 

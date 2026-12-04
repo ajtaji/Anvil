@@ -2,7 +2,7 @@
 ; and probes guest RAM at startup. BootFileWait owns the countdown, full
 ; image hash, target validation, interruption and failed-boot limit.
 Procedure CmdFileAutoboot()
- Protected savedPos.i=gPos,n.i,i.i,bytes.i,headerBytes.i
+ Protected savedPos.i=gPos,n.i,i.i,bytes.i,headerBytes.i,entry.i
  Protected *name
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt
  If gWordLen=0 Or WordIs("status")<>0 Or WordIs("clear")<>0
@@ -11,7 +11,13 @@ Procedure CmdFileAutoboot()
   gPos=savedPos : CmdBoot() : ProcedureReturn
  EndIf
  If WordIs("file")=0
-  PrintN("Use autoboot file NAME.PMF, autoboot status, or autoboot clear.") : ProcedureReturn
+  ; Zero is the monitor's address-form disarm command. Parse the whole
+  ; argument before removing a persistent target.
+  gPos=savedPos : entry=ParseHex() : SkipSpace()
+  If gParseOk<>0 And entry=0 And gLine[gPos]=0
+   PmfClearBootTarget() : ProcedureReturn
+  EndIf
+  PrintN("Use autoboot file NAME.PMF, autoboot status, autoboot clear, or autoboot 0.") : ProcedureReturn
  EndIf
  *name=ArgWord()
  If *name=0 Or ArgWord()<>0 : PrintN("!! autoboot file needs a single guest PMF filename.") : ProcedureReturn : EndIf

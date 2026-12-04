@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 130 ; pmf:build
+#ANVIL_BUILD = 131 ; pmf:build
 #ANVIL_BUILD_DATE = 20261204 ; pmf:builddate
-#ANVIL_BUILD_TIME = 014617 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 015336 ; pmf:buildtime
 #CAP_TOUCH=1
 #CAP_PWM=0
 #CAP_NET=1
@@ -232,7 +232,7 @@ Procedure ZentajiShellHelp()
  PrintN("  forge [command]       built-in Zentaji PureMetal compiler and editor")
  PrintN("  halt                 cleanly release storage and stop this monitor")
  PrintN("  programs, readback <hex address> <hex length>, screenshot/p, pr, shot [arm|disarm|now|status], sr")
- PrintN("  autoboot file <name>, autoboot status/clear")
+ PrintN("  autoboot file <name>, autoboot status, autoboot clear or a 0")
  PrintN("  boot <file> / mem <address>, boot status/ok/clear")
  PrintN("  mod [list|devices|seams|info|load|unload|detach]  native drivers")
  PrintN("  deadman/d [seconds|off]  guard the next PMF invocation with a watchdog")
