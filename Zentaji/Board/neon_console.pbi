@@ -46,7 +46,20 @@ Global zngBanner.NeonVkBannerArgs
 Global zngBlanked.i
 ; A live GPU can still be compiling its first pipeline when UART is ready.
 #ZNG_FIRST_FRAME_STALL_US=30000000
-Global zngFirstFrameComplete.i
+; Accumulate completed resident console frames. GPU and display times include
+; the interval until the guest observes the completion. No timer-driven redraw.
+#ZNG_FRAME_BANNER=1
+#ZNG_FRAME_PARTIAL=2
+#ZNG_FRAME_FULL=3
+Structure ZentajiFrameTotals
+ count.i
+ build.i
+ draw.i
+ present.i
+EndStructure
+Global Dim zngStats.ZentajiFrameTotals[4]
+Global zngStatsSince.i,zngFrameKind.i,zngBuildStart.i,zngSubmitStart.i,zngPresentStart.i
+Global zngLastDrawWait.i,zngFirstFrameComplete.i
 Global zngPresented.i,zngPainting.i,zngCursorRow.i=-1,zngCursorPen.i
 Global zngClockSecond.i=-2,zngClockDirty.i
 Global zngGlintPhase.i=-1,zngGlintTime.q,zngGlintDirty.i
@@ -150,7 +163,7 @@ Procedure.i zngRetireFrame(waitForDraw.i=0)
  zngPainting=1
  If znsPresentToken=0
   avkZenPollNoSleep=Bool(waitForDraw=0)
-  rc=NeonVkChromeFinishWithin(0)
+  rc=NeonVkChromeFinishWithin(0) : zngLastDrawWait=rc
   avkZenPollNoSleep=0
   If rc=#VK_TIMEOUT
    zngPainting=0 : ProcedureReturn 0
@@ -159,12 +172,22 @@ Procedure.i zngRetireFrame(waitForDraw.i=0)
   If rc<>#VK_SUCCESS
    zngFault=6 : zngPainting=0 : ProcedureReturn -1
   EndIf
+  If zngFrameKind<>0 : zngPresentStart=Ticks() : EndIf
   If ZentajiNeonSurfacePresentStart()<>1
    zngFault=7 : zngPainting=0 : ProcedureReturn -1
   EndIf
  EndIf
  rc=ZentajiNeonSurfacePresentPoll()
- If rc>0 : zngPresented=1 : zngFirstFrameComplete=1 : EndIf
+ If rc>0
+  zngPresented=1 : zngFirstFrameComplete=1
+  If zngFrameKind<>0
+   zngStats[zngFrameKind]\count=zngStats[zngFrameKind]\count+1
+   zngStats[zngFrameKind]\build=zngStats[zngFrameKind]\build+(zngSubmitStart-zngBuildStart)
+   zngStats[zngFrameKind]\draw=zngStats[zngFrameKind]\draw+(zngPresentStart-zngSubmitStart)
+   zngStats[zngFrameKind]\present=zngStats[zngFrameKind]\present+(Ticks()-zngPresentStart)
+   zngFrameKind=0
+  EndIf
+ EndIf
  If rc<0 : zngFault=7 : EndIf
  zngPainting=0
  ProcedureReturn rc
@@ -201,11 +224,12 @@ EndProcedure
 
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
+ Protected started.i,kind.i
  Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i,sourceX.i,sourceY.i,colour.i
  If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
  zngGlintPoll()
- zngPainting=1
+ zngPainting=1 : started=Ticks()
  cursor=ConGridCurR()-ConViewTop() : pen=gConCurPen
  full=Bool(zngPresented=0 Or ConGridFullClear()<>0)
  moved=Bool(cursor<>zngCursorRow Or pen<>zngCursorPen)
@@ -225,7 +249,15 @@ Procedure zngPaint()
   If NeonVkChromeFontSelect(#ANVIL_TTS_BOOT_SLOT,AnvilTrueTypeSlotGeneration(#ANVIL_TTS_BOOT_SLOT),#NEON_FONT_SMALL,16)<>0 : zngFault=8 : zngPainting=0 : ProcedureReturn : EndIf
   If NeonVkChromeWarmTrueTypeText(16,@zngClockText[0])<0 : zngFault=8 : zngPainting=0 : ProcedureReturn : EndIf
  EndIf
- If full=0 And rows=0 And clock=0 And glint=0 And ZentajiForgeCanvasPending()=0 : ConGridClearDirty() : zngPainting=0 : ProcedureReturn : EndIf
+ If full<>0
+  kind=#ZNG_FRAME_FULL
+ ElseIf rows<>0 Or ZentajiForgeCanvasPending()<>0
+  kind=#ZNG_FRAME_PARTIAL
+ ElseIf clock<>0 Or glint<>0
+  kind=#ZNG_FRAME_BANNER
+ Else
+  ConGridClearDirty() : zngPainting=0 : ProcedureReturn
+ EndIf
  If NeonVkChromeAsync(1)<>#VK_SUCCESS : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
  If full<>0
   If NeonVkChromeBegin(@zngClear[0])<>0 : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
@@ -275,7 +307,9 @@ Procedure zngPaint()
  EndIf
  If full=0 : NeonVkChromeScissorClear() : EndIf
  If ZentajiForgeCanvasPaint(full)<>1 : zngFault=13 : zngPainting=0 : ProcedureReturn : EndIf
+ zngSubmitStart=Ticks()
  If NeonVkChromeEnd()<>0 : zngFault=6 : zngPainting=0 : ProcedureReturn : EndIf
+ zngBuildStart=started : zngFrameKind=kind
  zngCursorRow=cursor : zngCursorPen=pen : zngClockDirty=0 : zngGlintDirty=0
  ; Later UART output can dirty the grid while this frame owns the target.
  ConGridClearDirty()
@@ -360,7 +394,7 @@ Procedure.i ZentajiNeonConsoleStart()
  ConSetRenderer(@zngPaint) : UartMirrorSetDrain(@ConMirrorDrain) : UartMirror(1)
  For i=0 To 94 : zngPrintable[i]=32+i : Next
  anvil_font_checkDisplay=@zngFontFits
- zngUp=1 : ProcedureReturn 1
+ zngStatsSince=Ticks() : zngUp=1 : ProcedureReturn 1
 EndProcedure
 Procedure.i ZentajiNeonConsolePump()
  Protected resized.i,retired.i

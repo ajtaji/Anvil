@@ -995,6 +995,15 @@ the resident console. Anvil saves the angle in `screen.rotate`. At 90 and
 Screenshots retain the physical window dimensions and show the rotated image.
 A payload that takes direct ownership of the hardware uses physical coordinates.
 
+`vkstat` reports completed resident console frames since the preceding query
+(or graphics startup). The counts separate full redraws, partial console or
+canvas updates, and header-only frames. Timings are guest microseconds per
+completed frame. Submission and display times include the wait until the guest
+observes each completion. A frame crossing a query is charged to the interval
+in which it completes. The resident Neon End counters reset each time an application opens the
+service and remain readable after it returns. Native display presents include other
+producers. Blanking the console leaves the UART available for an idle sample.
+
 ## Board storage lifecycle
 
 Include `Board/storage.pbi` after the boot-context, console, disk, HAL and wall

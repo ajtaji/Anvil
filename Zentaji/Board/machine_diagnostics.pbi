@@ -202,16 +202,43 @@ Procedure ZentajiScreenSet(on.i)
  EndIf
 EndProcedure
 
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_stats_report.pbi"
+
+Procedure zngTakeFrameTotals(kind.i,*sample.ZentajiFrameTotals)
+ *sample\count=zngStats[kind]\count : zngStats[kind]\count=0
+ *sample\build=zngStats[kind]\build : zngStats[kind]\build=0
+ *sample\draw=zngStats[kind]\draw : zngStats[kind]\draw=0
+ *sample\present=zngStats[kind]\present : zngStats[kind]\present=0
+EndProcedure
+
 Procedure ZentajiCmdVkStat()
+ Protected banner.ZentajiFrameTotals,partial.ZentajiFrameTotals,whole.ZentajiFrameTotals
+ Protected now.i,hz.i,span.i,hits.i,misses.i
  SkipSpace()
  If gLine[gPos]<>0 : PrintN("!! vkstat takes no arguments.") : ProcedureReturn : EndIf
  If avkZenUp=0
   PrintN("The monitor has no active Vulkan queue.") : ProcedureReturn
  EndIf
+ ; Snapshot before printing. Output can dirty the next console frame.
+ now=Ticks() : hz=TickHz() : span=now-zngStatsSince : zngStatsSince=now
+ zngTakeFrameTotals(#ZNG_FRAME_BANNER,@banner)
+ zngTakeFrameTotals(#ZNG_FRAME_PARTIAL,@partial)
+ zngTakeFrameTotals(#ZNG_FRAME_FULL,@whole)
+ hits=nvcTTLCHits : misses=nvcTTLCMisses : nvcTTLCHits=0 : nvcTTLCMisses=0
  Print("Native Vulkan queue sequence: ") : PrintDec(avkZenQueue\sequence)
  Print(", error: ") : PrintDec(avkZenQueue\error) : Print(", lost: ") : PrintDec(avkZenQueue\lost) : PrintNl()
  Print("Display: ") : PrintDec(zgdWidth) : Print("x") : PrintDec(zgdHeight)
  Print(", buffers: ") : PrintDec(zgdBuffers) : PrintNl()
  Print("Completed presents: ") : PrintDec(zgdSequence)
  Print(", pending: ") : PrintDec(zgdPending) : Print(", displayed buffer: ") : PrintDec(zgdShown) : PrintNl()
+ Print("Console fault: ") : PrintDec(zngFault) : Print(", last draw wait: ") : PrintDec(zngLastDrawWait)
+ Print(", draw pending: ") : PrintDec(NeonVkChromeFramePending()) : PrintNl()
+ If zngFault<>0 : Print("Retained Chrome diagnostic: ") : PrintDec(nvcError) : PrintNl() : EndIf
+ AnvilVkResidentEndReport(hz)
+ Print("Completed console frames this interval: ") : PrintDec(banner\count+partial\count+whole\count)
+ Print(", elapsed guest ticks: ") : PrintDec(span) : PrintNl()
+ avcStatLine("banner only: ",banner\count,banner\build,banner\draw,banner\present,hz)
+ avcStatLine("partial update: ",partial\count,partial\build,partial\draw,partial\present,hz)
+ avcStatLine("whole frame: ",whole\count,whole\build,whole\draw,whole\present,hz)
+ Print("  text layouts reused ") : PrintDec(hits) : Print(", shaped afresh ") : PrintDec(misses) : PrintNl()
 EndProcedure
