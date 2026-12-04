@@ -1,0 +1,28 @@
+; Check two simultaneous contacts through the resident input service. The
+; guest shell fixture supplies physical coordinates and a 90-degree rotation.
+XIncludeFile "Anvil/Hal/input_service_client.pbi"
+Procedure.i Main(services.i)
+ Protected rc.i,i.i,first.i,second.i,step.i,e.NativeInputEvent
+ If AnvilInputBind(services,#NUI_TOUCH)<>0 : ProcedureReturn 1 : EndIf
+ If AnvilInputOpen()<>0 : ProcedureReturn 2 : EndIf
+ For i=0 To 100000
+  rc=AnvilInputPoll(@e)
+  If rc<0 : ProcedureReturn 3 : EndIf
+  If rc=1 And e\kind=#NUI_POINTER And e\source=#NUI_SOURCE_TOUCH
+   If e\value=0 And e\x=31 And e\y=AnvilInputHeight()-1-24
+    first=e\code : step=1
+   ElseIf step=1 And e\value=0 And e\x=30 And e\y=AnvilInputHeight()-1-40 And e\code<>first
+    second=e\code : step=2
+   ElseIf step=2 And e\value=1 And e\code=first And e\x=33 And e\y=AnvilInputHeight()-1-26
+    step=3
+   ElseIf step=3 And e\value=3 And e\code=second And e\x=-1 And e\y=-1
+    step=4
+   ElseIf step=4 And e\value=2 And e\code=first And e\x=33 And e\y=AnvilInputHeight()-1-26
+    ProcedureReturn AnvilInputClose()
+   Else
+    step=0
+   EndIf
+  EndIf
+ Next
+ AnvilInputClose() : ProcedureReturn 4
+EndProcedure

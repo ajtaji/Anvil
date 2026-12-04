@@ -986,6 +986,17 @@ and its power state. `bt devices` lists cached devices and `bt scan` runs a
 Bluetooth Classic inquiry. With `--radios`, `bt pair AA:BB:CC:DD:EE:FF` uses the
 host pairing agent and checks the device's paired state. Poll with `bt result`.
 
+Use `touch status` to check the attached surface's contact capacity. When a
+surface is fitted, `touch points [seconds]` streams changes with the input ID,
+phase, physical coordinates, rotated console coordinates and machine timestamp.
+Press a key to stop. The default is 15 seconds. `touch trace` prints the last
+32 prompt events. `touch axes <swap> <invert-x> <invert-y>` saves three 0/1
+calibration flags. Calibration and screen rotation use the Pi 4 touch mapping.
+Native input clients can request `#NUI_TOUCH`. Each simultaneous contact
+gets a positive service ID valid until release or cancellation. The guest
+reads the TCH1 input registers. Timed `touchdev` and `touch` records exercise
+this interface on hosts without a digitizer.
+
 `screen scale` reports the console magnification, effective TrueType size, line
 height and grid dimensions. `screen scale 1` through `screen scale 8` magnify
 the console text. The header and host window keep their own pixel dimensions.

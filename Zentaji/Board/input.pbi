@@ -18,6 +18,7 @@ Global ziPromptAdmitted.i
 Global gMousePct.i=100
 Global ziRawX.i,ziRawY.i,ziCarryX.i,ziCarryY.i
 XIncludeFile "Anvil/Core/mouse_cmd.pbi"
+XIncludeFile "Zentaji/Board/touch.pbi"
 
 Procedure.i ZentajiInputHardwareOwned()
  If ziInstalled=0 : ProcedureReturn 1 : EndIf
@@ -57,6 +58,7 @@ Procedure.i ZentajiInputFence()
   ignored=PeekQ(#ZEN_INPUT+$40)
  Next
  If PeekQ(#ZEN_INPUT+$48)<>0 : ProcedureReturn 0 : EndIf
+ ZtFence()
  For n=0 To 3
   word=PeekQ(#ZEN_INPUT+$50+n*8)
   For usage=0 To 63
@@ -206,6 +208,7 @@ Procedure.i ZentajiInputDispatch(op.i,context.i,request.i,bytes.i)
    If ZentajiInputRequest(request,bytes,SizeOf(NativeInputApi))=0 : ProcedureReturn #NUI_ERR_ARGS : EndIf
    *api=request : *api\magic=#NUI_MAGIC : *api\major=#NUI_MAJOR : *api\minor=#NUI_MINOR
    *api\bytes=SizeOf(NativeInputApi) : *api\flags=#NUI_KEYBOARD | #NUI_MOUSE : *api\dispatch=@InputServiceCall
+   If ZtCapacity()>0 : *api\flags=*api\flags | #NUI_TOUCH : EndIf
    ProcedureReturn 0
   Case #NUI_OPEN
    If ZentajiInputRequest(request,bytes,SizeOf(NativeInputOpenRequest))=0 : ProcedureReturn #NUI_ERR_ARGS : EndIf
@@ -215,6 +218,7 @@ Procedure.i ZentajiInputDispatch(op.i,context.i,request.i,bytes.i)
    If ziEpoch>=2147483647 : ProcedureReturn #NUI_ERR_STATE : EndIf
    caps=#NUI_KEYBOARD : w=PeekQ(#ZEN_DISPLAY+$50) : h=PeekQ(#ZEN_DISPLAY+$58)
    If (PeekQ(#ZEN_DISPLAY)&$FFFF)=13 And w>0 And w<=65535 And h>0 And h<=65535 : caps=caps | #NUI_MOUSE : Else : w=0 : h=0 : EndIf
+   If w>0 And ZtCapacity()>0 : caps=caps | #NUI_TOUCH : EndIf
    If (caps & required)<>required : ProcedureReturn #NUI_ERR_CAPABILITY : EndIf
    rc=InputUiBegin() : If rc<>0 : ProcedureReturn rc : EndIf
    ziOwned=1 : ziCaps=caps : ziEpoch=ziEpoch+1 : ziResize=0 : ziPhysicalWidth=w : ziPhysicalHeight=h
@@ -234,6 +238,7 @@ Procedure.i ZentajiInputDispatch(op.i,context.i,request.i,bytes.i)
    If ziResize<>0 : ProcedureReturn #NUI_ERR_STATE : EndIf
    ZentajiInputKeys()
    If ziGeneration=InputFocusGeneration() : ZentajiInputMouse() : EndIf
+   If ziGeneration=InputFocusGeneration() : ZtPump(0) : EndIf
    ProcedureReturn InputUiPop(request)
   Case #NUI_FLUSH
    If ZentajiInputRequest(request,bytes,0)=0 : ProcedureReturn #NUI_ERR_ARGS : EndIf
@@ -256,6 +261,8 @@ Procedure.i ZentajiPromptInputs(operation.i)
  If operation=#APS_KEYBOARD And ziOwned=0 And ziUp<>0 And InputFocus()=#AIF_COMMAND_LINE
   ziPromptAdmitted=0
   ZentajiInputKeys()
+  ; OutBreak checks the keyboard while touch points owns the same FIFO.
+  If ziGeneration=InputFocusGeneration() And ziFencing=0 And ztLive=0 : ZtPump(0) : EndIf
   If ziPromptAdmitted<>0 : ProcedureReturn #APS_INPUT_QUEUED : EndIf
  EndIf
  ; Keys were pushed as normalized events. Returning a byte would duplicate it.
@@ -272,6 +279,8 @@ Procedure.i ZentajiInputStart()
  If ziInstalled<>0 Or AnvilPromptInputsPresent()<>0 Or InputServiceAvailable()<>0 : ProcedureReturn 0 : EndIf
  If (PeekQ(#ZEN_INPUT)&$FFFF)<>11 Or PeekQ(#ZEN_INPUT+$10)<>0 Or PeekQ(#ZEN_INPUT+$20)<>0 Or PeekQ(#ZEN_INPUT+$B0)<>0 : ProcedureReturn 0 : EndIf
  ziInstalled=1 : ziUp=1
+ ztSupported=Bool(PeekQ(#ZEN_INPUT+$200)=$31484354)
+ ztFlip=ScrTouchFlipPick(PmfDecOf(SettingsGet("touch.axes"),#SCR_TOUCH_UNSET))
  If InputServiceBind(@ZentajiInputDispatch,@ZentajiInputReset)<>0 : ziInstalled=0 : ziUp=0 : ProcedureReturn 0 : EndIf
  If AnvilPromptInputsBind(@ZentajiPromptInputs)<>1 : ProcedureReturn 0 : EndIf
  ZentajiInputPromptResume()
