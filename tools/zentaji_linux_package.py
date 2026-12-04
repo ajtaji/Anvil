@@ -91,7 +91,10 @@ inspect the host Wi-Fi adapter. For guest-initiated association, start with
 a guest SSID and passphrase and use wifi join. Use wifi result for a pending
 request. NetworkManager applies the current Linux user's permissions. The
 guest keeps its Ethernet device when the host uses Wi-Fi. WSL usually
-exposes only virtual Ethernet. Linux Bluetooth management is unavailable.
+exposes only virtual Ethernet. With a Linux Bluetooth adapter and BlueZ,
+use bt status, bt devices and bt scan. Start with --radios to allow bt pair
+AA:BB:CC:DD:EE:FF. The desktop pairing agent handles confirmation. Use
+bt result while an inquiry or pairing request is pending.
 
 The initial window is 1024x768. This profile has two cores, 128 MiB RAM and a
 64 MiB persistent data.img. Type halt at the prompt before copying your disk.

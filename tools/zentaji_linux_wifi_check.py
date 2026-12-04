@@ -13,13 +13,13 @@ from zentaji_screen_rotation_check import boot
 
 
 @contextmanager
-def private_network(work, keep):
+def private_network(work, keep, fixture_name="zentaji_nm_fixture.py"):
     bus = subprocess.Popen(["dbus-daemon","--session","--nofork","--nopidfile","--print-address=1",
                             "--address=unix:path="+str(work/"test-bus")], stdout=subprocess.PIPE,text=True)
     try:
         addr=bus.stdout.readline().strip()
         assert addr.startswith("unix:path="+str(work/"test-bus")+",")
-        fixture=Path(__file__).with_name("zentaji_nm_fixture.py")
+        fixture=Path(__file__).with_name(fixture_name)
         with (keep/"service.log").open("w") as errors:
             service=subprocess.Popen([sys.executable,"-I","-u",fixture,addr,keep/"actions.txt"],
                                      cwd=work,stdout=subprocess.PIPE,stderr=errors,text=True)
@@ -95,7 +95,7 @@ def run(package,keep):
                     assert "did not match" in bad and "Wi-Fi joined" not in bad,bad
                     assert "slot 1 is now" in command("wifi ssid 1 Desk?")
                     assert "No compatible visible network" in command("wifi join")
-                    assert "Linux Bluetooth bridge is unavailable" in command("bt status")
+                    assert "Linux BlueZ is unavailable" in command("bt status")
                     (keep/"hold-scan").touch()
                     assert b"operation pending." in console.command("wifi scan")
                     deadline=time.monotonic()+5

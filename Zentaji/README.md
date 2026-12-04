@@ -981,7 +981,10 @@ The guest credentials are used for a temporary connection. To use a profile
 already saved on the host, use `wifi profiles` and `wifi join <host profile>`.
 The Linux package enables status, scan and profile listing by default. Start
 `./start-zentaji.sh --radios` to allow association under the host user's
-NetworkManager permissions. Linux Bluetooth is still pending.
+NetworkManager permissions. On Linux with BlueZ, `bt status` reports the adapter
+and its power state. `bt devices` lists cached devices and `bt scan` runs a
+Bluetooth Classic inquiry. With `--radios`, `bt pair AA:BB:CC:DD:EE:FF` uses the
+host pairing agent and checks the device's paired state. Poll with `bt result`.
 
 `screen scale` reports the console magnification, effective TrueType size, line
 height and grid dimensions. `screen scale 1` through `screen scale 8` magnify
