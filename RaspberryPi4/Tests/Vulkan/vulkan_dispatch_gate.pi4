@@ -16,7 +16,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 Global vkdChecks.i = 0
 Global vkdFails.i = 0
 Global Dim vkdSparseSentinel.a[128]
-Global Dim vkdCacheBytes.a[32]
+Global Dim vkdCacheBytes.a[40]
 
 Procedure Vkd(ok.i)
   PokeI(#VKD_ROWS + vkdChecks * 8, ok)
@@ -44,6 +44,7 @@ Procedure.i Main()
   Define cache.i
   Define cache2.i
   Define cacheSize.i
+  Define cacheCapacity.i
   Define cacheSource.i
   Define pipelineInfo.VkGraphicsPipelineCreateInfo
   Define pipelineOut.i
@@ -261,11 +262,18 @@ Procedure.i Main()
   Vkd(vkCreateGraphicsPipelines(device, cache, 0, @pipelineInfo, 0, @pipelineOut) = #ANVIL_VK_ERR_ARGS)
   cacheSize = 0
   Vkd(vkGetPipelineCacheData(device, cache, @cacheSize, 0) = #VK_SUCCESS And cacheSize = 32)
-  cacheSize = 12
-  Vkd(vkGetPipelineCacheData(device, cache, @cacheSize, @vkdCacheBytes[0]) = #VK_INCOMPLETE And cacheSize = 12)
+  For i = 0 To 39 : vkdCacheBytes[i] = $A5 : Next
+  For cacheCapacity = 0 To 31
+    cacheSize = cacheCapacity
+    Vkd(vkGetPipelineCacheData(device, cache, @cacheSize, @vkdCacheBytes[0]) = #VK_INCOMPLETE And cacheSize = 0)
+  Next
+  For i = 0 To 39 : Vkd(vkdCacheBytes[i] = $A5) : Next
   cacheSize = 32
   Vkd(vkGetPipelineCacheData(device, cache, @cacheSize, @vkdCacheBytes[0]) = #VK_SUCCESS And cacheSize = 32)
   Vkd(PeekL(@vkdCacheBytes[0]) = 32 And PeekL(@vkdCacheBytes[4]) = 1)
+  cacheSize = 40
+  Vkd(vkGetPipelineCacheData(device, cache, @cacheSize, @vkdCacheBytes[0]) = #VK_SUCCESS And cacheSize = 32)
+  For i = 32 To 39 : Vkd(vkdCacheBytes[i] = $A5) : Next
   cacheInfo\initialDataSize = 32
   cacheInfo\pInitialData = @vkdCacheBytes[0]
   Vkd(vkCreatePipelineCache(device, @cacheInfo, 0, @cache2) = #VK_SUCCESS)

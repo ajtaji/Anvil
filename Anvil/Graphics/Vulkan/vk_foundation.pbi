@@ -1039,7 +1039,6 @@ Procedure.i AnvilVkPipelineCacheData(device.i, cache.i, *pDataSize, *pData)
   Define d.i
   Define s.i
   Define cap.i
-  Define n.i
   Define i.i
   Define header.VkPipelineCacheHeaderVersionOne
   d = avkDevSlot(device)
@@ -1052,8 +1051,10 @@ Procedure.i AnvilVkPipelineCacheData(device.i, cache.i, *pDataSize, *pData)
   EndIf
   cap = PeekI(*pDataSize)
   If cap < 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  n = cap
-  If n > SizeOf(VkPipelineCacheHeaderVersionOne) : n = SizeOf(VkPipelineCacheHeaderVersionOne) : EndIf
+  If cap < SizeOf(VkPipelineCacheHeaderVersionOne)
+    PokeI(*pDataSize, 0)
+    ProcedureReturn #VK_INCOMPLETE
+  EndIf
   i = 0
   While i < SizeOf(VkPipelineCacheHeaderVersionOne)
     PokeA(@header + i, 0)
@@ -1062,12 +1063,11 @@ Procedure.i AnvilVkPipelineCacheData(device.i, cache.i, *pDataSize, *pData)
   header\headerSize = SizeOf(VkPipelineCacheHeaderVersionOne)
   header\headerVersion = 1
   i = 0
-  While i < n
+  While i < SizeOf(VkPipelineCacheHeaderVersionOne)
     PokeA(*pData + i, PeekA(@header + i))
     i = i + 1
   Wend
-  PokeI(*pDataSize, n)
-  If n < SizeOf(VkPipelineCacheHeaderVersionOne) : ProcedureReturn #VK_INCOMPLETE : EndIf
+  PokeI(*pDataSize, SizeOf(VkPipelineCacheHeaderVersionOne))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

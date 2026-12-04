@@ -29,6 +29,20 @@ This truthful query describes an incomplete device, not Vulkan 1.0
 conformance. The image capability contract still needs those dimensions and
 limits before a conformance claim is possible.
 
+## Pi 4 core 1.0 baseline, 4 December 2026
+
+The pinned registry contains 137 core commands. The current source declares
+106 and the resolvers export 105. The remaining declaration,
+`vkCreateComputePipelines`, returns a feature error. The inventory found
+31 commands without a declaration and passed 295 mutation and lookup checks.
+These counts track entry points. Mandatory formats, limits, shader behavior,
+synchronization and CTS results need separate evidence.
+
+The build 516 physical Pi 4 ran the signed dispatch test against the revised
+shared code. All 247 assertions passed, including all 32 output capacities
+below the pipeline cache header size, the exact header size, and an oversized
+buffer with a guarded tail. The test uses the test backend for object handles.
+
 ## Latest installed checkpoint - 29 October 2026
 
 Anvil 391 is installed and verified by its running-image SHA-256, with a
@@ -570,7 +584,7 @@ one gets a compile-time refusal naming it.
 | `vkFreeDescriptorSets` | Implemented for a pool created with `VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT`. It preflights a bounded array, permits null entries, rejects stale, duplicate, foreign and wrong-pool handles without partial freeing, and returns each freed set's per-type descriptor and set capacity. In-flight submission is conservatively refused. Reallocation gets a new generation, and submit preflight rejects recorded draws naming a freed set. |
 | `vkUpdateDescriptorSets` | Implements up to sixteen ordered writes followed by up to sixteen ordered copies per call. A failed later operation restores every earlier destination in that call. Each write addresses one descriptor at array element zero and validates the destination's copied layout schema. Uniform-buffer writes need a live same-device bound uniform buffer at a sixteen-byte-aligned offset and range of at least sixteen (`VK_WHOLE_SIZE` accepted); subtraction-based bounds validation prevents `offset + range` wrap. Combined-image-sampler writes need a live same-device sampler and full image view, a bound BGRA8 image created with `SAMPLED`, and `SHADER_READ_ONLY_OPTIMAL`. Copies support one or two consecutive whole bindings; source and destination types must match and consecutive bindings must have homogeneous type and stage flags. Undefined source descriptors can be copied; overlapping self-copies are refused. Resolution rechecks live resource handles and image layout. Destination updates are refused while a submission is in flight. |
 | `vkCmdBindDescriptorSets` | Implemented for one set at index 0, no dynamic offsets and `VK_PIPELINE_BIND_POINT_GRAPHICS`. Device ownership and the copied binding-count/type/stage schema must match the command buffer's pipeline layout; compatible schemas from distinct source layout handles are accepted. |
-| `vkCreatePipelineCache` / `vkDestroyPipelineCache` / `vkGetPipelineCacheData` / `vkMergePipelineCaches` | Implements generation-checked, device-owned empty cache objects. A cache exports a stable 32-byte version-one header and accepts imported bytes as a hint; the compiler does not store reusable pipeline binaries. Data-size queries, truncated reads with `VK_INCOMPLETE`, and validated empty merges are supported. |
+| `vkCreatePipelineCache` / `vkDestroyPipelineCache` / `vkGetPipelineCacheData` / `vkMergePipelineCaches` | Implements generation-checked, device-owned empty cache objects. A cache exports a stable 32-byte version-one header and accepts imported bytes as a hint; the compiler does not store reusable pipeline binaries. Data-size queries report 32 bytes. Short output buffers return `VK_INCOMPLETE` with zero bytes written. A sufficient buffer receives the complete header. Empty merges validate the participating caches. |
 | `vkCreateGraphicsPipelines` / `vkDestroyPipeline` | Accepts multiple independent `VkGraphicsPipelineCreateInfo` entries per call and either a null or same-device live empty cache. It attempts every entry, leaves failed outputs null, and preserves successful handles when another entry fails. The cache does not accelerate compilation. See the state table below for the supported pipeline state. |
 | `vkCmdBeginRenderPass` / `vkCmdEndRenderPass` | Implemented for `VK_SUBPASS_CONTENTS_INLINE`, one clear value, a render area that is the whole framebuffer. |
 | `vkCmdClearAttachments` | Implements one colour attachment, one in-bounds rectangle and one layer in the active render pass. A full-frame clear before the first draw is folded into the load clear, including on odd-sized targets. Pi 4 also executes bounded partial rectangles in recorded order with draws through V3D, but only for even framebuffer dimensions; a 64Ã—64 hardware run verified two clears and two draws in one bin/render transaction and all 4,096 pixels. An out-of-bounds x=60, width=8 rectangle returned `-20001` before jobs. Arrays, depth/stencil and unsupported shapes remain refused. See `docs/evidence/vulkan-clear-attachments-pi4-20260930/README.md`. |
