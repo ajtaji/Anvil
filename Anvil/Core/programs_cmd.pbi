@@ -3,7 +3,8 @@
 ;
 ;  `programs` lists every payload container (a file whose first eight bytes
 ;  are "PMFBOOT" and a zero) in the root of partition 2, in each folder of
-;  that root, and in the root of partition 1. Typing one of the listed names
+;  that root, and in the root of partition 1. With a single partition it
+;  searches that partition and its immediate folders. Typing a unique listed name
 ;  at the prompt - the file name without .pmf, in any case - runs it exactly
 ;  as `boot <path>` would: the container's own load address, its SHA-256
 ;  proved before the jump, the deadman if one is armed.
@@ -19,23 +20,27 @@
 ;  storage seam (HwDir*, HwFile*).
 ; ======================================================================
 
-#PRG_MAX      = 32           ; programs remembered from one listing
-#PRG_PATH     = 256          ; bytes of a path, the NUL included
-#PRG_NAME     = 64           ; bytes of a name, the NUL included
-#PRG_DIRS     = 24           ; folders of partition 2's root that are looked in
-#PRG_CAND     = 64           ; .pmf files seen before their first bytes are read
+#PRG_MAX  = 32             ; verified containers in a listing
+#PRG_PATH = 1024           ; same storage path capacity as boot and load
+#PRG_DIRS = 24             ; directory names per batch
+#PRG_CAND = 64             ; candidate headers per search
 
-Global Dim gPrgPath.a[#PRG_MAX * #PRG_PATH]
-Global Dim gPrgName.a[#PRG_MAX * #PRG_NAME]
-Global Dim gPrgSize.i[#PRG_MAX]
-Global gPrgCount.i
-Global gPrgListed.i           ; 1 once a listing has been made this session
-Global Dim gPrgCand.a[#PRG_CAND * #PRG_PATH]
+; A verified entry refers to the original directory path. No second name
+; buffer can truncate a launch alias or disagree with the printed path.
+; Pack paths into a byte pool. Reserving a 1 KiB slot per entry would
+; move the monitor's end into the load addresses of existing guest PMFs.
+#PRG_CAND_BYTES = 16384
+#PRG_DIR_BYTES  = 2048
+Global Dim gPrgPaths.a[#PRG_CAND_BYTES]
+Global Dim gPrgCand.i[#PRG_CAND]
+Global gPrgPathBytes.i
 Global Dim gPrgCandSize.i[#PRG_CAND]
-Global gPrgCandN.i
-Global Dim gPrgDir.a[#PRG_DIRS * #PRG_NAME]
-Global gPrgDirN.i
-Global gPrgDirsSkipped.i
+Global Dim gPrgIndex.i[#PRG_MAX]
+Global gPrgCandN.i, gPrgCount.i, gPrgIncomplete.i
+Global Dim gPrgFolders.a[#PRG_DIR_BYTES]
+Global Dim gPrgDir.i[#PRG_DIRS]
+Global gPrgFolderBytes.i
+Global gPrgDirN.i, gPrgMoreDirs.i
 Global Dim gPrgEnt.a[#PRG_PATH]
 Global Dim gPrgHead.a[16]
 
@@ -90,10 +95,11 @@ EndProcedure
 Procedure.i prg_IsContainer(*path)
   Define got.i, ok.i
   If HwFileOpen(*path) = 0
-    ProcedureReturn 0
+    ProcedureReturn -1
   EndIf
   got = HwFileReadAt(0, @gPrgHead[0], 8)
   HwFileClose()
+  If got < 0 : ProcedureReturn -1 : EndIf
   If got <> 8
     ProcedureReturn 0
   EndIf
@@ -102,156 +108,189 @@ Procedure.i prg_IsContainer(*path)
   ProcedureReturn ok
 EndProcedure
 
-; One folder: every .pmf file becomes a candidate; with keepDirs, every folder of it is remembered too.
-Procedure prg_ScanDir(*dir, keepDirs.i)
-  Define r.i, n.i, at.i
-  If HwDirOpen(*dir) = 0
-    ProcedureReturn
-  EndIf
+Procedure.i prg_Matches(*name, length.i, *wanted, wantedLen.i)
+  Define i.i
+  If length <> wantedLen : ProcedureReturn 0 : EndIf
+  For i = 0 To length - 1
+    If prg_Lower(PeekA(*name + i)) <> prg_Lower(PeekA(*wanted + i))
+      ProcedureReturn 0
+    EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
+
+; The directory cursor and file reader share one storage engine. Collect
+; full paths during enumeration and read the matching headers afterwards.
+Procedure.i prg_ScanDir(*dir, keepDirs.i, *wanted, wantedLen.i, skipDirs.i)
+  Define r.i, n.i, at.i, seenDirs.i, path.i, capacity.i
+  If HwDirOpen(*dir) = 0 : ProcedureReturn 0 : EndIf
   Repeat
     r = HwDirNext()
     If r <> 1
+      If r < 0 : gPrgIncomplete = 1 : EndIf
       Break
     EndIf
-    n = HwDirNameUtf8(@gPrgEnt[0], #PRG_PATH - 1)
-    If n <= 0
-      Continue
+    n = HwDirNameUtf8(@gPrgEnt[0], #PRG_PATH)
+    If n <= 0 Or n >= #PRG_PATH
+      gPrgIncomplete = 1 : Continue
     EndIf
     gPrgEnt[n] = 0
-    If gPrgEnt[0] = 46                                ; . and ..
-      Continue
-    EndIf
+    If gPrgEnt[0] = 46 : Continue : EndIf
     If HwDirIsDir() <> 0
       If keepDirs <> 0
-        If gPrgDirN < #PRG_DIRS And n < #PRG_NAME - 1
-          prg_Put(@gPrgDir[gPrgDirN * #PRG_NAME], 0, #PRG_NAME, @gPrgEnt[0])
+        seenDirs = seenDirs + 1
+        If seenDirs <= skipDirs : Continue : EndIf
+        If gPrgMoreDirs = 0 And gPrgDirN < #PRG_DIRS And n + 1 <= #PRG_DIR_BYTES - gPrgFolderBytes
+          gPrgDir[gPrgDirN] = @gPrgFolders[gPrgFolderBytes]
+          prg_Put(gPrgDir[gPrgDirN], 0, n + 1, @gPrgEnt[0])
+          gPrgFolderBytes = gPrgFolderBytes + n + 1
           gPrgDirN = gPrgDirN + 1
         Else
-          gPrgDirsSkipped = gPrgDirsSkipped + 1
+          gPrgMoreDirs = 1
         EndIf
       EndIf
-    ElseIf prg_EndsPmf(@gPrgEnt[0]) <> 0 And gPrgCandN < #PRG_CAND
-      at = prg_Put(@gPrgCand[gPrgCandN * #PRG_PATH], 0, #PRG_PATH, *dir)
-      If at >= 0
-        at = prg_Put(@gPrgCand[gPrgCandN * #PRG_PATH], at, #PRG_PATH, @gPrgEnt[0])
-      EndIf
-      If at >= 0
-        gPrgCandSize[gPrgCandN] = HwDirSize()
-        gPrgCandN = gPrgCandN + 1
-      EndIf
-    EndIf
-  ForEver
-EndProcedure
-
-; Builds the list: candidates first (a folder walk and a file read cannot share the one engine), then each proved.
-Procedure.i prg_Scan()
-  Define i.i, k.i, at.i, n.i, c.i
-  Define Dim folder.a[#PRG_PATH]
-  gPrgCount = 0 : gPrgCandN = 0 : gPrgDirN = 0 : gPrgDirsSkipped = 0
-  If HwStorageUp() = 0
-    ProcedureReturn 0
-  EndIf
-  prg_ScanDir("2:/", 1)
-  For i = 0 To gPrgDirN - 1
-    at = prg_Put(@folder[0], 0, #PRG_PATH, "2:/")
-    at = prg_Put(@folder[0], at, #PRG_PATH, @gPrgDir[i * #PRG_NAME])
-    If at >= 0
-      at = prg_Put(@folder[0], at, #PRG_PATH, "/")
-    EndIf
-    If at >= 0
-      prg_ScanDir(@folder[0], 0)
-    EndIf
-  Next
-  prg_ScanDir("1:/", 0)
-  For i = 0 To gPrgCandN - 1
-    If gPrgCount >= #PRG_MAX
-      Break
-    EndIf
-    If prg_IsContainer(@gPrgCand[i * #PRG_PATH]) = 0
       Continue
     EndIf
-    prg_Put(@gPrgPath[gPrgCount * #PRG_PATH], 0, #PRG_PATH, @gPrgCand[i * #PRG_PATH])
-    ; the name: the part after the last '/', without .pmf
-    n = prg_Len(@gPrgCand[i * #PRG_PATH])
-    k = n
-    While k > 0 And PeekA(@gPrgCand[i * #PRG_PATH] + k - 1) <> 47
-      k = k - 1
-    Wend
-    at = 0
-    While k < n - 4 And at < #PRG_NAME - 1
-      c = PeekA(@gPrgCand[i * #PRG_PATH] + k)
-      gPrgName[gPrgCount * #PRG_NAME + at] = c
-      at = at + 1 : k = k + 1
-    Wend
-    gPrgName[gPrgCount * #PRG_NAME + at] = 0
-    gPrgSize[gPrgCount] = gPrgCandSize[i]
-    gPrgCount = gPrgCount + 1
+    If skipDirs <> 0 : Continue : EndIf
+    If prg_EndsPmf(@gPrgEnt[0]) = 0 : Continue : EndIf
+    If *wanted <> 0
+      If prg_Matches(@gPrgEnt[0], n - 4, *wanted, wantedLen) = 0 : Continue : EndIf
+    EndIf
+    If gPrgCandN >= #PRG_CAND
+      gPrgIncomplete = 1 : Continue
+    EndIf
+    capacity = #PRG_CAND_BYTES - gPrgPathBytes
+    If capacity > #PRG_PATH : capacity = #PRG_PATH : EndIf
+    If capacity < 2 : gPrgIncomplete = 1 : Continue : EndIf
+    path = @gPrgPaths[gPrgPathBytes]
+    at = prg_Put(path, 0, capacity, *dir)
+    If at >= 0
+      at = prg_Put(path, at, capacity, @gPrgEnt[0])
+    EndIf
+    If at < 0
+      gPrgIncomplete = 1 : Continue
+    EndIf
+    gPrgCand[gPrgCandN] = path : gPrgPathBytes = gPrgPathBytes + at + 1
+    gPrgCandSize[gPrgCandN] = HwDirSize()
+    gPrgCandN = gPrgCandN + 1
+  ForEver
+  ProcedureReturn 1
+EndProcedure
+
+Procedure prg_Scan(*wanted, wantedLen.i)
+  Define i.i, at.i, valid.i, second.i, root.i, skipped.i
+  Define Dim folder.a[#PRG_PATH]
+  gPrgCount = 0 : gPrgCandN = 0 : gPrgDirN = 0 : gPrgIncomplete = 0 : gPrgMoreDirs = 0
+  gPrgPathBytes = 0 : gPrgFolderBytes = 0
+  If HwStorageUp() = 0 : ProcedureReturn : EndIf
+  root = "2:/"
+  second = prg_ScanDir(root, 1, *wanted, wantedLen, 0)
+  If second = 0
+    root = "1:/"
+    If prg_ScanDir(root, 1, *wanted, wantedLen, 0) = 0
+      gPrgIncomplete = 1 : ProcedureReturn
+    EndIf
+  EndIf
+  ; Opening a child consumes the root cursor. Reopen the root only when
+  ; another batch exists, skipping directories already visited and never
+  ; adding root files to the candidates twice.
+  Repeat
+    For i = 0 To gPrgDirN - 1
+      at = prg_Put(@folder[0], 0, #PRG_PATH, root)
+      at = prg_Put(@folder[0], at, #PRG_PATH, gPrgDir[i])
+      If at >= 0 : at = prg_Put(@folder[0], at, #PRG_PATH, "/") : EndIf
+      If at < 0
+        gPrgIncomplete = 1
+      ElseIf prg_ScanDir(@folder[0], 0, *wanted, wantedLen, 0) = 0
+        gPrgIncomplete = 1
+      EndIf
+    Next
+    If gPrgMoreDirs = 0 : Break : EndIf
+    skipped = skipped + gPrgDirN : gPrgDirN = 0 : gPrgMoreDirs = 0 : gPrgFolderBytes = 0
+    If prg_ScanDir(root, 1, *wanted, wantedLen, skipped) = 0
+      gPrgIncomplete = 1 : Break
+    EndIf
+  ForEver
+  If second <> 0
+    If prg_ScanDir("1:/", 0, *wanted, wantedLen, 0) = 0 : gPrgIncomplete = 1 : EndIf
+  EndIf
+  For i = 0 To gPrgCandN - 1
+    valid = prg_IsContainer(gPrgCand[i])
+    If valid < 0
+      gPrgIncomplete = 1
+    ElseIf valid <> 0
+      If gPrgCount >= #PRG_MAX
+        gPrgIncomplete = 1 : Break
+      EndIf
+      gPrgIndex[gPrgCount] = i
+      gPrgCount = gPrgCount + 1
+    EndIf
   Next
-  gPrgListed = 1
-  ProcedureReturn gPrgCount
 EndProcedure
 
 Procedure CmdPrograms()
-  Define i.i, n.i
+  Define i.i, slot.i, path.i, start.i, endAt.i, k.i, width.i
   If RequireCap(#CAP_STORAGE, "programs", "this board has no block storage medium Anvil can read") = 0
     ProcedureReturn
   EndIf
-  prg_Scan()
+  prg_Scan(0, 0)
   If gPrgCount = 0
-    PrintN("No programs were found. A program is a payload container (.pmf) in the root")
-    PrintN("of partition 2, in a folder of that root, or in the root of partition 1.")
-    ProcedureReturn
+    PrintN("No programs were found in the searched roots and program folders.")
+  Else
+    PrintN("Programs on the boot medium - type a name to run it:")
+    For i = 0 To gPrgCount - 1
+      slot = gPrgIndex[i] : path = gPrgCand[slot]
+      endAt = prg_Len(path) - 4
+      start = endAt
+      While start > 0 And PeekA(path + start - 1) <> 47
+        start = start - 1
+      Wend
+      Print("  ")
+      For k = start To endAt - 1 : UartWrite(PeekA(path + k)) : Next
+      width = endAt - start
+      While width < 18 : Print(" ") : width = width + 1 : Wend
+      PrintDec(gPrgCandSize[slot]) : Print(" bytes   ") : UartWriteStr(path) : PrintNl()
+    Next
+    PrintN("  A command of the same name wins. Use boot with the full path for duplicates.")
   EndIf
-  PrintN("Programs on the boot medium - type a name to run it:")
-  For i = 0 To gPrgCount - 1
-    Print("  ")
-    UartWriteStr(@gPrgName[i * #PRG_NAME])
-    n = prg_Len(@gPrgName[i * #PRG_NAME])
-    While n < 18
-      Print(" ") : n = n + 1
-    Wend
-    PrintDec(gPrgSize[i])
-    Print(" bytes   ")
-    UartWriteStr(@gPrgPath[i * #PRG_PATH])
-    PrintNl()
-  Next
-  If gPrgCandN >= #PRG_CAND Or gPrgCount >= #PRG_MAX Or gPrgDirsSkipped > 0
-    PrintN("  (the list is cut short: more files or folders than this listing holds)")
-  EndIf
-  PrintN("  Typing a name is the same as boot <its path>. A command of the same name wins.")
+  If gPrgIncomplete <> 0 : PrintN("  Program search incomplete. Use boot with the full path for unlisted files.") : EndIf
 EndProcedure
 
-; Called from the unknown-command arm with the typed word. 1 when the word named a program and it was run.
 Procedure.i ProgramsTryRun()
-  Define i.i, k.i, same.i, c.i
-  If #CAP_STORAGE = 0
-    ProcedureReturn 0
+  Define start.i, finish.i, i.i, path.i, c.i
+  If #CAP_STORAGE = 0 Or gWordLen < 1 : ProcedureReturn 0 : EndIf
+  ; The dispatcher consumes its first word (and can strip a width suffix).
+  ; Use the original line so the exact name, including spaces and dots,
+  ; reaches lookup. Built-in commands have already had first refusal.
+  start = gWordAt : finish = start + prg_Len(@gLine[start])
+  While finish > start
+    c = gLine[finish - 1] & $FF
+    If c <> 32 And c <> 9 : Break : EndIf
+    finish = finish - 1
+  Wend
+  If gLine[start] = 34
+    If finish - start < 3 Or gLine[finish - 1] <> 34 : ProcedureReturn 0 : EndIf
+    start = start + 1 : finish = finish - 1
   EndIf
-  If gWordLen < 1 Or gWordLen >= #PRG_NAME
-    ProcedureReturn 0
+  If finish <= start : ProcedureReturn 0 : EndIf
+  prg_Scan(@gLine[start], finish - start)
+  If gPrgCount = 0
+    If gPrgIncomplete = 0 : ProcedureReturn 0 : EndIf
+    PrintN("The program search was incomplete. Use boot with the full path.") : ProcedureReturn 1
   EndIf
-  If gPrgListed = 0
-    prg_Scan()                                      ; the first name typed this session builds the list quietly
-  EndIf
-  For i = 0 To gPrgCount - 1
-    If prg_Len(@gPrgName[i * #PRG_NAME]) <> gWordLen
-      Continue
+  If gPrgCount > 1 Or gPrgIncomplete <> 0
+    If gPrgCount > 1
+      PrintN("Multiple programs match that name. Use boot with the full path:")
+    Else
+      PrintN("The search was incomplete. Use boot with the full path:")
     EndIf
-    same = 1
-    For k = 0 To gWordLen - 1
-      c = gLine[gWordAt + k] & $FF
-      If prg_Lower(c) <> prg_Lower(gPrgName[i * #PRG_NAME + k])
-        same = 0
-        Break
-      EndIf
+    For i = 0 To gPrgCount - 1
+      Print("  boot ") : UartWrite(34) : UartWriteStr(gPrgCand[gPrgIndex[i]]) : UartWrite(34) : PrintNl()
     Next
-    If same <> 0
-      Print("Running ")
-      UartWriteStr(@gPrgPath[i * #PRG_PATH])
-      PrintNl()
-      PmfBootFile(@gPrgPath[i * #PRG_PATH])
-      ProcedureReturn 1
-    EndIf
-  Next
-  ProcedureReturn 0
+    ProcedureReturn 1
+  EndIf
+  path = gPrgCand[gPrgIndex[0]]
+  Print("Running ") : UartWriteStr(path) : PrintNl()
+  PmfBootFile(path)
+  ProcedureReturn 1
 EndProcedure

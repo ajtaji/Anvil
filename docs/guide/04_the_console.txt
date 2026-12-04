@@ -902,11 +902,10 @@ worth saying twice.
 
 @SECTION Programs on the medium
 
-`boot` takes a path as well as a bare name. A name with no prefix is a
-file in the root of partition 1, the FAT partition the board boots from,
-and that partition takes 8.3 names only. A path starting `2:/` is on the
-data partition, where folders and long names are fine. Quote a path that
-has spaces in it:
+`boot` accepts a bare filename or a storage path. An unqualified path
+starts at the root of partition 1. A path starting with `2:/` selects
+partition 2. On the Zentaji tester disk, partition 1 is AnvilFS and
+supports folders and long names. Quote a path containing spaces.
 
 @FRAG
 boot SLOW.PMF
@@ -914,31 +913,34 @@ boot 2:/TruckGPS/tgdemo.pmf
 boot "2:/my programs/slow.pmf"
 @ENDFRAG
 
-On the Pi 4, `programs` lists every container it finds: the root of
-partition 2, each folder of that root, and the root of partition 1. A
-container is recognised by its first eight bytes (`PMFBOOT` and a zero),
-not by its name. What it prints, quoted from
-`Anvil/Core/programs_cmd.pbi` (the rows are name, size and path):
+The shared `programs` command searches the root of partition 2, its
+immediate folders and the root of partition 1. On a single-partition
+disk it searches partition 1 and its immediate folders. It checks the
+eight-byte PMF container signature before listing a file.
+
+Each row gives the launch name, the file size and the path. For example,
+a Zentaji disk with two partitions produced these rows:
 
 @FRAG
-Programs on the boot medium - type a name to run it:
-  <name>            <bytes> bytes   <path>
-  Typing a name is the same as boot <its path>. A command of the same name wins.
+  on second         160 bytes   2:/on second.PMF
+  nested            160 bytes   2:/library/nested.PMF
 @ENDFRAG
 
-and on a medium with none, quoted from the same `Anvil/Core/programs_cmd.pbi`:
+A disk with no programs produces this line, quoted from
+`Anvil/Core/programs_cmd.pbi`:
 
 @FRAG
-No programs were found. A program is a payload container (.pmf) in the root
-of partition 2, in a folder of that root, or in the root of partition 1.
+No programs were found in the searched roots and program folders.
 @ENDFRAG
 
-**Typing a listed name runs it**: the file name without `.pmf`, in any
-case. `tgdemo` at the prompt prints `Running 2:/TruckGPS/tgdemo.pmf` and
-then does exactly what `boot 2:/TruckGPS/tgdemo.pmf` does - the
-container's own load address, its SHA-256 checked before the jump, the
-deadman if one is armed. You do not have to type `programs` first; the
-first name typed in a session builds the list quietly.
+Enter the complete name without `.pmf`, in any case. For the first row
+above, type `on second` or `"on second"`. Anvil searches the current
+medium each time, so a file you add or rename can run immediately.
+If several containers share a name, the monitor prints a quoted `boot`
+command for each path. Choose one to launch it. A named launch uses the
+same load address, SHA-256 verification and deadman as explicit boot.
+The listing holds 32 verified programs. You can still launch an unlisted
+program by its complete name when the search finds a unique match.
 
 @NOTE A program's name only runs when no command has it. The prompt asks
 for programs last, after every command, so a program called `ls` can

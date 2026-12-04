@@ -38,6 +38,11 @@ The first launch copies the immutable `data-seed.img` into `data.img` without
 overwriting an existing file. AnvilFS stores guest files on this persistent
 64 MiB disk. Preserve `data.img` when upgrading or backing up a tester machine.
 Run only one emulator per folder and use `halt` before copying the disk.
+Type `programs` to list PMFs in the root of the stock disk and its immediate
+folders. To launch one, enter its full name without the extension, for example
+`Orbit Run`. When multiple programs share a name, Anvil prints the full
+`boot` commands so you can choose the file. Built-in commands take precedence.
+
 To select a startup program on that disk, use `autoboot file NAME.PMF`.
 Quote paths containing spaces, for example `autoboot file "boot jobs/start.pmf"`.
 A `data:/` path is resolved when you select it. The saved path can occupy up to 95 bytes.
