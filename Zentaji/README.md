@@ -971,14 +971,17 @@ For example, `wifi ssid 2 Bench West` sets the name, `wifi phrase 2 <phrase>`
 sets its passphrase, and `settings save` writes both to the guest disk.
 `wifi find Bench West` looks up the exact name. `wifi forget 2` clears slot 2,
 while bare `wifi forget` clears the legacy pair. The listing masks passphrases.
-These settings travel with the guest disk. With a Windows WLAN adapter and
+These settings travel with the guest disk. With Windows WLAN or a Linux
+Wi-Fi adapter managed by NetworkManager, and with
 `radios manage`, bare `wifi join` or `wifi connect` tries the guest entries
 in slot order and the older single entry last. Open and WPA2-Personal/AES
 infrastructure networks are supported. Use `wifi result` while an operation
 is pending. `wifi rejoin` and `wifi reconnect` request a fresh association.
-The credentials are used for a temporary WLAN profile. To use a Windows
-profile already saved on the host, use `wifi profiles` and
-`wifi join <host profile>`. The Linux runner currently has no host radio mailbox.
+The guest credentials are used for a temporary connection. To use a profile
+already saved on the host, use `wifi profiles` and `wifi join <host profile>`.
+The Linux package enables status, scan and profile listing by default. Start
+`./start-zentaji.sh --radios` to allow association under the host user's
+NetworkManager permissions. Linux Bluetooth is still pending.
 
 `screen scale` reports the console magnification, effective TrueType size, line
 height and grid dimensions. `screen scale 1` through `screen scale 8` magnify

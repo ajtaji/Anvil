@@ -11,12 +11,17 @@ from zentaji_package import catalog, digest, signatures
 LAUNCH = """#!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
+machine=machine.txt
+if [[ "${1:-}" == --radios ]]; then
+  machine=machine-radios.txt
+  shift
+fi
 case "${1:-}" in
   '') mode=(--quit) ;;
   --stats) mode=(--quit --stats) ;;
   --gpu-info) mode=() ;;
   --headless) mode=(--headless --live --live-seconds 600 --max 300000000000) ;;
-  *) echo 'Usage: ./start-zentaji.sh [--headless | --stats | --gpu-info]' >&2; exit 2 ;;
+  *) echo 'Usage: ./start-zentaji.sh [--radios] [--headless | --stats | --gpu-info]' >&2; exit 2 ;;
 esac
 (( $# <= 1 )) || exit 2
 sha256sum --check --status SHA256SUMS || { echo 'Package integrity check failed.' >&2; exit 1; }
@@ -38,7 +43,7 @@ if [[ ! -e data.img ]]; then
   mv -- "$temp" data.img
   trap - EXIT
 fi
-exec ./zenwin machine.txt --fast --window-size 1024x768 --serial-listen 0 "${mode[@]}"
+exec ./zenwin "$machine" --fast --window-size 1024x768 --serial-listen 0 "${mode[@]}"
 """
 
 
@@ -63,9 +68,11 @@ def package(windows, runner, build_catalog, output, signer):
         raise ValueError("Expected a little-endian x86-64 ELF runner")
     shutil.copyfile(runner, target / "zenwin")
     (target / "start-zentaji.sh").write_text(LAUNCH, encoding="ascii", newline="\n")
-    (target / "machine.txt").write_text(
-        "machine $08000000 2 1000 1\ndisplay 1024 768 60000\nhostfile 0 anvil.zex anvil.zex\n"
-        "disk 0 0 data.img\nnet\nentropy host\nbootsource 0 0\n", encoding="ascii", newline="\n")
+    for machine_name, radio_mode in (("machine.txt","host"), ("machine-radios.txt","manage")):
+        (target / machine_name).write_text(
+            "machine $08000000 2 1000 1\ndisplay 1024 768 60000\nhostfile 0 anvil.zex anvil.zex\n"
+            f"disk 0 0 data.img\nnet\nentropy host\nradios {radio_mode}\nbootsource 0 0\n",
+            encoding="ascii", newline="\n")
     (target / "START-HERE.txt").write_text(f"""Zentaji with Anvil build {number} for Linux x86-64
 
 In WSL Ubuntu with WSLg, unzip the archive into your Linux home directory.
@@ -78,7 +85,13 @@ at the pmf> prompt to see the lease, or dhcp to retry. Try dns example.com
 and http get http://example.com/. HTTPS also needs trusted time and a CA
 bundle on the guest disk. The Anvil guide explains tls.roots.
 Programs that request Anvil services can then use DNS, TCP and authenticated
-TLS over IPv4. Windows host Wi-Fi and Bluetooth management are platform-specific.
+TLS over IPv4. On a Linux host running NetworkManager, wifi status, wifi scan and wifi profiles
+inspect the host Wi-Fi adapter. For guest-initiated association, start with
+./start-zentaji.sh --radios. Use wifi join <saved host profile> or configure
+a guest SSID and passphrase and use wifi join. Use wifi result for a pending
+request. NetworkManager applies the current Linux user's permissions. The
+guest keeps its Ethernet device when the host uses Wi-Fi. WSL usually
+exposes only virtual Ethernet. Linux Bluetooth management is unavailable.
 
 The initial window is 1024x768. This profile has two cores, 128 MiB RAM and a
 64 MiB persistent data.img. Type halt at the prompt before copying your disk.
