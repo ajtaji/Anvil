@@ -3,6 +3,8 @@
 ; and with a 15-second deadman armed. x0 returns a 256-byte report.
 ; Check the readback with tools/vulkan_instanced_triangle_proof_check.py.
 ; A possibly live GPU job never returns to the monitor.
+; Build this RAM payload with --entry-returns --stack-addr 0x04F00000.
+; For build 516, --load-addr 0x00900000 matches the live staging window.
 
 EnableFloatingPoint
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
