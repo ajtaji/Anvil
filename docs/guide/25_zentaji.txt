@@ -946,8 +946,11 @@ is checked before Anvil reports success. Use wifi result or bt result when
 an operation is pending. The radio control window is absent in deterministic
 and recorded sessions. Windows location settings may restrict Wi-Fi scans.
 
-Keyboard, mouse and gamepads use the native input device. A host-connected
-USB HID touchscreen is a candidate for native multi-contact input. Physical
+Keyboard, mouse and gamepads use the native input device. For a USB HID
+touchscreen, type touch bus to see the TCH1 register address, input IRQ,
+contact capacity and queued event count. A capacity of zero means the screen
+is detached. Use touch points to watch changes and touch trace for recent
+contacts. The desktop controls panel power and backlight. Physical USB
 touchscreen verification is pending.
 
 The current ROM device table includes no GPIO header, SPI or I2C bus,

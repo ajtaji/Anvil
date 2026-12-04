@@ -28,7 +28,8 @@ def run(package, client, keep):
         for burst in range(1, 101):
             for index, (finger, phase, x, y) in enumerate(events):
                 stream.append(f"touch {burst * 25000000 + index} {finger} {phase} {x} {y}")
-        stream.extend(["touch 2500000005 7 0 8 9", "touch 2500000006 7 2 8 9"])
+        stream.extend(["touch 2500000005 7 0 8 9", "touch 2500000006 7 2 8 9",
+                       "touch 2800000000 3 0 72 81", "touchdev 3000000000 0"])
         for fitted in (True, False):
             (work/"machine.txt").write_text(machine + "\n" + ("\n".join(stream) if fitted else "") + "\n")
             with boot(package, work, keep/f"boot-{int(fitted)}.log", "1024x768") as console:
@@ -37,6 +38,18 @@ def run(package, client, keep):
                     print(reply, file=transcript, flush=True)
                     return reply
 
+                capacity = 2 if fitted else 0
+                registers = command("mmio FFFF0000000A0200 3")
+                assert "FFFF0000000A0200: 0000000031484354" in registers, registers
+                assert f"FFFF0000000A0208: {capacity:016X}" in registers, registers
+                bus = command("touch bus")
+                assert "TCH1 at FFFF0000000A0200, input IRQ 14." in bus, bus
+                count = re.search(rf"Contact capacity: {capacity}  Queued events: (\d+)", bus)
+                assert count and int(count[1]) <= 128, bus
+                assert ("No touchscreen is attached." in bus) == (not fitted), bus
+                assert "without a selector" in command("touch bus display")
+                assert "no panel power, reset or backlight controls" in command("touch panel power")
+                assert "touch status, bus," in command("touch help")
                 if not fitted:
                     assert "No touchscreen is attached." in command("touch")
                     assert "No touchscreen is attached." in command("touch points")
@@ -63,7 +76,14 @@ def run(package, client, keep):
                 while "id=7 up raw=8,9" not in command("touch trace"):
                     assert time.monotonic() < deadline, "The scheduled touch stream did not finish."
                     time.sleep(.5)
-    print("PASS guest touch status, points, trace, rotated payload input, saved axes and detached boot.")
+                while "Contact capacity: 0" not in command("touch bus"):
+                    assert time.monotonic() < deadline, "The guest did not observe the device detach."
+                    time.sleep(.5)
+                trace = command("touch trace")
+                assert re.search(r"id=3 down raw=72,81.*?cancel-all", trace, re.S), trace
+                command("touch bus")
+                assert command("touch trace") == trace
+    print("PASS touch bus, points, trace, rotated payload input, hot unplug and saved axes on restart.")
 
 
 if __name__ == "__main__":

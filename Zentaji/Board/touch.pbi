@@ -153,8 +153,21 @@ Procedure ZtAxes()
 EndProcedure
 
 Procedure ZtCommand()
- Protected i.i,start.i,seconds.i=15,deadline.q
+ Protected i.i,start.i,seconds.i=15,deadline.q,capacity.i,queued.i
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
+ If WordIs("bus")
+  If gLine[gPos]<>0 : PrintN("!! Zentaji has one touch input path. Use touch bus without a selector.") : ProcedureReturn : EndIf
+  If ztSupported=0 : PrintN("Touch bus: TCH1 input unavailable.") : ProcedureReturn : EndIf
+  capacity=ZtCapacity() : queued=PeekQ(#ZEN_INPUT+$210)
+  Print("Touch bus: TCH1 at ") : PutHexN(#ZEN_INPUT+$200,16) : PrintN(", input IRQ 14.")
+  If capacity=0 : PrintN("No touchscreen is attached.") : EndIf
+  Print("Contact capacity: ") : PrintDec(capacity) : Print("  Queued events: ") : PrintDec(queued) : PrintNl()
+  ProcedureReturn
+ EndIf
+ If WordIs("panel")
+  PrintN("!! The host owns the touch panel. Zentaji exposes no panel power, reset or backlight controls.")
+  ProcedureReturn
+ EndIf
  If WordIs("axes") : ZtAxes() : ProcedureReturn : EndIf
  If WordIs("test")
   If gLine[gPos]<>0 : PrintN("!! touch test takes no arguments.") : ProcedureReturn : EndIf
@@ -188,6 +201,6 @@ Procedure ZtCommand()
   Print("Zentaji touchscreen. Simultaneous contacts: ") : PrintDec(ZtCapacity()) : PrintNl()
   ZtAxes()
  Else
-  PrintN("Use touch status, points [seconds], trace, test, or axes [swap invert-x invert-y].")
+  PrintN("Use touch status, bus, points [seconds], trace, test, or axes [swap invert-x invert-y].")
  EndIf
 EndProcedure
