@@ -200,7 +200,10 @@ Global Dim avkCbDescBindingCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDescPushBytes.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDescType.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkCbDescStages.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkCbPushBytes.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+; A recording may initialize the four fragment words in any order.
+#ANVIL_VK_PUSH_BYTES = 16
+#ANVIL_VK_ALL_PUSH_WORDS = (1 << (#ANVIL_VK_PUSH_BYTES / 4)) - 1
+Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
 ; Dynamic viewport is command-buffer state just like dynamic scissor. Only an
 ; origin-zero, positive whole-pixel viewport with depth 0..1 is accepted.
@@ -327,7 +330,10 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\indexBuffer = indexBuffer
   avkRecordedDraw[s]\indexOffset = indexOffset
   avkRecordedDraw[s]\indexType = indexType
-  avkRecordedDraw[s]\pushBytes = avkCbPushBytes[c]
+  avkRecordedDraw[s]\pushBytes = 0
+  If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
+    avkRecordedDraw[s]\pushBytes = #ANVIL_VK_PUSH_BYTES
+  EndIf
   avkRecordedDraw[s]\viewportX = viewportX
   avkRecordedDraw[s]\viewportY = viewportY
   avkRecordedDraw[s]\viewportW = viewportW
@@ -1656,7 +1662,7 @@ Procedure.i avkCbClear(c.i)
   avkCbDescSetCount[c] = 0
   avkCbDescBindingCount[c] = 0
   avkCbDescPushBytes[c] = 0
-  avkCbPushBytes[c] = 0
+  avkCbPushMask[c] = 0
   avkCbScissorSet[c] = 0
   avkCbViewportSet[c] = 0
   avkCbScissorX[c] = 0

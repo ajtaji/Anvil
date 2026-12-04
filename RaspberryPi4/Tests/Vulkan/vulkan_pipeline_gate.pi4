@@ -1190,7 +1190,8 @@ Procedure.i Main()
   vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, pipeB)
   bufHandle = buf : bufOffset = 0
   vkCmdBindVertexBuffers(cmd, 0, 1, @bufHandle, @bufOffset)
-  vkCmdPushConstants(cmd, layB, #VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, @pgPush[0])
+  vkCmdPushConstants(cmd, layB, #VK_SHADER_STAGE_FRAGMENT_BIT, 8, 8, @pgPush[2])
+  vkCmdPushConstants(cmd, layB, #VK_SHADER_STAGE_FRAGMENT_BIT, 0, 12, @pgPush[0])
   vkCmdDraw(cmd, 3, 1, 0, 0)
   vkCmdEndRenderPass(cmd)
   pgPut(326, vkEndCommandBuffer(cmd))
@@ -2720,7 +2721,7 @@ Procedure.i Main()
     vkCmdBindDescriptorSets(cmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, layMixedNoPush, 0, 1, @dsetArray, 0, 0)
     pgPut(389, vkEndCommandBuffer(cmd))
     vkResetCommandBuffer(cmd, 0) : vkBeginCommandBuffer(cmd, @bi)
-    avkCbPushBytes[avkCmdSlot(cmd)] = 16
+    avkCbPushMask[avkCmdSlot(cmd)] = #ANVIL_VK_ALL_PUSH_WORDS
     avkCbPushWord[(avkCmdSlot(cmd) * 4) + 0] = #PG_POISON
     vkCmdPushConstants(cmd, layMixedNoPush, #VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, @pgPush[0])
     pgPut(390, vkEndCommandBuffer(cmd))

@@ -76,9 +76,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 ; Chrome keeps three ordinary pipelines and lazily adds indexed outline/fill.
 #ANVIL_VK_MAX_PIPELINES = 5
 
-; The push-constant block this slice carries: one four-component colour.
-#ANVIL_VK_PUSH_BYTES = 16
-
 ; ----------------------------------------------------------------------
 ;  BUFFERS
 ; ----------------------------------------------------------------------
@@ -3100,7 +3097,8 @@ EndProcedure
 Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offset.i, size.i, *values)
   Define c.i
   Define lay.i
-  Define k.i
+  Define wordIndex.i
+  Define byteIndex.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdPushConstants was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
@@ -3127,16 +3125,21 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants was given stage flags other than VK_SHADER_STAGE_FRAGMENT_BIT alone (Anvil code -20001, stage mismatch); the flags must be exactly the stages the layout's range declares, and that range is the fragment stage.")
     ProcedureReturn
   EndIf
-  If offset <> 0 Or size <> #ANVIL_VK_PUSH_BYTES Or *values = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants was given other than the whole sixteen-byte block at offset zero (Anvil code -20001, invalid push range); a partial update would leave the rest of the block holding whatever the last pipeline left, and this slice does not keep it.")
+  If *values = 0 Or offset < 0 Or offset >= #ANVIL_VK_PUSH_BYTES Or size <= 0 Or size > #ANVIL_VK_PUSH_BYTES Or (offset & 3) <> 0 Or (size & 3) <> 0
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants received an invalid source or range (Anvil code -20001). Supply data and a nonempty four-byte-aligned range within the sixteen-byte fragment block.")
     ProcedureReturn
   EndIf
-  k = 0
-  While k < 4
-    avkCbPushWord[(c * 4) + k] = PeekL(*values + (k * 4)) & $FFFFFFFF
-    k = k + 1
+  If size > #ANVIL_VK_PUSH_BYTES - offset
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants extends beyond the fragment block (Anvil code -20001). Check that the offset and size fit the declared range.")
+    ProcedureReturn
+  EndIf
+  byteIndex = 0
+  While byteIndex < size
+    wordIndex = (offset + byteIndex) / 4
+    avkCbPushWord[(c * 4) + wordIndex] = PeekL(*values + byteIndex) & $FFFFFFFF
+    avkCbPushMask[c] = avkCbPushMask[c] | (1 << wordIndex)
+    byteIndex = byteIndex + 4
   Wend
-  avkCbPushBytes[c] = #ANVIL_VK_PUSH_BYTES
 EndProcedure
 
 Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
@@ -3260,8 +3263,8 @@ Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstV
     EndIf
     k = k + 1
   Wend
-  If avkPipeUsesPush[p] <> 0 And avkCbPushBytes[c] <> #ANVIL_VK_PUSH_BYTES
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a pipeline whose fragment shader reads the push-constant block, and no push constants were recorded (Anvil code -20004, push constants not set); call vkCmdPushConstants before the draw, because an unset block would be whatever the memory happened to hold.")
+  If avkPipeUsesPush[p] <> 0 And avkCbPushMask[c] <> #ANVIL_VK_ALL_PUSH_WORDS
+    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw requires the complete fragment push-constant block (Anvil code -20004). Set all four words before drawing with this shader.")
     ProcedureReturn
   EndIf
   ; A UNIFORM COLOUR NEEDS A SET BOUND AND THAT SET'S BINDING WRITTEN.
@@ -3496,7 +3499,7 @@ Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, 
     sx = avkPipeScissorX[p] : sy = avkPipeScissorY[p]
     sw = avkPipeScissorW[p] : sh = avkPipeScissorH[p]
   EndIf
-  If avkPipeUsesPush[p] <> 0 And avkCbPushBytes[c] <> #ANVIL_VK_PUSH_BYTES
+  If avkPipeUsesPush[p] <> 0 And avkCbPushMask[c] <> #ANVIL_VK_ALL_PUSH_WORDS
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed is missing the push-constant block its fragment shader reads (Anvil code -20004, push constants not set); set the complete block first.")
     ProcedureReturn
   EndIf
@@ -3818,7 +3821,7 @@ Procedure.i avkDrawSubmit(c.i)
     avkDrawRecord\scissorX = avkPipeScissorX[p] : avkDrawRecord\scissorY = avkPipeScissorY[p]
     avkDrawRecord\scissorW = avkPipeScissorW[p] : avkDrawRecord\scissorH = avkPipeScissorH[p]
   EndIf
-  If avkCbPushBytes[c] = #ANVIL_VK_PUSH_BYTES
+  If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
     avkDrawRecord\pushBase = @avkPushStage[0]
     avkDrawRecord\pushBytes = #ANVIL_VK_PUSH_BYTES
   Else

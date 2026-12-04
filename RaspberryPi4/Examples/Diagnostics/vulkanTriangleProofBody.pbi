@@ -1602,13 +1602,13 @@ CompilerIf #VTP_LIST_PROOF
   vkCmdDraw(cmd, 6, 1, 0, 0)
   ; 1: opaque green overlap. The order-only probe must read green.
   PokeL(@vtpPush[0] + 0, #VTP_F_ZERO) : PokeL(@vtpPush[0] + 4, #VTP_F_ONE)
-  vkCmdPushConstants(cmd, layA, #VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, @vtpPush[0])
+  vkCmdPushConstants(cmd, layA, #VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8, @vtpPush[0])
   vkCmdDraw(cmd, 6, 1, 6, 0)
   ; 2: half-alpha blue source-over green.
   vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, pipeC)
   PokeL(@vtpPush[0] + 4, #VTP_F_ZERO) : PokeL(@vtpPush[0] + 8, #VTP_F_ONE)
   PokeL(@vtpPush[0] + 12, #VTP_SOURCE_ALPHA)
-  vkCmdPushConstants(cmd, layA, #VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, @vtpPush[0])
+  vkCmdPushConstants(cmd, layA, #VK_SHADER_STAGE_FRAGMENT_BIT, 4, 12, @vtpPush[0] + 4)
   vkCmdDraw(cmd, 6, 1, 12, 0)
   ; 3: a distinct half-alpha red push over the preceding result.
   PokeL(@vtpPush[0] + 0, #VTP_F_ONE) : PokeL(@vtpPush[0] + 8, #VTP_F_ZERO)
@@ -1700,7 +1700,9 @@ CompilerIf #VTP_LIST_PROOF
     vtpPut(#VTP_S_STATUS2, #VTP_ERR_NO_JOBS)
   ElseIf AnvilVkV3dLastViewportTransitionCount() <> 1 Or AnvilVkV3dLastBlendTransitionCount() <> 3 Or AnvilVkV3dLastVaryingTransitionCount() <> 3
     vtpPut(#VTP_S_STATUS2, #VTP_ERR_VIEWPORT_PACKET)
-  ElseIf AnvilVkV3dLastCacheInputRangeCount() <> 18 Or AnvilVkV3dLastCacheMergedRangeCount() <> 13 Or AnvilVkV3dLastResourceCacheRangeCount() <> 0
+  ; The six growing ranges of the same vertex binding coalesce during
+  ; admission. The twelve per-draw shader ranges then bring the count to 13.
+  ElseIf AnvilVkV3dLastCacheInputRangeCount() <> 13 Or AnvilVkV3dLastCacheMergedRangeCount() <> 13 Or AnvilVkV3dLastResourceCacheRangeCount() <> 0
     vtpPut(#VTP_S_STATUS2, #VTP_ERR_V3D_FAULT)
   Else
     vtpPut(#VTP_S_STATUS2, #VTP_OK)

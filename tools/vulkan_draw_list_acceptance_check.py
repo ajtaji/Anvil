@@ -100,7 +100,7 @@ def check_report(path: Path) -> int:
         17: PROBES[0][1], 18: PROBES[1][1], 19: PROBES[2][1],
         20: PROBES[3][1], 21: PROBES[4][1], 22: PROBES[5][1],
         23: PROBES[6][1], 24: PROBES[7][1],
-        25: 18, 26: 13, 27: 0, 28: 6,
+        25: 13, 26: 13, 27: 0, 28: 6,
         # V3D_ERR_VCDI is the documented benign VCD-idle state seen by every
         # healthy BCM2711 graphics run; every other ERR_STAT bit is forbidden.
         33: 0, 34: 0x1000, 35: 0x1000, 36: 0, 37: 0,
@@ -156,7 +156,7 @@ def main() -> int:
         if args.self_test:
             r = [0] * 64
             for slot, value in {
-                0: MAGIC, 1: 0, 4: 0, 25: 18, 26: 13, 27: 0, 28: 6,
+                0: MAGIC, 1: 0, 4: 0, 25: 13, 26: 13, 27: 0, 28: 6,
                 29: 7, 30: 8, 31: 11, 32: 12, 34: 0x1000, 35: 0x1000,
                 40: 0, 41: 0,
                 42: 6, 43: 6, 47: 1, 48: 1, 50: 1, 52: 6, 54: 1,
