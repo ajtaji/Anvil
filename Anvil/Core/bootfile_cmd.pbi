@@ -39,6 +39,17 @@
 ;  file still calls them by the same names.
 ; ======================================================================
 
+; The countdown writes the settings table before entering the payload.
+; Retain a complete value independently of that table and the path parser.
+Global Dim gPmfName.b[#SET_VAL_STRIDE]
+
+Procedure PmfKeepBootName(*path, length.i)
+  Define i.i
+  For i = 0 To length
+    gPmfName[i] = PeekA(*path + i)
+  Next
+EndProcedure
+
 Procedure.i PmfDelay()
   Define d.i
   d = PmfDecOf(SettingsGet(PmfKeyDelay()), #PMF_DELAY_DEFAULT)
@@ -111,8 +122,6 @@ EndProcedure
 ; ======================================================================
 Procedure BootFileWait()
   Define nm.i
-  Define i.i
-  Define c.i
   Define fails.i
   Define maxf.i
   Define secs.i
@@ -170,16 +179,7 @@ Procedure BootFileWait()
   ; into the settings table, and PmfSetFails below calls SettingsSet,
   ; which rewrites that table - so the name would move, or be overwritten,
   ; between here and the load that uses it.
-  i = 0
-  While i < 30
-    c = PeekA(nm + i)
-    gPmfName[i] = c
-    If c = 0
-      Break
-    EndIf
-    i = i + 1
-  Wend
-  gPmfName[30] = 0
+  PmfKeepBootName(nm, StrLenZ(nm))
 
   ; --- THE REBOOT-LOOP GUARD, before anything is attempted -------------
   fails = PmfFails()

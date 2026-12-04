@@ -3,7 +3,6 @@
 ; image hash, target validation, interruption and failed-boot limit.
 Procedure CmdFileAutoboot()
  Protected savedPos.i=gPos,n.i,i.i,bytes.i,headerBytes.i,entry.i
- Protected *name
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt
  If gWordLen=0 Or WordIs("status")<>0 Or WordIs("clear")<>0
   SkipSpace()
@@ -19,12 +18,16 @@ Procedure CmdFileAutoboot()
   EndIf
   PrintN("Use autoboot file NAME.PMF, autoboot status, autoboot clear, or autoboot 0.") : ProcedureReturn
  EndIf
- *name=ArgWord()
- If *name=0 Or ArgWord()<>0 : PrintN("!! autoboot file needs a single guest PMF filename.") : ProcedureReturn : EndIf
- While n<=30 And PeekA(*name+n)<>0 : n=n+1 : Wend
- If n=0 Or n>30 : PrintN("!! the boot filename must fit 30 bytes.") : ProcedureReturn : EndIf
+ n=ParseStoragePath() : SkipSpace()
+ If n<=0 Or gLine[gPos]<>0
+  PrintN("!! autoboot file expects one storage path. Quote paths that contain spaces.") : ProcedureReturn
+ EndIf
+ If n>#SET_VAL_MAX
+  Print("!! the boot path exceeds the saved settings limit of ") : PrintDec(#SET_VAL_MAX) : PrintN(" bytes.") : ProcedureReturn
+ EndIf
+ PmfKeepBootName(@gName[0],n)
  If HwStorageUp()=0 : PrintN("!! the boot medium is unavailable.") : ProcedureReturn : EndIf
- If HwFileOpen(*name)=0 : PrintN("!! the boot target could not be opened.") : ProcedureReturn : EndIf
+ If HwFileOpen(@gPmfName[0])=0 : PrintN("!! the boot target could not be opened.") : ProcedureReturn : EndIf
  bytes=HwFileSize() : headerBytes=bytes
  If headerBytes>#PMF_HDR_LEN_V2 : headerBytes=#PMF_HDR_LEN_V2 : EndIf
  If headerBytes<#PMF_HDR_LEN_V1
@@ -37,10 +40,10 @@ Procedure CmdFileAutoboot()
  If PmfCheckHeader(bytes)=0 : ProcedureReturn : EndIf
  If PmfCheckPlacement()=0 : ProcedureReturn : EndIf
  If SettingsLoad()=0 And SettingsLastError()<>#SET_ERR_NO_FILE : SettingsSayWhyNot() : ProcedureReturn : EndIf
- If SettingsSet(PmfKeyFile(),*name)=0 : SettingsSayWhyNot() : ProcedureReturn : EndIf
+ If SettingsSet(PmfKeyFile(),@gPmfName[0])=0 : SettingsSayWhyNot() : ProcedureReturn : EndIf
  ; Commit the selected file and its fresh failure counter in one save.
  If PmfSetFails(0)=0
   SettingsSayWhyNot() : SettingsLoad() : ProcedureReturn
  EndIf
- Print("Autoboot target saved: ") : UartWriteStr(*name) : PrintNl()
+ Print("Autoboot target saved: ") : UartWriteStr(@gPmfName[0]) : PrintNl()
 EndProcedure

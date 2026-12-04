@@ -300,12 +300,6 @@ Global gPmfStack.i
 Global gPmfReserved.i
 Global gPmfExtReservedOk.i
 
-; The name of the file being booted, copied out of the line editor's
-; buffer. gLine is overwritten by the next ReadLine, and the settings
-; store hands back a pointer into its own table which a later SettingsSet
-; would move, so neither may be held across the load.
-Global Dim gPmfName.b[32]
-
 ; ======================================================================
 ;  Small readers. Byte at a time with PeekA, never a wide Peek.
 ;
