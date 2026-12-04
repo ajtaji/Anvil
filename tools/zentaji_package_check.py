@@ -6,6 +6,7 @@ no host compiler or Python CPU/device model.
 import argparse
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -190,14 +191,22 @@ def check_screen_commands(command):
         assert "FFFF0000000C0010: 0000000000000001" in command(power)
 
 
-def check_machine_diagnostics(client, transcript):
+def check_startup_utc(reply, launch_time):
+    stamp = re.search(r"(?m)^(\d\d/\d\d/\d{4} \d\d:\d\d:\d\d [AP]M)  \[hardware RTC,", reply)
+    assert stamp and "zone: UTC" in reply, reply
+    guest = datetime.strptime(stamp[1], "%m/%d/%Y %I:%M:%S %p").replace(tzinfo=timezone.utc)
+    assert int(launch_time) - 1 <= guest.timestamp() <= time.time() + 1, reply
+    return guest.isoformat()
+
+
+def check_machine_diagnostics(client, transcript, ram_bytes=256 << 20):
     def command(line):
         reply = client.command(line).decode("ascii")
         transcript.append(reply)
         return reply
 
     table = command("mmio FFFF000000010018")
-    assert "FFFF000000010018: 0000000010000000" in table, table
+    assert f"FFFF000000010018: {ram_bytes:016X}" in table, table
     uart = command("mmio FFFF000000100000 2")
     assert "FFFF000000100000: 0000000000010011" in uart, uart
     assert "FFFF000000100008: " in uart, uart
@@ -542,6 +551,7 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
 
     def boot(label, commands):
         verify()
+        launch_time = time.time()
         # A detached Windows child can retain inherited pipe handles. Observe
         # the launcher's process exit, not EOF on a pipe the emulator may own.
         launch_log = keep / (label + "-launcher.log")
@@ -571,6 +581,10 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
             transcript.append(startup)
             assert "Zentaji boot ROM v1" in startup and "Type help for the available commands." in startup
             assert f"build {manifest['anvil_build']} " in startup
+            if label == "first" and "--host-rtc" in (folder / "Start-Zentaji.cmd").read_text():
+                reply = client.command("time").decode("ascii")
+                transcript.append(reply)
+                result["headless_utc"] = check_startup_utc(reply, launch_time)
             if label in ("first", "second") and manifest["anvil_build"] >= 109:
                 def profile_command(line):
                     reply = client.command(line).decode("ascii")
@@ -623,10 +637,10 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
             if transfers and label == "first":
                 result["file_transfer"] = check_file_transfer(client, transcript, keep)
             if diagnostics and label == "second":
-                result["machine_diagnostics"] = check_machine_diagnostics(client, transcript)
+                result["machine_diagnostics"] = check_machine_diagnostics(client, transcript, manifest["ram_bytes"])
                 result["colour_bar_pixels"] = check_colour_bars(client, transcript)
             if loaders and label == "second":
-                result["serial_loaders"] = check_serial_loaders(client, transcript)
+                result["serial_loaders"] = check_serial_loaders(client, transcript, manifest["ram_bytes"])
             if memory and label == "second":
                 result["memory"] = check_memory_commands(client, transcript, container)
             if automation and label == "second":

@@ -20,7 +20,7 @@ case "${1:-}" in
   '') mode=(--quit) ;;
   --stats) mode=(--quit --stats) ;;
   --gpu-info) mode=() ;;
-  --headless) mode=(--headless --live --live-seconds 600 --max 300000000000) ;;
+  --headless) mode=(--headless --live --host-rtc --live-seconds 600 --max 300000000000) ;;
   *) echo 'Usage: ./start-zentaji.sh [--radios] [--headless | --stats | --gpu-info]' >&2; exit 2 ;;
 esac
 (( $# <= 1 )) || exit 2
@@ -105,7 +105,8 @@ The launcher creates data.img on the first run. Keep it to preserve your work.
 Automation can use ./start-zentaji.sh --headless. The terminal prints
 SERIAL_LISTEN with the allocated loopback port. From a second Linux terminal:
   python3 zen_console.py --port PORT --command "version"
-The headless session has a 600-second limit. Ordinary window runs use halt.
+The headless session starts the guest clock from the host's current UTC for
+certificate validation and has a 600-second limit. Ordinary window runs use halt.
 For display diagnostics, ./start-zentaji.sh --stats prints the driver and
 GPU capabilities, followed by machine and presentation timings. Use
 ./start-zentaji.sh --gpu-info to check capabilities without starting Anvil.

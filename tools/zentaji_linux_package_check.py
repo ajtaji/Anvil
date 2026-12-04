@@ -16,9 +16,9 @@ import zlib
 from zentaji_web_peer import check_payload_peers, wait_zentaji_lease, web_test_identity, web_test_peer
 
 
-def verify(archive, probe, evidence):
+def verify(archive, probe, evidence, diagnostics=False):
     from pmfshot import decode, png
-    from zentaji_package_check import screen_check_bgra
+    from zentaji_package_check import check_machine_diagnostics, check_startup_utc, screen_check_bgra
 
     evidence.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="zentaji tester ", dir=Path.home()) as temporary:
@@ -53,6 +53,7 @@ def verify(archive, probe, evidence):
                 launch = [folder / "start-zentaji.sh"]
                 if boot == "first":
                     launch.append("--headless")
+                launch_time = time.time()
                 process = subprocess.Popen(launch, cwd=folder,
                                            stdout=log, stderr=subprocess.STDOUT)
                 try:
@@ -77,6 +78,8 @@ def verify(archive, probe, evidence):
                         assert expected.encode() in reply, (line, reply[-1200:])
                         return reply.decode("ascii")
 
+                    if boot == "first" and "--host-rtc" in (folder / "start-zentaji.sh").read_text():
+                        result["headless_utc"] = check_startup_utc(command("time", "zone: UTC"), launch_time)
                     wait_zentaji_lease(lambda line: command(line, "Zentaji Ethernet"))
                     command("dns localhost", "10.0.2.2")
                     if boot == "first":
@@ -118,6 +121,12 @@ def verify(archive, probe, evidence):
                             command("boot PAYNET.PMF", "$4E455400" + token.hex().upper())
                             assert server.requests == [("/payload", "localhost", "HTTP")]
                         result["persistent_network_program"] = True
+                        if diagnostics:
+                            replies = []
+                            try:
+                                result["machine_diagnostics"] = check_machine_diagnostics(console, replies, 128 << 20)
+                            finally:
+                                transcript.write("".join(replies).encode("ascii"))
                     console.socket.sendall(b"halt\r")
                     console.socket.settimeout(30)
                     stopped = bytearray()
@@ -151,5 +160,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("archive", "probe", "evidence"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="Exercise MMIO, baud, Vulkan and screen commands on the 128 MiB Linux profile")
     args = parser.parse_args()
-    verify(args.archive.resolve(), args.probe.resolve(), args.evidence.resolve())
+    verify(args.archive.resolve(), args.probe.resolve(), args.evidence.resolve(), args.diagnostics)

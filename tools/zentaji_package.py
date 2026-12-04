@@ -57,7 +57,7 @@ $a=@($machine,'--fast','--window-size','1024x768','--serial-listen','0');
 $window=@{NoNewWindow=$true};
 if ($modes -contains '--headless') {
   $window=@{WindowStyle='Hidden'};
-  $a+=@('--headless','--live','--live-seconds','300','--max','4000000000','--screenshot','screen.png')
+  $a+=@('--headless','--live','--host-rtc','--live-seconds','300','--max','4000000000','--screenshot','screen.png')
 };
 $child=Start-Process -FilePath (Join-Path $p 'zenwin.exe') -WorkingDirectory $p -ArgumentList $a @window -RedirectStandardOutput (Join-Path $p 'zentaji.log') -RedirectStandardError (Join-Path $p 'zentaji-errors.log') -PassThru;
 [IO.File]::WriteAllText((Join-Path $p 'zentaji.pid'),[string]$child.Id);
@@ -130,9 +130,9 @@ zentaji.log reports SERIAL_LISTEN 127.0.0.1 PORT UART0. Use that PORT:
   python zen_console.py --port PORT --command "echo READY" --expect-line READY
 The listener accepts one local client at a time. No network port is forwarded
 to other computers. NAT is attached for guest networking commands.
-Start-Zentaji.cmd --headless uses the same machine without opening its window;
-it stops after five minutes if the guest has not halted. Its RTC retains the
-headless fixture epoch; host UTC seeding belongs to visible launches.
+Start-Zentaji.cmd --headless starts the guest clock from the host's current UTC
+so automated TLS connections can validate certificate dates immediately.
+The headless session stops after five minutes if the guest has not halted.
 
 VERIFICATION AND DIAGNOSTICS
 The package.cat catalog covers immutable distribution files, including the
