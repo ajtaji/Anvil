@@ -12,6 +12,7 @@ Global Dim zeTxSpace.a[#ZEN_ETH_TX*16+15]
 Global Dim zeRxSpace.a[#ZEN_ETH_RX*16+15]
 Global Dim zeTxBytes.a[#ZEN_ETH_FRAME]
 Global Dim zeRxBytes.a[#ZEN_ETH_RX*#ZEN_ETH_SLOT]
+Global zeLinkGeneration.i
 Global Dim gEthMac.a[6]
 Global gEthMacKnown.i,gEthMacFirmware.i
 Global zeOpen.i,zeRam.i,zeTx.i,zeRx.i,zeTxTail.i,zeRxNext.i,zeRxTail.i
@@ -72,6 +73,8 @@ Procedure.i ZentajiEthernetOpen()
   ProcedureReturn 0
  EndIf
  zeOpen=1
+ zeLinkGeneration=zeLinkGeneration+1
+ If zeLinkGeneration<1 : zeLinkGeneration=1 : EndIf
  PokeQ(#ZEN_ETH_BASE+$80,zeRxTail)
  ProcedureReturn ZentajiEthernetOwned()
 EndProcedure

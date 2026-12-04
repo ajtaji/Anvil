@@ -939,7 +939,10 @@ EndProcedure
 ; packet while this receive scratch is live, and answers 1 when the
 ; datagram was its own.
 Global *gNetUdpSvcHook = 0
-Global *gNetUdp6SvcHook = 0
+Procedure.i NetUdp6Unclaimed(kind.i)
+  ProcedureReturn 0
+EndProcedure
+Global *gNetUdp6SvcHook = @NetUdp6Unclaimed
 Global *gNetDatagramHook = 0
 Procedure NetServiceSetDatagramHook(*fn)
   *gNetDatagramHook=*fn

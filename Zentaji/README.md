@@ -956,8 +956,15 @@ and SHA-256. The `readback` command can verify the deposited bytes over UART.
 The shared UDP console is available on guest port 5555 once Anvil has a
 lease. A machine description line such as `forward udp 15555 5555 127.0.0.1`
 allows a local UDP client to send commands. The serial console is available
-throughout, including when Ethernet is detached. This composition supports
-IPv4. The emulator's host-socket device is a separate interface.
+throughout, including when Ethernet is detached.
+
+`net ipv6` shows link-local configuration, neighbor discovery, and the last
+echo result. On a live machine with host entropy, wait for `link-local ready`,
+then run `net ipv6 ping <assigned-source> fe80::2` with the address from that
+report. The virtual Ethernet peer answers discovery and echo locally. Poll
+`net ipv6` for echo state 4 and the job number. With the default MAC the
+assigned source is `fe80::5054:ff:fe12:3456`. The upstream NAT provides IPv4
+connectivity. The emulator's host-socket device is a separate interface.
 
 ## Board storage lifecycle
 

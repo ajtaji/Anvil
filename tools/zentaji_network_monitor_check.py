@@ -44,7 +44,42 @@ def check_crypto_vectors(client, log):
     return text
 
 
-def check_net_commands(client, transcript, port):
+def check_ipv6_commands(command):
+    from ipaddress import IPv6Address
+
+    def wait_report(marker, timeout=45):
+        deadline = time.monotonic() + timeout
+        while True:
+            reply = command("net ipv6", "IPv6 echo state")
+            if marker in reply:
+                return reply
+            if time.monotonic() >= deadline:
+                raise AssertionError((marker, reply))
+            time.sleep(0.25)
+
+    # The fixture uses Ethernet MAC 52:54:00:12:34:56.
+    ready = wait_report("link-local ready")
+    row = re.search(r"IPv6 on Zentaji Ethernet: (\S+)", ready)
+    assert row and IPv6Address(row[1]) == IPv6Address("fe80::5054:ff:fe12:3456"), ready
+    command("net ipv6 ping", "net ipv6 ping <assigned-source> <destination>")
+    command("net ipv6 ping fe80::1234 fe80::2", "IPv6 echo refused")
+    previous = int(re.search(r", job (\d+)", ready)[1])
+    for attempt in range(2):
+        command(f"net ipv6 ping {row[1]} fe80::2", "IPv6 echo queued")
+        done = wait_report("IPv6 echo state 4,")
+        assert f"job {previous + attempt + 1}" in done, done
+        assert re.search(r"neighbor (?:fe80::2|FE80::2) state", done, re.I), done
+    command(f"net ipv6 ping {row[1]} fe80::3", "IPv6 echo queued")
+    command("net down", "has been stopped")
+    closed = command("net ipv6", "IPv6 echo state -886,")
+    assert "IPv6 on " not in closed and "  neighbor " not in closed, closed
+    command("net up", "10.0.2.15")
+    wait_report("link-local ready")
+    command(f"net ipv6 ping {row[1]} fe80::2", "IPv6 echo queued")
+    assert f"job {previous + 4}" in wait_report("IPv6 echo state 4,")
+
+
+def check_net_commands(client, transcript, port, live_entropy=True):
     """Verify link control and the bytes a forwarded TCP connection puts in guest RAM."""
     from anvil import read_map
     from anvil_readback import parse_readback
@@ -67,7 +102,10 @@ def check_net_commands(client, transcript, port):
     command("net down", "Nothing was running")
     command("net up", "10.0.2.15")
     command("net link wired", "Pinned to")
-    command("net ipv6", "IPv6 service is not active")
+    if live_entropy:
+        check_ipv6_commands(command)
+    else:
+        command("net ipv6 ping fe80::1 fe80::2", "IPv6 echo refused")
     command("net dns bad", "nothing was changed")
 
     data = bytes((i * 19 + 31) % 256 for i in range(1703))
@@ -296,7 +334,7 @@ def main():
 
     def boot(attached, no_entropy=False):
         label = "no-entropy" if no_entropy else ("nat" if attached else "disconnected")
-        live_entropy = attached and not no_entropy and (probe is not None or args.web)
+        live_entropy = attached and not no_entropy and (probe is not None or args.web or args.exchange)
         folder = output / label
         if args.sign_script and folder.exists() and any(folder.iterdir()):
             raise ValueError(f"Choose a fresh directory for signed fixture evidence: {folder}")
@@ -560,7 +598,7 @@ def main():
                     if args.exchange:
                         client.prompt()  # echo also mirrored its prompt to the UART
                         result["exchange"] = check_exchange(command, client, port, folder)
-                        result["net_commands"] = check_net_commands(client, transcript, recv_port)
+                        result["net_commands"] = check_net_commands(client, transcript, recv_port, live_entropy)
                 # The network command's prompt is mirrored over serial too.
                 if not args.exchange:
                     client.prompt()

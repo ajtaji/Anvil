@@ -27,7 +27,6 @@ EndProcedure
 
 XIncludeFile "Zentaji/Board/ethernet.pbi"
 #ANVIL_NET_USE_BOARD_CLOCK=1
-#ANVIL_NET_IPV4_ONLY=1
 #ANVIL_LINK_SYNCHRONOUS=1
 #ANVIL_NET_NO_LINKLOCAL=1
 XIncludeFile "Anvil/Network/net.pbi"
@@ -68,6 +67,21 @@ EndProcedure
 Procedure.i HwLinkReady(kind.i)
  ProcedureReturn Bool(kind=#HW_LINK_WIRED And ZentajiEthernetCarrier()<>0 And ZentajiEthernetOwned()<>0)
 EndProcedure
+Procedure.i ZentajiIPv6Generation(kind.i)
+ If HwLinkReady(kind)=0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn zeLinkGeneration
+EndProcedure
+Procedure.i ZentajiIPv6Prepare(kind.i,generation.i,address.i)
+ ; RX descriptors accept complete Ethernet frames, including multicast.
+ If address=0 Or generation<1 Or generation<>ZentajiIPv6Generation(kind) : ProcedureReturn -801 : EndIf
+ ProcedureReturn 1
+EndProcedure
+
+Procedure ZentajiNetworkTick()
+ IPv6ServiceTick()
+ UdpServiceAdvance()
+EndProcedure
+
 Procedure.i HwLinkName(kind.i)
  If kind=#HW_LINK_WIRED : ProcedureReturn "Zentaji Ethernet" : EndIf
  ProcedureReturn "an interface this board does not have"
@@ -169,7 +183,9 @@ Procedure.i HwLinkOpen(needIp.i)
 EndProcedure
 
 Procedure.i HwLinkClose()
+ Protected kind.i
  If ZentajiEthernetClose()=0 : ProcedureReturn 0 : EndIf
+ For kind=1 To #NET_IF_KINDS-1 : IPv6ServiceTick() : Next
  NetDhcpCancel(#HW_LINK_WIRED)
  NetAddressLost(#HW_LINK_WIRED)
  LinkForget()
@@ -218,7 +234,13 @@ Procedure ZentajiNetworkInit()
  LinkTxQueueInit(@zeTracked[0],#ZE_TX_GENERATION)
  LinkTxSetReceiptHooks(@zeSendTracked,@zeTrackedResult)
  NetWaitSetProgressHook(@HwPromptIdleWait)
- NetSetProtocolTickHook(@UdpServiceAdvance)
+ If IPv6ServiceBind(@ZentajiIPv6Generation,@ZentajiIPv6Prepare)=0
+  NetSetIPv6CommandHook(@IPv6ServiceCommand)
+  NetSetIPv6StatusHook(@IPv6ServiceSay)
+ Else
+  PrintN("!! IPv6 service could not bind to Zentaji Ethernet.")
+ EndIf
+ NetSetProtocolTickHook(@ZentajiNetworkTick)
  TcpInit()
  NtpServiceBoot()
  AnvilPromptPumpBind(@ZentajiNetworkPump)
