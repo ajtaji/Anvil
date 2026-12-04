@@ -327,6 +327,24 @@ anvil_zen_sync_fault:
   MFCR r201,EPC
   MFCR r202,EINFO
 anvil_zen_fault_report:
+  ; Only the payload-owning core may record its fault. Keep the captured
+  ; vector, PC and info intact for the raw UART reporter, including on failure.
+  MFCR r16,COREID
+  BNEI r16,0,anvil_zen_fault_uart
+  CALL r24,anvil_zen_run_active
+  BEQI r17,0,anvil_zen_fault_uart
+  ; The armed deadman's watchdog warning precedes a hardware reset. Keep
+  ; ENTERED for timeout diagnosis rather than classifying it as a payload BRK.
+  BNEI r200,14,anvil_zen_run_fault_details
+  LI r19,256
+  BGEU r20,r19,anvil_zen_fault_uart
+anvil_zen_run_fault_details:
+  ST64 r200,[r17+40]
+  ST64 r201,[r17+48]
+  ST64 r202,[r17+56]
+  ADDI r20,r20,2
+  CALL r24,anvil_zen_run_finish
+anvil_zen_fault_uart:
   LIQ r1,anvil_zen_fault_text
   CALL r254,anvil_zen_puts
   OR r1,r200,r0
@@ -522,6 +540,19 @@ LI r12,0
 LI r13,0
 LI r14,0
 LI r15,0
+; Publish the sequence only at the admitted native call. r18 and r1 carry
+; the entry and argument. r16/17/19/23 are volatile at the payload boundary.
+LIQ r16,anvil_zen_run_control
+LD64 r17,[r16]
+CALL r23,anvil_zen_run_bank
+BEQI r17,0,anvil_zen_run_jump
+MFCR r19,TIME
+ST64 r19,[r17+32]
+LD64 r19,[r16+16]
+ST64 r19,[r17]
+ST64 r17,[r16+8]
+ST64 r0,[r16]
+anvil_zen_run_jump:
 CALLR r18,r254
 zen_payload_return:
 LI r16,1
@@ -530,6 +561,13 @@ MFCR r16,STATUS
 BNEI r16,0,zen_payload_bad_context
 MFCR r16,PROT
 BNEI r16,0,zen_payload_bad_protection
+; The protection checks precede every monitor data access after return.
+CALL r24,anvil_zen_run_active
+BEQI r17,0,anvil_zen_run_resume
+ST64 r1,[r17+24]
+ADDI r20,r20,1
+CALL r24,anvil_zen_run_finish
+anvil_zen_run_resume:
 LIQ r16,anvil_zen_payload_save
 ADDI r16,r16,63
 LI r17,-64
@@ -921,10 +959,61 @@ anvil_module_call:
   OR r4,r5,r0
   JR r16
 
+; Stack-free helpers shared by the call, return and fault paths. Bank accepts
+; r16=control and r17=candidate, returns the allowed bank or zero in r17.
+; r19 is scratch and r23 is the link. No candidate is dereferenced here.
+anvil_zen_run_bank:
+  ADDI r19,r16,24
+  BEQ r17,r19,anvil_zen_run_bank_ok
+  LIQ r19,$FFFF000000060100
+  BEQ r17,r19,anvil_zen_run_bank_ok
+  ADDI r19,r19,64
+  BEQ r17,r19,anvil_zen_run_bank_ok
+  LI r17,0
+anvil_zen_run_bank_ok:
+  JR r23
+
+; Active returns r16=control, r17=matching entered bank or zero, r20=flags.
+; Clobbers r19/21/23. r24 is the link. A fault outside a live payload leaves
+; a prior record intact, even on a later boot.
+anvil_zen_run_active:
+  LIQ r16,anvil_zen_run_control
+  LD64 r17,[r16+8]
+  CALL r23,anvil_zen_run_bank
+  BEQI r17,0,anvil_zen_run_active_done
+  LD64 r19,[r16+16]
+  LD64 r21,[r17]
+  BNE r19,r21,anvil_zen_run_inactive
+  LD64 r20,[r17+8]
+  LI r19,255
+  AND r21,r19,r20
+  BEQI r21,1,anvil_zen_run_active_done
+anvil_zen_run_inactive:
+  LI r17,0
+anvil_zen_run_active_done:
+  JR r24
+
+; r16/17 select the checked active record. r20 holds its terminal flags.
+; Publish duration and the caller's details before the terminal state. r1 is
+; preserved for the monitor. r19/21 are scratch and r24 is the link.
+anvil_zen_run_finish:
+  MFCR r19,TIME
+  LD64 r21,[r17+32]
+  SUB r19,r19,r21
+  ST64 r19,[r17+32]
+  ST64 r20,[r17+8]
+  ST64 r0,[r16+8]
+  JR r24
+
 .align 64
 anvil_zen_payload_save:
   .org anvil_zen_payload_save+3160
 .align 16
+anvil_zen_run_control:
+  ; Staged bank, active bank, sequence, and a 64-byte volatile fallback.
+  .org anvil_zen_run_control+88
+.align 16
+  .word $313052524E455A,anvil_zen_run_control
   ; Optional supervisor diagnostic descriptor immediately before the v2 context.
   ; Its magic and address are in monitor-owned memory. Existing v2 users read
   ; only their original 128 bytes; older images have no such descriptor.

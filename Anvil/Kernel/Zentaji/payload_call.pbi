@@ -82,7 +82,13 @@ Procedure.i ZentajiPayloadEnter(context.i,entry.i,argument.i,stack.i,stackBytes.
  *zenPayloadCaller=PeekQ(context+#ZEN_BOOT_PAYLOAD_CALL)
  zenPayloadActive=1
  ZentajiCodeSync()
+ CompilerIf Defined(ANVIL_ZENTAJI_RUN_RECORD,#PB_Constant)
+ ZentajiRunStage(entry)
+ CompilerEndIf
  zenPayloadResult=CallFunctionFast(zenPayloadCaller,entry,argument,stack)
+ CompilerIf Defined(ANVIL_ZENTAJI_RUN_RECORD,#PB_Constant)
+ ZentajiRunLegacyReturn(zenPayloadResult)
+ CompilerEndIf
  *zenPayloadCaller=@ZentajiPayloadUnavailable
  zenPayloadActive=0 : zenPayloadError=0
  ProcedureReturn 1

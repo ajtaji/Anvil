@@ -306,7 +306,8 @@ WHO_NAMES = {0: "the payload asked for it", 1: "the monitor took it on return"}
 # 64-bit register and the interesting half of a returned pointer is the one
 # eight digits would drop.
 RETURN_RE = re.compile(
-    r"The payload returned to the monitor\. Its x0 register held ([0-9A-F]{16})")
+    r"(?:The payload returned to the monitor\. Its x0 register held |"
+    r"(?m:^The payload returned, r1 = \$))([0-9A-F]{16})")
 FATAL_MARKER = "!! Anvil stopped after a processor exception. Record these values;"
 FATAL_MARKER_RE = re.compile(r"(?m)^!! Anvil stopped after a processor exception\. Record these values;$")
 FATAL_HEAD_RE = re.compile(
@@ -448,6 +449,10 @@ def deadman_armed_seconds(text: str, line: str, requested: int) -> int | None:
     body = command_body(text, line)
     if board_refusal(text, line):
         return None
+    native = re.fullmatch(
+        r"Deadman for next payload: ([0-9]+) seconds\. A free secondary supervises the run\.", body.strip())
+    if native:
+        return requested if requested > 0 and int(native[1]) == requested else None
     match = re.search(
         r"(?im)^The deadman watchdog is armed for ([0-9]+) seconds\.$", body)
     if match is None or int(match.group(1)) != requested:
@@ -466,7 +471,14 @@ def deadman_status_seconds(text: str) -> int | None:
     body = command_body(text, "deadman")
     if board_refusal(text, "deadman"):
         return None
-    lines = body.splitlines()
+    lines = body.strip().splitlines()
+    native_lines = lines[:-1] if lines[-1:] == ["The hardware watchdog caused the last machine reset."] else lines
+    if native_lines == ["Deadman is off."]:
+        return 0
+    if len(native_lines) == 1:
+        armed = re.fullmatch(r"Deadman for next payload: ([1-9][0-9]*) seconds\.", native_lines[0])
+        if armed:
+            return int(armed[1])
     if len(lines) < 2:
         return None
     if (lines[0] == "The deadman watchdog is off. A payload that hangs "
@@ -1540,7 +1552,7 @@ def capture_fatal_exception(console: NetConsole, initial: str,
 
 def ask_after_silence(console: NetConsole, args: argparse.Namespace,
                       record: dict, failures: list[str],
-                      before: dict | None, seq_before: int
+                      before: dict | None, seq_before: int, *, prompt_elapsed: float | None = None
                       ) -> tuple[str, int | None]:
     """No return line inside --timeout: find out from the board what happened.
 
@@ -1557,8 +1569,8 @@ def ask_after_silence(console: NetConsole, args: argparse.Namespace,
     says - never "never returned", which is the sentence that was wrong three
     times on 2026-09-16.
     """
-    waited = args.timeout
-    answered = console.at_prompt(timeout=args.ask_seconds)
+    waited = args.timeout if prompt_elapsed is None else prompt_elapsed
+    answered = prompt_elapsed is not None or console.at_prompt(timeout=args.ask_seconds)
     if not answered:
         failures.append(
             f"no return line arrived inside {waited:.0f} s and the board has "
@@ -1611,6 +1623,10 @@ def ask_after_silence(console: NetConsole, args: argparse.Namespace,
             "instead is in the transcript.")
         record["outcome"] = {"kind": "never entered", "run": after["run"]}
         return "never entered", None
+    if after["state"] == LASTRUN_NONE and "Reset history unavailable." in reply:
+        failures.append("The current boot has no run record and retained reset history is unavailable.")
+        record["outcome"] = {"kind": "outcome unknown"}
+        return "outcome unknown", None
     if after["state"] == LASTRUN_NONE:
         failures.append(
             f"no return line arrived inside {waited:.0f} s, and the board's run "
@@ -1630,17 +1646,33 @@ def ask_after_silence(console: NetConsole, args: argparse.Namespace,
               f"{after['x0']:016X}. The payload came back; its line was lost on "
               "the way here.")
         return "return", after["x0"]
+    native = "the Zentaji monitor." in record.get("version", "")
+    if native and after["restarted"]:
+        status = console.command("deadman", 10)
+        cause_known = deadman_status_seconds(status) is not None
+        watchdog_reset = "The hardware watchdog caused the last machine reset." in command_body(status, "deadman").splitlines()
+        record["watchdog_reset"] = watchdog_reset if cause_known else None
+        if after["state"] == LASTRUN_ENTERED and record["watchdog_reset"] is not True:
+            failures.append(f"Run {after['run']} entered its payload and the machine restarted. "
+                            f"The deadman setting at entry was {after['deadman']} seconds. "
+                            "The monitor did not confirm a watchdog reset.")
+            record["outcome"] = {"kind": "restarted", "run": after["run"]}
+            return "restarted", None
     if after["state"] == LASTRUN_EXCEPTION:
         record["outcome"] = {"kind": "processor exception", "run": after["run"],
                              "esr": f"{after['esr']:016X}", "pc": f"{after['pc']:016X}",
                              "far": f"{after['far']:016X}",
                              "restarted": after["restarted"]}
+        cause_label, info_label = ("cause", "info") if native else ("ESR", "FAR")
+        reset = ""
+        if after["restarted"]:
+            reset = "The monitor restarted. "
+            if record.get("watchdog_reset"):
+                reset += "The hardware watchdog caused the latest reset. "
         failures.append(
-            f"run {after['run']} STOPPED AT A PROCESSOR EXCEPTION{took}: ESR="
-            f"{after['esr']:016X} PC={after['pc']:016X} FAR={after['far']:016X}. " + (
-                "The board then reset - the deadman fired, because nothing pets it "
-                "once the monitor has stopped. " if after["restarted"] else "") +
-            "Check PC against the payload's symbols.")
+            f"run {after['run']} STOPPED AT A PROCESSOR EXCEPTION{took}: {cause_label}="
+            f"{after['esr']:016X} PC={after['pc']:016X} {info_label}={after['far']:016X}. "
+            + reset + "Check PC against the payload's symbols.")
         return "processor exception", None
     if after["restarted"]:
         if after["deadman"]:
@@ -2080,7 +2112,12 @@ def run(args: argparse.Namespace) -> int:
             x0 = parse_return_x0(body)
             record["x0"] = None if x0 is None else f"{x0:016X}"
 
-        if why == "prompt" and not has_fatal_marker(body):
+        # On Zentaji the same UART or UDP console can return a fresh ROM
+        # prompt after a watchdog reset. Consult the run record at that
+        # prompt, just as after a lost return line.
+        check_native_record = (not args.twin and before_run is not None
+                               and "the Zentaji monitor." in version)
+        if why == "prompt" and not check_native_record and not has_fatal_marker(body):
             reason = refusal_reason(body, line)
             record["boot_refusal"] = reason
             failures.append(
@@ -2104,7 +2141,8 @@ def run(args: argparse.Namespace) -> int:
                 # that did not arrive; the board is asked what happened.
                 journal.step("asking the board")
                 outcome, x0 = ask_after_silence(
-                    console, args, record, failures, before_run, before)
+                    console, args, record, failures, before_run, before,
+                    prompt_elapsed=record["boot_seconds"] if why == "prompt" else None)
                 if x0 is None:
                     skip_evidence = True
                     journal.step(outcome)

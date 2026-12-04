@@ -427,7 +427,8 @@ MUTANTS = (
      '            if False:\n'),
     ("a missing line is believed again",
      "                outcome, x0 = ask_after_silence(\n"
-     "                    console, args, record, failures, before_run, before)\n",
+     "                    console, args, record, failures, before_run, before,\n"
+     '                    prompt_elapsed=record["boot_seconds"] if why == "prompt" else None)\n',
      "                outcome, x0 = \"payload never returned\", None\n"
      "                failures.append(\"the payload never returned\")\n"),
     ("the run number is not compared",
@@ -440,7 +441,7 @@ MUTANTS = (
      "            if not self._address_gone(error):\n                raise\n            self._rebind()\n            return False\n",
      "            raise\n"),
     ("silence is taken for an answer at once",
-     "    answered = console.at_prompt(timeout=args.ask_seconds)\n",
+     "    answered = prompt_elapsed is not None or console.at_prompt(timeout=args.ask_seconds)\n",
      "    answered = console.at_prompt(timeout=0.0)\n"),
 )
 

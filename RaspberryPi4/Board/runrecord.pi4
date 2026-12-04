@@ -1,3 +1,4 @@
+XIncludeFile "Anvil/Core/run_report.pbi"
 ; ======================================================================
 ;  runrecord.pi4 - WHAT HAPPENED TO THE LAST PAYLOAD, KEPT WHERE A RESET
 ;                  CANNOT ERASE IT, AND THE `last run` COMMAND THAT SAYS SO.
@@ -230,41 +231,11 @@ Procedure CmdLastRun()
     EndIf
   EndIf
 
-  Print("LASTRUN ")
-  PutHexN(run, 8)
-  Print(" ")
-  PutHexN(state, 2)
-  Print(" ")
-  PutHexN(restarted, 2)
-  Print(" ")
-  PutHexN(dead, 2)
-  Print(" ")
   If state = #RUNREC_NONE
-    PutHex16(0)
-    Print(" ")
-    PutHex16(0)
+    AnvilRunReport(run,state,restarted,dead,0,0,ms,0,0,0)
   Else
-    PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_X0))
-    Print(" ")
-    PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_ADDR))
+    AnvilRunReport(run,state,restarted,dead,PeekI(#RUNREC_BASE+#RUNREC_OFF_X0),PeekI(#RUNREC_BASE+#RUNREC_OFF_ADDR),ms,PeekI(#RUNREC_BASE+#RUNREC_OFF_ESR),PeekI(#RUNREC_BASE+#RUNREC_OFF_PC),PeekI(#RUNREC_BASE+#RUNREC_OFF_FAR))
   EndIf
-  Print(" ")
-  PutHex16(ms)
-  Print(" ")
-  If state = #RUNREC_NONE
-    PutHex16(0)
-    Print(" ")
-    PutHex16(0)
-    Print(" ")
-    PutHex16(0)
-  Else
-    PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_ESR))
-    Print(" ")
-    PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_PC))
-    Print(" ")
-    PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_FAR))
-  EndIf
-  PrintNl()
 
   If state = #RUNREC_NONE
     PrintN("No payload has been entered since this board's memory last lost power,")

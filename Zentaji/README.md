@@ -1446,6 +1446,15 @@ through the same CPU boundary. Zentaji admits ISA2/target1 and refuses untagged
 legacy v1. Memory boot also proves the version-specific header and whole source
 range before the copy. The monitor also accepts run, go and g for raw Zentaji code. The optional hexadecimal address defaults to the last load entry, then the staging address. A raw call uses the upper 16 KiB of the payload window as its stack and reports the returned r1 through last run.
 
+For automation, `last run` emits the shared fixed-width LASTRUN line.
+The sequence advances when the native call enters a payload. State 01 means
+entered, 02 records the returned r1, and 03 records the exception cause, PC
+and info. The line includes the deadman interval armed at entry. The lower
+128 bytes of RTC NVRAM retain the record across a machine reset. A reset
+during an unfinished call leaves the elapsed time unknown. If another guest
+owns that storage, Anvil keeps the current boot's record in monitor RAM
+and reports that reset history is unavailable.
+
 The container engine no longer names the service table's private globals or
 file-handle implementation. `HwPayloadServicesReady/Open/Close` belongs to the
 selected composition. Both existing ARM boards and Zentaji use the real shared

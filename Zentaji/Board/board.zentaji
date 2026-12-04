@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 126 ; pmf:build
+#ANVIL_BUILD = 127 ; pmf:build
 #ANVIL_BUILD_DATE = 20261204 ; pmf:builddate
-#ANVIL_BUILD_TIME = 003622 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 005915 ; pmf:buildtime
 #CAP_TOUCH=1
 #CAP_PWM=0
 #CAP_NET=1
@@ -153,6 +153,8 @@ XIncludeFile "Anvil/Core/tls_client.pbi"
 XIncludeFile "Anvil/Core/tls_cmd.pbi"
 XIncludeFile "Zentaji/Board/input.pbi"
 XIncludeFile "Zentaji/Board/text_service.pbi"
+#ANVIL_ZENTAJI_RUN_RECORD=1
+XIncludeFile "Zentaji/Board/run_record.pbi"
 XIncludeFile "Zentaji/Board/payload.pbi"
 ; Raw loads carry no declared stack. Keep a private stack above their bytes.
 Procedure RunAt(address.i)
@@ -458,6 +460,7 @@ Procedure.i Main(table.i,source.i,context.i)
   ProcedureReturn 1
  EndIf
  If table<>PeekQ(context+#ZEN_BOOT_TABLE) Or source<>PeekQ(context+#ZEN_BOOT_SOURCE) : ProcedureReturn 1 : EndIf
+ ZentajiRunInit(context,HwMonLo())
  ZentajiRememberDisplay()
  ZentajiTrailBegin() : ZentajiTrailStep($5A01)
  ; Admit one display owner before settings or payload staging. Use the

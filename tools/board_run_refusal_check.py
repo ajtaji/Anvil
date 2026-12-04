@@ -488,7 +488,8 @@ def killed_checks(tool, root) -> int:
     checks = 0
 
     for label, kill_at, expected_stage in (
-        ("at the listener", "net recv", "map"),
+        # A capture-enabled run records its baseline before arming the listener.
+        ("at the listener", "net recv", "capture baseline"),
         ("at the transfer verdict", "boot mem", "boot"),
     ):
         out = root / ("killed-" + kill_at.split()[0])
