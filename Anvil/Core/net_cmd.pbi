@@ -55,16 +55,7 @@ XIncludeFile "Anvil/Core/net_ipv4_cmd.pbi"
 ;  property is what tools/a64/a64_netpump_check.py depends on to run the
 ;  pump against a fixture link on both targets.
 ;
-;  WHAT IS STILL OWED, said here rather than left to be discovered. This
-;  file no longer calls into a board, but it still READS one board's
-;  globals - gEthIp, gEthMask, gEthGw, gEthSrv, gEthUp's tally
-;  counters - and the #ETH_* constants beside them, all declared in
-;  RaspberryPi4/Board/eth_globals.pi4. Those are a data leak of the same
-;  shape as the call leak this pass closed, and closing them means
-;  moving that file's contents into the core, which is a separate change
-;  to a separate file. Until then this file compiles for the Pi 4 only,
-;  for a reason that is now entirely about where four addresses are
-;  declared and no longer about which MAC is on the board.
+;  The Ethernet settings and counters come from each board composition.
 ; ======================================================================
 
 ; ----------------------------------------------------------------------
@@ -93,19 +84,24 @@ XIncludeFile "Anvil/Core/net_ipv4_cmd.pbi"
 ;  frame leave by" are different questions and merging them is how the
 ;  old single-address report came to be believed.
 ; ----------------------------------------------------------------------
-Global *gNetIPv6StatusHook=0,*gNetIPv6CommandHook=0
+Procedure NetIPv6StatusAbsent()
+EndProcedure
+Procedure NetIPv6CommandAbsent()
+  PrintN("IPv6 service is not active on this target.")
+EndProcedure
+Global *gNetIPv6StatusHook=@NetIPv6StatusAbsent,*gNetIPv6CommandHook=@NetIPv6CommandAbsent
 Procedure NetSetIPv6CommandHook(*fn)
- *gNetIPv6CommandHook=*fn
+ If *fn : *gNetIPv6CommandHook=*fn : Else : *gNetIPv6CommandHook=@NetIPv6CommandAbsent : EndIf
 EndProcedure
 Procedure NetSetIPv6StatusHook(*fn)
- *gNetIPv6StatusHook=*fn
+ If *fn : *gNetIPv6StatusHook=*fn : Else : *gNetIPv6StatusHook=@NetIPv6StatusAbsent : EndIf
 EndProcedure
 
 Procedure NetSayInterfaces()
   Define k.i
   Define n.i
   Define src.i
-  If *gNetIPv6StatusHook<>0 : gNetIPv6StatusHook() : EndIf
+  gNetIPv6StatusHook()
   n = NetIfCount()
   If n = 0
     PrintN("No interface on this board holds an IPv4 address, so IPv4 is unavailable")
@@ -390,11 +386,7 @@ Procedure CmdNet()
   gWordLen = gPos - gWordAt
 
   If WordIs("ipv6")<>0
-    If *gNetIPv6CommandHook<>0
-      gNetIPv6CommandHook()
-    Else
-      PrintN("IPv6 service is not active on this target.")
-    EndIf
+    gNetIPv6CommandHook()
     ProcedureReturn
   EndIf
 
@@ -524,6 +516,8 @@ Procedure CmdNet()
       PutMac()
       If gEthMacFirmware = 1
         PrintN("   (the firmware's, for this board)")
+      ElseIf gEthMacFirmware = 2
+        PrintN("   (reported by the network device)")
       Else
         PrintN("   (MADE UP - the firmware would not say)")
       EndIf

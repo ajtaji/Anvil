@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 105 ; pmf:build
+#ANVIL_BUILD = 107 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 181540 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 183714 ; pmf:buildtime
 #CAP_TOUCH=0
 #CAP_PWM=0
 #CAP_NET=1
@@ -71,9 +71,13 @@ XIncludeFile "Zentaji/Board/cache_control.pbi"
 XIncludeFile "Zentaji/Board/raw_blocks.pbi"
 XIncludeFile "Anvil/Core/xfer.pbi"
 XIncludeFile "Anvil/Core/net_tftp_server.pbi"
-XIncludeFile "Anvil/Core/net_tftp_cmd.pbi"
+XIncludeFile "Anvil/Core/netcfg.pbi"
+XIncludeFile "Anvil/Core/netrecv.pbi"
+XIncludeFile "Anvil/Core/netrecv_cmd.pbi"
+XIncludeFile "Anvil/Core/net_cmd.pbi"
 XIncludeFile "Zentaji/Board/identity.pbi"
 XIncludeFile "Anvil/Core/flow_cmd.pbi"
+XIncludeFile "Anvil/Core/uptime_report.pbi"
 XIncludeFile "Zentaji/Board/monitor_info.pbi"
 XIncludeFile "Anvil/Core/layout_cmd.pbi"
 XIncludeFile "Anvil/Core/shotarm.pbi"
@@ -199,9 +203,10 @@ Procedure ZentajiShellHelp()
  PrintN("  run/go/g [hex entry]  call native code in the payload window and return to Anvil")
  PrintN("  Hardware availability: usb, touch, gpio, i2c, spi, fan")
  PrintN("  a = autoboot, r = reset, s = screen")
+ PrintN("  screen status/displays/timing, screen 0/1, screen on [0], screen off")
  PrintN("  tcp, wb <hex address> <hex length> <crc32>")
  PrintN("  get <name> [hex address], put <name> <hex address> <hex length>")
- PrintN("  settings set net.server <IPv4 address> selects the TFTP server")
+ PrintN("  net show/link/stats/up/down, net recv <port> <addr> [max-length], net server <IPv4 address>")
  PrintN("  forge [command]       built-in Zentaji PureMetal compiler and editor")
  PrintN("  halt                 cleanly release storage and stop this monitor")
  PrintN("  programs, readback <hex address> <hex length>, screenshot/p, pr, shot [arm|disarm|now|status], sr")
@@ -352,7 +357,7 @@ Procedure.i HwCommandDispatch(c.i)
  ElseIf WordIs("wifi")<>0 Or WordIs("bt")<>0
   AnvilCmdHostRadio(WordIs("bt"))
  ElseIf WordIs("net")<>0
-  ZentajiNetworkStatus()
+  ZentajiCmdNet()
  ElseIf WordIs("http")<>0
   CmdHttp()
  ElseIf WordIs("https")<>0
@@ -392,7 +397,11 @@ Procedure.i HwCommandDispatch(c.i)
   If gLine[gPos]<>0
    PrintN("!! uptime takes no arguments.")
   Else
- Print("uptime ") : PrintDec(MessagesUptimeSeconds()) : PrintN(" boots ?")
+   If MonTrailValid(0)<>0
+    AnvilReportUptime(MessagesUptimeSeconds(),MonPhaseBoots())
+   Else
+    AnvilReportUptime(MessagesUptimeSeconds(),-1)
+   EndIf
   EndIf
  ElseIf WordIs("last")<>0
   SkipSpace()

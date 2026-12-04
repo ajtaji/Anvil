@@ -94,7 +94,7 @@ def main():
                 assert expected in reply, reply
         uptime = client.command('uptime').decode()
         transcript.append(uptime)
-        assert re.search(r'^uptime \d+ boots \?\r?$', uptime, re.M), uptime
+        assert re.search(r'^uptime \d+ boots [1-9][0-9]*\r?$', uptime, re.M), uptime
         empty_record = client.command('last run').decode()
         transcript.append(empty_record)
         assert 'LASTRUN 00000000 00 00 00' in empty_record, empty_record
@@ -183,7 +183,7 @@ def main():
         client.prompt()
         before = client.command('up').decode()
         transcript.append(before)
-        prior = int(re.search(r'^uptime (\d+) boots \?', before, re.M)[1])
+        prior = re.search(r'^uptime (\d+) boots (\d+)', before, re.M)
         client.timeout = 30
         reply = client.command('reset').decode()
         transcript.append(reply)
@@ -191,7 +191,8 @@ def main():
         assert 'Zentaji boot ROM v1' in reply and 'Type help for the available commands.' in reply, reply
         after = client.command('uptime').decode()
         transcript.append(after)
-        assert int(re.search(r'^uptime (\d+) boots \?', after, re.M)[1]) < prior, (before, after)
+        current = re.search(r'^uptime (\d+) boots (\d+)', after, re.M)
+        assert int(current[1]) < int(prior[1]) and int(current[2]) == int(prior[2]) % 0xFFFFFF + 1, (before, after)
         transcript.append(client.command('last run').decode())
         assert 'LASTRUN 00000000 00 00 00' in transcript[-1], transcript[-1]
         client.socket.sendall(b'halt\r')

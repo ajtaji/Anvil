@@ -73,7 +73,7 @@ Procedure.i HwLinkName(kind.i)
  ProcedureReturn "an interface this board does not have"
 EndProcedure
 Procedure.i HwLinkMacPtr(kind.i)
- If HwLinkReady(kind)<>0 : ProcedureReturn @zeMac[0] : EndIf
+ If HwLinkReady(kind)<>0 : ProcedureReturn @gEthMac[0] : EndIf
  ProcedureReturn 0
 EndProcedure
 Procedure.i HwLinkTxMax(kind.i)
@@ -135,19 +135,32 @@ Procedure.i zeTrackedResult(kind.i,ticket.i)
  ProcedureReturn LinkTxQueueResult(@zeTracked[0],#ZE_TX_GENERATION,ticket)
 EndProcedure
 
+Procedure.i zePrepareStatic(kind.i)
+ If EthConfigIp(kind)=0 : ProcedureReturn #HW_LINK_NONE : EndIf
+ NetDhcpCancel(kind)
+ ProcedureReturn kind
+EndProcedure
+
 Procedure.i HwLinkOpen(needIp.i)
  Protected first.i=Bool(zeOpen=0),kind.i=#HW_LINK_WIRED
+ If LinkPin()=#HW_LINK_WIFI
+  PrintN("!! The radio manages host associations. Guest packets require Zentaji Ethernet.")
+  ProcedureReturn 0
+ EndIf
  If ZentajiEthernetOpen()=0
   Print("!! Zentaji Ethernet could not be opened. ")
   UartWriteStr(HwLinkWhyText(kind)) : PrintNl()
   ProcedureReturn 0
  EndIf
  If first<>0
-  NetSetMac(kind,@zeMac[0])
+  NetSetMac(kind,@gEthMac[0])
  EndIf
  LinkUseKind(kind)
  If needIp<>0 And NetIfUsable(kind)=0
-  If NetDhcpAcquire(kind,12000,0)=0
+  If EthHasIpConfig()<>0
+   If zePrepareStatic(kind)=#HW_LINK_NONE : ProcedureReturn 0 : EndIf
+   NetAddressBound(kind,gEthIp,gEthMask,gEthGw,#NET_ADDR_SAVED)
+  ElseIf NetDhcpAcquire(kind,12000,0)=0
    PrintN("!! The Zentaji link is up, but DHCP supplied no IPv4 address.")
    ProcedureReturn 0
   EndIf
@@ -163,7 +176,9 @@ Procedure.i HwLinkClose()
  ProcedureReturn 1
 EndProcedure
 Procedure.i HwLinkStaticUp()
- ProcedureReturn #HW_LINK_NONE
+ If ZentajiEthernetCarrier()=0 : ProcedureReturn #HW_LINK_NONE : EndIf
+ If HwLinkOpen(0)=0 : ProcedureReturn #HW_LINK_NONE : EndIf
+ ProcedureReturn zePrepareStatic(#HW_LINK_WIRED)
 EndProcedure
 Procedure HwLinkSayDetail()
  If zeOpen<>0 : PrintN("  The Zentaji Ethernet queue is enabled.") : EndIf
@@ -211,8 +226,10 @@ Procedure ZentajiNetworkInit()
  ; advance it after startup without waiting here for an offer.
  If ZentajiEthernetCarrier()<>0
   If HwLinkOpen(0)<>0
-   If NetDhcpStart(#HW_LINK_WIRED,1)<>1
-    PrintN("!! Ethernet is open. Use dhcp to retry address configuration.")
+   If NetStaticApply()=#HW_LINK_NONE
+    If NetDhcpStart(#HW_LINK_WIRED,1)<>1
+     PrintN("!! Ethernet is open. Use dhcp to retry address configuration.")
+    EndIf
    EndIf
   EndIf
  EndIf
@@ -235,6 +252,9 @@ Procedure ZentajiNetworkStatus()
  EndIf
 EndProcedure
 
-Procedure NetSayInterfaces()
- ZentajiNetworkStatus()
+; Keep the established brief report for a bare net. Arguments go through
+; Anvil's shared command dispatcher, including setters and the TCP receiver.
+Procedure ZentajiCmdNet()
+ SkipSpace()
+ If gLine[gPos]=0 : ZentajiNetworkStatus() : Else : CmdNet() : EndIf
 EndProcedure

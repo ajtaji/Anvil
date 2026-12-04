@@ -12,7 +12,8 @@ Global Dim zeTxSpace.a[#ZEN_ETH_TX*16+15]
 Global Dim zeRxSpace.a[#ZEN_ETH_RX*16+15]
 Global Dim zeTxBytes.a[#ZEN_ETH_FRAME]
 Global Dim zeRxBytes.a[#ZEN_ETH_RX*#ZEN_ETH_SLOT]
-Global Dim zeMac.a[6]
+Global Dim gEthMac.a[6]
+Global gEthMacKnown.i,gEthMacFirmware.i
 Global zeOpen.i,zeRam.i,zeTx.i,zeRx.i,zeTxTail.i,zeRxNext.i,zeRxTail.i
 Global zeRxRejects.i
 
@@ -56,7 +57,8 @@ Procedure.i ZentajiEthernetOpen()
  If @zeTxBytes[0]<1 Or @zeTxBytes[0]>zeRam-#ZEN_ETH_FRAME Or @zeRxBytes[0]<1 Or @zeRxBytes[0]>zeRam-#ZEN_ETH_RX*#ZEN_ETH_SLOT : ProcedureReturn 0 : EndIf
  mac=PeekQ(#ZEN_ETH_BASE+$40)&$FFFFFFFFFFFF
  If mac=0 Or (mac&1)<>0 : ProcedureReturn 0 : EndIf
- For i=0 To 5 : zeMac[i]=(mac>>(8*i))&255 : Next
+ gEthMacKnown=1 : gEthMacFirmware=2 ; read from the Ethernet device register
+ For i=0 To 5 : gEthMac[i]=(mac>>(8*i))&255 : Next
  For i=0 To #ZEN_ETH_TX*16-8 Step 8 : PokeQ(zeTx+i,0) : Next
  For i=0 To #ZEN_ETH_RX-1 : zePost(i) : Next
  zeTxTail=0 : zeRxNext=0 : zeRxTail=#ZEN_ETH_RX-1

@@ -1,3 +1,5 @@
+XIncludeFile "Anvil/Core/uptime_report.pbi"
+
 ; ======================================================================
 ;  PutRevision() USED TO BE HERE, AND IT NAMED A CHIP.  Forum 575.
 ;
@@ -59,30 +61,5 @@ Procedure CmdUptime()
     boots = raw & $FF
   EndIf
 
-  ; The machine-readable line, first and alone.
-  Print("uptime ")
-  PrintDec(secs)
-  Print(" boots ")
-  If boots < 0
-    Print("?")
-  Else
-    PrintDec(boots)
-  EndIf
-  PrintNl()
-
-  ; Then the same thing for a person.
-  Print("This monitor has been up for ")
-  PrintDec(secs)
-  PrintN(" seconds.")
-  If boots >= 0
-    Print("The board has started ")
-    PrintDec(boots)
-    PrintN(" times since the counter was last cleared.")
-  Else
-    PrintN("The boot counter has no magic in it, so its value is not")
-    PrintN("trustworthy and is reported as ? rather than guessed at.")
-  EndIf
-  PrintN("Watch the first line: if the seconds ever go DOWN between two")
-  PrintN("readings, the board reset in between - which is how a payload")
-  PrintN("that wedged the machine is told apart from one that returned.")
+  AnvilReportUptime(secs, boots)
 EndProcedure

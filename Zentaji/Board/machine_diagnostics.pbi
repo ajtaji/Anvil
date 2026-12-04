@@ -64,17 +64,44 @@ Procedure ZentajiCmdBaud()
 EndProcedure
 
 Procedure ZentajiCmdScreen()
- Protected on.i
+ Protected index.i
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
+ If WordIs("on")<>0 And gLine[gPos]<>0
+  index=ParseDec() : SkipSpace()
+  If gParseOk=0 Or index<>0 Or gLine[gPos]<>0
+   PrintN("!! Zentaji has one host-window display, index 0. Use screen displays.")
+   ProcedureReturn
+  EndIf
+  If zngUp=0 : PrintN("!! this configuration has no active graphical console.") : ProcedureReturn : EndIf
+  ZentajiScreenSet(1) : ProcedureReturn
+ EndIf
+ If gLine[gPos]<>0 : PrintN("!! this screen operation takes no further arguments.") : ProcedureReturn : EndIf
+ If WordIs("timing")<>0 Or WordIs("times")<>0 Or WordIs("boot")<>0
+  If MonTrailValid(0)=0
+   PrintN("!! no current boot timing record is available.")
+  Else
+   PrintN("Boot milestones in milliseconds since the ROM handoff was accepted:")
+   MonTrailSay(0,0)
+  EndIf
+  ProcedureReturn
+ EndIf
+ If WordIs("displays")<>0
+  ZentajiListDisplays()
+  ProcedureReturn
+ EndIf
  If zngUp=0 : PrintN("!! this configuration has no active graphical console.") : ProcedureReturn : EndIf
- If gLine[gPos]<>0 : PrintN("Use screen status, screen off or screen on.") : ProcedureReturn : EndIf
+ If gWordLen=0 And zngBlanked<>0 : ZentajiScreenSet(1) : ProcedureReturn : EndIf
  If gWordLen=0 Or WordIs("status")<>0
   If zngBlanked<>0 : Print("Screen off: ") : Else : Print("Screen on: ") : EndIf
   PrintDec(zgdWidth) : Print("x") : PrintDec(zgdHeight) : PrintN(" native Vulkan") : ProcedureReturn
  EndIf
- on=Bool(WordIs("on")<>0 Or WordIs("vulkan")<>0)
- If on=0 And WordIs("off")=0 : PrintN("Use screen status, screen off or screen on.") : ProcedureReturn : EndIf
- ZentajiScreenSet(on)
+ If WordIs("off")<>0 Or WordIs("0")<>0
+  ZentajiScreenSet(0)
+ ElseIf WordIs("on")<>0 Or WordIs("1")<>0 Or WordIs("vulkan")<>0 Or WordIs("gpu")<>0 Or WordIs("neon")<>0
+  ZentajiScreenSet(1)
+ Else
+  PrintN("Use screen status, displays, timing, on [0], off, 0 or 1.")
+ EndIf
 EndProcedure
 
 Procedure ZentajiScreenSet(on.i)

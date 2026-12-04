@@ -61,6 +61,15 @@ Procedure.i zdPattern()
  ProcedureReturn kept
 EndProcedure
 
+Procedure ZentajiListDisplays()
+  If zdStartup=0
+   PrintN("No native display is fitted.")
+  Else
+   PrintN("Display 0: Zentaji host window")
+   zdLive()
+  EndIf
+EndProcedure
+
 Procedure ZentajiCmdDisplay()
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
  If zdStartup=0 : PrintN("!! this machine has no native display connector.") : ProcedureReturn : EndIf

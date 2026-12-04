@@ -918,12 +918,40 @@ submission, refusal to reconfigure an acquired medium, refusal to shut down an
 open file, clean shutdown, repeated shutdown and reopen. These are component
 compositions with actual device queues; no monitor command parser is substituted.
 
+## Monitor commands for automation
+
+Use `up` or `uptime` to read `uptime <seconds> boots <count>`. The RTC boot
+trail supplies the counter across a ROM reset. A machine with an unavailable
+trail reports `?`. `screen timing`, `screen times` and `screen boot` print
+the recorded milestones for this boot in milliseconds.
+
+`screen displays` lists the native host-window connector, index 0, and its
+current mode. `screen 0` blanks it. `screen 1`, `screen on 0` and a bare
+`screen` wake it. Use `screen status` to poll power without waking the
+display.
+
+Run `python tools/zentaji_command_names_check.py` to compare literal top-level
+Pi 4 and Zentaji names, including aliases. The package and network monitor
+checks exercise command behavior on the running Zentaji guest.
+
 ## Ethernet through the host NAT
 
 Add `net` to the Zentaji machine description and run it with the native
 live host. In Anvil, `net` shows attachment and address state, `dhcp` requests
 a lease, and `ping` and `dns` use Anvil's shared IPv4 stack. The default NAT
 lease is `10.0.2.15`, with gateway `10.0.2.2` and DNS `10.0.2.3`.
+
+Use `net show` for the configured TFTP server, DNS resolver, and live interfaces.
+`net down` and `net up` stop and reopen Ethernet. A complete static address,
+netmask and gateway take precedence when the link reopens. Use `settings save`
+to keep them across boots.
+
+To receive a file into guest RAM, add `forward tcp 15001 5001 127.0.0.1` to
+the machine description. At the Anvil prompt, run `map` and use its staging
+address in `net recv 5001 <address> <maximum-bytes>`. The port is decimal and
+the address and limit are hexadecimal. Send the file over TCP to localhost
+port 15001, then close the sending side. Anvil reports the received length
+and SHA-256. The `readback` command can verify the deposited bytes over UART.
 
 The shared UDP console is available on guest port 5555 once Anvil has a
 lease. A machine description line such as `forward udp 15555 5555 127.0.0.1`

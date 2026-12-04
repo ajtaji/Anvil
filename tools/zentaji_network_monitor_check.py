@@ -44,6 +44,68 @@ def check_crypto_vectors(client, log):
     return text
 
 
+def check_net_commands(client, transcript, port):
+    """Verify link control and the bytes a forwarded TCP connection puts in guest RAM."""
+    from anvil import read_map
+    from anvil_readback import parse_readback
+
+    def command(line, expected):
+        reply = client.command(line).decode("ascii")
+        transcript.append(reply)
+        assert expected in reply, (line, reply)
+        return reply
+
+    address = read_map(command("map", "stage a file at")).stage
+    command("net up", "10.0.2.15")
+    command("net", "IPv4 10.0.2.15")
+    command("net server 10.0.2.2", "in memory only")
+    assert re.search(r"TFTP server +10\.0\.2\.2", command("net show", "TFTP server"))
+    command("net recv", "needs a port")
+    command("net counters", "Device drops")
+    command("net down", "has been stopped")
+    command("net", "is attached")
+    command("net down", "Nothing was running")
+    command("net up", "10.0.2.15")
+    command("net link wired", "Pinned to")
+    command("net ipv6", "IPv6 service is not active")
+    command("net dns bad", "nothing was changed")
+
+    data = bytes((i * 19 + 31) % 256 for i in range(1703))
+    digest = hashlib.sha256(data).hexdigest()
+    client.socket.sendall(f"net recv 5001 {address:X} {len(data):X}\r".encode("ascii"))
+    output = bytearray()
+    deadline = time.monotonic() + 25
+    while b"Listening on port 5001" not in output:
+        left = deadline - time.monotonic()
+        if left <= 0 or len(output) > 32768 or output.endswith(b"pmf> "):
+            raise AssertionError(bytes(output))
+        client.socket.settimeout(left)
+        part = client.socket.recv(4096)
+        if not part:
+            raise ConnectionError("Guest UART closed before TCP listener opened")
+        output.extend(part)
+    with socket.create_connection(("127.0.0.1", port), timeout=8) as peer:
+        peer.sendall(data)
+        peer.shutdown(socket.SHUT_WR)
+        output.extend(client.prompt())
+    reply = output.decode("ascii")
+    transcript.append(reply)
+    assert f"Received {len(data)} bytes" in reply and digest in reply.lower(), reply
+    reply = command(f"readback {address:X} {len(data):X}", "readback end")
+    assert parse_readback(reply, address, len(data)) == data
+    command("net address 10.0.2.31", "Set.")
+    command("net mask 255.255.255.0", "Set.")
+    command("net router 10.0.2.2", "Set.")
+    command("net", "IPv4 10.0.2.31")
+    command("net down", "has been stopped")
+    command("net up", "10.0.2.31")
+    command("net", "IPv4 10.0.2.31")
+    command("net forget", "Forgotten 4")
+    command("net down", "has been stopped")
+    command("net up", "10.0.2.15")
+    return {"received_bytes": len(data), "sha256": digest}
+
+
 def check_exchange(command, client, port, folder):
     from unittest.mock import patch
     from anvil import read_map
@@ -277,6 +339,11 @@ def main():
         if attached:
             if live_entropy:
                 fixture.directives.append("entropy host")
+            if args.exchange:
+                with socket.socket() as reservation:
+                    reservation.bind(("127.0.0.1", 0))
+                    recv_port = reservation.getsockname()[1]
+                fixture.directives.append(f"forward tcp {recv_port} 5001 127.0.0.1")
             if args.web and not no_entropy:
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
                     reservation.bind(("127.0.0.1", 0))
@@ -393,6 +460,8 @@ def main():
 
                 if attached:
                     command("trail", "NVRAM trail area is occupied")
+                    command("uptime", "boots ?")
+                    command("screen timing", "no current boot timing record")
                     assert rtc_bytes(0xFFFF000000060100,32) == nvram
                     result["trail_foreign_preserved"] = True
                 else:
@@ -491,6 +560,7 @@ def main():
                     if args.exchange:
                         client.prompt()  # echo also mirrored its prompt to the UART
                         result["exchange"] = check_exchange(command, client, port, folder)
+                        result["net_commands"] = check_net_commands(client, transcript, recv_port)
                 # The network command's prompt is mirrored over serial too.
                 if not args.exchange:
                     client.prompt()

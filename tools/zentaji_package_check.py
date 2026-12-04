@@ -135,6 +135,31 @@ def check_colour_bars(client, transcript):
     return width * height
 
 
+def check_screen_commands(command):
+    assert "Display 0: Zentaji host window" in command("screen displays")
+    power = "mmio FFFF0000000C0010"
+    timing = None
+    for alias in ("timing", "times", "boot"):
+        rows = [line for line in command("s " + alias).splitlines() if line.startswith("TRAIL 0 ")]
+        assert [row.split()[2] for row in rows] == [f"5A0{i}" for i in range(1, 8)], rows
+        stamps = [int(row.split()[3]) for row in rows]
+        assert stamps == sorted(stamps)
+        assert timing is None or timing == rows
+        timing = rows
+    assert "Screen on: 1024x768 native Vulkan" in command("screen status")
+    assert "Screen off." in command("screen 0")
+    assert "FFFF0000000C0010: 0000000000000000" in command(power)
+    assert "Screen off: " in command("s status")
+    assert "!!" in command("screenshot")
+    assert "index 0" in command("screen on 1")
+    assert "FFFF0000000C0010: 0000000000000000" in command(power)
+    assert "Screen on." in command("screen")
+    for on in ("s 1", "screen on 0"):
+        assert "Screen off." in command("screen off")
+        assert "Screen on." in command(on)
+        assert "FFFF0000000C0010: 0000000000000001" in command(power)
+
+
 def check_machine_diagnostics(client, transcript):
     def command(line):
         reply = client.command(line).decode("ascii")
@@ -183,13 +208,7 @@ def check_machine_diagnostics(client, transcript):
         if time.monotonic() >= deadline:
             raise AssertionError("The returned monitor never latched a frame: " + reply)
         time.sleep(0.5)
-    assert "Screen on: 1024x768 native Vulkan" in command("screen status")
-    assert "Screen off." in command("screen off")
-    assert "FFFF0000000C0010: 0000000000000000" in command("mmio FFFF0000000C0010")
-    assert "Screen off: " in command("screen")
-    assert "!!" in command("screenshot")
-    assert "Screen on." in command("screen on")
-    assert "FFFF0000000C0010: 0000000000000001" in command("mmio FFFF0000000C0010")
+    check_screen_commands(command)
     return dict(screen_power_cycle=True, confirmed_baud=rate, restored_baud=old, completed_presents=presents)
 
 
@@ -336,7 +355,7 @@ def check_file_transfer(client, transcript, keep):
             if not server.is_running.wait(3):
                 worker.result(timeout=1)
                 raise RuntimeError("The loopback TFTP server failed to start")
-            assert "Set net.server to 10.0.2.2" in command("settings set net.server 10.0.2.2")
+            assert "net.server is now 10.0.2.2" in command("net server 10.0.2.2")
             fetched = command("get FROMHOST.BIN")
             location = re.search(r"Fetched 1024 bytes into memory, filling ([0-9A-F]+)", fetched)
             assert location, fetched
@@ -490,7 +509,7 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
                 if command.startswith("echo "):
                     assert expected in reply.splitlines(), (command, reply)
                 if command in ("uptime", "up"):
-                    assert re.search(r"^uptime [0-9]+ boots \?\r?$", reply, re.M), (command, reply)
+                    assert re.search(r"^uptime [0-9]+ boots [1-9][0-9]*\r?$", reply, re.M), (command, reply)
                 assert "!!" not in reply, (command, reply)
                 print(label + ": " + command + " PASS", flush=True)
             if "machine-radios.txt" in files and label in ("first", "second"):
@@ -555,8 +574,8 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
                                     halted=True))
 
     source = b"Procedure.q Main()\nProcedureReturn 42\nEndProcedure\n"
-    boot("first", [("uptime", "boots ?"),
-                   ("up", "boots ?"),
+    boot("first", [("uptime", " boots "),
+                   ("up", " boots "),
                    ("forge print 2+2", "Forge result 4"),
                    ("forge new", "pmf> "),
                    ("forge add Procedure.q Main()", "pmf> "),
