@@ -21,11 +21,14 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
   ElseIf WordIs("result") : op=5
   ElseIf bluetooth=0 And WordIs("profiles") : op=3
   ElseIf bluetooth<>0 And WordIs("devices") : op=3
-  ElseIf bluetooth=0 And WordIs("join") : op=4
+  ElseIf bluetooth=0 And (WordIs("join") Or WordIs("connect")) : op=4
+  ElseIf bluetooth=0 And (WordIs("rejoin") Or WordIs("reconnect")) : op=6
   ElseIf bluetooth<>0 And WordIs("pair") : op=4
   EndIf
   arg=ArgRest()
-  If op=4 And arg=0 : op=0 : EndIf
+  If op=4 And arg=0
+   If bluetooth : op=0 : Else : op=6 : EndIf
+  EndIf
   If op<>4 And arg<>0 : op=0 : EndIf
  EndIf
  If op=0
@@ -33,7 +36,8 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    PrintN("Use bt status, scan, devices, pair AA:BB:CC:DD:EE:FF, or result.")
   Else
    PrintN("Use wifi show, ssid, phrase, find, keys, forget, network, password or passphrase.")
-   PrintN("Host radio: wifi status, scan, profiles, join <host profile>, or result.")
+   PrintN("Use wifi join/connect or rejoin/reconnect for guest slots. Use wifi join <host profile> for a host profile.")
+   PrintN("Host radio: wifi status, scan, profiles, result.")
   EndIf
   ProcedureReturn
  EndIf

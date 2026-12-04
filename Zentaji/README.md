@@ -971,8 +971,14 @@ For example, `wifi ssid 2 Bench West` sets the name, `wifi phrase 2 <phrase>`
 sets its passphrase, and `settings save` writes both to the guest disk.
 `wifi find Bench West` looks up the exact name. `wifi forget 2` clears slot 2,
 while bare `wifi forget` clears the legacy pair. The listing masks passphrases.
-These settings travel with the guest disk. Host-managed radio operations use
-`wifi profiles` and `wifi join <host profile>` on a supported host.
+These settings travel with the guest disk. With a Windows WLAN adapter and
+`radios manage`, bare `wifi join` or `wifi connect` tries the guest entries
+in slot order and the older single entry last. Open and WPA2-Personal/AES
+infrastructure networks are supported. Use `wifi result` while an operation
+is pending. `wifi rejoin` and `wifi reconnect` request a fresh association.
+The credentials are used for a temporary WLAN profile. To use a Windows
+profile already saved on the host, use `wifi profiles` and
+`wifi join <host profile>`. The Linux runner currently has no host radio mailbox.
 
 ## Board storage lifecycle
 

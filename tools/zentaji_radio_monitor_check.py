@@ -59,6 +59,27 @@ def host_bond(address):
         bt.BluetoothFindRadioClose(wintypes.HANDLE(finder))
 
 
+def check_guest_join(command, mode):
+    """Use a deliberately absent SSID; this test never switches the host network."""
+    if mode == "absent":
+        assert "Host radios are unavailable" in command("wifi join")
+        return
+    assert "No guest Wi-Fi network is stored" in command("wifi join")
+    assert "slot 4 is now" in command("wifi ssid 4 Anvil-test-network-6c902ec9")
+    assert "characters long" in command("wifi phrase 4 dummy&<test>phrase")
+    assert "network name is now" in command("wifi network Anvil-test-network-3f5a12c8")
+    for verb in ("join", "connect", "rejoin", "reconnect"):
+        reply = command("wifi " + verb)
+        if mode == "host":
+            assert "requires radios manage" in reply, reply
+        else:
+            assert ("No compatible visible network" in reply
+                    or "Wi-Fi network discovery failed (Windows 5)" in reply), reply
+        assert "dummy&<test>phrase" not in reply
+    assert "forgotten" in command("wifi forget")
+    assert "forgotten" in command("wifi forget 4")
+
+
 def run(args):
     sys.path.insert(0, str(args.zen_tools))
     from zen_console import Console
@@ -115,6 +136,7 @@ def run(args):
                         reply = read_reply(line.split()[0] + " result")
                     return reply
 
+                check_guest_join(command, mode)
                 if mode == "absent":
                     assert "unavailable" in command("wifi status")
                     assert "unavailable" in command("bt devices")
