@@ -3000,6 +3000,9 @@ EndProcedure
 ; not a copied command loop. None may wait for input to arrive.
 ; MouseTick()                     admit pending pointing-device events
 ; TouchTick()                     admit pending touch-device events
+; TouchVisualRect(x,y,w,h,rgb)    fill a clipped logical-pixel rectangle in
+; the current touch diagnostic frame. The caller owns presentation. The
+; board converts the 24-bit RGB value into its native rendering format.
 ; TouchKeyboardServiceTick()      advance the board's optional touch keyboard
 ; ScreenServiceTick()             advance pending console presentation
 ; These operations preserve shared input ordering and return after bounded

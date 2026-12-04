@@ -3,36 +3,15 @@
 
 #TOUCH_VISUAL_POLLS = 1500
 #TOUCH_VISUAL_MS = 20
-#TOUCH_VISUAL_MARK = 84
-
-Procedure.i TouchVisualColour(id.i)
-  Select id & 15
-    Case 0 : ProcedureReturn $00FFFF
-    Case 1 : ProcedureReturn $FF8000
-    Case 2 : ProcedureReturn $00FF00
-    Case 3 : ProcedureReturn $FF00FF
-    Case 4 : ProcedureReturn $0080FF
-    Case 5 : ProcedureReturn $00A0A0
-    Case 6 : ProcedureReturn $A000FF
-    Case 7 : ProcedureReturn $80FF00
-    Case 8 : ProcedureReturn $FF0080
-    Default : ProcedureReturn $FFFFFF
-  EndSelect
+Procedure TouchVisualRect(x.i,y.i,w.i,h.i,colour.i)
+  DisplayFillRect(x,y,w,h,colour)
 EndProcedure
+XIncludeFile "Anvil/Core/touch_markers.pbi"
 
 Procedure TouchVisualMarker(id.i, x.i, y.i)
-  Define c.i
   Define left.i
   Define top.i
-  c = TouchVisualColour(id)
-  left = x - (#TOUCH_VISUAL_MARK / 2)
-  top = y - (#TOUCH_VISUAL_MARK / 2)
-  DisplayFillRect(left, top, #TOUCH_VISUAL_MARK, 5, c)
-  DisplayFillRect(left, top + #TOUCH_VISUAL_MARK - 5, #TOUCH_VISUAL_MARK, 5, c)
-  DisplayFillRect(left, top, 5, #TOUCH_VISUAL_MARK, c)
-  DisplayFillRect(left + #TOUCH_VISUAL_MARK - 5, top, 5, #TOUCH_VISUAL_MARK, c)
-  DisplayFillRect(x - 18, y - 2, 37, 5, c)
-  DisplayFillRect(x - 2, y - 18, 5, 37, c)
+  TouchVisualCross(id,x,y)
   ; Put the stable tracking ID above/right of the fingertip, not underneath it.
   left = (x + 28) / DisplayCharWidth()
   top = (y - 36) / DisplayCharHeight()
@@ -153,10 +132,7 @@ Procedure.i TouchVisualTest()
     For i = 0 To 15
       If active[i] <> 0 And seen[i] = 0
         ; A released contact leaves a white outlined endpoint in its trail.
-        DisplayFillRect(oldX[i] - 16, oldY[i] - 16, 32, 2, $FFFFFF)
-        DisplayFillRect(oldX[i] - 16, oldY[i] + 14, 32, 2, $FFFFFF)
-        DisplayFillRect(oldX[i] - 16, oldY[i] - 16, 2, 32, $FFFFFF)
-        DisplayFillRect(oldX[i] + 14, oldY[i] - 16, 2, 32, $FFFFFF)
+        TouchVisualEndpoint(oldX[i],oldY[i])
         active[i] = 0
       EndIf
     Next

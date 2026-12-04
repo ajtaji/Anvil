@@ -3,11 +3,13 @@
 ; samples for diagnostics. A focus change requires a new down on each contact.
 XIncludeFile "Anvil/Core/touch_geometry.pbi"
 Structure ZtSample
- id.i : phase.i : rawX.i : rawY.i : x.i : y.i : ticks.q
+ id.i : phase.i : rawX.i : rawY.i : x.i : y.i : ticks.q : slot.i
 EndStructure
 Global ztSupported.i,ztFlip.i,ztWritten.i,ztLive.i
 Global Dim ztTrace.ZtSample[32]
 Global Dim ztIds.q[32]
+Global Dim ztRaw.AnvilTouchEvent[128]
+Global ztRawHead.i,ztRawCount.i
 
 Procedure.i ZtCapacity()
  If ztSupported=0 : ProcedureReturn 0 : EndIf
@@ -23,6 +25,7 @@ Procedure ZtFence()
  Protected i.i
  If ztSupported=0 : ProcedureReturn : EndIf
  ZtClear()
+ ztRawHead=0 : ztRawCount=0
  For i=1 To 128
   If PeekQ(#ZEN_INPUT+$210)=0 : Break : EndIf
   PokeQ(#ZEN_INPUT+$230,1)
@@ -46,13 +49,22 @@ Procedure ZtSay(*e.ZtSample)
  Print(" ticks=") : PrintDec(*e\ticks) : PrintNl()
 EndProcedure
 
-Procedure ZtPump(live.i)
+Procedure ZtRawPush(id.i,phase.i,x.i,y.i,ticks.q)
+ Protected *record.AnvilTouchEvent=@ztRaw[(ztRawHead+ztRawCount)%128]
+ *record\x=x : *record\y=y : *record\id=id : *record\state=phase
+ *record\ticks=ticks : *record\pressure=-1 : *record\reserved=0
+ ztRawCount=ztRawCount+1
+EndProcedure
+
+Procedure ZtPump(live.i,raw.i=0)
  Protected n.i,i.i,slot.i,free.i,w.i,h.i,lw.i,lh.i,buttons.i,rc.i
  Protected meta.q,pair.q,event.ZtSample,*e.ZtSample
  If ztSupported=0 Or PeekQ(#ZEN_INPUT+$210)=0 : ProcedureReturn : EndIf
  w=PeekQ(#ZEN_DISPLAY+$50) : h=PeekQ(#ZEN_DISPLAY+$58)
  lw=ScrLogicalW(ziDisplayRotation,w,h) : lh=ScrLogicalH(ziDisplayRotation,w,h)
  For n=1 To #ZEN_INPUT_BURST
+  ; A hardware cancel-all expands to at most 32 individual ABI records.
+  If raw<>0 And ztRawCount>96 : Break : EndIf
   If PeekQ(#ZEN_INPUT+$210)=0 : Break : EndIf
   meta=PeekQ(#ZEN_INPUT+$218) : pair=PeekQ(#ZEN_INPUT+$220)
   event\id=meta&$FFFFFFFF : event\phase=meta>>32 : event\ticks=PeekQ(#ZEN_INPUT+$228)
@@ -61,6 +73,11 @@ Procedure ZtPump(live.i)
   event\x=ScrTouchX(ziDisplayRotation,ztFlip,event\rawX,event\rawY,w,h,lw,lh)
   event\y=ScrTouchY(ziDisplayRotation,ztFlip,event\rawX,event\rawY,w,h,lw,lh)
   If event\phase=4
+   If raw<>0
+    For i=0 To 31
+     If ztIds[i]<>0 : ZtRawPush(ztIds[i]-1,#HW_TOUCH_CANCEL,-1,-1,event\ticks) : EndIf
+    Next
+   EndIf
    ZtClear()
    If ziOwned<>0 And (ziCaps & #NUI_TOUCH)<>0
     InputUiFlush(#AIC_TOUCH_LOST) : Break
@@ -75,6 +92,8 @@ Procedure ZtPump(live.i)
     slot=free : ztIds[slot]=event\id+1
    EndIf
    If slot<0 : Continue : EndIf
+   event\slot=slot
+   If raw<>0 : ZtRawPush(event\id,event\phase,event\x,event\y,event\ticks) : EndIf
    buttons=Bool(event\phase<#HW_TOUCH_UP)
    If buttons=0 : ztIds[slot]=0 : EndIf
    If ziOwned<>0 And (ziCaps & #NUI_TOUCH)<>0
@@ -83,7 +102,7 @@ Procedure ZtPump(live.i)
     If rc<>0 : Break : EndIf
    EndIf
   EndIf
-  If ziOwned=0
+  If ziOwned=0 And raw=0
    *e=@ztTrace[ztWritten%32]
    For i=0 To SizeOf(ZtSample)-8 Step 8 : PokeQ(*e+i,PeekQ(@event+i)) : Next
    ztWritten=ztWritten+1
@@ -91,6 +110,25 @@ Procedure ZtPump(live.i)
   EndIf
  Next
  PokeQ(#ZEN_INPUT+$18,16)
+EndProcedure
+
+Procedure.i HwTouchMaxPoints() : ProcedureReturn ZtCapacity() : EndProcedure
+Procedure.i HwTouchReady() : ProcedureReturn Bool(ZtCapacity()>0) : EndProcedure
+Procedure.i HwTouchUp() : ProcedureReturn HwTouchReady() : EndProcedure
+Procedure HwTouchFlush() : ZtFence() : EndProcedure
+Procedure.i HwTouchQueued() : ProcedureReturn ztRawCount : EndProcedure
+Procedure.i HwTouchTick()
+ ZtPump(0,1)
+ ProcedureReturn ztRawCount
+EndProcedure
+Procedure.i HwTouchPoll(*dest.AnvilTouchEvent)
+ Protected i.i,*src.AnvilTouchEvent
+ If *dest=0 : ProcedureReturn -1 : EndIf
+ If ztRawCount=0 : ProcedureReturn 0 : EndIf
+ *src=@ztRaw[ztRawHead]
+ For i=0 To SizeOf(AnvilTouchEvent)-8 Step 8 : PokeQ(*dest+i,PeekQ(*src+i)) : Next
+ ztRawHead=(ztRawHead+1)%128 : ztRawCount=ztRawCount-1
+ ProcedureReturn 1
 EndProcedure
 
 Procedure ZtAxes()
@@ -116,6 +154,12 @@ Procedure ZtCommand()
  Protected i.i,start.i,seconds.i=15,deadline.q
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
  If WordIs("axes") : ZtAxes() : ProcedureReturn : EndIf
+ If WordIs("test")
+  If gLine[gPos]<>0 : PrintN("!! touch test takes no arguments.") : ProcedureReturn : EndIf
+  If ZtCapacity()=0 : PrintN("No touchscreen is attached.") : ProcedureReturn : EndIf
+  ZtVisualTest()
+  ProcedureReturn
+ EndIf
  If WordIs("points")
   If gLine[gPos]<>0
    seconds=ParseDec() : SkipSpace()
@@ -142,6 +186,6 @@ Procedure ZtCommand()
   Print("Zentaji touchscreen. Simultaneous contacts: ") : PrintDec(ZtCapacity()) : PrintNl()
   ZtAxes()
  Else
-  PrintN("Use touch status, points [seconds], trace, or axes [swap invert-x invert-y].")
+  PrintN("Use touch status, points [seconds], trace, test, or axes [swap invert-x invert-y].")
  EndIf
 EndProcedure

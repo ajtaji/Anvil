@@ -997,6 +997,16 @@ gets a positive service ID valid until release or cancellation. The guest
 reads the TCH1 input registers. Timed `touchdev` and `touch` records exercise
 this interface on hosts without a digitizer.
 
+`touch test` displays coloured crosshairs, movement trails, release endpoints
+and live contact counts on the Vulkan surface. A key ends the test early. The
+console returns after 30 seconds, a screen resize or a capacity change.
+
+Returning payloads can also use the Anvil raw touch slots 40–43 to poll a
+32-byte `AnvilTouchEvent`, query the queue length, flush, and read the fitted
+capacity. The record retains the device ID and timestamp, uses logical screen
+coordinates, and reports pressure as −1. Close a native input session before
+reading or flushing the raw queue.
+
 `screen scale` reports the console magnification, effective TrueType size, line
 height and grid dimensions. `screen scale 1` through `screen scale 8` magnify
 the console text. The header and host window keep their own pixel dimensions.

@@ -1,0 +1,46 @@
+; Returning payload for the raw service slots, their portable record layout
+; and exclusion while a native input session owns the device.
+XIncludeFile "Anvil/Hal/input_service_client.pbi"
+XIncludeFile "Anvil/Hal/touch_event.pbi"
+XIncludeFile "Anvil/Hal/service_errors.pbi"
+Global Dim observed.AnvilTouchEvent[8]
+Procedure.i Main(services.i)
+ Protected poll.i,queued.i,flush.i,capacity.i,rc.i,i.i,step.i,stamp.q,e.AnvilTouchEvent
+ Protected clock.i,till.q,count.i,j.i
+ If services=0 Or PeekL(services+12)<44 : ProcedureReturn 1 : EndIf
+ poll=PeekI(services+16+40*8) : queued=PeekI(services+16+41*8)
+ flush=PeekI(services+16+42*8) : capacity=PeekI(services+16+43*8)
+ If CallFunctionFast(capacity)<>2 Or CallFunctionFast(poll,0)<>#SVC_EARG Or CallFunctionFast(flush)<>0 : ProcedureReturn 2 : EndIf
+ If AnvilInputBind(services,#NUI_TOUCH)<>0 Or AnvilInputOpen()<>0 : ProcedureReturn 3 : EndIf
+ If CallFunctionFast(poll,@e)<>#SVC_EBUSY Or CallFunctionFast(queued)<>#SVC_EBUSY Or CallFunctionFast(flush)<>#SVC_EBUSY : ProcedureReturn 4 : EndIf
+ If AnvilInputClose()<>0 : ProcedureReturn 5 : EndIf
+ ; Clock service slot 16 is in microseconds.
+ clock=PeekI(services+16+16*8) : till=CallFunctionFast(clock)+6000000
+ While CallFunctionFast(clock)<till
+  rc=CallFunctionFast(queued)
+  If rc<0 : ProcedureReturn 6 : EndIf
+  If rc>0
+   e\pressure=99 : e\reserved=99
+   If CallFunctionFast(poll,@e)<>1 Or e\pressure<>-1 Or e\reserved<>0 Or e\ticks<stamp : ProcedureReturn 7 : EndIf
+   stamp=e\ticks
+   If count<8
+    For j=0 To SizeOf(AnvilTouchEvent)-8 Step 8 : PokeQ(@observed[count]+j,PeekQ(@e+j)) : Next
+    count=count+1
+   EndIf
+   If e\state=#HW_TOUCH_DOWN And e\id=-1 And e\x=260 And e\y=300
+    step=1
+   ElseIf step=1 And e\state=#HW_TOUCH_DOWN And e\id=0 And e\x=550 And e\y=400
+    step=2
+   ElseIf step=2 And e\state=#HW_TOUCH_MOVE And e\id=-1 And e\x=280 And e\y=320
+    step=3
+   ElseIf step=3 And e\state=#HW_TOUCH_CANCEL And e\id=-1 And e\x=-1 And e\y=-1
+    step=4
+   ElseIf step=4 And e\state=#HW_TOUCH_CANCEL And e\id=0 And e\x=-1 And e\y=-1
+    ProcedureReturn CallFunctionFast(flush)
+   Else
+    step=0
+   EndIf
+  EndIf
+ Wend
+ ProcedureReturn @observed[0]
+EndProcedure

@@ -1,10 +1,10 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 114 ; pmf:build
+#ANVIL_BUILD = 115 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 212304 ; pmf:buildtime
-#CAP_TOUCH=0
+#ANVIL_BUILD_TIME = 214931 ; pmf:buildtime
+#CAP_TOUCH=1
 #CAP_PWM=0
 #CAP_NET=1
 #ANVIL_ZENTAJI_NET=1
@@ -179,6 +179,7 @@ XIncludeFile "Anvil/Core/programs_cmd.pbi"
 XIncludeFile "Anvil/Core/readback.pbi"
 XIncludeFile "Anvil/Core/command_loop.pbi"
 XIncludeFile "Zentaji/Board/neon_console.pbi"
+XIncludeFile "Zentaji/Board/touch_visual.pbi"
 XIncludeFile "Zentaji/Board/screenshot.pbi"
 XIncludeFile "Anvil/Core/kept_shot_cmd.pbi"
 XIncludeFile "Zentaji/Board/kept_shot.pbi"
@@ -217,7 +218,7 @@ Procedure ZentajiShellHelp()
  PrintN("  net, dhcp, ping <host>, dns <name>, http, https, tls, gnss, wifi, bt")
  PrintN("  info/board, clock, cache [status|sync], receive <hex address> <hex length> <crc32>, srecord/loads")
  PrintN("  run/go/g [hex entry]  call native code in the payload window and return to Anvil")
- PrintN("  touch [status|points|trace|axes|help], hardware availability: usb, gpio, i2c, spi, fan")
+ PrintN("  touch [status|points|trace|axes|test|help], hardware availability: usb, gpio, i2c, spi, fan")
  PrintN("  a = autoboot, r = reset, s = screen")
  PrintN("  screen status/displays/timing, scale [1..8|auto], screen 0/1, screen on [0], screen off")
  PrintN("  tcp, wb <hex address> <hex length> <crc32>")
