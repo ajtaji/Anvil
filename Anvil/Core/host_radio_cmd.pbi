@@ -42,6 +42,10 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    ProcedureReturn
   EndIf
   If bluetooth=0
+   If WordIs("incidents") Or WordIs("log")
+    If ArgRest()<>0 : PrintN("Use wifi incidents or wifi log without arguments.") : ProcedureReturn : EndIf
+    HwHostRadioIncidentHistory() : ProcedureReturn
+   EndIf
    If WordIs("chan") Or WordIs("channel")
     PmfPutDec(WifiChannelSamples(),@gNumBuf[0])
     HwHostRadioCommand(0,7,@gNumBuf[0]) : ProcedureReturn
@@ -80,6 +84,7 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    PrintN("Host radio: wifi status, scan, profiles, result, bus or transport.")
    PrintN("Guest network address: wifi ip or wifi addr.")
    PrintN("Use wifi chan [count] or wifi channel [count] to sample the host radio.")
+   PrintN("Use wifi incidents or wifi log for the guest Wi-Fi incident history.")
   EndIf
   ProcedureReturn
  EndIf

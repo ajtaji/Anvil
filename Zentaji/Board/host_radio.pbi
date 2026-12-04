@@ -4,8 +4,60 @@
 ; Bit 2 allows request $22 to carry an ASCII inquiry length (1..48).
 ; Bit 3 provides guest Bluetooth admission at $E8 and open request $27.
 ; Bit 5 supports read-only Wi-Fi channel sampling, request $17.
+; Bit 6 exposes a completed Wi-Fi observation at $100.
 ; Request $16 consists of printable slot, SSID length+32, phrase length+32,
 ; and the exact bytes of the SSID and phrase, repeated in preference order.
+XIncludeFile "Anvil/Core/wifi_recorder.pbi"
+
+Global zeWifiTracked.i,zeWifiLink.i,zeWifiJoinFailed.i,zeWifiLost.i
+Global Dim zeWifiReason.a[256]
+
+; Called only on the monitor thread. Take a completed observation once, even
+; when the operator never asks for its result. The mailbox remains readable.
+Procedure zeWifiCollect()
+ Protected base.i=#ZEN_ETH_BASE,request.i,observed.i,why.i,detail.i,i.i,n.i,ch.i,word.q,state.i
+ If zeWifiTracked=0 : ProcedureReturn : EndIf
+ state=PeekQ(base+$D0)
+ If state=0 Or PeekQ(base+$F0)<>zeWifiTracked : zeWifiTracked=0 : ProcedureReturn : EndIf
+ If state<>2 : ProcedureReturn : EndIf
+ If gHwFileOpen<>0 Or FsIsOpen()<>0 : ProcedureReturn : EndIf
+ request=zeWifiTracked : zeWifiTracked=0
+ observed=PeekQ(base+$100)
+ If observed=0 : ProcedureReturn : EndIf
+ WifiRec(#WR_HOST_RESULT,request,observed)
+ Select observed
+  Case 1,3
+   If zeWifiLost<>0
+    why="Host Wi-Fi association restored." : zeWifiLost=0
+   ElseIf observed=3 And zeWifiJoinFailed<>0
+    why="Host Wi-Fi association succeeded after a failed join."
+   EndIf
+   zeWifiLink=1
+   If observed=3 : zeWifiJoinFailed=0 : EndIf
+  Case 2
+   If zeWifiLink=1 : why="Host Wi-Fi link disconnected." : zeWifiLost=1 : EndIf
+   zeWifiLink=2
+  Case 4
+   why="Host Wi-Fi association request failed." : zeWifiJoinFailed=1
+   ; Only the failure reply is retained. The submitted argument can contain a key.
+   n=PeekQ(base+$D8)
+   If n>255 : n=255 : EndIf
+   For i=0 To n-1
+    If (i&7)=0 : word=PeekQ(base+$1000+i) : EndIf
+    ch=(word>>((i&7)*8))&255
+    If ch<32 Or ch>=127 : Break : EndIf
+    zeWifiReason[i]=ch
+   Next
+   zeWifiReason[i]=0 : detail=@zeWifiReason[0]
+ EndSelect
+ If why<>0 : WifiRecWrite(why,detail) : EndIf
+EndProcedure
+
+Procedure HwHostRadioIncidentHistory()
+ zeWifiCollect()
+ WifiRecShow()
+EndProcedure
+
 Procedure.i zeRadioGuestProfiles(base.i)
  Protected slot.i,ssid.i,phrase.i,ns.i,np.i,i.i,caps.i
  slot=SettingsWifiNextSlot(0)
@@ -84,6 +136,7 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
   PrintN("Host radios are unavailable. A live machine needs radios host or radios manage.")
   ProcedureReturn
  EndIf
+ zeWifiCollect()
  state=PeekQ(base+$D0)
  If bluetooth<>0
   If (PeekQ(base+$F8) & 8)=0
@@ -105,6 +158,7 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
   EndIf
  Else
   If state=1 : PrintN("A radio operation is pending. Use its result command.") : ProcedureReturn : EndIf
+  If zeWifiTracked<>0 : PrintN("A Wi-Fi observation is waiting for guest storage.") : ProcedureReturn : EndIf
   request=kind*16+op
   If request=$17 And (PeekQ(base+$F8) & 32)=0
    PrintN("This runner does not support Wi-Fi channel sampling.") : ProcedureReturn
@@ -121,6 +175,10 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
     PokeQ(base+$E0,PeekA(arg+i)&255) : i=i+1
    Wend
   EndIf
+  If (request=$11 Or request=$14 Or request=$16) And (PeekQ(base+$F8)&64)<>0
+   zeWifiTracked=request
+   WifiRec(#WR_HOST_REQUEST,request,0)
+  EndIf
   PokeQ(base+$C8,request)
  EndIf
  deadline=HwMicros()+1000000
@@ -132,6 +190,7 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
   Else : PrintN("Wi-Fi operation pending. Type wifi result.") : EndIf
   ProcedureReturn
  EndIf
+ zeWifiCollect()
  size=PeekQ(base+$D8)
  If size<1 Or size>8192 : PrintN("Host radio response is unavailable.") : ProcedureReturn : EndIf
  For i=0 To size-1

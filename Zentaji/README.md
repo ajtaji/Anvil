@@ -987,6 +987,14 @@ interface channel. Linux reports the active access point's frequency and
 channel. The result shows transitions and read failures. Read longer runs
 with `wifi result` after the prompt returns.
 
+`wifi incidents` and `wifi log` show the guest disk's `WIFILOG.TXT`.
+Anvil saves failed managed joins, a confirmed disconnection observed after
+an association, and the subsequent recovery. Status observations come from
+`wifi` or `wifi status`. The prompt records a pending join's outcome even
+if the operator never runs `wifi result`. Reading a result again preserves
+the incident count. The newest 48 KiB survive reboot on a writable disk.
+Guest history can be read with host radios disabled.
+
 `bt scan [units]` starts a Bluetooth Classic inquiry. One unit is 1.28 seconds.
 The default is 4 units and the accepted range is 1 through 48. A pending
 inquiry returns to the prompt and `bt result` reads its outcome. Older runners

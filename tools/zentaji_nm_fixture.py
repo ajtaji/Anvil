@@ -111,6 +111,12 @@ class Radio(Props):
 class Profiles(dbus.service.Object):
     @dbus.service.method(SETTINGS,out_signature="ao")
     def ListConnections(self):
+        hold = Path("hold-profile-list")
+        if hold.exists():
+            state.record("profile lookup pending")
+            deadline = time.monotonic() + 2.8
+            while hold.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
         return [PROFILE+"1",PROFILE+"2"]
 
 
@@ -129,7 +135,8 @@ class Profile(dbus.service.Object):
 
 def device(iface):
     if iface==DEVIF:
-        return {"Interface":"wlan-test","DeviceType":U(2),"State":U(100),"ActiveConnection":P(ACTIVE)}
+        phase = int(Path("device-state").read_text()) if Path("device-state").exists() else 100
+        return {"Interface":"wlan-test","DeviceType":U(2),"State":U(phase),"ActiveConnection":P(ACTIVE)}
     assert iface==WIFI
     sequence = Path("channel-sequence")
     if sequence.exists():
