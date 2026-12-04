@@ -448,6 +448,26 @@ EndProcedure
 ;  THE DEFAULT ADDRESS IS HwStageAddr(), exactly as `load`'s is, so the two
 ;  ways of getting a payload onto this board put it in the same place.
 ; ======================================================================
+XIncludeFile "Anvil/Core/path_operand.pbi"
+Global Dim gNetXferName.a[#TFTP_NAME_MAX + 1]
+
+; Server paths are literal, including a data: prefix. Only the local
+; storage commands resolve that prefix against the guest's data.path.
+Procedure.i NetXferOperandEnd()
+  ProcedureReturn Bool(gLine[gPos] = 0 Or gLine[gPos] = 32 Or gLine[gPos] = 9)
+EndProcedure
+
+Procedure.i NetXferName()
+  Define n.i
+  n = ParsePathOperand(@gNetXferName[0], #TFTP_NAME_MAX + 1)
+  If n < 0 Or NetXferOperandEnd() = 0
+    PrintN("!! Invalid TFTP filename. Quote a name containing spaces and use 1 through 127 bytes.")
+    ProcedureReturn -1
+  EndIf
+  If n = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn @gNetXferName[0]
+EndProcedure
+
 Procedure CmdGet()
   Define nm.i
   Define a.i
@@ -455,7 +475,8 @@ Procedure CmdGet()
   Define cap.i
   Define port.i
 
-  nm = ArgWord()
+  nm = NetXferName()
+  If nm = -1 : ProcedureReturn : EndIf
   If nm = 0
     PrintN("get <name> [address]")
     PrintN("  fetch a file from the TFTP server into memory, over Ethernet. The")
@@ -470,14 +491,16 @@ Procedure CmdGet()
     ProcedureReturn
   EndIf
 
-  a = ParseHex()
-  If gParseOk = 0
-    If gParseOver <> 0
-      PrintN("!! that address has more than sixteen hex digits, and sixteen is all")
-      PrintN("   a 64-bit address can have. Nothing was transferred.")
+  SkipSpace()
+  If gLine[gPos] = 0
+    a = HwStageAddr()
+  Else
+    a = ParseHex()
+    SkipSpace()
+    If gParseOk = 0 Or gLine[gPos] <> 0
+      PrintN("!! get expects one complete hexadecimal address after the filename. Nothing was transferred.")
       ProcedureReturn
     EndIf
-    a = HwStageAddr()
   EndIf
 
   ; NO AddBase HERE, and it is said rather than left to be found. The
@@ -648,7 +671,8 @@ Procedure CmdPut()
   Define n.i
   Define port.i
 
-  nm = ArgWord()
+  nm = NetXferName()
+  If nm = -1 : ProcedureReturn : EndIf
   If nm = 0
     PrintN("put <name> <address> <length>")
     PrintN("  send that many bytes of memory to the TFTP server as a file. The")
@@ -661,24 +685,14 @@ Procedure CmdPut()
   EndIf
 
   a = ParseHex()
-  If gParseOk = 0
-    If gParseOver <> 0
-      PrintN("!! that address has more than sixteen hex digits, and sixteen is all")
-      PrintN("   a 64-bit address can have. Nothing was transferred.")
-      ProcedureReturn
-    EndIf
-    PrintN("!! put needs an address to send from, in hex, and none was given, so")
-    PrintN("   nothing was transferred.")
-    PrintN("   put <name> <address> <length>")
+  If gParseOk = 0 Or NetXferOperandEnd() = 0
+    PrintN("!! put needs a complete hexadecimal address followed by a length. Nothing was transferred.")
     ProcedureReturn
   EndIf
   n = ParseHex()
-  If gParseOk = 0
-    PrintN("!! put needs a length in bytes, in hex, and none was given, so nothing")
-    PrintN("   was transferred. There is no default: sending the wrong number of")
-    PrintN("   bytes writes a wrong file onto somebody else's disk and nothing")
-    PrintN("   here could guess the right one.")
-    PrintN("   put <name> <address> <length>")
+  SkipSpace()
+  If gParseOk = 0 Or gLine[gPos] <> 0
+    PrintN("!! put expects a final hexadecimal byte count. Nothing was transferred.")
     ProcedureReturn
   EndIf
   If n <= 0

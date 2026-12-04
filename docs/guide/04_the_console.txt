@@ -1147,6 +1147,15 @@ ping <host> / dns <hostname>
 http serve [port]     default 8080, / and /health only
 @ENDFRAG
 
+Remote filenames in `get` and `put` can contain up to 127 printable
+bytes. Quote a name containing spaces, including any folder names.
+For example, `get "host folder/input binary.bin"` downloads to the
+default staging address. Anvil prints the address and byte count.
+For a 1,024-byte file, `put "host folder/output binary.bin" ADDR 400`
+uploads it again when you substitute the reported hexadecimal address for
+`ADDR`. The server receives the name literally, including any `data:`
+prefix. Addresses and lengths must each be one complete hexadecimal word.
+
 @FRAG
 wifi                  list stored networks, passphrases hidden
 wifi ssid <slot> <name>      the name is the rest of the line

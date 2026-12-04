@@ -90,6 +90,10 @@ On monitor builds with these commands, use the UART listener port printed in
 
 * `programs` lists PMF containers. Type a listed name to boot it. Built-in
   command names take precedence.
+* `get "host folder/input binary.bin"` downloads a file from the configured
+  TFTP server. Anvil reports its staging address and byte count. For a 1,024-byte
+  upload, use `put "host folder/output binary.bin" ADDR 400`, substituting the
+  hexadecimal staging address for `ADDR`. The server interprets both filenames.
 * `readback <address> <length>` takes hexadecimal byte addresses and lengths.
   Pass the returned text and expected address and count to
   `tools/anvil_readback.py`'s `parse_readback` to verify the length and CRC-32.

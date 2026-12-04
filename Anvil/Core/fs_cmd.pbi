@@ -12,52 +12,16 @@
 ; AND A PATH MAY START data: - `data:/models/MODEL.PMW` - which is resolved
 ; HERE, against the `data.path` setting, before the seam sees it (see
 ; Anvil/Core/datapath.pbi). data.path absent is partition 1's root.
+XIncludeFile "Anvil/Core/path_operand.pbi"
 Global Dim gDataPathBuf.a[1024]
 
 Procedure.i ParseStoragePath()
-  Define quote.i
   Define n.i
-  Define c.i
   Define base.i
   Define got.i
   Define j.i
-  SkipSpace()
-  If gLine[gPos] = 0
-    ProcedureReturn 0
-  EndIf
-  quote = Bool(gLine[gPos] = 34)
-  If quote <> 0
-    gPos = gPos + 1
-  EndIf
-  n = 0
-  While gLine[gPos] <> 0
-    c = gLine[gPos] & $FF
-    If quote <> 0
-      If c = 34
-        Break
-      EndIf
-    ElseIf c = 32 Or c = 9
-      Break
-    EndIf
-    If n >= 1023
-      gName[0] = 0
-      ProcedureReturn -1
-    EndIf
-    gName[n] = c
-    n = n + 1
-    gPos = gPos + 1
-  Wend
-  If quote <> 0
-    If gLine[gPos] <> 34
-      gName[0] = 0
-      ProcedureReturn -1
-    EndIf
-    gPos = gPos + 1
-  EndIf
-  gName[n] = 0
-  If n = 0
-    ProcedureReturn -1
-  EndIf
+  n = ParsePathOperand(@gName[0], 1024)
+  If n <= 0 : ProcedureReturn n : EndIf
   If DataPathIs(@gName[0]) <> 0
     base = 0
     If SettingsHas("data.path") <> 0

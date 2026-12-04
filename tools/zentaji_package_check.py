@@ -363,6 +363,51 @@ def check_memory_commands(client, transcript, container):
                 mtest_words=8, interactive_modes=["mm.b", "nm.b"])
 
 
+def check_tftp_refusals(command, address):
+    """Observe initial requests on the wire, without opening any server paths."""
+    from concurrent.futures import ThreadPoolExecutor
+    import socket
+    from threading import Event
+
+    observed = []
+    finished = Event()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 69))
+        peer.settimeout(.25)
+
+        def answer():
+            while not finished.is_set():
+                try:
+                    packet, client = peer.recvfrom(2048)
+                except socket.timeout:
+                    continue
+                observed.append(packet)
+                peer.sendto(b"\x00\x05\x00\x01fixture refusal\x00", client)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(answer)
+            try:
+                for line in ('get ""', 'get "unclosed', 'get "remote file"x', 'get ' + "x" * 128,
+                             "get FILE xyz", "get FILE $", "get FILE 0x", "get FILE 00000000000000000",
+                             f"get FILE {address:X}extra", f"get FILE {address:X} trailing",
+                             'put "two words', f'put "remote file"{address:X} 4',
+                             f"put FILE {address:X}$4", f"put FILE {address:X} 0x", f"put FILE {address:X} 4xyz",
+                             f"put FILE {address:X} 4 extra", f"put FILE {address:X} 00000000000000004"):
+                    reply = command(line)
+                    assert "!!" in reply and "fixture refusal" not in reply, (line, reply)
+                assert "!!" not in command("setenv data.path local-folder")
+                # Both requests go through the real guest codec. The monitoring
+                # peer treats the path entirely as bytes, including the colon.
+                for line in ('get "data:/remote input"', f'put "data:/remote output" {address:X} 4'):
+                    assert "fixture refusal" in command(line), line
+            finally:
+                finished.set()
+            worker.result(timeout=3)
+    assert observed == [b"\x00\x01data:/remote input\x00octet\x00",
+                        b"\x00\x02data:/remote output\x00octet\x00"], observed
+    return [packet.hex() for packet in observed]
+
+
 def check_file_transfer(client, transcript, keep):
     """Run against an independent TFTP server (pip install tftpy==0.8.7)."""
     from concurrent.futures import ThreadPoolExecutor
@@ -402,14 +447,29 @@ def check_file_transfer(client, transcript, keep):
             for reply in (fetched, sent):
                 tid = re.search(r"The server answered from port (\d+)", reply)
                 assert tid and int(tid[1]) != 69, reply
+            folder = root / "host folder"
+            folder.mkdir()
+            source = "host folder/input binary.bin"
+            destination = "host folder/output binary.bin"
+            (root / source).write_bytes(payload[::-1])
+            assert "Fetched 1024 bytes" in command(f'get "{source}" 0x{address:X}')
+            assert parse_readback(command(f"readback {address:X} 400"), address, 1024) == payload[::-1]
+            assert "Sent 1024 bytes" in command(f'put "{destination}" ${address:X} 0X400')
+            assert (root / destination).read_bytes() == payload[::-1]
+            longest = "x" * 123 + ".bin"
+            (root / longest).write_bytes(b"127")
+            assert "Fetched 3 bytes" in command(f'get "{longest}"')
+            assert parse_readback(command(f"readback {address:X} 3"), address, 3) == b"127"
             assert "is EMPTY" in command("get EMPTY.BIN")
             assert "server refused" in command("get MISSING.BIN")
             assert "TRANSFER-DONE" in command("echo TRANSFER-DONE").splitlines()
         finally:
             server.stop(now=True)
         worker.result(timeout=5)
-    print("PASS host-to-disk-to-host TFTP transfer, exact bytes, empty and missing files", flush=True)
-    return dict(bytes=len(payload), sha256=digest(root / "TOHOST.BIN"))
+    observed_requests = check_tftp_refusals(command, address)
+    print("PASS host-to-disk-to-host TFTP, quoted filenames, exact operands and wire-level refusals", flush=True)
+    return dict(bytes=len(payload), sha256=digest(root / "TOHOST.BIN"),
+                quoted_sha256=digest(root / destination), observed_requests=observed_requests)
 
 
 def check_raw_blocks(client, transcript, lba, initial):
