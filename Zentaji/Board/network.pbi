@@ -220,7 +220,7 @@ Procedure.i ZentajiNetworkPump(operation.i)
 EndProcedure
 
 Procedure.i ZentajiNetworkService(operation.i)
- If operation=#APS_DHCP : zeWifiCollect() : EndIf
+ If operation=#APS_DHCP : zeWifiHealthTick() : EndIf
  If zeOpen=0 : ProcedureReturn 0 : EndIf
  Select operation
   Case #APS_DHCP : NetDhcpTick()

@@ -52,6 +52,13 @@ class Props(dbus.service.Object):
 class Root(dbus.service.Object):
     @dbus.service.method(NM,out_signature="ao")
     def GetDevices(self):
+        if Path("trace-health").exists():
+            state.record(f"request {time.monotonic_ns()}")
+            hold = Path("hold-health")
+            if hold.exists():
+                deadline = time.monotonic() + 2.7
+                while hold.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
         return [DEV]
 
     @dbus.service.method(NM,in_signature="o")
@@ -63,6 +70,8 @@ class Root(dbus.service.Object):
     def ActivateConnection(self, profile, dev, ap):
         assert (str(profile),str(dev),str(ap)) == (PROFILE+"1",DEV,"/")
         state.active=2
+        if Path("trace-health").exists():
+            Path("device-state").write_text("100")
         state.record("named")
         return P(ACTIVE)
 
@@ -83,6 +92,8 @@ class Root(dbus.service.Object):
         state.record("guest "+str(index))
         if index==1:
             raise dbus.exceptions.DBusException("fixture refusal",name=NM+".Failed")
+        if Path("trace-health").exists():
+            Path("device-state").write_text("100")
         state.active=1 if index==5 else index
         return P(PROFILE+"99"),P(ACTIVE),dbus.Dictionary({},signature="sv")
 

@@ -2,6 +2,7 @@ XIncludeFile "Anvil/Services/wifi_control.pbi"
 
 XIncludeFile "Anvil/Core/wifi_profile_cmd.pbi"
 XIncludeFile "Anvil/Core/wifi_channel_args.pbi"
+XIncludeFile "Anvil/Core/wifi_link_args.pbi"
 
 ; Print a duration counter without multiplying it (a long-running board can
 ; overflow ticks * 1000). Totals are milliseconds; maxima are microseconds.
@@ -319,22 +320,16 @@ Procedure CmdWifi()
   EndIf
 
   If WordIs("link") <> 0 Or WordIs("health") <> 0
-    ; The optional on/off word, matched case-insensitively (| $20 folds an
-    ; ASCII letter to lower) and exactly (the trailing NUL, so "onward" is
-    ; not "on"). ArgWord returns the raw typed word, NUL-terminated.
-    k = ArgWord()
-    If k <> 0
-      If (PeekA(k) | $20) = 111 And (PeekA(k + 1) | $20) = 110 And PeekA(k + 2) = 0   ; "on"
-        WifiLinkSet(1)
+    k=WifiLinkOption()
+    If k>=0
+      WifiLinkSet(k)
+      If k
         PrintN("Wi-Fi keepalive and auto-reconnect are ON.")
-        ProcedureReturn
-      EndIf
-      If (PeekA(k) | $20) = 111 And (PeekA(k + 1) | $20) = 102 And (PeekA(k + 2) | $20) = 102 And PeekA(k + 3) = 0   ; "off"
-        WifiLinkSet(0)
+      Else
         PrintN("Wi-Fi keepalive and auto-reconnect are OFF. The board will not")
         PrintN("re-associate by itself if the access point drops it.")
-        ProcedureReturn
       EndIf
+      ProcedureReturn
     EndIf
     Print("Wi-Fi keepalive and auto-reconnect: ")
     If WifiLinkActive() <> 0
