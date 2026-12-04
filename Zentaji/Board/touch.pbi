@@ -24,6 +24,7 @@ EndProcedure
 Procedure ZtFence()
  Protected i.i
  If ztSupported=0 : ProcedureReturn : EndIf
+ ZkbCancel()
  ZtClear()
  ztRawHead=0 : ztRawCount=0
  For i=1 To 128
@@ -103,6 +104,7 @@ Procedure ZtPump(live.i,raw.i=0)
    EndIf
   EndIf
   If ziOwned=0 And raw=0
+   If ztLive=0 : ZkbContact(@event) : EndIf
    *e=@ztTrace[ztWritten%32]
    For i=0 To SizeOf(ZtSample)-8 Step 8 : PokeQ(*e+i,PeekQ(@event+i)) : Next
    ztWritten=ztWritten+1

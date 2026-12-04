@@ -141,6 +141,7 @@ Procedure ZentajiCmdScreen()
  Protected index.i
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
  If WordIs("rotate") : zdRotationCommand() : ProcedureReturn : EndIf
+ If WordIs("keyboard") : ZkbCommand() : ProcedureReturn : EndIf
  If WordIs("scale") Or WordIs("size") Or WordIs("font") : zdScaleCommand() : ProcedureReturn : EndIf
  If WordIs("on")<>0 And gLine[gPos]<>0
   index=ParseDec() : SkipSpace()
@@ -176,7 +177,7 @@ Procedure ZentajiCmdScreen()
  ElseIf WordIs("on")<>0 Or WordIs("1")<>0 Or WordIs("vulkan")<>0 Or WordIs("gpu")<>0 Or WordIs("neon")<>0
   ZentajiScreenSet(1)
  Else
-  PrintN("Use screen status, displays, timing, rotate [0|90|180|270], scale [1..8|auto], on [0], off, 0 or 1.")
+  PrintN("Use screen status, displays, timing, keyboard [show|hide|state], rotate [degrees], scale [1..8|auto], on [0], or off.")
  EndIf
 EndProcedure
 

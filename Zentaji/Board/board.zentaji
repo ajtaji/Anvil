@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 115 ; pmf:build
+#ANVIL_BUILD = 116 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 214931 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 221705 ; pmf:buildtime
 #CAP_TOUCH=1
 #CAP_PWM=0
 #CAP_NET=1
@@ -221,6 +221,7 @@ Procedure ZentajiShellHelp()
  PrintN("  touch [status|points|trace|axes|test|help], hardware availability: usb, gpio, i2c, spi, fan")
  PrintN("  a = autoboot, r = reset, s = screen")
  PrintN("  screen status/displays/timing, scale [1..8|auto], screen 0/1, screen on [0], screen off")
+ PrintN("  screen keyboard [show|hide|state] for the touch keyboard")
  PrintN("  tcp, wb <hex address> <hex length> <crc32>")
  PrintN("  get <name> [hex address], put <name> <hex address> <hex length>")
  PrintN("  net show/link/stats/up/down, net recv <port> <addr> [max-length], net server <IPv4 address>")

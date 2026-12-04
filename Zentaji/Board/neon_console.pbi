@@ -88,6 +88,7 @@ Procedure.i ScreenProportionalAdvance(previous.i,current.i)
 EndProcedure
 XIncludeFile "Anvil/Core/console_grid.pbi"
 XIncludeFile "Zentaji/Board/forge_canvas.pbi"
+XIncludeFile "Zentaji/Board/touch_keyboard.pbi"
 Global Dim zngRows.a[#CON_MAXROWS]
 
 Procedure.i zngRunX(row.i,col.i)
@@ -224,7 +225,7 @@ EndProcedure
 
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
- Protected started.i,kind.i
+ Protected started.i,kind.i,keyItems.i
  Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i,sourceX.i,sourceY.i,colour.i
  If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
@@ -251,13 +252,15 @@ Procedure zngPaint()
  EndIf
  If full<>0
   kind=#ZNG_FRAME_FULL
- ElseIf rows<>0 Or ZentajiForgeCanvasPending()<>0
+ ElseIf rows<>0 Or ZentajiForgeCanvasPending()<>0 Or zkbDirty<>0
   kind=#ZNG_FRAME_PARTIAL
  ElseIf clock<>0 Or glint<>0
   kind=#ZNG_FRAME_BANNER
  Else
   ConGridClearDirty() : zngPainting=0 : ProcedureReturn
  EndIf
+ keyItems=ZkbPrepare(full,rows)
+ If keyItems<0 : zngFault=14 : zngPainting=0 : ProcedureReturn : EndIf
  If NeonVkChromeAsync(1)<>#VK_SUCCESS : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
  If full<>0
   If NeonVkChromeBegin(@zngClear[0])<>0 : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
@@ -307,8 +310,12 @@ Procedure zngPaint()
  EndIf
  If full=0 : NeonVkChromeScissorClear() : EndIf
  If ZentajiForgeCanvasPaint(full)<>1 : zngFault=13 : zngPainting=0 : ProcedureReturn : EndIf
+ If keyItems>0
+  If nvpFontActivate(@zngFont)<>0 Or NeonVkKeyboardDraw(keyItems,1)<>0 : zngFault=14 : zngPainting=0 : ProcedureReturn : EndIf
+ EndIf
  zngSubmitStart=Ticks()
  If NeonVkChromeEnd()<>0 : zngFault=6 : zngPainting=0 : ProcedureReturn : EndIf
+ zkbDirty=0
  zngBuildStart=started : zngFrameKind=kind
  zngCursorRow=cursor : zngCursorPen=pen : zngClockDirty=0 : zngGlintDirty=0
  ; Later UART output can dirty the grid while this frame owns the target.

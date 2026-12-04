@@ -262,7 +262,10 @@ Procedure.i ZentajiPromptInputs(operation.i)
   ziPromptAdmitted=0
   ZentajiInputKeys()
   ; OutBreak checks the keyboard while touch points owns the same FIFO.
-  If ziGeneration=InputFocusGeneration() And ziFencing=0 And ztLive=0 : ZtPump(0) : EndIf
+  If ziGeneration=InputFocusGeneration() And ziFencing=0 And ztLive=0
+   ZkbTick()
+   ZtPump(0)
+  EndIf
   If ziPromptAdmitted<>0 : ProcedureReturn #APS_INPUT_QUEUED : EndIf
  EndIf
  ; Keys were pushed as normalized events. Returning a byte would duplicate it.
@@ -289,6 +292,7 @@ EndProcedure
 
 Procedure.i ZentajiInputPayload(enter.i,services.i)
  If ziInstalled=0 : ProcedureReturn 1 : EndIf
+ If enter<>0 : ZkbDetach() : EndIf
  If ZentajiInputHardwareOwned()=0 : ProcedureReturn 0 : EndIf
  If enter=0 And services<>0
   If InputServiceLeave()<>0 : ProcedureReturn 0 : EndIf

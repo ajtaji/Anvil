@@ -997,6 +997,13 @@ gets a positive service ID valid until release or cancellation. The guest
 reads the TCH1 input registers. Timed `touchdev` and `touch` records exercise
 this interface on hosts without a digitizer.
 
+On a fitted screen, tap the keyboard button beside the prompt or enter
+`screen keyboard show`. The keyboard reserves the lower console rows.
+Touch keys and UART input edit the same command line. Shift, the symbol
+page, Backspace and Enter use the shared Anvil keyboard model.
+`screen keyboard state` reports the layout and visibility. Use the chevron
+or `screen keyboard hide` to restore the full console viewport.
+
 `touch test` displays coloured crosshairs, movement trails, release endpoints
 and live contact counts on the Vulkan surface. A key ends the test early. The
 console returns after 30 seconds, a screen resize or a capacity change.

@@ -187,6 +187,11 @@ def lift() -> str:
     text = ADAPTER.read_text(encoding="utf-8")
     state = between(text, STATE_BEGIN, STATE_END, "the layer's state")
     join = between(text, JOIN_BEGIN, JOIN_END, "the integration")
+    prompt_path = "Anvil/Core/touch_keyboard_prompt.pbi"
+    include = f'XIncludeFile "{prompt_path}"'
+    if join.count(include) != 1:
+        fail("the keyboard integration must include the shared prompt router exactly once")
+    join = join.replace(include, (ROOT / prompt_path).read_text(encoding="utf-8"))
     return (
         "; ======================================================================\n"
         ";  LIFTED VERBATIM from RaspberryPi4/Board/banner_clock.pi4 between its\n"
