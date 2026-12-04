@@ -32,6 +32,14 @@ accepts `--headless` for package correctness checks; it uses the same machine
 configuration with a five-minute observation limit. Headless operation retains
 the fixture RTC epoch, unlike visible host-clock seeding.
 
+At the Anvil prompt, `screen edid 0` reports the host window's advertised
+modes from the guest ROM. Each row gives pixels, refresh in millihertz and a
+format mask (bits 0, 1 and 2 select XRGB8888, RGB565 and indexed 8-bit).
+The current output row follows the list and reflects the negotiated window
+size. UART and the network console can read both while the screen is off.
+Use `screen on window` to restore it. On a touch-enabled machine,
+`screen keys show` and `screen kb hide` operate the on-screen keyboard.
+
 The immutable catalog includes the seed, executable, monitor, configuration,
 launcher, client, instructions and manifest. Runtime disk/log/PID/screenshot
 files are excluded. No source tree, game, model or unrelated project is copied.

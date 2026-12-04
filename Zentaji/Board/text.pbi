@@ -5,22 +5,30 @@
 Global zenTextCells.i,zenTextCapacity.i,zenTextUp.i
 Global zenTextCode.i,zenTextNeed.i,zenTextMinimum.i,zenTextApplication.i
 
-Procedure.i ZentajiTextRequired(table.i)
- Protected total.i,entries.i,offset.i,count.i,fonts.i,n.i,f.i,p.i,w.i,h.i,fw.i,fh.i,bytes.i,largest.i
+; All advertised modes are 16-byte rows in this read-only device table.
+Procedure.i ZentajiDisplayModeCount(table.i)
+ Protected total.i,entries.i,offset.i,count.i,n.i,p.i
  If table<>$FFFF000000010000 Or PeekQ(table)<>$00494A41544E455A : ProcedureReturn 0 : EndIf
  If (PeekW(table+8)&$FFFF)<>1 Or (PeekW(table+10)&$FFFF)<>64 Or PeekL(table+20)<>64 : ProcedureReturn 0 : EndIf
  total=PeekL(table+12)&$FFFFFFFF : entries=PeekL(table+16)&$FFFFFFFF
  If total<64 Or total>65536 Or entries<1 Or entries>(total-64)/64 : ProcedureReturn 0 : EndIf
- If (PeekQ(#ZEN_TEXT)&$FFFF)<>22 Or (PeekQ(#ZEN_DISPLAY)&$FFFF)<>13 : ProcedureReturn 0 : EndIf
- If PeekQ(#ZEN_TEXT+$50)<1 Or PeekQ(#ZEN_TEXT+$58)<1 : ProcedureReturn 0 : EndIf
+ If (PeekQ(#ZEN_DISPLAY)&$FFFF)<>13 : ProcedureReturn 0 : EndIf
  For n=0 To entries-1
   p=table+64+n*64
   If (PeekW(p)&$FFFF)=13 And PeekA(p+2)=0 And (PeekA(p+5)&1)<>0 And PeekQ(p+8)=#ZEN_DISPLAY
    count=PeekQ(p+24)
   EndIf
  Next
- offset=PeekQ(table+48) : fonts=PeekQ(#ZEN_TEXT+$D8)
+ offset=PeekQ(table+48)
  If count<1 Or count>64 Or offset<64+entries*64 Or offset>total-count*16 : ProcedureReturn 0 : EndIf
+ ProcedureReturn count
+EndProcedure
+
+Procedure.i ZentajiTextRequired(table.i)
+ Protected count.i=ZentajiDisplayModeCount(table),offset.i,fonts.i,n.i,f.i,p.i,w.i,h.i,fw.i,fh.i,bytes.i,largest.i
+ If count=0 Or (PeekQ(#ZEN_TEXT)&$FFFF)<>22 : ProcedureReturn 0 : EndIf
+ If PeekQ(#ZEN_TEXT+$50)<1 Or PeekQ(#ZEN_TEXT+$58)<1 : ProcedureReturn 0 : EndIf
+ offset=PeekQ(table+48) : fonts=PeekQ(#ZEN_TEXT+$D8)
  ; The font list consists of 8-byte registers within this 64KB aperture.
  If fonts<1 Or fonts>(65536-4096)/8 : ProcedureReturn 0 : EndIf
  For f=0 To fonts-1

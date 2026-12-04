@@ -70,6 +70,27 @@ Procedure ZentajiListDisplays()
   EndIf
 EndProcedure
 
+Procedure ZentajiScreenIdentification()
+ Protected table.i,rows.i,count.i,i.i,row.i
+ If ScrConnectorIndex(0)<0 : PrintN("Use screen edid [0] for the host window.") : ProcedureReturn : EndIf
+ If zdStartup=0 : PrintN("No native display is fitted.") : ProcedureReturn : EndIf
+ table=PeekQ(zenMemoryContext+#ZEN_BOOT_TABLE)
+ count=ZentajiDisplayModeCount(table)
+ If count=0 : PrintN("!! The ROM display mode list is unavailable.") : ProcedureReturn : EndIf
+ rows=table+PeekQ(table+48)
+ PrintN("Display 0: Zentaji host window. This connector has no physical EDID or DDC bus.")
+ Print("Advertised ROM modes: ") : PrintDec(count) : PrintNl()
+ For i=0 To count-1
+  row=rows+16*i
+  Print("  mode=") : PrintDec(i) : Print(" pixels=") : PrintDec(PeekW(row)&$FFFF)
+  Print("x") : PrintDec(PeekW(row+2)&$FFFF)
+  Print(" refresh_mHz=") : PrintDec(PeekL(row+4)&$FFFFFFFF)
+  Print(" format_mask=") : PrintDec(PeekA(row+8)&255) : PrintNl()
+ Next
+ PrintN("Current output:")
+ zdSayMode(PeekQ(#ZEN_GFX_DISPLAY+$40),PeekQ(#ZEN_GFX_DISPLAY+$50),PeekQ(#ZEN_GFX_DISPLAY+$58),PeekQ(#ZEN_GFX_DISPLAY+$60),PeekQ(#ZEN_GFX_DISPLAY+$68),PeekQ(#ZEN_GFX_DISPLAY+$70),PeekQ(#ZEN_GFX_DISPLAY+$10)&1)
+EndProcedure
+
 Procedure ZentajiCmdDisplay()
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
  If zdStartup=0 : PrintN("!! this machine has no native display connector.") : ProcedureReturn : EndIf

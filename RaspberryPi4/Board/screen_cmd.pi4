@@ -1,3 +1,4 @@
+XIncludeFile "Anvil/Core/screen_args.pbi"
 ; ======================================================================
 ;  ConPaintDma - THE DMA / CPU SCREEN RENDERER.
 ;
@@ -2469,19 +2470,10 @@ Procedure CmdScreenEdid()
   Protected clock.i
   Protected rc.i
 
-  port = 0
-  SkipSpace()
-  If gLine[gPos] <> 0
-    port = ParseDec()
-    If gParseOk = 0 Or (port <> 0 And port <> 1)
-      PrintN("Use screen edid [0|1] for HDMI0 or HDMI1. No display mode was changed.")
-      ProcedureReturn
-    EndIf
-    SkipSpace()
-    If gLine[gPos] <> 0
-      PrintN("Use screen edid [0|1] for HDMI0 or HDMI1. No display mode was changed.")
-      ProcedureReturn
-    EndIf
+  port=ScrConnectorIndex(1)
+  If port<0
+    PrintN("Use screen edid [0|1] for HDMI0 or HDMI1. No display mode was changed.")
+    ProcedureReturn
   EndIf
 
   rc = Pi4HdmiDdcReadAttached(port)
@@ -2564,7 +2556,7 @@ Procedure CmdScreen()
     ProcedureReturn
   EndIf
   ; ---- screen keyboard -------------------------------------------------
-  If WordIs("keyboard") <> 0 Or WordIs("keys") <> 0 Or WordIs("kb") <> 0
+  If ScrKeyboardWord() <> 0
     CmdScreenKeyboard()
     ProcedureReturn
   EndIf

@@ -1,3 +1,4 @@
+XIncludeFile "Anvil/Core/screen_args.pbi"
 ; Inspect the fitted device or the ROM descriptor that contains the first
 ; address. Refuse a span crossing its end before the first register read.
 Procedure.i ZentajiMmioRange(a.i,bytes.i)
@@ -141,13 +142,19 @@ Procedure ZentajiCmdScreen()
  Protected index.i
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
  If WordIs("rotate") : zdRotationCommand() : ProcedureReturn : EndIf
- If WordIs("keyboard") : ZkbCommand() : ProcedureReturn : EndIf
+ If ScrKeyboardWord() : ZkbCommand() : ProcedureReturn : EndIf
  If WordIs("scale") Or WordIs("size") Or WordIs("font") : zdScaleCommand() : ProcedureReturn : EndIf
+ If WordIs("edid") : ZentajiScreenIdentification() : ProcedureReturn : EndIf
  If WordIs("on")<>0 And gLine[gPos]<>0
-  index=ParseDec() : SkipSpace()
-  If gParseOk=0 Or index<>0 Or gLine[gPos]<>0
-   PrintN("!! Zentaji has one host-window display, index 0. Use screen displays.")
-   ProcedureReturn
+  gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
+  If WordIs("host") Or WordIs("window")
+   If gLine[gPos]<>0 : PrintN("!! screen on takes one display selector.") : ProcedureReturn : EndIf
+  Else
+   gPos=gWordAt
+   If ScrConnectorIndex(0)<0
+    PrintN("!! Zentaji has one host-window display, index 0. Use screen displays.")
+    ProcedureReturn
+   EndIf
   EndIf
   If zngUp=0 : PrintN("!! this configuration has no active graphical console.") : ProcedureReturn : EndIf
   ZentajiScreenSet(1) : ProcedureReturn
@@ -172,12 +179,20 @@ Procedure ZentajiCmdScreen()
   If zngBlanked<>0 : Print("Screen off: ") : Else : Print("Screen on: ") : EndIf
   PrintDec(zgdWidth) : Print("x") : PrintDec(zgdHeight) : PrintN(" native Vulkan") : ProcedureReturn
  EndIf
- If WordIs("off")<>0 Or WordIs("0")<>0
+ If gLine[gWordAt]=36 Or (gLine[gWordAt]>=48 And gLine[gWordAt]<=57)
+  gPos=gWordAt : index=ParseDec() : SkipSpace()
+  If gParseOk=0 Or gLine[gPos]<>0 : PrintN("!! Invalid screen power value.") : ProcedureReturn : EndIf
+  ZentajiScreenSet(Bool(index<>0))
+ ElseIf WordIs("off")<>0
   ZentajiScreenSet(0)
- ElseIf WordIs("on")<>0 Or WordIs("1")<>0 Or WordIs("vulkan")<>0 Or WordIs("gpu")<>0 Or WordIs("neon")<>0
+ ElseIf WordIs("on")<>0 Or WordIs("vulkan")<>0 Or WordIs("gpu")<>0 Or WordIs("neon")<>0
   ZentajiScreenSet(1)
  Else
-  PrintN("Use screen status, displays, timing, keyboard [show|hide|state], rotate [degrees], scale [1..8|auto], on [0], or off.")
+  If WordIs("dma") Or WordIs("cpu") Or WordIs("text") Or WordIs("v3d")
+   PrintN("!! This console uses native Vulkan. The requested Pi renderer is unavailable on Zentaji.")
+  Else
+   PrintN("Use screen status, displays, edid [0], timing, keyboard (keys/kb), rotate, scale, on [0|window], or off.")
+  EndIf
  EndIf
 EndProcedure
 
