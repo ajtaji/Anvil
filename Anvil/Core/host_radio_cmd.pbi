@@ -14,6 +14,15 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
   op=1
  Else
   gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt
+  If bluetooth<>0 And (WordIs("up") Or WordIs("down"))
+   If WordIs("up") : op=7 : Else : op=8 : EndIf
+   If ArgRest()<>0
+    If op=7 : PrintN("The host manages Bluetooth firmware and baud. Use bt up without arguments.")
+    Else : PrintN("Use bt down without arguments.") : EndIf
+    ProcedureReturn
+   EndIf
+   HwHostRadioCommand(bluetooth,op,0) : ProcedureReturn
+  EndIf
   If bluetooth<>0 And WordIs("scan")
    SkipSpace()
    If gLine[gPos]<>0
@@ -59,7 +68,7 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
  EndIf
  If op=0
   If bluetooth
-   PrintN("Use bt status, scan [1..48], devices, pair AA:BB:CC:DD:EE:FF, result or diag.")
+   PrintN("Use bt status, up, down, scan [1..48], devices, pair AA:BB:CC:DD:EE:FF, result or diag.")
   Else
    PrintN("Use wifi show, ssid, phrase, find, keys, forget, network, password or passphrase.")
    PrintN("Use wifi join/connect or rejoin/reconnect for guest slots. Use wifi join <host profile> for a host profile.")

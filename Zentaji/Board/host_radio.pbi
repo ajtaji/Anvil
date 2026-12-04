@@ -2,6 +2,7 @@
 ; A pending operation survives a monitor prompt so pairing can wait for its UI.
 ; RAD1 $F8 bit 0 supports ordered guest profiles; bit 1 grants management.
 ; Bit 2 allows request $22 to carry an ASCII inquiry length (1..48).
+; Bit 3 provides guest Bluetooth admission at $E8 and open request $27.
 ; Request $16 consists of printable slot, SSID length+32, phrase length+32,
 ; and the exact bytes of the SSID and phrase, repeated in preference order.
 Procedure.i zeRadioGuestProfiles(base.i)
@@ -39,6 +40,7 @@ Procedure.i zeRadioRequestName(request.i)
   Case $22 : ProcedureReturn "Bluetooth scan"
   Case $23 : ProcedureReturn "Bluetooth devices"
   Case $24 : ProcedureReturn "Bluetooth pair"
+  Case $27 : ProcedureReturn "Bluetooth up"
  EndSelect
  ProcedureReturn "unknown"
 EndProcedure
@@ -59,6 +61,9 @@ Procedure HwHostRadioDiagnostics()
  If (caps & 1)<>0 : PrintN("yes") : Else : PrintN("no") : EndIf
  Print("Timed Bluetooth inquiry supported: ")
  If (caps & 4)<>0 : PrintN("yes") : Else : PrintN("no") : EndIf
+ If (caps & 8)<>0
+  If PeekQ(base+$E8)<>0 : PrintN("Guest Bluetooth transport: up") : Else : PrintN("Guest Bluetooth transport: down") : EndIf
+ EndIf
  Print("Request: ") : PrintDec(request) : Print(" (") : UartWriteStr(zeRadioRequestName(request)) : PrintN(")")
  Print("State: ")
  Select state
@@ -78,6 +83,20 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
   ProcedureReturn
  EndIf
  state=PeekQ(base+$D0)
+ If bluetooth<>0
+  If (PeekQ(base+$F8) & 8)=0
+   If op=7 Or op=8 : PrintN("This runner does not support Bluetooth transport control.") : ProcedureReturn : EndIf
+  ElseIf op=8
+   PokeQ(base+$E8,0)
+   PrintN("Guest Bluetooth transport is down.")
+   If PeekQ(base+$D0)=1 And PeekQ(base+$F0)/16=2
+    PrintN("The submitted Bluetooth request is finishing. Read it with bt result.")
+   EndIf
+   ProcedureReturn
+  ElseIf op<>5 And op<>7 And PeekQ(base+$E8)=0
+   PrintN("Guest Bluetooth transport is down. Use bt up.") : ProcedureReturn
+  EndIf
+ EndIf
  If op=5
   If state=0 Or PeekQ(base+$F0)/16<>kind
    PrintN("There is no result for this radio.") : ProcedureReturn

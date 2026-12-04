@@ -72,8 +72,15 @@ class Device(dbus.service.Object):
 class Manager(dbus.service.Object):
     @dbus.service.method("org.freedesktop.DBus.ObjectManager", out_signature="a{oa{sa{sv}}}")
     def GetManagedObjects(self):
+        hold = Path("hold-snapshot")
+        if hold.exists():
+            Path("snapshot-started").touch()
+            deadline = time.monotonic() + 3
+            while hold.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            Path("snapshot-returned").touch()
         objects = {COLD: {ADAPTER: {"Alias": "Sleeping adapter", "Powered": False}},
-                   LIVE: {ADAPTER: {"Alias": "Test radio", "Powered": True}}}
+                   LIVE: {ADAPTER: {"Alias": "Test radio", "Powered": not Path("adapter-off").exists()}}}
         for device in devices:
             if device.label != "Inquiry speaker" or radio.discovered:
                 objects[device.path] = {DEVICE: device.GetAll(DEVICE)}

@@ -986,6 +986,13 @@ The default is 4 units and the accepted range is 1 through 48. A pending
 inquiry returns to the prompt and `bt result` reads its outcome. Older runners
 accept a bare scan with their original duration and refuse explicit durations.
 `bt devices` lists cached devices without starting an inquiry.
+
+`bt down` closes the guest Bluetooth transport to new requests. An inquiry or
+pairing already submitted may finish, and `bt result` can still read it.
+Wi-Fi continues to use the shared mailbox. `bt up` verifies the host adapter
+before enabling Bluetooth requests again. Host power, firmware and baud are
+managed by the host OS. A freshly reset machine starts with Bluetooth enabled
+when the machine description includes a radio.
 These settings travel with the guest disk. With Windows WLAN or a Linux
 Wi-Fi adapter managed by NetworkManager, and with
 `radios manage`, bare `wifi join` or `wifi connect` tries the guest entries
