@@ -1480,9 +1480,7 @@ Procedure.i ScrScaleComputed(src.i, logicalW.i)
 EndProcedure
 
 ; The store.
-Procedure.i ScrScaleKey()
-  ProcedureReturn "screen.scale"
-EndProcedure
+
 
 Procedure.i ScrScaleStored()
   ProcedureReturn PmfDecOf(SettingsGet(ScrScaleKey()), #SCR_SCALE_UNSET)

@@ -84,8 +84,9 @@ Procedure.i ZentajiForgeCanvasTop()
 EndProcedure
 
 Procedure ZentajiForgeCanvasLayout()
- ConGridResize((znsWidth-16)/4,(ZentajiForgeCanvasTop()-#ZNG_CONSOLE_TOP-8)/zngLineHeight)
- gConPixelWidth=znsWidth-16
+ zngLineHeight=zngFontLineHeight*zngScale
+ gConPixelWidth=(znsWidth-16)/zngScale
+ ConGridResize(gConPixelWidth/4,(ZentajiForgeCanvasTop()-#ZNG_CONSOLE_TOP-8)/zngLineHeight)
  zngPresented=0 : zngCursorRow=-1 : ConGridMarkAll()
 EndProcedure
 

@@ -36,6 +36,8 @@ XIncludeFile "Anvil/Core/font_boot_embedded.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_state.pbi"
 
 #ZNG_FORGE_PAYLOAD=3
+XIncludeFile "Anvil/Core/screen_scale.pbi"
+Global zngScale.i=1,zngFontLineHeight.i
 Global zngUp.i,zngFault.i,zngLineHeight.i,zngSuspended.i
 Global zngFont.NeonVkPortFontRef
 Global Dim zngPrintable.a[96]
@@ -199,7 +201,7 @@ EndProcedure
 
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
- Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i
+ Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i,sourceX.i,sourceY.i,colour.i
  If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
  zngGlintPoll()
@@ -254,10 +256,11 @@ Procedure zngPaint()
     style=ConGridCellStyle(row,col) : count=ConGridStyleRunText(row,col,@zngRun[0])
     If count<1 : zngFault=3 : zngPainting=0 : ProcedureReturn : EndIf
     If zngRun[0]<>0
-     x=8.0+MathFFromInt(zngRunX(row,col))/65536.0 : y=MathFFromInt(py)
+     sourceX=(8*65536)/zngScale+zngRunX(row,col) : sourceY=(py*65536)/zngScale
      r=0.85 : g=0.87 : b=0.91
      If style=#UART_SCREEN_STYLE_PROMPT : r=0.35 : g=0.85 : b=0.95 : EndIf
-     If NeonVkPortFontText(@zngFont,x,y,@zngRun[0],r,g,b,1.0,1,1)<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
+     colour=NeonVkPortColour(r,g,b,1.0)
+     If NeonVkChromeTextMappedControls(zngFont\face,sourceX,sourceY,@zngRun[0],colour,1,1,zngScale,zngScale,0,0,65536,1,zngFont\fixedAdvanceQ16,zngFont\snapToPixel,zngFont\controlMode)<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
     EndIf
     col=col+count
    Wend
@@ -266,7 +269,7 @@ Procedure zngPaint()
  If cursor>=0 And cursor<ConGridRows()
   If zngRows[cursor]<>0
    If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,znsWidth,zngLineHeight) : EndIf
-   x=8.0+MathFFromInt(pen)/65536.0 : y=MathFFromInt(#ZNG_CONSOLE_TOP+(cursor+1)*zngLineHeight-2)
+   x=8.0+MathFFromInt(pen*zngScale)/65536.0 : y=MathFFromInt(#ZNG_CONSOLE_TOP+(cursor+1)*zngLineHeight-2)
    If NeonVkPortBox(x,y,2.0,1.0,0.35,0.85,0.95,1.0,1,1)<>0 : zngFault=5 : zngPainting=0 : ProcedureReturn : EndIf
   EndIf
  EndIf
@@ -292,7 +295,7 @@ Procedure.i zngFontFits(slot.i,pixels.i)
  If zngBannerPrepare()<>0
   If NeonVkChromeWarmTrueTypeText(16,@zngPrintable[0])>=0
    height=NeonVkPortFontLineHeight(@candidate)
-   If height>0 And height<=znsHeight-#ZNG_CONSOLE_TOP-8
+   If height>0 And height*zngScale<=znsHeight-#ZNG_CONSOLE_TOP-8
     rc=Bool(NeonVkPortFontWarm(@candidate,@zngPrintable[0])=0)
    EndIf
   EndIf
@@ -326,7 +329,7 @@ Procedure.i ZentajiConsoleFont(boot.i)
   If NeonVkPortFontBind(@zngFont,slot,#NEON_FONT_UI,pixels)<>0 : ProcedureReturn 0 : EndIf
   height=NeonVkPortFontLineHeight(@zngFont)
   If height<1 : ProcedureReturn 0 : EndIf
-  zngLineHeight=height
+  zngFontLineHeight=height
   ZentajiForgeCanvasLayout()
  EndIf
  If nvpFontActivate(@zngFont)<>0 : ProcedureReturn 0 : EndIf
@@ -347,7 +350,7 @@ Procedure.i ZentajiNeonConsoleStart()
  If NeonVkPortFontBind(@zngFont,#ANVIL_TTS_BOOT_SLOT,#NEON_FONT_UI,16)<>0 : ProcedureReturn 0 : EndIf
  If NeonVkChromeLogoSource(?anvilPix,#ANVIL_PIC_W,#ANVIL_PIC_H)<>0 : ProcedureReturn 0 : EndIf
  If ZentajiNeonSurfaceStartCapacities(#NEON_VK_CHROME_MAX_QUADS,#CON_CELLS+1+#ZFG_VERTEX_QUADS)<>1 : ProcedureReturn 0 : EndIf
- zngLineHeight=NeonVkPortFontLineHeight(@zngFont)
+ zngFontLineHeight=NeonVkPortFontLineHeight(@zngFont) : zngLineHeight=zngFontLineHeight
  If zngLineHeight<1 : ProcedureReturn 0 : EndIf
  cols=(znsWidth-16)/4 : rows=(znsHeight-#ZNG_CONSOLE_TOP-8)/zngLineHeight
  If cols<1 Or rows<1 : ProcedureReturn 0 : EndIf

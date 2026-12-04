@@ -166,7 +166,7 @@
 ; font at 8 is a 64 x 128 cell and ten columns on this panel; past that
 ; a number is far more likely to be a typo than an instruction, and a
 ; refusal that says so is worth more than obeying it.
-#SCR_SCALE_MAX = 8
+XIncludeFile "Anvil/Core/screen_scale.pbi"
 
 ; ----------------------------------------------------------------------
 ;  ScrISqrt - floor(sqrt(n)), in integers, because this file has no
@@ -335,21 +335,7 @@ EndProcedure
 ;  obeying half of what somebody typed is how a setting stops meaning
 ;  what it says.
 ; ----------------------------------------------------------------------
-#SCR_SCALE_UNSET = -1
 
-Procedure.i ScrScaleOk(n.i)
-  If n >= 1 And n <= #SCR_SCALE_MAX
-    ProcedureReturn 1
-  EndIf
-  ProcedureReturn 0
-EndProcedure
-
-Procedure.i ScrScalePick(stored.i, computed.i)
-  If ScrScaleOk(stored) <> 0
-    ProcedureReturn stored
-  EndIf
-  ProcedureReturn computed
-EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  THE SIZE OF A SCREEN THAT CANNOT SAY HOW BIG IT IS.

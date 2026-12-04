@@ -980,6 +980,14 @@ The credentials are used for a temporary WLAN profile. To use a Windows
 profile already saved on the host, use `wifi profiles` and
 `wifi join <host profile>`. The Linux runner currently has no host radio mailbox.
 
+`screen scale` reports the console magnification, effective TrueType size, line
+height and grid dimensions. `screen scale 1` through `screen scale 8` magnify
+the console text. The header and host window keep their own pixel dimensions.
+`screen font` and `screen size` accept the same arguments. `screen scale auto`
+restores native-size text for the host window. The command writes the setting
+to the guest disk and reports a write failure when the medium is unavailable.
+`font size` sets the underlying TrueType size independently.
+
 ## Board storage lifecycle
 
 Include `Board/storage.pbi` after the boot-context, console, disk, HAL and wall

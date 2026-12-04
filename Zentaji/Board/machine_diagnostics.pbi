@@ -63,9 +63,53 @@ Procedure ZentajiCmdBaud()
  Print("UART0 baud restored: ") : PrintDec(old) : PrintNl()
 EndProcedure
 
+Procedure zdScaleReport()
+ Print("Screen scale ") : PrintDec(zngScale)
+ If SettingsHas(ScrScaleKey())=0 : Print(" (auto)") : EndIf
+ Print("  TrueType pixels=") : PrintDec(zngFont\pixelHeight*zngScale)
+ Print("  line height=") : PrintDec(zngLineHeight)
+ Print("  grid=") : PrintDec(ConGridCols()) : Print("x") : PrintDec(ConGridRows()) : PrintNl()
+EndProcedure
+
+Procedure zdScaleBoot()
+ Protected stored.i=PmfDecOf(SettingsGet(ScrScaleKey()),#SCR_SCALE_UNSET)
+ If zngUp=0 : ProcedureReturn : EndIf
+ ; The host window supplies its drawable pixels, with no physical diagonal.
+ zngScale=ScrScalePick(stored,1)
+ If zngFontLineHeight*zngScale>znsHeight-#ZNG_CONSOLE_TOP-8 : zngScale=1 : EndIf
+ ZentajiForgeCanvasLayout()
+EndProcedure
+
+Procedure zdScaleCommand()
+ Protected scale.i,automatic.i
+ If zngUp=0 : PrintN("!! no active graphical console.") : ProcedureReturn : EndIf
+ If gLine[gPos]=0 : zdScaleReport() : ProcedureReturn : EndIf
+ gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
+ automatic=Bool(WordIs("auto") Or WordIs("computed") Or WordIs("default"))
+ If gLine[gPos]<>0 : PrintN("!! screen scale takes one value.") : ProcedureReturn : EndIf
+ If automatic : scale=1
+ Else
+  gPos=gWordAt : scale=ParseDec() : SkipSpace()
+  If gParseOk=0 Or gLine[gPos]<>0 Or ScrScaleOk(scale)=0
+   PrintN("!! use screen scale 1 through 8, or auto.") : ProcedureReturn
+  EndIf
+ EndIf
+ If zngFontLineHeight*scale>znsHeight-#ZNG_CONSOLE_TOP-8 : PrintN("!! one scaled line cannot fit this window.") : ProcedureReturn : EndIf
+ If zngDrainFrame()<>1 : PrintN("!! screen scale could not retire the current frame.") : ProcedureReturn : EndIf
+ If automatic : SettingsRemove(ScrScaleKey())
+ Else
+  PmfPutDec(scale,@gNumBuf[0])
+  If SettingsSet(ScrScaleKey(),@gNumBuf[0])=0 : SettingsSayWhyNot() : ProcedureReturn : EndIf
+ EndIf
+ zngScale=scale : ZentajiForgeCanvasLayout()
+ If SettingsSave()=0 : PrintN("!! scale applied in memory. Use settings save when the medium is writable.") : EndIf
+ zdScaleReport()
+EndProcedure
+
 Procedure ZentajiCmdScreen()
  Protected index.i
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
+ If WordIs("scale") Or WordIs("size") Or WordIs("font") : zdScaleCommand() : ProcedureReturn : EndIf
  If WordIs("on")<>0 And gLine[gPos]<>0
   index=ParseDec() : SkipSpace()
   If gParseOk=0 Or index<>0 Or gLine[gPos]<>0
@@ -100,7 +144,7 @@ Procedure ZentajiCmdScreen()
  ElseIf WordIs("on")<>0 Or WordIs("1")<>0 Or WordIs("vulkan")<>0 Or WordIs("gpu")<>0 Or WordIs("neon")<>0
   ZentajiScreenSet(1)
  Else
-  PrintN("Use screen status, displays, timing, on [0], off, 0 or 1.")
+  PrintN("Use screen status, displays, timing, scale [1..8|auto], on [0], off, 0 or 1.")
  EndIf
 EndProcedure
 
