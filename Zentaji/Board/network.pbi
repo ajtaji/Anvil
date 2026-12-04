@@ -257,7 +257,7 @@ Procedure ZentajiNetworkInit()
  EndIf
 EndProcedure
 
-Procedure ZentajiNetworkStatus()
+Procedure HwHostRadioGuestAddress()
  If ZentajiEthernetCarrier()=0
   PrintN("Zentaji Ethernet is disconnected. Attach net in the machine description.")
  ElseIf zeOpen=0
@@ -270,8 +270,12 @@ Procedure ZentajiNetworkStatus()
    Print("  gateway ") : PutIp(NetGateway(#HW_LINK_WIRED)) : PrintNl()
   EndIf
   NetDhcpSay(#HW_LINK_WIRED)
-  HwLinkSayCounters()
  EndIf
+EndProcedure
+
+Procedure ZentajiNetworkStatus()
+ HwHostRadioGuestAddress()
+ If ZentajiEthernetCarrier()<>0 : HwLinkSayCounters() : EndIf
 EndProcedure
 
 ; Keep the established brief report for a bare net. Arguments go through

@@ -971,6 +971,10 @@ For example, `wifi ssid 2 Bench West` sets the name, `wifi phrase 2 <phrase>`
 sets its passphrase, and `settings save` writes both to the guest disk.
 `wifi find Bench West` looks up the exact name. `wifi forget 2` clears slot 2,
 while bare `wifi forget` clears the legacy pair. The listing masks passphrases.
+
+`wifi ip` and `wifi addr` report the guest Ethernet MAC, IPv4 configuration
+and DHCP state. They also work on machines with host radios disabled.
+`wifi status` includes this guest report followed by the host Wi-Fi status.
 These settings travel with the guest disk. With Windows WLAN or a Linux
 Wi-Fi adapter managed by NetworkManager, and with
 `radios manage`, bare `wifi join` or `wifi connect` tries the guest entries

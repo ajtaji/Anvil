@@ -15,6 +15,14 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
   gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt
   If bluetooth=0
    If WifiProfileCommand()<>0 : ProcedureReturn : EndIf
+   If WordIs("ip") Or WordIs("addr")
+    If ArgRest()<>0
+     PrintN("Use wifi ip or wifi addr without arguments.")
+    Else
+     HwHostRadioGuestAddress()
+    EndIf
+    ProcedureReturn
+   EndIf
   EndIf
   If WordIs("status") : op=1
   ElseIf WordIs("scan") : op=2
@@ -38,8 +46,10 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    PrintN("Use wifi show, ssid, phrase, find, keys, forget, network, password or passphrase.")
    PrintN("Use wifi join/connect or rejoin/reconnect for guest slots. Use wifi join <host profile> for a host profile.")
    PrintN("Host radio: wifi status, scan, profiles, result.")
+   PrintN("Guest network address: wifi ip or wifi addr.")
   EndIf
   ProcedureReturn
  EndIf
+ If bluetooth=0 And op=1 : HwHostRadioGuestAddress() : EndIf
  HwHostRadioCommand(bluetooth,op,arg)
 EndProcedure

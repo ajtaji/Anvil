@@ -3067,3 +3067,6 @@ EndProcedure
 ; and Fill=SVC_ENOSYS. The service table must not import registry internals.
 ; HwPayloadModuleHas(seam) / HwPayloadModuleFn(seam,index)
 ; HwPayloadModuleFill(seam,index,fn)
+
+;                 HwHostRadioGuestAddress()  Report addresses on the guest data interface.
+;                 HwHostRadioCommand(bluetooth,op,arg)  Operate the host radio.
