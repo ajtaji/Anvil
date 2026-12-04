@@ -122,7 +122,7 @@ EndProcedure
 ; Use Anvil's existing banner composition and immutable logo, not an app UI.
 ; Warm all title/caption glyphs while idle; drawing inside a frame never rasterizes.
 Procedure.i zngBannerPrepare()
- zngBanner\width=znsWidth : zngBanner\height=znsHeight
+ zngBanner\width=nvcLogicalW : zngBanner\height=nvcLogicalH
  zngBanner\logoWidth=#ANVIL_PIC_W : zngBanner\logoHeight=#ANVIL_PIC_H
  zngBanner\platformText="bare-metal monitor   -   Zentaji   -   Zentaji64"
  zngBanner\buildText=AnvilBuildLabel(#ANVIL_BUILD,#ANVIL_BUILD_DATE,#ANVIL_BUILD_TIME)
@@ -248,8 +248,8 @@ Procedure zngPaint()
   If zngRows[row]<>0
    py=#ZNG_CONSOLE_TOP+row*zngLineHeight
    If full=0
-    NeonVkChromeScissorSet(0,py,znsWidth,zngLineHeight)
-    If NeonVkChromeBox(0,py,znsWidth,zngLineHeight,Neon_RGB(6,9,14))<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
+    NeonVkChromeScissorSet(0,py,nvcLogicalW,zngLineHeight)
+    If NeonVkChromeBox(0,py,nvcLogicalW,zngLineHeight,Neon_RGB(6,9,14))<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
    EndIf
    col=0
    While col<ConGridCols()
@@ -268,7 +268,7 @@ Procedure zngPaint()
  Next
  If cursor>=0 And cursor<ConGridRows()
   If zngRows[cursor]<>0
-   If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,znsWidth,zngLineHeight) : EndIf
+   If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,nvcLogicalW,zngLineHeight) : EndIf
    x=8.0+MathFFromInt(pen*zngScale)/65536.0 : y=MathFFromInt(#ZNG_CONSOLE_TOP+(cursor+1)*zngLineHeight-2)
    If NeonVkPortBox(x,y,2.0,1.0,0.35,0.85,0.95,1.0,1,1)<>0 : zngFault=5 : zngPainting=0 : ProcedureReturn : EndIf
   EndIf
@@ -295,7 +295,7 @@ Procedure.i zngFontFits(slot.i,pixels.i)
  If zngBannerPrepare()<>0
   If NeonVkChromeWarmTrueTypeText(16,@zngPrintable[0])>=0
    height=NeonVkPortFontLineHeight(@candidate)
-   If height>0 And height*zngScale<=znsHeight-#ZNG_CONSOLE_TOP-8
+   If height>0 And height*zngScale<=nvcLogicalH-#ZNG_CONSOLE_TOP-8
     rc=Bool(NeonVkPortFontWarm(@candidate,@zngPrintable[0])=0)
    EndIf
   EndIf
@@ -352,11 +352,11 @@ Procedure.i ZentajiNeonConsoleStart()
  If ZentajiNeonSurfaceStartCapacities(#NEON_VK_CHROME_MAX_QUADS,#CON_CELLS+1+#ZFG_VERTEX_QUADS)<>1 : ProcedureReturn 0 : EndIf
  zngFontLineHeight=NeonVkPortFontLineHeight(@zngFont) : zngLineHeight=zngFontLineHeight
  If zngLineHeight<1 : ProcedureReturn 0 : EndIf
- cols=(znsWidth-16)/4 : rows=(znsHeight-#ZNG_CONSOLE_TOP-8)/zngLineHeight
+ cols=(nvcLogicalW-16)/4 : rows=(nvcLogicalH-#ZNG_CONSOLE_TOP-8)/zngLineHeight
  If cols<1 Or rows<1 : ProcedureReturn 0 : EndIf
  If cols>#CON_MAXCOLS : cols=#CON_MAXCOLS : EndIf
  If rows>#CON_MAXROWS : rows=#CON_MAXROWS : EndIf
- ConGridInit(cols,rows) : ConGridProportionalSet(znsWidth-16,1)
+ ConGridInit(cols,rows) : ConGridProportionalSet(nvcLogicalW-16,1)
  ConSetRenderer(@zngPaint) : UartMirrorSetDrain(@ConMirrorDrain) : UartMirror(1)
  For i=0 To 94 : zngPrintable[i]=32+i : Next
  anvil_font_checkDisplay=@zngFontFits
@@ -406,7 +406,7 @@ Procedure.i ZentajiNeonConsoleSuspend()
  If ZentajiGraphicsDisplayRelease()<>1 : ProcedureReturn 0 : EndIf
  If zngDmaDown()<>1 : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsRelease(@avkZenQueue)<>1 : ProcedureReturn 0 : EndIf
- zngPresented=0 : ConNoRenderer() : zngSuspended=1 : ProcedureReturn 1
+ zngPresented=0 : ConNoRenderer() : zngSuspended=1 : ziDisplayRotation=0 : ProcedureReturn 1
 EndProcedure
 Procedure.i ZentajiNeonConsoleResume()
  If zngUp=0 : ProcedureReturn 1 : EndIf
@@ -423,7 +423,7 @@ Procedure.i ZentajiNeonConsoleResume()
   If zngBlanked<>0
    If ZentajiGraphicsDisplayBlank()<>1 : ProcedureReturn 0 : EndIf
   EndIf
-  zngSuspended=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
+  ziDisplayRotation=znsRotation : zngSuspended=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
   ProcedureReturn ZentajiNeonConsolePump()
  EndIf
  If zngSuspended<>1 Or PeekQ(#ZEN_GFX_DISPLAY+$50)<>znsWidth Or PeekQ(#ZEN_GFX_DISPLAY+$58)<>znsHeight : ProcedureReturn 0 : EndIf
@@ -431,7 +431,7 @@ Procedure.i ZentajiNeonConsoleResume()
  If ZentajiDmaBind(@avkZenDma,zenMemoryGraphicsBase,2048)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsDisplayManagedStart(zgdBase)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiForgeSpritesRestore()<>1 : ProcedureReturn 0 : EndIf
- zngSuspended=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
+ ziDisplayRotation=znsRotation : zngSuspended=0 : ConSetRenderer(@zngPaint) : ConGridMarkAll()
  ProcedureReturn ZentajiNeonConsolePump()
 EndProcedure
 Procedure.i ZentajiNeonConsoleReady()
@@ -486,7 +486,7 @@ Procedure.i AvsSurfaceRetireReady()
 EndProcedure
 Procedure.i AvsSurfaceStart()
  If zngUp<>1 Or zngSuspended<>2 Or znsState<>2 Or ZentajiGraphicsDisplayOwned()<>1 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
- avsLogicalW=znsWidth : avsLogicalH=znsHeight
+ avsLogicalW=nvcLogicalW : avsLogicalH=nvcLogicalH
  ProcedureReturn 0
 EndProcedure
 Procedure.i AvsSurfaceStop()
@@ -508,7 +508,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_service.pbi"
 Procedure.i ZentajiForgeCanvasPresent()
  Protected pass.i
  If zngUp=0 Or zngFault<>0 Or zngBlanked<>0 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
- If zfgVisible<>0 And ZentajiForgeCanvasTop()=znsHeight : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
+ If zfgVisible<>0 And ZentajiForgeCanvasTop()=nvcLogicalH : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
  If zngDrainFrame()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
  For pass=1 To #ZFG_LIMIT/#ZFG_PER_FRAME+1
   If ZentajiNeonConsolePump()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf

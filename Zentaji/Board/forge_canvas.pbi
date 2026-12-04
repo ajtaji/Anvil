@@ -76,16 +76,16 @@ Procedure.i ZentajiForgeSpritesRestore()
 EndProcedure
 
 Procedure.i ZentajiForgeCanvasTop()
- Protected half.i=(znsHeight-#ZNG_CONSOLE_TOP-8)/2
+ Protected half.i=(nvcLogicalH-#ZNG_CONSOLE_TOP-8)/2
  If zfgVisible<>0 And half>=64 And half>=zngLineHeight
-  ProcedureReturn znsHeight-half
+  ProcedureReturn nvcLogicalH-half
  EndIf
- ProcedureReturn znsHeight
+ ProcedureReturn nvcLogicalH
 EndProcedure
 
 Procedure ZentajiForgeCanvasLayout()
  zngLineHeight=zngFontLineHeight*zngScale
- gConPixelWidth=(znsWidth-16)/zngScale
+ gConPixelWidth=(nvcLogicalW-16)/zngScale
  ConGridResize(gConPixelWidth/4,(ZentajiForgeCanvasTop()-#ZNG_CONSOLE_TOP-8)/zngLineHeight)
  zngPresented=0 : zngCursorRow=-1 : ConGridMarkAll()
 EndProcedure
@@ -156,7 +156,7 @@ Procedure.i ZentajiForgeCanvasDraw(kind.i,x.i,y.i,a.i,b.i,c.i=0)
 EndProcedure
 
 Procedure.i ZentajiForgeCanvasPending()
- If ZentajiForgeCanvasTop()=znsHeight : ProcedureReturn 0 : EndIf
+ If ZentajiForgeCanvasTop()=nvcLogicalH : ProcedureReturn 0 : EndIf
  ProcedureReturn Bool(zfgClear<>0 Or zfgDrawn<zfgCount)
 EndProcedure
 
@@ -207,9 +207,9 @@ EndProcedure
 
 Procedure.i ZentajiForgeCanvasPaint(full.i)
  Protected top.i=ZentajiForgeCanvasTop(),view.NeonCanvasViewport,stopAt.i
- If top=znsHeight : ProcedureReturn 1 : EndIf
+ If top=nvcLogicalH : ProcedureReturn 1 : EndIf
  If full=0 And ZentajiForgeCanvasPending()=0 : ProcedureReturn 1 : EndIf
- If NeonCanvasFit(@view,#ZFG_WIDTH,#ZFG_HEIGHT,znsWidth,znsHeight-top)<>0 : ProcedureReturn 0 : EndIf
+ If NeonCanvasFit(@view,#ZFG_WIDTH,#ZFG_HEIGHT,nvcLogicalW,nvcLogicalH-top)<>0 : ProcedureReturn 0 : EndIf
  view\y=view\y+top
  NeonVkChromeScissorSet(view\x,view\y,view\width,view\height)
  If full<>0 Or zfgClear<>0

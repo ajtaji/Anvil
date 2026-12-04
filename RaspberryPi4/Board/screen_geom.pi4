@@ -382,12 +382,7 @@ EndProcedure
 ; ScrRotOk - 1 if this is one of the four rotations, else 0. There is no
 ; rounding to the nearest legal value: a number nobody meant is a
 ; refusal, not a guess at what they meant.
-Procedure.i ScrRotOk(deg.i)
-  If deg = 0 Or deg = 90 Or deg = 180 Or deg = 270
-    ProcedureReturn 1
-  EndIf
-  ProcedureReturn 0
-EndProcedure
+XIncludeFile "Anvil/Core/screen_rotation.pbi"
 
 ; ----------------------------------------------------------------------
 ;  WHICH WAY UP THE CONSOLE COMES UP, WITH NOTHING TYPED.
@@ -453,30 +448,6 @@ Procedure.i ScrRotPick(src.i, stored.i)
   ProcedureReturn stored
 EndProcedure
 
-
-; ScrSideways - 1 when the console's width and height are the panel's
-; the other way round, which is the whole of what 90 and 270 mean here.
-Procedure.i ScrSideways(deg.i)
-  If deg = 90 Or deg = 270
-    ProcedureReturn 1
-  EndIf
-  ProcedureReturn 0
-EndProcedure
-
-; The console's own width and height at a rotation, given the panel's.
-Procedure.i ScrLogicalW(deg.i, panelW.i, panelH.i)
-  If ScrSideways(deg) <> 0
-    ProcedureReturn panelH
-  EndIf
-  ProcedureReturn panelW
-EndProcedure
-
-Procedure.i ScrLogicalH(deg.i, panelW.i, panelH.i)
-  If ScrSideways(deg) <> 0
-    ProcedureReturn panelW
-  EndIf
-  ProcedureReturn panelH
-EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  ScrMapX / ScrMapY - where a pixel the console drew at (x, y) has to

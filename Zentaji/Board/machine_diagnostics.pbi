@@ -63,6 +63,37 @@ Procedure ZentajiCmdBaud()
  Print("UART0 baud restored: ") : PrintDec(old) : PrintNl()
 EndProcedure
 
+Procedure.i zdRotationApply(deg.i)
+ If ScrRotOk(deg)=0 Or zngUp=0 : ProcedureReturn 0 : EndIf
+ If deg=znsRotation : ProcedureReturn 1 : EndIf
+ If zngLineHeight>ScrLogicalH(deg,znsWidth,znsHeight)-#ZNG_CONSOLE_TOP-8 : ProcedureReturn 0 : EndIf
+ If zngDrainFrame()<>1 : ProcedureReturn 0 : EndIf
+ If znsBindOrientation(znsFramebuffer,znsWidth,znsHeight,znsImagePitch,deg)<>1 : ProcedureReturn 0 : EndIf
+ znsRotation=deg : ziDisplayRotation=deg
+ zngBanner\width=nvcLogicalW : zngBanner\height=nvcLogicalH
+ ZentajiForgeCanvasLayout()
+ zngGlintDirty=1 : zngClockDirty=1
+ ProcedureReturn 1
+EndProcedure
+
+Procedure zdRotationCommand()
+ Protected deg.i,old.i=znsRotation
+ If zngUp=0 : PrintN("!! no active graphical console.") : ProcedureReturn : EndIf
+ If gLine[gPos]<>0
+  deg=ParseDec() : SkipSpace()
+  If gParseOk=0 Or gLine[gPos]<>0 Or ScrRotOk(deg)=0
+   PrintN("!! use screen rotate 0, 90, 180 or 270.") : ProcedureReturn
+  EndIf
+  If zdRotationApply(deg)<>1 : PrintN("!! cannot rotate this display.") : ProcedureReturn : EndIf
+  PmfPutDec(deg,@gNumBuf[0])
+  If SettingsSet(ScrRotKey(),@gNumBuf[0])=0 : zdRotationApply(old) : SettingsSayWhyNot() : ProcedureReturn : EndIf
+  If SettingsSave()=0 : PrintN("!! rotation applied in memory. Use settings save when the medium is writable.") : EndIf
+ EndIf
+ Print("Screen rotation ") : PrintDec(znsRotation)
+ Print("  logical=") : PrintDec(nvcLogicalW) : Print("x") : PrintDec(nvcLogicalH)
+ Print("  physical=") : PrintDec(znsWidth) : Print("x") : PrintDec(znsHeight) : PrintNl()
+EndProcedure
+
 Procedure zdScaleReport()
  Print("Screen scale ") : PrintDec(zngScale)
  If SettingsHas(ScrScaleKey())=0 : Print(" (auto)") : EndIf
@@ -76,7 +107,7 @@ Procedure zdScaleBoot()
  If zngUp=0 : ProcedureReturn : EndIf
  ; The host window supplies its drawable pixels, with no physical diagonal.
  zngScale=ScrScalePick(stored,1)
- If zngFontLineHeight*zngScale>znsHeight-#ZNG_CONSOLE_TOP-8 : zngScale=1 : EndIf
+ If zngFontLineHeight*zngScale>nvcLogicalH-#ZNG_CONSOLE_TOP-8 : zngScale=1 : EndIf
  ZentajiForgeCanvasLayout()
 EndProcedure
 
@@ -94,7 +125,7 @@ Procedure zdScaleCommand()
    PrintN("!! use screen scale 1 through 8, or auto.") : ProcedureReturn
   EndIf
  EndIf
- If zngFontLineHeight*scale>znsHeight-#ZNG_CONSOLE_TOP-8 : PrintN("!! one scaled line cannot fit this window.") : ProcedureReturn : EndIf
+ If zngFontLineHeight*scale>nvcLogicalH-#ZNG_CONSOLE_TOP-8 : PrintN("!! one scaled line cannot fit this window.") : ProcedureReturn : EndIf
  If zngDrainFrame()<>1 : PrintN("!! screen scale could not retire the current frame.") : ProcedureReturn : EndIf
  If automatic : SettingsRemove(ScrScaleKey())
  Else
@@ -109,6 +140,7 @@ EndProcedure
 Procedure ZentajiCmdScreen()
  Protected index.i
  SkipSpace() : gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt : SkipSpace()
+ If WordIs("rotate") : zdRotationCommand() : ProcedureReturn : EndIf
  If WordIs("scale") Or WordIs("size") Or WordIs("font") : zdScaleCommand() : ProcedureReturn : EndIf
  If WordIs("on")<>0 And gLine[gPos]<>0
   index=ParseDec() : SkipSpace()
@@ -144,7 +176,7 @@ Procedure ZentajiCmdScreen()
  ElseIf WordIs("on")<>0 Or WordIs("1")<>0 Or WordIs("vulkan")<>0 Or WordIs("gpu")<>0 Or WordIs("neon")<>0
   ZentajiScreenSet(1)
  Else
-  PrintN("Use screen status, displays, timing, scale [1..8|auto], on [0], off, 0 or 1.")
+  PrintN("Use screen status, displays, timing, rotate [0|90|180|270], scale [1..8|auto], on [0], off, 0 or 1.")
  EndIf
 EndProcedure
 

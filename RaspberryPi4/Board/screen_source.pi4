@@ -1371,9 +1371,6 @@ EndProcedure
 ;  on the emulator, so it is the only part that is not in the arithmetic
 ;  file.
 ; ======================================================================
-Procedure.i ScrRotKey()
-  ProcedureReturn "screen.rotate"
-EndProcedure
 
 ; ScrRotWanted - the rotation the named screen will come up at, whatever
 ; the store does or does not hold.

@@ -1,0 +1,17 @@
+; Returning slot-39 client. Wheel input marks a known physical mouse position.
+XIncludeFile "Anvil/Hal/input_service_client.pbi"
+Procedure.q Main(services.i)
+ Protected evt.NativeInputEvent,n.i,rc.i,result.q
+ If AnvilInputBind(services,#NUI_MOUSE)<>0 : ProcedureReturn $BAD01 : EndIf
+ If AnvilInputOpen()<>0 : ProcedureReturn $BAD02 : EndIf
+ For n=1 To 3000000
+  rc=AnvilInputPoll(@evt)
+  If rc<0 : Break : EndIf
+  If rc=1 And evt\source=#NUI_SOURCE_MOUSE And evt\kind=#NUI_WHEEL
+   result=(AnvilInputWidth()<<48) | (AnvilInputHeight()<<32) | (evt\x<<16) | evt\y
+   Break
+  EndIf
+ Next
+ If AnvilInputClose()<>0 : ProcedureReturn $BAD03 : EndIf
+ ProcedureReturn result
+EndProcedure

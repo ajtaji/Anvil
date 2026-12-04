@@ -3,6 +3,7 @@
 ; already in KEY_EVENT; no synthetic repeat timer or USB keyboard layout here.
 ; The existing NUI wire is ASCII text/three mouse buttons, not a Unicode API.
 XIncludeFile "Anvil/Core/input_hid_keys.pbi"
+XIncludeFile "Zentaji/Board/screen_orientation.pbi"
 XIncludeFile "Anvil/Core/input_ui.pbi"
 XIncludeFile "Anvil/Hal/input_service.pbi"
 #ZEN_INPUT=$FFFF0000000A0000
@@ -12,6 +13,7 @@ Global Dim ziBlocked.a[256]
 Global Dim ziNamed.a[256]
 Global ziMouseBlocked.i,ziMouseButtons.i,ziMouseX.i,ziMouseY.i
 Global ziOwned.i,ziEpoch.i,ziCaps.i,ziWidth.i,ziHeight.i,ziResize.i
+Global ziPhysicalWidth.i,ziPhysicalHeight.i,ziRotation.i
 Global ziPromptAdmitted.i
 Global gMousePct.i=100
 Global ziRawX.i,ziRawY.i,ziCarryX.i,ziCarryY.i
@@ -27,6 +29,21 @@ Procedure.i ZiMouseClamp(position.i,extent.i)
  If position<0 : ProcedureReturn 0 : EndIf
  If position>=extent : ProcedureReturn extent-1 : EndIf
  ProcedureReturn position
+EndProcedure
+
+Procedure ZiReadPointer(*logicalX,*logicalY)
+ Protected px.i=ZiMouseClamp(PeekQ(#ZEN_INPUT+$80),ziPhysicalWidth)
+ Protected py.i=ZiMouseClamp(PeekQ(#ZEN_INPUT+$88),ziPhysicalHeight)
+ Select ziRotation
+  Case 90
+   PokeI(*logicalX,py ) : PokeI(*logicalY,ziPhysicalWidth-1-px)
+  Case 180
+   PokeI(*logicalX,ziPhysicalWidth-1-px ) : PokeI(*logicalY,ziPhysicalHeight-1-py)
+  Case 270
+   PokeI(*logicalX,ziPhysicalHeight-1-py ) : PokeI(*logicalY,px)
+  Default
+   PokeI(*logicalX,px ) : PokeI(*logicalY,py)
+ EndSelect
 EndProcedure
 
 Procedure.i ZentajiInputFence()
@@ -53,9 +70,8 @@ Procedure.i ZentajiInputFence()
  If ziBlocked[227]<>0 Or ziBlocked[231]<>0 : ziBlockedMods=ziBlockedMods | #AIM_GUI : EndIf
  ziMods=0
  ziMouseBlocked=PeekQ(#ZEN_INPUT+$90)&7 : ziMouseButtons=0
- ziMouseX=PeekQ(#ZEN_INPUT+$80) : ziMouseY=PeekQ(#ZEN_INPUT+$88)
  If ziOwned<>0 And (ziCaps & #NUI_MOUSE)<>0
-  ziMouseX=ZiMouseClamp(ziMouseX,ziWidth) : ziMouseY=ZiMouseClamp(ziMouseY,ziHeight)
+  ZiReadPointer(@ziMouseX,@ziMouseY)
  EndIf
  ziRawX=ziMouseX : ziRawY=ziMouseY : ziCarryX=0 : ziCarryY=0
  ignored=PeekQ(#ZEN_INPUT+$98) : ignored=PeekQ(#ZEN_INPUT+$A0) : ignored=PeekQ(#ZEN_INPUT+$A8)
@@ -133,8 +149,7 @@ Procedure ZentajiInputMouse()
  If ziOwned=0 Or (ziCaps & #NUI_MOUSE)=0 Or ziGeneration<>InputFocusGeneration() Or ziFencing<>0 : ProcedureReturn : EndIf
  ; Clamp the native display coordinates before subtracting. At 100 percent
  ; application coordinates stay aligned with the visible host pointer.
- rawX=ZiMouseClamp(PeekQ(#ZEN_INPUT+$80),ziWidth)
- rawY=ZiMouseClamp(PeekQ(#ZEN_INPUT+$88),ziHeight)
+ ZiReadPointer(@rawX,@rawY)
  x=rawX : y=rawY
  If gMousePct<>100
   x=ziMouseX+AnvilMouseStep(rawX-ziRawX,@ziCarryX)
@@ -202,14 +217,15 @@ Procedure.i ZentajiInputDispatch(op.i,context.i,request.i,bytes.i)
    If (PeekQ(#ZEN_DISPLAY)&$FFFF)=13 And w>0 And w<=65535 And h>0 And h<=65535 : caps=caps | #NUI_MOUSE : Else : w=0 : h=0 : EndIf
    If (caps & required)<>required : ProcedureReturn #NUI_ERR_CAPABILITY : EndIf
    rc=InputUiBegin() : If rc<>0 : ProcedureReturn rc : EndIf
-   ziOwned=1 : ziCaps=caps : ziEpoch=ziEpoch+1 : ziResize=0 : ziWidth=w : ziHeight=h
+   ziOwned=1 : ziCaps=caps : ziEpoch=ziEpoch+1 : ziResize=0 : ziPhysicalWidth=w : ziPhysicalHeight=h
+   ziRotation=ziDisplayRotation : ziWidth=ScrLogicalW(ziRotation,w,h) : ziHeight=ScrLogicalH(ziRotation,w,h)
    ZentajiInputFence()
-   *open\capabilities=caps : *open\width=w : *open\height=h : *open\generation=ziGeneration
+   *open\capabilities=caps : *open\width=ziWidth : *open\height=ziHeight : *open\generation=ziGeneration
    ProcedureReturn ziEpoch
   Case #NUI_POLL
    If ZentajiInputRequest(request,bytes,SizeOf(NativeInputEvent))=0 : ProcedureReturn #NUI_ERR_ARGS : EndIf
    If ziOwned=0 Or context<>ziEpoch : ProcedureReturn #NUI_ERR_STATE : EndIf
-   If ziResize=0 And (PeekQ(#ZEN_DISPLAY+$50)<>ziWidth Or PeekQ(#ZEN_DISPLAY+$58)<>ziHeight)
+   If ziResize=0 And (PeekQ(#ZEN_DISPLAY+$50)<>ziPhysicalWidth Or PeekQ(#ZEN_DISPLAY+$58)<>ziPhysicalHeight Or ziRotation<>ziDisplayRotation)
     ziResize=1 : InputUiFlush(#AIC_SCREEN_CHANGE)
    EndIf
    rc=InputUiPop(request)

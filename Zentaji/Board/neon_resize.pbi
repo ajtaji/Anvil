@@ -51,6 +51,7 @@ Procedure.i ZentajiNeonSurfaceResize()
  w=wanted&$FFFFFFFF : h=(wanted>>32)&$FFFFFFFF
  If w=znsWidth And h=znsHeight : ProcedureReturn 1 : EndIf
  If w<64 Or h<=128 Or w>8192 Or h>8192 : ProcedureReturn 1 : EndIf
+ If ScrLogicalH(znsRotation,w,h)<=136 : ProcedureReturn 1 : EndIf
  If znsState<>2 Or nvcInFrame<>0 Or NeonVkChromePresentPending()<>0 : ProcedureReturn 1 : EndIf
  If ZentajiGraphicsDisplayOwned()<>1 : ProcedureReturn 0 : EndIf
  If zgdPending<>0 Or zgdWriter<>0 Or avkZenPresentState<>0 : ProcedureReturn 1 : EndIf
@@ -60,7 +61,7 @@ Procedure.i ZentajiNeonSurfaceResize()
   znsResizeTargetFree(@fresh) : ProcedureReturn 1
  EndIf
  pitch=AnvilVkImageRowPitch(fresh\image)
- If NeonVkChromeRebind(fresh\framebuffer,w,h,w,h,pitch,0)<>#VK_SUCCESS
+ If znsBindOrientation(fresh\framebuffer,w,h,pitch,znsRotation)<>1
   znsResizeTargetFree(@fresh) : ProcedureReturn 0
  EndIf
  enabled=zgdEnabled
@@ -70,7 +71,7 @@ Procedure.i ZentajiNeonSurfaceResize()
   ; A newer host resize can supersede the request during allocation.
   PokeQ(#ZEN_GFX_DISPLAY+8,$FF00)
   PokeQ(#ZEN_GFX_DISPLAY+$10,enabled) : zgdEnabled=enabled
-  If NeonVkChromeRebind(znsFramebuffer,znsWidth,znsHeight,znsWidth,znsHeight,znsImagePitch,0)<>#VK_SUCCESS : ProcedureReturn 0 : EndIf
+  If znsBindOrientation(znsFramebuffer,znsWidth,znsHeight,znsImagePitch,znsRotation)<>1 : ProcedureReturn 0 : EndIf
   znsResizeTargetFree(@fresh) : ProcedureReturn 1
  EndIf
  old\image=znsImage : old\memory=znsMemory : old\view=znsView : old\framebuffer=znsFramebuffer
@@ -79,7 +80,6 @@ Procedure.i ZentajiNeonSurfaceResize()
  zgdWidth=w : zgdHeight=h : zgdPitch=w*4
  PokeQ(#ZEN_GFX_DISPLAY+$70,zgdPitch)
  nvlFramebuffer=znsFramebuffer : nvlWidth=w : nvlHeight=h
- If NeonVkPortCanvas(w,h,w,h)<>#NEON_OK : ProcedureReturn 0 : EndIf
  faults=AnvilVkFaultCount() : znsResizeTargetFree(@old)
  If AnvilVkFaultCount()<>faults : ProcedureReturn 0 : EndIf
  ProcedureReturn 2

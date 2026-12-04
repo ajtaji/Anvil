@@ -8,6 +8,15 @@ Global znsInst.i,znsPhys.i,znsDev.i,znsQueue.i,znsPool.i
 Global znsImage.i,znsMemory.i,znsView.i,znsPass.i,znsFramebuffer.i
 Global znsImageBase.i,znsImagePitch.i
 Global znsPresentToken.q
+XIncludeFile "Zentaji/Board/screen_orientation.pbi"
+Global znsRotation.i
+
+Procedure.i znsBindOrientation(framebuffer.i,w.i,h.i,pitch.i,deg.i)
+ Protected lw.i=ScrLogicalW(deg,w,h),lh.i=ScrLogicalH(deg,w,h)
+ If NeonVkChromeRebind(framebuffer,lw,lh,w,h,pitch,deg)<>#VK_SUCCESS : ProcedureReturn 0 : EndIf
+ ProcedureReturn Bool(NeonVkPortCanvas(lw,lh,lw,lh)=#NEON_OK)
+EndProcedure
+
 Procedure.i znsFail(code.i)
  znsError=code : znsState=3 : ProcedureReturn 0
 EndProcedure
@@ -181,6 +190,7 @@ Procedure.i ZentajiNeonSurfaceChromeReset()
  If NeonVkLifecycleConfigureCapacities(@cfg,vertices)<>#NEON_OK : ProcedureReturn znsFail(17) : EndIf
  If NeonVkPortCanvas(znsWidth,znsHeight,znsWidth,znsHeight)<>#NEON_OK : ProcedureReturn znsFail(18) : EndIf
  If NeonInit()<>#NEON_OK : ProcedureReturn znsFail(19) : EndIf
+ If znsRotation<>0 And znsBindOrientation(znsFramebuffer,znsWidth,znsHeight,znsImagePitch,znsRotation)<>1 : ProcedureReturn znsFail(19) : EndIf
  ProcedureReturn 1
 EndProcedure
 

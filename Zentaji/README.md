@@ -988,6 +988,13 @@ restores native-size text for the host window. The command writes the setting
 to the guest disk and reports a write failure when the medium is unavailable.
 `font size` sets the underlying TrueType size independently.
 
+`screen rotate` reports the current angle and both logical and physical dimensions.
+Use `screen rotate 0`, `90`, `180` or `270` (degrees clockwise) to turn
+the resident console. Anvil saves the angle in `screen.rotate`. At 90 and
+270 degrees, the console and its native input service exchange width and height.
+Screenshots retain the physical window dimensions and show the rotated image.
+A payload that takes direct ownership of the hardware uses physical coordinates.
+
 ## Board storage lifecycle
 
 Include `Board/storage.pbi` after the boot-context, console, disk, HAL and wall

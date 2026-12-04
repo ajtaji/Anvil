@@ -1,9 +1,9 @@
 EnableFloatingPoint
 ; Zentaji serial/storage monitor composition. The ROM loads the owned startup
 ; envelope; Main receives its validated table/source/context, never ARM registers.
-#ANVIL_BUILD = 111 ; pmf:build
+#ANVIL_BUILD = 112 ; pmf:build
 #ANVIL_BUILD_DATE = 20261203 ; pmf:builddate
-#ANVIL_BUILD_TIME = 193357 ; pmf:buildtime
+#ANVIL_BUILD_TIME = 195427 ; pmf:buildtime
 #CAP_TOUCH=0
 #CAP_PWM=0
 #CAP_NET=1
@@ -503,6 +503,7 @@ Procedure.i Main(table.i,source.i,context.i)
   EndIf
  EndIf
  If ZentajiConsoleFont(1)<>1 : ZentajiPayloadRecoveryFailed($5C01,"Console graphics could not apply the boot TrueType face.") : EndIf
+ zdRotationApply(PmfDecOf(SettingsGet(ScrRotKey()),0))
  zdScaleBoot()
  ZentajiTrailStep($5A04)
  If TimeBoot()=0 : UartWriteStr(TimeBootErrorText()) : PrintNl() : EndIf

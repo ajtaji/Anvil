@@ -37,9 +37,9 @@ Procedure.i zdPattern()
  rc=NeonVkChromeBegin(@zngClear[0])
  If rc=0
   For band=0 To 7
-   left=band*znsWidth/8 : right=(band+1)*znsWidth/8 : bits=7-band
+   left=band*nvcLogicalW/8 : right=(band+1)*nvcLogicalW/8 : bits=7-band
    colour=Neon_RGB(((bits>>2)&1)*255,((bits>>1)&1)*255,(bits&1)*255)
-   rc=NeonVkChromeBox(left,0,right-left,znsHeight,colour)
+   rc=NeonVkChromeBox(left,0,right-left,nvcLogicalH,colour)
    If rc<>0 : Break : EndIf
   Next
   If rc=0 : rc=NeonVkChromeEnd() : EndIf
