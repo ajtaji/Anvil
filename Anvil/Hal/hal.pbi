@@ -3070,3 +3070,4 @@ EndProcedure
 
 ;                 HwHostRadioGuestAddress()  Report addresses on the guest data interface.
 ;                 HwHostRadioCommand(bluetooth,op,arg)  Operate the host radio.
+;                 HwHostRadioDiagnostics()  Describe the shared radio transport without starting a request.

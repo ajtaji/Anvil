@@ -975,6 +975,11 @@ while bare `wifi forget` clears the legacy pair. The listing masks passphrases.
 `wifi ip` and `wifi addr` report the guest Ethernet MAC, IPv4 configuration
 and DHCP state. They also work on machines with host radios disabled.
 `wifi status` includes this guest report followed by the host Wi-Fi status.
+
+`wifi bus`, `wifi transport`, and `bt diag` read the shared RAD1 transport.
+They show the access mode, guest profile capability, request number and name,
+worker state, and published result length in bytes. The same request is
+visible through either radio. Use `wifi result` or `bt result` to read its reply.
 These settings travel with the guest disk. With Windows WLAN or a Linux
 Wi-Fi adapter managed by NetworkManager, and with
 `radios manage`, bare `wifi join` or `wifi connect` tries the guest entries

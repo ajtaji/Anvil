@@ -26,6 +26,47 @@ Procedure.i zeRadioGuestProfiles(base.i)
  ProcedureReturn 1
 EndProcedure
 
+Procedure.i zeRadioRequestName(request.i)
+ Select request
+  Case 0 : ProcedureReturn "none"
+  Case $11 : ProcedureReturn "Wi-Fi status"
+  Case $12 : ProcedureReturn "Wi-Fi scan"
+  Case $13 : ProcedureReturn "Wi-Fi profiles"
+  Case $14 : ProcedureReturn "Wi-Fi host profile join"
+  Case $16 : ProcedureReturn "Wi-Fi guest profile join"
+  Case $21 : ProcedureReturn "Bluetooth status"
+  Case $22 : ProcedureReturn "Bluetooth scan"
+  Case $23 : ProcedureReturn "Bluetooth devices"
+  Case $24 : ProcedureReturn "Bluetooth pair"
+ EndSelect
+ ProcedureReturn "unknown"
+EndProcedure
+
+Procedure HwHostRadioDiagnostics()
+ Protected base.i=#ZEN_ETH_BASE,caps.i,request.i,state.i,bytes.i
+ If PeekQ(base+$C0)<>$31444152
+  PrintN("RAD1 radio transport unavailable.") : ProcedureReturn
+ EndIf
+ caps=PeekQ(base+$F8) : request=PeekQ(base+$F0) : state=PeekQ(base+$D0)
+ ; A worker may finish between register reads. Only a published result
+ ; has a length. Reading metadata leaves the request and result in place.
+ If state=2 : bytes=PeekQ(base+$D8) : EndIf
+ PrintN("RAD1 shared Wi-Fi and Bluetooth transport")
+ Print("Radio control: ")
+ If (caps & 2)<>0 : PrintN("manage") : Else : PrintN("read-only") : EndIf
+ Print("Guest profile join supported: ")
+ If (caps & 1)<>0 : PrintN("yes") : Else : PrintN("no") : EndIf
+ Print("Request: ") : PrintDec(request) : Print(" (") : UartWriteStr(zeRadioRequestName(request)) : PrintN(")")
+ Print("State: ")
+ Select state
+  Case 0 : PrintN("idle")
+  Case 1 : PrintN("pending")
+  Case 2 : PrintN("result ready")
+  Default : Print("unknown ") : PrintDec(state) : PrintNl()
+ EndSelect
+ Print("Result bytes: ") : PrintDec(bytes) : PrintNl()
+EndProcedure
+
 Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
  Protected base.i=#ZEN_ETH_BASE,kind.i=1,request.i,state.i,size.i,i.i,ch.i,word.q,deadline.q
  If bluetooth : kind=2 : EndIf
