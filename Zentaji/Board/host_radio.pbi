@@ -1,6 +1,7 @@
 ; Host radios share the network device's optional control window.
 ; A pending operation survives a monitor prompt so pairing can wait for its UI.
 ; RAD1 $F8 bit 0 supports ordered guest profiles; bit 1 grants management.
+; Bit 2 allows request $22 to carry an ASCII inquiry length (1..48).
 ; Request $16 consists of printable slot, SSID length+32, phrase length+32,
 ; and the exact bytes of the SSID and phrase, repeated in preference order.
 Procedure.i zeRadioGuestProfiles(base.i)
@@ -56,6 +57,8 @@ Procedure HwHostRadioDiagnostics()
  If (caps & 2)<>0 : PrintN("manage") : Else : PrintN("read-only") : EndIf
  Print("Guest profile join supported: ")
  If (caps & 1)<>0 : PrintN("yes") : Else : PrintN("no") : EndIf
+ Print("Timed Bluetooth inquiry supported: ")
+ If (caps & 4)<>0 : PrintN("yes") : Else : PrintN("no") : EndIf
  Print("Request: ") : PrintDec(request) : Print(" (") : UartWriteStr(zeRadioRequestName(request)) : PrintN(")")
  Print("State: ")
  Select state
@@ -82,6 +85,9 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
  Else
   If state=1 : PrintN("A radio operation is pending. Use its result command.") : ProcedureReturn : EndIf
   request=kind*16+op
+  If request=$22 And arg<>0 And (PeekQ(base+$F8) & 4)=0
+   PrintN("This runner supports only its default Bluetooth scan length.") : ProcedureReturn
+  EndIf
   PokeQ(base+$D8,0)
   If op=6
    If zeRadioGuestProfiles(base)=0 : ProcedureReturn : EndIf

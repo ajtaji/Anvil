@@ -980,6 +980,12 @@ and DHCP state. They also work on machines with host radios disabled.
 They show the access mode, guest profile capability, request number and name,
 worker state, and published result length in bytes. The same request is
 visible through either radio. Use `wifi result` or `bt result` to read its reply.
+
+`bt scan [units]` starts a Bluetooth Classic inquiry. One unit is 1.28 seconds.
+The default is 4 units and the accepted range is 1 through 48. A pending
+inquiry returns to the prompt and `bt result` reads its outcome. Older runners
+accept a bare scan with their original duration and refuse explicit durations.
+`bt devices` lists cached devices without starting an inquiry.
 These settings travel with the guest disk. With Windows WLAN or a Linux
 Wi-Fi adapter managed by NetworkManager, and with
 `radios manage`, bare `wifi join` or `wifi connect` tries the guest entries

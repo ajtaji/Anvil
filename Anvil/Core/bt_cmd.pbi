@@ -115,17 +115,11 @@ Procedure BtCmdUp()
   EndIf
 EndProcedure
 
+XIncludeFile "Anvil/Core/bt_scan_args.pbi"
 Procedure BtCmdScan()
-  Define units.i = 4
+  Define units.i = BtScanUnits()
   Define n.i, i.i, r.i, k.i
-  SkipSpace()
-  If gLine[gPos] <> 0
-    units = ParseDec()
-    If gParseOk = 0 Or units < 1 Or units > 48
-      PrintN("!! the scan length is 1 to 48 units of 1.28 seconds. Nothing was done.")
-      ProcedureReturn
-    EndIf
-  EndIf
+  If units = 0 : ProcedureReturn : EndIf
   n = HciInquiry(units)
   If n < 0
     BtCmdSayWhy()

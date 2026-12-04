@@ -1,6 +1,7 @@
 """BlueZ protocol fixture for the private guest-command test bus."""
 from pathlib import Path
 import sys
+import time
 
 import dbus
 import dbus.service
@@ -87,6 +88,9 @@ if __name__ == "__main__":
     def record(action):
         with Path(log).open("a") as stream:
             print(action, file=stream)
+        if action in ("start", "stop"):
+            with Path(log).with_name("discovery-times.txt").open("a") as stream:
+                print(action, time.monotonic_ns(), file=stream)
 
     DBusGMainLoop(set_as_default=True)
     connection = dbus.bus.BusConnection(address)

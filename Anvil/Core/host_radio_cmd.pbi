@@ -1,9 +1,10 @@
 XIncludeFile "Anvil/Core/wifi_profile_cmd.pbi"
+XIncludeFile "Anvil/Core/bt_scan_args.pbi"
 
 ; Monitor commands for a board whose physical radios belong to a host.
 ; The board owns transport, asynchronous completion and device discovery.
 Procedure AnvilCmdHostRadio(bluetooth.i)
- Protected op.i,arg.i
+ Protected op.i,arg.i,units.i
  SkipSpace()
  If gLine[gPos]=0
   If bluetooth=0
@@ -13,6 +14,15 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
   op=1
  Else
   gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt
+  If bluetooth<>0 And WordIs("scan")
+   SkipSpace()
+   If gLine[gPos]<>0
+    units=BtScanUnits()
+    If units=0 : ProcedureReturn : EndIf
+    PmfPutDec(units,@gNumBuf[0]) : arg=@gNumBuf[0]
+   EndIf
+   HwHostRadioCommand(bluetooth,2,arg) : ProcedureReturn
+  EndIf
   If (bluetooth=0 And (WordIs("bus") Or WordIs("transport"))) Or (bluetooth<>0 And WordIs("diag"))
    If ArgRest()<>0
     PrintN("Radio diagnostics take no arguments.")
@@ -49,7 +59,7 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
  EndIf
  If op=0
   If bluetooth
-   PrintN("Use bt status, scan, devices, pair AA:BB:CC:DD:EE:FF, result or diag.")
+   PrintN("Use bt status, scan [1..48], devices, pair AA:BB:CC:DD:EE:FF, result or diag.")
   Else
    PrintN("Use wifi show, ssid, phrase, find, keys, forget, network, password or passphrase.")
    PrintN("Use wifi join/connect or rejoin/reconnect for guest slots. Use wifi join <host profile> for a host profile.")
