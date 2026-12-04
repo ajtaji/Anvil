@@ -1,5 +1,6 @@
 """A private test-bus NetworkManager service. Records actions without recording keys."""
 import sys
+import time
 from pathlib import Path
 
 import dbus
@@ -30,6 +31,8 @@ class Fixture:
         self.active = 1
         self.scan = 200
         self.ready = False
+        self.channel_sample = 0
+        self.frequency = 2412
 
     def record(self, event):
         with self.log.open("a") as f:
@@ -128,12 +131,21 @@ def device(iface):
     if iface==DEVIF:
         return {"Interface":"wlan-test","DeviceType":U(2),"State":U(100),"ActiveConnection":P(ACTIVE)}
     assert iface==WIFI
+    sequence = Path("channel-sequence")
+    if sequence.exists():
+        values = [int(x) for x in sequence.read_text().split()]
+        state.frequency = values[state.channel_sample % len(values)]
+        state.channel_sample += 1
+        state.record(f"channel {time.monotonic_ns()} {state.frequency}")
+        if state.frequency < 0:
+            return {"ActiveAccessPoint": P("/")}
     return {"LastScan":dbus.Int64(state.scan),"ActiveAccessPoint":P(APS+str(state.active))}
 
 
 def ap(i,iface):
     assert iface==APIF
-    return {"Ssid":dbus.ByteArray(NAMES[i]),"Strength":dbus.Byte(73),"Mode":U(2),
+    frequency = {"Frequency": U(state.frequency)} if state.frequency > 0 else {}
+    return {**frequency,"Ssid":dbus.ByteArray(NAMES[i]),"Strength":dbus.Byte(73),"Mode":U(2),
             "Flags":U(1 if security[i] else 2),"WpaFlags":U(0),"RsnFlags":U(security[i])}
 
 

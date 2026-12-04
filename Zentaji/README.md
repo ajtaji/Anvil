@@ -981,6 +981,12 @@ They show the access mode, guest profile capability, request number and name,
 worker state, and published result length in bytes. The same request is
 visible through either radio. Use `wifi result` or `bt result` to read its reply.
 
+`wifi chan [count]` and `wifi channel [count]` sample at 50 ms intervals.
+The default is 100 samples and the maximum is 2000. Windows reports the
+interface channel. Linux reports the active access point's frequency and
+channel. The result shows transitions and read failures. Read longer runs
+with `wifi result` after the prompt returns.
+
 `bt scan [units]` starts a Bluetooth Classic inquiry. One unit is 1.28 seconds.
 The default is 4 units and the accepted range is 1 through 48. A pending
 inquiry returns to the prompt and `bt result` reads its outcome. Older runners

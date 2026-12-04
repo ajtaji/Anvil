@@ -3,6 +3,7 @@
 ; RAD1 $F8 bit 0 supports ordered guest profiles; bit 1 grants management.
 ; Bit 2 allows request $22 to carry an ASCII inquiry length (1..48).
 ; Bit 3 provides guest Bluetooth admission at $E8 and open request $27.
+; Bit 5 supports read-only Wi-Fi channel sampling, request $17.
 ; Request $16 consists of printable slot, SSID length+32, phrase length+32,
 ; and the exact bytes of the SSID and phrase, repeated in preference order.
 Procedure.i zeRadioGuestProfiles(base.i)
@@ -36,6 +37,7 @@ Procedure.i zeRadioRequestName(request.i)
   Case $13 : ProcedureReturn "Wi-Fi profiles"
   Case $14 : ProcedureReturn "Wi-Fi host profile join"
   Case $16 : ProcedureReturn "Wi-Fi guest profile join"
+  Case $17 : ProcedureReturn "Wi-Fi channel samples"
   Case $21 : ProcedureReturn "Bluetooth status"
   Case $22 : ProcedureReturn "Bluetooth scan"
   Case $23 : ProcedureReturn "Bluetooth devices"
@@ -104,6 +106,9 @@ Procedure HwHostRadioCommand(bluetooth.i,op.i,arg.i)
  Else
   If state=1 : PrintN("A radio operation is pending. Use its result command.") : ProcedureReturn : EndIf
   request=kind*16+op
+  If request=$17 And (PeekQ(base+$F8) & 32)=0
+   PrintN("This runner does not support Wi-Fi channel sampling.") : ProcedureReturn
+  EndIf
   If request=$22 And arg<>0 And (PeekQ(base+$F8) & 4)=0
    PrintN("This runner supports only its default Bluetooth scan length.") : ProcedureReturn
   EndIf

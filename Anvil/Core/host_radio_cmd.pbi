@@ -1,4 +1,5 @@
 XIncludeFile "Anvil/Core/wifi_profile_cmd.pbi"
+XIncludeFile "Anvil/Core/wifi_channel_args.pbi"
 XIncludeFile "Anvil/Core/bt_scan_args.pbi"
 
 ; Monitor commands for a board whose physical radios belong to a host.
@@ -41,6 +42,10 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    ProcedureReturn
   EndIf
   If bluetooth=0
+   If WordIs("chan") Or WordIs("channel")
+    PmfPutDec(WifiChannelSamples(),@gNumBuf[0])
+    HwHostRadioCommand(0,7,@gNumBuf[0]) : ProcedureReturn
+   EndIf
    If WifiProfileCommand()<>0 : ProcedureReturn : EndIf
    If WordIs("ip") Or WordIs("addr")
     If ArgRest()<>0
@@ -74,6 +79,7 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
    PrintN("Use wifi join/connect or rejoin/reconnect for guest slots. Use wifi join <host profile> for a host profile.")
    PrintN("Host radio: wifi status, scan, profiles, result, bus or transport.")
    PrintN("Guest network address: wifi ip or wifi addr.")
+   PrintN("Use wifi chan [count] or wifi channel [count] to sample the host radio.")
   EndIf
   ProcedureReturn
  EndIf

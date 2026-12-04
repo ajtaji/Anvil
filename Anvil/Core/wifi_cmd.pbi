@@ -1,6 +1,7 @@
 XIncludeFile "Anvil/Services/wifi_control.pbi"
 
 XIncludeFile "Anvil/Core/wifi_profile_cmd.pbi"
+XIncludeFile "Anvil/Core/wifi_channel_args.pbi"
 
 ; Print a duration counter without multiplying it (a long-running board can
 ; overflow ticks * 1000). Totals are milliseconds; maxima are microseconds.
@@ -375,9 +376,7 @@ Procedure CmdWifi()
   ; whether the radio leaves the association's channel (2026-10-15).
   If WordIs("chan") <> 0 Or WordIs("channel") <> 0
     Define chN.i, chI.i, chOff.i, chFail.i, chHw0.i, chTg0.i
-    chN = ParseDec()
-    If gParseOk = 0 Or chN < 1 : chN = 100 : EndIf
-    If chN > 2000 : chN = 2000 : EndIf
+    chN = WifiChannelSamples()
     chOff = 0 : chFail = 0
     For chI = 1 To chN
       If Cyw43ReadChannelInfo(200) <> 0
