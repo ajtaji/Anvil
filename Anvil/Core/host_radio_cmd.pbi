@@ -1,12 +1,21 @@
+XIncludeFile "Anvil/Core/wifi_profile_cmd.pbi"
+
 ; Monitor commands for a board whose physical radios belong to a host.
 ; The board owns transport, asynchronous completion and device discovery.
 Procedure AnvilCmdHostRadio(bluetooth.i)
  Protected op.i,arg.i
  SkipSpace()
  If gLine[gPos]=0
+  If bluetooth=0
+   gWordLen=0
+   WifiProfileCommand()
+  EndIf
   op=1
  Else
   gWordAt=gPos : SkipWord() : gWordLen=gPos-gWordAt
+  If bluetooth=0
+   If WifiProfileCommand()<>0 : ProcedureReturn : EndIf
+  EndIf
   If WordIs("status") : op=1
   ElseIf WordIs("scan") : op=2
   ElseIf WordIs("result") : op=5
@@ -23,7 +32,8 @@ Procedure AnvilCmdHostRadio(bluetooth.i)
   If bluetooth
    PrintN("Use bt status, scan, devices, pair AA:BB:CC:DD:EE:FF, or result.")
   Else
-   PrintN("Use wifi status, scan, profiles, join <Windows profile>, or result.")
+   PrintN("Use wifi show, ssid, phrase, find, keys, forget, network, password or passphrase.")
+   PrintN("Host radio: wifi status, scan, profiles, join <host profile>, or result.")
   EndIf
   ProcedureReturn
  EndIf

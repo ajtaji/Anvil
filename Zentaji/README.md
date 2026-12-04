@@ -966,6 +966,14 @@ report. The virtual Ethernet peer answers discovery and echo locally. Poll
 assigned source is `fe80::5054:ff:fe12:3456`. The upstream NAT provides IPv4
 connectivity. The emulator's host-socket device is a separate interface.
 
+Use `wifi show` to list Anvil's four guest profile slots and the legacy entry.
+For example, `wifi ssid 2 Bench West` sets the name, `wifi phrase 2 <phrase>`
+sets its passphrase, and `settings save` writes both to the guest disk.
+`wifi find Bench West` looks up the exact name. `wifi forget 2` clears slot 2,
+while bare `wifi forget` clears the legacy pair. The listing masks passphrases.
+These settings travel with the guest disk. Host-managed radio operations use
+`wifi profiles` and `wifi join <host profile>` on a supported host.
+
 ## Board storage lifecycle
 
 Include `Board/storage.pbi` after the boot-context, console, disk, HAL and wall

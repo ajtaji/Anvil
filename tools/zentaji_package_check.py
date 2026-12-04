@@ -135,6 +135,36 @@ def check_colour_bars(client, transcript):
     return width * height
 
 
+def check_wifi_profiles(command, after_restart):
+    """Exercise SETTINGS.TXT on the tester's disposable guest disk."""
+    secret = "test passphrase 109"
+    if after_restart:
+        listed = command("wifi show")
+        assert "Bench West" in listed and "Old Bench" in listed and secret not in listed, listed
+        assert secret in command("settings reveal wifi.2.password.plaintext")
+        assert "forgotten" in command("wifi forget")
+        assert "Wi-Fi slot 2 holds Bench West." in command("wifi find Bench West")
+        assert "No slot holds Old Bench." in command("wifi find Old Bench")
+        assert "slot 2 has been forgotten" in command("wifi forget 2")
+        assert "No slot holds Bench West." in command("wifi find Bench West")
+        assert "already empty" in command("wifi forget 2")
+    else:
+        assert "Wi-Fi networks stored:" in command("wifi")
+        assert "wifi.4.password.plaintext" in command("wifi keys")
+        assert "Wi-Fi slot 2 is now Bench West" in command("wifi ssid 2 Bench West")
+        assert "19 characters long" in command("wifi phrase 2 " + secret)
+        assert "Nothing was changed" in command("wifi phrase 2 short")
+        assert "there is no Wi-Fi slot" in command("wifi ssid 0x2 Invalid")
+        assert "No slot holds bench west." in command("wifi find bench west")
+        assert "network name is now Old Bench" in command("wifi network Old Bench")
+        assert "passphrase is set" in command("wifi password first legacy phrase")
+        assert "passphrase is set" in command("wifi passphrase second legacy phrase")
+        assert "older single pair holds Old Bench." in command("wifi find Old Bench")
+        listed = command("wifi show")
+        assert "19 characters, hidden" in listed and secret not in listed and "second legacy phrase" not in listed
+        assert "settings to SETTINGS.TXT" in command("settings save")
+
+
 def check_screen_commands(command):
     assert "Display 0: Zentaji host window" in command("screen displays")
     power = "mmio FFFF0000000C0010"
@@ -479,6 +509,12 @@ def check(archive, keep, signer, powershell, automation=False, transfers=False, 
             transcript.append(startup)
             assert "Zentaji boot ROM v1" in startup and "Type help for the available commands." in startup
             assert f"build {manifest['anvil_build']} " in startup
+            if label in ("first", "second") and manifest["anvil_build"] >= 109:
+                def profile_command(line):
+                    reply = client.command(line).decode("ascii")
+                    transcript.append(reply)
+                    return reply
+                check_wifi_profiles(profile_command, after_restart=label == "second")
             if label == "first":
                 from zentaji_web_peer import wait_zentaji_lease
 
