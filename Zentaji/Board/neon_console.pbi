@@ -554,7 +554,16 @@ Procedure.i ZentajiForgeCanvasPresent()
  For pass=1 To #ZFG_LIMIT/#ZFG_PER_FRAME+1
   If ZentajiNeonConsolePump()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
   If zngDrainFrame()<>1 : ProcedureReturn #ZFG_UNAVAILABLE : EndIf
-  If ZentajiForgeCanvasPending()=0 : ProcedureReturn 0 : EndIf
+  If ZentajiForgeCanvasPending()=0
+   CompilerIf Defined(ANVIL_ZENTAJI_KEPT_SHOT,#PB_Constant)
+   ; A successful drain retires the hardware present. The handoff clears
+   ; zngPresented, so a frame from the previous console cannot qualify.
+   If zkWatch<>0 And zngSuspended=#ZNG_FORGE_PAYLOAD And zfgVisible<>0 And zngPresented<>0
+    zkPresented=1
+   EndIf
+   CompilerEndIf
+   ProcedureReturn 0
+  EndIf
  Next
  ProcedureReturn #ZFG_UNAVAILABLE
 EndProcedure

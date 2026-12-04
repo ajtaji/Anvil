@@ -39,7 +39,7 @@ EndProcedure
 Procedure.i ZentajiKeptReturn(entered.i,result.q)
  If zkWatch=0 : ProcedureReturn 1 : EndIf
  zkWatch=0
- If entered<>0 And zkPresented<>0 And zngSuspended=2 And zgdPending=0 And zgdEnabled<>0
+ If entered<>0 And zkPresented<>0 And (zngSuspended=2 Or zngSuspended=#ZNG_FORGE_PAYLOAD) And zgdPending=0 And zgdEnabled<>0
   If ZentajiGraphicsDisplayOwned()<>0
    If ZentajiKeptCopy(zgdBase+zgdShown*zgdSpan,1,result)<>0 : ProcedureReturn 1 : EndIf
   EndIf

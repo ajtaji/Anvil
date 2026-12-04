@@ -96,6 +96,11 @@ issue drawing statements on the retained Forge canvas. Use `.a` arrays for
 raw byte buffers with `FileSize`, `FileRead`, and `FileWrite` on Anvil's
 mounted storage. Saved PMFBOOT v2 files use Anvil's validated payload
 loader and resolve the canvas and file services they need.
+For an automated canvas run, use `boot mem <address> shot` on a loaded PMF.
+After the program calls `Present()` and returns, `shot status` reports its
+capture sequence and return register. The `sr` command delivers that physical
+frame over the UDP console. Drawing without a completed presentation leaves
+the previous capture available.
 The host compiler builds the monitor image.
 The running guest compiles editor input and files using its own CPU.
 Disk builds accept up to 256 KiB of source and generate up to 2 MiB

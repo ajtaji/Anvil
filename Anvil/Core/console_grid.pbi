@@ -380,8 +380,7 @@ EndProcedure
   ; visible on shrink and preserve cell styles alongside the retained text.
   Procedure ConGridResize(cols.i,rows.i)
     Protected oldCols.i=gConCols,oldRows.i=gConRows,r.i,c.i,top.i,copyCols.i,copyRows.i
-    Protected Dim text.a[#CON_CELLS]
-    Protected Dim style.a[#CON_CELLS]
+    Protected src.i,dst.i,firstBlank.i
     If cols<1 : cols=1 : EndIf
     If rows<1 : rows=1 : EndIf
     If cols>#CON_MAXCOLS : cols=#CON_MAXCOLS : EndIf
@@ -390,21 +389,37 @@ EndProcedure
     If gConCurR>=rows : top=gConCurR-rows+1 : EndIf
     copyCols=oldCols : If copyCols>cols : copyCols=cols : EndIf
     copyRows=oldRows-top : If copyRows>rows : copyRows=rows : EndIf
-    For r=0 To copyRows-1
-      For c=0 To copyCols-1
-        text[r*cols+c]=gConGrid[(r+top)*oldCols+c]
-        style[r*cols+c]=gConStyle[(r+top)*oldCols+c]
-      Next
-    Next
     ConOverlayReset()
+    ; The console can be resized from a payload service on a 16 KiB stack.
+    ; Compact retained cells forward: the packed destination is at or below
+    ; its source even when shrinking columns and dropping top rows together.
+    For r=0 To copyRows-1
+      src=(r+top)*oldCols : dst=r*copyCols
+      If dst<>src
+        For c=0 To copyCols-1
+          gConGrid[dst+c]=gConGrid[src+c]
+          gConStyle[dst+c]=gConStyle[src+c]
+        Next
+      EndIf
+    Next
+    ; Expand packed rows at the new stride. Copy from the bottom right so
+    ; writing the wider layout cannot overwrite cells still needed as input.
+    If cols>copyCols
+      For r=copyRows-1 To 1 Step -1
+        src=r*copyCols : dst=r*cols
+        For c=copyCols-1 To 0 Step -1
+          gConGrid[dst+c]=gConGrid[src+c]
+          gConStyle[dst+c]=gConStyle[src+c]
+        Next
+      Next
+    EndIf
     gConCols=cols : gConRows=rows : gConCurR=gConCurR-top
     If gConCurC>=cols : gConCurC=cols-1 : EndIf
     For r=0 To rows-1
-      For c=0 To cols-1
+      firstBlank=0
+      If r<copyRows : firstBlank=copyCols : EndIf
+      For c=firstBlank To cols-1
         gConGrid[r*cols+c]=32 : gConStyle[r*cols+c]=#UART_SCREEN_STYLE_NORMAL
-        If r<copyRows And c<copyCols
-          gConGrid[r*cols+c]=text[r*cols+c] : gConStyle[r*cols+c]=style[r*cols+c]
-        EndIf
       Next
     Next
     gConViewRows=0 : gConViewTopLast=0 : gConScrollN=0

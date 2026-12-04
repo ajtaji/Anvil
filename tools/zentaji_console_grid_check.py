@@ -18,7 +18,7 @@ Procedure Paint() : order=order*10+1 : paints=paints+1 : EndProcedure
 Procedure Overlay() : order=order*10+2 : overlays=overlays+1 : EndProcedure
 Procedure Reset() : resets=resets+1 : EndProcedure
 Procedure.i Main()
- Protected i.i
+ Protected i.i,r.i,c.i,src.i
  If *gConPaint<>0 Or *gConOverlay<>0 Or *gConOverlayReset<>0 Or *uart_mirrorDrain<>0 Or *uart_auxFlush<>0 : ProcedureReturn 101 : EndIf
  ConGridInit(6,3) : UartMirror(1)
  uart_MirrorPut(97) : uart_MirrorPut(98) : uart_MirrorPut(13) : uart_MirrorPut(10)
@@ -53,6 +53,33 @@ Procedure.i Main()
  Next
  For i=0 To 4 : If ConGridCell(2,i)<>65 : ProcedureReturn 111 : EndIf : Next
  If ConGridCell(2,5)<>32 Or ConGridCurC()<>5 Or ConGridCurR()<>2 : ProcedureReturn 112 : EndIf
+ ; Grow the pitch while dropping two rows above the cursor. Every kept
+ ; character has a distinct value and style, including across row overlap.
+ ConGridInit(6,5)
+ For i=0 To 29
+  gConGrid[i]=65+i : gConStyle[i]=i%3
+ Next
+ gConCurR=4 : gConCurC=5 : ConGridResize(9,3)
+ For i=0 To 26
+  r=i/9 : c=i%9
+  If c<6
+   src=(r+2)*6+c
+   If ConGridCell(r,c)<>65+src Or ConGridCellStyle(r,c)<>src%3 : ProcedureReturn 119 : EndIf
+  ElseIf ConGridCell(r,c)<>32 Or ConGridCellStyle(r,c)<>#UART_SCREEN_STYLE_NORMAL
+   ProcedureReturn 120
+  EndIf
+ Next
+ ConGridResize(4,5)
+ For i=0 To 19
+  r=i/4 : c=i%4
+  If r<3
+   src=(r+2)*6+c
+   If ConGridCell(r,c)<>65+src Or ConGridCellStyle(r,c)<>src%3 : ProcedureReturn 121 : EndIf
+  ElseIf ConGridCell(r,c)<>32 Or ConGridCellStyle(r,c)<>#UART_SCREEN_STYLE_NORMAL
+   ProcedureReturn 122
+  EndIf
+ Next
+ If ConGridCurC()<>3 Or ConGridCurR()<>2 : ProcedureReturn 123 : EndIf
  UartMirrorSetDrain(0) : UartMirror(0) : ConGridStop()
  If *gConPaint<>0 Or *gConOverlay<>0 Or *gConOverlayReset<>0 Or *uart_mirrorDrain<>0 : ProcedureReturn 113 : EndIf
  ProcedureReturn 42
