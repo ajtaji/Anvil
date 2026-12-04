@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 515        ; pmf:build
+#ANVIL_BUILD = 516        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1223,8 +1223,8 @@ StackAddress $8000000
 ;  constant, and inventing one would be a language change nobody asked
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
-#ANVIL_BUILD_DATE = 20261126   ; pmf:builddate
-#ANVIL_BUILD_TIME = 124048     ; pmf:buildtime
+#ANVIL_BUILD_DATE = 20261204   ; pmf:builddate
+#ANVIL_BUILD_TIME = 173022     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -2224,7 +2224,7 @@ XIncludeFile "Anvil/Services/Http/monitor.pbi"
 ; The Pi 4 HwBootEl1 backend (booti/bootm's EL2->EL1 handoff). Comes after
 ; cache.pi4 (CacheDisable/gCacheOn) and eth.pi4 (EthDown), which it calls to
 ; quiesce the machine before it hands over, and it declares gBootDtb which
-; Main() captures x0 into. The core boot_cmd.pi4 below rides its seam.
+; Main() fills from the firmware handoff. Core boot commands use its seam.
 XIncludeFile "RaspberryPi4/Board/hw_boot.pi4"
 ; flow_cmd (echo, sleep, version) uses ArgWord from argfmt.pi4 and the
 ; timer, so it comes after those and before the main loop that calls it.
@@ -3107,30 +3107,17 @@ Procedure Main()
   Define vulkanBootRc.i
   Define fontBootReady.i
 
-  ASM
-    ; CAPTURE THE FIRMWARE DEVICE-TREE POINTER, FIRST, BEFORE ANYTHING
-    ; TOUCHES x0.
-    ;
-    ; The selected Raspberry Pi armstub enters kernel8.img with x0 = the
-    ; firmware's flattened-device-tree pointer and x1=x2=x3=0. The stock stub
-    ; enters EL2h; Anvil's optional checked stub retains EL3. Both use the same
-    ; handoff (Datasheets/pi4/armstub8.S:163-171: primary_cpu loads w0 from
-    ; dtb_ptr32, then br x4). Anvil is kernel8.img, so x0 is that DTB at
-    ; _start. Nothing between _start and here has touched it:
-    ; EmitCore_A64.pbi's preamble uses x9,x10,x16,x17,x18 for the stack,
-    ; BSS-zero and the FP gate; Main()'s prologue uses x29,x30; and this is
-    ; Main()'s FIRST statement. So x0 still holds the DTB, and booti reads
-    ; it back through HwFirmwareDtb() (RaspberryPi4/Board/hw_boot.pi4).
-    ;
-    ; x1 is a safe scratch: the stub set it to 0 at entry and nothing reads
-    ; it here. The store lands in DRAM because the caches are still off (the
-    ; selected stub's active SCTLR bank has C=0 and Anvil has not enabled the MMU yet), which
-    ; is why HwFirmwareDtb() reads the right value however the D-cache is set
-    ; later. global_gbootdtb is gBootDtb (hw_boot.pi4), already zeroed by the
-    ; BSS-zero pass that ran before Main; this overwrites that zero.
-    adrp x1, global_gbootdtb
-    add  x1, x1, #:lo12:global_gbootdtb
-    str  x0, [x1]
+  CompilerIf #PMF_CHIP = 2711
+    ; armstub8.asm: the firmware places the primary DTB pointer at $F8.
+    ; Startup can call library initializers before Main and overwrite x0.
+    gBootDtb = PeekL(#PI4_STUB_DTB_WORD) & $FFFFFFFF
+  CompilerElse
+    ASM
+      adrp x1, global_gbootdtb
+      add  x1, x1, #:lo12:global_gbootdtb
+      str  x0, [x1]
+    EndASM
+  CompilerEndIf
 
     ; MOVE THE MONITOR'S STACK OFF $08000000.
     ;
@@ -3147,7 +3134,6 @@ Procedure Main()
     ; movz zeroes the whole 64-bit register and movk writes one field
     ; without disturbing the rest, so this is a full 64-bit constant
     ; even though only one field is non-zero.
-  EndASM
   CompilerIf #PMF_CHIP = 2712
     ; BCM2712: ONLY WHERE WE WERE LINKED. This build is linked at $80000,
     ; where the Pi 5 firmware loads kernel=, and its whole map - the stack

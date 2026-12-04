@@ -68,7 +68,7 @@ EndProcedure
 ;  BootResolveDtb - pick the device tree and prove it is one.
 ;
 ;  Explicit fdt argument wins; otherwise the firmware's DTB that Anvil holds
-;  (HwFirmwareDtb -> gBootDtb, captured from x0 at entry). Returns the DTB
+;  (HwFirmwareDtb supplies the board's saved firmware pointer). Returns the DTB
 ;  address, or 0 after printing a whole-sentence refusal - never a silent 0.
 ; ----------------------------------------------------------------------
 Procedure.i BootResolveDtb(haveFdt.i, fdtArg.i)

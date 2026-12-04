@@ -31,21 +31,14 @@
 ;          mov x1, #0 / mov x2, #0 / mov x3, #0
 ;          br  x4
 ;
-;  So the DTB pointer arrives in x0 at Anvil's _start and is Anvil's for the
-;  taking. Anvil never captured it before this. It is captured in Main()'s
-;  very first instruction (RaspberryPi4/Board/board.pi4) into gBootDtb, and
-;  read back here by HwFirmwareDtb(). Nothing between _start and that capture
-;  touches x0: EmitCore_A64.pbi's preamble uses x9,x10,x16,x17,x18 for the
-;  stack/BSS/FP-gate, Main()'s prologue uses x29,x30, and the capture is
-;  Main()'s first statement - so x0 is still the firmware's DTB when it is
-;  stored. The U-Boot equivalent is rpi.c publishing the same pointer as
-;  fdt_addr (Datasheets/pi4/uboot/v2025.01_rpi.c) - we keep the firmware's
-;  DTB rather than build one, exactly as the inventory's minimum-viable path
-;  says (Raspberry Pi 4/U-Boot command and feature inventory.md S3.5).
+;  The BCM2711 stub obtains x0 from its firmware-populated word at $F8.
+;  Main latches that same word after runtime initialization. Both the memory
+;  map and the kernel loader consume this one saved pointer.
 ; ======================================================================
 
-; gBootDtb  - the firmware DTB pointer, captured from x0 at entry in Main().
-;             0 until Main() runs its capture, which is before any prompt.
+CompilerIf #PMF_CHIP = 2711
+  #PI4_STUB_DTB_WORD = $F8
+CompilerEndIf
 Global gBootDtb.i
 
 ; gBootEntry / gBootDtbArg - the two values HwBootToEl1 hands to its inline

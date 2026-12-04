@@ -189,9 +189,8 @@ primary_cpu:
   ldr  w0, [x0]
 
 boot_kernel:
-  ; The arm64 boot protocol: x0 = the device tree, x1..x3 zero. Anvil
-  ; captures x0 in Main()'s first instruction - see
-  ; RaspberryPi4/Board/hw_boot.pi4 and RaspberryPi4/Board/board.pi4.
+  ; The arm64 boot protocol passes the device tree in x0 and zeroes x1..x3.
+  ; The monitor also reads dtb_ptr32 after runtime initialization.
   movz x1, #0
   movz x2, #0
   movz x3, #0
