@@ -1,0 +1,3 @@
+; Capture all Vulkan 1.0 format feature masks through the Pi 4 public API.
+#VPP_CORE_FORMATS = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanPropertiesProof.pi4"

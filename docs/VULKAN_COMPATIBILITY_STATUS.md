@@ -601,6 +601,10 @@ On Pi 4 build 517, a signed RAM test fetched one binary32 horizontal translation
 
 On Pi 4 the shader input width determines the VPM layout. A shorter binary32 vertex format supplies zero for missing Y/Z and one for missing W. A wider format supplies the components consumed by the shader. The [physical width-conversion report](evidence/pi4-vertex-formats-20261204/component-defaults.bin) passes `tools/vulkan_instanced_triangle_proof_check.py --component-defaults`.
 
+The physical Pi 4 returned every core format-property row on build 517. For the 184 defined formats, 56 have a nonzero mandatory mask in the Vulkan CTS 1.0.2.6 format-properties test. Anvil missed at least one bit for 55 of those 56. Of 45 required vertex-buffer formats, four reported the feature. This compares physical API readback with the upstream mask functions. Executing the full CTS remains open.
+
+To reproduce, run `tools/vulkan_core_format_inventory_check.py` with the [board report](evidence/pi4-vertex-formats-20261204/core-format-properties.bin), the pinned v1.4.350 `vk.xml` and the [CTS source](https://raw.githubusercontent.com/KhronosGroup/VK-GL-CTS/6b3bca439862e986409ffd76e857ada0cc7c9080/external/vulkancts/modules/vulkan/api/vktApiFeatureInfo.cpp). It compiles the two upstream requirement functions with the host C++ compiler and prints each missing mask. Exit 1 records unmet requirements.
+
 The fixed-function state a pipeline may declare: one to four vertex input
 bindings numbered 0..n-1, each at vertex or instance rate with a stride
 that is a positive multiple of four, and each read by at least one attribute -

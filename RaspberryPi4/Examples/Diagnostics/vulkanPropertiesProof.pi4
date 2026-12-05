@@ -23,6 +23,27 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 #VPP_ARENA = $0A000000
 #VPP_ARENA_BYTES = $01000000
 
+CompilerIf Defined(VPP_CORE_FORMATS, #PB_Constant)
+; Core VkFormat values 0..184 are contiguous in the pinned registry.
+; Each entry holds the queried format and its three returned feature masks.
+Procedure.i vppCaptureCoreFormats(phys.i)
+  Define row.i, fmt.i, fp.VkFormatProperties
+  PokeL(#VPP_REPORT, $56464D31)
+  PokeL(#VPP_REPORT + 8, 185)
+  PokeL(#VPP_REPORT + 12, 16)
+  For fmt = 0 To 184
+    row = #VPP_REPORT + 16 + fmt * 16
+    fp\linearTilingFeatures = -1 : fp\optimalTilingFeatures = -1 : fp\bufferFeatures = -1
+    vkGetPhysicalDeviceFormatProperties(phys, fmt, @fp)
+    PokeL(row, fmt)
+    PokeL(row + 4, fp\linearTilingFeatures) : PokeL(row + 8, fp\optimalTilingFeatures)
+    PokeL(row + 12, fp\bufferFeatures)
+  Next
+  PokeL(#VPP_REPORT + 16 + 185 * 16, $46454E44)
+  ProcedureReturn 0
+EndProcedure
+CompilerEndIf
+
 Procedure.i Main()
   Define inst.i
   Define phys.i
@@ -66,6 +87,9 @@ Procedure.i Main()
     ProcedureReturn 4
   EndIf
 
+CompilerIf Defined(VPP_CORE_FORMATS, #PB_Constant)
+  status = vppCaptureCoreFormats(phys)
+CompilerElse
   vkGetPhysicalDeviceProperties(phys, @props)
   PokeL(#VPP_REPORT + 8, props\apiVersion)
   PokeL(#VPP_REPORT + 12, props\deviceType)
@@ -86,6 +110,7 @@ Procedure.i Main()
   If props\limits\optimalBufferCopyOffsetAlignment <> avkBackendImageCopySourceAlignment() : status = 11 : EndIf
   If props\limits\maxComputeWorkGroupInvocations <> 0 : status = 12 : EndIf
   If vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties") <> @vkGetPhysicalDeviceProperties : status = 13 : EndIf
+CompilerEndIf
   PokeL(#VPP_REPORT + 4, status)
   vkDestroyInstance(inst, 0)
   NeonShutdown()
