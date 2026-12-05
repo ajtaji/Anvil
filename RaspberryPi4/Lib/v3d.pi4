@@ -5292,6 +5292,10 @@ EndProcedure
 #V3D_BUF_RT3     = 3
 #V3D_BUF_NONE    = 8
 #V3D_OFMT_D16 = 42                    ; Mesa 24.3.4 v3d_packet.xml, Output Image Format
+#V3D_OFMT_D24S8 = 43
+#V3D_INTERNAL_DEPTH_24 = 1
+#V3D_DEPTH_ASPECT = 1
+#V3D_STENCIL_ASPECT = 2
 #V3D_INTERNAL_DEPTH_16 = 2            ; Internal Depth Type
 #V3D_BUF_Z       = 9
 #V3D_BUF_STENCIL = 10
@@ -7283,6 +7287,7 @@ Global v3d_clearColor.i = 0
 Global v3d_loadColor.i = 0
 Global v3d_depthAddr.i, v3d_depthSpan.i, v3d_depthPitch.i
 Global v3d_depthLoad.i, v3d_depthStore.i, v3d_depthClear.l
+Global v3d_depthFormat.i, v3d_depthClearStencil.i
 Global v3d_clearZ.i     = 0
 Global v3d_clearS.i     = 0
 
@@ -7820,24 +7825,43 @@ Procedure.i V3dRenderTarget(addr.i, bytes.i, memFmt.i, strideOrUbHeight.i, rbSwa
   ProcedureReturn #V3D_OK
 EndProcedure
 
-; Single-sample D16 raster Z attachment for the current render geometry.
-; Pitch is in bytes. Cache maintenance covers the mapped rows, including padding.
-Procedure.i V3dRenderDepth16(addr.i, bytes.i, pitch.i, loadDepth.i, storeDepth.i, clearBits.l)
-  Protected span.i
+; Each mask selects depth, stencil, both or neither independently for its
+; tile load/store. Mesa 24.3.4 v3dv_zs_buffer uses Z, STENCIL and ZSTENCIL.
+Procedure.i V3dRenderDepthStencil(addr.i, bytes.i, pitch.i, format.i, loadAspects.i, storeAspects.i, clearBits.l, clearStencil.i)
+  Protected span.i, texelBytes.i, aspects.i
+  Select format
+    Case #V3D_OFMT_D16
+      texelBytes=2 : aspects=#V3D_DEPTH_ASPECT
+    Case #V3D_OFMT_D24S8
+      texelBytes=4 : aspects=#V3D_DEPTH_ASPECT | #V3D_STENCIL_ASPECT
+    Default
+      ProcedureReturn #V3D_ERR_CL_ARGS
+  EndSelect
   If v3d_haveGeom = 0 Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
-  If pitch < v3d_jobW*2 Or pitch > $FFFFF Or (pitch & 15)
+  If pitch < v3d_jobW*texelBytes Or pitch > $FFFFF Or (pitch & 15)
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   span = pitch*v3d_jobH
-  If span > bytes Or span-1 > $FFFFFFFF-addr Or (loadDepth & ~1) Or (storeDepth & ~1)
+  If span > bytes Or span-1 > $FFFFFFFF-addr Or ((loadAspects | storeAspects) & (~aspects))
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
-  v3d_depthAddr = addr : v3d_depthSpan = span : v3d_depthPitch = pitch
-  v3d_depthLoad = loadDepth : v3d_depthStore = storeDepth : v3d_depthClear = clearBits
-  v3d_haveRcl = 0
+  v3d_depthAddr=addr : v3d_depthSpan=span : v3d_depthPitch=pitch : v3d_depthFormat=format
+  v3d_depthLoad=loadAspects : v3d_depthStore=storeAspects
+  v3d_depthClear=clearBits : v3d_depthClearStencil=clearStencil & $FF
+  v3d_haveRcl=0
   ProcedureReturn #V3D_OK
+EndProcedure
+
+Procedure.i V3dRenderDepth16(addr.i, bytes.i, pitch.i, loadDepth.i, storeDepth.i, clearBits.l)
+  ProcedureReturn V3dRenderDepthStencil(addr,bytes,pitch,#V3D_OFMT_D16,loadDepth,storeDepth,clearBits,0)
+EndProcedure
+
+Procedure.i V3dTileDepthStencilBuffer(aspects.i)
+  If aspects=#V3D_DEPTH_ASPECT : ProcedureReturn #V3D_BUF_Z : EndIf
+  If aspects=#V3D_STENCIL_ASPECT : ProcedureReturn #V3D_BUF_STENCIL : EndIf
+  ProcedureReturn #V3D_BUF_ZS
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -8232,7 +8256,7 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
     V3dClLoadTileBufferGeneral(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap)
   EndIf
   If v3d_depthAddr And v3d_depthLoad
-    V3dClLoadTileBufferGeneral(#V3D_BUF_Z,v3d_depthAddr,#V3D_OFMT_D16,#V3D_MEMFMT_RASTER,v3d_depthPitch,0)
+    V3dClLoadTileBufferGeneral(V3dTileDepthStencilBuffer(v3d_depthLoad),v3d_depthAddr,v3d_depthFormat,#V3D_MEMFMT_RASTER,v3d_depthPitch,0)
   EndIf
   V3dClEndOfLoads()
 
@@ -8249,7 +8273,7 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   Else
     V3dClStoreTileBufferGeneral(#V3D_BUF_RT0, v3d_rtAddr, v3d_rtOutFmt, v3d_rtMemFmt, v3d_rtStride, v3d_rtRbSwap, 0)
     If v3d_depthAddr And v3d_depthStore
-      V3dClStoreTileBufferGeneral(#V3D_BUF_Z,v3d_depthAddr,#V3D_OFMT_D16,#V3D_MEMFMT_RASTER,v3d_depthPitch,0,0)
+      V3dClStoreTileBufferGeneral(V3dTileDepthStencilBuffer(v3d_depthStore),v3d_depthAddr,v3d_depthFormat,#V3D_MEMFMT_RASTER,v3d_depthPitch,0,0)
     EndIf
   EndIf
 
@@ -8277,14 +8301,17 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
 
   ; Use late depth testing. The tile's depth representation must agree with
   ; the load/store format even when the pass contains only a clear.
-  Protected depthType.i, clearZ.l = v3d_clearZ
+  Protected depthType.i, clearZ.l = v3d_clearZ, clearS.i=v3d_clearS
   If v3d_depthAddr
     depthType = #V3D_INTERNAL_DEPTH_16 : clearZ = v3d_depthClear
+    If v3d_depthFormat=#V3D_OFMT_D24S8
+      depthType=#V3D_INTERNAL_DEPTH_24 : clearS=v3d_depthClearStencil
+    EndIf
   EndIf
   V3dClTrmcCommon(v3d_jobW, v3d_jobH, 1, v3d_jobMaxBpp, 1, depthType)
   V3dClTrmcClearColor1(0, v3d_clearColor, 0)
   V3dClTrmcColor(v3d_rtBpp, v3d_rtType, v3d_rtClamp)
-  V3dClTrmcZsClear(clearZ, v3d_clearS)
+  V3dClTrmcZsClear(clearZ, clearS)
   V3dClTileListInitialBlockSize(1, #V3D_TILE_BLOCK_64B)
 
   ; One layer, so the tile-alloc offset (v3dx_rcl.c:507-508) is zero.
