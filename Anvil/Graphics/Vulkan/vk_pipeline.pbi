@@ -131,6 +131,8 @@ Global Dim avkRpFormat.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 ; one subpass, without input/depth/resolve/dependencies. Preserve every
 ; remaining compatibility-significant field; load/store and layouts differ.
 Structure AvkRenderPassSignature
+  depthFormat.i
+  depthFlags.i
   format.i
   attachmentFlags.i
   subpassFlags.i
@@ -138,6 +140,11 @@ EndStructure
 Global Dim avkRpSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkFbSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkPipeSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkRpColorIndex.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
+Global Dim avkRpDepthLoad.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
+Global Dim avkRpDepthStore.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
+Global Dim avkRpDepthInitial.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
+Global Dim avkRpDepthFinal.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpFinalLayout.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpInitialLayout.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpLoadColor.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
@@ -229,6 +236,10 @@ Global Dim avkPipeScissorY.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeScissorW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeScissorH.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeSampleMask.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeDepthCompare.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeDepthWrite.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeCullMode.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeFrontFace.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeBlendMode.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1534,16 +1545,27 @@ EndProcedure
 ;  RENDER PASS
 ; ======================================================================
 Procedure avkRenderPassSignatureCopy(*dst.AvkRenderPassSignature, *src.AvkRenderPassSignature)
+  *dst\depthFormat = *src\depthFormat
+  *dst\depthFlags = *src\depthFlags
   *dst\format = *src\format
   *dst\attachmentFlags = *src\attachmentFlags
   *dst\subpassFlags = *src\subpassFlags
 EndProcedure
 
 Procedure.i avkRenderPassSignatureEqual(*a.AvkRenderPassSignature, *b.AvkRenderPassSignature)
-  ProcedureReturn Bool(*a\format = *b\format And *a\attachmentFlags = *b\attachmentFlags And *a\subpassFlags = *b\subpassFlags)
+  ProcedureReturn Bool(*a\depthFormat = *b\depthFormat And *a\depthFlags = *b\depthFlags And *a\format = *b\format And *a\attachmentFlags = *b\attachmentFlags And *a\subpassFlags = *b\subpassFlags)
 EndProcedure
 
-Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub.VkSubpassDescription, *out)
+Procedure.i avkDepthAttachmentLayout(layout.i)
+  Select layout
+    Case #VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, #VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, #VK_IMAGE_LAYOUT_GENERAL, #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+      ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentDescription, *sub.VkSubpassDescription, *out)
+  Define colorIndex.i, depthIndex.i, *depth.VkAttachmentDescription, *depthRef.VkAttachmentReference
   Define d.i
   Define s.i
   Define ref.i
@@ -1551,6 +1573,30 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If count<1 Or count>2 Or *sub\colorAttachmentCount<>1 Or *sub\pColorAttachments=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  colorIndex=avkU32(*sub\pColorAttachments)
+  If colorIndex>=count : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  *depthRef=*sub\pDepthStencilAttachment
+  If *depthRef
+    If avkU32(*depthRef)=$FFFFFFFF : *depthRef=0 : EndIf
+  EndIf
+  If count=2
+    If *depthRef=0 Or (avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER)=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+    depthIndex=avkU32(*depthRef)
+    If depthIndex>=count Or depthIndex=colorIndex : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *depthRef\layout<>#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL And *depthRef\layout<>#VK_IMAGE_LAYOUT_GENERAL And *depthRef\layout<>#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    *depth=*att+depthIndex*SizeOf(VkAttachmentDescription)
+    If *depth\format<>#VK_FORMAT_D16_UNORM Or *depth\samples<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+    If avkU32(@*depth\loadOp)>#VK_ATTACHMENT_LOAD_OP_DONT_CARE Or avkU32(@*depth\storeOp)>#VK_ATTACHMENT_STORE_OP_DONT_CARE : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *depth\initialLayout=#VK_IMAGE_LAYOUT_UNDEFINED
+      If *depth\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    ElseIf avkDepthAttachmentLayout(*depth\initialLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS
+    EndIf
+    If avkDepthAttachmentLayout(*depth\finalLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  ElseIf *depthRef
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  *att=*att+colorIndex*SizeOf(VkAttachmentDescription)
   If avkColorAttachmentFormat(*att\format & $FFFFFFFF) = 0
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected backend cannot render into this attachment format.")
   EndIf
@@ -1581,15 +1627,8 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   If (*sub\colorAttachmentCount & $FFFFFFFF) <> 1 Or *sub\pColorAttachments = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a subpass that does not have exactly one colour attachment (Anvil code -20005, unsupported subpass); this slice renders to one target, so a subpass must name one and only one.")
   EndIf
-  If *sub\pDepthStencilAttachment <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a subpass with a depth-stencil attachment (Anvil code -20005, depth and stencil not implemented); there is no depth buffer in this pipeline and the emitted shader record turns depth off.")
-  EndIf
   If (*sub\inputAttachmentCount & $FFFFFFFF) <> 0 Or *sub\pResolveAttachments <> 0 Or (*sub\preserveAttachmentCount & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a subpass with input, resolve or preserve attachments (Anvil code -20005, unsupported subpass); one subpass writing one colour attachment is the whole of what this slice renders.")
-  EndIf
-  ref = PeekL(*sub\pColorAttachments) & $FFFFFFFF
-  If ref <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateRenderPass was given a colour attachment reference that does not name attachment zero (Anvil code -20001, invalid attachment reference); there is one attachment in this render pass and its index is zero.")
   EndIf
   ref = PeekL(*sub\pColorAttachments + 4) & $FFFFFFFF
   If ref <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL And ref <> #VK_IMAGE_LAYOUT_GENERAL
@@ -1601,6 +1640,13 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   avkRpGen[s] = avkNextGen(avkRpGen[s])
   avkRpLive[s] = 1
   avkRpDev[s] = d
+  avkRpColorIndex[s]=colorIndex
+  avkRpSignature[s]\depthFormat=0 : avkRpSignature[s]\depthFlags=0
+  If *depth
+    avkRpSignature[s]\depthFormat=*depth\format : avkRpSignature[s]\depthFlags=*depth\flags
+    avkRpDepthInitial[s]=*depth\initialLayout : avkRpDepthFinal[s]=*depth\finalLayout
+    avkRpDepthLoad[s]=*depth\loadOp : avkRpDepthStore[s]=*depth\storeOp
+  EndIf
   avkRpFormat[s] = *att\format & $FFFFFFFF
   avkRpSignature[s]\format = avkRpFormat[s]
   avkRpSignature[s]\attachmentFlags = *att\flags & $FFFFFFFF
@@ -1612,6 +1658,10 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub.VkSubpassDescription, *out)
+  ProcedureReturn avkRenderPassCreateAttachments(device,1,*att,*sub,*out)
+EndProcedure
+
 ; Create a compatible preserving section after the source pass has stored.
 ; Layout and compatibility metadata remain owned by the render-pass layer.
 Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
@@ -1621,6 +1671,7 @@ Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
   d=avkDevSlot(device) : s=avkRpSlot(renderPass)
   If d=0 Or s=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkRpDev[s]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  If avkRpSignature[s]\depthFormat : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   att\flags=avkRpSignature[s]\attachmentFlags
   att\format=avkRpFormat[s] : att\samples=#VK_SAMPLE_COUNT_1_BIT
   att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : att\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
@@ -1722,6 +1773,7 @@ Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, he
   rp = avkRpSlot(renderPass)
   iv = avkIvSlot(view)
   If d = 0 Or rp = 0 Or iv = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkRpSignature[rp]\depthFormat : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkRpDev[rp] <> d Or avkIvDev[iv] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateFramebuffer was given a render pass or an attachment view from a different VkDevice (Anvil code -20003, wrong parent); every object in a framebuffer must share one device.")
   EndIf
@@ -1925,12 +1977,29 @@ Procedure.i avkPipeCheckRasterization(*rs.VkPipelineRasterizationStateCreateInfo
   If (*rs\polygonMode & $FFFFFFFF) <> #VK_POLYGON_MODE_FILL
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for a polygon mode other than VK_POLYGON_MODE_FILL (Anvil code -20005, unsupported state); wireframe and point rendering need a different primitive list format than the one this slice writes.")
   EndIf
-  If (*rs\cullMode & $FFFFFFFF) <> #VK_CULL_MODE_NONE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked to cull faces (Anvil code -20005, unsupported state); the emitted configuration bits enable both facings, so a culled pipeline would draw triangles the caller asked to be discarded.")
+  If avkU32(@*rs\cullMode)>#VK_CULL_MODE_FRONT_AND_BACK Or avkU32(@*rs\frontFace)>#VK_FRONT_FACE_CLOCKWISE
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Invalid rasterization cull mode or front face.")
+  EndIf
+  If *rs\cullMode<>#VK_CULL_MODE_NONE And (avkBackendCaps() & #ANVIL_VK_CAP_FACE_CULL)=0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The backend cannot cull the requested triangle faces.")
   EndIf
   If (*rs\depthBiasEnable & $FFFFFFFF) <> #VK_FALSE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for depth bias (Anvil code -20005, unsupported state); there is no depth buffer in this render pass for a bias to apply to.")
   EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i avkPipeDepthState(*state.VkPipelineDepthStencilStateCreateInfo, format.i, *comparison, *writeEnable)
+  PokeI(*comparison,0) : PokeI(*writeEnable,0)
+  ; Vulkan ignores the state when the subpass has no depth/stencil attachment.
+  If format=0 : ProcedureReturn #VK_SUCCESS : EndIf
+  If *state=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *state\sType<>#VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO Or *state\pNext Or *state\flags : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  If *state\depthBoundsTestEnable : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  ; D16 has no stencil aspect. Disabled depth testing also disables depth updates.
+  If *state\depthTestEnable=#VK_FALSE : ProcedureReturn #VK_SUCCESS : EndIf
+  If *state\depthTestEnable<>#VK_TRUE Or avkU32(@*state\depthCompareOp)>7 Or avkU32(@*state\depthWriteEnable)>1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  PokeI(*comparison,*state\depthCompareOp+1) : PokeI(*writeEnable,*state\depthWriteEnable)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2265,7 +2334,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Define need.i
   Define mem.i
   Define sampleMask.i
-  Define blendMode.i
+  Define blendMode.i, depthCompare.i, depthWrite.i, *raster.VkPipelineRasterizationStateCreateInfo
   Define dynamicViewport.i
   Define dynamicScissor.i
   Define *st.VkPipelineShaderStageCreateInfo
@@ -2356,6 +2425,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   rc = avkPipeCheckMultisample(*ci\pMultisampleState, @sampleMask)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite)
+  If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
   rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
@@ -2413,9 +2484,6 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image names a binding its pipeline layout does not declare as a fragment-stage combined image sampler (Anvil code -20001, layout mismatch); the Binding decoration in SPIR-V and the descriptor-set-layout binding must agree.")
     EndIf
   EndIf
-  If avkShUniform[fs] = 0 And avkShSample[fs] = 0 And avkLaySetCount[lay] <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a pipeline layout that declares a descriptor set layout for a fragment shader that reads no descriptor (Anvil code -20001, layout mismatch); a declared set has to be allocated, written and bound before every draw, so one nothing reads is work with no picture at the end of it.")
-  EndIf
 
   s = 1
   While s <= #ANVIL_VK_MAX_PIPELINES And avkPipeLive[s] <> 0 : s = s + 1 : Wend
@@ -2453,6 +2521,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeSampleBinding[s] = avkShSampleBinding[fs]
   avkPipeSampleCoord[s] = avkShSampleCoord[fs]
   avkPipeSampleMask[s] = sampleMask
+  *raster=*ci\pRasterizationState
+  avkPipeCullMode[s]=*raster\cullMode : avkPipeFrontFace[s]=*raster\frontFace
+  avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeBlendMode[s] = blendMode
   base = s * #ANVIL_SPV_MAX_VARYINGS
   k = 0
@@ -4075,7 +4146,9 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\vertexCount = avkCbDrawVerts[c]
   avkDrawRecord\firstVertex = avkCbDrawFirst[c]
   avkDrawRecord\sampleMask = avkPipeSampleMask[p]
-  avkDrawRecord\blendMode = avkPipeBlendMode[p]
+  avkDrawRecord\cullMode = avkPipeCullMode[p] : avkDrawRecord\frontFace = avkPipeFrontFace[p]
+    avkDrawRecord\depthCompare = avkPipeDepthCompare[p] : avkDrawRecord\depthWrite = avkPipeDepthWrite[p]
+    avkDrawRecord\blendMode = avkPipeBlendMode[p]
   avkDrawRecord\viewportX = avkRecordedDraw[avkCbDrawHead[c]]\viewportX
   avkDrawRecord\viewportY = avkRecordedDraw[avkCbDrawHead[c]]\viewportY
   avkDrawRecord\viewportW = avkRecordedDraw[avkCbDrawHead[c]]\viewportW
@@ -4446,6 +4519,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\indexType = 0
     avkFlightDraw[draw]\maxVertex = 0
     avkFlightDraw[draw]\sampleMask = avkPipeSampleMask[p]
+    avkFlightDraw[draw]\cullMode = avkPipeCullMode[p] : avkFlightDraw[draw]\frontFace = avkPipeFrontFace[p]
+    avkFlightDraw[draw]\depthCompare = avkPipeDepthCompare[p] : avkFlightDraw[draw]\depthWrite = avkPipeDepthWrite[p]
     avkFlightDraw[draw]\blendMode = avkPipeBlendMode[p]
     avkFlightDraw[draw]\viewportX = avkRecordedDraw[slot]\viewportX
     avkFlightDraw[draw]\viewportY = avkRecordedDraw[slot]\viewportY

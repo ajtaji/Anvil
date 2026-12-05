@@ -1,7 +1,8 @@
 Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
   Protected data.i=req+40, n.i=PeekL(req+12), obj.i, rc.i, bytes.i
   Protected view.VkImageViewCreateInfo, pass.VkRenderPassCreateInfo, fb.VkFramebufferCreateInfo
-  Protected att.VkAttachmentDescription, sub.VkSubpassDescription, ref.VkAttachmentReference
+  Protected Dim att.VkAttachmentDescription[2]
+  Protected depthRef.VkAttachmentReference, sub.VkSubpassDescription, ref.VkAttachmentReference
   Protected begin.VkRenderPassBeginInfo, range.VkImageSubresourceRange, rect.VkClearRect, clear.VkClearAttachment
   Protected Dim rgba.l[4]
   Protected c.i, i.i, count.i
@@ -24,13 +25,15 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       view\subresourceRange\layerCount=PeekL(data+96)
       rc=vkCreateImageView(token,@view,0,@obj) : bytes=8
     Case 73
-      If n<>14 : ProcedureReturn -1 : EndIf
+      If n<>14 And n<>25 : ProcedureReturn -1 : EndIf
       pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(data)
-      pass\attachmentCount=1 : pass\pAttachments=@att : pass\subpassCount=1 : pass\pSubpasses=@sub
-      att\flags=PeekL(data+8) : att\format=PeekL(data+16) : att\samples=PeekL(data+24)
-      att\loadOp=PeekL(data+32) : att\storeOp=PeekL(data+40)
-      att\stencilLoadOp=PeekL(data+48) : att\stencilStoreOp=PeekL(data+56)
-      att\initialLayout=PeekL(data+64) : att\finalLayout=PeekL(data+72)
+      pass\attachmentCount=1 : pass\pAttachments=@att[0] : pass\subpassCount=1 : pass\pSubpasses=@sub
+      For i=0 To 8 : PokeL(@att[0]+i*4,PeekL(data+8+i*8)) : Next
+      If n=25
+        For i=0 To 8 : PokeL(@att[1]+i*4,PeekL(data+112+i*8)) : Next
+        depthRef\attachment=PeekL(data+184) : depthRef\layout=PeekL(data+192)
+        sub\pDepthStencilAttachment=@depthRef : pass\attachmentCount=2
+      EndIf
       sub\flags=PeekL(data+80) : sub\pipelineBindPoint=PeekL(data+88) : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
       ref\attachment=PeekL(data+96) : ref\layout=PeekL(data+104)
       rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8

@@ -176,7 +176,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1082,14 +1082,17 @@ EndProcedure
 ;  dimensions retain their half pixel and the coordinate shader, clipper and
 ;  rasteriser all consume the same value.
 
-; Neon's frame prologue writes CFG_BITS with both facings enabled, no
-; clockwise winding and depth function ALWAYS, and then ORs in the blend
-; enable at bit 19. These two constants are that same word without the
-; blend bit, and the empty render-target mask that goes with it.
-#AVK_V3D_CFG_FWD = 1
-#AVK_V3D_CFG_REV = 1
-#AVK_V3D_CFG_CW = 0
 #AVK_V3D_CFG_DEPTH_ALWAYS = 7
+
+Procedure.i avkV3dDrawConfig(*draw.AnvilVkBackendDraw)
+  Define compare.i=#AVK_V3D_CFG_DEPTH_ALWAYS, word.i
+  If *draw\depthCompare : compare=*draw\depthCompare-1 : EndIf
+  ; Mesa V3DV 24.3.4 uses the counter-clockwise Vulkan winding for the hardware CW bit.
+  word=V3dCfgBitsWord(Bool((*draw\cullMode & #VK_CULL_MODE_FRONT_BIT)=0),Bool((*draw\cullMode & #VK_CULL_MODE_BACK_BIT)=0),Bool(*draw\frontFace=#VK_FRONT_FACE_COUNTER_CLOCKWISE),compare)
+  If *draw\depthCompare And *draw\depthWrite : word=word | (1<<15) : EndIf
+  If *draw\blendMode<>#ANVIL_VK_BLEND_DISABLED : word=word | (1<<19) : EndIf
+  ProcedureReturn word
+EndProcedure
 
 Global avkV3dDraws.i = 0
 Global avkV3dLastRecord.i = 0
@@ -1564,6 +1567,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define draw.i
   Define bytes.i
   Define pipe.i
+  Define config.i = -1
   Define blend.i = -1
   Define vary.i = -1
   Define viewport.AvkV3dViewportState
@@ -1580,7 +1584,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
     *d = *list\draws + (draw * SizeOf(AnvilVkBackendDraw))
     If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
       bytes = bytes + 128
-      blend = -1 : vary = -1 : viewport\valid = 0
+      config = -1 : blend = -1 : vary = -1 : viewport\valid = 0
       clipX = -1 : clipY = -1 : clipW = -1 : clipH = -1
       draw = draw + 1
       Continue
@@ -1595,8 +1599,12 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
       If avkV3dViewportTransition(*d, @viewport) <> 0
         bytes = bytes + 18
       EndIf
+      If config <> avkV3dDrawConfig(*d)
+        config = avkV3dDrawConfig(*d)
+        bytes = bytes + 4
+      EndIf
       If blend <> *d\blendMode
-        bytes = bytes + 6
+        bytes = bytes + 2
         If *d\blendMode = #ANVIL_VK_BLEND_SRC_OVER Or *d\blendMode = #ANVIL_VK_BLEND_ALPHA_ONE : bytes = bytes + 5 : EndIf
         blend = *d\blendMode
       EndIf
@@ -1837,17 +1845,15 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; both carriers, while source-over must reassert the master bit, RT0 mask
     ; and the exact colour/alpha equation. Nothing here interprets a Vulkan
     ; enum; the portable layer already normalized the supported equation.
+    V3dClCfgBits(avkV3dDrawConfig(*d))
     If *d\blendMode = #ANVIL_VK_BLEND_SRC_OVER
-      V3dClCfgBits(V3dCfgBitsWord(#AVK_V3D_CFG_FWD, #AVK_V3D_CFG_REV, #AVK_V3D_CFG_CW, #AVK_V3D_CFG_DEPTH_ALWAYS) | (1 << 19))
       V3dClBlendEnables(1)
       V3dClBlendCfg(1, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_SRC_ALPHA, #V3D_BM_ADD, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_SRC_ALPHA, #V3D_BM_ADD)
     ElseIf *d\blendMode = #ANVIL_VK_BLEND_ALPHA_ONE
       ; Source-over keeps the source alpha once; RGB retains SRC_ALPHA.
-      V3dClCfgBits(V3dCfgBitsWord(#AVK_V3D_CFG_FWD, #AVK_V3D_CFG_REV, #AVK_V3D_CFG_CW, #AVK_V3D_CFG_DEPTH_ALWAYS) | (1 << 19))
       V3dClBlendEnables(1)
       V3dClBlendCfg(1, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_SRC_ALPHA, #V3D_BM_ADD, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_ONE, #V3D_BM_ADD)
     Else
-      V3dClCfgBits(V3dCfgBitsWord(#AVK_V3D_CFG_FWD, #AVK_V3D_CFG_REV, #AVK_V3D_CFG_CW, #AVK_V3D_CFG_DEPTH_ALWAYS))
       V3dClBlendEnables(0)
     EndIf
     ; The varyings this fragment shader reads with a plain add against
@@ -2020,6 +2026,7 @@ Procedure.i avkBackendSubmitDraw(*payload)
   Define oldPitch.i
   Define oldFormat.i
   Define oldRotation.i
+  Define config.i = -1
   Define blend.i = -1
   Define vary.i = -1
   Define viewport.AvkV3dViewportState
@@ -2210,7 +2217,7 @@ Procedure.i avkBackendSubmitDraw(*payload)
         rc = avkV3dEmitClearRect(*d)
         If rc <> #NEON_OK : Break : EndIf
         clipX = -1 : clipY = -1 : clipW = -1 : clipH = -1
-        blend = -1 : vary = -1 : viewport\valid = 0
+        config = -1 : blend = -1 : vary = -1 : viewport\valid = 0
         draw = draw + 1
         Continue
       EndIf
@@ -2231,18 +2238,19 @@ Procedure.i avkBackendSubmitDraw(*payload)
           V3dClViewportOffset(avkV3dDrawViewportOffsetXFine(*d), 0, avkV3dDrawViewportOffsetYFine(*d), 0)
           viewportTransitions = viewportTransitions + 1
         EndIf
+        If config <> avkV3dDrawConfig(*d)
+          config = avkV3dDrawConfig(*d)
+          V3dClCfgBits(config)
+        EndIf
         If blend <> *d\blendMode
           If *d\blendMode = #ANVIL_VK_BLEND_SRC_OVER
-            V3dClCfgBits(V3dCfgBitsWord(#AVK_V3D_CFG_FWD, #AVK_V3D_CFG_REV, #AVK_V3D_CFG_CW, #AVK_V3D_CFG_DEPTH_ALWAYS) | (1 << 19))
             V3dClBlendEnables(1)
             V3dClBlendCfg(1, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_SRC_ALPHA, #V3D_BM_ADD, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_SRC_ALPHA, #V3D_BM_ADD)
           ElseIf *d\blendMode = #ANVIL_VK_BLEND_ALPHA_ONE
             ; Source-over keeps the source alpha once; RGB retains SRC_ALPHA.
-            V3dClCfgBits(V3dCfgBitsWord(#AVK_V3D_CFG_FWD, #AVK_V3D_CFG_REV, #AVK_V3D_CFG_CW, #AVK_V3D_CFG_DEPTH_ALWAYS) | (1 << 19))
             V3dClBlendEnables(1)
             V3dClBlendCfg(1, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_SRC_ALPHA, #V3D_BM_ADD, #V3D_BF_INV_SRC_ALPHA, #V3D_BF_ONE, #V3D_BM_ADD)
           Else
-            V3dClCfgBits(V3dCfgBitsWord(#AVK_V3D_CFG_FWD, #AVK_V3D_CFG_REV, #AVK_V3D_CFG_CW, #AVK_V3D_CFG_DEPTH_ALWAYS))
             V3dClBlendEnables(0)
           EndIf
           blend = *d\blendMode

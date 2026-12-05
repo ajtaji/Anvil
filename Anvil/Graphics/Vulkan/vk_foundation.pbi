@@ -256,6 +256,7 @@ EndProcedure
 #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 = $800000000
 #ANVIL_VK_CAP_R32_INTEGER_TARGET = $1000000000
 #ANVIL_VK_CAP_D16_TRANSFER = $2000000000
+#ANVIL_VK_CAP_FACE_CULL = $4000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -544,6 +545,10 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   instanceCount.i      ; positive for a draw; zero for a clear entry
   firstInstance.i      ; Vulkan's firstInstance, before the instance divisor
   targetLayout.AnvilVkBackendTargetLayout
+  cullMode.i
+  frontFace.i
+  depthCompare.i      ; zero disables testing, otherwise VkCompareOp plus one
+  depthWrite.i
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`

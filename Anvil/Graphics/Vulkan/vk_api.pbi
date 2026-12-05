@@ -1589,16 +1589,13 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a VkRenderPassCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no render pass was created.")
   EndIf
-  If (*pCreateInfo\attachmentCount & $FFFFFFFF) <> 1 Or *pCreateInfo\pAttachments = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given other than exactly one attachment (Anvil code -20005, unsupported render pass); this slice renders to one colour attachment and has no depth, no resolve and no second target.")
-  EndIf
   If (*pCreateInfo\subpassCount & $FFFFFFFF) <> 1 Or *pCreateInfo\pSubpasses = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given other than exactly one subpass (Anvil code -20005, unsupported render pass); multiple subpasses need the tile-buffer preservation rules this slice does not implement.")
   EndIf
   If (*pCreateInfo\dependencyCount & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given subpass dependencies (Anvil code -20005, subpass dependencies not implemented); with one subpass and one submission in flight there is nothing for a dependency to order, and honouring one would need a scheduler this implementation does not have.")
   EndIf
-  ProcedureReturn AnvilVkRenderPassCreate(device, *pCreateInfo\pAttachments, *pCreateInfo\pSubpasses, *pRenderPass)
+  ProcedureReturn avkRenderPassCreateAttachments(device, *pCreateInfo\attachmentCount & $FFFFFFFF, *pCreateInfo\pAttachments, *pCreateInfo\pSubpasses, *pRenderPass)
 EndProcedure
 
 Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)

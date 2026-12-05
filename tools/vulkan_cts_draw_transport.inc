@@ -15,19 +15,31 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
         const VkAllocationCallbacks *allocator, VkRenderPass *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO && !ci->pNext && !allocator &&
-            out && ci->attachmentCount == 1 && ci->pAttachments && ci->subpassCount == 1 &&
+            out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments && ci->subpassCount == 1 &&
             ci->pSubpasses && !ci->dependencyCount, "unsupported render pass create info");
     const VkSubpassDescription *s = ci->pSubpasses;
     require(!s->inputAttachmentCount && !s->preserveAttachmentCount && s->colorAttachmentCount == 1 &&
-            s->pColorAttachments && (!s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED) &&
-            (!s->pDepthStencilAttachment || s->pDepthStencilAttachment->attachment == VK_ATTACHMENT_UNUSED),
+            s->pColorAttachments && (!s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED),
             "unsupported subpass attachments");
     const VkAttachmentDescription *a = ci->pAttachments;
-    return compute_call(CREATE_PASS, TOKEN(device), out, sizeof(*out),
-                        WORDS(ci->flags, a->flags, a->format, a->samples, a->loadOp, a->storeOp,
-                              a->stencilLoadOp, a->stencilStoreOp, a->initialLayout, a->finalLayout,
-                              s->flags, s->pipelineBindPoint, s->pColorAttachments->attachment,
-                              s->pColorAttachments->layout));
+    uint64_t words[25] = {ci->flags, a->flags, a->format, a->samples, a->loadOp, a->storeOp,
+                          a->stencilLoadOp, a->stencilStoreOp, a->initialLayout, a->finalLayout,
+                          s->flags, s->pipelineBindPoint, s->pColorAttachments->attachment,
+                          s->pColorAttachments->layout};
+    size_t count = 14;
+    if (ci->attachmentCount == 2) {
+        require(s->pDepthStencilAttachment != NULL, "missing depth reference");
+        ++a;
+        uint64_t second[] = {a->flags, a->format, a->samples, a->loadOp, a->storeOp, a->stencilLoadOp,
+                             a->stencilStoreOp, a->initialLayout, a->finalLayout,
+                             s->pDepthStencilAttachment->attachment, s->pDepthStencilAttachment->layout};
+        memcpy(words + count, second, sizeof(second));
+        count += sizeof(second) / sizeof(*second);
+    } else {
+        require(!s->pDepthStencilAttachment || s->pDepthStencilAttachment->attachment == VK_ATTACHMENT_UNUSED,
+                "invalid depth reference");
+    }
+    return compute_call(CREATE_PASS, TOKEN(device), out, sizeof(*out), words, count * sizeof(*words));
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo *ci,
