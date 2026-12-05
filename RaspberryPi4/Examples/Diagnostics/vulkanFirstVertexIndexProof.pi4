@@ -1,0 +1,4 @@
+; Check gl_VertexIndex against the three vertex records beginning at firstVertex 6.
+#VIP_VERTEX_INDEX = 1
+#VIP_FIRST_VERTEX = 6
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

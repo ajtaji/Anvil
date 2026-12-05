@@ -6752,7 +6752,7 @@ EndProcedure
 ;                                 thread switch - nir_to_vir.c:167-172
 ;    disableImplicitPointLine :18 !uses_implicit_point_line_varyings
 ; ----------------------------------------------------------------------
-Procedure V3dShaderRecordFlags(enableClipping.i, fsZWrites.i, turnOffEarlyZ.i, scoreboardWaitFirstThrsw.i, disableImplicitPointLine.i, numVaryingsFs.i)
+Procedure V3dShaderRecordFlagsWithIds(enableClipping.i, fsZWrites.i, turnOffEarlyZ.i, scoreboardWaitFirstThrsw.i, disableImplicitPointLine.i, numVaryingsFs.i, csVertexId.i, vsVertexId.i)
   Protected v.i
   If numVaryingsFs < 0 Or numVaryingsFs > 255
     v3d_err = #V3D_ERR_CL_ARGS
@@ -6775,8 +6775,14 @@ Procedure V3dShaderRecordFlags(enableClipping.i, fsZWrites.i, turnOffEarlyZ.i, s
   If disableImplicitPointLine <> 0
     v = v | $40000                 ; bit 18
   EndIf
+  If csVertexId <> 0 : v = v | $04 : EndIf
+  If vsVertexId <> 0 : v = v | $20 : EndIf
   v = v | ((numVaryingsFs & $FF) << 24)   ; "3b", bits 31:24
   v3d_ShrecPut32(0, v)
+EndProcedure
+
+Procedure V3dShaderRecordFlags(enableClipping.i, fsZWrites.i, turnOffEarlyZ.i, scoreboardWaitFirstThrsw.i, disableImplicitPointLine.i, numVaryingsFs.i)
+  V3dShaderRecordFlagsWithIds(enableClipping, fsZWrites, turnOffEarlyZ, scoreboardWaitFirstThrsw, disableImplicitPointLine, numVaryingsFs, 0, 0)
 EndProcedure
 
 ; ----------------------------------------------------------------------

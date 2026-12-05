@@ -1000,6 +1000,7 @@ Procedure.i avkSpvIrNodeKind(op.i)
   If op = #SpvOpImageSampleImplicitLod : ProcedureReturn #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : EndIf
   If op = #SpvOpStore : ProcedureReturn #ANVIL_IR_OP_STORE : EndIf
   If op = #SpvOpReturn : ProcedureReturn #ANVIL_IR_OP_RETURN : EndIf
+  If op = #SpvOpConvertSToF : ProcedureReturn #ANVIL_IR_OP_S_TO_F : EndIf
   If op = #SpvOpFAdd : ProcedureReturn #ANVIL_IR_OP_FADD : EndIf
   If op = #SpvOpFSub : ProcedureReturn #ANVIL_IR_OP_FSUB : EndIf
   If op = #SpvOpVectorTimesScalar : ProcedureReturn #ANVIL_IR_OP_VECTOR_SCALE : EndIf

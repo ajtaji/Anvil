@@ -164,6 +164,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
 ; Per-pipeline state, indexed by the backend's own pipeline slot.
 Global Dim avkqBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqRecords.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqReadsVertexId.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqInSlots.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVaryComps.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqPosSlot.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1062,7 +1063,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     avkqError = r
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler could not lower the verified vertex typed IR into an exact transactional coordinate/vertex pair (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. AnvilVkIrV3d42Error(), SourceId(), SourceOpcode() and Stage() identify the unsupported semantic operation, layout or encoder step.")
   EndIf
-  If vertexResult\inputSlots <> inSlots Or vertexResult\varyingComponents <> varyComps
+  If vertexResult\inputSlots <> inSlots + vertexPlan\readsVertexId Or vertexResult\varyingComponents <> varyComps
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "the Pi 4 QPU compiler found that the emitted typed vertex pair disagrees with the validated pipeline layout (Anvil code -20004, inconsistent pipeline state); no pipeline was created.")
   EndIf
   avkqCsBytes[pipe] = vertexResult\coordinateCodeBytes
@@ -1157,7 +1158,8 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
 
   avkqBase[pipe] = base
   avkqRecords[pipe] = inSlots
-  avkqInSlots[pipe] = inSlots
+  avkqInSlots[pipe] = vertexResult\inputSlots
+  avkqReadsVertexId[pipe] = vertexPlan\readsVertexId
   avkqVaryComps[pipe] = varyComps
   avkqPosSlot[pipe] = positionSlot
   avkqHalfWidthFine[pipe] = vertexResult\halfWidthEighths
@@ -1723,7 +1725,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   ; scoreboard wait on the first thread switch, no implicit point and
   ; line varyings, and the number of varying COMPONENTS the fragment
   ; shader reads.
-  V3dShaderRecordFlags(1, 0, 0, 0, 1, varyComps)
+  V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
   V3dShaderRecordVpm(avkqSharedOutSeg(avkqInSlots[pipe], 6 + varyComps, varyComps), 0, 1, 1, avkqSharedOutSeg(avkqInSlots[pipe], 4 + varyComps, varyComps), 0, 1, 1)
   V3dShaderRecordDefaults(pipelineBase + #AVKQ_OFF_DEFAULTS)
   ; The fragment program switches threads before its tile-buffer writes,
@@ -1738,8 +1740,8 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   V3dShaderRecordFragment(pipelineBase + #AVKQ_OFF_FS_CODE, fragmentUniformBase, Bool(avkqFsRegisterCount[pipe] <= 32), singleSegFs, 1)
-  V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, 1, 1, 1)
-  V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, 1, 1, 1)
+  V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
+  V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
 
   n = 0
   a = 0

@@ -63,7 +63,11 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   #VIP_VERTEX_BYTES = 176
   #VIP_DRAW_COUNT = 2
 CompilerElse
-  #VIP_VERTEX_BYTES = 48
+  CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+    #VIP_VERTEX_BYTES = 16 * (#VIP_FIRST_VERTEX + 3)
+  CompilerElse
+    #VIP_VERTEX_BYTES = 48
+  CompilerEndIf
   #VIP_DRAW_COUNT = 1
 CompilerEndIf
 #VIP_INSTANCE_BYTES = 80
@@ -153,11 +157,14 @@ EndProcedure
 ; Match the complete 14-byte V3D packet, including mode and all three
 ; uint32 fields. An opcode-like byte inside another packet is not evidence.
 Procedure.i vipInstancedPackets(base.i, bytes.i)
-  Define i.i, count.i, first.i = -1
+  Define i.i, count.i, first.i = -1, firstVertex.i
+CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+  firstVertex = #VIP_FIRST_VERTEX
+CompilerEndIf
   If base <= 0 Or bytes < 14 : ProcedureReturn -1 : EndIf
   For i = 0 To bytes - 14
     If (PeekA(base + i) & $FF) = #V3D_PKT_VERTEX_INSTANCED And (PeekA(base + i + 1) & $FF) = 4
-      If vipLe32(base + i + 2) = 3 And vipLe32(base + i + 6) = 2 And vipLe32(base + i + 10) = 0
+      If vipLe32(base + i + 2) = 3 And vipLe32(base + i + 6) = 2 And vipLe32(base + i + 10) = firstVertex
         count = count + 1 : If first = -1 : first = i : EndIf
       EndIf
     EndIf
@@ -393,8 +400,20 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   ; Red fetches vertices 0..2 with UINT32 indices and bias -16.
   ; Green fetches a second copy at 6..8 with UINT16 indices and bias +5.
   For i = 0 To 44 Step 4 : PokeL(mapped + 96 + i, PeekL(mapped + i)) : Next
+  CompilerIf Defined(VIP_VERTEX_INDEX, #PB_Constant)
+    For i = 0 To 2
+      PokeL(mapped + i * 16 + 8, avk42VertexF32FromInt(i))
+      PokeL(mapped + (6 + i) * 16 + 8, avk42VertexF32FromInt(6 + i))
+    Next
+  CompilerEndIf
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
   PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
+CompilerEndIf
+CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+  For i = 0 To 44 Step 4 : PokeL(mapped + #VIP_FIRST_VERTEX * 16 + i, PeekL(mapped + i)) : Next
+  For i = 0 To 2
+    PokeL(mapped + (#VIP_FIRST_VERTEX + i) * 16 + 8, avk42VertexF32FromInt(#VIP_FIRST_VERTEX + i))
+  Next
 CompilerEndIf
 CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
   ; Both the binding and the attribute start one component into the buffer.
@@ -610,7 +629,11 @@ CompilerElse
     vkCmdDrawIndirect(vipCmd,vipArgs,44,1,0)
     vkCmdDrawIndirect(vipCmd,vipArgs,4,1,1)
   CompilerElse
-    vkCmdDraw(vipCmd, 3, 2, 0, 0)
+    CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+      vkCmdDraw(vipCmd, 3, 2, #VIP_FIRST_VERTEX, 0)
+    CompilerElse
+      vkCmdDraw(vipCmd, 3, 2, 0, 0)
+    CompilerEndIf
   CompilerEndIf
 CompilerEndIf
   vkCmdEndRenderPass(vipCmd)

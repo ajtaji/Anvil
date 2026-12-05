@@ -143,6 +143,7 @@ EndProcedure
 #ANVIL_IR_DEC_FP_FAST_MATH_MODE = 12
 
 #ANVIL_IR_BUILTIN_POSITION = 0
+#ANVIL_IR_BUILTIN_VERTEX_INDEX = 42
 
 #ANVIL_IR_OP_LOAD             = 1
 #ANVIL_IR_OP_ACCESS_CHAIN     = 2
@@ -166,6 +167,9 @@ EndProcedure
 #ANVIL_IR_OP_IEQUAL            = 20
 #ANVIL_IR_OP_INOT_EQUAL        = 21
 #ANVIL_IR_OP_BRANCH_SELECT     = 22 ; scalar control predicate selects the whole value
+
+#ANVIL_IR_OP_S_TO_F = 23
+#ANVIL_IR_SPV_CONVERT_S_TO_F = 111
 
 ; Source opcode values from the Khronos grammar, retained in every record.
 #ANVIL_IR_SPV_TYPE_VOID = 19
@@ -500,6 +504,7 @@ Procedure.i avkIrExpectedNodeOpcode(kind.i)
   If kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : ProcedureReturn #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD : EndIf
   If kind = #ANVIL_IR_OP_STORE : ProcedureReturn #ANVIL_IR_SPV_STORE : EndIf
   If kind = #ANVIL_IR_OP_RETURN : ProcedureReturn #ANVIL_IR_SPV_RETURN : EndIf
+  If kind = #ANVIL_IR_OP_S_TO_F : ProcedureReturn #ANVIL_IR_SPV_CONVERT_S_TO_F : EndIf
   If kind = #ANVIL_IR_OP_FADD : ProcedureReturn #ANVIL_IR_SPV_FADD : EndIf
   If kind = #ANVIL_IR_OP_FSUB : ProcedureReturn #ANVIL_IR_SPV_FSUB : EndIf
   If kind = #ANVIL_IR_OP_VECTOR_SCALE : ProcedureReturn #ANVIL_IR_SPV_VECTOR_SCALE : EndIf
@@ -906,7 +911,7 @@ EndProcedure
 Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
   Protected i.i
   Protected j.i
-  Protected targetKind.i
+  Protected vertexIndexId.i
   Protected *d.AvkIrDecoration
   Protected *prior.AvkIrDecoration
   Protected *t.AvkIrType
@@ -944,6 +949,17 @@ Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
     ElseIf *d\kind = #ANVIL_IR_DEC_DESCRIPTOR_SET Or *d\kind = #ANVIL_IR_DEC_BINDING
       If *d\member >= 0 Or *v = 0 Or (*v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM And *v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM_CONSTANT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
     ElseIf *d\kind = #ANVIL_IR_DEC_BUILTIN
+      If *d\value = #ANVIL_IR_BUILTIN_VERTEX_INDEX
+        If *m\stage <> #ANVIL_IR_STAGE_VERTEX Or vertexIndexId <> 0 Or *d\member >= 0 Or *v = 0 Or *v\storageClass <> #ANVIL_IR_STORAGE_INPUT
+          ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
+        EndIf
+        *t = avkIrFindType(*m, *v\pointerType)
+        *t = avkIrFindType(*m, *t\pointeeType)
+        If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_INT Or *t\width <> 32
+          ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *d\sourceId, *d\sourceOpcode, i)
+        EndIf
+        vertexIndexId = *d\sourceId
+      EndIf
       If *v = 0 And *d\member < 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
       If *v <> 0 And *v\storageClass <> #ANVIL_IR_STORAGE_INPUT And *v\storageClass <> #ANVIL_IR_STORAGE_OUTPUT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
     ElseIf *d\kind = #ANVIL_IR_DEC_OFFSET
@@ -963,8 +979,10 @@ Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
     j = 0
     While j < i
       *prior = avkIrDecorationAt(*m, j)
-      If *prior\sourceId = *d\sourceId And *prior\member = *d\member And *prior\kind = *d\kind
-        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
+      If *prior\sourceId = *d\sourceId And *prior\member = *d\member
+        If *prior\kind = *d\kind Or (*d\kind = #ANVIL_IR_DEC_LOCATION And *prior\kind = #ANVIL_IR_DEC_BUILTIN) Or (*d\kind = #ANVIL_IR_DEC_BUILTIN And *prior\kind = #ANVIL_IR_DEC_LOCATION)
+          ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
+        EndIf
       EndIf
       j = j + 1
     Wend
@@ -1056,6 +1074,14 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
         If avkIrValueType(*m, avkIrOperand(*n, k)) <> *t\componentType : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, avkIrOperand(*n, k), *n\sourceOpcode, i) : EndIf
         k = k + 1
       Wend
+    ElseIf *n\kind = #ANVIL_IR_OP_S_TO_F
+      *t = avkIrFindType(*m, avkIrValueType(*m, *n\operand0))
+      If *n\sourceId = 0 Or *n\operandCount <> 1 Or *n\literalCount <> 0 Or avkIrFloatLanes(*m, *n\resultType) <> 1
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
+      EndIf
+      If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_INT Or *t\width <> 32 Or *t\signedness <> 1
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand0, *n\sourceOpcode, i)
+      EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_FADD Or *n\kind = #ANVIL_IR_OP_FMUL Or *n\kind = #ANVIL_IR_OP_FSUB
       If *n\sourceId = 0 Or *n\operandCount <> 2 Or *n\literalCount <> 0
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
