@@ -36,6 +36,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 #VIP_ARENA_BYTES = $01000000
 #VIP_W = 128
 #VIP_H = 128
+CompilerIf Not Defined(VIP_TARGET_LAYER,#PB_Constant)
+  #VIP_TARGET_LAYER=0
+CompilerEndIf
 CompilerIf Not Defined(VIP_SAMPLES,#PB_Constant)
   #VIP_SAMPLES = #VK_SAMPLE_COUNT_1_BIT
 CompilerEndIf
@@ -418,7 +421,7 @@ CompilerEndIf
   imgci\sType = #VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
   imgci\imageType = #VK_IMAGE_TYPE_2D : imgci\format = #VIP_TARGET_FORMAT
   imgci\extent\width = #VIP_W : imgci\extent\height = #VIP_H : imgci\extent\depth = 1
-  imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VIP_SAMPLES
+  imgci\mipLevels = 1 : imgci\arrayLayers = #VIP_TARGET_LAYER + 1 : imgci\samples = #VIP_SAMPLES
   imgci\tiling = #VIP_TARGET_TILING
 CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
   imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
@@ -444,7 +447,7 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   imgAddr = AnvilVkImageAddress(vipImage) : pitch = AnvilVkImageRowPitch(vipImage)
   vipPut(5, imgAddr) : vipPut(10, pitch)
-  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4 * #VIP_SAMPLES
+  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4 * #VIP_SAMPLES * (#VIP_TARGET_LAYER+1)
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, req\size)
   EndIf
 CompilerIf Not Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
@@ -452,6 +455,9 @@ CompilerIf Not Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
   If rc <> #VK_SUCCESS Or mapped <> imgAddr : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   vipFill(mapped, req\size, $A5A5A5A5) : vkUnmapMemory(vipDev, vipImageMem)
 CompilerEndIf
+  imgAddr=imgAddr+#VIP_TARGET_LAYER*#VIP_W*#VIP_H*4*#VIP_SAMPLES
+  vipPut(5,imgAddr)
+  ivci\subresourceRange\baseArrayLayer=#VIP_TARGET_LAYER
   ivci\sType = #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
   ivci\image = vipImage : ivci\viewType = #VK_IMAGE_VIEW_TYPE_2D
   ivci\format = #VIP_TARGET_FORMAT
@@ -1037,6 +1043,11 @@ CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   If rc : ProcedureReturn vipFinish(#VIP_ERR_WAIT,rc) : EndIf
   vipPut(44,queryRows[0]) : vipPut(45,queryRows[2])
   If queryRows[0]<>0 Or queryRows[1]=0 Or queryRows[2]=0 Or queryRows[3]=0 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,queryRows[2]) : EndIf
+CompilerEndIf
+CompilerIf #VIP_TARGET_LAYER > 0
+  For i=0 To #VIP_TARGET_LAYER*#VIP_W*#VIP_H*#VIP_SAMPLES-1
+    If (PeekL(AnvilVkImageAddress(vipImage)+i*4) & $FFFFFFFF)<>$A5A5A5A5 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,i) : EndIf
+  Next
 CompilerEndIf
   vipPut(2, 7)
   vipPut(29, V3dBinJobs()) : vipPut(31, V3dRenderJobs())

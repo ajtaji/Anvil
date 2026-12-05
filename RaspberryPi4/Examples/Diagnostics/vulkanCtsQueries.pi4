@@ -33,6 +33,10 @@ XIncludeFile "Anvil/Network/udp_payload.pbi"
 #CQ_MAGIC = $31514356
 #CQ_PORT = 55184
 #CQ_REPORT = $06800000
+; The CTS array-image cases need more than 4 MiB. This disjoint arena sits
+; inside payload window 0, above the report and below the payload stack corridor.
+#CQ_HEAP_BASE = $06A00000
+#CQ_HEAP_BYTES = $01000000
 #CQ_REQUEST_BYTES = 264
 #CQ_REPLY_MAX = 1104
 Global *cqPet, *cqClock
@@ -355,6 +359,14 @@ Procedure.i cqServe()
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i cqMapTestHeap()
+  ProcedureReturn NeonGpuExtraMap(#CQ_HEAP_BASE,#CQ_HEAP_BYTES)
+EndProcedure
+
+Procedure.i cqOpenTestHeap()
+  ProcedureReturn AnvilVkV3dWindow(#CQ_HEAP_BASE,#CQ_HEAP_BYTES)
+EndProcedure
+
 Procedure.i Main()
   Protected rc.i, i.i
   For i=0 To 128 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
@@ -364,12 +376,12 @@ Procedure.i Main()
   *cqPet = PeekI(cqServices+16+6*8) : *cqClock = PeekI(cqServices+16+11*8)
   If NeonArena($0A000000,$01000000) <> #NEON_OK : PokeL(#CQ_REPORT+4,2) : ProcedureReturn #CQ_REPORT : EndIf
   If NeonSurface($06000000,800,1280,3200) <> #NEON_OK : PokeL(#CQ_REPORT+4,3) : ProcedureReturn #CQ_REPORT : EndIf
-  NeonSurfaceMapSpan(4096000+$00400000)
+  If cqMapTestHeap()<>#NEON_OK : PokeL(#CQ_REPORT+4,3) : ProcedureReturn #CQ_REPORT : EndIf
   If NeonInit() <> #NEON_OK : PokeL(#CQ_REPORT+4,4) : ProcedureReturn #CQ_REPORT : EndIf
   If DmaSetScratch((@cqDmaScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds($06000000,4096000)=0 Or DmaInit()=0
     NeonShutdown() : PokeL(#CQ_REPORT+4,5) : ProcedureReturn #CQ_REPORT
   EndIf
-  rc = AnvilVkV3dWindow($063E8000,$00400000)
+  rc = cqOpenTestHeap()
   If rc = 0 : rc = cqServe() : EndIf
   If cqDevice <> 0 : vkDestroyDevice(cqDevice,0) : EndIf
   If cqInstance <> 0 : vkDestroyInstance(cqInstance,0) : EndIf

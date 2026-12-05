@@ -30,11 +30,11 @@ Procedure.i blitClamp(i.i,n.i)
   ProcedureReturn i
 EndProcedure
 
-Procedure.i blitImage(device.i,*desc.AnvilVkBlitImage,*image,*memory)
+Procedure.i blitArrayImage(device.i,*desc.AnvilVkBlitImage,*image,*memory,layers.i)
   Protected ci.VkImageCreateInfo, alloc.VkMemoryAllocateInfo, req.VkMemoryRequirements, address.i
   ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=#VK_IMAGE_TYPE_2D
   ci\extent\width=*desc\width : ci\extent\height=*desc\height : ci\extent\depth=1
-  ci\mipLevels=1 : ci\arrayLayers=1 : ci\samples=#VK_SAMPLE_COUNT_1_BIT
+  ci\mipLevels=1 : ci\arrayLayers=layers : ci\samples=#VK_SAMPLE_COUNT_1_BIT
   If *desc\samples : ci\samples=*desc\samples : EndIf
   ci\format=*desc\format : ci\tiling=*desc\tiling
   ci\usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
@@ -48,12 +48,20 @@ Procedure.i blitImage(device.i,*desc.AnvilVkBlitImage,*image,*memory)
   ProcedureReturn 0
 EndProcedure
 
-Procedure blitLayout(cmd.i,image.i,layout.i,access.i)
+Procedure.i blitImage(device.i,*desc.AnvilVkBlitImage,*image,*memory)
+  ProcedureReturn blitArrayImage(device,*desc,*image,*memory,1)
+EndProcedure
+
+Procedure blitLayerLayout(cmd.i,image.i,layout.i,access.i,first.i,count.i)
   Protected bar.VkImageMemoryBarrier
   bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\image=image : bar\newLayout=layout
   bar\dstAccessMask=access : bar\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
-  bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=1
+  bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=count : bar\subresourceRange\baseArrayLayer=first
   vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@bar)
+EndProcedure
+
+Procedure blitLayout(cmd.i,image.i,layout.i,access.i)
+  blitLayerLayout(cmd,image,layout,access,0,1)
 EndProcedure
 
 Procedure.i floatBlitOffset(*image.AnvilVkBlitImage,x.i)
@@ -147,6 +155,94 @@ Procedure.i resolveWord(x.i,y.i,sampleDelta.i)
   ProcedureReturn (r+sampleDelta) | ((g+sampleDelta)<<8) | ((b+sampleDelta)<<16) | ((a+sampleDelta)<<24)
 EndProcedure
 
+Procedure.i checkLayerResolves(device.i,queue.i,cmd.i,fence.i)
+  Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,r.VkImageResolve
+  Protected sub.VkImageSubresource,layout.VkSubresourceLayout,bi.VkCommandBufferBeginInfo,submit.VkSubmitInfo
+  Protected si.i,sm.i,di.i,dm.i,layer.i,x.i,y.i,k.i,offset.i,expected.i,rc.i
+  Protected copyImage.AnvilVkBlitImage,copyHandle.i,copyMemory.i,copyStride.i
+  Protected bar.VkImageMemoryBarrier,region.VkImageCopy
+  Protected srcStride.i,dstStride.i,checked.i
+  src\width=65 : src\height=35 : src\format=#VK_FORMAT_R8G8B8A8_UNORM : src\tiling=#VK_IMAGE_TILING_OPTIMAL : src\samples=4
+  dst\width=65 : dst\height=35 : dst\format=src\format : dst\tiling=#VK_IMAGE_TILING_LINEAR
+  rc=blitArrayImage(device,@src,@si,@sm,3) : If rc : ProcedureReturn rc : EndIf
+  rc=blitArrayImage(device,@dst,@di,@dm,4) : If rc : ProcedureReturn rc : EndIf
+  ; The hardware UIF footprint of each 130x70 physical sample grid is 160x72 RGBA texels.
+  srcStride=(src\bytes-160*72*4)/2
+  sub\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : sub\arrayLayer=2
+  vkGetImageSubresourceLayout(device,di,@sub,@layout)
+  dstStride=layout\arrayPitch
+  If dstStride<layout\size Or layout\offset<>2*dstStride Or layout\rowPitch<>dst\pitch : ProcedureReturn 72 : EndIf
+  For layer=0 To 2
+    For y=0 To 34
+      For x=0 To 64
+        For k=0 To 3
+          offset=AnvilVkV3dTextureUifOffset(2*x+(k & 1),2*y+(k>>1),72)
+          PokeL(src\base+layer*srcStride+offset,resolveWord(x,y,4*k+layer*7))
+        Next
+      Next
+    Next
+  Next
+  For k=-4 To dst\bytes Step 4 : PokeL(dst\base+k,$56565656) : Next
+  bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  If vkBeginCommandBuffer(cmd,@bi)<>0 : ProcedureReturn 73 : EndIf
+  blitLayerLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT,1,#VK_REMAINING_ARRAY_LAYERS)
+  blitLayerLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT,2,2)
+  r\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : r\srcSubresource\baseArrayLayer=1 : r\srcSubresource\layerCount=2
+  r\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : r\dstSubresource\baseArrayLayer=2 : r\dstSubresource\layerCount=2
+  r\srcOffset\x=2 : r\srcOffset\y=1 : r\dstOffset\x=1 : r\dstOffset\y=2
+  r\extent\width=61 : r\extent\height=31 : r\extent\depth=1
+  vkCmdResolveImage(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@r)
+  If vkEndCommandBuffer(cmd)<>0 Or vkQueueSubmit(queue,1,@submit,fence)<>0 Or vkWaitForFences(device,1,@fence,1,-1)<>0 : ProcedureReturn 74 : EndIf
+  For layer=0 To 3
+    For y=0 To 34
+      For x=0 To 64
+        expected=$56565656
+        If layer>=2 And x>=1 And x<62 And y>=2 And y<33 : expected=resolveWord(x+1,y-1,6+(layer-1)*7) : EndIf
+        If (PeekL(dst\base+layer*dstStride+y*dst\pitch+x*4) & $FFFFFFFF)<>expected : ProcedureReturn 75 : EndIf
+        checked=checked+1
+      Next
+    Next
+  Next
+  If PeekL(dst\base-4)<>$56565656 Or PeekL(dst\base+dst\bytes)<>$56565656 : ProcedureReturn 76 : EndIf
+  If vkResetCommandBuffer(cmd,0)<>0 Or vkResetFences(device,1,@fence)<>0 : ProcedureReturn 77 : EndIf
+  copyImage\width=65 : copyImage\height=35 : copyImage\format=#VK_FORMAT_B8G8R8A8_UNORM : copyImage\tiling=#VK_IMAGE_TILING_LINEAR
+  rc=blitArrayImage(device,@copyImage,@copyHandle,@copyMemory,3) : If rc : ProcedureReturn rc : EndIf
+  sub\arrayLayer=1 : vkGetImageSubresourceLayout(device,copyHandle,@sub,@layout) : copyStride=layout\arrayPitch
+  For k=-4 To copyImage\bytes Step 4 : PokeL(copyImage\base+k,$11111111) : Next
+  If vkBeginCommandBuffer(cmd,@bi)<>0 : ProcedureReturn 79 : EndIf
+  bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\image=di
+  bar\oldLayout=#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : bar\newLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+  bar\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT : bar\dstAccessMask=#VK_ACCESS_TRANSFER_READ_BIT
+  bar\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
+  bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1
+  bar\subresourceRange\baseArrayLayer=2 : bar\subresourceRange\layerCount=2
+  vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@bar)
+  blitLayerLayout(cmd,copyHandle,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT,0,2)
+  region\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : region\srcSubresource\baseArrayLayer=2 : region\srcSubresource\layerCount=2
+  region\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : region\dstSubresource\layerCount=2
+  region\extent\width=65 : region\extent\height=35 : region\extent\depth=1
+  vkCmdCopyImage(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,copyHandle,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@region)
+  If vkEndCommandBuffer(cmd)<>0 Or vkQueueSubmit(queue,1,@submit,fence)<>0 Or vkWaitForFences(device,1,@fence,1,-1)<>0 : ProcedureReturn 80 : EndIf
+  For layer=0 To 2
+    For y=0 To 34
+      For x=0 To 64
+        expected=$11111111
+        If layer<2 : expected=PeekL(dst\base+(layer+2)*dstStride+y*dst\pitch+4*x) & $FFFFFFFF : EndIf
+        If (PeekL(copyImage\base+layer*copyStride+y*copyImage\pitch+4*x) & $FFFFFFFF)<>expected : ProcedureReturn 81 : EndIf
+        checked=checked+1
+      Next
+    Next
+  Next
+  If PeekL(copyImage\base-4)<>$11111111 Or PeekL(copyImage\base+copyImage\bytes)<>$11111111 : ProcedureReturn 82 : EndIf
+  If vkResetCommandBuffer(cmd,0)<>0 Or vkResetFences(device,1,@fence)<>0 : ProcedureReturn 83 : EndIf
+  vkUnmapMemory(device,copyMemory) : vkDestroyImage(device,copyHandle,0) : vkFreeMemory(device,copyMemory,0)
+  vkUnmapMemory(device,dm) : vkUnmapMemory(device,sm) : vkDestroyImage(device,di,0) : vkDestroyImage(device,si,0)
+  vkFreeMemory(device,dm,0) : vkFreeMemory(device,sm,0)
+  PokeL(#REPORT+132,checked)
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
   Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,props.VkImageFormatProperties
   Protected Dim r.VkImageResolve[2]
@@ -166,12 +262,19 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
     r[k]\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : r[k]\dstSubresource\layerCount=1
     r[k]\extent\depth=1
   Next
+  Protected sourceLayer.i,guardBase.i,guardBytes.i
   For pass=0 To 5
     src\format=#VK_FORMAT_R8G8B8A8_UNORM
     If pass & 1 : src\format=#VK_FORMAT_B8G8R8A8_UNORM : EndIf
     dst\format=src\format : dst\tiling=pass & 1
-    rc=blitImage(device,@src,@si,@sm) : If rc : ProcedureReturn rc : EndIf
+    sourceLayer=0 : If pass=5 : sourceLayer=1 : EndIf
+    rc=blitArrayImage(device,@src,@si,@sm,1+sourceLayer) : If rc : ProcedureReturn rc : EndIf
     rc=blitImage(device,@dst,@di,@dm) : If rc : ProcedureReturn rc : EndIf
+    If sourceLayer
+      guardBase=src\base : guardBytes=src\bytes-160*72*4
+      For i=0 To guardBytes-4 Step 4 : PokeL(guardBase+i,$36363636) : Next
+      src\base=src\base+guardBytes : src\bytes=src\bytes-guardBytes
+    EndIf
     If src\bytes<>160*72*4 : ProcedureReturn 63 : EndIf
     For y=0 To 34
       For x=0 To 64
@@ -184,11 +287,12 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
     For i=-4 To dst\bytes Step 4 : PokeL(dst\base+i,$56565656) : Next
     If vkBeginCommandBuffer(cmd,@bi)<>0 : ProcedureReturn 64 : EndIf
     If pass=5
-      blitLayout(cmd,si,#VK_IMAGE_LAYOUT_GENERAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+      blitLayerLayout(cmd,si,#VK_IMAGE_LAYOUT_GENERAL,#VK_ACCESS_TRANSFER_WRITE_BIT,sourceLayer,1)
     Else
       blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT)
     EndIf
     blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+    r[0]\srcSubresource\baseArrayLayer=sourceLayer
     readImage=si : srcLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
     n=1 : r[0]\srcOffset\x=0 : r[0]\srcOffset\y=0 : r[0]\dstOffset\x=0 : r[0]\dstOffset\y=0
     r[0]\extent\width=65 : r[0]\extent\height=35
@@ -202,7 +306,7 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
       bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\oldLayout=#VK_IMAGE_LAYOUT_GENERAL : bar\newLayout=#VK_IMAGE_LAYOUT_GENERAL
       bar\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
       bar\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT : bar\dstAccessMask=#VK_ACCESS_TRANSFER_READ_BIT
-      bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=1
+      bar\subresourceRange\baseArrayLayer=sourceLayer : bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=1
       If pass=4
         temp\samples=4 : temp\tiling=#VK_IMAGE_TILING_OPTIMAL : temp\format=src\format
         temp\width=65 : temp\height=35
@@ -239,6 +343,9 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
         seen=seen+1
       Next
     Next
+    If sourceLayer
+      For i=0 To guardBytes-4 Step 4 : If PeekL(guardBase+i)<>$36363636 : ProcedureReturn 78 : EndIf : Next
+    EndIf
     If PeekL(dst\base-4)<>$56565656 Or PeekL(dst\base+dst\bytes)<>$56565656 : ProcedureReturn 69 : EndIf
     PokeL(#REPORT+116,pass+1) : PokeL(#REPORT+120,seen)
     If vkResetCommandBuffer(cmd,0)<>0 Or vkResetFences(device,1,@fence)<>0 : ProcedureReturn 70 : EndIf
@@ -285,6 +392,7 @@ Procedure.i checkBlits()
   beginInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : fc\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
   If vkCreateFence(device,@fc,0,@fence)<>0 : ProcedureReturn 15 : EndIf
   submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  rc=checkLayerResolves(device,queue,cmd,fence) : If rc : ProcedureReturn rc : EndIf
   rc=checkResolves(phys,device,queue,cmd,fence) : If rc : ProcedureReturn rc : EndIf
   src\width=16 : src\height=12 : dst\width=35 : dst\height=19
   box\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\srcSubresource\layerCount=1
@@ -379,7 +487,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected i.i
-  For i=0 To 128 Step 4 : PokeL(#REPORT+i,0) : Next
+  For i=0 To 132 Step 4 : PokeL(#REPORT+i,0) : Next
   PokeL(#REPORT,$314C4256) : PokeL(#REPORT+4,checkBlits())
   ProcedureReturn #REPORT
 EndProcedure

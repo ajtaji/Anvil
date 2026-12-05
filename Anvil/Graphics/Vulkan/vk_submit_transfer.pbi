@@ -169,7 +169,7 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
       sourcePitch = avkOpBufferPitch[o]
       copyRows = avkOpRows[o]
       destinationPitch = avkImgPitch[target]
-      destinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target] + avkOpDstOffset[o]
+      destinationBase = avkRefAddress(avkRefIndex(c,avkOpRef[o])) + avkOpDstOffset[o]
       If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase, avkImageCopyAlignment(target)) = 0
         avkFlightComplete(0)
         ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the buffer-to-image source changed after submission preflight (VkResult -4); the flight may remain quarantined until completion is proven.")
@@ -198,8 +198,8 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
         linearTiledRect\windowBase = avkHeapBase : linearTiledRect\windowBytes = avkHeapBytes
         linearTiledRect\sourceBase = sourceBase : linearTiledRect\sourceBytes = avkOpSourceBytes[o] : linearTiledRect\sourcePitch = avkOpBufferPitch[o]
         linearTiledRect\sourceViewWidth = avkOpSourcePitch[o] / 4 : linearTiledRect\sourceViewHeight = avkOpRows[o]
-        linearTiledRect\destinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target]
-        linearTiledRect\destinationBytes = avkImgSize[target]
+        linearTiledRect\destinationBase = avkRefAddress(avkRefIndex(c,avkOpRef[o]))
+        linearTiledRect\destinationBytes = avkImgLayerBytes[target]
         linearTiledRect\width = avkImgW[target] : linearTiledRect\height = avkImgH[target]
         linearTiledRect\destinationLayout = avkImgBackendLayout[target]
         linearTiledRect\paddedWidth = avkImgPaddedW[target] : linearTiledRect\paddedHeight = avkImgPaddedH[target]
@@ -222,8 +222,8 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
       copy\windowBase = avkHeapBase : copy\windowBytes = avkHeapBytes
       copy\sourceBase = sourceBase : copy\sourceBytes = avkOpSourceBytes[o]
       copy\sourcePitch = avkOpBufferPitch[o]
-      copy\destinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target]
-      copy\destinationBytes = avkImgSize[target]
+      copy\destinationBase = avkRefAddress(avkRefIndex(c,avkOpRef[o]))
+      copy\destinationBytes = avkImgLayerBytes[target]
       copy\width = avkImgW[target] : copy\height = avkImgH[target]
       copy\destinationLayout = avkImgBackendLayout[target]
       copy\paddedWidth = avkImgPaddedW[target] : copy\paddedHeight = avkImgPaddedH[target]
@@ -273,8 +273,8 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
     EndIf
     If avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL
       tiledRead\windowBase = avkHeapBase : tiledRead\windowBytes = avkHeapBytes
-      tiledRead\sourceBase = avkHeapBase + avkMemOffset[avkImgMemSlot[sourceImageSlot]] + avkImgMemOffset[sourceImageSlot]
-      tiledRead\sourceBytes = avkImgSize[sourceImageSlot]
+      tiledRead\sourceBase = avkRefAddress(avkRefIndex(c,avkOpRef[o]))
+      tiledRead\sourceBytes = avkImgLayerBytes[sourceImageSlot]
       tiledRead\destinationBase = destinationBase
       tiledRead\destinationBytes = (copyRows - 1) * destinationPitch + copyBytes
       tiledRead\destinationPitch = destinationPitch
@@ -296,7 +296,7 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
       ProcedureReturn #ANVIL_VK_JOB_DONE
     EndIf
     sourcePitch = avkImgPitch[sourceImageSlot]
-    sourceBase = avkHeapBase + avkMemOffset[avkImgMemSlot[sourceImageSlot]] + avkImgMemOffset[sourceImageSlot] + avkOpDstOffset[o]
+    sourceBase = avkRefAddress(avkRefIndex(c,avkOpRef[o])) + avkOpDstOffset[o]
     If copyBytes = sourcePitch And copyBytes = destinationPitch
       job = avkBackendSubmitBufferCopy(sourceBase, destinationBase, copyBytes * copyRows)
       If job <> #ANVIL_VK_JOB_DONE

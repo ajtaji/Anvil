@@ -275,6 +275,7 @@ EndProcedure
 #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET = $2000000000000
 #ANVIL_VK_CAP_OCCLUSION = $4000000000000
 #ANVIL_VK_CAP_COLOR_RESOLVE_4X = $8000000000000
+#ANVIL_VK_CAP_COLOR_ARRAY = $10000000000000
 ; Internal image planner option above the 32-bit VkImageUsageFlags range.
 #ANVIL_VK_IMAGE_PLAN_4_SAMPLES = $100000000
 
@@ -395,6 +396,7 @@ Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
   filter.i
   scratch.i
   scratchBytes.i
+  rawCopy.i
 EndStructure
 
 #ANVIL_VK_PACKED_UPLOAD = 1

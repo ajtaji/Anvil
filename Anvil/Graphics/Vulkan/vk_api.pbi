@@ -285,11 +285,16 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\maxExtent\height = limit
   *pImageFormatProperties\maxExtent\depth = 1
   *pImageFormatProperties\maxMipLevels = 1
-  *pImageFormatProperties\maxArrayLayers = 1
+  *pImageFormatProperties\maxArrayLayers = avkImageLayerLimit(format,usage)
   *pImageFormatProperties\sampleCounts = avkImageSampleCounts(format, tiling, usage)
   If *pImageFormatProperties\sampleCounts & #VK_SAMPLE_COUNT_4_BIT
     If avkBackendImagePlan(limit,limit,avkImageStorageFormat(format),tiling,(usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES,@plan)<>#VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     bytes=plan\bytes
+  EndIf
+  If *pImageFormatProperties\maxArrayLayers>1 And avkBackendHeapBytes()>bytes
+    Define layerStride.i=((bytes+plan\alignment-1)/plan\alignment)*plan\alignment
+    bytes=bytes+(*pImageFormatProperties\maxArrayLayers-1)*layerStride
+    If bytes>avkBackendHeapBytes() : bytes=avkBackendHeapBytes() : EndIf
   EndIf
   *pImageFormatProperties\maxResourceSize = bytes
   ProcedureReturn #VK_SUCCESS
@@ -555,13 +560,13 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   If *pCreateInfo\extent\depth <> 1
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given a two-dimensional image whose extent depth is not one (Anvil code -20001, invalid extent); VK_IMAGE_TYPE_2D requires extent.depth to be exactly 1.")
   EndIf
-  If *pCreateInfo\mipLevels <> 1 Or *pCreateInfo\arrayLayers <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for more than one mip level or array layer (Anvil code -20005, unsupported image shape); this implementation creates single-level, single-layer images only, because there is no mip generation and no layered rendering.")
+  If *pCreateInfo\mipLevels <> 1
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Only single-mip images are implemented.")
   EndIf
   If *pCreateInfo\sharingMode <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); this device has one queue family, so an image can only ever be exclusive to it.")
   EndIf
-  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples)
+  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers)
 EndProcedure
 
 Procedure vkGetImageMemoryRequirements(device.i, image.i, *pMemoryRequirements.VkMemoryRequirements)
@@ -615,15 +620,16 @@ Procedure vkGetImageSubresourceLayout(device.i, image.i, *pSubresource.VkImageSu
     avkFault(#ANVIL_VK_ERR_OWNER, "vkGetImageSubresourceLayout was given a device that does not own the image (Anvil code -20003, wrong parent); the layout was left untouched.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[s] <> #VK_IMAGE_TILING_LINEAR Or *pSubresource\aspectMask <> avkImageAspect(avkImgFormat[s]) Or *pSubresource\mipLevel <> 0 Or *pSubresource\arrayLayer <> 0
-    avkFault(#ANVIL_VK_ERR_ARGS, "vkGetImageSubresourceLayout requires the format's aspect, mip zero and layer zero of a linear image (Anvil code -20001, invalid subresource); the layout was left untouched.")
+  If avkImgTiling[s] <> #VK_IMAGE_TILING_LINEAR Or *pSubresource\aspectMask <> avkImageAspect(avkImgFormat[s]) Or *pSubresource\mipLevel <> 0 Or (*pSubresource\arrayLayer & $FFFFFFFF) >= avkImgLayers[s]
+    avkFault(#ANVIL_VK_ERR_ARGS, "vkGetImageSubresourceLayout requires the format's aspect, mip zero and an existing layer of a linear image (Anvil code -20001, invalid subresource); the layout was left untouched.")
     ProcedureReturn
   EndIf
-  *pLayout\offset = 0
-  *pLayout\size = avkImgSize[s]
+  *pLayout\offset = *pSubresource\arrayLayer * avkImgLayerStride[s]
+  *pLayout\size = avkImgLayerBytes[s]
   *pLayout\rowPitch = avkImgPitch[s]
   ; These pitches are undefined for a non-array, non-3D image.
   *pLayout\arrayPitch = 0
+  If avkImgLayers[s]>1 : *pLayout\arrayPitch=avkImgLayerStride[s] : EndIf
   *pLayout\depthPitch = 0
 EndProcedure
 
@@ -1043,7 +1049,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   Wend
   dimension = avkBackendMaxImageDimension2D()
   *pProperties\limits\maxImageDimension2D = dimension
-  *pProperties\limits\maxImageArrayLayers = 1
+  *pProperties\limits\maxImageArrayLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_TRANSFER_DST_BIT)
   *pProperties\limits\maxTexelBufferElements = #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS
   *pProperties\limits\minTexelBufferOffsetAlignment = #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
@@ -1126,6 +1132,46 @@ EndProcedure
 
 ; Exact core Vulkan 1.0 signature. Linear BGRA8 accepts a bounded region
 ; array; the full optimal-image TFU transaction still accepts one region.
+Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*regions.VkBufferImageCopy,upload.i)
+  Protected s.i=avkImgSlot(image),c.i=avkCmdSlot(cmd),i.i,j.i,k.i,total.i
+  Protected *r.VkBufferImageCopy, rowLength.i,imageHeight.i,stride.i
+  Protected Dim slices.VkBufferImageCopy[#ANVIL_VK_MAX_OPS]
+  If count<1 Or count>#ANVIL_VK_MAX_OPS Or *regions=0 Or c=0 Or s=0
+    If c : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid buffer/image transfer arguments.") : Else : avkFault(#ANVIL_VK_ERR_HANDLE,"Invalid transfer command buffer.") : EndIf
+    ProcedureReturn
+  EndIf
+  For i=0 To count-1
+    *r=*regions+i*SizeOf(VkBufferImageCopy)
+    If *r\imageSubresource\layerCount<1 Or (*r\imageSubresource\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *r\imageSubresource\layerCount>avkImgLayers[s]-*r\imageSubresource\baseArrayLayer
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer transfer layer range exceeds the image.") : ProcedureReturn
+    EndIf
+    If *r\imageSubresource\layerCount>#ANVIL_VK_MAX_OPS-total : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The layer transfer exceeds the command storage.") : ProcedureReturn : EndIf
+    rowLength=*r\bufferRowLength : If rowLength=0 : rowLength=*r\imageExtent\width : EndIf
+    imageHeight=*r\bufferImageHeight : If imageHeight=0 : imageHeight=*r\imageExtent\height : EndIf
+    If rowLength<*r\imageExtent\width Or imageHeight<*r\imageExtent\height Or rowLength<1 Or imageHeight<1
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer slice pitch does not cover its image extent.") : ProcedureReturn
+    EndIf
+    If rowLength>$7FFFFFFF/imageHeight/avkImageTexelBytes(avkImgFormat[s])
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer slice pitch exceeds the transfer address space.") : ProcedureReturn
+    EndIf
+    stride=rowLength*imageHeight*avkImageTexelBytes(avkImgFormat[s])
+    For j=0 To *r\imageSubresource\layerCount-1
+      For k=0 To SizeOf(VkBufferImageCopy)-4 Step 4 : PokeL(@slices[total]+k,PeekL(*r+k)) : Next
+      slices[total]\bufferOffset=*r\bufferOffset+j*stride
+      slices[total]\imageSubresource\baseArrayLayer=*r\imageSubresource\baseArrayLayer+j : slices[total]\imageSubresource\layerCount=1
+      slices[total]\bufferImageHeight=0
+      total=total+1
+    Next
+  Next
+  If avkImgTiling[s]=#VK_IMAGE_TILING_LINEAR
+    If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,total,@slices[0]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,total,@slices[0]) : EndIf
+  Else
+    For i=0 To total-1
+      If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,1,@slices[i]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,1,@slices[i]) : EndIf
+    Next
+  EndIf
+EndProcedure
+
 Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkBufferImageCopy)
   Define c.i
   c = avkCmdSlot(commandBuffer)
@@ -1136,6 +1182,9 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires one to thirty-two non-null regions (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
+  EndIf
+  If avkImgLayers[avkImgSlot(dstImage)]>1
+    avkRecordLayerBufferTransfer(commandBuffer,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions,1) : ProcedureReturn
   EndIf
   AnvilVkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions)
 EndProcedure
@@ -1803,7 +1852,7 @@ Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
 EndProcedure
 
 Procedure vkCmdResolveImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageResolve)
-  avkRecordSampleTransfer(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,1)
+  avkRecordColorTransfer(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,1)
 EndProcedure
 
 Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageBlit,filter.i)
@@ -1834,6 +1883,9 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires one to thirty-two non-null regions (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
+  EndIf
+  If avkImgLayers[avkImgSlot(srcImage)]>1
+    avkRecordLayerBufferTransfer(commandBuffer,srcImage,srcImageLayout,dstBuffer,regionCount,*pRegions,0) : ProcedureReturn
   EndIf
   AnvilVkCmdCopyImageToBuffer(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, *pRegions)
 EndProcedure
@@ -1903,13 +1955,14 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   If aspects=0 Or (aspects & (~avkImageAspect(*pCreateInfo\format)))
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect inconsistent with the view format (Anvil code -20001).")
   EndIf
-  If (*pCreateInfo\subresourceRange\baseMipLevel & $FFFFFFFF) <> 0 Or (*pCreateInfo\subresourceRange\baseArrayLayer & $FFFFFFFF) <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a subresource range that does not start at mip level zero, array layer zero (Anvil code -20005, unsupported subresource range); every image here has one mip level and one array layer.")
+  Define layer.i=*pCreateInfo\subresourceRange\baseArrayLayer & $FFFFFFFF
+  Define layers.i=*pCreateInfo\subresourceRange\layerCount & $FFFFFFFF
+  Define levels.i=*pCreateInfo\subresourceRange\levelCount & $FFFFFFFF
+  If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[avkImgSlot(*pCreateInfo\image)]-layer : EndIf
+  If *pCreateInfo\subresourceRange\baseMipLevel<>0 Or (levels<>1 And levels<>#VK_REMAINING_MIP_LEVELS) Or layers<>1
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"A 2D image view covers one mip and one array layer.")
   EndIf
-  If (*pCreateInfo\subresourceRange\levelCount & $FFFFFFFF) <> 1 Or (*pCreateInfo\subresourceRange\layerCount & $FFFFFFFF) <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource range that does not contain exactly one mip level and one array layer (Anvil code -20001, invalid subresource range); every image here has one mip level and one array layer, and the view must include both.")
-  EndIf
-  ProcedureReturn AnvilVkImageViewCreate(device, *pCreateInfo\image, *pCreateInfo\viewType & $FFFFFFFF, *pCreateInfo\format & $FFFFFFFF, *pView)
+  ProcedureReturn avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer)
 EndProcedure
 
 Procedure vkDestroyImageView(device.i, imageView.i, *pAllocator)

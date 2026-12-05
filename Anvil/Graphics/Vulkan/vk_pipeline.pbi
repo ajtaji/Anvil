@@ -156,6 +156,7 @@ Global Dim avkRpInFlight.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkIvLive.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvGen.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvDev.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvBaseLayer.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImage.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImgSlot.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvInFlight.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
@@ -1776,7 +1777,7 @@ EndProcedure
 ; ======================================================================
 ;  IMAGE VIEW and FRAMEBUFFER
 ; ======================================================================
-Procedure.i AnvilVkImageViewCreate(device.i, image.i, viewType.i, format.i, *out)
+Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i)
   Define d.i
   Define s.i
   Define img.i
@@ -1788,6 +1789,7 @@ Procedure.i AnvilVkImageViewCreate(device.i, image.i, viewType.i, format.i, *out
   If avkImgDev[img] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateImageView was given an image that belongs to a different VkDevice (Anvil code -20003, wrong parent); create the view on the device that created the image.")
   EndIf
+  If layer<0 Or layer>=avkImgLayers[img] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If viewType <> #VK_IMAGE_VIEW_TYPE_2D
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was asked for a view type other than VK_IMAGE_VIEW_TYPE_2D (Anvil code -20005, unsupported view type); every image this implementation creates is a single-layer two-dimensional image.")
   EndIf
@@ -1800,11 +1802,22 @@ Procedure.i AnvilVkImageViewCreate(device.i, image.i, viewType.i, format.i, *out
   avkIvGen[s] = avkNextGen(avkIvGen[s])
   avkIvLive[s] = 1
   avkIvDev[s] = d
+  avkIvBaseLayer[s]=layer
   avkIvImage[s] = image
   avkIvImgSlot[s] = img
   avkIvInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_IMAGE_VIEW, s, avkIvGen[s]))
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i AnvilVkImageViewCreate(device.i,image.i,viewType.i,format.i,*out)
+  ProcedureReturn avkCreateLayerView(device,image,viewType,format,*out,0)
+EndProcedure
+
+Procedure.i avkViewAddress(iv.i)
+  Protected base.i=AnvilVkImageAddress(avkIvImage[iv])
+  If base=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn base+avkIvBaseLayer[iv]*avkImgLayerStride[avkIvImgSlot[iv]]
 EndProcedure
 
 Procedure AnvilVkImageViewDestroy(device.i, view.i)
@@ -3198,7 +3211,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass reached an attachment image that was not created with VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT (Anvil code -20001, missing usage); framebuffer creation normally owns this refusal, and transfer usage cannot authorize rendering.")
     ProcedureReturn
   EndIf
-  k = avkCbRef(c, avkIvImage[iv], img)
+  k = avkCbLayerRef(c,avkIvImage[iv],img,avkIvBaseLayer[iv])
   If k < 0
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); this slice retains two images per command buffer.")
     ProcedureReturn
@@ -4512,8 +4525,8 @@ Procedure.i avkDrawSubmit(c.i)
   Wend
 
   avkDrawRecord\pipeline = p
-  avkDrawRecord\targetBase = avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img]
-  avkDrawRecord\targetBytes = avkImgSize[img]
+  avkDrawRecord\targetBase = avkViewAddress(iv)
+  avkDrawRecord\targetBytes = avkImgLayerBytes[img]
   avkDrawRecord\width = avkImgW[img]
   avkDrawRecord\height = avkImgH[img]
   avkDrawRecord\pitch = avkTargetPitch(img)
@@ -4636,8 +4649,8 @@ Procedure.i avkRenderClearPreflight(c.i)
   If img = 0 Or img <> avkIvImgSlot[iv] Or avkImgBound[img] = 0 Or avkImgMemSlot[img] < 1
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a clear-only render pass with a stale or unbound colour image (Anvil code -20004, stale attachment); nothing was submitted.")
   EndIf
-  base = AnvilVkImageAddress(image)
-  rc = avkBackendClearSupported(base, avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img))
+  base = avkViewAddress(iv)
+  rc = avkBackendClearSupported(base,avkImgLayerBytes[img], avkImgW[img], avkImgH[img], avkTargetPitch(img))
   If rc <> #VK_SUCCESS
     ProcedureReturn avkFault(rc, "vkQueueSubmit found that the graphics backend cannot clear this render-pass attachment (backend refusal); nothing was submitted.")
   EndIf
@@ -4716,7 +4729,7 @@ Procedure.i avkRenderClearSubmit()
   Define target.AnvilVkBackendTargetLayout
   avkTargetLayout(img,@target)
   If avkFbDepthView[avkRenderClearFb] : target\depth=@avkCbDepthTarget[avkRenderClearPreparedCb] : EndIf
-  ProcedureReturn avkBackendSubmitTargetClear(avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img], avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkRenderClearWord, avkRenderClearLoadColor,@target)
+  ProcedureReturn avkBackendSubmitTargetClear(avkViewAddress(avkRenderClearView),avkImgLayerBytes[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkRenderClearWord, avkRenderClearLoadColor,@target)
 EndProcedure
 
 Procedure.i avkFlightVertexIndex(draw.i, binding.i)
@@ -4858,8 +4871,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightDraw[draw]\occlusionCounter = 0
       avkFlightDraw[draw]\kind = avkRecordedDraw[slot]\kind
       avkFlightDraw[draw]\pipeline = 0
-      avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]
-      avkFlightDraw[draw]\targetBytes = avkImgSize[img]
+      avkFlightDraw[draw]\targetBase = avkViewAddress(iv)
+      avkFlightDraw[draw]\targetBytes = avkImgLayerBytes[img]
       avkFlightDraw[draw]\width = avkImgW[img] : avkFlightDraw[draw]\height = avkImgH[img]
       avkFlightDraw[draw]\pitch = avkTargetPitch(img)
       avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
@@ -4959,8 +4972,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     EndIf
     avkFlightDraw[draw]\kind = #ANVIL_VK_RENDER_OP_DRAW
     avkFlightDraw[draw]\pipeline = p
-    avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]
-    avkFlightDraw[draw]\targetBytes = avkImgSize[img]
+    avkFlightDraw[draw]\targetBase = avkViewAddress(iv)
+    avkFlightDraw[draw]\targetBytes = avkImgLayerBytes[img]
     avkFlightDraw[draw]\width = avkImgW[img]
     avkFlightDraw[draw]\height = avkImgH[img]
     avkFlightDraw[draw]\pitch = avkTargetPitch(img)

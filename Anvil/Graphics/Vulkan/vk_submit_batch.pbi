@@ -150,7 +150,14 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
   If avkFlightActive Or avkBatchCount : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If count<1 Or count>#ANVIL_VK_MAX_COMMAND_BUFFERS Or *commands=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   d=avkQueueDev[q]
-  For i=1 To #ANVIL_VK_MAX_IMAGES : avkBatchLayouts[i]=avkImgLayout[i] : Next
+  Define layer.i,index.i
+  For i=1 To #ANVIL_VK_MAX_IMAGES
+    If avkImgLive[i]
+      For layer=0 To avkImgLayers[i]-1
+        index=avkLayerIndex(i,layer) : avkBatchLayouts[index]=avkImgLayout[index]
+      Next
+    EndIf
+  Next
   avkBatchChecking=1 : avkBatchScratchBytes=0
   For i=0 To count-1
     avkBatchCheckIndex=i : avkBatchCommands[i]=PeekI(*commands+i*8)
@@ -164,7 +171,7 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
     If rc<>#VK_SUCCESS : Break : EndIf
     For k=0 To avkCbRefCount[c]-1
       img=avkRefSlot[avkRefIndex(c,k)] : layout=avkRefCur[avkRefIndex(c,k)]
-      If layout<>#ANVIL_VK_LAYOUT_UNKNOWN : avkBatchLayouts[img]=layout : EndIf
+      If layout<>#ANVIL_VK_LAYOUT_UNKNOWN : avkBatchLayouts[avkLayerIndex(img,avkRefLayer[avkRefIndex(c,k)])]=layout : EndIf
     Next
   Next
   avkBatchChecking=0

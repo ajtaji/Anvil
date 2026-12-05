@@ -103,7 +103,11 @@ Global Dim avkImgMemory.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgMemSlot.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgMemOffset.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgBound.a[#ANVIL_VK_MAX_IMAGES + 1]
-Global Dim avkImgLayout.i[#ANVIL_VK_MAX_IMAGES + 1]
+#ANVIL_VK_MAX_COLOR_LAYERS = 256
+Global Dim avkImgLayers.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgLayerBytes.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgLayerStride.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgLayout.i[(#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_COLOR_LAYERS]
 Global Dim avkImgOwnerQf.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgInFlight.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgBackendLayout.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -387,6 +391,8 @@ Procedure.i avkImageStorageTiling(img.i)
 EndProcedure
 
 Procedure.i avkImageCopyAlignment(img.i)
+  ; Linear transfer rows use the buffer-copy engine. TFU input alignment applies only to tiled uploads.
+  If avkImageStorageTiling(img)=#VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) : ProcedureReturn 4 : EndIf
   If avkImgFormat[img] = #VK_FORMAT_D16_UNORM : ProcedureReturn 4 : EndIf
   ProcedureReturn avkBackendImageCopySourceAlignment()
 EndProcedure
@@ -593,6 +599,19 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  IMAGES.
 ; ----------------------------------------------------------------------
+Procedure.i avkLayerIndex(s.i,layer.i)
+  ProcedureReturn layer * (#ANVIL_VK_MAX_IMAGES + 1) + s
+EndProcedure
+
+Procedure.i avkImageLayerLimit(format.i,usage.i)
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_ARRAY)=0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))
+    ProcedureReturn 1
+  EndIf
+  format=avkImageStorageFormat(format)
+  If format=#VK_FORMAT_R8G8B8A8_UNORM Or format=#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn #ANVIL_VK_MAX_COLOR_LAYERS : EndIf
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
   If tiling=#VK_IMAGE_TILING_OPTIMAL And usage And (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))=0
     If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
@@ -605,7 +624,7 @@ Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
   ProcedureReturn #VK_SAMPLE_COUNT_1_BIT
 EndProcedure
 
-Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i)
+Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i,layers.i)
   Define d.i
   Define s.i
   Define plan.AnvilVkBackendImagePlan
@@ -648,6 +667,8 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given an initialLayout that the specification does not permit (Anvil code -20001, invalid argument); VkImageCreateInfo.initialLayout must be VK_IMAGE_LAYOUT_UNDEFINED or VK_IMAGE_LAYOUT_PREINITIALIZED.")
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
+  If layers<1 Or layers>avkImageLayerLimit(format,usage) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"Unsupported image array layer count for this format and usage.") : EndIf
+  Define stride.i,layer.i
   Define planUsage.i=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
   If samples<>#VK_SAMPLE_COUNT_1_BIT
     If samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(format,tiling,usage) & samples)=0
@@ -665,6 +686,9 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   If tiling = #VK_IMAGE_TILING_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 And plan\rowPitch <> 0
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend exposed a linear row pitch for an optimal-tiled image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. Optimal image bytes have no public linear row layout.")
   EndIf
+  stride=((plan\bytes+plan\alignment-1)/plan\alignment)*plan\alignment
+  Define imageBytes.i=(layers-1)*stride+plan\bytes
+  If layers>1 And imageBytes>avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The complete image array exceeds the backend memory heap.") : EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_IMAGES And avkImgLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_IMAGES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
@@ -678,7 +702,10 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   avkImgTiling[s] = tiling
   avkImgUsage[s] = usage
   avkImgPitch[s] = plan\rowPitch
-  avkImgSize[s] = plan\bytes
+  avkImgLayerBytes[s]=plan\bytes
+  avkImgLayerStride[s]=stride
+  avkImgLayers[s]=layers
+  avkImgSize[s]=imageBytes
   avkImgAlign[s] = plan\alignment
   avkImgBackendLayout[s] = plan\backendLayout
   avkImgPaddedW[s] = plan\paddedWidth
@@ -687,7 +714,9 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   avkImgMemSlot[s] = 0
   avkImgMemOffset[s] = 0
   avkImgBound[s] = 0
-  avkImgLayout[s] = initialLayout
+  For layer=0 To layers-1
+    avkImgLayout[avkLayerIndex(s,layer)]=initialLayout
+  Next
   avkImgOwnerQf[s] = #ANVIL_VK_QUEUE_FAMILY
   avkImgInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_IMAGE, s, avkImgGen[s]))
@@ -695,7 +724,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
 EndProcedure
 
 Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
-  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT)
+  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT,1)
 EndProcedure
 
 Procedure.i AnvilVkImageSize(image.i)

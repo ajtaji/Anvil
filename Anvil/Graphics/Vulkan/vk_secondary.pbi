@@ -21,7 +21,7 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
   Define k.i,entry.i,fromRef.i,toRef.i,src.i,dst.i,kind.i,i.i
   For k=0 To avkCbRefCount[child]-1
     fromRef=avkRefIndex(child,k)
-    refs[k]=avkCbRef(parent,avkRefImage[fromRef],avkRefSlot[fromRef])
+    refs[k]=avkCbLayerRef(parent,avkRefImage[fromRef],avkRefSlot[fromRef],avkRefLayer[fromRef])
     If refs[k]<0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
     entry=avkRefEntry[fromRef]
     If entry<>#ANVIL_VK_LAYOUT_ANY
