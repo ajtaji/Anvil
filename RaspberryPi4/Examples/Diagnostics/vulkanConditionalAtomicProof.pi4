@@ -169,6 +169,28 @@ Procedure.i verifyAtomic()
   Wend
   PokeL(#REPORT+52,refused)
   If refused<>3 : ProcedureReturn 42 : EndIf
+  ; Free mapped storage while two buffers and an image still refer to it.
+  ; Reusing that heap space must never revive the old command or bindings.
+  Protected imageInfo.VkImageCreateInfo, image.i, sibling.i, replacement.i, newMap.i
+  infos[0]\range=16 : vkUpdateDescriptorSets(device,1,@writes[0],0,0)
+  If vkCreateBuffer(device,@buf,0,@sibling) <> 0 Or vkBindBufferMemory(device,sibling,memory,0) <> 0 : ProcedureReturn 43 : EndIf
+  imageInfo\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : imageInfo\imageType=#VK_IMAGE_TYPE_2D
+  imageInfo\format=#VK_FORMAT_B8G8R8A8_UNORM : imageInfo\extent\width=1 : imageInfo\extent\height=1 : imageInfo\extent\depth=1
+  imageInfo\mipLevels=1 : imageInfo\arrayLayers=1 : imageInfo\samples=#VK_SAMPLE_COUNT_1_BIT
+  imageInfo\tiling=#VK_IMAGE_TILING_LINEAR : imageInfo\usage=#VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  If vkCreateImage(device,@imageInfo,0,@image) <> 0 Or vkBindImageMemory(device,image,memory,0) <> 0 : ProcedureReturn 44 : EndIf
+  vkFreeMemory(device,memory,0)
+  If avkMemSlot(memory)<>0 Or AnvilVkBufferAddress(buffer)<>0 Or AnvilVkBufferAddress(sibling)<>0 Or AnvilVkImageAddress(image)<>0 : ProcedureReturn 45 : EndIf
+  If vkAllocateMemory(device,@alloc,0,@replacement) <> 0 Or replacement=memory : ProcedureReturn 46 : EndIf
+  If vkMapMemory(device,replacement,0,8192,0,@newMap)<>0 Or newMap<>mapped : ProcedureReturn 47 : EndIf
+  PokeL(newMap+268,573)
+  If vkBindBufferMemory(device,buffer,replacement,0)=0 Or vkBindImageMemory(device,image,replacement,0)=0 : ProcedureReturn 48 : EndIf
+  before=V3dCsdDoneAfter()
+  If vkQueueSubmit(queue,1,@submit,fence)=0 Or V3dCsdDoneAfter()<>before Or vkGetFenceStatus(device,fence)<>#VK_NOT_READY : ProcedureReturn 49 : EndIf
+  vkDestroyBuffer(device,buffer,0) : vkDestroyBuffer(device,sibling,0) : vkDestroyImage(device,image,0)
+  If PeekL(newMap+268)<>573 Or avkMemBinds[avkMemSlot(replacement)]<>0 : ProcedureReturn 50 : EndIf
+  vkFreeMemory(device,replacement,0)
+  PokeL(#REPORT+56,1)
   ProcedureReturn 0
 EndProcedure
 

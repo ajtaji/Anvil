@@ -35,7 +35,8 @@ XIncludeFile "Anvil/Network/udp_payload.pbi"
 Global *cqPet, *cqClock
 Global Dim cqIn.q[33]
 Global Dim cqOut.q[138]
-Global cqInstance.i, cqPhysical.i, cqDevice.i
+Global cqInstance.i, cqPhysical.i, cqDevice.i, cqQueue.i
+XIncludeFile "vulkanCtsComputeTransport.pbi"
 
 Procedure.i cqReadProperties(op.i, token.i, out.i)
   Select op
@@ -54,10 +55,12 @@ EndProcedure
 
 Procedure.i cqDispatch()
   Protected req.i = @cqIn[0], reply.i = @cqOut[0], out.i, n.l, dest.i, bytes.i, fieldBytes.i
+  Protected Dim ranges.VkMappedMemoryRange[9]
+  Protected memSlot.i, address.i, offset.i, size.i, pos.i
   Protected Dim second.q[110]
   Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
   Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
-  Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo
+  Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo, buffer.VkBufferCreateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
   token = PeekI(req+32)
@@ -149,10 +152,10 @@ Procedure.i cqDispatch()
       PokeI(out,obj) : bytes = 8
     Case 14
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
-      vkDestroyDevice(token,0) : cqDevice = 0
+      vkDestroyDevice(token,0) : cqDevice = 0 : cqQueue = 0 : cqShaderBytes = 0
     Case 15
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
-      vkGetDeviceQueue(token,a,b,@obj)
+      vkGetDeviceQueue(token,a,b,@obj) : cqQueue = obj
       PokeI(out,obj) : bytes = 8
     Case 16,17
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
@@ -178,9 +181,76 @@ Procedure.i cqDispatch()
         vkDestroySampler(token,PeekI(req+40),0)
         PokeL(#CQ_REPORT+32,PeekL(#CQ_REPORT+32)+1)
       EndIf
+    Case 20,21,22,23
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      Select op
+        Case 20
+          buffer\sType = #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
+          buffer\flags = a : buffer\usage = b : buffer\sharingMode = PeekL(req+20)
+          buffer\size = PeekQ(req+40)
+          buffer\queueFamilyIndexCount = PeekL(req+24)
+          If (buffer\queueFamilyIndexCount & $FFFFFFFF) > (#CQ_REQUEST_BYTES-48)/4 : ProcedureReturn -1 : EndIf
+          If buffer\queueFamilyIndexCount : buffer\pQueueFamilyIndices = req+48 : EndIf
+          rc = vkCreateBuffer(token,@buffer,0,@obj) : PokeI(out,obj) : bytes = 8
+        Case 21
+          vkDestroyBuffer(token,PeekI(req+40),0)
+        Case 22
+          vkGetBufferMemoryRequirements(token,PeekI(req+40),out) : bytes = SizeOf(VkMemoryRequirements)
+        Case 23
+          rc = vkBindBufferMemory(token,PeekI(req+40),PeekI(req+48),PeekQ(req+56))
+      EndSelect
+      dest = #CQ_REPORT+36+(op-20)*4
+      PokeL(dest,PeekL(dest)+1)
+    Case 24,25
+      If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
+      obj=PeekI(req+40)
+      If op=24
+        rc=vkMapMemory(token,obj,PeekQ(req+48),PeekQ(req+56),a,@address)
+        size=0
+        If rc=#VK_SUCCESS : size=avkMemMapSize[avkMemSlot(obj)] : EndIf
+        PokeQ(out,size) : bytes=8
+      Else
+        vkUnmapMemory(token,obj)
+      EndIf
+    Case 26,27
+      ; The wire carries only an allocation token and an allocation-relative
+      ; offset. Resolve it again for each new request. The session replays the cached reply on a retry.
+      If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
+      obj=PeekI(req+40) : memSlot=avkMemSlot(obj)
+      If memSlot=0 Or avkMemDev[memSlot]<>avkDevSlot(token) Or avkMemMapped[memSlot]=0 : ProcedureReturn -1 : EndIf
+      offset=PeekQ(req+48)
+      If offset<avkMemMapOffset[memSlot] Or offset>=avkMemSize[memSlot] Or a<1 : ProcedureReturn -1 : EndIf
+      pos=offset-avkMemMapOffset[memSlot]
+      If pos>=avkMemMapSize[memSlot] Or a>avkMemMapSize[memSlot]-pos : ProcedureReturn -1 : EndIf
+      address=AnvilVkMemoryAddress(obj)+offset
+      If op=26
+        If a>#CQ_REPLY_MAX-16 : ProcedureReturn -1 : EndIf
+        For i=0 To a-1 : PokeA(out+i,PeekA(address+i)) : Next
+        bytes=a
+      Else
+        If a>#CQ_REQUEST_BYTES-56 : ProcedureReturn -1 : EndIf
+        For i=0 To a-1 : PokeA(address+i,PeekA(req+56+i)) : Next
+      EndIf
+    Case 28,29
+      If token=0 Or token<>cqDevice Or a<1 Or a>9 : ProcedureReturn -1 : EndIf
+      For i=0 To a-1
+        pos=req+40+i*24
+        ranges[i]\sType=#VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE
+        ranges[i]\memory=PeekI(pos) : ranges[i]\offset=PeekQ(pos+8) : ranges[i]\size=PeekQ(pos+16)
+      Next
+      If op=28
+        rc=vkFlushMappedMemoryRanges(token,a,@ranges[0])
+      Else
+        rc=vkInvalidateMappedMemoryRanges(token,a,@ranges[0])
+      EndIf
+    Case 30 To 58
+      ProcedureReturn cqComputeRequest(op,token,req,reply)
     Default
       ProcedureReturn -1
   EndSelect
+  If op>=24 And op<=29
+    dest=#CQ_REPORT+64+(op-24)*4 : PokeL(dest,PeekL(dest)+1)
+  EndIf
   PokeL(reply+8,rc) : PokeL(reply+12,n)
   ProcedureReturn 16+bytes
 EndProcedure
@@ -222,7 +292,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected rc.i, i.i
-  For i=0 To 60 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
+  For i=0 To 112 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
   PokeL(#CQ_REPORT,#CQ_MAGIC)
   rc = UdpPayloadBind(cqServices)
   If rc <> 0 : PokeL(#CQ_REPORT+4,1) : ProcedureReturn #CQ_REPORT : EndIf

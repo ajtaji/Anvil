@@ -57,13 +57,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 ; and diagnostics only; resource validation uses the independent flags below.
 #ANVIL_SPV_COLOUR_IR = 5
 
-; EIGHT BUFFERS AND EIGHT SHADER MODULES, raised from four when the
-; split vertex layout and the descriptor path arrived: one diagnostic
-; now holds an interleaved array, a position array, a colour array and
-; a uniform buffer at once, and five shader modules - three fragment
-; shapes and two vertex ones. A limit that the instruments themselves
-; sit exactly on is a limit that refuses the next honest use of it.
-#ANVIL_VK_MAX_BUFFERS = 8
 #ANVIL_VK_MAX_SHADER_MODULES = 8
 ; EIGHT PIPELINE LAYOUTS. The desk gate alone now needs four - one with
 ; no descriptor set, one with a push-constant range, one for each of
@@ -75,19 +68,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 #ANVIL_VK_MAX_FRAMEBUFFERS = 4 + #ANVIL_VK_RENDER_TARGET_SLOTS
 ; Chrome keeps three ordinary pipelines and lazily adds indexed outline/fill.
 #ANVIL_VK_MAX_PIPELINES = 5
-
-; ----------------------------------------------------------------------
-;  BUFFERS
-; ----------------------------------------------------------------------
-Global Dim avkBufLive.a[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufGen.i[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufDev.i[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufSize.i[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufUsage.i[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufMemSlot.i[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufMemOffset.i[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufBound.a[#ANVIL_VK_MAX_BUFFERS + 1]
-Global Dim avkBufInFlight.i[#ANVIL_VK_MAX_BUFFERS + 1]
 
 ; ----------------------------------------------------------------------
 ;  SHADER MODULES. One module owns one verified, immutable typed IR image.
@@ -541,8 +521,8 @@ Procedure.i AnvilVkBufferCreate(device.i, size.i, usage.i, sharing.i, *out)
   If sharing <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); there is one queue family on this device, so concurrent sharing has no second family to share with.")
   EndIf
-  If usage = 0 Or (usage & (~(#VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for an unsupported usage; supported usages are storage, vertex, index, uniform, transfer and indirect arguments.")
+  If usage = 0 Or (usage & (~(#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) <> 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for an unsupported usage; core 1.0 defines transfer, texel, uniform, storage, index, vertex and indirect buffer usages.")
   EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_BUFFERS And avkBufLive[s] <> 0 : s = s + 1 : Wend
@@ -597,7 +577,7 @@ Procedure.i AnvilVkBufferBindMemory(device.i, buffer.i, memory.i, memoryOffset.i
   If avkBufDev[s] <> d Or avkMemDev[m] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkBindBufferMemory was given a buffer and an allocation that do not both belong to the VkDevice it was called on (Anvil code -20003, wrong parent); bind a buffer to memory allocated from the same device.")
   EndIf
-  If avkBufBound[s] <> 0
+  If avkBufBound[s] <> 0 Or avkBufMemOffset[s] = #ANVIL_VK_RELEASED_BINDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBindBufferMemory was called on a buffer that is already bound (Anvil code -20004, already bound); a non-sparse buffer may be bound exactly once, and rebinding is not a way to move it.")
   EndIf
   align = avkBackendImageAlignment()
@@ -912,6 +892,9 @@ Procedure.i avkComputeFlightIr(pipelineSlot.i)
 EndProcedure
 
 Procedure avkComputeFlightRetain(*plan.AnvilVkComputeFlightPlan, indirectBuffer.i)
+  avkFlightComputePipe=*plan\pipelineSlot : avkFlightComputeSet=*plan\setSlot
+  avkFlightComputeInputBuf=*plan\inputBufferSlot : avkFlightComputeOutputBuf=*plan\outputBufferSlot
+  avkFlightComputeInputMem=*plan\inputMemorySlot : avkFlightComputeOutputMem=*plan\outputMemorySlot
   avkFlightComputeIndirect = avkBufSlot(indirectBuffer)
   If avkFlightComputeIndirect <> 0
     avkBufInFlight[avkFlightComputeIndirect] = avkBufInFlight[avkFlightComputeIndirect] + 1
@@ -937,7 +920,9 @@ Procedure avkComputeFlightRelease()
   If avkBufInFlight[avkFlightComputeOutputBuf] > 0 : avkBufInFlight[avkFlightComputeOutputBuf] = avkBufInFlight[avkFlightComputeOutputBuf] - 1 : EndIf
   If avkMemInFlight[avkFlightComputeInputMem] > 0 : avkMemInFlight[avkFlightComputeInputMem] = avkMemInFlight[avkFlightComputeInputMem] - 1 : EndIf
   If avkMemInFlight[avkFlightComputeOutputMem] > 0 : avkMemInFlight[avkFlightComputeOutputMem] = avkMemInFlight[avkFlightComputeOutputMem] - 1 : EndIf
-  avkInternalFree(avkFlightComputeScratch)
+  avkFlightComputePipe = 0 : avkFlightComputeSet = 0
+  avkFlightComputeInputBuf = 0 : avkFlightComputeOutputBuf = 0
+  avkFlightComputeInputMem = 0 : avkFlightComputeOutputMem = 0
 EndProcedure
 
 ; ======================================================================
@@ -2502,7 +2487,8 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
   If (*ci\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines needs VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO.")
   EndIf
-  If *ci\pNext <> 0 Or (*ci\flags & $FFFFFFFF) <> 0 Or *ci\basePipelineHandle <> #VK_NULL_HANDLE Or (*ci\basePipelineIndex & $FFFFFFFF) <> $FFFFFFFF
+  ; The base handle and index are ignored unless the derivative flag is set.
+  If *ci\pNext <> 0 Or (*ci\flags & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateComputePipelines does not support pNext, creation flags or derivative pipelines.")
   EndIf
   *st = @*ci\stage
@@ -3008,7 +2994,7 @@ Procedure AnvilVkCmdBindComputeDescriptorSet(commandBuffer.i, layout.i, set.i)
 EndProcedure
 
 Procedure avkRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i, groupsZ.i, indirectBuffer.i, indirectOffset.i)
-  Define c.i, p.i, d.i, rc.i
+  Define c.i, p.i, d.i, rc.i, op.i
   Define plan.AnvilVkComputeBindingPlan
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -3034,8 +3020,8 @@ Procedure avkRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i, groups
     ProcedureReturn
   EndIf
   If indirectBuffer = 0 And avkCbRpActive[c] = 0 And (groupsX = 0 Or groupsY = 0 Or groupsZ = 0) : ProcedureReturn : EndIf
-  If avkCbComputeRecorded[c] <> 0 Or avkOnlyComputeBufferBarriers(c) = 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "compute dispatch recording supports one isolated dispatch per command buffer.")
+  If avkOnlyComputeOps(c) = 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "compute dispatch recording cannot mix compute and rendering or transfer commands.")
     ProcedureReturn
   EndIf
   If indirectBuffer <> 0
@@ -3043,27 +3029,25 @@ Procedure avkRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i, groups
       avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdDispatchIndirect requires an aligned, bound 12-byte range in an indirect buffer owned by the device.")
       ProcedureReturn
     EndIf
-    ; Capture the source generation and offset. Its contents belong to the
-    ; execution that follows the application's host writes or queue dependency.
-    avkCbComputeIndirect[c] = indirectBuffer : avkCbComputeIndirectOffset[c] = indirectOffset
-    avkCbComputeRecordPipe[c] = avkCbComputePipe[c] : avkCbComputeRecordSet[c] = avkCbComputeSet[c]
-    avkCbComputeRecorded[c] = 1
-    ProcedureReturn
+  Else
+    rc = AnvilVkComputeBindingPreflight(avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d]),@avkPipeComputeIr[p],avkCbComputeSet[c],groupsX,groupsY,groupsZ,@plan)
+    If rc <> #VK_SUCCESS
+      avkCbFail(c,rc,"Compute dispatch preflight refused its group count or storage descriptors.")
+      ProcedureReturn
+    EndIf
   EndIf
-  rc = AnvilVkComputeBindingPreflight(avkToken(#ANVIL_VK_TYPE_DEVICE, d, avkDevGen[d]), @avkPipeComputeIr[p], avkCbComputeSet[c], groupsX, groupsY, groupsZ, @plan)
-  If rc <> #VK_SUCCESS
-    avkCbFail(c, rc, "compute dispatch preflight refused its group count or live storage descriptors.")
-    ProcedureReturn
-  EndIf
-  avkCbComputeRecordPipe[c] = avkCbComputePipe[c]
-  avkCbComputeRecordSet[c] = avkCbComputeSet[c]
-  avkCbComputeGroupsY[c] = groupsY : avkCbComputeGroupsZ[c] = groupsZ
-  avkCbComputeGroupsX[c] = plan\groupsX : avkCbComputeItems[c] = plan\items
-  avkCbComputeInputBase[c] = plan\inputBase : avkCbComputeInputBytes[c] = plan\inputBytes
-  avkCbComputeInputBuffer[c] = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], 0)
-  avkCbComputeOutputBase[c] = plan\outputBase : avkCbComputeOutputBytes[c] = plan\outputBytes
-  avkCbComputeOutputBuffer[c] = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], avkPipeComputeIr[p]\outputBinding)
-  avkCbComputeOutputWrittenBytes[c] = plan\outputWrittenBytes
+  op=avkOpAppend(c,#ANVIL_VK_OP_DISPATCH)
+  If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command operation pool is full.") : ProcedureReturn : EndIf
+  avkDispatch[op]\indirect=indirectBuffer : avkDispatch[op]\indirectOffset=indirectOffset
+  avkDispatch[op]\pipeline = avkCbComputePipe[c]
+  avkDispatch[op]\descriptorSet = avkCbComputeSet[c]
+  avkDispatch[op]\groupsY = groupsY : avkDispatch[op]\groupsZ = groupsZ
+  avkDispatch[op]\groupsX = plan\groupsX : avkDispatch[op]\items = plan\items
+  avkDispatch[op]\inputBase = plan\inputBase : avkDispatch[op]\inputBytes = plan\inputBytes
+  avkDispatch[op]\inputBuffer = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], 0)
+  avkDispatch[op]\outputBase = plan\outputBase : avkDispatch[op]\outputBytes = plan\outputBytes
+  avkDispatch[op]\outputBuffer = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], avkPipeComputeIr[p]\outputBinding)
+  avkDispatch[op]\outputWrittenBytes = plan\outputWrittenBytes
   avkCbComputeRecorded[c] = 1
 EndProcedure
 

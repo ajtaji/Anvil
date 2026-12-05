@@ -37,6 +37,20 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; scattering a 4 that could be anything.
 #ANVIL_VK_BGRA8_TEXEL_BYTES = 4
 
+; Freeing an allocation detaches its buffers and images. A negative offset
+; distinguishes a released binding from a resource that was never bound.
+#ANVIL_VK_RELEASED_BINDING = -1
+#ANVIL_VK_MAX_BUFFERS = 8
+Global Dim avkBufLive.a[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufGen.i[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufDev.i[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufSize.i[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufUsage.i[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufMemSlot.i[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufMemOffset.i[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufBound.a[#ANVIL_VK_MAX_BUFFERS + 1]
+Global Dim avkBufInFlight.i[#ANVIL_VK_MAX_BUFFERS + 1]
+
 Global Dim avkMemLive.a[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemGen.u[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemDev.u[#ANVIL_VK_MAX_MEMORY + 1]
@@ -450,13 +464,23 @@ Procedure AnvilVkMemoryFree(device.i, memory.i)
     avkFault(#ANVIL_VK_ERR_STATE, "vkFreeMemory was called while a submitted command buffer still reads or writes this allocation (Anvil code -20004, resource in use); the allocation was left untouched. Wait on the submission's fence with vkWaitForFences, or call vkDeviceWaitIdle, before freeing.")
     ProcedureReturn
   EndIf
-  If avkMemMapped[s] <> 0
-    avkFault(#ANVIL_VK_ERR_STATE, "vkFreeMemory was called while the allocation is host mapped (Anvil code -20004, active mapping); call vkUnmapMemory before freeing it.")
-    ProcedureReturn
-  EndIf
+  avkMemMapped[s] = 0 : avkMemMapOffset[s] = 0 : avkMemMapSize[s] = 0
   If avkMemBinds[s] <> 0
-    avkFault(#ANVIL_VK_ERR_STATE, "vkFreeMemory was called while a VkImage is still bound to this allocation (Anvil code -20004, resource still bound); the allocation was left untouched. Destroy every image bound to an allocation with vkDestroyImage before freeing it.")
-    ProcedureReturn
+    Define resource.i
+    For resource = 1 To #ANVIL_VK_MAX_BUFFERS
+      If avkBufLive[resource] And avkBufBound[resource] And avkBufMemSlot[resource] = s
+        avkBufBound[resource] = 0 : avkBufMemSlot[resource] = 0
+        avkBufMemOffset[resource] = #ANVIL_VK_RELEASED_BINDING
+      EndIf
+    Next
+    For resource = 1 To #ANVIL_VK_MAX_IMAGES
+      If avkImgLive[resource] And avkImgBound[resource] And avkImgMemSlot[resource] = s
+        avkImgBound[resource] = 0 : avkImgMemSlot[resource] = 0
+        avkImgMemOffset[resource] = #ANVIL_VK_RELEASED_BINDING
+        avkImgMemory[resource] = #VK_NULL_HANDLE
+      EndIf
+    Next
+    avkMemBinds[s] = 0
   EndIf
   avkHeapRelease(s)
 EndProcedure
@@ -600,7 +624,7 @@ Procedure.i AnvilVkImageBindMemory(device.i, image.i, memory.i, memoryOffset.i)
   If avkImgDev[s] <> d Or avkMemDev[m] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkBindImageMemory was given an image and an allocation that do not both belong to the VkDevice it was called on (Anvil code -20003, wrong parent); bind an image to memory allocated from the same device.")
   EndIf
-  If avkImgBound[s] <> 0
+  If avkImgBound[s] <> 0 Or avkImgMemOffset[s] = #ANVIL_VK_RELEASED_BINDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBindImageMemory was called on an image that is already bound (Anvil code -20004, already bound); a non-sparse image may be bound exactly once, and rebinding is not a way to move it. Create a second image if a second allocation is wanted.")
   EndIf
   If (avkImgAlign[s] < 1) Or ((memoryOffset % avkImgAlign[s]) <> 0)

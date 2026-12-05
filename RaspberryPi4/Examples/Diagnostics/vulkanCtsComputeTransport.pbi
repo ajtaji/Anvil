@@ -1,0 +1,131 @@
+; Compute operations for the signed CTS endpoint. The wire encodes Vulkan
+; handles and scalar values. All Vulkan pointers reference local storage.
+Global Dim cqShaderWords.l[#ANVIL_SPV_MAX_WORDS]
+Global cqShaderBytes.i
+
+Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
+  Protected data.i=req+40, out.i=reply+16, n.i=PeekL(req+12) & $FFFFFFFF
+  Protected bytes.i, rc.i, obj.i, i.i, part.i, total.i, c.i, done.i
+  Protected shader.VkShaderModuleCreateInfo, binding.VkDescriptorSetLayoutBinding
+  Protected dsl.VkDescriptorSetLayoutCreateInfo, layout.VkPipelineLayoutCreateInfo
+  Protected pipe.VkComputePipelineCreateInfo, size.VkDescriptorPoolSize, pool.VkDescriptorPoolCreateInfo
+  Protected ai.VkDescriptorSetAllocateInfo, write.VkWriteDescriptorSet, info.VkDescriptorBufferInfo
+  Protected cmdPool.VkCommandPoolCreateInfo, cmdAlloc.VkCommandBufferAllocateInfo, begin.VkCommandBufferBeginInfo
+  Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
+  If cqDevice=0 : ProcedureReturn -1 : EndIf
+  If (op>=48 And op<=53) Or op=58
+    c=avkCmdSlot(token)
+    If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
+  ElseIf op=56
+    If token=0 Or token<>cqQueue : ProcedureReturn -1 : EndIf
+  ElseIf token<>cqDevice
+    ProcedureReturn -1
+  EndIf
+  ; Every compute message after the shader chunks carries a fixed count of
+  ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
+  Select op
+    Case 32,34,36,38,40,45,48,49,54,55 : total=1
+    Case 31,35,41,42,44,46,47,50,52,56 : total=2
+    Case 57,58 : total=3
+    Case 39,51 : total=4
+    Case 33 : total=5
+    Case 43 : total=7
+    Case 37 : total=8
+    Case 53 : total=10
+  EndSelect
+  If op<>30 And n<>total : ProcedureReturn -1 : EndIf
+  Select op
+    Case 30 ; shader byte chunk
+      part=PeekL(req+16) & $FFFFFFFF : total=PeekL(req+20) & $FFFFFFFF
+      If n=0 : cqShaderBytes=0 : EndIf
+      If n<>cqShaderBytes Or total>#ANVIL_SPV_MAX_WORDS*4 Or part<4 Or (part & 3)<>0 Or part>#CQ_REQUEST_BYTES-40 Or n+part>total : ProcedureReturn -1 : EndIf
+      For i=0 To part-1 Step 4 : PokeL(@cqShaderWords[0]+n+i,PeekL(data+i)) : Next
+      cqShaderBytes=n+part
+    Case 31
+      If n<>2 Or cqShaderBytes=0 Or PeekQ(data+8)<>cqShaderBytes : ProcedureReturn -1 : EndIf
+      shader\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : shader\flags=PeekL(data)
+      shader\pCode=@cqShaderWords[0] : shader\codeSize=cqShaderBytes : cqShaderBytes=0
+      rc=vkCreateShaderModule(token,@shader,0,@obj) : bytes=8
+      PokeL(#CQ_REPORT+88,PeekL(#CQ_REPORT+88)+1)
+      If rc<>#VK_SUCCESS
+        PokeL(#CQ_REPORT+108,avkComputeLastOpcode) : PokeL(#CQ_REPORT+112,avkComputeLastPos)
+      EndIf
+    Case 32 : vkDestroyShaderModule(token,PeekI(data),0)
+    Case 33
+      dsl\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : dsl\flags=PeekL(data)
+      dsl\bindingCount=1 : dsl\pBindings=@binding
+      binding\binding=PeekL(data+8) : binding\descriptorType=PeekL(data+16)
+      binding\descriptorCount=PeekL(data+24) : binding\stageFlags=PeekL(data+32)
+      rc=vkCreateDescriptorSetLayout(token,@dsl,0,@obj) : bytes=8
+    Case 34 : vkDestroyDescriptorSetLayout(token,PeekI(data),0)
+    Case 35
+      layout\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : layout\flags=PeekL(data)
+      layout\setLayoutCount=1 : layout\pSetLayouts=data+8
+      rc=vkCreatePipelineLayout(token,@layout,0,@obj) : bytes=8
+    Case 36 : vkDestroyPipelineLayout(token,PeekI(data),0)
+    Case 37
+      pipe\sType=#VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO : pipe\flags=PeekL(data+8)
+      pipe\stage\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : pipe\stage\flags=PeekL(data+16)
+      pipe\stage\stage=PeekL(data+24) : pipe\stage\module=PeekI(data+32) : pipe\stage\pName="main"
+      pipe\layout=PeekI(data+40) : pipe\basePipelineHandle=PeekI(data+48) : pipe\basePipelineIndex=PeekL(data+56)
+      rc=vkCreateComputePipelines(token,PeekI(data),1,@pipe,0,@obj) : bytes=8
+      PokeL(#CQ_REPORT+92,PeekL(#CQ_REPORT+92)+1)
+    Case 38 : vkDestroyPipeline(token,PeekI(data),0)
+    Case 39
+      pool\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pool\flags=PeekL(data) : pool\maxSets=PeekL(data+8)
+      pool\poolSizeCount=1 : pool\pPoolSizes=@size : size\type=PeekL(data+16) : size\descriptorCount=PeekL(data+24)
+      rc=vkCreateDescriptorPool(token,@pool,0,@obj) : bytes=8
+    Case 40 : vkDestroyDescriptorPool(token,PeekI(data),0)
+    Case 41
+      ai\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : ai\descriptorPool=PeekI(data)
+      ai\descriptorSetCount=1 : ai\pSetLayouts=data+8
+      rc=vkAllocateDescriptorSets(token,@ai,@obj) : bytes=8
+    Case 42 : rc=vkFreeDescriptorSets(token,PeekI(data),1,data+8)
+    Case 43
+      write\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : write\dstSet=PeekI(data)
+      write\dstBinding=PeekL(data+8) : write\dstArrayElement=PeekL(data+16) : write\descriptorCount=1
+      write\descriptorType=PeekL(data+24) : write\pBufferInfo=@info
+      If write\descriptorType<>#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : ProcedureReturn -1 : EndIf
+      info\buffer=PeekI(data+32) : info\offset=PeekQ(data+40) : info\range=PeekQ(data+48)
+      vkUpdateDescriptorSets(token,1,@write,0,0)
+    Case 44
+      cmdPool\sType=#VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : cmdPool\flags=PeekL(data) : cmdPool\queueFamilyIndex=PeekL(data+8)
+      rc=vkCreateCommandPool(token,@cmdPool,0,@obj) : bytes=8
+    Case 45 : vkDestroyCommandPool(token,PeekI(data),0)
+    Case 46
+      cmdAlloc\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cmdAlloc\commandPool=PeekI(data)
+      cmdAlloc\level=PeekL(data+8) : cmdAlloc\commandBufferCount=1
+      rc=vkAllocateCommandBuffers(token,@cmdAlloc,@obj) : bytes=8
+    Case 47 : vkFreeCommandBuffers(token,PeekI(data),1,data+8)
+    Case 48
+      begin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : begin\flags=PeekL(data)
+      rc=vkBeginCommandBuffer(token,@begin)
+    Case 49 : rc=vkEndCommandBuffer(token)
+    Case 50 : vkCmdBindPipeline(token,PeekL(data),PeekI(data+8))
+    Case 51 : vkCmdBindDescriptorSets(token,PeekL(data),PeekI(data+8),PeekL(data+16),1,data+24,0,0)
+    Case 52
+      vkCmdDispatchIndirect(token,PeekI(data),PeekQ(data+8))
+      PokeL(#CQ_REPORT+96,PeekL(#CQ_REPORT+96)+1)
+    Case 53
+      barrier\sType=#VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER : barrier\srcAccessMask=PeekL(data+24)
+      barrier\dstAccessMask=PeekL(data+32) : barrier\srcQueueFamilyIndex=PeekL(data+40) : barrier\dstQueueFamilyIndex=PeekL(data+48)
+      barrier\buffer=PeekI(data+56) : barrier\offset=PeekQ(data+64) : barrier\size=PeekQ(data+72)
+      vkCmdPipelineBarrier(token,PeekL(data),PeekL(data+8),PeekL(data+16),0,0,1,@barrier,0,0)
+    Case 54
+      fence\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO : fence\flags=PeekL(data)
+      rc=vkCreateFence(token,@fence,0,@obj) : bytes=8
+    Case 55 : vkDestroyFence(token,PeekI(data),0)
+    Case 56
+      submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=data
+      done=V3dCsdDoneAfter()
+      rc=vkQueueSubmit(token,1,@submit,PeekI(data+8))
+      PokeL(#CQ_REPORT+100,PeekL(#CQ_REPORT+100)+1)
+      PokeL(#CQ_REPORT+104,PeekL(#CQ_REPORT+104)+((V3dCsdDoneAfter()-done) & $FF))
+    Case 57 : rc=vkWaitForFences(token,1,data,PeekL(data+8),PeekQ(data+16))
+    Case 58 : vkCmdDispatch(token,PeekL(data),PeekL(data+8),PeekL(data+16))
+    Default : ProcedureReturn -1
+  EndSelect
+  If bytes=8 : PokeI(out,obj) : EndIf
+  PokeL(reply+8,rc) : PokeL(reply+12,0)
+  ProcedureReturn 16+bytes
+EndProcedure

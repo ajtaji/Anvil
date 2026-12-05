@@ -1,0 +1,180 @@
+[
+  {
+    "capture": 81,
+    "trace": "usage-before.bin",
+    "payload_sha256": "91b9d5bf1e3aa249ebfd44ba0e995ff6eaf3964b9f6850974aa7d943e3627a2c",
+    "report_word_1": 0,
+    "qpa": "usage-before.qpa.gz",
+    "qpa_sha256": "9a7342699f35bfdc55c56df6f4f56d31875c029bf161780a94755b75a0ed2451",
+    "outcomes": {
+      "Pass": 22,
+      "Fail": 3
+    },
+    "requests": 694
+  },
+  {
+    "capture": 82,
+    "trace": "usage-fixed.bin",
+    "payload_sha256": "4f071981193d9ae2173845aa04bd9c42e3ea7e0fb7742c0afc8ac4b54b838726",
+    "report_word_1": 0,
+    "qpa": "usage-fixed.qpa.gz",
+    "qpa_sha256": "b4ae595e8c8ef30b73d2bcf7a50760b4d3b827704d72613bab0cc66cfcba0175",
+    "outcomes": {
+      "Pass": 25
+    },
+    "requests": 814
+  },
+  {
+    "capture": 83,
+    "trace": "lifetime.bin",
+    "payload_sha256": "1f23d930e4f070a26f51a78ade57099b04ca1ca6ed6ed039cdb8ddb135910b73",
+    "report_word_1": 0
+  },
+  {
+    "capture": 84,
+    "trace": "buffers-0.bin",
+    "payload_sha256": "4f071981193d9ae2173845aa04bd9c42e3ea7e0fb7742c0afc8ac4b54b838726",
+    "report_word_1": 0,
+    "qpa": "buffers-0.qpa.gz",
+    "qpa_sha256": "da6b1f07934c712203fdcea29cd99cdc4e1ffae3141206a617cc979b4bb47519",
+    "outcomes": {
+      "Pass": 134
+    },
+    "requests": 7218
+  },
+  {
+    "capture": 85,
+    "trace": "buffers-1.bin",
+    "payload_sha256": "4f071981193d9ae2173845aa04bd9c42e3ea7e0fb7742c0afc8ac4b54b838726",
+    "report_word_1": 0,
+    "qpa": "buffers-1.qpa.gz",
+    "qpa_sha256": "e9d0d15ffcd13737a6a16f3182d622d0d87a639a79e000fdcd65c51c0a01fcbf",
+    "outcomes": {
+      "Pass": 133
+    },
+    "requests": 7162
+  },
+  {
+    "capture": 86,
+    "trace": "pipeline-before.bin",
+    "payload_sha256": "523d8f9b3042e43394643e480f3dfa55c772d183ec40d9609e226838b553a696",
+    "report_word_1": 0,
+    "qpa": "pipeline-before.qpa.gz",
+    "qpa_sha256": "33babc1d8fa250394a310ae54c9c873dc8d220d3d95c3d3ef0d0c6a42e5d61a1",
+    "outcomes": {
+      "Fail": 5
+    },
+    "requests": 145,
+    "indirect_commands": 0,
+    "submissions": 0,
+    "gpu_jobs": 0
+  },
+  {
+    "capture": 87,
+    "trace": "upload-short.bin",
+    "payload_sha256": "eb8734b3c4d092e1e455253b3ab6c86a2b89ddf72d101f3d864b4b66a07e0079",
+    "report_word_1": 0,
+    "qpa": "upload-short.qpa.gz",
+    "qpa_sha256": "1eedb56ac87091d770eb0031286623ca8e4ff6d83caaa0d015a2f7d9bd9cb6ce",
+    "outcomes": {
+      "Pass": 5
+    },
+    "requests": 335,
+    "indirect_commands": 5,
+    "submissions": 5,
+    "gpu_jobs": 4
+  },
+  {
+    "capture": 88,
+    "trace": "mappings.bin",
+    "payload_sha256": "eb8734b3c4d092e1e455253b3ab6c86a2b89ddf72d101f3d864b4b66a07e0079",
+    "report_word_1": 0,
+    "qpa": "mappings.qpa.gz",
+    "qpa_sha256": "3f486b597add1624e8123cc1252aa7f6a625a0de65303d8d0a06f09d130b01ab",
+    "outcomes": {
+      "Pass": 40
+    },
+    "requests": 419,
+    "indirect_commands": 0,
+    "submissions": 0,
+    "gpu_jobs": 0
+  },
+  {
+    "capture": 89,
+    "trace": "upload-large.bin",
+    "payload_sha256": "eb8734b3c4d092e1e455253b3ab6c86a2b89ddf72d101f3d864b4b66a07e0079",
+    "report_word_1": 0,
+    "qpa": "upload-large.qpa.gz",
+    "qpa_sha256": "6a44e88e3870f02e44c005de4f2107d021641c0333c073e39a39e967ea98f01a",
+    "outcomes": {
+      "Pass": 1
+    },
+    "requests": 3927,
+    "indirect_commands": 1,
+    "submissions": 1,
+    "gpu_jobs": 1
+  },
+  {
+    "capture": 90,
+    "trace": "upload-large-local.bin",
+    "payload_sha256": "eb8734b3c4d092e1e455253b3ab6c86a2b89ddf72d101f3d864b4b66a07e0079",
+    "report_word_1": 0,
+    "qpa": "upload-large-local.qpa.gz",
+    "qpa_sha256": "9429bd02c598f3c2f2ea776f158a9bd126dc743011ef338db3439fce9ab9f728",
+    "outcomes": {
+      "Pass": 1
+    },
+    "requests": 3930,
+    "indirect_commands": 1,
+    "submissions": 1,
+    "gpu_jobs": 1
+  },
+  {
+    "capture": 91,
+    "trace": "upload-multi.bin",
+    "payload_sha256": "5c4674a07a91f3103d50c61bd79a1926f64088e83f433fe4562fd9f67bb96404",
+    "report_word_1": 0,
+    "qpa": "upload-multi.qpa.gz",
+    "qpa_sha256": "4b74e88062b682fe0c7ab3ce5608a7a0735671694f733469f3d6dba2fd3b8d51",
+    "outcomes": {
+      "Pass": 2
+    },
+    "requests": 210,
+    "indirect_commands": 12,
+    "submissions": 2,
+    "gpu_jobs": 12
+  },
+  {
+    "capture": 92,
+    "trace": "generated-short.bin",
+    "payload_sha256": "5c4674a07a91f3103d50c61bd79a1926f64088e83f433fe4562fd9f67bb96404",
+    "report_word_1": 0,
+    "qpa": "generated-short.qpa.gz",
+    "qpa_sha256": "13e140de3b4ca31361a9d56405b53f89e707e75466d759d6d92c4e649cea2f06",
+    "outcomes": {
+      "Fail": 5
+    },
+    "requests": 256,
+    "indirect_commands": 0,
+    "submissions": 0,
+    "gpu_jobs": 0
+  },
+  {
+    "capture": 93,
+    "trace": "wide.bin",
+    "payload_sha256": "64554e1492812e0da8a7a8a4c5e5819cd7fffd17ed7e2cd776ca81fdf63c9bd4",
+    "report_word_1": 0
+  },
+  {
+    "capture": 94,
+    "trace": "scalar.bin",
+    "payload_sha256": "d717aea9307a4765a9f62dd1280afa85561a830341a22c57376163d73817d6cc",
+    "report_word_1": 0
+  },
+  {
+    "capture": 95,
+    "trace": "atomic.bin",
+    "payload_sha256": "9880829924c94b92184d72af66b238b4b382889f035a4a4a5720e5a19c3167d6",
+    "report_word_1": 0
+  }
+]

@@ -1,5 +1,5 @@
 /* Linux LP64 host transport for single-threaded Vulkan CTS physical-device
- * queries, memory allocation and sampler tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
+ * queries and resource tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
  * Compile as libvulkan.so.1, using -fPIC -shared -Wl,-Bsymbolic. */
 #include <vulkan/vulkan_core.h>
 #include <arpa/inet.h>
@@ -17,7 +17,15 @@ enum operation {
     INSTANCE_EXT = 1, INSTANCE_LAYERS, CREATE_INSTANCE, DESTROY_INSTANCE,
     PHYSICAL_DEVICES, DEVICE_EXT, DEVICE_LAYERS, QUEUE_FAMILIES,
     FEATURES, PROPERTIES, MEMORY, FORMAT, CREATE_DEVICE, DESTROY_DEVICE, GET_QUEUE,
-    ALLOCATE_MEMORY, FREE_MEMORY, CREATE_SAMPLER, DESTROY_SAMPLER
+    ALLOCATE_MEMORY, FREE_MEMORY, CREATE_SAMPLER, DESTROY_SAMPLER,
+    CREATE_BUFFER, DESTROY_BUFFER, BUFFER_REQUIREMENTS, BIND_BUFFER,
+    MAP_MEMORY, UNMAP_MEMORY, READ_MAPPING, WRITE_MAPPING, FLUSH_RANGES, INVALIDATE_RANGES,
+    SHADER_WORDS, CREATE_SHADER, DESTROY_SHADER, CREATE_SET_LAYOUT, DESTROY_SET_LAYOUT,
+    CREATE_PIPE_LAYOUT, DESTROY_PIPE_LAYOUT, CREATE_COMPUTE_PIPE, DESTROY_PIPE,
+    CREATE_DESC_POOL, DESTROY_DESC_POOL, ALLOC_SET, FREE_SET, WRITE_SET,
+    CREATE_CMD_POOL, DESTROY_CMD_POOL, ALLOC_CMD, FREE_CMD, BEGIN_CMD, END_CMD,
+    BIND_PIPE, BIND_SET, DISPATCH_INDIRECT, BUFFER_BARRIER,
+    CREATE_FENCE, DESTROY_FENCE, QUEUE_SUBMIT, WAIT_FENCE, DISPATCH_DIRECT
 };
 
 struct request {
@@ -39,6 +47,10 @@ static const uint32_t magic = 0x31514356;
 static int sock = -1;
 static uint32_t sequence, format_queries, allocations, frees, sampler_creates, sampler_destroys;
 
+static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
+static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
+static uint32_t buffer_creates, buffer_destroys, buffer_requirements, buffer_binds;
+
 __attribute__((destructor)) static void close_transport(void)
 {
     if (sock >= 0) {
@@ -47,6 +59,12 @@ __attribute__((destructor)) static void close_transport(void)
                 sequence, format_queries);
         fprintf(stderr, "Anvil allocation calls: %u allocations, %u frees\n", allocations, frees);
         fprintf(stderr, "Anvil sampler calls: %u creates, %u destroys\n", sampler_creates, sampler_destroys);
+        fprintf(stderr, "Anvil buffer calls: %u creates, %u destroys, %u requirements, %u binds\n",
+                buffer_creates, buffer_destroys, buffer_requirements, buffer_binds);
+        fprintf(stderr, "Anvil compute calls: %u shader modules, %u pipelines, %u indirect commands, %u submits, %u fence waits\n",
+                shaders, pipelines, indirect_commands, submits, fence_waits);
+        fprintf(stderr, "Anvil mapping calls: %u maps, %u unmaps, %u reads, %u writes, %u flushes, %u invalidations\n",
+                maps, unmaps, reads, writes, flushes, invalidations);
     }
 }
 
@@ -246,9 +264,174 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryA
     return exchange(req, out, sizeof(*out), NULL);
 }
 
+/* The CTS runs in another address space. A mapped allocation is mirrored in
+ * host memory; last_seen distinguishes host writes from newer board data. */
+struct mapping {
+    struct mapping *next;
+    VkDevice device;
+    VkDeviceMemory memory;
+    VkDeviceSize offset, size;
+    uint8_t *allocation, *data, *last_seen;
+};
+static struct mapping *active_maps;
+
+static struct mapping *lookup_map(VkDevice device, VkDeviceMemory memory)
+{
+    for (struct mapping *m = active_maps; m; m = m->next)
+        if (m->device == device && m->memory == memory)
+            return m;
+    return NULL;
+}
+
+static void release_map(struct mapping *m)
+{
+    struct mapping **link = &active_maps;
+    while (*link != m)
+        link = &(*link)->next;
+    *link = m->next;
+    free(m->allocation);
+    free(m->last_seen);
+    free(m);
+}
+
+static void copy_mapping(struct mapping *m, size_t start, size_t bytes, int upload)
+{
+    struct request req = {.operation = upload ? WRITE_MAPPING : READ_MAPPING,
+                          .handle = (uintptr_t)m->device};
+    memcpy(req.data, &m->memory, 8);
+    require(start <= m->size && bytes <= m->size - start, "mapping span outside allocation");
+    size_t end = start + bytes;
+    while (start < end) {
+        size_t amount = end - start;
+        if (upload) {
+            if (amount > sizeof(req.data) - 16)
+                amount = sizeof(req.data) - 16;
+            if (!memcmp(m->data + start, m->last_seen + start, amount)) {
+                start += amount;
+                continue;
+            }
+            /* Preserve device writes to neighboring clean bytes. */
+            while (m->data[start] == m->last_seen[start]) {
+                ++start;
+                --amount;
+            }
+            size_t dirty = 1;
+            while (dirty < amount && m->data[start + dirty] != m->last_seen[start + dirty])
+                ++dirty;
+            amount = dirty;
+            memcpy(req.data + 16, m->data + start, amount);
+            ++writes;
+        } else {
+            if (amount > sizeof(((struct reply *)0)->data))
+                amount = sizeof(((struct reply *)0)->data);
+            ++reads;
+        }
+        uint64_t offset = m->offset + start;
+        memcpy(req.data + 8, &offset, 8);
+        req.a = (uint32_t)amount;
+        require(exchange(req, upload ? NULL : m->data + start, amount, NULL) == VK_SUCCESS,
+                "board mapping transfer failed");
+        memcpy(m->last_seen + start, m->data + start, amount);
+        start += amount;
+    }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
+        VkDeviceSize size, VkMemoryMapFlags flags, void **out)
+{
+    require(out != NULL, "null mapping output");
+    *out = NULL;
+    struct request req = {.operation = MAP_MEMORY, .handle = (uintptr_t)device, .a = flags};
+    memcpy(req.data, &memory, 8);
+    memcpy(req.data + 8, &offset, 8);
+    memcpy(req.data + 16, &size, 8);
+    uint64_t length = 0;
+    ++maps;
+    VkResult rc = exchange(req, &length, sizeof(length), NULL);
+    if (rc != VK_SUCCESS)
+        return rc;
+    require(!lookup_map(device, memory) && length && length <= SIZE_MAX - 4095, "invalid mapping span");
+    struct mapping *m = calloc(1, sizeof(*m));
+    size_t padding = offset % 4096;
+    if (!m || posix_memalign((void **)&m->allocation, 4096, padding + length) ||
+            !(m->last_seen = malloc(length))) {
+        if (m)
+            free(m->allocation);
+        free(m);
+        req.operation = UNMAP_MEMORY;
+        exchange(req, NULL, 0, NULL);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    m->data = m->allocation + padding;
+    m->device = device;
+    m->memory = memory;
+    m->offset = offset;
+    m->size = length;
+    m->next = active_maps;
+    active_maps = m;
+    copy_mapping(m, 0, length, 0);
+    *out = m->data;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkUnmapMemory(VkDevice device, VkDeviceMemory memory)
+{
+    struct mapping *m = lookup_map(device, memory);
+    struct request req = {.operation = UNMAP_MEMORY, .handle = (uintptr_t)device};
+    memcpy(req.data, &memory, 8);
+    if (m)
+        copy_mapping(m, 0, m->size, 1);
+    ++unmaps;
+    exchange(req, NULL, 0, NULL);
+    if (m)
+        release_map(m);
+}
+
+static VkResult mapped_ranges(enum operation op, VkDevice device, uint32_t count, const VkMappedMemoryRange *ranges)
+{
+    struct request req = {.operation = op, .handle = (uintptr_t)device, .a = count};
+    require(count && count <= sizeof(req.data) / 24 && ranges, "unsupported mapped range count");
+    for (uint32_t i = 0; i < count; ++i) {
+        const VkMappedMemoryRange *r = &ranges[i];
+        require(r->sType == VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE && !r->pNext, "unsupported range header");
+        memcpy(req.data + 24*i, &r->memory, 8);
+        memcpy(req.data + 24*i + 8, &r->offset, 8);
+        memcpy(req.data + 24*i + 16, &r->size, 8);
+    }
+    /* The endpoint's current host-visible memory is coherent. Validate the
+     * entire array with the board before accepting or copying any range. */
+    if (op == FLUSH_RANGES) ++flushes; else ++invalidations;
+    VkResult rc = exchange(req, NULL, 0, NULL);
+    if (rc != VK_SUCCESS)
+        return rc;
+    for (uint32_t i = 0; i < count; ++i) {
+        struct mapping *m = lookup_map(device, ranges[i].memory);
+        require(m && ranges[i].offset >= m->offset, "missing validated mapping");
+        size_t start = ranges[i].offset - m->offset;
+        size_t bytes = ranges[i].size == VK_WHOLE_SIZE ? m->size - start : ranges[i].size;
+        copy_mapping(m, start, bytes, 1);
+        if (op == INVALIDATE_RANGES)
+            copy_mapping(m, start, bytes, 0);
+    }
+    return rc;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkFlushMappedMemoryRanges(VkDevice device, uint32_t n, const VkMappedMemoryRange *ranges)
+{
+    return mapped_ranges(FLUSH_RANGES, device, n, ranges);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkInvalidateMappedMemoryRanges(VkDevice device, uint32_t n, const VkMappedMemoryRange *ranges)
+{
+    return mapped_ranges(INVALIDATE_RANGES, device, n, ranges);
+}
+
 VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *allocator)
 {
     require(!allocator, "custom allocator unsupported");
+    struct mapping *m = lookup_map(device, memory);
+    if (m)
+        release_map(m);
     struct request req = {.operation = FREE_MEMORY, .handle = (uintptr_t)device};
     memcpy(req.data, &memory, sizeof(memory));
     exchange(req, NULL, 0, NULL);
@@ -274,6 +457,58 @@ VKAPI_ATTR void VKAPI_CALL vkDestroySampler(VkDevice device, VkSampler sampler, 
     exchange(req, NULL, 0, NULL);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice device, const VkBufferCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkBuffer *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported buffer creation");
+    struct request req = {.operation = CREATE_BUFFER, .handle = (uintptr_t)device,
+                          .a = info->flags, .b = info->usage, .c = info->sharingMode};
+    memcpy(req.data, &info->size, sizeof(info->size));
+    /* Queue family indices are ignored for exclusive sharing. */
+    if (info->sharingMode == VK_SHARING_MODE_CONCURRENT) {
+        req.d = info->queueFamilyIndexCount;
+        require(req.d <= (sizeof(req.data) - 8) / 4 && info->pQueueFamilyIndices,
+                "unsupported buffer sharing list");
+        memcpy(req.data + 8, info->pQueueFamilyIndices, req.d * sizeof(uint32_t));
+    }
+    ++buffer_creates;
+    return exchange(req, out, sizeof(*out), NULL);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    struct request req = {.operation = DESTROY_BUFFER, .handle = (uintptr_t)device};
+    memcpy(req.data, &buffer, sizeof(buffer));
+    ++buffer_destroys;
+    exchange(req, NULL, 0, NULL);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetBufferMemoryRequirements(VkDevice device, VkBuffer buffer,
+        VkMemoryRequirements *out)
+{
+    _Static_assert(sizeof(VkMemoryRequirements) == 24, "LP64 memory requirements");
+    require(out != NULL, "missing buffer requirements output");
+    struct request req = {.operation = BUFFER_REQUIREMENTS, .handle = (uintptr_t)device};
+    memcpy(req.data, &buffer, sizeof(buffer));
+    ++buffer_requirements;
+    exchange(req, out, sizeof(*out), NULL);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buffer,
+        VkDeviceMemory memory, VkDeviceSize offset)
+{
+    struct request req = {.operation = BIND_BUFFER, .handle = (uintptr_t)device};
+    memcpy(req.data, &buffer, sizeof(buffer));
+    memcpy(req.data + 8, &memory, sizeof(memory));
+    memcpy(req.data + 16, &offset, sizeof(offset));
+    ++buffer_binds;
+    return exchange(req, NULL, 0, NULL);
+}
+
+#include "vulkan_cts_compute_transport.inc"
+
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
 #define RESOLVE(name) if (!strcmp(pName, #name)) return (PFN_vkVoidFunction)name
@@ -285,6 +520,15 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
     RESOLVE(vkFreeMemory);
+    RESOLVE(vkMapMemory);
+    RESOLVE(vkUnmapMemory);
+    RESOLVE(vkFlushMappedMemoryRanges);
+    RESOLVE(vkInvalidateMappedMemoryRanges);
+    RESOLVE(vkCreateBuffer);
+    RESOLVE(vkDestroyBuffer);
+    RESOLVE(vkGetBufferMemoryRequirements);
+    RESOLVE(vkBindBufferMemory);
+    RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
@@ -314,6 +558,15 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
     RESOLVE(vkFreeMemory);
+    RESOLVE(vkMapMemory);
+    RESOLVE(vkUnmapMemory);
+    RESOLVE(vkFlushMappedMemoryRanges);
+    RESOLVE(vkInvalidateMappedMemoryRanges);
+    RESOLVE(vkCreateBuffer);
+    RESOLVE(vkDestroyBuffer);
+    RESOLVE(vkGetBufferMemoryRequirements);
+    RESOLVE(vkBindBufferMemory);
+    RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);

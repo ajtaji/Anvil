@@ -1,0 +1,282 @@
+/* Single-threaded compute command transport. Operands are values or Vulkan
+ * tokens; all host pointers are followed here and reconstructed on the Pi. */
+#define TOKEN(v) ((uintptr_t)(v))
+#define WORDS(...) (const uint64_t[]){__VA_ARGS__}, sizeof((const uint64_t[]){__VA_ARGS__})
+
+static VkResult compute_call(enum operation op, uintptr_t parent, void *out, size_t out_bytes,
+                             const uint64_t *values, size_t bytes)
+{
+    struct request req = {.operation = op, .handle = parent, .a = bytes / 8};
+    require(bytes <= sizeof(req.data), "compute operand list too large");
+    switch (op) {
+    case CREATE_SHADER: ++shaders; break;
+    case CREATE_COMPUTE_PIPE: ++pipelines; break;
+    case DISPATCH_INDIRECT: ++indirect_commands; break;
+    case QUEUE_SUBMIT: ++submits; break;
+    case WAIT_FENCE: ++fence_waits; break;
+    default: break;
+    }
+    memcpy(req.data, values, bytes);
+    return exchange(req, out, out_bytes, NULL);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkShaderModule *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO && !info->pNext &&
+            !allocator && out && info->pCode && info->codeSize && info->codeSize % 4 == 0 &&
+            info->codeSize <= 8192, "unsupported shader module");
+    struct request req = {.operation = SHADER_WORDS, .handle = TOKEN(device), .c = info->codeSize};
+    for (size_t pos = 0; pos < info->codeSize; pos += req.b) {
+        req.a = pos;
+        req.b = info->codeSize - pos;
+        if (req.b > sizeof(req.data))
+            req.b = sizeof(req.data);
+        memcpy(req.data, (const uint8_t *)info->pCode + pos, req.b);
+        require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "shader upload failed");
+    }
+    return compute_call(CREATE_SHADER, TOKEN(device), out, 8, WORDS(info->flags, info->codeSize));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkDescriptorSetLayout *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO && !info->pNext &&
+            !allocator && out && info->bindingCount == 1 && info->pBindings &&
+            !info->pBindings->pImmutableSamplers, "unsupported descriptor set layout");
+    const VkDescriptorSetLayoutBinding *b = info->pBindings;
+    return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8,
+                        WORDS(info->flags, b->binding, b->descriptorType, b->descriptorCount, b->stageFlags));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkPipelineLayout *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO && !info->pNext &&
+            !allocator && out && info->setLayoutCount == 1 && info->pSetLayouts &&
+            !info->pushConstantRangeCount, "unsupported pipeline layout");
+    return compute_call(CREATE_PIPE_LAYOUT, TOKEN(device), out, 8, WORDS(info->flags, TOKEN(info->pSetLayouts[0])));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
+        const VkComputePipelineCreateInfo *info, const VkAllocationCallbacks *allocator, VkPipeline *out)
+{
+    require(count == 1 && info && info->sType == VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO &&
+            !info->pNext && !allocator && out && info->stage.sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO &&
+            !info->stage.pNext && !info->stage.pSpecializationInfo && info->stage.pName &&
+            !strcmp(info->stage.pName, "main"), "unsupported compute pipeline create info");
+    return compute_call(CREATE_COMPUTE_PIPE, TOKEN(device), out, 8,
+                        WORDS(TOKEN(cache), info->flags, info->stage.flags, info->stage.stage,
+                              TOKEN(info->stage.module), TOKEN(info->layout), TOKEN(info->basePipelineHandle),
+                              (uint32_t)info->basePipelineIndex));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkDescriptorPool *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO && !info->pNext &&
+            !allocator && out && info->poolSizeCount == 1 && info->pPoolSizes, "unsupported descriptor pool");
+    return compute_call(CREATE_DESC_POOL, TOKEN(device), out, 8, WORDS(info->flags, info->maxSets,
+                        info->pPoolSizes->type, info->pPoolSizes->descriptorCount));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *info,
+        VkDescriptorSet *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO && !info->pNext &&
+            out && info->descriptorSetCount == 1 && info->pSetLayouts, "unsupported descriptor set allocation");
+    return compute_call(ALLOC_SET, TOKEN(device), out, 8, WORDS(TOKEN(info->descriptorPool), TOKEN(info->pSetLayouts[0])));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t n,
+        const VkDescriptorSet *sets)
+{
+    require(n == 1 && sets, "unsupported descriptor set free");
+    return compute_call(FREE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), TOKEN(sets[0])));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice device, uint32_t n, const VkWriteDescriptorSet *w,
+        uint32_t copies, const VkCopyDescriptorSet *copy)
+{
+    (void)copy;
+    require(n == 1 && w && !copies && w->sType == VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET && !w->pNext &&
+            w->descriptorCount == 1 && w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER &&
+            w->pBufferInfo, "unsupported descriptor update");
+    compute_call(WRITE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(w->dstSet), w->dstBinding, w->dstArrayElement,
+                 w->descriptorType, TOKEN(w->pBufferInfo->buffer), w->pBufferInfo->offset, w->pBufferInfo->range));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkCommandPool *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported command pool");
+    return compute_call(CREATE_CMD_POOL, TOKEN(device), out, 8, WORDS(info->flags, info->queueFamilyIndex));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *info,
+        VkCommandBuffer *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO && !info->pNext &&
+            out && info->commandBufferCount == 1, "unsupported command buffer allocation");
+    return compute_call(ALLOC_CMD, TOKEN(device), out, 8, WORDS(TOKEN(info->commandPool), info->level));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t n,
+        const VkCommandBuffer *buffers)
+{
+    require(n == 1 && buffers, "unsupported command buffer free");
+    compute_call(FREE_CMD, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), TOKEN(buffers[0])));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO && !info->pNext &&
+            !info->pInheritanceInfo, "unsupported command buffer begin info");
+    return compute_call(BEGIN_CMD, TOKEN(cmd), NULL, 0, WORDS(info->flags));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer cmd)
+{
+    return compute_call(END_CMD, TOKEN(cmd), NULL, 0, WORDS(0));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
+{
+    compute_call(BIND_PIPE, TOKEN(cmd), NULL, 0, WORDS(point, TOKEN(pipeline)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets(VkCommandBuffer cmd, VkPipelineBindPoint point,
+        VkPipelineLayout layout, uint32_t first, uint32_t n, const VkDescriptorSet *sets, uint32_t dynamics,
+        const uint32_t *offsets)
+{
+    (void)offsets;
+    require(n == 1 && sets && dynamics == 0, "unsupported descriptor binding");
+    compute_call(BIND_SET, TOKEN(cmd), NULL, 0, WORDS(point, TOKEN(layout), first, TOKEN(sets[0])));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdDispatch(VkCommandBuffer cmd, uint32_t x, uint32_t y, uint32_t z)
+{
+    compute_call(DISPATCH_DIRECT, TOKEN(cmd), NULL, 0, WORDS(x, y, z));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdDispatchIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset)
+{
+    compute_call(DISPATCH_INDIRECT, TOKEN(cmd), NULL, 0, WORDS(TOKEN(buffer), offset));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier(VkCommandBuffer cmd, VkPipelineStageFlags src,
+        VkPipelineStageFlags dst, VkDependencyFlags flags, uint32_t nmem, const VkMemoryBarrier *mem,
+        uint32_t nbuf, const VkBufferMemoryBarrier *b, uint32_t nimg, const VkImageMemoryBarrier *images)
+{
+    (void)mem;
+    (void)images;
+    require(!nmem && !nimg && nbuf == 1 && b && b->sType == VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER &&
+            !b->pNext, "unsupported pipeline barrier");
+    compute_call(BUFFER_BARRIER, TOKEN(cmd), NULL, 0, WORDS(src, dst, flags, b->srcAccessMask,
+                 b->dstAccessMask, b->srcQueueFamilyIndex, b->dstQueueFamilyIndex, TOKEN(b->buffer),
+                 b->offset, b->size));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkFence *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_FENCE_CREATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported fence");
+    return compute_call(CREATE_FENCE, TOKEN(device), out, 8, WORDS(info->flags));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence)
+{
+    require(count == 1 && info && info->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO && !info->pNext &&
+            !info->waitSemaphoreCount && !info->signalSemaphoreCount && info->commandBufferCount == 1 &&
+            info->pCommandBuffers, "unsupported queue submit");
+    for (struct mapping *m = active_maps; m; m = m->next)
+        copy_mapping(m, 0, m->size, 1);
+    return compute_call(QUEUE_SUBMIT, TOKEN(queue), NULL, 0, WORDS(TOKEN(info->pCommandBuffers[0]), TOKEN(fence)));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences,
+        VkBool32 all, uint64_t timeout)
+{
+    require(count == 1 && fences, "unsupported fence wait");
+    VkResult rc = compute_call(WAIT_FENCE, TOKEN(device), NULL, 0, WORDS(TOKEN(fences[0]), all, timeout));
+    if (rc == VK_SUCCESS)
+        for (struct mapping *m = active_maps; m; m = m->next) {
+            copy_mapping(m, 0, m->size, 1);
+            copy_mapping(m, 0, m->size, 0);
+        }
+    return rc;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyShaderModule(VkDevice device, VkShaderModule object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_SHADER, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_SET_LAYOUT, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyPipelineLayout(VkDevice device, VkPipelineLayout object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_PIPE_LAYOUT, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice device, VkPipeline object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_PIPE, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorPool(VkDevice device, VkDescriptorPool object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_DESC_POOL, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice device, VkCommandPool object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_CMD_POOL, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence object, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_FENCE, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
+}
+
+#define RESOLVE_COMPUTE_FUNCTIONS \
+    RESOLVE(vkCreateShaderModule); \
+    RESOLVE(vkCreateDescriptorSetLayout); \
+    RESOLVE(vkCreatePipelineLayout); \
+    RESOLVE(vkCreateComputePipelines); \
+    RESOLVE(vkCreateDescriptorPool); \
+    RESOLVE(vkAllocateDescriptorSets); \
+    RESOLVE(vkFreeDescriptorSets); \
+    RESOLVE(vkUpdateDescriptorSets); \
+    RESOLVE(vkCreateCommandPool); \
+    RESOLVE(vkAllocateCommandBuffers); \
+    RESOLVE(vkFreeCommandBuffers); \
+    RESOLVE(vkBeginCommandBuffer); \
+    RESOLVE(vkEndCommandBuffer); \
+    RESOLVE(vkCmdBindPipeline); \
+    RESOLVE(vkCmdBindDescriptorSets); \
+    RESOLVE(vkCmdDispatch); \
+    RESOLVE(vkCmdDispatchIndirect); \
+    RESOLVE(vkCmdPipelineBarrier); \
+    RESOLVE(vkCreateFence); \
+    RESOLVE(vkQueueSubmit); \
+    RESOLVE(vkWaitForFences); \
+    RESOLVE(vkDestroyShaderModule); \
+    RESOLVE(vkDestroyDescriptorSetLayout); \
+    RESOLVE(vkDestroyPipelineLayout); \
+    RESOLVE(vkDestroyPipeline); \
+    RESOLVE(vkDestroyDescriptorPool); \
+    RESOLVE(vkDestroyCommandPool); \
+    RESOLVE(vkDestroyFence);

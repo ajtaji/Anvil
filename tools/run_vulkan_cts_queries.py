@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run selected Vulkan CTS device-query, allocation or sampler cases against the signed Pi 4 endpoint.
+"""Run selected Vulkan CTS device, resource and compute cases against the signed Pi 4 endpoint.
 
 On Linux, start this program as the leased board starts vulkanCtsQueries.pi4.
-Supply the built dEQP executable and query-only libvulkan.so.1. Exit 1 reports
+Supply the built dEQP executable and transport libvulkan.so.1. Exit 1 reports
 CTS failures. Exit 2 reports a transport, coverage or infrastructure failure.
 """
 import argparse
@@ -60,12 +60,20 @@ def summarize(log, expected):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--deqp", type=Path, required=True)
-    ap.add_argument("--transport", type=Path, required=True, help="path to query-only libvulkan.so.1")
+    ap.add_argument("--transport", type=Path, required=True, help="path to transport libvulkan.so.1")
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "mappings", "indirect", "indirect-generated"), default="queries")
+    ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
+                    help="run half of the buffer cases per board session")
+    ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
+                    help="select a group of upstream indirect dispatch cases for a bounded board run")
     args = ap.parse_args()
+    if args.indirect_group and not args.suite.startswith("indirect"):
+        ap.error("--indirect-group requires an indirect suite")
+    if args.buffer_shard is not None and args.suite != "buffers":
+        ap.error("--buffer-shard requires --suite buffers")
     deqp = args.deqp.resolve(strict=True)
     lib = args.transport.resolve(strict=True)
     if lib.name != "libvulkan.so.1":
@@ -80,6 +88,32 @@ def main():
     elif args.suite == "samplers":
         cases = [f"dEQP-VK.api.object_management.{group}.sampler" for group in
                  ("single", "multiple_unique_resources", "multiple_shared_resources")]
+    elif args.suite == "buffers":
+        cases = [f"dEQP-VK.api.object_management.{group}.buffer_{kind}_{size}"
+                 for group in ("single", "multiple_unique_resources", "multiple_shared_resources")
+                 for kind in ("uniform", "storage") for size in ("small", "large")]
+        cases.extend(f"dEQP-VK.api.buffer.suballocation.create_buffer_{usage}_0"
+                     for usage in range(1, 256))
+        if args.buffer_shard is not None:
+            cases = cases[args.buffer_shard::2]
+    elif args.suite == "mappings":
+        prefix = "dEQP-VK.memory.mapping.suballocation."
+        cases = [prefix + shape + "." + operation
+                 for shape in ("full.33", "full.257", "sub.257.offset_17.size_31",
+                               "sub.4087.offset_129.size_255")
+                 for operation in ("simple", "remap", "flush", "subflush", "subflush_separate",
+                                   "subflush_overlapping", "invalidate", "subinvalidate",
+                                   "subinvalidate_separate", "subinvalidate_overlapping")]
+    elif args.suite.startswith("indirect"):
+        groups = {"short": ("single_invocation", "multiple_groups", "multiple_groups_multiple_invocations",
+                            "small_offset", "empty_command"),
+                  "large_offset": ("large_offset",),
+                  "large_offset_multiple_invocations": ("large_offset_multiple_invocations",),
+                  "multi": ("multi_dispatch", "multi_dispatch_reuse_command")}
+        path = "gen_in_compute" if args.suite == "indirect-generated" else "upload_buffer"
+        cases = [f"dEQP-VK.compute.indirect_dispatch.{path}." + name
+                 for group, names in groups.items() if not args.indirect_group or args.indirect_group == group
+                 for name in names]
     casefile = out / "cases.txt"
     log = out / "results.qpa"
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
@@ -107,7 +141,25 @@ def main():
         if not calls or int(calls.group(1)) < len(cases):
             raise ValueError("missing live sampler creation calls")
         print(calls.group(0))
+    if args.suite == "buffers":
+        calls = re.search(r"^Anvil buffer calls: (\d+) creates, (\d+) destroys, (\d+) requirements, (\d+) binds$",
+                          console_text, re.MULTILINE)
+        if not calls or min(map(int, calls.groups())) == 0:
+            raise ValueError("missing live buffer calls")
+        print(calls.group(0))
+    if args.suite == "mappings":
+        calls = re.search(r"^Anvil mapping calls: (\d+) maps, (\d+) unmaps, (\d+) reads, (\d+) writes, (\d+) flushes, (\d+) invalidations$",
+                          console_text, re.MULTILINE)
+        if not calls or min(map(int, calls.groups())) == 0:
+            raise ValueError("missing live mapping calls")
+        print(calls.group(0))
     counts = summarize(log, cases)
+    if args.suite.startswith("indirect"):
+        calls = re.search(r"^Anvil compute calls: (\d+) shader modules, (\d+) pipelines, (\d+) indirect commands, (\d+) submits, (\d+) fence waits$",
+                          console_text, re.MULTILINE)
+        if not calls or min(map(int, calls.groups())) < counts["Pass"]:
+            raise ValueError("missing live compute calls for passing CTS cases")
+        print(calls.group(0))
     print(f"{len(cases)} CTS cases: {counts['Pass']} passed, {counts['Fail']} failed")
     return int(bool(counts["Fail"]))
 
