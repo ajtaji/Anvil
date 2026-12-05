@@ -302,6 +302,30 @@ Procedure.i avkBufSlot(h.i)
   ProcedureReturn s
 EndProcedure
 
+Procedure.i avkBufferViewSlot(view.i)
+  Define s.i = avkTokenShape(view, #ANVIL_VK_TYPE_BUFFER_VIEW, #ANVIL_VK_MAX_BUFFER_VIEWS)
+  If s = 0 Or avkBufferViews[s]\device = 0 Or avkBufferViews[s]\generation <> avkTokenGen(view) : ProcedureReturn 0 : EndIf
+  ProcedureReturn s
+EndProcedure
+
+Procedure.i avkResolveTexelView(view.i, deviceSlot.i, descriptorType.i)
+  Define s.i = avkBufferViewSlot(view)
+  Define b.i, usage.i
+  If s = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkDevSlot(avkBufferViews[s]\device) <> deviceSlot : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  b = avkBufSlot(avkBufferViews[s]\buffer)
+  If b = 0 Or avkBufBound[b] = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If descriptorType = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+    usage = #VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT
+  ElseIf descriptorType = #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
+    usage = #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT
+  Else
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  If (avkBufUsage[b] & usage) = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  ProcedureReturn s
+EndProcedure
+
 Procedure.i avkShSlot(h.i)
   Define s.i
   s = avkTokenShape(h, #ANVIL_VK_TYPE_SHADER_MODULE, #ANVIL_VK_MAX_SHADER_MODULES)

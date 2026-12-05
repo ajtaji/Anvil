@@ -89,6 +89,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCmdSetViewport") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetViewport, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdUpdateBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdUpdateBuffer, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateBuffer, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreateBufferView") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateBufferView, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateCommandPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateCommandPool, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateComputePipelines") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateComputePipelines, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateDescriptorPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateDescriptorPool, domain) : EndIf
@@ -108,6 +109,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCreateSemaphore") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateSemaphore, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateShaderModule") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateShaderModule, domain) : EndIf
   If avkDispatchName(*pName, "vkDestroyBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyBuffer, domain) : EndIf
+  If avkDispatchName(*pName, "vkDestroyBufferView") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyBufferView, domain) : EndIf
   If avkDispatchName(*pName, "vkDestroyCommandPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyCommandPool, domain) : EndIf
   If avkDispatchName(*pName, "vkDestroyDescriptorPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyDescriptorPool, domain) : EndIf
   If avkDispatchName(*pName, "vkDestroyDescriptorSetLayout") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyDescriptorSetLayout, domain) : EndIf

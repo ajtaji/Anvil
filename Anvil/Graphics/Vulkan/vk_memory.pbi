@@ -41,6 +41,20 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; distinguishes a released binding from a resource that was never bound.
 #ANVIL_VK_RELEASED_BINDING = -1
 #ANVIL_VK_MAX_BUFFERS = 8
+#ANVIL_VK_MAX_BUFFER_VIEWS = 32
+#ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS = 65536
+#ANVIL_VK_TEXEL_BUFFER_ALIGNMENT = 4
+
+Structure AnvilVkBufferView
+  generation.i
+  device.i
+  buffer.i
+  format.i
+  offset.i
+  bytes.i
+EndStructure
+Global Dim avkBufferViews.AnvilVkBufferView[#ANVIL_VK_MAX_BUFFER_VIEWS + 1]
+
 Global Dim avkBufLive.a[#ANVIL_VK_MAX_BUFFERS + 1]
 Global Dim avkBufGen.i[#ANVIL_VK_MAX_BUFFERS + 1]
 Global Dim avkBufDev.i[#ANVIL_VK_MAX_BUFFERS + 1]

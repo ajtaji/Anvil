@@ -97,13 +97,30 @@ VKAPI_ATTR VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice device, VkDescripto
     return compute_call(FREE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), TOKEN(sets[0])));
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags)
+{
+    return compute_call(RESET_DESC_POOL, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), flags));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice device, uint32_t n, const VkWriteDescriptorSet *w,
         uint32_t copies, const VkCopyDescriptorSet *copy)
 {
-    (void)copy;
+    if (!n && copies == 1 && copy && copy->sType == VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET && !copy->pNext) {
+        compute_call(COPY_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(copy->srcSet), copy->srcBinding,
+                     copy->srcArrayElement, TOKEN(copy->dstSet), copy->dstBinding, copy->dstArrayElement, copy->descriptorCount));
+        return;
+    }
     require(n == 1 && w && !copies && w->sType == VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET && !w->pNext &&
-            w->descriptorCount == 1 && w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER &&
-            w->pBufferInfo, "unsupported descriptor update");
+            w->descriptorCount == 1, "unsupported descriptor update");
+    if (w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+        w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
+        require(w->pTexelBufferView != NULL, "missing texel buffer view");
+        compute_call(WRITE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(w->dstSet), w->dstBinding, w->dstArrayElement,
+                     w->descriptorType, TOKEN(w->pTexelBufferView[0]), 0, 0));
+        return;
+    }
+    require((w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) &&
+            w->pBufferInfo, "unsupported descriptor type");
     compute_call(WRITE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(w->dstSet), w->dstBinding, w->dstArrayElement,
                  w->descriptorType, TOKEN(w->pBufferInfo->buffer), w->pBufferInfo->offset, w->pBufferInfo->range));
 }
@@ -303,6 +320,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkCreateDescriptorPool); \
     RESOLVE(vkAllocateDescriptorSets); \
     RESOLVE(vkFreeDescriptorSets); \
+    RESOLVE(vkResetDescriptorPool); \
     RESOLVE(vkUpdateDescriptorSets); \
     RESOLVE(vkCreateCommandPool); \
     RESOLVE(vkAllocateCommandBuffers); \

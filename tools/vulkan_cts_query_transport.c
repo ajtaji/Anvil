@@ -32,7 +32,8 @@ enum operation {
     WRITE_MAPPING_MASKED, CREATE_VIEW, DESTROY_VIEW, CREATE_PASS, DESTROY_PASS,
     CREATE_FRAMEBUFFER, DESTROY_FRAMEBUFFER, CLEAR_COLOR_IMAGE, BEGIN_PASS, END_PASS,
     CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT,
-    FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS, FILL_BUFFER, UPDATE_BUFFER, BUFFER_WRITE_PROGRESS, COPY_BUFFER
+    FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS, FILL_BUFFER, UPDATE_BUFFER, BUFFER_WRITE_PROGRESS, COPY_BUFFER,
+    CREATE_BUFFER_VIEW, DESTROY_BUFFER_VIEW, RESET_DESC_POOL, COPY_SET
 };
 
 struct request {
@@ -64,6 +65,7 @@ static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
 static uint32_t fills, updates, buffer_copies, buffer_regions, board_writes[6];
+static uint32_t buffer_view_creates, buffer_view_destroys;
 static uint32_t buffer_creates, buffer_destroys, buffer_requirements, buffer_binds;
 
 __attribute__((destructor)) static void close_transport(void)
@@ -74,6 +76,8 @@ __attribute__((destructor)) static void close_transport(void)
                 sequence, format_queries);
         fprintf(stderr, "Anvil allocation calls: %u allocations, %u frees\n", allocations, frees);
         fprintf(stderr, "Anvil sampler calls: %u creates, %u destroys\n", sampler_creates, sampler_destroys);
+        if (buffer_view_creates || buffer_view_destroys)
+            fprintf(stderr, "Anvil buffer view calls: %u creates, %u destroys\n", buffer_view_creates, buffer_view_destroys);
         fprintf(stderr, "Anvil buffer calls: %u creates, %u destroys, %u requirements, %u binds\n",
                 buffer_creates, buffer_destroys, buffer_requirements, buffer_binds);
         fprintf(stderr, "Anvil compute calls: %u shader modules, %u pipelines, %u indirect commands, %u submits, %u fence waits\n",
@@ -552,6 +556,31 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice device, VkBuffer buffer, con
     exchange(req, NULL, 0, NULL);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateBufferView(VkDevice device, const VkBufferViewCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkBufferView *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported buffer view creation");
+    struct request req = {.operation = CREATE_BUFFER_VIEW, .handle = (uintptr_t)device,
+                          .a = info->flags, .b = info->format};
+    memcpy(req.data, &info->buffer, sizeof(info->buffer));
+    memcpy(req.data + 8, &info->offset, sizeof(info->offset));
+    memcpy(req.data + 16, &info->range, sizeof(info->range));
+    VkResult result = exchange(req, out, sizeof(*out), NULL);
+    if (result == VK_SUCCESS)
+        ++buffer_view_creates;
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyBufferView(VkDevice device, VkBufferView view, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    struct request req = {.operation = DESTROY_BUFFER_VIEW, .handle = (uintptr_t)device};
+    memcpy(req.data, &view, sizeof(view));
+    require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "buffer view destruction failed");
+    ++buffer_view_destroys;
+}
+
 VKAPI_ATTR void VKAPI_CALL vkGetBufferMemoryRequirements(VkDevice device, VkBuffer buffer,
         VkMemoryRequirements *out)
 {
@@ -595,6 +624,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkInvalidateMappedMemoryRanges);
     RESOLVE(vkCreateBuffer);
     RESOLVE(vkDestroyBuffer);
+    RESOLVE(vkCreateBufferView);
+    RESOLVE(vkDestroyBufferView);
     RESOLVE(vkGetBufferMemoryRequirements);
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
@@ -636,6 +667,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkInvalidateMappedMemoryRanges);
     RESOLVE(vkCreateBuffer);
     RESOLVE(vkDestroyBuffer);
+    RESOLVE(vkCreateBufferView);
+    RESOLVE(vkDestroyBufferView);
     RESOLVE(vkGetBufferMemoryRequirements);
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS

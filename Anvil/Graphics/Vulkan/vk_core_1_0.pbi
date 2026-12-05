@@ -832,6 +832,7 @@ EndStructure
 
 ; VkStructureType, the pipeline block.
 #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12
+#VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO = 13
 #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO = 15
 #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO = 16
 #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO = 18
@@ -1262,6 +1263,16 @@ Structure VkRenderPassBeginInfo Align #PB_Structure_AlignC
   renderArea.VkRect2D
   clearValueCount.l
   *pClearValues
+EndStructure
+
+Structure VkBufferViewCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  flags.l
+  buffer.i
+  format.l
+  offset.q
+  range.q
 EndStructure
 
 Structure VkBufferCreateInfo Align #PB_Structure_AlignC

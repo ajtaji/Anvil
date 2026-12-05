@@ -9,6 +9,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected shader.VkShaderModuleCreateInfo, binding.VkDescriptorSetLayoutBinding
   Protected dsl.VkDescriptorSetLayoutCreateInfo, layout.VkPipelineLayoutCreateInfo
   Protected pipe.VkComputePipelineCreateInfo, size.VkDescriptorPoolSize, pool.VkDescriptorPoolCreateInfo
+  Protected copy.VkCopyDescriptorSet
   Protected ai.VkDescriptorSetAllocateInfo, write.VkWriteDescriptorSet, info.VkDescriptorBufferInfo
   Protected cmdPool.VkCommandPoolCreateInfo, cmdAlloc.VkCommandBufferAllocateInfo, begin.VkCommandBufferBeginInfo
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
@@ -25,14 +26,14 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
     Case 32,34,36,38,40,45,48,49,54,55 : total=1
-    Case 31,41,42,44,46,47,50,52,56 : total=2
+    Case 31,41,42,44,46,47,50,52,56,93 : total=2
     Case 35
       If n<1 Or n>2 : ProcedureReturn -1 : EndIf
       total=n
     Case 57,58 : total=3
     Case 39,51 : total=4
     Case 33 : total=5
-    Case 43 : total=7
+    Case 43,94 : total=7
     Case 37 : total=8
     Case 53 : total=10
   EndSelect
@@ -87,10 +88,24 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 43
       write\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : write\dstSet=PeekI(data)
       write\dstBinding=PeekL(data+8) : write\dstArrayElement=PeekL(data+16) : write\descriptorCount=1
-      write\descriptorType=PeekL(data+24) : write\pBufferInfo=@info
-      If write\descriptorType<>#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : ProcedureReturn -1 : EndIf
-      info\buffer=PeekI(data+32) : info\offset=PeekQ(data+40) : info\range=PeekQ(data+48)
+      write\descriptorType=PeekL(data+24)
+      If avkIsTexelDescriptor(write\descriptorType)
+        write\pTexelBufferView=data+32
+      ElseIf write\descriptorType=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or write\descriptorType=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+        write\pBufferInfo=@info
+        info\buffer=PeekI(data+32) : info\offset=PeekQ(data+40) : info\range=PeekQ(data+48)
+      Else
+        ProcedureReturn -1
+      EndIf
       vkUpdateDescriptorSets(token,1,@write,0,0)
+    Case 93
+      rc=vkResetDescriptorPool(token,PeekI(data),PeekL(data+8))
+    Case 94
+      copy\sType=#VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET
+      copy\srcSet=PeekI(data) : copy\srcBinding=PeekL(data+8) : copy\srcArrayElement=PeekL(data+16)
+      copy\dstSet=PeekI(data+24) : copy\dstBinding=PeekL(data+32) : copy\dstArrayElement=PeekL(data+40)
+      copy\descriptorCount=PeekL(data+48)
+      vkUpdateDescriptorSets(token,0,0,1,@copy)
     Case 44
       cmdPool\sType=#VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : cmdPool\flags=PeekL(data) : cmdPool\queueFamilyIndex=PeekL(data+8)
       rc=vkCreateCommandPool(token,@cmdPool,0,@obj) : bytes=8

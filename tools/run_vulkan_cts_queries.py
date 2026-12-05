@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "buffer-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "buffer-views", "buffer-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -106,6 +106,10 @@ def main():
     elif args.suite == "samplers":
         cases = [f"dEQP-VK.api.object_management.{group}.sampler" for group in
                  ("single", "multiple_unique_resources", "multiple_shared_resources")]
+    elif args.suite == "buffer-views":
+        cases = [f"dEQP-VK.api.object_management.{group}.buffer_view_{kind}_r8g8b8a8_unorm"
+                 for group in ("single", "multiple_unique_resources", "multiple_shared_resources")
+                 for kind in ("uniform", "storage")]
     elif args.suite == "buffers":
         cases = [f"dEQP-VK.api.object_management.{group}.buffer_{kind}_{size}"
                  for group in ("single", "multiple_unique_resources", "multiple_shared_resources")
@@ -181,6 +185,11 @@ def main():
         calls = re.search(r"^Anvil sampler calls: (\d+) creates, (\d+) destroys$", console_text, re.MULTILINE)
         if not calls or int(calls.group(1)) < len(cases):
             raise ValueError("missing live sampler creation calls")
+        print(calls.group(0))
+    if args.suite == "buffer-views":
+        calls = re.search(r"^Anvil buffer view calls: (\d+) creates, (\d+) destroys$", console_text, re.MULTILINE)
+        if not calls or int(calls.group(1)) < len(cases) or calls.group(1) != calls.group(2):
+            raise ValueError("missing or unbalanced buffer view calls")
         print(calls.group(0))
     if args.suite == "buffers":
         calls = re.search(r"^Anvil buffer calls: (\d+) creates, (\d+) destroys, (\d+) requirements, (\d+) binds$",

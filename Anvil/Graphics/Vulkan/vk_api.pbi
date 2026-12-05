@@ -981,6 +981,8 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   dimension = avkBackendMaxImageDimension2D()
   *pProperties\limits\maxImageDimension2D = dimension
   *pProperties\limits\maxImageArrayLayers = 1
+  *pProperties\limits\maxTexelBufferElements = #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS
+  *pProperties\limits\minTexelBufferOffsetAlignment = #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
   *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
@@ -1331,6 +1333,73 @@ Procedure vkDestroyBuffer(device.i, buffer.i, *pAllocator)
     ProcedureReturn
   EndIf
   AnvilVkBufferDestroy(device, buffer)
+EndProcedure
+
+Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator, *out)
+  Define d.i, b.i, s.i, bytes.i, available.i, texelBytes.i
+  If *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  PokeI(*out, #VK_NULL_HANDLE)
+  If *ci = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *ci\sType <> #VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS Or avkNoPNext(*ci\pNext) <> #VK_SUCCESS Or *ci\flags <> 0
+    ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
+  EndIf
+  d = avkDevSlot(device)
+  b = avkBufSlot(*ci\buffer)
+  If d = 0 Or b = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkBufDev[b] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  If avkBufBound[b] = 0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  If (avkBufUsage[b] & (#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) = 0
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  Select *ci\format
+    Case #VK_FORMAT_R8_UNORM : texelBytes = 1
+    Case #VK_FORMAT_R8G8_UNORM : texelBytes = 2
+    Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_A8B8G8R8_UNORM_PACK32, #VK_FORMAT_R32_SFLOAT : texelBytes = 4
+    Case #VK_FORMAT_B8G8R8A8_UNORM
+      If avkBufUsage[b] & #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+      texelBytes = 4
+    Default : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+  EndSelect
+  If *ci\offset < 0 Or *ci\offset >= avkBufSize[b] Or *ci\offset % #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT <> 0
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  available = avkBufSize[b] - *ci\offset
+  bytes = *ci\range
+  If bytes = #VK_WHOLE_SIZE
+    bytes = available - (available % texelBytes)
+  ElseIf bytes <= 0 Or bytes > available Or bytes % texelBytes <> 0
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  If bytes / texelBytes > #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  For s = 1 To #ANVIL_VK_MAX_BUFFER_VIEWS
+    If avkBufferViews[s]\device = 0
+      avkBufferViews[s]\generation = avkNextGen(avkBufferViews[s]\generation)
+      avkBufferViews[s]\device = device
+      avkBufferViews[s]\buffer = *ci\buffer
+      avkBufferViews[s]\format = *ci\format
+      avkBufferViews[s]\offset = *ci\offset
+      avkBufferViews[s]\bytes = bytes
+      PokeI(*out, avkToken(#ANVIL_VK_TYPE_BUFFER_VIEW, s, avkBufferViews[s]\generation))
+      ProcedureReturn #VK_SUCCESS
+    EndIf
+  Next
+  ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS
+EndProcedure
+
+Procedure vkDestroyBufferView(device.i, view.i, *pAllocator)
+  Define s.i
+  If view = #VK_NULL_HANDLE Or avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS : ProcedureReturn : EndIf
+  s = avkBufferViewSlot(view)
+  If s = 0
+    avkFault(#ANVIL_VK_ERR_HANDLE, "vkDestroyBufferView requires a live buffer view.")
+    ProcedureReturn
+  EndIf
+  If avkBufferViews[s]\device <> device
+    avkFault(#ANVIL_VK_ERR_OWNER, "vkDestroyBufferView requires the device that created the view.")
+    ProcedureReturn
+  EndIf
+  avkBufferViews[s]\device = 0
 EndProcedure
 
 Procedure vkGetBufferMemoryRequirements(device.i, buffer.i, *pMemoryRequirements.VkMemoryRequirements)

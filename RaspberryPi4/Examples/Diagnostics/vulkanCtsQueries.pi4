@@ -66,6 +66,7 @@ Procedure.i cqDispatch()
   Protected Dim second.q[110]
   Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
   Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
+  Protected view.VkBufferViewCreateInfo
   Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo, buffer.VkBufferCreateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
@@ -209,6 +210,19 @@ Procedure.i cqDispatch()
       EndSelect
       dest = #CQ_REPORT+36+(op-20)*4
       PokeL(dest,PeekL(dest)+1)
+    Case 91,92
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      If op = 91
+        view\sType = #VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO
+        view\flags = a : view\format = b : view\buffer = PeekI(req+40)
+        view\offset = PeekQ(req+48) : view\range = PeekQ(req+56)
+        rc = vkCreateBufferView(token,@view,0,@obj)
+        PokeI(out,obj) : bytes = 8
+      Else
+        obj = PeekI(req+40)
+        vkDestroyBufferView(token,obj,0)
+        If avkBufferViewSlot(obj) <> 0 : rc = #ANVIL_VK_ERR_STATE : EndIf
+      EndIf
     Case 24,25
       If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
       obj=PeekI(req+40)
@@ -258,7 +272,7 @@ Procedure.i cqDispatch()
       Else
         rc=vkInvalidateMappedMemoryRanges(token,a,@ranges[0])
       EndIf
-    Case 30 To 58
+    Case 30 To 58,93,94
       ProcedureReturn cqComputeRequest(op,token,req,reply)
     Case 59 To 69,85,86,90
       ProcedureReturn cqImageRequest(op,token,req,reply)

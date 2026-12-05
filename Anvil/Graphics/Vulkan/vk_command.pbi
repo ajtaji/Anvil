@@ -4087,6 +4087,11 @@ Procedure.i AnvilVkDeviceDestroy(device.i)
   If avkDevSamplerCount[d] <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyDevice still owns live samplers. Destroy them before destroying the device.")
   EndIf
+  For i = 1 To #ANVIL_VK_MAX_BUFFER_VIEWS
+    If avkBufferViews[i]\device = device
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyDevice still owns a live buffer view.")
+    EndIf
+  Next
   If *avkDeviceChildGuard <> 0
     rc = avkDeviceChildGuard(device)
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
