@@ -77,6 +77,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   pushWord.l[4]
   instanceCount.i
   firstInstance.i
+  indirectBuffer.i
+  indirectOffset.i
 EndStructure
 
 #ANVIL_VK_OP_NONE = 0
@@ -243,7 +245,7 @@ Global avkRecordedDrawFreeHead.i = 0
 Global avkRecordedDrawFreeCount.i = 0
 Global avkRecordedDrawPoolReady.i = 0
 
-Declare.i avkDrawListPreflight(c.i)
+Declare.i avkDrawListPreflight(c.i, *resolvedCount)
 Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
@@ -309,14 +311,14 @@ EndProcedure
 ; non-empty draw. Returns its positive slot, zero for a zero-vertex or
 ; zero-instance no-op, or -1 when the aggregate pool refuses the draw. No pool or
 ; command-buffer field changes on either non-success path.
-Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i, viewportY.i, viewportW.i, viewportH.i, scissorX.i, scissorY.i, scissorW.i, scissorH.i, indexBuffer.i, indexOffset.i, indexType.i, instanceCount.i, firstInstance.i, baseVertex.i)
+Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i, viewportY.i, viewportW.i, viewportH.i, scissorX.i, scissorY.i, scissorW.i, scissorH.i, indexBuffer.i, indexOffset.i, indexType.i, instanceCount.i, firstInstance.i, baseVertex.i, indirectBuffer.i, indirectOffset.i)
   Define s.i
   Define nextFree.i
   Define k.i
   If c < 1 Or c > #ANVIL_VK_MAX_COMMAND_BUFFERS Or vertexCount < 0 Or firstVertex < 0 Or instanceCount < 0 Or firstInstance < 0
     ProcedureReturn -1
   EndIf
-  If vertexCount = 0 Or instanceCount = 0 : ProcedureReturn 0 : EndIf
+  If indirectBuffer = 0 And (vertexCount = 0 Or instanceCount = 0) : ProcedureReturn 0 : EndIf
   avkRecordedDrawPoolInit()
   If avkCbDrawCount[c] < 0 Or avkCbDrawCount[c] >= #ANVIL_VK_MAX_RECORDED_DRAWS
     ProcedureReturn -1
@@ -344,6 +346,8 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\indexOffset = indexOffset
   avkRecordedDraw[s]\indexType = indexType
   avkRecordedDraw[s]\baseVertex = baseVertex
+  avkRecordedDraw[s]\indirectBuffer = indirectBuffer
+  avkRecordedDraw[s]\indirectOffset = indirectOffset
   avkRecordedDraw[s]\pushBytes = 0
   If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
     avkRecordedDraw[s]\pushBytes = #ANVIL_VK_PUSH_BYTES
@@ -397,6 +401,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, x.i, y.i, w.i, h.i, bgra.i)
   nextFree = avkRecordedDraw[s]\next
   avkRecordedDraw[s]\next = 0
   avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
+  avkRecordedDraw[s]\indirectBuffer = 0 : avkRecordedDraw[s]\indirectOffset = 0
   avkRecordedDraw[s]\pipeline = 0 : avkRecordedDraw[s]\descriptorSet = 0
   avkRecordedDraw[s]\firstVertex = 0 : avkRecordedDraw[s]\vertexCount = 0
   avkRecordedDraw[s]\instanceCount = 0 : avkRecordedDraw[s]\firstInstance = 0 : avkRecordedDraw[s]\baseVertex = 0
@@ -2340,9 +2345,23 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  SUBMISSION
 ; ----------------------------------------------------------------------
+Procedure avkIndirectDrawReferences(c.i, delta.i)
+  Define slot.i = avkCbDrawHead[c]
+  Define b.i
+  While slot <> 0
+    If avkRecordedDraw[slot]\indirectBuffer <> 0
+      b = avkBufSlot(avkRecordedDraw[slot]\indirectBuffer)
+      avkBufInFlight[b] = avkBufInFlight[b] + delta
+      avkMemInFlight[avkBufMemSlot[b]] = avkMemInFlight[avkBufMemSlot[b]] + delta
+    EndIf
+    slot = avkRecordedDraw[slot]\next
+  Wend
+EndProcedure
+
 Procedure avkFlightRetain(c.i)
   Define k.i
   Define s.i
+  avkIndirectDrawReferences(c, 1)
   k = 0
   While k < avkCbRefCount[c]
     s = avkRefSlot[avkRefIndex(c, k)]
@@ -2355,6 +2374,7 @@ EndProcedure
 Procedure avkFlightReleaseRefs(c.i)
   Define k.i
   Define s.i
+  avkIndirectDrawReferences(c, -1)
   avkDrawListRelease(c)
   avkRenderClearRelease()
   avkCopyBufferRelease(c)
@@ -2682,7 +2702,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define f.i
   Define o.i
   Define job.i
-  Define clears.i
+  Define clears.i, resolvedDraws.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -3026,7 +3046,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   ; changes command/fence/resource state. A stale object is an application
   ; state error, not a device loss discovered after the flight has begun.
   If avkCbDrawCount[c] > 0
-    job = avkDrawListPreflight(c)
+    job = avkDrawListPreflight(c, @resolvedDraws)
     If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
   EndIf
   If copies > 0
@@ -3541,7 +3561,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkRenderClearRetain(c)
   avkCopyBufferRetain(c)
   avkSubmitCount = avkSubmitCount + 1
-  If avkCbDrawCount[c] > 0
+  If resolvedDraws > 0
     avkBackendRefusalCode = 0
     job = avkDrawListSubmit()
     If job = #ANVIL_VK_JOB_REFUSED And avkBackendRefusalCode < 0

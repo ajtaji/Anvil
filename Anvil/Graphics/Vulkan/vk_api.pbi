@@ -979,6 +979,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
   *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
   *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_DEVICE_MEMORY_LIMIT
+  If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0 : *pProperties\limits\maxDrawIndirectCount = 1 : EndIf
   *pProperties\limits\maxSamplerAllocationCount = #ANVIL_VK_DEVICE_SAMPLER_LIMIT
   *pProperties\limits\bufferImageGranularity = avkBackendImageAlignment()
   *pProperties\limits\maxBoundDescriptorSets = 1
@@ -1865,6 +1866,14 @@ EndProcedure
 
 Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.l, firstInstance.i)
   AnvilVkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)
+EndProcedure
+
+Procedure vkCmdDrawIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
+  avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,0)
+EndProcedure
+
+Procedure vkCmdDrawIndexedIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
+  avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,1)
 EndProcedure
 
 Procedure vkCmdEndRenderPass(commandBuffer.i)

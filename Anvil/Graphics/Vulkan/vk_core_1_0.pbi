@@ -766,13 +766,29 @@ Structure VkFenceCreateInfo Align #PB_Structure_AlignC
   flags.l
 EndStructure
 
-; Three VkDeviceSize members; 24 bytes with eight-byte alignment on AArch64.
+; Binary layouts consumed by indirect draw and dispatch commands.
+Structure VkDrawIndirectCommand Align #PB_Structure_AlignC
+  vertexCount.l
+  instanceCount.l
+  firstVertex.l
+  firstInstance.l
+EndStructure
+
+Structure VkDrawIndexedIndirectCommand Align #PB_Structure_AlignC
+  indexCount.l
+  instanceCount.l
+  firstIndex.l
+  vertexOffset.l
+  firstInstance.l
+EndStructure
+
 Structure VkDispatchIndirectCommand Align #PB_Structure_AlignC
   x.l
   y.l
   z.l
 EndStructure
 
+; Three VkDeviceSize members, 24 bytes with eight-byte alignment on AArch64.
 Structure VkBufferCopy Align #PB_Structure_AlignC
   srcOffset.q
   dstOffset.q
