@@ -28,6 +28,7 @@ Procedure.i SharedClearStateMain()
   Define rpbi.VkRenderPassBeginInfo
   Define ca.VkClearAttachment
   Define cr.VkClearRect
+  Define Dim rects.VkClearRect[2]
   Define fci.VkFenceCreateInfo
   Define si.VkSubmitInfo
   Define inst.i, phys.i, dev.i, queue.i, pool.i, cmd.i
@@ -186,12 +187,34 @@ Procedure.i SharedClearStateMain()
   If vkWaitForFences(dev, 1, @fence, 1, 1000000000) <> #VK_SUCCESS : ProcedureReturn 25 : EndIf
   If PeekL(AnvilVkImageAddress(img)) <> beforePixel : ProcedureReturn 26 : EndIf
 
-  ; Out-of-bounds geometry fails at recording, before a backend call.
+  rects[0]\rect\offset\x=2 : rects[0]\rect\extent\width=3 : rects[0]\rect\extent\height=2 : rects[0]\layerCount=1
+  rects[1]\rect\offset\y=3 : rects[1]\rect\extent\width=1 : rects[1]\rect\extent\height=4 : rects[1]\layerCount=1
+  vkResetCommandBuffer(cmd,0) : vkBeginCommandBuffer(cmd,@bi)
+  vkCmdBeginRenderPass(cmd,@rpbi,#VK_SUBPASS_CONTENTS_INLINE)
+  vkCmdClearAttachments(cmd,1,@ca,2,@rects[0])
+  vkCmdEndRenderPass(cmd)
+  If vkEndCommandBuffer(cmd)<>#VK_SUCCESS : ProcedureReturn 35 : EndIf
+  vkResetFences(dev,1,@fence) : AnvilVkTestBackendHold(1)
+  If vkQueueSubmit(queue,1,@si,fence)<>#VK_SUCCESS : ProcedureReturn 36 : EndIf
+  *list=AnvilVkLastDrawList()
+  *first=*list\draws : *second=*list\draws+SizeOf(AnvilVkBackendDraw)
+  If *list\drawCount<>2 Or *first\clearRectX<>2 Or *first\clearRectW<>3 Or *second\clearRectY<>3 Or *second\clearRectH<>4 : ProcedureReturn 37 : EndIf
+  AnvilVkTestBackendHold(0)
+  If vkWaitForFences(dev,1,@fence,1,1000000000)<>#VK_SUCCESS : ProcedureReturn 38 : EndIf
+
+  Define range.VkImageSubresourceRange
+  range\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : range\levelCount=1 : range\layerCount=1
+  vkResetCommandBuffer(cmd,0) : vkBeginCommandBuffer(cmd,@bi)
+  vkCmdBeginRenderPass(cmd,@rpbi,#VK_SUBPASS_CONTENTS_INLINE)
+  vkCmdClearColorImage(cmd,img,#VK_IMAGE_LAYOUT_GENERAL,@ca\clearValue[0],1,@range)
+  If AnvilVkCommandBufferState(cmd)<>#ANVIL_VK_CB_INVALID Or AnvilVkFaultCode()<>#ANVIL_VK_ERR_STATE : ProcedureReturn 39 : EndIf
+
+  ; An invalid later rectangle invalidates the recording before submission.
   beforeCalls = AnvilVkTestBackendCalls()
-  cr\rect\offset\x = 7 : cr\rect\extent\width = 2
+  rects[1]\rect\offset\x=7 : rects[1]\rect\extent\width=2
   vkResetCommandBuffer(cmd, 0) : vkBeginCommandBuffer(cmd, @bi)
   vkCmdBeginRenderPass(cmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
-  vkCmdClearAttachments(cmd, 1, @ca, 1, @cr)
+  vkCmdClearAttachments(cmd, 1, @ca, 2, @rects[0])
   vkCmdEndRenderPass(cmd)
   rc = vkEndCommandBuffer(cmd)
   If rc <> #ANVIL_VK_ERR_ARGS Or AnvilVkTestBackendCalls() <> beforeCalls Or PeekL(AnvilVkImageAddress(img)) <> beforePixel : ProcedureReturn 27 : EndIf

@@ -716,9 +716,10 @@ CompilerEndIf
   If vipWord(36) <> 1 : ProcedureReturn vipFinish(#VIP_ERR_PACKET, vipWord(36)) : EndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   ; Save the raw UIF words from the first pass, then LOAD and modify a
-  ; small rectangle. Check every texel, including those outside the rectangle.
+  ; pair of rectangles. Check every texel, including those outside both.
   Define x.i,y.i,expected.i,at.i,loadCmd.i,loadFence.i
-  Define clear.VkClearAttachment, rect.VkClearRect
+  Define clear.VkClearAttachment
+  Define Dim rects.VkClearRect[2]
   For i=0 To #VIP_W*#VIP_H-1 : vipOriginal[i]=PeekL(imgAddr+i*4) : Next
   att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : att\initialLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
   rc=vkCreateRenderPass(vipDev,@rpci,0,@vipLoadPass)
@@ -730,8 +731,10 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   rpbi\renderPass=vipLoadPass : rpbi\clearValueCount=0 : rpbi\pClearValues=0
   vkCmdBeginRenderPass(loadCmd,@rpbi,#VK_SUBPASS_CONTENTS_INLINE)
   clear\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : clear\clearValue[2]=$3F800000 : clear\clearValue[3]=$3F800000
-  rect\rect\extent\width=8 : rect\rect\extent\height=8 : rect\layerCount=1
-  vkCmdClearAttachments(loadCmd,1,@clear,1,@rect)
+  rects[0]\rect\extent\width=8 : rects[0]\rect\extent\height=8 : rects[0]\layerCount=1
+  rects[1]\rect\offset\x=110 : rects[1]\rect\offset\y=114
+  rects[1]\rect\extent\width=12 : rects[1]\rect\extent\height=6 : rects[1]\layerCount=1
+  vkCmdClearAttachments(loadCmd,1,@clear,2,@rects[0])
   vkCmdEndRenderPass(loadCmd)
   rc=vkEndCommandBuffer(loadCmd)
   If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
@@ -747,7 +750,7 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
     For x=0 To #VIP_W-1
       at=AnvilVkV3dTextureUifOffset(x,y,#VIP_H)
       expected=vipOriginal[at/4] & $FFFFFFFF
-      If x<8 And y<8 : expected=$FFFF0000 : EndIf
+      If (x<8 And y<8) Or (x>=110 And x<122 And y>=114 And y<120) : expected=$FFFF0000 : EndIf
       If (PeekL(imgAddr+at) & $FFFFFFFF)<>expected : bad=bad+1 : EndIf
     Next
   Next

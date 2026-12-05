@@ -1563,17 +1563,20 @@ EndProcedure
 ; The portable recorder folds an early whole clear into the load operation or
 ; appends an ordered rectangle clear when the backend advertises that path.
 Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachments.VkClearAttachment, rectCount.i, *pRects.VkClearRect)
-  Define c.i
+  Define c.i, i.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearAttachments was given a stale VkCommandBuffer (Anvil code -20002, invalid handle); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If attachmentCount <> 1 Or *pAttachments = 0 Or rectCount <> 1 Or *pRects = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires exactly one colour attachment and one rectangle (Anvil code -20005, unsupported array); no clear was recorded.")
+  If attachmentCount <> 1 Or *pAttachments = 0 Or rectCount < 1 Or rectCount > $FFFFFFFF Or *pRects = 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires one colour attachment and a nonempty rectangle array.")
     ProcedureReturn
   EndIf
-  AnvilVkCmdClearAttachments(commandBuffer, *pAttachments, *pRects)
+  For i=0 To rectCount-1
+    AnvilVkCmdClearAttachments(commandBuffer, *pAttachments, *pRects + i*SizeOf(VkClearRect))
+    If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn : EndIf
+  Next
 EndProcedure
 
 ; The granularity is a performance hint for the render-pass configuration.

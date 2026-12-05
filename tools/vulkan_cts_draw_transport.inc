@@ -89,7 +89,14 @@ VKAPI_ATTR void VKAPI_CALL vkCmdEndRenderPass(VkCommandBuffer cmd)
 VKAPI_ATTR void VKAPI_CALL vkCmdClearAttachments(VkCommandBuffer cmd, uint32_t count,
         const VkClearAttachment *attachments, uint32_t rect_count, const VkClearRect *rects)
 {
-    require(count == 1 && attachments && rect_count == 1 && rects, "unsupported attachment clear ranges");
+    require(count == 1 && attachments && rect_count && rects, "unsupported attachment clear ranges");
+    if (rect_count > 1) {
+        uint64_t color[2];
+        memcpy(color, &attachments->clearValue, sizeof(color));
+        image_regions(CLEAR_ATTACHMENT_RECTS, cmd, color[0], color[1], attachments->aspectMask,
+                      attachments->colorAttachment, 0, rect_count, rects, sizeof(*rects));
+        return;
+    }
     const VkClearColorValue *value = &attachments->clearValue.color;
     compute_call(CLEAR_ATTACHMENTS, TOKEN(cmd), NULL, 0, WORDS(attachments->aspectMask, attachments->colorAttachment,
                  value->uint32[0], value->uint32[1], value->uint32[2], value->uint32[3],

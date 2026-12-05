@@ -2273,8 +2273,8 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearColorImage was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdClearColorImage was called on a command buffer that is not recording (Anvil code -20004, wrong command buffer state); call vkBeginCommandBuffer first.")
+  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING Or avkCbRpActive[c] <> 0
+    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdClearColorImage requires a recording command buffer outside a render pass.")
     ProcedureReturn
   EndIf
   s = avkImgSlot(image)
