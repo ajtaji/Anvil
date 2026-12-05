@@ -2937,8 +2937,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> readbackGroup
         readbackGroups = readbackGroups + 1
       EndIf
-    ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER And avkOpSourcePitch[o] <> 0
-      privateComputeBarrier = privateComputeBarrier + 1
+    ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
+      If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a recorded buffer memory barrier now names a stale, unbound or wrong-device buffer or range (Anvil code -20004, stale barrier resource); no transfer was submitted.")
+      EndIf
+      If avkOpSourcePitch[o] <> 0 : privateComputeBarrier = privateComputeBarrier + 1 : EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER
       bufferCopies = bufferCopies + 1
     EndIf
@@ -3519,7 +3522,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
-  If bufferCopies > 0 Or privateComputeBarrier > 0
+  If bufferCopies > 0
     o = avkCbOpHead[c]
     While o <> 0
       If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER
@@ -3536,10 +3539,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER
         If avkTransferBufferResolve(avkOpBuffer[o], d, #VK_BUFFER_USAGE_TRANSFER_DST_BIT, avkOpBufferOffset[o], avkOpSourceBytes[o], @destinationBase) = 0
           ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a recorded buffer update now names a stale, unbound or wrong-device destination (Anvil code -20004, stale resource); no transfer was submitted.")
-        EndIf
-      ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
-        If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
-          ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a recorded buffer memory barrier now names a stale, unbound or wrong-device buffer or range (Anvil code -20004, stale barrier resource); no transfer was submitted.")
         EndIf
       EndIf
       o = avkOpNext[o]

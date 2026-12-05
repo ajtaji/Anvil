@@ -764,11 +764,17 @@ EndProcedure
 ;  a9f412a6; keeping the former argument-record surrogate here would now
 ;  make this API needlessly source-incompatible with Vulkan.
 ; ----------------------------------------------------------------------
-Procedure.i avkHostTransferAccess(stages.i,access.i)
-  If (access & (~(#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT))) <> 0 : ProcedureReturn 0 : EndIf
-  If (access & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT)) And (stages & #VK_PIPELINE_STAGE_HOST_BIT)=0 : ProcedureReturn 0 : EndIf
-  If (access & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (stages & #VK_PIPELINE_STAGE_TRANSFER_BIT)=0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn 1
+Procedure.i avkHostTransferAccess(stages.i, access.i)
+  ; Generic memory access selects the reads and writes available at the
+  ; specified stages. ALL_COMMANDS includes device transfer operations.
+  Protected allowed.i = #VK_ACCESS_MEMORY_READ_BIT | #VK_ACCESS_MEMORY_WRITE_BIT
+  If stages & #VK_PIPELINE_STAGE_HOST_BIT
+    allowed = allowed | #VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
+    allowed = allowed | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT
+  EndIf
+  ProcedureReturn Bool((access & (~allowed)) = 0)
 EndProcedure
 
 Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, dependencyFlags.i, memoryBarrierCount.i, *pMemoryBarriers, bufferMemoryBarrierCount.i, *pBufferMemoryBarriers, imageMemoryBarrierCount.i, *pImageMemoryBarriers.VkImageMemoryBarrier)
@@ -834,7 +840,7 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "transfer-scoped global and buffer barriers require a command buffer outside a render pass (Anvil code -20005, unsupported render-pass dependency).")
       ProcedureReturn
     EndIf
-    If (srcStageMask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT))) <> 0 Or (dstStageMask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT))) <> 0
+    If ((srcStageMask | dstStageMask) & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))) <> 0
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "global and buffer memory barriers currently synchronize only the ordered transfer stage (Anvil code -20005, unsupported stage scope).")
       ProcedureReturn
     EndIf
