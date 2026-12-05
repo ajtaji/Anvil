@@ -246,6 +246,7 @@ EndProcedure
 #ANVIL_VK_CAP_VERTEX_NORM8 = $4000000
 #ANVIL_VK_CAP_COMPUTE = $8000000
 #ANVIL_VK_CAP_VERTEX_NORM16 = $10000000
+#ANVIL_VK_CAP_VERTEX_FLOAT16 = $20000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -253,6 +254,7 @@ EndProcedure
 #ANVIL_VK_VERTEX_SNORM8 = 2
 #ANVIL_VK_VERTEX_UNORM16 = 3
 #ANVIL_VK_VERTEX_SNORM16 = 4
+#ANVIL_VK_VERTEX_FLOAT16 = 5
 
 ; Target-neutral closed-draw blend semantics. A backend maps these values to
 ; its own packet vocabulary; V3D blend-factor numbers never cross this seam.

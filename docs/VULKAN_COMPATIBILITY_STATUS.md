@@ -7,6 +7,23 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 half-float vertex inputs
+
+V3D fetches one through four binary16 components per attribute and delivers
+floating-point shader inputs. In capture 40, a single instanced draw read
+four-component positions, three-component colors, scalar X translation and
+two-component Y scale. Eight pixel probes matched, including alpha one for
+the RGB colors. The buffer guards held and V3D completed one bin and one
+render job. To check the [board report](evidence/pi4-half-float-vertex-20261204/draw.bin),
+run `python tools/vulkan_instanced_triangle_proof_check.py --half-float`
+with its path.
+
+Capture 41 ran the [190 upstream device queries](evidence/pi4-half-float-vertex-20261204/results.qpa.gz)
+against the new code in RAM on monitor build 519. All four formats gained
+`VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT`. R16, RG16 and RGBA16 SFLOAT still lack
+required image and texel-buffer operations. RGB16 SFLOAT has no mandatory
+mask in this CTS revision. The result remains 137 passes and 53 failures.
+
 ## Installed Raspberry Pi 4 build 519
 
 The physical Pi 4 booted build 519 on December 4, 2026. The 6,920,608-byte

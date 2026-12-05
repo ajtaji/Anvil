@@ -1,0 +1,43 @@
+XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
+#VIP_SCALAR_TRANSLATION = 1
+#VIP_FLOAT16 = 1
+#VIP_PACKED_BYTES = 2
+#VIP_PACKED_POSITION_FORMAT = #VK_FORMAT_R16G16B16A16_SFLOAT
+#VIP_PACKED_COLOR_FORMAT = #VK_FORMAT_R16G16B16_SFLOAT
+#VIP_PACKED_X_FORMAT = #VK_FORMAT_R16_SFLOAT
+#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SFLOAT
+#VIP_PACKED_FIRST_PIXEL = $FFBF2040
+#VIP_PACKED_SECOND_PIXEL = $FF309F60
+
+Procedure vipFillHalfVertices(base.i)
+  Protected i.i, addr.i
+  For i = 0 To 2
+    addr = base + 4 + i * 10
+    PokeW(addr + 4, $3C00) : PokeW(addr + 6, $3C00) ; Z and W = 1
+    Select i
+      Case 0 : PokeW(addr, $B800) : PokeW(addr + 2, $B800) ; (-0.5,-0.5)
+      Case 1 : PokeW(addr, $3800) : PokeW(addr + 2, $B800) ; ( 0.5,-0.5)
+      Case 2 : PokeW(addr, 0) : PokeW(addr + 2, $3800)     ; ( 0.0, 0.5)
+    EndSelect
+  Next
+EndProcedure
+
+Procedure vipFillHalfInstances(base.i)
+  Protected i.i, addr.i
+  For i = 0 To 1
+    addr = base + 2 + i * 22
+    If i = 0
+      ; RGB (0.75, 0.125, 0.25), translate X by -0.5.
+      PokeW(addr + 2, $3A00) : PokeW(addr + 4, $3000) : PokeW(addr + 6, $3400)
+      PokeW(addr + 10, $B800)
+    Else
+      ; RGB (0.1875, 0.625, 0.375), translate X by +0.5.
+      PokeW(addr + 2, $3200) : PokeW(addr + 4, $3900) : PokeW(addr + 6, $3600)
+      PokeW(addr + 10, $3800)
+    EndIf
+    PokeW(addr + 8, 0) ; an accidental fourth color fetch would make alpha zero
+    PokeW(addr + 14, 0) : PokeW(addr + 16, $3733) ; Y scale about 0.45
+  Next
+EndProcedure
+
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

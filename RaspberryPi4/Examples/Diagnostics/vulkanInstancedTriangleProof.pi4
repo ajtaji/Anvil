@@ -32,9 +32,9 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VIP_W = 128
 #VIP_H = 128
 #VIP_CLEAR = $FF000000
-CompilerIf Defined(VIP_NORM_BYTES, #PB_Constant)
-  #VIP_RED = #VIP_NORM_FIRST_PIXEL
-  #VIP_GREEN = #VIP_NORM_SECOND_PIXEL
+CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
+  #VIP_RED = #VIP_PACKED_FIRST_PIXEL
+  #VIP_GREEN = #VIP_PACKED_SECOND_PIXEL
 CompilerElse
   #VIP_RED = $FFFF0000
   #VIP_GREEN = $FF00FF00
@@ -90,9 +90,9 @@ Procedure.i vipWord(slot.i)
   ProcedureReturn vipReport[slot] & $FFFFFFFF
 EndProcedure
 
-CompilerIf Defined(VIP_NORM_BYTES, #PB_Constant)
+CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
 Procedure vipStoreNorm(base.i, component.i, byteValue.i, signedValue.i)
-  CompilerIf #VIP_NORM_BYTES = 1
+  CompilerIf #VIP_PACKED_BYTES = 1
     PokeA(base + component, byteValue)
   CompilerElse
     Protected value.i
@@ -106,7 +106,7 @@ Procedure vipStoreNorm(base.i, component.i, byteValue.i, signedValue.i)
       ; Distinct high/low bytes expose accidental byte fetches.
       If byteValue > 0 And byteValue < 255 : value = value + 51 : EndIf
     EndIf
-    PokeW(base + component * #VIP_NORM_BYTES, value)
+    PokeW(base + component * #VIP_PACKED_BYTES, value)
   CompilerEndIf
 EndProcedure
 CompilerEndIf
@@ -355,15 +355,18 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
   PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
 CompilerEndIf
-CompilerIf Defined(VIP_NORM_BYTES, #PB_Constant)
+CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
   ; Both the binding and the attribute start one component into the buffer.
   For i = 0 To 2
-    addr = mapped + (2 + i * 5) * #VIP_NORM_BYTES
+    addr = mapped + (2 + i * 5) * #VIP_PACKED_BYTES
     vipStoreNorm(addr, 2, 127, 1) : vipStoreNorm(addr, 3, 127, 1)
     If i = 0 : vipStoreNorm(addr, 0, 192, 1) : vipStoreNorm(addr, 1, 192, 1) : EndIf
     If i = 1 : vipStoreNorm(addr, 0, 64, 1) : vipStoreNorm(addr, 1, 192, 1) : EndIf
     If i = 2 : vipStoreNorm(addr, 0, 0, 1) : vipStoreNorm(addr, 1, 64, 1) : EndIf
   Next
+CompilerEndIf
+CompilerIf Defined(VIP_FLOAT16, #PB_Constant)
+  vipFillHalfVertices(mapped)
 CompilerEndIf
   vkUnmapMemory(vipDev, vipVertexMem)
   bufci\size = #VIP_INSTANCE_BYTES
@@ -398,16 +401,19 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
     PokeL(addr + 8, $3F800000) : PokeL(addr + 12, 0) : PokeL(addr + 36, $3F800000)
 CompilerEndIf
   Next
-CompilerIf Defined(VIP_NORM_BYTES, #PB_Constant)
+CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
   For i = 0 To 1
-    addr = mapped + (1 + i * 11) * #VIP_NORM_BYTES
+    addr = mapped + (1 + i * 11) * #VIP_PACKED_BYTES
     If i = 0
       vipStoreNorm(addr, 1, 192, 0) : vipStoreNorm(addr, 2, 32, 0) : vipStoreNorm(addr, 3, 64, 0) : vipStoreNorm(addr, 5, 192, 1)
     Else
       vipStoreNorm(addr, 1, 48, 0) : vipStoreNorm(addr, 2, 160, 0) : vipStoreNorm(addr, 3, 96, 0) : vipStoreNorm(addr, 5, 64, 1)
     EndIf
-    vipStoreNorm(addr, 4, 255, 0) : vipStoreNorm(addr, 7, 0, 0) : vipStoreNorm(addr, 8, #VIP_NORM_Y_SCALE, Bool(#VIP_NORM_Y_FORMAT = #VK_FORMAT_R8G8_SNORM Or #VIP_NORM_Y_FORMAT = #VK_FORMAT_R16G16_SNORM))
+    vipStoreNorm(addr, 4, 255, 0) : vipStoreNorm(addr, 7, 0, 0) : vipStoreNorm(addr, 8, #VIP_NORM_Y_SCALE, Bool(#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R8G8_SNORM Or #VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SNORM))
   Next
+CompilerEndIf
+CompilerIf Defined(VIP_FLOAT16, #PB_Constant)
+  vipFillHalfInstances(mapped)
 CompilerEndIf
   vkUnmapMemory(vipDev, vipInstanceMem)
 
@@ -455,12 +461,12 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
   attrs[2]\format = #VK_FORMAT_R32G32_SFLOAT
   attrs[3]\format = #VK_FORMAT_R32G32_SFLOAT
 CompilerEndIf
-CompilerIf Defined(VIP_NORM_BYTES, #PB_Constant)
-  binds[0]\stride = 5 * #VIP_NORM_BYTES : binds[1]\stride = 11 * #VIP_NORM_BYTES
-  attrs[0]\format = #VIP_NORM_POSITION_FORMAT : attrs[0]\offset = #VIP_NORM_BYTES
-  attrs[1]\format = #VIP_NORM_COLOR_FORMAT : attrs[1]\offset = #VIP_NORM_BYTES
-  attrs[2]\format = #VIP_NORM_X_FORMAT : attrs[2]\offset = 5 * #VIP_NORM_BYTES
-  attrs[3]\format = #VIP_NORM_Y_FORMAT : attrs[3]\offset = 7 * #VIP_NORM_BYTES
+CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
+  binds[0]\stride = 5 * #VIP_PACKED_BYTES : binds[1]\stride = 11 * #VIP_PACKED_BYTES
+  attrs[0]\format = #VIP_PACKED_POSITION_FORMAT : attrs[0]\offset = #VIP_PACKED_BYTES
+  attrs[1]\format = #VIP_PACKED_COLOR_FORMAT : attrs[1]\offset = #VIP_PACKED_BYTES
+  attrs[2]\format = #VIP_PACKED_X_FORMAT : attrs[2]\offset = 5 * #VIP_PACKED_BYTES
+  attrs[3]\format = #VIP_PACKED_Y_FORMAT : attrs[3]\offset = 7 * #VIP_PACKED_BYTES
 CompilerEndIf
   vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
   vipPut(59, attrs[0]\format) : vipPut(60, attrs[1]\format) : vipPut(61, attrs[3]\format)
@@ -507,8 +513,8 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_RECORD, rc) : EndIf
   vipBuffers[0] = vipVertex : vipBuffers[1] = vipInstance
   vipOffsets[0] = 0 : vipOffsets[1] = 0
-CompilerIf Defined(VIP_NORM_BYTES, #PB_Constant)
-  vipOffsets[0] = #VIP_NORM_BYTES : vipOffsets[1] = #VIP_NORM_BYTES
+CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
+  vipOffsets[0] = #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_PACKED_BYTES
 CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)

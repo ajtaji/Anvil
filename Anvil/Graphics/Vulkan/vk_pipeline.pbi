@@ -1729,6 +1729,8 @@ Procedure.i avkVertexEncoding(fmt.i)
       ProcedureReturn #ANVIL_VK_VERTEX_UNORM16
     Case #VK_FORMAT_R16_SNORM, #VK_FORMAT_R16G16_SNORM, #VK_FORMAT_R16G16B16A16_SNORM
       ProcedureReturn #ANVIL_VK_VERTEX_SNORM16
+    Case #VK_FORMAT_R16_SFLOAT, #VK_FORMAT_R16G16_SFLOAT, #VK_FORMAT_R16G16B16_SFLOAT, #VK_FORMAT_R16G16B16A16_SFLOAT
+      ProcedureReturn #ANVIL_VK_VERTEX_FLOAT16
   EndSelect
   ProcedureReturn #ANVIL_VK_VERTEX_FLOAT32
 EndProcedure
@@ -1746,6 +1748,14 @@ Procedure.i avkFormatComponents(fmt.i)
       Case #VK_FORMAT_R16_UNORM, #VK_FORMAT_R16_SNORM : ProcedureReturn 1
       Case #VK_FORMAT_R16G16_UNORM, #VK_FORMAT_R16G16_SNORM : ProcedureReturn 2
       Case #VK_FORMAT_R16G16B16A16_UNORM, #VK_FORMAT_R16G16B16A16_SNORM : ProcedureReturn 4
+    EndSelect
+  EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_FLOAT16) <> 0
+    Select fmt
+      Case #VK_FORMAT_R16_SFLOAT : ProcedureReturn 1
+      Case #VK_FORMAT_R16G16_SFLOAT : ProcedureReturn 2
+      Case #VK_FORMAT_R16G16B16_SFLOAT : ProcedureReturn 3
+      Case #VK_FORMAT_R16G16B16A16_SFLOAT : ProcedureReturn 4
     EndSelect
   EndIf
   If fmt = #VK_FORMAT_R32_SFLOAT : ProcedureReturn 1 : EndIf
@@ -1978,7 +1988,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     componentBytes = 1
     If encoding = #ANVIL_VK_VERTEX_FLOAT32
       componentBytes = 4
-    ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16
+    ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16 Or encoding = #ANVIL_VK_VERTEX_FLOAT16
       componentBytes = 2
     EndIf
     If componentBytes > avkPipeBindAlignment[bbase + bidx]
@@ -3079,7 +3089,7 @@ Procedure AnvilVkCmdBindVertexBuffer(commandBuffer.i, binding.i, buffer.i, offse
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given a buffer that was not created with VK_BUFFER_USAGE_VERTEX_BUFFER_BIT (Anvil code -20001, missing usage); a buffer the vertex fetcher reads must name that usage in VkBufferCreateInfo.")
     ProcedureReturn
   EndIf
-  If offset < 0 Or offset >= avkBufSize[b] Or ((offset % 4) <> 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16)) = 0)
+  If offset < 0 Or offset >= avkBufSize[b] Or ((offset % 4) <> 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16)) = 0)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given an offset that is negative, past the end of the buffer or unsupported by the backend (Anvil code -20001, invalid bind offset).")
     ProcedureReturn
   EndIf
