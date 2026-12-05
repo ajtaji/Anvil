@@ -40,6 +40,7 @@
 ; implementation reports. Transfer-source/destination feature bits were
 ; promoted after 1.0 and are deliberately not smuggled into this surface.
 #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT = $00000001
+#VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT = $00000040
 #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT = $00000080
 #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT = $00000100
 

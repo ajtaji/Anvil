@@ -197,6 +197,9 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   *pFormatProperties\linearTilingFeatures = 0
   *pFormatProperties\optimalTilingFeatures = 0
   *pFormatProperties\bufferFeatures = 0
+  If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
+    *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
+  EndIf
   If format = #VK_FORMAT_B8G8R8A8_UNORM
     If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
       *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT

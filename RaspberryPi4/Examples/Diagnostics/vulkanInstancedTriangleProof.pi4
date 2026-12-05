@@ -166,6 +166,7 @@ Procedure.i vipFinish(status.i, detail.i)
 EndProcedure
 
 Procedure.i Main()
+  Define fp.VkFormatProperties
   Define rc.i, phys.i, count.i = 1, queue.i, mapped.i, req.VkMemoryRequirements
   Define addr.i, instAddr.i, imgAddr.i, pitch.i, bin0.i, render0.i
   Define mmu0.i, oom0.i, draw0.i, i.i, bad.i, bcl.i, bclBytes.i
@@ -203,6 +204,20 @@ Procedure.i Main()
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   rc = vkEnumeratePhysicalDevices(vipInst, @count, @phys)
   If rc <> #VK_SUCCESS Or count <> 1 : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32G32_SFLOAT, @fp)
+  vipPut(46, fp\bufferFeatures)
+  vipPut(51, fp\linearTilingFeatures | fp\optimalTilingFeatures)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32G32B32_SFLOAT, @fp)
+  vipPut(47, fp\bufferFeatures)
+  vipPut(52, fp\linearTilingFeatures | fp\optimalTilingFeatures)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32G32B32A32_SFLOAT, @fp)
+  vipPut(48, fp\bufferFeatures)
+  vipPut(53, fp\linearTilingFeatures | fp\optimalTilingFeatures)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R8G8B8A8_UNORM, @fp)
+  vipPut(49, fp\bufferFeatures)
+  vipPut(54, fp\linearTilingFeatures | fp\optimalTilingFeatures)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, @fp)
+  vipPut(50, fp\bufferFeatures)
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1

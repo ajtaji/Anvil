@@ -16,7 +16,7 @@ CLEAR = 0xFF000000
 PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 
-def check(data: bytes, indexed_base: bool = False) -> tuple[int, int]:
+def check(data: bytes, indexed_base: bool = False, formats: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -34,6 +34,8 @@ def check(data: bytes, indexed_base: bool = False) -> tuple[int, int]:
         raise ValueError("expected exactly one bin and one render job")
     if w[33] != w[32] or w[35] != w[34]:
         raise ValueError("V3D MMU fault or bin OOM count changed")
+    if formats and w[46:55] != (0x40, 0x40, 0x40, 0, 0, 0, 0, 0, 0):
+        raise ValueError(f"unexpected vertex buffer or image tiling features: {w[46:55]}")
     if indexed_base:
         if (w[36], w[39], w[44], w[45]) != (1, 2, 1, 1) or w[8] < 176:
             raise ValueError("expected both signed base/index packet pairs and two backend draws")
@@ -52,8 +54,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="256 bytes from board_run.py --trace")
     parser.add_argument("--indexed-base", action="store_true", help="check the signed-base indexed variant")
+    parser.add_argument("--formats", action="store_true", help="verify the five queried vertex-buffer format masks and image tiling results")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats)
     if args.indexed_base:
         print(f"PASS: signed indexed draws, exact red/green pixels, guards, both V3D packet pairs, {elapsed} us")
         return 0

@@ -321,6 +321,9 @@ Procedure.i Main()
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, @formatProps)
   Vkt(formatProps\linearTilingFeatures = (#VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))
   Vkt(AnvilVkBackendCanBlendSourceOver() = 0)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32G32_SFLOAT, @formatProps)
+  Vkt(formatProps\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)
+  Vkt(formatProps\linearTilingFeatures = 0 And formatProps\optimalTilingFeatures = 0)
 
   ; The same API over a live backend without CAP_DRAW tells the smaller
   ; truth: transfer only, so the identical scan finds no graphics queue.
@@ -332,6 +335,8 @@ Procedure.i Main()
   selectedFamily = -1
   If (qf\queueFlags & #VK_QUEUE_GRAPHICS_BIT) <> 0 : selectedFamily = 0 : EndIf
   Vkt(selectedFamily = -1)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32G32_SFLOAT, @formatProps)
+  Vkt(formatProps\bufferFeatures = 0)
   formatProps\linearTilingFeatures = $FFFFFFFF
   formatProps\optimalTilingFeatures = $FFFFFFFF
   formatProps\bufferFeatures = $FFFFFFFF
