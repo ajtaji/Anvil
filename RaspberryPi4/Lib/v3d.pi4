@@ -5241,6 +5241,7 @@ EndProcedure
 #V3D_PKT_BLEND_ENABLES         = 83   ; :674
 #V3D_PKT_BLEND_CFG             = 84   ; :678, the max_ver="42" arm
 #V3D_PKT_BLEND_CONSTANT_COLOR   = 86
+#V3D_PKT_STENCIL_CFG           = 80
 #V3D_PKT_DEPTH_OFFSET          = 106
 #V3D_PKT_COLOR_WRITE_MASKS     = 87   ; :705
 #V3D_PKT_ZERO_ALL_CENTROID     = 88   ; :709
@@ -5971,6 +5972,11 @@ Procedure V3dClBlendEnables(mask.i)
   EndIf
   v3d_ClU8(#V3D_PKT_BLEND_ENABLES)
   v3d_ClU8(mask)
+EndProcedure
+
+Procedure V3dClStencilCfg(config.i,writeMask.i)
+  v3d_ClU8(#V3D_PKT_STENCIL_CFG)
+  v3d_ClU32(config) : v3d_ClU8(writeMask)
 EndProcedure
 
 Procedure V3dClDepthOffset(factorAndUnits.i,limitBits.i)

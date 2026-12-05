@@ -52,6 +52,13 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
 ; to slots or addresses while recording: submission owns that later lifetime
 ; boundary. Binding count/strides and all other immutable graphics state remain
 ; pipeline-owned and therefore need not be duplicated in every snapshot.
+Structure AnvilVkDynamicStencil Align #PB_Structure_AlignC
+  compareMask.l[2]
+  writeMask.l[2]
+  reference.l[2]
+  defined.i[2]
+EndStructure
+
 Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   next.i
   kind.i
@@ -79,6 +86,7 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   firstInstance.i
   indirectBuffer.i
   indirectOffset.i
+  stencil.AnvilVkDynamicStencil
   biasConstantBits.l
   biasSlopeBits.l
   blendConstants01.q
@@ -230,6 +238,9 @@ Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
 ; Dynamic viewport is command-buffer state just like dynamic scissor. Only an
 ; origin-zero, positive whole-pixel viewport with depth 0..1 is accepted.
+Global Dim avkCbStencil.AnvilVkDynamicStencil[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbDepthBoundsMin.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbDepthBoundsMax.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbBiasSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbBiasConstant.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbBiasSlope.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -352,6 +363,7 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   ; A reused slot therefore cannot expose bytes from its earlier owner.
   avkRecordedDraw[s]\next = 0
   avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_DRAW
+  avkCopyStateWords(@avkCbStencil[c],@avkRecordedDraw[s]\stencil,SizeOf(AnvilVkDynamicStencil))
   avkRecordedDraw[s]\biasConstantBits=avkCbBiasConstant[c]
   avkRecordedDraw[s]\biasSlopeBits=avkCbBiasSlope[c]
   avkRecordedDraw[s]\blendConstants01=avkCbBlendConstants01[c]
@@ -1777,6 +1789,8 @@ Procedure.i avkCbClear(c.i)
   avkCbDescPushBytes[c] = 0
   avkCbPushMask[c] = 0
   avkCbScissorSet[c] = 0
+  avkCbStencil[c]\defined[0]=0 : avkCbStencil[c]\defined[1]=0
+  avkCbDepthBoundsMin[c]=0 : avkCbDepthBoundsMax[c]=0
   avkCbBiasSet[c] = 0
   avkCbBlendSet[c] = 0
   avkCbLineWidthSet[c] = 0

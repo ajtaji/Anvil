@@ -166,6 +166,15 @@ Procedure avkPi4NativeSetDepthBias(commandBuffer.i)
   EndASM
 EndProcedure
 avkNativeDepthBiasAddress=@avkPi4NativeSetDepthBias
+
+Procedure avkPi4NativeSetDepthBounds(commandBuffer.i)
+  ASM
+    fmov w1, s0
+    fmov w2, s1
+    bl avkrecorddepthboundsbits
+  EndASM
+EndProcedure
+avkNativeDepthBoundsAddress=@avkPi4NativeSetDepthBounds
 CompilerEndIf
 
 ; Declare the offscreen window this backend may suballocate as Vulkan
@@ -1113,11 +1122,29 @@ EndProcedure
 
 #AVK_V3D_CFG_DEPTH_ALWAYS = 7
 
+; V3D 4.2 exchanges the Vulkan KEEP and ZERO enum values.
+Procedure.i avkV3dStencilOp(op.i)
+  If op<=#VK_STENCIL_OP_ZERO : ProcedureReturn 1-op : EndIf
+  ProcedureReturn op
+EndProcedure
+
+Procedure avkV3dEmitStencil(*state.AnvilVkStencilState)
+  Define i.i, word.i, *face.VkStencilOpState
+  If *state\enabled=0 : ProcedureReturn : EndIf
+  For i=0 To 1
+    *face=@*state\face[i]
+    word=(*face\reference & 255) | ((*face\compareMask & 255)<<8) | (*face\compareOp<<16)
+    word=word | (avkV3dStencilOp(*face\failOp)<<19) | (avkV3dStencilOp(*face\depthFailOp)<<22) | (avkV3dStencilOp(*face\passOp)<<25)
+    V3dClStencilCfg(word | (1<<(28+i)),*face\writeMask & 255)
+  Next
+EndProcedure
+
 Procedure.i avkV3dDrawConfig(*draw.AnvilVkBackendDraw)
   Define compare.i=#AVK_V3D_CFG_DEPTH_ALWAYS, word.i
   If *draw\depthCompare : compare=*draw\depthCompare-1 : EndIf
   ; Mesa V3DV 24.3.4 uses the counter-clockwise Vulkan winding for the hardware CW bit.
   word=V3dCfgBitsWord(Bool((*draw\cullMode & #VK_CULL_MODE_FRONT_BIT)=0),Bool((*draw\cullMode & #VK_CULL_MODE_BACK_BIT)=0),Bool(*draw\frontFace=#VK_FRONT_FACE_COUNTER_CLOCKWISE),compare)
+  If *draw\stencil\enabled : word=word | (1<<18) : EndIf
   If *draw\depthBiasEnable : word=word | (1<<3) : EndIf
   If *draw\depthCompare And *draw\depthWrite : word=word | (1<<15) : EndIf
   If *draw\blendMode<>#ANVIL_VK_BLEND_DISABLED : word=word | (1<<19) : EndIf
@@ -1662,6 +1689,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
       If avkV3dViewportTransition(*d, @viewport) <> 0
         bytes = bytes + 18
       EndIf
+      If *d\stencil\enabled : bytes=bytes+12 : EndIf
       If *d\depthBiasEnable
         nextBias=avkV3dDepthBiasWord(*d)
         If biasWord<>nextBias : bytes=bytes+9 : biasWord=nextBias : EndIf
@@ -1914,6 +1942,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; and the exact colour/alpha equation. Nothing here interprets a Vulkan
     ; enum; the portable layer already normalized the supported equation.
     If *d\disabledColorComponents : V3dClColorWriteMasks(avkV3dColorWriteMask(*d)) : EndIf
+    avkV3dEmitStencil(@*d\stencil)
     If *d\depthBiasEnable : V3dClDepthOffset(avkV3dDepthBiasWord(*d),0) : EndIf
     V3dClCfgBits(avkV3dDrawConfig(*d))
     avkV3dEmitBlend(*d)
@@ -2317,6 +2346,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           V3dClViewportOffset(avkV3dDrawViewportOffsetXFine(*d), 0, avkV3dDrawViewportOffsetYFine(*d), 0)
           viewportTransitions = viewportTransitions + 1
         EndIf
+        avkV3dEmitStencil(@*d\stencil)
         If *d\depthBiasEnable
           nextBias=avkV3dDepthBiasWord(*d)
           If biasWord<>nextBias : V3dClDepthOffset(nextBias,0) : biasWord=nextBias : EndIf

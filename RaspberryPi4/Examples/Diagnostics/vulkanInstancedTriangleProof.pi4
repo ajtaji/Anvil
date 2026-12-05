@@ -105,7 +105,7 @@ CompilerElse
   CompilerElse
     #VIP_VERTEX_BYTES = 48
   CompilerEndIf
-  CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+  CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) Or Defined(VIP_STENCIL, #PB_Constant)
     #VIP_DRAW_COUNT = 3
   CompilerElse
     #VIP_DRAW_COUNT = 1
@@ -149,6 +149,9 @@ Global vipView.i, vipPass.i, vipFb.i, vipVertex.i, vipVertexMem.i
 Global vipInstance.i, vipInstanceMem.i, vipVs.i, vipFs.i, vipLayout.i
 CompilerIf Defined(VIP_LINES, #PB_Constant)
 Global vipLineList.i
+CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+Global vipReverseStencilPipe.i
 CompilerEndIf
 CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
 Global vipSecondPipe.i, vipThirdPipe.i
@@ -264,6 +267,9 @@ CompilerEndIf
 CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
   If vipSecondPipe : vkDestroyPipeline(vipDev,vipSecondPipe,0) : EndIf
   If vipThirdPipe : vkDestroyPipeline(vipDev,vipThirdPipe,0) : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  If vipReverseStencilPipe : vkDestroyPipeline(vipDev,vipReverseStencilPipe,0) : EndIf
 CompilerEndIf
   If vipPipe <> 0 : vkDestroyPipeline(vipDev, vipPipe, 0) : EndIf
   If vipLayout <> 0 : vkDestroyPipelineLayout(vipDev, vipLayout, 0) : EndIf
@@ -720,9 +726,33 @@ CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
   ; Poison ignored static values, including the unsupported nonzero clamp.
   PokeL(@rs\depthBiasConstantFactor,$C5800000) : PokeL(@rs\depthBiasClamp,$3F800000)
 CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  Define Dim stencilStates.l[3]
+  Define dynStencil.VkPipelineDynamicStateCreateInfo
+  stencilStates[0]=#VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK : stencilStates[1]=#VK_DYNAMIC_STATE_STENCIL_REFERENCE : stencilStates[2]=#VK_DYNAMIC_STATE_STENCIL_WRITE_MASK
+  dynStencil\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynStencil\dynamicStateCount=3 : dynStencil\pDynamicStates=@stencilStates[0] : gp\pDynamicState=@dynStencil
+  depthState\stencilTestEnable=1
+  depthState\front\compareOp=2 : depthState\back\compareOp=2 ; EQUAL
+  depthState\front\failOp=#VK_STENCIL_OP_REPLACE : depthState\back\failOp=#VK_STENCIL_OP_REPLACE
+  depthState\front\passOp=#VK_STENCIL_OP_REPLACE : depthState\back\passOp=#VK_STENCIL_OP_REPLACE
+  depthState\front\depthFailOp=#VK_STENCIL_OP_ZERO : depthState\back\depthFailOp=#VK_STENCIL_OP_ZERO
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
 
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  rs\frontFace=#VK_FRONT_FACE_CLOCKWISE : gp\pDynamicState=0
+  depthState\front\compareOp=7 : depthState\back\compareOp=7 ; ALWAYS
+  depthState\front\failOp=#VK_STENCIL_OP_ZERO : depthState\back\failOp=#VK_STENCIL_OP_ZERO
+  depthState\front\passOp=#VK_STENCIL_OP_ZERO : depthState\back\passOp=#VK_STENCIL_OP_ZERO
+  depthState\front\depthFailOp=#VK_STENCIL_OP_INVERT : depthState\back\depthFailOp=#VK_STENCIL_OP_INCREMENT_AND_WRAP
+  depthState\front\compareMask=$FF : depthState\back\compareMask=$FF
+  depthState\front\writeMask=$0F : depthState\back\writeMask=$FF
+  depthState\front\reference=$44 : depthState\back\reference=$55
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipReverseStencilPipe)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+CompilerEndIf
 CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) And Not Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   vipSetBlendState(2,@cba,@cb) : sc\offset\x=64 : sc\extent\width=64
   rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipSecondPipe)
@@ -840,7 +870,30 @@ CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
       EndIf
       vipCallNativeDepthBias(vipCmd,biasAddress,$45800000,$80000000,$BF000000)
 CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+      Define boundsAddress.i=vkGetDeviceProcAddr(vipDev,"vkCmdSetDepthBounds"), cmdSlot.i=avkCmdSlot(vipCmd)
+      If boundsAddress=0 Or boundsAddress<>vkGetInstanceProcAddr(vipInst,"vkCmdSetDepthBounds") Or vkGetInstanceProcAddr(0,"vkCmdSetDepthBounds")<>0
+        ProcedureReturn vipFinish(#VIP_ERR_RECORD,#ANVIL_VK_ERR_HANDLE)
+      EndIf
+      vipCallNativeDepthBounds(vipCmd,boundsAddress,$80000000,$3F400000)
+      If (avkCbDepthBoundsMin[cmdSlot] & $FFFFFFFF)<>$80000000 Or avkCbDepthBoundsMax[cmdSlot]<>$3F400000
+        ProcedureReturn vipFinish(#VIP_ERR_RECORD,#ANVIL_VK_ERR_STATE)
+      EndIf
+      vkCmdSetStencilCompareMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$F0)
+      vkCmdSetStencilWriteMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$0F)
+      vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_FRONT_BIT,$A1)
+      vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_BACK_BIT,$A9)
+CompilerEndIf
       vkCmdDraw(vipCmd, 3, 2, 0, 0)
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+      vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipReverseStencilPipe)
+      vkCmdDraw(vipCmd,3,2,0,0)
+      vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipPipe)
+      vkCmdSetStencilCompareMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$FF)
+      vkCmdSetStencilWriteMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$F0)
+      vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$30)
+      vkCmdDraw(vipCmd,3,1,0,0)
+CompilerEndIf
 CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
       ; A setter after the draw must not change the recorded factors.
       vkCmdSetDepthBias(vipCmd,-8192.0,0.0,0.75)
@@ -1014,6 +1067,8 @@ CompilerEndIf
   EndIf
 CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
   If vipWord(36)<>3 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
+CompilerElseIf Defined(VIP_STENCIL, #PB_Constant)
+  If vipWord(36)<>2 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
 CompilerElse
   If vipWord(36) <> 1 : ProcedureReturn vipFinish(#VIP_ERR_PACKET, vipWord(36)) : EndIf
 CompilerEndIf

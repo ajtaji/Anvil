@@ -169,6 +169,29 @@ VKAPI_ATTR void VKAPI_CALL vkCmdSetScissor(VkCommandBuffer cmd, uint32_t first, 
                  (uint32_t)scissors->offset.y, scissors->extent.width, scissors->extent.height));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdSetDepthBounds(VkCommandBuffer cmd, float minimum, float maximum)
+{
+    uint32_t bounds[2];
+    memcpy(&bounds[0], &minimum, sizeof(minimum));
+    memcpy(&bounds[1], &maximum, sizeof(maximum));
+    compute_call(SET_DEPTH_BOUNDS, TOKEN(cmd), NULL, 0, WORDS(bounds[0], bounds[1]));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetStencilCompareMask(VkCommandBuffer cmd, VkStencilFaceFlags faces, uint32_t value)
+{
+    compute_call(SET_STENCIL_COMPARE_MASK, TOKEN(cmd), NULL, 0, WORDS(faces, value));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetStencilWriteMask(VkCommandBuffer cmd, VkStencilFaceFlags faces, uint32_t value)
+{
+    compute_call(SET_STENCIL_WRITE_MASK, TOKEN(cmd), NULL, 0, WORDS(faces, value));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetStencilReference(VkCommandBuffer cmd, VkStencilFaceFlags faces, uint32_t value)
+{
+    compute_call(SET_STENCIL_REFERENCE, TOKEN(cmd), NULL, 0, WORDS(faces, value));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdSetDepthBias(VkCommandBuffer cmd, float constant, float clamp, float slope)
 {
     uint32_t bits[3];
@@ -216,6 +239,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffe
     RESOLVE(vkDestroyRenderPass); RESOLVE(vkCreateFramebuffer); RESOLVE(vkDestroyFramebuffer); \
     RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdEndRenderPass); \
     RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
+    RESOLVE(vkCmdSetDepthBounds); RESOLVE(vkCmdSetStencilCompareMask); RESOLVE(vkCmdSetStencilWriteMask); RESOLVE(vkCmdSetStencilReference); \
     RESOLVE(vkCmdSetDepthBias); RESOLVE(vkCmdSetBlendConstants); RESOLVE(vkCmdSetLineWidth); RESOLVE(vkCmdSetViewport); RESOLVE(vkCmdSetScissor); \
     RESOLVE(vkCmdDraw); RESOLVE(vkCmdDrawIndexed); \
     RESOLVE(vkCmdDrawIndirect); RESOLVE(vkCmdDrawIndexedIndirect);

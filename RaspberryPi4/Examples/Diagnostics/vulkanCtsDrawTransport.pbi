@@ -106,6 +106,16 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       If n<>6 Or PeekI(data+8)<>1 : ProcedureReturn -1 : EndIf
       For i=0 To 3 : PokeL(@scissor+i*4,PeekL(data+16+i*8)) : Next
       vkCmdSetScissor(token,PeekL(data) & $FFFFFFFF,1,@scissor)
+    Case 110 ; vkCmdSetDepthBounds
+      If n<>2 : ProcedureReturn -1 : EndIf
+      avkRecordDepthBoundsBits(token,PeekL(data),PeekL(data+8))
+    Case 111,112,113
+      If n<>2 : ProcedureReturn -1 : EndIf
+      Select op
+        Case 111 : vkCmdSetStencilCompareMask(token,PeekL(data),PeekL(data+8))
+        Case 112 : vkCmdSetStencilWriteMask(token,PeekL(data),PeekL(data+8))
+        Case 113 : vkCmdSetStencilReference(token,PeekL(data),PeekL(data+8))
+      EndSelect
     Case 109 ; vkCmdSetDepthBias
       Define constantFactor.f, clamp.f, slope.f
       If n<>3 : ProcedureReturn -1 : EndIf

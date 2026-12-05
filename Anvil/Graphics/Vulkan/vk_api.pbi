@@ -1925,6 +1925,7 @@ EndProcedure
 
 #AVK_DEPTH_BIAS_COMMAND_LINKED = 1
 Global avkNativeDepthBiasAddress.i
+Global avkNativeDepthBoundsAddress.i
 
 Procedure avkRecordDepthBiasBits(commandBuffer.i,constantBits.i,clampBits.i,slopeBits.i)
   Define c.i=avkCmdSlot(commandBuffer)
@@ -1936,6 +1937,49 @@ EndProcedure
 
 Procedure vkCmdSetDepthBias(commandBuffer.i,depthBiasConstantFactor.f,depthBiasClamp.f,depthBiasSlopeFactor.f)
   avkRecordDepthBiasBits(commandBuffer,PeekL(@depthBiasConstantFactor),PeekL(@depthBiasClamp),PeekL(@depthBiasSlopeFactor))
+EndProcedure
+
+Procedure avkRecordDepthBoundsBits(commandBuffer.i,minimum.i,maximum.i)
+  Define c.i=avkCmdSlot(commandBuffer), low.i=minimum & $FFFFFFFF, high.i=maximum & $FFFFFFFF
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetDepthBounds requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Depth bounds require a recording command buffer.") : ProcedureReturn : EndIf
+  If low=$80000000 : low=0 : EndIf
+  If high=$80000000 : high=0 : EndIf
+  If low>high Or high>$3F800000 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Depth bounds must be ordered values between zero and one.") : ProcedureReturn : EndIf
+  avkCbDepthBoundsMin[c]=minimum : avkCbDepthBoundsMax[c]=maximum
+EndProcedure
+
+Procedure vkCmdSetDepthBounds(commandBuffer.i,minDepthBounds.f,maxDepthBounds.f)
+  avkRecordDepthBoundsBits(commandBuffer,PeekL(@minDepthBounds),PeekL(@maxDepthBounds))
+EndProcedure
+
+Procedure avkRecordStencilValue(commandBuffer.i,faceMask.i,state.i,value.i)
+  Define c.i=avkCmdSlot(commandBuffer),face.i
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"Dynamic stencil requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Dynamic stencil requires a recording command buffer.") : ProcedureReturn : EndIf
+  If (faceMask & $FFFFFFFF)>#VK_STENCIL_FACE_FRONT_AND_BACK : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown stencil face mask.") : ProcedureReturn : EndIf
+  For face=0 To 1
+    If faceMask & (1<<face)
+      Select state
+        Case #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK : avkCbStencil[c]\compareMask[face]=value
+        Case #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK : avkCbStencil[c]\writeMask[face]=value
+        Case #VK_DYNAMIC_STATE_STENCIL_REFERENCE : avkCbStencil[c]\reference[face]=value
+      EndSelect
+      avkCbStencil[c]\defined[face]=avkCbStencil[c]\defined[face] | (1<<state)
+    EndIf
+  Next
+EndProcedure
+
+Procedure vkCmdSetStencilCompareMask(commandBuffer.i,faceMask.i,compareMask.i)
+  avkRecordStencilValue(commandBuffer,faceMask,#VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,compareMask)
+EndProcedure
+
+Procedure vkCmdSetStencilWriteMask(commandBuffer.i,faceMask.i,writeMask.i)
+  avkRecordStencilValue(commandBuffer,faceMask,#VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,writeMask)
+EndProcedure
+
+Procedure vkCmdSetStencilReference(commandBuffer.i,faceMask.i,reference.i)
+  avkRecordStencilValue(commandBuffer,faceMask,#VK_DYNAMIC_STATE_STENCIL_REFERENCE,reference)
 EndProcedure
 
 Procedure vkCmdSetBlendConstants(commandBuffer.i,*blendConstants)

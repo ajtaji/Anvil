@@ -63,12 +63,22 @@ CompilerEndIf
 
 Procedure.i vipDiscardCheckDepth(color.i,colorPitch.i)
   Define pitch.i=AnvilVkImageRowPitch(vipDiscardImage), x.i,y.i,errors.i,value.i, pixel.i
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  Define stencilRed.i, stencilGreen.i
+CompilerEndIf
   For y=0 To #VIP_H-1
     For x=0 To #VIP_W-1
       Define expectedClear.i=#VIP_CLEAR_DEPTH
 CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
       value=PeekL(vipDiscardAddr+y*pitch+x*4) & $FFFFFFFF
       Define expectedStencil.i=$A5
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+      pixel=PeekL(color+y*colorPitch+x*4) & $FFFFFFFF
+      If pixel=#VIP_RED : expectedStencil=$36 : EndIf
+      If pixel=#VIP_GREEN : expectedStencil=$A6 : EndIf
+      If (value & 255)=$36 : stencilRed=stencilRed+1 : EndIf
+      If (value & 255)=$A6 : stencilGreen=stencilGreen+1 : EndIf
+CompilerEndIf
       If x>=7 And x<12 And y>=6 And y<9 : expectedStencil=$6B : EndIf
       If x>=4 And x<11 And y>=4 And y<9 : expectedClear=$800000 : EndIf
       If (value & 255)<>expectedStencil : errors=errors+1 : EndIf
@@ -88,6 +98,10 @@ CompilerElse
 CompilerEndIf
     Next
   Next
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  vipPut(44,stencilRed) : vipPut(45,stencilGreen)
+  If stencilRed<>392 Or stencilGreen<>392 : errors=errors+1 : EndIf
+CompilerEndIf
   For x=0 To 12 Step 4 : If (PeekL(vipDiscardAddr+vipDiscardBytes+x) & $FFFFFFFF)<>#VIP_GUARD : errors=errors+1 : EndIf : Next
   ProcedureReturn errors
 EndProcedure

@@ -36,6 +36,7 @@ EndProcedure
 Procedure.i avkDispatchAddress(commandDomain.i, address.i, queryDomain.i)
   ; A backend with a distinct native floating-point ABI supplies its C entry point.
   If avkNativeDepthBiasAddress And address=@vkCmdSetDepthBias : address=avkNativeDepthBiasAddress : EndIf
+  If avkNativeDepthBoundsAddress And address=@vkCmdSetDepthBounds : address=avkNativeDepthBoundsAddress : EndIf
   If address = 0 : ProcedureReturn 0 : EndIf
   If commandDomain = #AVK_DISPATCH_GLOBAL And queryDomain = #AVK_QUERY_GIPA_NULL
     ProcedureReturn address
@@ -89,6 +90,10 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCmdPipelineBarrier") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdPipelineBarrier, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdPushConstants") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdPushConstants, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetDepthBias") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthBias, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDepthBounds") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthBounds, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetStencilCompareMask") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetStencilCompareMask, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetStencilWriteMask") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetStencilWriteMask, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetStencilReference") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetStencilReference, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetBlendConstants") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetBlendConstants, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetLineWidth") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetLineWidth, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetScissor") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetScissor, domain) : EndIf

@@ -541,6 +541,11 @@ Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   *depth.AnvilVkBackendDepthTarget
 EndStructure
 
+Structure AnvilVkStencilState Align #PB_Structure_AlignC
+  enabled.i
+  face.VkStencilOpState[2]
+EndStructure
+
 Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   kind.i              ; #ANVIL_VK_RENDER_OP_*
   pipeline.i          ; the backend's own pipeline slot
@@ -613,6 +618,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   depthBiasSlopeBits.l
   clearRectAspects.l
   clearRectStencil.l
+  stencil.AnvilVkStencilState
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`
@@ -837,6 +843,14 @@ EndProcedure
 
 Procedure.i AnvilVkFaultCount()
   ProcedureReturn avkFaultCount
+EndProcedure
+
+; Copy word-aligned Vulkan state made up entirely of 32-bit words.
+Procedure avkCopyStateWords(source.i,destination.i,bytes.i)
+  Define offset.i
+  For offset=0 To bytes-4 Step 4
+    PokeL(destination+offset,PeekL(source+offset))
+  Next
 EndProcedure
 
 Procedure.i avkApiNameEquals(*actual, expected.i, maxBytes.i)
