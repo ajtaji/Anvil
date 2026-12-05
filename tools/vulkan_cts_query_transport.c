@@ -30,7 +30,8 @@ enum operation {
     MIXED_BARRIERS, COPY_TO_IMAGE, COPY_FROM_IMAGE, BLIT_IMAGE, RESET_FENCES, IMAGE_PROGRESS,
     WRITE_MAPPING_MASKED, CREATE_VIEW, DESTROY_VIEW, CREATE_PASS, DESTROY_PASS,
     CREATE_FRAMEBUFFER, DESTROY_FRAMEBUFFER, CLEAR_COLOR_IMAGE, BEGIN_PASS, END_PASS,
-    CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT
+    CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT,
+    FRAME_COMPLETIONS
 };
 
 struct request {
@@ -53,6 +54,8 @@ static int sock = -1;
 static uint32_t sequence, format_queries, allocations, frees, sampler_creates, sampler_destroys;
 
 static uint32_t board_images[6];
+static uint32_t frame_start[2], completed_bins, completed_renders;
+static int track_frames;
 static int has_image_progress, masked_mapping_available;
 /* The fixed-size device reply advertises masked writes in its unused count. */
 enum { MASKED_MAPPING_TAG = 0x4d415031, MAPPING_MASK_BYTES = 24 };
@@ -76,6 +79,9 @@ __attribute__((destructor)) static void close_transport(void)
         if (recorded_blits || recorded_uploads || recorded_readbacks)
             fprintf(stderr, "Anvil image calls: %u uploads, %u blits, %u blit regions, %u readbacks\n",
                     recorded_uploads, recorded_blits, recorded_blit_regions, recorded_readbacks);
+        if (track_frames)
+            fprintf(stderr, "Anvil V3D frame completions: %u bin, %u render\n",
+                    completed_bins, completed_renders);
         if (has_image_progress)
             fprintf(stderr, "Anvil board image totals: %u uploads, %u blits, %u regions, %u readbacks, %u submits, %u CSD completions\n",
                     board_images[0], board_images[1], board_images[2], board_images[3],
@@ -257,12 +263,26 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical, const V
     memcpy(&req.c, q->pQueuePriorities, sizeof(float));
     if (ci->pEnabledFeatures)
         memcpy(req.data, ci->pEnabledFeatures, sizeof(*ci->pEnabledFeatures));
-    return exchange(req, out, sizeof(*out), NULL);
+    VkResult result = exchange(req, out, sizeof(*out), NULL);
+    if (result == VK_SUCCESS && getenv("ANVIL_CTS_FRAME_COMPLETIONS")) {
+        struct request counters = {.operation = FRAME_COMPLETIONS, .handle = (uintptr_t)*out};
+        require(exchange(counters, frame_start, sizeof(frame_start), NULL) == VK_SUCCESS,
+                "initial V3D frame counters missing");
+        track_frames = 1;
+    }
+    return result;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *allocator)
 {
     require(!allocator, "custom allocator unsupported");
+    if (track_frames) {
+        uint32_t end[2];
+        struct request counters = {.operation = FRAME_COMPLETIONS, .handle = (uintptr_t)device};
+        require(exchange(counters, end, sizeof(end), NULL) == VK_SUCCESS, "final V3D frame counters missing");
+        completed_bins += (end[0] - frame_start[0]) & 255u;
+        completed_renders += (end[1] - frame_start[1]) & 255u;
+    }
     if (recorded_blits || recorded_uploads || recorded_readbacks) {
         struct request req = {.operation = IMAGE_PROGRESS, .handle = (uintptr_t)device};
         require(exchange(req, board_images, sizeof(board_images), NULL) == VK_SUCCESS,

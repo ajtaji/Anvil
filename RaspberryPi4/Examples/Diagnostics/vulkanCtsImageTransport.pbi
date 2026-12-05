@@ -86,6 +86,11 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
       Case 68
         If a<>1 : ProcedureReturn -1 : EndIf
         rc=vkResetFences(token,1,data)
+      Case 85
+        If a<>0 : ProcedureReturn -1 : EndIf
+        PokeL(out,V3dCoreRead(#V3D_CLE_BFC) & $FF)
+        PokeL(out+4,V3dCoreRead(#V3D_CLE_RFC) & $FF)
+        bytes=8
       Case 69
         If a<>0 : ProcedureReturn -1 : EndIf
         PokeL(out,PeekL(#CQ_REPORT+120)) : PokeL(out+4,PeekL(#CQ_REPORT+116))
