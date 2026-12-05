@@ -1,0 +1,5 @@
+#VIP_THREE_BLEND_STATES = 1
+#VIP_BLEND_EQUATIONS = 1
+#VIP_FIRST_PIXEL = $FF400000
+#VIP_SECOND_PIXEL = $BF000000
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

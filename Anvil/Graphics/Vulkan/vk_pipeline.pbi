@@ -246,6 +246,7 @@ Global Dim avkPipeDepthWrite.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeCullMode.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeFrontFace.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDisabledColor.a[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeBlendEquation.AnvilVkBlendEquation[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeBlendMode.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -2124,6 +2125,20 @@ Procedure.i avkPipeCheckMultisample(*ms.VkPipelineMultisampleStateCreateInfo, *o
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+Procedure.i avkBlendConstantFactor(factor.i)
+  ProcedureReturn Bool(factor>=#VK_BLEND_FACTOR_CONSTANT_COLOR And factor<=#VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA)
+EndProcedure
+
+Procedure avkPipeStoreBlendEquation(slot.i,*cb.VkPipelineColorBlendStateCreateInfo)
+  Define *a.VkPipelineColorBlendAttachmentState=*cb\pAttachments, i.i
+  Define *eq.AnvilVkBlendEquation=@avkPipeBlendEquation[slot]
+  For i=0 To SizeOf(VkPipelineColorBlendAttachmentState)-4 Step 4
+    PokeL(@*eq\attachment+i,PeekL(*a+i))
+  Next
+  For i=0 To 3 : *eq\constants[i]=PeekL(@*cb\blendConstants+i*4) : Next
+  *eq\usesConstants=Bool(avkBlendConstantFactor(*a\srcColorBlendFactor) Or avkBlendConstantFactor(*a\dstColorBlendFactor) Or avkBlendConstantFactor(*a\srcAlphaBlendFactor) Or avkBlendConstantFactor(*a\dstAlphaBlendFactor))
+EndProcedure
+
 ; Khronos Vulkan framebuffer blending specifies independent RGB/alpha factors:
 ; https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending
 ; Equations implemented independently; no third-party implementation code used.
@@ -2157,17 +2172,23 @@ Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *out
   If (*a\blendEnable & $FFFFFFFF) <> #VK_TRUE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given blendEnable other than VK_FALSE or VK_TRUE (Anvil code -20001, invalid boolean); no pipeline was created.")
   EndIf
-  If (*a\srcColorBlendFactor & $FFFFFFFF) <> #VK_BLEND_FACTOR_SRC_ALPHA Or (*a\dstColorBlendFactor & $FFFFFFFF) <> #VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA Or (*a\colorBlendOp & $FFFFFFFF) <> #VK_BLEND_OP_ADD Or (*a\dstAlphaBlendFactor & $FFFFFFFF) <> #VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA Or (*a\alphaBlendOp & $FFFFFFFF) <> #VK_BLEND_OP_ADD
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires SRC_ALPHA/ONE_MINUS_SRC_ALPHA with ADD for RGB, and alpha source ONE or SRC_ALPHA, destination ONE_MINUS_SRC_ALPHA and ADD; the selected backend must advertise that exact alpha equation.")
+  mode=#ANVIL_VK_BLEND_EQUATION
+  If *a\srcColorBlendFactor=#VK_BLEND_FACTOR_SRC_ALPHA And *a\dstColorBlendFactor=#VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA And *a\dstAlphaBlendFactor=#VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA And *a\colorBlendOp=#VK_BLEND_OP_ADD And *a\alphaBlendOp=#VK_BLEND_OP_ADD
+    Select *a\srcAlphaBlendFactor
+      Case #VK_BLEND_FACTOR_SRC_ALPHA : mode=#ANVIL_VK_BLEND_SRC_OVER : cap=#ANVIL_VK_CAP_BLEND_SRC_OVER
+      Case #VK_BLEND_FACTOR_ONE : mode=#ANVIL_VK_BLEND_ALPHA_ONE : cap=#ANVIL_VK_CAP_BLEND_ALPHA_ONE
+    EndSelect
   EndIf
-  mode=#ANVIL_VK_BLEND_SRC_OVER : cap=#ANVIL_VK_CAP_BLEND_SRC_OVER
-  If (*a\srcAlphaBlendFactor & $FFFFFFFF) = #VK_BLEND_FACTOR_ONE
-    mode=#ANVIL_VK_BLEND_ALPHA_ONE : cap=#ANVIL_VK_CAP_BLEND_ALPHA_ONE
-  ElseIf (*a\srcAlphaBlendFactor & $FFFFFFFF) <> #VK_BLEND_FACTOR_SRC_ALPHA
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires ONE or SRC_ALPHA for the source alpha blend factor; no pipeline was created.")
-  EndIf
-  If AnvilVkBackendCanBlendSourceOver() = 0 Or (avkBackendCaps() & cap) = 0
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateGraphicsPipelines requested an alpha blend equation the backend does not advertise (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no different equation was substituted.")
+  If mode=#ANVIL_VK_BLEND_EQUATION
+    If (avkBackendCaps() & #ANVIL_VK_CAP_BLEND_EQUATION)=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The backend cannot execute this blend equation.") : EndIf
+    If avkU32(@*a\srcColorBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE Or avkU32(@*a\dstColorBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE Or avkU32(@*a\srcAlphaBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE Or avkU32(@*a\dstAlphaBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The device supports single-source Vulkan blend factors.")
+    EndIf
+    If avkU32(@*a\colorBlendOp)>#VK_BLEND_OP_MAX Or avkU32(@*a\alphaBlendOp)>#VK_BLEND_OP_MAX
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The backend supports the five core Vulkan blend operations.")
+    EndIf
+  ElseIf AnvilVkBackendCanBlendSourceOver()=0 Or (avkBackendCaps() & cap)=0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The backend cannot execute the requested source-over equation.")
   EndIf
   PokeI(*outMode, mode)
   ProcedureReturn #VK_SUCCESS
@@ -2650,6 +2671,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeDisabledColor[s] = disabledColor
   avkPipeBlendMode[s] = blendMode
+  If blendMode=#ANVIL_VK_BLEND_EQUATION : avkPipeStoreBlendEquation(s,*ci\pColorBlendState) : EndIf
   base = s * #ANVIL_SPV_MAX_VARYINGS
   k = 0
   While k < #ANVIL_SPV_MAX_VARYINGS
@@ -4325,6 +4347,7 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\cullMode = avkPipeCullMode[p] : avkDrawRecord\frontFace = avkPipeFrontFace[p]
     avkDrawRecord\depthCompare = avkPipeDepthCompare[p] : avkDrawRecord\depthWrite = avkPipeDepthWrite[p]
     avkDrawRecord\blendMode = avkPipeBlendMode[p]
+    avkDrawRecord\blendEquation=@avkPipeBlendEquation[p]
     avkDrawRecord\disabledColorComponents=avkPipeDisabledColor[p]
   avkDrawRecord\viewportX = avkRecordedDraw[avkCbDrawHead[c]]\viewportX
   avkDrawRecord\viewportY = avkRecordedDraw[avkCbDrawHead[c]]\viewportY
@@ -4733,6 +4756,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\cullMode = avkPipeCullMode[p] : avkFlightDraw[draw]\frontFace = avkPipeFrontFace[p]
     avkFlightDraw[draw]\depthCompare = avkPipeDepthCompare[p] : avkFlightDraw[draw]\depthWrite = avkPipeDepthWrite[p]
     avkFlightDraw[draw]\blendMode = avkPipeBlendMode[p]
+    avkFlightDraw[draw]\blendEquation=@avkPipeBlendEquation[p]
     avkFlightDraw[draw]\disabledColorComponents=avkPipeDisabledColor[p]
     avkFlightDraw[draw]\viewportX = avkRecordedDraw[slot]\viewportX
     avkFlightDraw[draw]\viewportY = avkRecordedDraw[slot]\viewportY

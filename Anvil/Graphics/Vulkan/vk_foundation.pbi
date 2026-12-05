@@ -261,6 +261,7 @@ EndProcedure
 #ANVIL_VK_CAP_LINES = $10000000000
 #ANVIL_VK_CAP_RASTERIZER_DISCARD = $20000000000
 #ANVIL_VK_CAP_COLOR_WRITE_MASK = $40000000000
+#ANVIL_VK_CAP_BLEND_EQUATION = $80000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -278,6 +279,13 @@ EndProcedure
 ; Mode1 retains its existing SRC_ALPHA factor for alpha. Mode2 is straight
 ; source-over with alpha sA+dA*(1-sA); neither mode may substitute for the other.
 #ANVIL_VK_BLEND_ALPHA_ONE = 2
+#ANVIL_VK_BLEND_EQUATION = 3
+
+Structure AnvilVkBlendEquation Align #PB_Structure_AlignC
+  attachment.VkPipelineColorBlendAttachmentState
+  constants.l[4]
+  usesConstants.i
+EndStructure
 
 ; ----------------------------------------------------------------------
 ;  ONE CLOSED DRAW, handed to the backend.
@@ -566,6 +574,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   depthCompare.i      ; zero disables testing, otherwise VkCompareOp plus one
   depthWrite.i
   disabledColorComponents.i ; Vulkan RGBA component flags
+  *blendEquation.AnvilVkBlendEquation ; owned by the referenced pipeline
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`

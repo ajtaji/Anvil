@@ -181,6 +181,8 @@ Procedure V3dClClipWindow(a.i,b.i,c.i,d.i)
 EndProcedure
 Procedure V3dClViewportOffset(a.i,b.i,c.i,d.i) : gateViewportOffset = gateViewportOffset + 1 : gateOffsetX = a : gateOffsetY = c : EndProcedure
 Procedure V3dClCfgBits(a.i) : gateCfg = gateCfg + 1 : EndProcedure
+Procedure V3dClColorWriteMasks(mask.i) : EndProcedure
+Procedure V3dClBlendConstantColor(r.i,g.i,b.i,a.i) : EndProcedure
 Procedure V3dClBlendEnables(a.i) : gateBlendEnable = gateBlendEnable + 1 : EndProcedure
 Procedure V3dClBlendCfg(a.i,b.i,c.i,d.i,e.i,f.i,g.i) : gateBlendCfg = gateBlendCfg + 1 : EndProcedure
 Procedure V3dClNonperspFlags(a.i) : gateVary = gateVary + 1 : EndProcedure

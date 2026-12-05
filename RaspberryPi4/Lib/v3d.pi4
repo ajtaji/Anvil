@@ -5240,6 +5240,7 @@ EndProcedure
 #V3D_PKT_VCM_CACHE_SIZE        = 71   ; :596
 #V3D_PKT_BLEND_ENABLES         = 83   ; :674
 #V3D_PKT_BLEND_CFG             = 84   ; :678, the max_ver="42" arm
+#V3D_PKT_BLEND_CONSTANT_COLOR   = 86
 #V3D_PKT_COLOR_WRITE_MASKS     = 87   ; :705
 #V3D_PKT_ZERO_ALL_CENTROID     = 88   ; :709
 #V3D_PKT_SAMPLE_STATE          = 91   ; :718
@@ -5965,6 +5966,11 @@ Procedure V3dClBlendEnables(mask.i)
   EndIf
   v3d_ClU8(#V3D_PKT_BLEND_ENABLES)
   v3d_ClU8(mask)
+EndProcedure
+
+Procedure V3dClBlendConstantColor(red.i,green.i,blue.i,alpha.i)
+  v3d_ClU8(#V3D_PKT_BLEND_CONSTANT_COLOR)
+  v3d_ClU16(red) : v3d_ClU16(green) : v3d_ClU16(blue) : v3d_ClU16(alpha)
 EndProcedure
 
 ; v3d_packet.xml:678-686, the max_ver="42" arm - which is the arm this

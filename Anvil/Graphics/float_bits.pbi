@@ -155,3 +155,24 @@ EndProcedure
 Procedure.i GraphicsF32ByteBits(n.i)
   ProcedureReturn GraphicsF32RatioBits(n, 255)
 EndProcedure
+
+; Convert IEEE binary32 bits to binary16, rounding to nearest with ties to even.
+Procedure.i GraphicsF32ToF16Bits(bits.i)
+  Define sign.i=(bits>>16) & $8000, exponent.i=(bits>>23) & 255
+  Define mantissa.i=bits & $7FFFFF, shift.i, result.i, remainder.i, halfway.i
+  If exponent=255
+    If mantissa : ProcedureReturn sign | $7E00 : EndIf
+    ProcedureReturn sign | $7C00
+  EndIf
+  If exponent>142 : ProcedureReturn sign | $7C00 : EndIf
+  If exponent<102 : ProcedureReturn sign : EndIf
+  If exponent<113
+    mantissa=mantissa | $800000 : shift=126-exponent
+    result=mantissa>>shift
+  Else
+    shift=13 : result=((exponent-112)<<10) | (mantissa>>shift)
+  EndIf
+  remainder=mantissa & ((1<<shift)-1) : halfway=1<<(shift-1)
+  If remainder>halfway Or (remainder=halfway And (result & 1)) : result=result+1 : EndIf
+  ProcedureReturn sign | result
+EndProcedure
