@@ -100,6 +100,8 @@ EndProcedure
 #ANVIL_VK_MAX_DEVICES = 4
 #ANVIL_VK_MAX_QUEUES = 4
 #ANVIL_VK_MAX_COMMAND_POOLS = 16
+#ANVIL_VK_MAX_COMMAND_HANDLES = $FFFF
+; Recording storage is acquired on begin and returned on reset or free.
 #ANVIL_VK_MAX_COMMAND_BUFFERS = 32
 #ANVIL_VK_MAX_EVENTS = 16
 
@@ -791,7 +793,13 @@ Global Dim avkPoolGen.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkPoolDev.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkPoolFlags.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkCmdLive.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-Global Dim avkCmdGen.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkHandleGen.l[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandlePool.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandleLevel.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandleRecord.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandleNextFree.l[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkRecordHandle.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global avkHandleHigh.i,avkHandleFree.i,avkHandleCount.i
 Global Dim avkCmdPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCmdLevel.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCmdState.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -980,11 +988,39 @@ Procedure.i avkPoolSlot(h.i)
   ProcedureReturn s
 EndProcedure
 
+Procedure.i avkCommandHandle(h.i)
+  Define id.i=avkTokenShape(h,#ANVIL_VK_TYPE_COMMAND_BUFFER,#ANVIL_VK_MAX_COMMAND_HANDLES)
+  If id=0 Or avkHandlePool[id]=0 Or avkTokenGen(h)<>avkHandleGen[id] : ProcedureReturn 0 : EndIf
+  ProcedureReturn id
+EndProcedure
+
 Procedure.i avkCmdSlot(h.i)
-  Define s.i
-  s = avkTokenShape(h, #ANVIL_VK_TYPE_COMMAND_BUFFER, #ANVIL_VK_MAX_COMMAND_BUFFERS)
-  If s = 0 Or avkCmdLive[s] = 0 Or avkCmdGen[s] <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
-  ProcedureReturn s
+  ProcedureReturn avkHandleRecord[avkCommandHandle(h)]
+EndProcedure
+
+Procedure.i avkAcquireCommandRecord(id.i)
+  Define c.i=avkHandleRecord[id]
+  If c : ProcedureReturn c : EndIf
+  For c=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkCmdLive[c]=0
+      avkCmdLive[c]=1 : avkRecordHandle[c]=id : avkHandleRecord[id]=c
+      avkCmdPool[c]=avkHandlePool[id] : avkCmdLevel[c]=avkHandleLevel[id]
+      avkCmdState[c]=#ANVIL_VK_CB_INITIAL : avkCmdBeginFlags[c]=0 : avkCmdOps[c]=0
+      ProcedureReturn c
+    EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+; Call after the recording and its secondary dependencies have been cleared.
+Procedure avkReleaseCommandRecord(c.i)
+  avkHandleRecord[avkRecordHandle[c]]=0 : avkRecordHandle[c]=0
+  avkCmdLive[c]=0 : avkCmdState[c]=#ANVIL_VK_CB_INVALID
+EndProcedure
+
+Procedure avkReleaseCommandHandle(id.i)
+  avkHandlePool[id]=0 : avkHandleNextFree[id]=avkHandleFree
+  avkHandleFree=id : avkHandleCount=avkHandleCount-1
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -1327,17 +1363,15 @@ Procedure.i AnvilVkCommandBufferAllocate(device.i, pool.i, level.i, *out)
   If level <> #VK_COMMAND_BUFFER_LEVEL_PRIMARY And level <> #VK_COMMAND_BUFFER_LEVEL_SECONDARY
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  c = 1
-  While c <= #ANVIL_VK_MAX_COMMAND_BUFFERS And avkCmdLive[c] <> 0 : c = c + 1 : Wend
-  If c > #ANVIL_VK_MAX_COMMAND_BUFFERS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  avkCmdGen[c] = avkNextGen(avkCmdGen[c])
-  avkCmdLive[c] = 1
-  avkCmdPool[c] = p
-  avkCmdLevel[c] = level
-  avkCmdState[c] = #ANVIL_VK_CB_INITIAL
-  avkCmdBeginFlags[c] = 0
-  avkCmdOps[c] = 0
-  PokeI(*out, avkToken(#ANVIL_VK_TYPE_COMMAND_BUFFER, c, avkCmdGen[c]))
+  If avkHandleFree
+    c=avkHandleFree : avkHandleFree=avkHandleNextFree[c]
+  Else
+    If avkHandleHigh=#ANVIL_VK_MAX_COMMAND_HANDLES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+    avkHandleHigh=avkHandleHigh+1 : c=avkHandleHigh
+  EndIf
+  avkHandleGen[c]=avkNextGen(avkHandleGen[c])
+  avkHandlePool[c]=p : avkHandleLevel[c]=level : avkHandleCount=avkHandleCount+1
+  PokeI(*out,avkToken(#ANVIL_VK_TYPE_COMMAND_BUFFER,c,avkHandleGen[c]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -1412,8 +1446,9 @@ Procedure.i avkSecondaryChildrenReusable(c.i)
 EndProcedure
 
 Procedure.i AnvilVkCommandBufferState(commandBuffer.i)
-  Define c.i
-  c = avkCmdSlot(commandBuffer)
-  If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  Define id.i=avkCommandHandle(commandBuffer)
+  If id=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  Define c.i=avkHandleRecord[id]
+  If c=0 : ProcedureReturn #ANVIL_VK_CB_INITIAL : EndIf
   ProcedureReturn avkEffectiveCommandState(c)
 EndProcedure

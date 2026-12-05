@@ -39,9 +39,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 ; Thus 2 * 4096 flat + 2048 textured = 10240 bounded snapshots support the
 ; full combined native quota without per-command-buffer reservations.
 XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
-#ANVIL_VK_RECORDED_DRAW_BYTES = 240
+#ANVIL_VK_RECORDED_DRAW_BYTES = 320
 
-; Exactly 240 bytes on the AArch64 ABI. Pipeline, descriptor and buffer values
+; Exactly 320 bytes on the AArch64 ABI. Pipeline, descriptor and buffer values
 ; remain generation-tagged Vulkan handles. They are deliberately not resolved
 ; to slots or addresses while recording: submission owns that later lifetime
 ; boundary. Binding count/strides and all other immutable graphics state remain
@@ -1935,12 +1935,13 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   Define c.i
-  c = avkCmdSlot(commandBuffer)
-  If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
+  Define id.i=avkCommandHandle(commandBuffer)
+  If id=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  c=avkHandleRecord[id]
+  If c And avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBeginCommandBuffer was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); wait on the submission's fence with vkWaitForFences before recording into it again.")
   EndIf
-  If avkCmdState[c] <> #ANVIL_VK_CB_INITIAL
+  If c And avkCmdState[c] <> #ANVIL_VK_CB_INITIAL
     If avkCmdState[c] = #ANVIL_VK_CB_RECORDING Or (avkPoolFlags[avkCmdPool[c]] & #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "Implicit command buffer reset requires an individual-reset pool and a completed command buffer.")
     EndIf
@@ -1948,9 +1949,11 @@ Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   If (flags & (~(#VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT | #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT))) <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  If avkCmdLevel[c] = #VK_COMMAND_BUFFER_LEVEL_PRIMARY And (flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) <> 0
+  If avkHandleLevel[id] = #VK_COMMAND_BUFFER_LEVEL_PRIMARY And (flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
+  c=avkAcquireCommandRecord(id)
+  If c=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
   avkCmdBeginFlags[c] = flags
   avkCmdState[c] = #ANVIL_VK_CB_RECORDING
@@ -1978,7 +1981,10 @@ Procedure.i AnvilVkCommandBufferEnd(commandBuffer.i)
   Define c.i
   Define k.i
   c = avkCmdSlot(commandBuffer)
-  If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If c=0
+    If avkCommandHandle(commandBuffer) : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    ProcedureReturn #ANVIL_VK_ERR_HANDLE
+  EndIf
   If avkCmdState[c] = #ANVIL_VK_CB_INVALID And avkCbFailCode[c] <> #ANVIL_VK_OK
     ; The recording failed earlier. Report it now, which is the only
     ; place the specification gives a void vkCmd* a way to be heard.
@@ -2015,17 +2021,20 @@ EndProcedure
 Procedure.i AnvilVkCommandBufferReset(commandBuffer.i, flags.i)
   Define c.i
   Define p.i
-  c = avkCmdSlot(commandBuffer)
-  If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  Define id.i=avkCommandHandle(commandBuffer)
+  If id=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  c=avkHandleRecord[id]
   If (flags & (~#VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT)) <> 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  p = avkCmdPool[c]
+  p = avkHandlePool[id]
   If (avkPoolFlags[p] & #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkResetCommandBuffer was called on a command buffer from a pool that was not created with VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT (Anvil code -20004, individual reset not allowed); reset the whole pool with vkResetCommandPool, or create the pool with that bit.")
   EndIf
+  If c=0 : ProcedureReturn #VK_SUCCESS : EndIf
   If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkResetCommandBuffer was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); wait on the submission's fence with vkWaitForFences first.")
   EndIf
   If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
+  avkReleaseCommandRecord(c)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2051,6 +2060,7 @@ Procedure.i AnvilVkCommandPoolReset(device.i, pool.i, flags.i)
   While c <= #ANVIL_VK_MAX_COMMAND_BUFFERS
     If avkCmdLive[c] <> 0 And avkCmdPool[c] = p
       If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
+      avkReleaseCommandRecord(c)
     EndIf
     c = c + 1
   Wend
@@ -2063,15 +2073,18 @@ Procedure.i AnvilVkCommandBufferFree(device.i, pool.i, commandBuffer.i)
   Define c.i
   d = avkDevSlot(device)
   p = avkPoolSlot(pool)
-  c = avkCmdSlot(commandBuffer)
-  If d = 0 Or p = 0 Or c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkPoolDev[p] <> d Or avkCmdPool[c] <> p : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  Define id.i=avkCommandHandle(commandBuffer)
+  c=avkHandleRecord[id]
+  If d = 0 Or p = 0 Or id = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkPoolDev[p] <> d Or avkHandlePool[id] <> p : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
   If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkFreeCommandBuffers was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); nothing was freed. Wait on the submission's fence, or call vkDeviceWaitIdle, first.")
   EndIf
-  If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
-  avkCmdLive[c] = 0
-  avkCmdState[c] = #ANVIL_VK_CB_INVALID
+  If c
+    If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
+    avkReleaseCommandRecord(c)
+  EndIf
+  avkReleaseCommandHandle(id)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2096,11 +2109,14 @@ Procedure.i AnvilVkCommandPoolDestroy(device.i, pool.i)
   While c <= #ANVIL_VK_MAX_COMMAND_BUFFERS
     If avkCmdLive[c] <> 0 And avkCmdPool[c] = p
       If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
-      avkCmdLive[c] = 0
-      avkCmdState[c] = #ANVIL_VK_CB_INVALID
+      avkReleaseCommandRecord(c)
     EndIf
     c = c + 1
   Wend
+  Define id.i
+  For id=1 To avkHandleHigh
+    If avkHandlePool[id]=p : avkReleaseCommandHandle(id) : EndIf
+  Next
   avkPoolLive[p] = 0
   ProcedureReturn #VK_SUCCESS
 EndProcedure

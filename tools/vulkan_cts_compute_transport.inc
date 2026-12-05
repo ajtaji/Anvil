@@ -143,7 +143,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice device, const VkComm
 
 /* Native command handles encode the slot in the low 16 bits. Remember the
  * full token so ignored primary inheritance pointers are never followed. */
-static VkCommandBuffer secondary_buffers[33];
+static VkCommandBuffer secondary_buffers[UINT16_MAX + 1];
 
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *info,
         VkCommandBuffer *out)
@@ -151,27 +151,42 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice device, const V
     require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO && !info->pNext &&
             out && info->commandBufferCount, "unsupported command buffer allocation");
     uint32_t count = info->commandBufferCount;
-    if (count > 32) {
-        memset(out, 0, count * sizeof(*out));
-        return VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
-    VkResult rc = compute_call(ALLOC_CMD, TOKEN(device), out, count * sizeof(*out),
-                               WORDS(TOKEN(info->commandPool), info->level, count));
-    if (rc == VK_SUCCESS)
-        for (uint32_t i = 0; i < count; ++i) {
-            unsigned slot = TOKEN(out[i]) & 0xffffu;
-            require(slot > 0 && slot < 33, "invalid command buffer slot");
+    uint32_t allocated = 0;
+    while (allocated < count) {
+        uint32_t chunk = count - allocated;
+        const uint32_t capacity = sizeof(((struct reply *)0)->data) / sizeof(*out);
+        if (chunk > capacity)
+            chunk = capacity;
+        VkResult rc = compute_call(ALLOC_CMD, TOKEN(device), out + allocated, chunk * sizeof(*out),
+                                   WORDS(TOKEN(info->commandPool), info->level, chunk));
+        if (rc != VK_SUCCESS) {
+            if (allocated)
+                vkFreeCommandBuffers(device, info->commandPool, allocated, out);
+            memset(out, 0, (size_t)count * sizeof(*out));
+            return rc;
+        }
+        for (uint32_t i = allocated; i < allocated + chunk; ++i) {
+            unsigned slot = TOKEN(out[i]) & UINT16_MAX;
+            require(slot > 0, "invalid command buffer slot");
             secondary_buffers[slot] = info->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY ? out[i] : VK_NULL_HANDLE;
         }
-    return rc;
+        allocated += chunk;
+    }
+    return VK_SUCCESS;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t n,
         const VkCommandBuffer *buffers)
 {
     require(n && buffers, "missing command buffers");
-    for (uint32_t i = 0; i < n; ++i)
-        compute_call(FREE_CMD, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), TOKEN(buffers[i])));
+    for (uint32_t i = 0; i < n;) {
+        uint64_t operands[28] = { TOKEN(pool) };
+        uint32_t chunk = n - i < 27 ? n - i : 27;
+        for (uint32_t j = 0; j < chunk; ++j)
+            operands[1 + j] = TOKEN(buffers[i + j]);
+        compute_call(FREE_CMD, TOKEN(device), NULL, 0, operands, (1 + chunk) * sizeof(*operands));
+        i += chunk;
+    }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
@@ -179,7 +194,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const V
     require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO && !info->pNext,
             "unsupported command buffer begin info");
     unsigned slot = TOKEN(cmd) & 0xffffu;
-    if (slot < 33 && secondary_buffers[slot] == cmd && info->pInheritanceInfo) {
+    if (cmd && secondary_buffers[slot] == cmd && info->pInheritanceInfo) {
         const VkCommandBufferInheritanceInfo *inherit = info->pInheritanceInfo;
         require(inherit->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO && !inherit->pNext,
                 "unsupported command buffer inheritance");

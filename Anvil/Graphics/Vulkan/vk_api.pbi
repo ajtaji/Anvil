@@ -668,6 +668,9 @@ Procedure.i vkAllocateCommandBuffers(device.i, *pAllocateInfo.VkCommandBufferAll
     PokeI(*pCommandBuffers + (i * SizeOf(.i)), #VK_NULL_HANDLE)
     i = i + 1
   Wend
+  If count > #ANVIL_VK_MAX_COMMAND_HANDLES-avkHandleCount
+    ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY
+  EndIf
   i = 0
   While i < count
     rc = AnvilVkCommandBufferAllocate(device, *pAllocateInfo\commandPool, *pAllocateInfo\level, *pCommandBuffers + (i * SizeOf(.i)))
@@ -689,13 +692,16 @@ Procedure.i vkAllocateCommandBuffers(device.i, *pAllocateInfo.VkCommandBufferAll
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+Global Dim avkCommandFreeSeen.i[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global avkCommandFreeEpoch.i
+
 Procedure vkFreeCommandBuffers(device.i, commandPool.i, commandBufferCount.i, *pCommandBuffers)
   Define rc.i
   Define d.i
   Define p.i
   Define c.i
   Define i.i
-  Define j.i
+  Define id.i
   Define handle.i
   If *pCommandBuffers = 0 Or commandBufferCount < 1
     avkFault(#ANVIL_VK_ERR_ARGS, "vkFreeCommandBuffers requires a positive count and an array of handles (Anvil code -20001, invalid array); nothing was freed.")
@@ -707,12 +713,14 @@ Procedure vkFreeCommandBuffers(device.i, commandPool.i, commandBufferCount.i, *p
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkFreeCommandBuffers was given a stale or foreign device or pool (Anvil code -20002, invalid owner); nothing was freed.")
     ProcedureReturn
   EndIf
+  avkCommandFreeEpoch=avkCommandFreeEpoch+1
   i = 0
   While i < commandBufferCount
     handle = PeekI(*pCommandBuffers + (i * SizeOf(.i)))
     If handle <> #VK_NULL_HANDLE
-      c = avkCmdSlot(handle)
-      If c = 0 Or avkCmdPool[c] <> p
+      id=avkCommandHandle(handle)
+      c=avkHandleRecord[id]
+      If id=0 Or avkHandlePool[id]<>p
         avkFault(#ANVIL_VK_ERR_HANDLE, "vkFreeCommandBuffers found a stale or foreign buffer in its array (Anvil code -20002, invalid handle); nothing was freed.")
         ProcedureReturn
       EndIf
@@ -720,14 +728,11 @@ Procedure vkFreeCommandBuffers(device.i, commandPool.i, commandBufferCount.i, *p
         avkFault(#ANVIL_VK_ERR_STATE, "vkFreeCommandBuffers found a pending buffer in its array (Anvil code -20004, pending command buffer); nothing was freed.")
         ProcedureReturn
       EndIf
-      j = 0
-      While j < i
-        If PeekI(*pCommandBuffers + (j * SizeOf(.i))) = handle
-          avkFault(#ANVIL_VK_ERR_ARGS, "vkFreeCommandBuffers was given the same buffer twice (Anvil code -20001, duplicate handle); nothing was freed.")
-          ProcedureReturn
-        EndIf
-        j = j + 1
-      Wend
+      If avkCommandFreeSeen[id]=avkCommandFreeEpoch
+        avkFault(#ANVIL_VK_ERR_ARGS, "vkFreeCommandBuffers received a duplicate command buffer.")
+        ProcedureReturn
+      EndIf
+      avkCommandFreeSeen[id]=avkCommandFreeEpoch
     EndIf
     i = i + 1
   Wend
@@ -753,21 +758,22 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
   EndIf
   rc = avkNoPNext(*pBeginInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  Define c.i=avkCmdSlot(commandBuffer),*inherit.VkCommandBufferInheritanceInfo
-  If c=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_SECONDARY
+  Define id.i=avkCommandHandle(commandBuffer),c.i,*inherit.VkCommandBufferInheritanceInfo
+  If id=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkHandleLevel[id]=#VK_COMMAND_BUFFER_LEVEL_SECONDARY
     *inherit=*pBeginInfo\pInheritanceInfo
     If *inherit=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If *inherit\sType<>#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If *inherit\pNext Or *inherit\occlusionQueryEnable Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If *pBeginInfo\flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
-      Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkCmdPool[c]]
+      Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkHandlePool[id]]
       If rp=0 Or avkRpDev[rp]<>d Or *inherit\subpass<>0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       If *inherit\framebuffer And (fb=0 Or avkFbDev[fb]<>d Or avkRenderPassSignatureEqual(@avkFbSignature[fb],@avkRpSignature[rp])=0)
         ProcedureReturn #ANVIL_VK_ERR_ARGS
       EndIf
       rc=AnvilVkCommandBufferBegin(commandBuffer,*pBeginInfo\flags)
       If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+      c=avkHandleRecord[id]
       avkCbRpActive[c]=1 : avkCbRpHandle[c]=*inherit\renderPass
       avkCbFb[c]=fb : avkCbFbHandle[c]=*inherit\framebuffer
       ProcedureReturn #VK_SUCCESS

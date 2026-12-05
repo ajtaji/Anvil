@@ -16,7 +16,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 
 Global vktFails.i = 0
 Global vktChecks.i = 0
-Global Dim vktCmdArray.i[33]
+Global Dim vktCmdArray.i[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
 
 Procedure Vkt(ok.i)
   PokeN(#VKT_OUT + $100 + (vktChecks * 8), ok)
@@ -533,20 +533,35 @@ Procedure.i Main()
   cbai\level = #VK_COMMAND_BUFFER_LEVEL_PRIMARY
   cbai\commandBufferCount = 0
   Vkt(vkAllocateCommandBuffers(dev, @cbai, @vktCmdArray[0]) = #ANVIL_VK_ERR_ARGS)
-  ; Exhaust the fixed command-buffer table in one call. Vulkan requires
-  ; every output to be null and all partial allocations to be freed.
-  cbai\commandBufferCount = 33
-  i = 0
-  While i < 33
-    vktCmdArray[i] = $12345678
-    i = i + 1
-  Wend
-  Vkt(vkAllocateCommandBuffers(dev, @cbai, @vktCmdArray[0]) = #VK_ERROR_OUT_OF_HOST_MEMORY)
-  i = 0
-  While i < 33
-    Vkt(vktCmdArray[i] = #VK_NULL_HANDLE)
-    i = i + 1
-  Wend
+  ; Over-capacity requests clear the complete caller array, including its tail.
+  cbai\commandBufferCount = #ANVIL_VK_MAX_COMMAND_HANDLES+1
+  For i=0 To cbai\commandBufferCount-1 : vktCmdArray[i]=$12345678 : Next
+  Vkt(vkAllocateCommandBuffers(dev,@cbai,@vktCmdArray[0])=#VK_ERROR_OUT_OF_HOST_MEMORY)
+  Define dirty.i=0
+  For i=0 To cbai\commandBufferCount-1 : dirty=dirty | vktCmdArray[i] : Next
+  Vkt(dirty=0)
+  ; Keep 10,000 live and execute the last handle, then recycle its recording storage.
+  cbai\commandBufferCount=10000
+  Vkt(vkAllocateCommandBuffers(dev,@cbai,@vktCmdArray[0])=#VK_SUCCESS)
+  Define largeBegin.VkCommandBufferBeginInfo,largeSubmit.VkSubmitInfo,largeEventInfo.VkEventCreateInfo,largeEvent.i
+  largeBegin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  largeEventInfo\sType=#VK_STRUCTURE_TYPE_EVENT_CREATE_INFO
+  Vkt(vkCreateEvent(dev,@largeEventInfo,0,@largeEvent)=#VK_SUCCESS)
+  largeSubmit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : largeSubmit\commandBufferCount=1
+  For i=9960 To 9999
+    Vkt(vkBeginCommandBuffer(vktCmdArray[i],@largeBegin)=#VK_SUCCESS)
+    vkCmdSetEvent(vktCmdArray[i],largeEvent,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
+    Vkt(vkEndCommandBuffer(vktCmdArray[i])=#VK_SUCCESS)
+    largeSubmit\pCommandBuffers=@vktCmdArray[i]
+    Vkt(vkQueueSubmit(queue,1,@largeSubmit,0)=#VK_SUCCESS)
+    Vkt(vkGetEventStatus(dev,largeEvent)=#VK_EVENT_SET)
+    Vkt(vkResetEvent(dev,largeEvent)=#VK_SUCCESS)
+    Vkt(vkResetCommandBuffer(vktCmdArray[i],0)=#VK_SUCCESS)
+  Next
+  vkDestroyEvent(dev,largeEvent,0)
+  savedCmd=vktCmdArray[9999]
+  vkFreeCommandBuffers(dev,pool,10000,@vktCmdArray[0])
+  Vkt(AnvilVkCommandBufferState(savedCmd)=#ANVIL_VK_ERR_HANDLE)
   cbai\commandBufferCount = 2
   Vkt(vkAllocateCommandBuffers(dev, @cbai, @vktCmdArray[0]) = #VK_SUCCESS)
   Vkt(vktCmdArray[0] <> #VK_NULL_HANDLE And vktCmdArray[1] <> #VK_NULL_HANDLE)

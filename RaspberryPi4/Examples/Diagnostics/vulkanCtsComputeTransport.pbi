@@ -23,8 +23,8 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
   If cqDevice=0 : ProcedureReturn -1 : EndIf
   If (op>=48 And op<=53) Or op=58 Or op=126 Or op=131 Or (op>=122 And op<=124)
-    c=avkCmdSlot(token)
-    If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
+    c=avkCommandHandle(token)
+    If c=0 Or avkPoolDev[avkHandlePool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
   ElseIf op=56 Or op=115 Or op=125 Or op=130
     If token=0 Or token<>cqQueue : ProcedureReturn -1 : EndIf
   ElseIf token<>cqDevice
@@ -34,7 +34,10 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
     Case 32,34,36,38,40,45,49,54,55,114 To 121,126,128,129 : total=1
-    Case 31,41,42,44,47,50,52,93,122,123,127 : total=2
+    Case 31,41,42,44,50,52,93,122,123,127 : total=2
+    Case 47
+      If n<2 Or n>28 : ProcedureReturn -1 : EndIf
+      total=n
     Case 46
       If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
       total=n
@@ -148,13 +151,13 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       cmdAlloc\level=PeekL(data+8) : cmdAlloc\commandBufferCount=1
       If n=3
         Define requested.i=PeekI(data+16)
-        If requested<1 Or requested>#ANVIL_VK_MAX_COMMAND_BUFFERS : ProcedureReturn -1 : EndIf
+        If requested<1 Or requested>(#CQ_REPLY_MAX-16)/8 : ProcedureReturn -1 : EndIf
         cmdAlloc\commandBufferCount=requested
       EndIf
       bytes=cmdAlloc\commandBufferCount*8
       rc=vkAllocateCommandBuffers(token,@cmdAlloc,out)
       If bytes=8 : obj=PeekI(out) : EndIf
-    Case 47 : vkFreeCommandBuffers(token,PeekI(data),1,data+8)
+    Case 47 : vkFreeCommandBuffers(token,PeekI(data),n-1,data+8)
     Case 48
       begin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : begin\flags=PeekL(data)
       If n=7
