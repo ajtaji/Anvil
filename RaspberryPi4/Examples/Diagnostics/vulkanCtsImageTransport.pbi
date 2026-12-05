@@ -1,5 +1,6 @@
 ; Image requests use local pointers and bounded arrays in the fixed-size datagram.
 Global Dim cqRegionWords.q[#ANVIL_VK_MAX_OPS*SizeOf(VkImageBlit)/8]
+Global cqBufferCopies.i, cqBufferRegions.i
 Global cqRegionNext.i,cqRegionCount.i,cqRegionCommand.i,cqRegionOp.i
 Global cqRegionSrc.i,cqRegionDst.i,cqRegionSrcLayout.i,cqRegionDstLayout.i,cqRegionFilter.i
 
@@ -8,6 +9,7 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   Protected src.i=PeekI(data), dst.i=PeekI(data+8), sl.i=PeekL(req+16), dl.i=PeekL(req+20), filter.i=PeekL(req+24)
   Protected stride.i=SizeOf(VkBufferImageCopy), n.i, i.i, regions.i=@cqRegionWords[0]
   Protected attachment.VkClearAttachment
+  If op=90 : stride=SizeOf(VkBufferCopy) : EndIf
   If op=67 : stride=SizeOf(VkImageBlit) : EndIf
   If op=86 : stride=SizeOf(VkClearRect) : EndIf
   If count<1 Or count>#ANVIL_VK_MAX_OPS Or first>=count Or first<>cqRegionNext : ProcedureReturn -1 : EndIf
@@ -25,6 +27,9 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   cqRegionNext=first+n
   If cqRegionNext=count
     Select op
+      Case 90
+        vkCmdCopyBuffer(cmd,src,dst,count,regions)
+        cqBufferCopies=cqBufferCopies+1 : cqBufferRegions=cqBufferRegions+count
       Case 86
         attachment\aspectMask=sl : attachment\colorAttachment=dl
         PokeQ(@attachment\clearValue[0],src) : PokeQ(@attachment\clearValue[2],dst)
@@ -53,7 +58,7 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
     If token=0 Or token<>cqPhysical Or a<>5 : ProcedureReturn -1 : EndIf
     rc=vkGetPhysicalDeviceImageFormatProperties(token,PeekL(data),PeekL(data+8),PeekL(data+16),PeekL(data+24),PeekL(data+32),out)
     bytes=SizeOf(VkImageFormatProperties)
-  ElseIf (op>=64 And op<=67) Or op=86
+  ElseIf (op>=64 And op<=67) Or op=86 Or op=90
     slot=avkCmdSlot(token)
     If cqDevice=0 Or slot=0 Or avkPoolDev[avkCmdPool[slot]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
     If op=64

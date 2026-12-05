@@ -1,6 +1,7 @@
 /* Linux LP64 host transport for single-threaded Vulkan CTS physical-device
  * queries and resource tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
  * Compile as libvulkan.so.1, using -fPIC -shared -Wl,-Bsymbolic. */
+#define _POSIX_C_SOURCE 200809L
 #include <vulkan/vulkan_core.h>
 #include <arpa/inet.h>
 #include <errno.h>
@@ -31,7 +32,7 @@ enum operation {
     WRITE_MAPPING_MASKED, CREATE_VIEW, DESTROY_VIEW, CREATE_PASS, DESTROY_PASS,
     CREATE_FRAMEBUFFER, DESTROY_FRAMEBUFFER, CLEAR_COLOR_IMAGE, BEGIN_PASS, END_PASS,
     CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT,
-    FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS
+    FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS, FILL_BUFFER, UPDATE_BUFFER, BUFFER_WRITE_PROGRESS, COPY_BUFFER
 };
 
 struct request {
@@ -62,6 +63,7 @@ enum { MASKED_MAPPING_TAG = 0x4d415031, MAPPING_MASK_BYTES = 24 };
 static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
+static uint32_t fills, updates, buffer_copies, buffer_regions, board_writes[6];
 static uint32_t buffer_creates, buffer_destroys, buffer_requirements, buffer_binds;
 
 __attribute__((destructor)) static void close_transport(void)
@@ -79,6 +81,10 @@ __attribute__((destructor)) static void close_transport(void)
         if (recorded_blits || recorded_uploads || recorded_readbacks)
             fprintf(stderr, "Anvil image calls: %u uploads, %u blits, %u blit regions, %u readbacks\n",
                     recorded_uploads, recorded_blits, recorded_blit_regions, recorded_readbacks);
+        if (fills || updates || buffer_copies)
+            fprintf(stderr, "Anvil buffer transfers: %u fills, %u updates, %u copies, %u regions; endpoint %u fills, %u updates, %u update bytes, %u DMA operations, %u copies, %u regions\n",
+                    fills, updates, buffer_copies, buffer_regions, board_writes[0], board_writes[1],
+                    board_writes[2], board_writes[3], board_writes[4], board_writes[5]);
         if (track_frames)
             fprintf(stderr, "Anvil V3D frame completions: %u bin, %u render\n",
                     completed_bins, completed_renders);
@@ -282,6 +288,11 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCa
         require(exchange(counters, end, sizeof(end), NULL) == VK_SUCCESS, "final V3D frame counters missing");
         completed_bins += (end[0] - frame_start[0]) & 255u;
         completed_renders += (end[1] - frame_start[1]) & 255u;
+    }
+    if (fills || updates || buffer_copies) {
+        struct request req = {.operation = BUFFER_WRITE_PROGRESS, .handle = (uintptr_t)device};
+        require(exchange(req, board_writes, sizeof(board_writes), NULL) == VK_SUCCESS,
+                "missing board buffer write counters");
     }
     if (recorded_blits || recorded_uploads || recorded_readbacks) {
         struct request req = {.operation = IMAGE_PROGRESS, .handle = (uintptr_t)device};

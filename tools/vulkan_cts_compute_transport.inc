@@ -268,6 +268,33 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence object, const
     compute_call(DESTROY_FENCE, TOKEN(device), NULL, 0, WORDS(TOKEN(object)));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdFillBuffer(VkCommandBuffer cmd, VkBuffer dst, VkDeviceSize offset,
+        VkDeviceSize size, uint32_t value)
+{
+    require(compute_call(FILL_BUFFER, TOKEN(cmd), NULL, 0, WORDS(TOKEN(dst), offset, size, value)) == VK_SUCCESS,
+            "board rejected buffer fill");
+    ++fills;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, VkDeviceSize offset,
+        VkDeviceSize size, const void *data)
+{
+    require(data && size && size <= 65536 && !(size & 3), "invalid buffer update payload");
+    struct request req = {.operation = UPDATE_BUFFER, .handle = TOKEN(cmd), .a = (uint32_t)size};
+    const uint64_t header[] = {TOKEN(dst), offset};
+    const size_t capacity = sizeof(req.data) - sizeof(header);
+    memcpy(req.data, header, sizeof(header));
+    for (uint32_t pos = 0; pos < size;) {
+        const size_t remaining = size - pos;
+        req.b = pos;
+        req.c = remaining < capacity ? remaining : capacity;
+        memcpy(req.data + sizeof(header), (const uint8_t *)data + pos, req.c);
+        require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "board rejected buffer update chunk");
+        pos += req.c;
+    }
+    ++updates;
+}
+
 #define RESOLVE_COMPUTE_FUNCTIONS \
     RESOLVE(vkCreateShaderModule); \
     RESOLVE(vkCreateDescriptorSetLayout); \
@@ -286,6 +313,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence object, const
     RESOLVE(vkCmdBindDescriptorSets); \
     RESOLVE(vkCmdDispatch); \
     RESOLVE(vkCmdDispatchIndirect); \
+    RESOLVE(vkCmdFillBuffer); RESOLVE(vkCmdUpdateBuffer); \
     RESOLVE(vkCmdPipelineBarrier); \
     RESOLVE(vkCreateFence); \
     RESOLVE(vkQueueSubmit); \

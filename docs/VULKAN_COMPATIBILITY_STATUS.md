@@ -403,6 +403,12 @@ cc -std=c11 -Wall -Wextra -Werror -fPIC -shared -Wl,-Bsymbolic \
   tools/vulkan_cts_query_transport.c -o libvulkan.so.1
 ```
 
+The same transport can run eleven core buffer transfer cases from CTS 1.1.3.0
+with `--suite buffer-transfers`. The suite checks all returned bytes through
+upstream CTS, the number of fills, updates and copy regions on both endpoints,
+eleven queue submissions and fence waits, and 26 DMA operations. Use a fresh
+returning payload for the suite so its cumulative counters start at zero.
+
 Build `RaspberryPi4/Examples/Diagnostics/vulkanCtsQueries.pi4` for target
 `pi4` with `--load-addr 0x00900000 --stack-addr 0x04F00000 --entry-returns
 --wants-services`. Verify the signed payload catalog. With the Pi leased,

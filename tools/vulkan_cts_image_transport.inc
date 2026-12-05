@@ -41,14 +41,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(VkDevice device, uint32_t count, co
 
 _Static_assert(sizeof(VkImageBlit) == 80 && sizeof(VkBufferImageCopy) == 56, "wire region ABI");
 
-static void image_regions(enum operation op, VkCommandBuffer cmd, uintptr_t src, uintptr_t dst,
+static void transfer_regions(enum operation op, VkCommandBuffer cmd, uintptr_t src, uintptr_t dst,
         uint32_t src_layout, uint32_t dst_layout, uint32_t filter, uint32_t count,
         const void *regions, size_t stride)
 {
     struct request req = {.operation = op, .handle = TOKEN(cmd), .a = count, .b = src_layout,
                           .c = dst_layout, .d = filter};
     const size_t per_packet = (sizeof(req.data) - 16) / stride;
-    require(count && count <= 32 && regions && per_packet, "unsupported image region count");
+    require(count && count <= 32 && regions && per_packet, "unsupported transfer region count");
     memcpy(req.data, &src, 8);
     memcpy(req.data + 8, &dst, 8);
     for (uint32_t first = 0; first < count;) {
@@ -57,10 +57,13 @@ static void image_regions(enum operation op, VkCommandBuffer cmd, uintptr_t src,
             n = (uint32_t)per_packet;
         req.reserved = first;
         memcpy(req.data + 16, (const uint8_t *)regions + first * stride, n * stride);
-        require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "board rejected image region packet");
+        require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "board rejected transfer region packet");
         first += n;
     }
-    if (op == BLIT_IMAGE) {
+    if (op == COPY_BUFFER) {
+        ++buffer_copies;
+        buffer_regions += count;
+    } else if (op == BLIT_IMAGE) {
         ++recorded_blits;
         recorded_blit_regions += count;
     } else if (op == COPY_TO_IMAGE) {
@@ -73,22 +76,30 @@ static void image_regions(enum operation op, VkCommandBuffer cmd, uintptr_t src,
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer src, VkImage dst,
         VkImageLayout layout, uint32_t count, const VkBufferImageCopy *regions)
 {
-    image_regions(COPY_TO_IMAGE, cmd, TOKEN(src), TOKEN(dst), 0, layout, 0, count, regions, sizeof(*regions));
+    transfer_regions(COPY_TO_IMAGE, cmd, TOKEN(src), TOKEN(dst), 0, layout, 0, count, regions, sizeof(*regions));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyImageToBuffer(VkCommandBuffer cmd, VkImage src, VkImageLayout layout,
         VkBuffer dst, uint32_t count, const VkBufferImageCopy *regions)
 {
-    image_regions(COPY_FROM_IMAGE, cmd, TOKEN(src), TOKEN(dst), layout, 0, 0, count, regions, sizeof(*regions));
+    transfer_regions(COPY_FROM_IMAGE, cmd, TOKEN(src), TOKEN(dst), layout, 0, 0, count, regions, sizeof(*regions));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdBlitImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
         VkImage dst, VkImageLayout dst_layout, uint32_t count, const VkImageBlit *regions, VkFilter filter)
 {
-    image_regions(BLIT_IMAGE, cmd, TOKEN(src), TOKEN(dst), src_layout, dst_layout, filter, count, regions, sizeof(*regions));
+    transfer_regions(BLIT_IMAGE, cmd, TOKEN(src), TOKEN(dst), src_layout, dst_layout, filter, count, regions, sizeof(*regions));
+}
+
+_Static_assert(sizeof(VkBufferCopy) == 24, "wire buffer copy region ABI");
+
+VKAPI_ATTR void VKAPI_CALL vkCmdCopyBuffer(VkCommandBuffer cmd, VkBuffer src, VkBuffer dst,
+        uint32_t count, const VkBufferCopy *regions)
+{
+    transfer_regions(COPY_BUFFER, cmd, TOKEN(src), TOKEN(dst), 0, 0, 0, count, regions, sizeof(*regions));
 }
 
 #define RESOLVE_IMAGE_FUNCTIONS \
     RESOLVE(vkCreateImage); RESOLVE(vkDestroyImage); RESOLVE(vkGetImageMemoryRequirements); \
-    RESOLVE(vkBindImageMemory); RESOLVE(vkCmdCopyBufferToImage); RESOLVE(vkCmdCopyImageToBuffer); \
+    RESOLVE(vkCmdCopyBuffer); RESOLVE(vkBindImageMemory); RESOLVE(vkCmdCopyBufferToImage); RESOLVE(vkCmdCopyImageToBuffer); \
     RESOLVE(vkCmdBlitImage); RESOLVE(vkResetFences);

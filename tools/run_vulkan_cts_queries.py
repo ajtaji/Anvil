@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "buffer-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -104,6 +104,11 @@ def main():
                      for usage in range(1, 256))
         if args.buffer_shard is not None:
             cases = cases[args.buffer_shard::2]
+    elif args.suite == "buffer-transfers":
+        cases = [f"dEQP-VK.api.fill_and_update_buffer.suballocation.{op}_buffer_{span}"
+                 for op in ("fill", "update") for span in ("whole", "first_one", "second_one", "second_part")]
+        cases.extend(f"dEQP-VK.api.copy_and_blit.core.buffer_to_buffer.{span}"
+                     for span in ("whole", "partial", "regions"))
     elif args.suite == "mappings":
         prefix = "dEQP-VK.memory.mapping.suballocation."
         cases = [prefix + shape + "." + operation
@@ -174,6 +179,18 @@ def main():
             raise ValueError("missing live mapping calls")
         print(calls.group(0))
     counts = summarize(log, cases, allow_unsupported=args.suite == "blits")
+    if args.suite == "buffer-transfers" and counts["Pass"] == len(cases):
+        calls = re.search(r"^Anvil buffer transfers: (\d+) fills, (\d+) updates, (\d+) copies, (\d+) regions; "
+                          r"endpoint (\d+) fills, (\d+) updates, (\d+) update bytes, (\d+) DMA operations, "
+                          r"(\d+) copies, (\d+) regions$", console_text, re.MULTILINE)
+        # CTS 1.1.3.0 sends a 256-byte update, two 4-byte updates and a 128-byte update.
+        # Three copies comprise one whole region, one byte, and sixteen regions of 1..16 bytes.
+        if not calls or tuple(map(int, calls.groups())) != (4, 4, 3, 18, 4, 4, 392, 26, 3, 18):
+            raise ValueError("buffer transfer results disagree with endpoint command, byte or DMA counts")
+        if not re.search(r"^Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, "
+                         r"11 submits, 11 fence waits$", console_text, re.MULTILINE):
+            raise ValueError("buffer transfer qualification requires eleven submitted and fenced command buffers")
+        print(calls.group(0))
     if args.suite == "clears" and counts["Pass"]:
         frames = re.search(r"^Anvil V3D frame completions: (\d+) bin, (\d+) render$", console_text, re.MULTILINE)
         jobs = 2 if args.clear_kind == "image" else 1

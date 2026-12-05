@@ -93,7 +93,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdClearAttachments(VkCommandBuffer cmd, uint32_t c
     if (rect_count > 1) {
         uint64_t color[2];
         memcpy(color, &attachments->clearValue, sizeof(color));
-        image_regions(CLEAR_ATTACHMENT_RECTS, cmd, color[0], color[1], attachments->aspectMask,
+        transfer_regions(CLEAR_ATTACHMENT_RECTS, cmd, color[0], color[1], attachments->aspectMask,
                       attachments->colorAttachment, 0, rect_count, rects, sizeof(*rects));
         return;
     }
