@@ -526,13 +526,6 @@ Global avkFlightSemaphoreReservation.i = 0
 Global avkFlightGpuLeaseHeld.i = 0
 Global avkFlightBackendAttempted.i = 0
 Global avkFlightQuarantined.i = 0
-Global avkFlightComputeIndirect.i = 0
-Global avkFlightComputePipe.i = 0
-Global avkFlightComputeSet.i = 0
-Global avkFlightComputeInputBuf.i = 0
-Global avkFlightComputeOutputBuf.i = 0
-Global avkFlightComputeInputMem.i = 0
-Global avkFlightComputeOutputMem.i = 0
 Global avkFlightComputeScratch.i = 0
 Global avkSubmitCount.i = 0
 Global avkCompleteCount.i = 0
@@ -556,8 +549,8 @@ Structure AnvilVkComputeFlightPlan Align #PB_Structure_AlignC
 EndStructure
 Declare.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i, groupsY.i, groupsZ.i, *out.AnvilVkComputeFlightPlan)
 Declare.i avkComputeFlightIr(pipelineSlot.i)
-Declare avkComputeFlightRetain(*plan.AnvilVkComputeFlightPlan, indirectBuffer.i)
-Declare avkComputeFlightRelease()
+Declare avkComputeFlightRefs(c.i, delta.i)
+Declare.i avkFlightDispatch(deviceSlot.i, op.i)
 
 Procedure.i avkRefIndex(c.i, k.i)
   ProcedureReturn ((c - 1) * #ANVIL_VK_MAX_CB_REFS) + k
@@ -1944,7 +1937,12 @@ EndProcedure
 Procedure.i avkOnlyComputeOps(c.i)
   Define o.i = avkCbOpHead[c]
   While o <> 0
-    If avkOpKind[o] <> #ANVIL_VK_OP_DISPATCH And (avkOpKind[o] <> #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpSourcePitch[o] = 0) : ProcedureReturn 0 : EndIf
+    Select avkOpKind[o]
+      Case #ANVIL_VK_OP_DISPATCH, #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET, #ANVIL_VK_OP_EVENT_WAIT, #ANVIL_VK_OP_BUFFER_BARRIER, #ANVIL_VK_OP_MEMORY_BARRIER
+        ; Each supported dispatch completes its reads and writes before the cursor advances.
+      Default
+        ProcedureReturn 0
+    EndSelect
     o=avkOpNext[o]
   Wend
   ProcedureReturn 1
@@ -2517,9 +2515,7 @@ Procedure avkFlightReleaseRefs(c.i)
     EndIf
     k = k + 1
   Wend
-  If avkFlightComputePipe > 0
-    avkComputeFlightRelease()
-  EndIf
+  If avkCbComputeRecorded[c] : avkComputeFlightRefs(c,-1) : EndIf
   If avkFlightComputeScratch <> 0
     avkInternalFree(avkFlightComputeScratch) : avkFlightComputeScratch = 0
   EndIf
@@ -2662,6 +2658,9 @@ Procedure.i avkFlightAdvance()
           avkFault(#VK_ERROR_DEVICE_LOST, "the graphics device failed while executing a draw (VkResult -4, VK_ERROR_DEVICE_LOST); the flight may remain quarantined until completion is proven. AnvilVkBackendNativeError() carries the backend's own diagnostic code; inspect that backend's fault and capacity telemetry before resubmitting.")
           ProcedureReturn #VK_ERROR_DEVICE_LOST
         EndIf
+      Case #ANVIL_VK_OP_DISPATCH
+        job = avkFlightDispatch(avkPoolDev[avkCmdPool[avkFlightCb]], op)
+        If job < 0 : ProcedureReturn job : EndIf
       Case #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET
         slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS])
         avkEventSet[slot]=Bool(avkOpKind[op]=#ANVIL_VK_OP_EVENT_SET)
@@ -2729,9 +2728,8 @@ EndStructure
 ; recorded operation and are rebuilt at every submission.
 Global Dim avkPreparedDispatch.AnvilVkPreparedCompute[#ANVIL_VK_MAX_OPS+1]
 
-Procedure.i avkPrepareCompute(deviceSlot.i, op.i, defer.i)
+Procedure.i avkPrepareCompute(deviceSlot.i, op.i, defer.i, *work.AnvilVkPreparedCompute)
   Protected *rec.AnvilVkRecordedCompute = @avkDispatch[op]
-  Protected *work.AnvilVkPreparedCompute = @avkPreparedDispatch[op]
   Protected *args.VkDispatchIndirectCommand, rc.i
   *work\groupsX = *rec\groupsX : *work\groupsY = *rec\groupsY : *work\groupsZ = *rec\groupsZ
   *work\deferred = defer : *work\plan\outputWrittenBytes = 0
@@ -2758,10 +2756,41 @@ Procedure.i avkPrepareCompute(deviceSlot.i, op.i, defer.i)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, semaphoreReservation.i)
+Procedure.i avkFlightDispatch(deviceSlot.i, op.i)
   Define work.AnvilVkBackendComputeJob, result.AnvilVkBackendComputeResult
-  Define *ready.AnvilVkPreparedCompute, *plan.AnvilVkComputeFlightPlan
-  Define rc.i, f.i, scratch.i, scratchBytes.i, lease.i, op.i, prior.i, defer.i, anyWork.i
+  Define deferred.AnvilVkPreparedCompute, *ready.AnvilVkPreparedCompute, *plan.AnvilVkComputeFlightPlan, rc.i
+  *ready=@avkPreparedDispatch[op]
+  If *ready\deferred
+    ; Resolve the counts at execution. Keep the admission plan for releasing references.
+    deferred\arguments=*ready\arguments : *ready=@deferred
+    rc=avkPrepareCompute(deviceSlot,op,0,*ready)
+    If rc<>#VK_SUCCESS
+      avkFlightComplete(0)
+      ProcedureReturn avkFault(rc,"The indirect arguments exceed the bound compute resources.")
+    EndIf
+  EndIf
+  *plan=@*ready\plan
+  work\scratchBase=avkInternalBase(avkFlightComputeScratch) : work\scratchBytes=4096 : work\timeoutUs=250000
+  If *ready\groupsX<>0
+    work\ir=avkComputeFlightIr(*plan\pipelineSlot)
+    work\inputBase=*plan\inputBase : work\inputBytes=*plan\inputBytes
+    work\outputBase=*plan\outputBase : work\outputBytes=*plan\outputBytes : work\outputWrittenBytes=*plan\outputWrittenBytes
+    work\groupsX=*ready\groupsX : work\groupsY=*ready\groupsY : work\groupsZ=*ready\groupsZ
+    rc=avkBackendSubmitCompute(@work,@result)
+    If rc<>#ANVIL_VK_JOB_DONE Or result\complete=0
+      If result\mayHaveLaunched
+        avkFlightBackendAttempted=1 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_QUEUE) : avkFlightQuarantined=1
+        ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Compute completion is uncertain. The active job and its GPU lease remain quarantined.")
+      EndIf
+      avkFlightComplete(0)
+      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The compute backend refused the job before launch.")
+    EndIf
+  EndIf
+  ProcedureReturn #ANVIL_VK_JOB_DONE
+EndProcedure
+
+Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, semaphoreReservation.i)
+  Define rc.i, f.i, scratch.i, scratchBytes.i, lease.i, op.i, prior.i, defer.i, anyWork.i, hasEvents.i
   Define argsBase.i, start.i, size.i
   If avkOnlyComputeOps(commandSlot) = 0 Or avkCbDrawCount[commandSlot] <> 0 Or avkCbRpDone[commandSlot] <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "compute submission mixes incompatible commands.")
@@ -2772,7 +2801,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
       If avkBufferBarrierResolve(avkOpBuffer[op],deviceSlot,avkOpBufferOffset[op],avkOpSourceBytes[op],0) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded compute buffer barrier no longer names a live range.")
       EndIf
-    Else
+    ElseIf avkOpKind[op] = #ANVIL_VK_OP_DISPATCH
       defer=0
       If avkDispatch[op]\indirect <> 0
         If avkTransferBufferResolve(avkDispatch[op]\indirect,deviceSlot,#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,avkDispatch[op]\indirectOffset,SizeOf(VkDispatchIndirectCommand),@argsBase)=0
@@ -2781,6 +2810,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
         avkPreparedDispatch[op]\arguments=argsBase
         prior=avkCbOpHead[commandSlot]
         While prior<>op
+          If avkOpKind[prior]=#ANVIL_VK_OP_EVENT_WAIT : defer=1 : Break : EndIf
           If avkOpKind[prior]=#ANVIL_VK_OP_DISPATCH
             start=avkPreparedDispatch[prior]\plan\outputBase : size=avkPreparedDispatch[prior]\plan\outputWrittenBytes
             If avkPreparedDispatch[prior]\deferred Or (size>0 And start<argsBase+SizeOf(VkDispatchIndirectCommand) And argsBase<start+size)
@@ -2790,13 +2820,15 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
           prior=avkOpNext[prior]
         Wend
       EndIf
-      rc=avkPrepareCompute(deviceSlot,op,defer)
+      rc=avkPrepareCompute(deviceSlot,op,defer,@avkPreparedDispatch[op])
       If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"Compute submission found an invalid pipeline, group count, descriptor or range.") : EndIf
       If defer Or avkPreparedDispatch[op]\groupsX<>0 : anyWork=1 : EndIf
+    ElseIf avkOpKind[op]>=#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<=#ANVIL_VK_OP_EVENT_WAIT
+      hasEvents=1
     EndIf
     op=avkOpNext[op]
   Wend
-  If anyWork=0
+  If anyWork=0 And hasEvents=0
     rc = avkQueueFinishEmpty(deviceSlot,fence,semaphoreReservation)
     If rc = #VK_SUCCESS And (avkCmdBeginFlags[commandSlot] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) <> 0 : avkCmdState[commandSlot] = #ANVIL_VK_CB_INVALID : EndIf
     ProcedureReturn rc
@@ -2848,45 +2880,13 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   avkFlightSemaphoreReservation = semaphoreReservation
   avkFlightGpuLeaseHeld = lease : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0
   avkFlightComputeScratch = scratch
+  avkFlightEventRefs(commandSlot,deviceSlot,1)
+  avkComputeFlightRefs(commandSlot,1)
   avkCopyBufferRetain(commandSlot)
   avkCmdState[commandSlot] = #ANVIL_VK_CB_PENDING
   avkSubmitCount = avkSubmitCount + 1
-  work\scratchBase = avkInternalBase(scratch) : work\scratchBytes = scratchBytes : work\timeoutUs = 250000
-  op=avkCbOpHead[commandSlot]
-  While op<>0
-    If avkOpKind[op]=#ANVIL_VK_OP_DISPATCH
-      *ready=@avkPreparedDispatch[op] : *plan=@*ready\plan
-      If *ready\deferred
-        rc=avkPrepareCompute(deviceSlot,op,0)
-        If rc<>#VK_SUCCESS
-          avkFlightComplete(0)
-          ProcedureReturn avkFault(rc,"The GPU-produced indirect arguments exceed the bound compute resources.")
-        EndIf
-      EndIf
-      If *ready\groupsX<>0
-        avkComputeFlightRetain(*plan,avkDispatch[op]\indirect)
-        work\ir=avkComputeFlightIr(*plan\pipelineSlot)
-        work\inputBase=*plan\inputBase : work\inputBytes=*plan\inputBytes
-        work\outputBase=*plan\outputBase : work\outputBytes=*plan\outputBytes : work\outputWrittenBytes=*plan\outputWrittenBytes
-        work\groupsX=*ready\groupsX : work\groupsY=*ready\groupsY : work\groupsZ=*ready\groupsZ
-        rc=avkBackendSubmitCompute(@work,@result)
-        If rc<>#ANVIL_VK_JOB_DONE Or result\complete=0
-          If result\mayHaveLaunched
-            avkFlightBackendAttempted=1 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_QUEUE) : avkFlightQuarantined=1
-            ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Compute completion is uncertain. The active job and its GPU lease remain quarantined.")
-          EndIf
-          avkFlightComplete(0)
-          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The compute backend refused the job before launch.")
-        EndIf
-        ; All its reads have finished and its writes are coherent before the
-        ; next indirect argument read. Keep the queue lease until the last job.
-        avkComputeFlightRelease()
-      EndIf
-    EndIf
-    op=avkOpNext[op]
-  Wend
-  avkFlightComplete(1)
-  ProcedureReturn #VK_SUCCESS
+  avkFlightNextOp=avkCbOpHead[commandSlot]
+  ProcedureReturn avkFlightAdvance()
 EndProcedure
 
 ; Submit one primary command buffer, optionally signalling one fence and

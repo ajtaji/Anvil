@@ -924,19 +924,18 @@ Procedure.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i
   If avkPipeDev[p] <> deviceSlot Or avkDsDev[ds] <> deviceSlot Or avkPipeKind[p] <> 1 Or avkPipeComputeIr[p]\valid <> 1
     ProcedureReturn #ANVIL_VK_ERR_HANDLE
   EndIf
-  ; An empty indirect dispatch still references the recorded pipeline and set.
+  *out\pipelineSlot = p : *out\setSlot = ds
+  *out\inputBuffer = AnvilVkDescriptorSetStorageBuffer(set, 0)
+  *out\outputBuffer = AnvilVkDescriptorSetStorageBuffer(set, avkPipeComputeIr[p]\outputBinding)
+  inputBuf = avkBufSlot(*out\inputBuffer) : outputBuf = avkBufSlot(*out\outputBuffer)
+  *out\inputBufferSlot = inputBuf : *out\outputBufferSlot = outputBuf
+  *out\inputMemorySlot = avkBufMemSlot[inputBuf] : *out\outputMemorySlot = avkBufMemSlot[outputBuf]
+  ; Even a deferred dispatch must hold its live bindings while the host can
+  ; observe a pending fence. Zero groups do not access those bindings.
   If groupsX = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   rc = AnvilVkComputeBindingPreflight(avkToken(#ANVIL_VK_TYPE_DEVICE, deviceSlot, avkDevGen[deviceSlot]), @avkPipeComputeIr[p], set, groupsX, groupsY, groupsZ, @plan)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  inputBuf = avkBufSlot(AnvilVkDescriptorSetStorageBuffer(set, 0))
-  outputBuf = avkBufSlot(AnvilVkDescriptorSetStorageBuffer(set, avkPipeComputeIr[p]\outputBinding))
-  If inputBuf = 0 Or outputBuf = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkBufMemSlot[inputBuf] = 0 Or avkBufMemSlot[outputBuf] = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  *out\pipelineSlot = p : *out\setSlot = ds
-  *out\inputBufferSlot = inputBuf : *out\outputBufferSlot = outputBuf
-  *out\inputBuffer = AnvilVkDescriptorSetStorageBuffer(set, 0)
-  *out\outputBuffer = AnvilVkDescriptorSetStorageBuffer(set, avkPipeComputeIr[p]\outputBinding)
-  *out\inputMemorySlot = avkBufMemSlot[inputBuf] : *out\outputMemorySlot = avkBufMemSlot[outputBuf]
+  If *out\inputMemorySlot = 0 Or *out\outputMemorySlot = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   *out\inputBase = plan\inputBase : *out\inputBytes = plan\inputBytes
   *out\outputBase = plan\outputBase : *out\outputBytes = plan\outputBytes
   *out\outputWrittenBytes = plan\outputWrittenBytes
@@ -949,38 +948,25 @@ Procedure.i avkComputeFlightIr(pipelineSlot.i)
   ProcedureReturn @avkPipeComputeIr[pipelineSlot]
 EndProcedure
 
-Procedure avkComputeFlightRetain(*plan.AnvilVkComputeFlightPlan, indirectBuffer.i)
-  avkFlightComputePipe=*plan\pipelineSlot : avkFlightComputeSet=*plan\setSlot
-  avkFlightComputeInputBuf=*plan\inputBufferSlot : avkFlightComputeOutputBuf=*plan\outputBufferSlot
-  avkFlightComputeInputMem=*plan\inputMemorySlot : avkFlightComputeOutputMem=*plan\outputMemorySlot
-  avkFlightComputeIndirect = avkBufSlot(indirectBuffer)
-  If avkFlightComputeIndirect <> 0
-    avkBufInFlight[avkFlightComputeIndirect] = avkBufInFlight[avkFlightComputeIndirect] + 1
-    avkMemInFlight[avkBufMemSlot[avkFlightComputeIndirect]] = avkMemInFlight[avkBufMemSlot[avkFlightComputeIndirect]] + 1
-  EndIf
-  avkPipeInFlight[*plan\pipelineSlot] = avkPipeInFlight[*plan\pipelineSlot] + 1
-  avkDsInFlight[*plan\setSlot] = avkDsInFlight[*plan\setSlot] + 1
-  avkBufInFlight[*plan\inputBufferSlot] = avkBufInFlight[*plan\inputBufferSlot] + 1
-  avkBufInFlight[*plan\outputBufferSlot] = avkBufInFlight[*plan\outputBufferSlot] + 1
-  avkMemInFlight[*plan\inputMemorySlot] = avkMemInFlight[*plan\inputMemorySlot] + 1
-  avkMemInFlight[*plan\outputMemorySlot] = avkMemInFlight[*plan\outputMemorySlot] + 1
+Procedure avkComputeBufferRefs(bufferSlot.i, memorySlot.i, delta.i)
+  If bufferSlot : avkBufInFlight[bufferSlot] = avkBufInFlight[bufferSlot] + delta : EndIf
+  If memorySlot : avkMemInFlight[memorySlot] = avkMemInFlight[memorySlot] + delta : EndIf
 EndProcedure
 
-Procedure avkComputeFlightRelease()
-  If avkFlightComputeIndirect <> 0
-    avkBufInFlight[avkFlightComputeIndirect] = avkBufInFlight[avkFlightComputeIndirect] - 1
-    avkMemInFlight[avkBufMemSlot[avkFlightComputeIndirect]] = avkMemInFlight[avkBufMemSlot[avkFlightComputeIndirect]] - 1
-    avkFlightComputeIndirect = 0
-  EndIf
-  If avkPipeInFlight[avkFlightComputePipe] > 0 : avkPipeInFlight[avkFlightComputePipe] = avkPipeInFlight[avkFlightComputePipe] - 1 : EndIf
-  If avkDsInFlight[avkFlightComputeSet] > 0 : avkDsInFlight[avkFlightComputeSet] = avkDsInFlight[avkFlightComputeSet] - 1 : EndIf
-  If avkBufInFlight[avkFlightComputeInputBuf] > 0 : avkBufInFlight[avkFlightComputeInputBuf] = avkBufInFlight[avkFlightComputeInputBuf] - 1 : EndIf
-  If avkBufInFlight[avkFlightComputeOutputBuf] > 0 : avkBufInFlight[avkFlightComputeOutputBuf] = avkBufInFlight[avkFlightComputeOutputBuf] - 1 : EndIf
-  If avkMemInFlight[avkFlightComputeInputMem] > 0 : avkMemInFlight[avkFlightComputeInputMem] = avkMemInFlight[avkFlightComputeInputMem] - 1 : EndIf
-  If avkMemInFlight[avkFlightComputeOutputMem] > 0 : avkMemInFlight[avkFlightComputeOutputMem] = avkMemInFlight[avkFlightComputeOutputMem] - 1 : EndIf
-  avkFlightComputePipe = 0 : avkFlightComputeSet = 0
-  avkFlightComputeInputBuf = 0 : avkFlightComputeOutputBuf = 0
-  avkFlightComputeInputMem = 0 : avkFlightComputeOutputMem = 0
+Procedure avkComputeFlightRefs(c.i, delta.i)
+  Define op.i = avkCbOpHead[c], indirect.i, *plan.AnvilVkComputeFlightPlan
+  While op
+    If avkOpKind[op] = #ANVIL_VK_OP_DISPATCH
+      *plan = @avkPreparedDispatch[op]\plan
+      avkPipeInFlight[*plan\pipelineSlot] = avkPipeInFlight[*plan\pipelineSlot] + delta
+      avkDsInFlight[*plan\setSlot] = avkDsInFlight[*plan\setSlot] + delta
+      avkComputeBufferRefs(*plan\inputBufferSlot, *plan\inputMemorySlot, delta)
+      avkComputeBufferRefs(*plan\outputBufferSlot, *plan\outputMemorySlot, delta)
+      indirect = avkBufSlot(avkDispatch[op]\indirect)
+      If indirect : avkComputeBufferRefs(indirect, avkBufMemSlot[indirect], delta) : EndIf
+    EndIf
+    op = avkOpNext[op]
+  Wend
 EndProcedure
 
 ; ======================================================================
