@@ -41,6 +41,7 @@ Global Dim cqOut.q[138]
 Global cqInstance.i, cqPhysical.i, cqDevice.i, cqQueue.i
 XIncludeFile "vulkanCtsComputeTransport.pbi"
 XIncludeFile "vulkanCtsImageTransport.pbi"
+XIncludeFile "vulkanCtsDrawTransport.pbi"
 
 Procedure.i cqReadProperties(op.i, token.i, out.i)
   Select op
@@ -259,6 +260,8 @@ Procedure.i cqDispatch()
       ProcedureReturn cqComputeRequest(op,token,req,reply)
     Case 59 To 69
       ProcedureReturn cqImageRequest(op,token,req,reply)
+    Case 71 To 84
+      ProcedureReturn cqDrawRequest(op,token,req,reply)
     Default
       ProcedureReturn -1
   EndSelect

@@ -1,0 +1,134 @@
+/* Draw CTS transport. Nested host pointers are reconstructed on the endpoint. */
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device, const VkImageViewCreateInfo *ci,
+        const VkAllocationCallbacks *allocator, VkImageView *out)
+{
+    require(ci && ci->sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO && !ci->pNext &&
+            !allocator && out, "unsupported image view create info");
+    VkImageSubresourceRange r = ci->subresourceRange;
+    return compute_call(CREATE_VIEW, TOKEN(device), out, sizeof(*out),
+                        WORDS(ci->flags, TOKEN(ci->image), ci->viewType, ci->format,
+                              ci->components.r, ci->components.g, ci->components.b, ci->components.a,
+                              r.aspectMask, r.baseMipLevel, r.levelCount, r.baseArrayLayer, r.layerCount));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *ci,
+        const VkAllocationCallbacks *allocator, VkRenderPass *out)
+{
+    require(ci && ci->sType == VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO && !ci->pNext && !allocator &&
+            out && ci->attachmentCount == 1 && ci->pAttachments && ci->subpassCount == 1 &&
+            ci->pSubpasses && !ci->dependencyCount, "unsupported render pass create info");
+    const VkSubpassDescription *s = ci->pSubpasses;
+    require(!s->inputAttachmentCount && !s->preserveAttachmentCount && s->colorAttachmentCount == 1 &&
+            s->pColorAttachments && (!s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED) &&
+            (!s->pDepthStencilAttachment || s->pDepthStencilAttachment->attachment == VK_ATTACHMENT_UNUSED),
+            "unsupported subpass attachments");
+    const VkAttachmentDescription *a = ci->pAttachments;
+    return compute_call(CREATE_PASS, TOKEN(device), out, sizeof(*out),
+                        WORDS(ci->flags, a->flags, a->format, a->samples, a->loadOp, a->storeOp,
+                              a->stencilLoadOp, a->stencilStoreOp, a->initialLayout, a->finalLayout,
+                              s->flags, s->pipelineBindPoint, s->pColorAttachments->attachment,
+                              s->pColorAttachments->layout));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo *ci,
+        const VkAllocationCallbacks *allocator, VkFramebuffer *out)
+{
+    require(ci && ci->sType == VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO && !ci->pNext &&
+            !allocator && out && ci->attachmentCount == 1 && ci->pAttachments,
+            "unsupported framebuffer create info");
+    return compute_call(CREATE_FRAMEBUFFER, TOKEN(device), out, sizeof(*out),
+                        WORDS(ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]), ci->width, ci->height, ci->layers));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice device, VkImageView view, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_VIEW, TOKEN(device), NULL, 0, WORDS(TOKEN(view)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyRenderPass(VkDevice device, VkRenderPass pass, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_PASS, TOKEN(device), NULL, 0, WORDS(TOKEN(pass)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFramebuffer(VkDevice device, VkFramebuffer fb, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    compute_call(DESTROY_FRAMEBUFFER, TOKEN(device), NULL, 0, WORDS(TOKEN(fb)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdClearColorImage(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+        const VkClearColorValue *value, uint32_t count, const VkImageSubresourceRange *ranges)
+{
+    require(value && count == 1 && ranges, "unsupported image clear ranges");
+    compute_call(CLEAR_COLOR_IMAGE, TOKEN(cmd), NULL, 0,
+                 WORDS(TOKEN(image), layout, value->uint32[0], value->uint32[1], value->uint32[2], value->uint32[3],
+                       ranges->aspectMask, ranges->baseMipLevel, ranges->levelCount, ranges->baseArrayLayer, ranges->layerCount));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer cmd, const VkRenderPassBeginInfo *bi,
+        VkSubpassContents contents)
+{
+    require(bi && bi->sType == VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO && !bi->pNext &&
+            bi->clearValueCount <= 1 && (!bi->clearValueCount || bi->pClearValues), "unsupported render pass begin info");
+    uint32_t clear[4] = {0};
+    if (bi->clearValueCount)
+        memcpy(clear, bi->pClearValues, sizeof(clear));
+    compute_call(BEGIN_PASS, TOKEN(cmd), NULL, 0, WORDS(TOKEN(bi->renderPass), TOKEN(bi->framebuffer),
+                 bi->renderArea.offset.x, bi->renderArea.offset.y, bi->renderArea.extent.width, bi->renderArea.extent.height,
+                 contents, bi->clearValueCount, clear[0], clear[1], clear[2], clear[3]));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdEndRenderPass(VkCommandBuffer cmd)
+{
+    struct request req = {.operation = END_PASS, .handle = TOKEN(cmd)};
+    require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "end render pass transport failed");
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdClearAttachments(VkCommandBuffer cmd, uint32_t count,
+        const VkClearAttachment *attachments, uint32_t rect_count, const VkClearRect *rects)
+{
+    require(count == 1 && attachments && rect_count == 1 && rects, "unsupported attachment clear ranges");
+    const VkClearColorValue *value = &attachments->clearValue.color;
+    compute_call(CLEAR_ATTACHMENTS, TOKEN(cmd), NULL, 0, WORDS(attachments->aspectMask, attachments->colorAttachment,
+                 value->uint32[0], value->uint32[1], value->uint32[2], value->uint32[3],
+                 rects->rect.offset.x, rects->rect.offset.y, rects->rect.extent.width, rects->rect.extent.height,
+                 rects->baseArrayLayer, rects->layerCount));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count,
+        const VkBuffer *buffers, const VkDeviceSize *offsets)
+{
+    require(count && count <= 4 && buffers && offsets, "unsupported vertex bindings");
+    uint64_t words[10] = {first, count};
+    for (uint32_t i = 0; i < count; ++i) {
+        words[2+i] = TOKEN(buffers[i]);
+        words[2+count+i] = offsets[i];
+    }
+    compute_call(BIND_VERTEX_BUFFERS, TOKEN(cmd), NULL, 0, words, (2 + count * 2) * sizeof(*words));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type)
+{
+    compute_call(BIND_INDEX_BUFFER, TOKEN(cmd), NULL, 0, WORDS(TOKEN(buffer), offset, type));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset,
+        uint32_t count, uint32_t stride)
+{
+    compute_call(DRAW_INDIRECT, TOKEN(cmd), NULL, 0, WORDS(TOKEN(buffer), offset, count, stride));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset,
+        uint32_t count, uint32_t stride)
+{
+    compute_call(DRAW_INDEXED_INDIRECT, TOKEN(cmd), NULL, 0, WORDS(TOKEN(buffer), offset, count, stride));
+}
+
+#define RESOLVE_DRAW_FUNCTIONS \
+    RESOLVE(vkCreateImageView); RESOLVE(vkDestroyImageView); RESOLVE(vkCreateRenderPass); \
+    RESOLVE(vkDestroyRenderPass); RESOLVE(vkCreateFramebuffer); RESOLVE(vkDestroyFramebuffer); \
+    RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdEndRenderPass); \
+    RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
+    RESOLVE(vkCmdDrawIndirect); RESOLVE(vkCmdDrawIndexedIndirect);

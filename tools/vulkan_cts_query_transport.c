@@ -28,7 +28,9 @@ enum operation {
     CREATE_FENCE, DESTROY_FENCE, QUEUE_SUBMIT, WAIT_FENCE, DISPATCH_DIRECT,
     IMAGE_FORMAT, CREATE_IMAGE, DESTROY_IMAGE, IMAGE_REQUIREMENTS, BIND_IMAGE,
     MIXED_BARRIERS, COPY_TO_IMAGE, COPY_FROM_IMAGE, BLIT_IMAGE, RESET_FENCES, IMAGE_PROGRESS,
-    WRITE_MAPPING_MASKED
+    WRITE_MAPPING_MASKED, CREATE_VIEW, DESTROY_VIEW, CREATE_PASS, DESTROY_PASS,
+    CREATE_FRAMEBUFFER, DESTROY_FRAMEBUFFER, CLEAR_COLOR_IMAGE, BEGIN_PASS, END_PASS,
+    CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT
 };
 
 struct request {
@@ -543,6 +545,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buff
 
 #include "vulkan_cts_compute_transport.inc"
 #include "vulkan_cts_image_transport.inc"
+#include "vulkan_cts_draw_transport.inc"
 
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
@@ -565,6 +568,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE_IMAGE_FUNCTIONS
+    RESOLVE_DRAW_FUNCTIONS
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
@@ -605,6 +609,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE_IMAGE_FUNCTIONS
+    RESOLVE_DRAW_FUNCTIONS
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);

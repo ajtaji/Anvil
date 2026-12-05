@@ -1,0 +1,97 @@
+Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
+  Protected data.i=req+40, n.i=PeekL(req+12), obj.i, rc.i, bytes.i
+  Protected view.VkImageViewCreateInfo, pass.VkRenderPassCreateInfo, fb.VkFramebufferCreateInfo
+  Protected att.VkAttachmentDescription, sub.VkSubpassDescription, ref.VkAttachmentReference
+  Protected begin.VkRenderPassBeginInfo, range.VkImageSubresourceRange, rect.VkClearRect, clear.VkClearAttachment
+  Protected Dim rgba.l[4]
+  Protected c.i, i.i, count.i
+  If cqDevice=0 : ProcedureReturn -1 : EndIf
+  If op>=77
+    c=avkCmdSlot(token)
+    If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
+  ElseIf token<>cqDevice
+    ProcedureReturn -1
+  EndIf
+  Select op
+    Case 71
+      If n<>13 : ProcedureReturn -1 : EndIf
+      view\sType=#VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO : view\flags=PeekL(data)
+      view\image=PeekI(data+8) : view\viewType=PeekL(data+16) : view\format=PeekL(data+24)
+      view\components\r=PeekL(data+32) : view\components\g=PeekL(data+40)
+      view\components\b=PeekL(data+48) : view\components\a=PeekL(data+56)
+      view\subresourceRange\aspectMask=PeekL(data+64) : view\subresourceRange\baseMipLevel=PeekL(data+72)
+      view\subresourceRange\levelCount=PeekL(data+80) : view\subresourceRange\baseArrayLayer=PeekL(data+88)
+      view\subresourceRange\layerCount=PeekL(data+96)
+      rc=vkCreateImageView(token,@view,0,@obj) : bytes=8
+    Case 73
+      If n<>14 : ProcedureReturn -1 : EndIf
+      pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(data)
+      pass\attachmentCount=1 : pass\pAttachments=@att : pass\subpassCount=1 : pass\pSubpasses=@sub
+      att\flags=PeekL(data+8) : att\format=PeekL(data+16) : att\samples=PeekL(data+24)
+      att\loadOp=PeekL(data+32) : att\storeOp=PeekL(data+40)
+      att\stencilLoadOp=PeekL(data+48) : att\stencilStoreOp=PeekL(data+56)
+      att\initialLayout=PeekL(data+64) : att\finalLayout=PeekL(data+72)
+      sub\flags=PeekL(data+80) : sub\pipelineBindPoint=PeekL(data+88) : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
+      ref\attachment=PeekL(data+96) : ref\layout=PeekL(data+104)
+      rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
+    Case 75
+      If n<>6 : ProcedureReturn -1 : EndIf
+      fb\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fb\flags=PeekL(data)
+      fb\renderPass=PeekI(data+8) : fb\attachmentCount=1 : fb\pAttachments=data+16
+      fb\width=PeekL(data+24) : fb\height=PeekL(data+32) : fb\layers=PeekL(data+40)
+      rc=vkCreateFramebuffer(token,@fb,0,@obj) : bytes=8
+    Case 72,74,76
+      If n<>1 : ProcedureReturn -1 : EndIf
+      Select op
+        Case 72 : vkDestroyImageView(token,PeekI(data),0)
+        Case 74 : vkDestroyRenderPass(token,PeekI(data),0)
+        Case 76 : vkDestroyFramebuffer(token,PeekI(data),0)
+      EndSelect
+    Case 77
+      If n<>11 : ProcedureReturn -1 : EndIf
+      For i=0 To 3 : rgba[i]=PeekL(data+16+i*8) : Next
+      range\aspectMask=PeekL(data+48) : range\baseMipLevel=PeekL(data+56) : range\levelCount=PeekL(data+64)
+      range\baseArrayLayer=PeekL(data+72) : range\layerCount=PeekL(data+80)
+      vkCmdClearColorImage(token,PeekI(data),PeekL(data+8),@rgba[0],1,@range)
+    Case 78
+      If n<>12 Or (PeekL(data+56) & $FFFFFFFF)>1 : ProcedureReturn -1 : EndIf
+      begin\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : begin\renderPass=PeekI(data) : begin\framebuffer=PeekI(data+8)
+      begin\renderArea\offset\x=PeekL(data+16) : begin\renderArea\offset\y=PeekL(data+24)
+      begin\renderArea\extent\width=PeekL(data+32) : begin\renderArea\extent\height=PeekL(data+40)
+      begin\clearValueCount=PeekL(data+56)
+      If begin\clearValueCount
+        For i=0 To 3 : rgba[i]=PeekL(data+64+i*8) : Next
+        begin\pClearValues=@rgba[0]
+      EndIf
+      vkCmdBeginRenderPass(token,@begin,PeekL(data+48))
+    Case 79
+      If n<>0 : ProcedureReturn -1 : EndIf
+      vkCmdEndRenderPass(token)
+    Case 80
+      If n<>12 : ProcedureReturn -1 : EndIf
+      clear\aspectMask=PeekL(data) : clear\colorAttachment=PeekL(data+8)
+      For i=0 To 3 : clear\clearValue[i]=PeekL(data+16+i*8) : Next
+      rect\rect\offset\x=PeekL(data+48) : rect\rect\offset\y=PeekL(data+56)
+      rect\rect\extent\width=PeekL(data+64) : rect\rect\extent\height=PeekL(data+72)
+      rect\baseArrayLayer=PeekL(data+80) : rect\layerCount=PeekL(data+88)
+      vkCmdClearAttachments(token,1,@clear,1,@rect)
+    Case 81
+      count=PeekL(data+8) & $FFFFFFFF
+      If count<1 Or count>4 Or n<>2+2*count : ProcedureReturn -1 : EndIf
+      vkCmdBindVertexBuffers(token,PeekL(data),count,data+16,data+16+count*8)
+    Case 82
+      If n<>3 : ProcedureReturn -1 : EndIf
+      vkCmdBindIndexBuffer(token,PeekI(data),PeekI(data+8),PeekL(data+16))
+    Case 83,84
+      If n<>4 : ProcedureReturn -1 : EndIf
+      If op=83
+        vkCmdDrawIndirect(token,PeekI(data),PeekI(data+8),PeekL(data+16),PeekL(data+24))
+      Else
+        vkCmdDrawIndexedIndirect(token,PeekI(data),PeekI(data+8),PeekL(data+16),PeekL(data+24))
+      EndIf
+    Default : ProcedureReturn -1
+  EndSelect
+  If bytes=8 : PokeI(reply+16,obj) : EndIf
+  PokeL(reply+8,rc) : PokeL(reply+12,0)
+  ProcedureReturn 16+bytes
+EndProcedure
