@@ -2,6 +2,7 @@
 ; Build with --entry-returns --wants-services. The first request selects one
 ; peer for this run. Requests contain values and Vulkan tokens only.
 ; Capture x0 before included libraries run their startup initializers.
+EnableFloatingPoint
 Global cqServices.i
 Procedure cqTable()
   ASM
@@ -304,7 +305,7 @@ Procedure.i cqDispatch()
     Case 87 To 89
       ProcedureReturn cqBufferWriteRequest(op,token,req,reply)
     Case 97 : ProcedureReturn cqGraphicsRequest(token,req,reply)
-    Case 71 To 84,95,96
+    Case 71 To 84,95,96,105 To 107
       ProcedureReturn cqDrawRequest(op,token,req,reply)
     Default
       ProcedureReturn -1

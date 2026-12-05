@@ -224,6 +224,7 @@ Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
 ; Dynamic viewport is command-buffer state just like dynamic scissor. Only an
 ; origin-zero, positive whole-pixel viewport with depth 0..1 is accepted.
+Global Dim avkCbLineWidthSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportX.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportY.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -1745,6 +1746,7 @@ Procedure.i avkCbClear(c.i)
   avkCbDescPushBytes[c] = 0
   avkCbPushMask[c] = 0
   avkCbScissorSet[c] = 0
+  avkCbLineWidthSet[c] = 0
   avkCbViewportSet[c] = 0
   avkCbScissorX[c] = 0
   avkCbScissorY[c] = 0

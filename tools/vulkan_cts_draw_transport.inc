@@ -151,6 +151,31 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDraw(VkCommandBuffer cmd, uint32_t vertex_count,
     compute_call(DRAW, TOKEN(cmd), NULL, 0, WORDS(vertex_count, instance_count, first_vertex, first_instance));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdSetViewport(VkCommandBuffer cmd, uint32_t first, uint32_t count,
+        const VkViewport *viewports)
+{
+    uint32_t bits[6];
+    require(count == 1 && viewports, "unsupported viewport array");
+    memcpy(bits, viewports, sizeof(bits));
+    compute_call(SET_VIEWPORT, TOKEN(cmd), NULL, 0,
+                 WORDS(first, count, bits[0], bits[1], bits[2], bits[3], bits[4], bits[5]));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetScissor(VkCommandBuffer cmd, uint32_t first, uint32_t count,
+        const VkRect2D *scissors)
+{
+    require(count == 1 && scissors, "unsupported scissor array");
+    compute_call(SET_SCISSOR, TOKEN(cmd), NULL, 0, WORDS(first, count, (uint32_t)scissors->offset.x,
+                 (uint32_t)scissors->offset.y, scissors->extent.width, scissors->extent.height));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetLineWidth(VkCommandBuffer cmd, float width)
+{
+    uint32_t bits;
+    memcpy(&bits, &width, sizeof(bits));
+    compute_call(SET_LINE_WIDTH, TOKEN(cmd), NULL, 0, WORDS(bits));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexed(VkCommandBuffer cmd, uint32_t index_count, uint32_t instance_count,
         uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
 {
@@ -175,5 +200,6 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffe
     RESOLVE(vkDestroyRenderPass); RESOLVE(vkCreateFramebuffer); RESOLVE(vkDestroyFramebuffer); \
     RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdEndRenderPass); \
     RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
+    RESOLVE(vkCmdSetLineWidth); RESOLVE(vkCmdSetViewport); RESOLVE(vkCmdSetScissor); \
     RESOLVE(vkCmdDraw); RESOLVE(vkCmdDrawIndexed); \
     RESOLVE(vkCmdDrawIndirect); RESOLVE(vkCmdDrawIndexedIndirect);

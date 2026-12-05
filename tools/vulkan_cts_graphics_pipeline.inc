@@ -20,6 +20,7 @@ struct graphics_wire {
     VkPipelineColorBlendAttachmentState attachment;
     float blend_constants[4];
     uint32_t dynamic_flags, dynamic_count, dynamic_states[2], depth[22], tess[2];
+    uint32_t third_dynamic_state;
 };
 
 #define GRAPHICS_SPAN(type, first, last, bytes) \
@@ -87,13 +88,16 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
     memcpy(w.raster, &rs->flags, sizeof(w.raster));
     if (dyn) {
         if (dyn->sType != VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO || dyn->pNext ||
-            dyn->dynamicStateCount > 2 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
+            dyn->dynamicStateCount > 3 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
             return VK_ERROR_FEATURE_NOT_PRESENT;
         w.present |= GRAPHICS_DYNAMIC;
         w.dynamic_flags = dyn->flags;
         w.dynamic_count = dyn->dynamicStateCount;
         for (uint32_t i = 0; i < w.dynamic_count; ++i) {
-            w.dynamic_states[i] = dyn->pDynamicStates[i];
+            if (i < 2)
+                w.dynamic_states[i] = dyn->pDynamicStates[i];
+            else
+                w.third_dynamic_state = dyn->pDynamicStates[i];
             dynamic_viewport |= dyn->pDynamicStates[i] == VK_DYNAMIC_STATE_VIEWPORT;
             dynamic_scissor |= dyn->pDynamicStates[i] == VK_DYNAMIC_STATE_SCISSOR;
         }
@@ -139,16 +143,20 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         memcpy(w.tess, &ci->pTessellationState->flags, sizeof(w.tess));
     }
 
-    for (size_t pos = 0; pos < sizeof(w);) {
+    /* Keep the original wire length for pipelines with up to two dynamic states. */
+    size_t wire_bytes = offsetof(struct graphics_wire, third_dynamic_state);
+    if (w.dynamic_count == 3)
+        wire_bytes += sizeof(w.third_dynamic_state);
+    for (size_t pos = 0; pos < wire_bytes;) {
         struct request req = {.operation = CREATE_GRAPHICS_PIPE, .handle = TOKEN(device),
-                              .a = sizeof(w), .b = (uint32_t)pos};
-        size_t bytes = sizeof(w) - pos;
+                              .a = wire_bytes, .b = (uint32_t)pos};
+        size_t bytes = wire_bytes - pos;
         if (bytes > sizeof(req.data))
             bytes = sizeof(req.data);
         req.c = (uint32_t)bytes;
         memcpy(req.data, (const uint8_t *)&w + pos, bytes);
         pos += bytes;
-        int last = pos == sizeof(w);
+        int last = pos == wire_bytes;
         VkResult result = exchange(req, last ? out : NULL, last ? sizeof(*out) : 0, NULL);
         if (last) {
             ++graphics_requests;

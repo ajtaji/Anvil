@@ -28,7 +28,7 @@
 ;   * up to four vertex input bindings at vertex or instance rate
 ;   * one to four binary32 attributes, plus normalized byte formats when
 ;     the selected backend converts them to floating point
-;   * TRIANGLE_LIST, TRIANGLE_STRIP and capability-gated TRIANGLE_FAN
+;   * TRIANGLE_LIST, TRIANGLE_STRIP and capability-gated TRIANGLE_FAN, LINE_LIST and LINE_STRIP
 ;     with capability-gated primitive restart on strips and fans
 ;   * one viewport and one scissor; either, both or neither may be dynamic
 ;   * VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, no depth bias, line width
@@ -232,6 +232,7 @@ Global Dim avkPipeViewX.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewY.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewH.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeDynamicLineWidth.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDynamicViewport.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDynamicScissor.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeScissorX.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -2031,6 +2032,10 @@ EndProcedure
 
 ; The fixed-function state this slice accepts, checked one create-info at
 ; a time so a refusal names the structure the caller has to look at.
+Procedure.i avkLineTopology(topology.i)
+  ProcedureReturn Bool(topology=#VK_PRIMITIVE_TOPOLOGY_LINE_LIST Or topology=#VK_PRIMITIVE_TOPOLOGY_LINE_STRIP)
+EndProcedure
+
 Procedure.i avkPipeCheckInputAssembly(*ia.VkPipelineInputAssemblyStateCreateInfo)
   If *ia = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given no pInputAssemblyState (Anvil code -20001, missing state); a graphics pipeline that rasterises must declare its primitive topology.")
@@ -2038,14 +2043,18 @@ Procedure.i avkPipeCheckInputAssembly(*ia.VkPipelineInputAssemblyStateCreateInfo
   If (*ia\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineInputAssemblyStateCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
   EndIf
-  If (*ia\topology & $FFFFFFFF) <> #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST And (*ia\topology & $FFFFFFFF) <> #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP And (*ia\topology & $FFFFFFFF) <> #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for a primitive topology other than TRIANGLE_LIST, TRIANGLE_STRIP or TRIANGLE_FAN (Anvil code -20005, unsupported topology); point and line primitives need validated command support and a backend path.")
-  EndIf
-  If (*ia\topology & $FFFFFFFF) = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN And (avkBackendCaps() & #ANVIL_VK_CAP_TRIANGLE_FAN) = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for TRIANGLE_FAN but the active backend does not advertise it (Anvil code -20005, unsupported topology); use TRIANGLE_LIST or select a backend with triangle-fan support.")
-  EndIf
+  Select avkU32(@*ia\topology)
+    Case #VK_PRIMITIVE_TOPOLOGY_LINE_LIST, #VK_PRIMITIVE_TOPOLOGY_LINE_STRIP
+      If (avkBackendCaps() & #ANVIL_VK_CAP_LINES)=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The backend does not rasterize lines.") : EndIf
+    Case #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN
+      If (avkBackendCaps() & #ANVIL_VK_CAP_TRIANGLE_FAN)=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The backend does not rasterize triangle fans.") : EndIf
+    Case #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+      ; All graphics backends implement these triangle topologies.
+    Default
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The backend does not support this primitive topology.")
+  EndSelect
   If (*ia\primitiveRestartEnable & $FFFFFFFF) <> #VK_FALSE
-    If *ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST Or (avkBackendCaps() & #ANVIL_VK_CAP_PRIMITIVE_RESTART)=0
+    If *ia\topology=#VK_PRIMITIVE_TOPOLOGY_LINE_LIST Or *ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST Or (avkBackendCaps() & #ANVIL_VK_CAP_PRIMITIVE_RESTART)=0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The topology or backend does not support primitive restart.")
     EndIf
   EndIf
@@ -2307,16 +2316,14 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-; Validate the registry dynamic-state list and publish the bounded VIEWPORT
-; and SCISSOR pair. A non-null structure is not enough: flags, pNext, count,
-; pointer, duplicates and every unsupported state are refused.
-Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicViewport, *dynamicScissor)
+; Validate the registry dynamic-state array before publishing supported state flags.
+Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicViewport, *dynamicScissor, *dynamicLineWidth)
   Define k.i
   Define state.i
   Define viewport.i
-  Define scissor.i
-  If *dynamicViewport = 0 Or *dynamicScissor = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  PokeI(*dynamicViewport, 0) : PokeI(*dynamicScissor, 0)
+  Define scissor.i, lineWidth.i
+  If *dynamicViewport = 0 Or *dynamicScissor = 0 Or *dynamicLineWidth = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  PokeI(*dynamicViewport, 0) : PokeI(*dynamicScissor, 0) : PokeI(*dynamicLineWidth, 0)
   If *ds = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   If (*ds\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineDynamicStateCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
@@ -2324,8 +2331,8 @@ Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicVi
   If *ds\pNext <> 0 Or (*ds\flags & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a dynamic-state pNext chain or nonzero flags (Anvil code -20005, unsupported dynamic state create info); no extension or flags are implemented here.")
   EndIf
-  If (*ds\dynamicStateCount & $FFFFFFFF) < 1 Or (*ds\dynamicStateCount & $FFFFFFFF) > 2 Or *ds\pDynamicStates = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines must name one or two dynamic states with a non-null pDynamicStates array (Anvil code -20005, unsupported dynamic state set); this implementation supports VIEWPORT and SCISSOR.")
+  If (*ds\dynamicStateCount & $FFFFFFFF) < 1 Or (*ds\dynamicStateCount & $FFFFFFFF) > 3 Or *ds\pDynamicStates = 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires a nonempty array of supported dynamic states.")
   EndIf
   k = 0
   While k < (*ds\dynamicStateCount & $FFFFFFFF)
@@ -2336,12 +2343,15 @@ Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicVi
     ElseIf state = #VK_DYNAMIC_STATE_SCISSOR
       If scissor <> 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines named VK_DYNAMIC_STATE_SCISSOR more than once (Anvil code -20005, duplicate dynamic state); every dynamic state must be unique.") : EndIf
       scissor = 1
+    ElseIf state = #VK_DYNAMIC_STATE_LINE_WIDTH
+      If lineWidth : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Duplicate dynamic line width.") : EndIf
+      lineWidth = 1
     Else
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requested dynamic line, depth, blend or stencil state (Anvil code -20005, unsupported dynamic state); only VIEWPORT and SCISSOR are implemented.")
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requested an unsupported dynamic state.")
     EndIf
     k = k + 1
   Wend
-  PokeI(*dynamicViewport, viewport) : PokeI(*dynamicScissor, scissor)
+  PokeI(*dynamicViewport, viewport) : PokeI(*dynamicScissor, scissor) : PokeI(*dynamicLineWidth, lineWidth)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2423,7 +2433,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Define mem.i
   Define sampleMask.i
   Define blendMode.i, depthCompare.i, depthWrite.i, *raster.VkPipelineRasterizationStateCreateInfo
-  Define dynamicViewport.i
+  Define dynamicViewport.i, dynamicLineWidth.i
   Define dynamicScissor.i
   Define *st.VkPipelineShaderStageCreateInfo
   Define *ia.VkPipelineInputAssemblyStateCreateInfo
@@ -2444,7 +2454,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   EndIf
   ; This path verifies vertex and fragment stages and a color-only subpass.
   ; Tessellation and depth/stencil state are ignored for that combination.
-  rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor)
+  rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor, @dynamicLineWidth)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If *ci\basePipelineHandle <> #VK_NULL_HANDLE Or (*ci\basePipelineIndex & $FFFFFFFF) <> $FFFFFFFF
     If (*ci\basePipelineIndex & $FFFFFFFF) <> 0 Or *ci\basePipelineHandle <> #VK_NULL_HANDLE
@@ -2511,6 +2521,10 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   rc = avkPipeCheckRasterization(*ci\pRasterizationState)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  *ia=*ci\pInputAssemblyState : *raster=*ci\pRasterizationState
+  If avkLineTopology(*ia\topology) And dynamicLineWidth=0
+    If avkU32(@*raster\lineWidth)<>$3F800000 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Line pipelines require width 1.0 when wideLines is disabled.") : EndIf
+  EndIf
   rc = avkPipeCheckMultisample(*ci\pMultisampleState, @sampleMask)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite)
@@ -2594,9 +2608,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Wend
   avkPipeRp[s] = rp
   avkRenderPassSignatureCopy(@avkPipeSignature[s], @avkRpSignature[rp])
-  *ia = *ci\pInputAssemblyState
   avkPipeRestart[s] = Bool(*ia\primitiveRestartEnable)
   avkPipeTopology[s] = *ia\topology & $FFFFFFFF
+  avkPipeDynamicLineWidth[s] = dynamicLineWidth
   avkPipeDynamicViewport[s] = dynamicViewport
   avkPipeDynamicScissor[s] = dynamicScissor
   avkPipePosAttr[s] = avkShPosAttr[vs]
@@ -2611,8 +2625,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeSampleBinding[s] = avkShSampleBinding[fs]
   avkPipeSampleCoord[s] = avkShSampleCoord[fs]
   avkPipeSampleMask[s] = sampleMask
-  *raster=*ci\pRasterizationState
   avkPipeCullMode[s]=*raster\cullMode : avkPipeFrontFace[s]=*raster\frontFace
+  ; Vulkan applies face culling to polygons. Line segments have no face.
+  If avkLineTopology(*ia\topology) : avkPipeCullMode[s]=#VK_CULL_MODE_NONE : EndIf
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeBlendMode[s] = blendMode
   base = s * #ANVIL_SPV_MAX_VARYINGS
@@ -2790,6 +2805,7 @@ Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   avkPipeLive[s] = 0
   avkPipeKind[s] = 0 : avkPipeComputeIr[s]\valid = 0
   avkPipeRestart[s] = 0 : avkPipeTopology[s] = 0
+  avkPipeDynamicLineWidth[s] = 0
   avkPipeDynamicViewport[s] = 0
   avkPipeDynamicScissor[s] = 0
   avkPipeScissorX[s] = 0 : avkPipeScissorY[s] = 0
@@ -3345,6 +3361,7 @@ Procedure AnvilVkCmdBindPipeline(commandBuffer.i, bindPoint.i, pipeline.i)
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindPipeline was given a pipeline that belongs to a different VkDevice from the command buffer's pool (Anvil code -20003, wrong parent); every object in one command buffer must share one device.")
     ProcedureReturn
   EndIf
+  If avkPipeDynamicLineWidth[p]=0 : avkCbLineWidthSet[c]=0 : EndIf
   avkCbPipe[c] = pipeline
 EndProcedure
 
@@ -3633,6 +3650,9 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw's vertex range exceeds uint32 (Anvil code -20001, invalid vertex range).")
     ProcedureReturn
   EndIf
+  If avkPipeDynamicLineWidth[p] And avkCbLineWidthSet[c]=0 And avkLineTopology(avkPipeTopology[p])
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Set dynamic line width before drawing lines.") : ProcedureReturn
+  EndIf
   If avkPipeDynamicViewport[p] <> 0
     If avkCbViewportSet[c] = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw used a pipeline with VK_DYNAMIC_STATE_VIEWPORT before vkCmdSetViewport supplied that state (Anvil code -20004, dynamic viewport not set); command-buffer reset deliberately makes dynamic state undefined again.")
@@ -3897,6 +3917,9 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     EndIf
     k = k + 1
   Wend
+  If avkPipeDynamicLineWidth[p] And avkCbLineWidthSet[c]=0 And avkLineTopology(avkPipeTopology[p])
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Set dynamic line width before drawing lines.") : ProcedureReturn
+  EndIf
   If avkPipeDynamicViewport[p] <> 0
     If avkCbViewportSet[c] = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed used dynamic viewport before vkCmdSetViewport supplied it (Anvil code -20004, dynamic viewport not set); set the viewport first.")

@@ -40,6 +40,7 @@ Structure CqGraphicsWire Align #PB_Structure_AlignC
   dynamic_states.l[2]
   depth.l[22]
   tess.l[2]
+  third_dynamic_state.l
 EndStructure
 
 #CQ_GRAPHICS_VIEWPORT = 1
@@ -48,9 +49,10 @@ EndStructure
 #CQ_GRAPHICS_DYNAMIC = 8
 #CQ_GRAPHICS_DEPTH = 16
 #CQ_GRAPHICS_TESS = 32
-Global cqGraphics.CqGraphicsWire, cqGraphicsNext.i
+Global cqGraphics.CqGraphicsWire, cqGraphicsNext.i, cqGraphicsTotal.i
 
 Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
+  Protected Dim dynamicStates.l[3]
   Protected ci.VkGraphicsPipelineCreateInfo
   Protected Dim stages.VkPipelineShaderStageCreateInfo[2]
   Protected vi.VkPipelineVertexInputStateCreateInfo, ia.VkPipelineInputAssemblyStateCreateInfo
@@ -60,7 +62,7 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   Protected tess.VkPipelineTessellationStateCreateInfo
   Protected i.i
   PokeI(*out, #VK_NULL_HANDLE)
-  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 2 Or (*w\attachment_count & $FFFFFFFF) > 1 Or (*w\present & ~$3F)
+  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 3 Or (*w\attachment_count & $FFFFFFFF) > 1 Or (*w\present & ~$3F)
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   ci\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -104,7 +106,11 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   If *w\present & #CQ_GRAPHICS_DYNAMIC
     dyn\sType = #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
     dyn\flags = *w\dynamic_flags : dyn\dynamicStateCount = *w\dynamic_count
-    If *w\dynamic_count : dyn\pDynamicStates = @*w\dynamic_states[0] : EndIf
+    If *w\dynamic_count
+      dynamicStates[0]=*w\dynamic_states[0] : dynamicStates[1]=*w\dynamic_states[1]
+      If *w\dynamic_count=3 : dynamicStates[2]=*w\third_dynamic_state : EndIf
+      dyn\pDynamicStates=@dynamicStates[0]
+    EndIf
     ci\pDynamicState = @dyn
   EndIf
   If *w\present & #CQ_GRAPHICS_DEPTH
@@ -123,15 +129,18 @@ EndProcedure
 Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   Protected total.i = PeekL(req+12) & $FFFFFFFF, pos.i = PeekL(req+16) & $FFFFFFFF
   Protected bytes.i = PeekL(req+20) & $FFFFFFFF, i.i, rc.i
-  If cqDevice = 0 Or device <> cqDevice Or total <> SizeOf(CqGraphicsWire) Or pos <> cqGraphicsNext Or pos >= total
+  Protected originalBytes.i=OffsetOf(CqGraphicsWire\third_dynamic_state)
+  If (total<>originalBytes And total<>originalBytes+4) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
+  If cqDevice = 0 Or device <> cqDevice Or pos <> cqGraphicsNext Or pos >= total
     ProcedureReturn -1
   EndIf
   If bytes = 0 Or (bytes & 3) Or bytes > #CQ_REQUEST_BYTES-40 Or bytes > total-pos : ProcedureReturn -1 : EndIf
   For i = 0 To bytes-4 Step 4 : PokeL(@cqGraphics + pos+i, PeekL(req+40+i)) : Next
-  cqGraphicsNext = pos + bytes
+  cqGraphicsTotal=total : cqGraphicsNext = pos + bytes
   PokeL(reply+8,#VK_SUCCESS) : PokeL(reply+12,0)
   If cqGraphicsNext < total : ProcedureReturn 16 : EndIf
-  cqGraphicsNext = 0
+  cqGraphicsNext = 0 : cqGraphicsTotal=0
+  If Bool(total>originalBytes) <> Bool(cqGraphics\dynamic_count=3) : ProcedureReturn -1 : EndIf
   rc = cqCreateGraphics(device,@cqGraphics,reply+16)
   PokeL(reply+8,rc)
   ProcedureReturn 24

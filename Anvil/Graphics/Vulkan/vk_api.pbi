@@ -1915,6 +1915,14 @@ Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
   avkRecordComputeDispatch(commandBuffer,0,0,0,buffer,offset)
 EndProcedure
 
+Procedure vkCmdSetLineWidth(commandBuffer.i, lineWidth.f)
+  Define c.i=avkCmdSlot(commandBuffer)
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetLineWidth requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdSetLineWidth requires a recording command buffer.") : ProcedureReturn : EndIf
+  ; The physical device exposes wideLines=VK_FALSE. Every valid call sets 1.0.
+  avkCbLineWidthSet[c]=1
+EndProcedure
+
 Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *pViewports.VkViewport)
   AnvilVkCmdSetViewport(commandBuffer, firstViewport, viewportCount, *pViewports)
 EndProcedure

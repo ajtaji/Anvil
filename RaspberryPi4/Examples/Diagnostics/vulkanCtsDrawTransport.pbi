@@ -96,6 +96,20 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
     Case 95 ; vkCmdDraw
       If n <> 4 : ProcedureReturn -1 : EndIf
       vkCmdDraw(token, PeekL(data) & $FFFFFFFF, PeekL(data+8) & $FFFFFFFF, PeekL(data+16) & $FFFFFFFF, PeekL(data+24) & $FFFFFFFF)
+    Case 106 ; vkCmdSetViewport
+      Define viewport.VkViewport
+      If n<>8 Or PeekI(data+8)<>1 : ProcedureReturn -1 : EndIf
+      For i=0 To 5 : PokeL(@viewport+i*4,PeekL(data+16+i*8)) : Next
+      vkCmdSetViewport(token,PeekL(data) & $FFFFFFFF,1,@viewport)
+    Case 107 ; vkCmdSetScissor
+      Define scissor.VkRect2D
+      If n<>6 Or PeekI(data+8)<>1 : ProcedureReturn -1 : EndIf
+      For i=0 To 3 : PokeL(@scissor+i*4,PeekL(data+16+i*8)) : Next
+      vkCmdSetScissor(token,PeekL(data) & $FFFFFFFF,1,@scissor)
+    Case 105 ; vkCmdSetLineWidth
+      Define width.f
+      If n<>1 : ProcedureReturn -1 : EndIf
+      PokeL(@width,PeekL(data)) : vkCmdSetLineWidth(token,width)
     Case 96 ; vkCmdDrawIndexed
       If n <> 5 : ProcedureReturn -1 : EndIf
       vkCmdDrawIndexed(token, PeekL(data) & $FFFFFFFF, PeekL(data+8) & $FFFFFFFF, PeekL(data+16) & $FFFFFFFF, PeekL(data+24), PeekL(data+32) & $FFFFFFFF)
