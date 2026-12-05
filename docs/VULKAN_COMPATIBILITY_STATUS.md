@@ -7,6 +7,24 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 521
+
+Build 521 includes the sampler addressing, indirect compute dispatch and
+variable local-size work on main. After reboot, the resident image and
+`KERNEL8.IMG` both matched the signed 6,931,392-byte image. SHA-256 was
+`23df9e9a24c25cee15ed0eb4a494de7ce47e5cee0141b4e2eb3b57bdc89c1247`.
+The memory map reserved 2EFF1000 through 2EFFFFFF for the firmware device tree.
+[Boot transcript and map](evidence/pi4-build521-20261204/boot.txt).
+
+Capture 68 repeated the 190 pinned device and format cases. Every case
+matched capture 65, with 137 passes and 53 failures. The endpoint counted
+209 requests, including 189 format queries. Capture 69 repeated the wide
+projection in a signed RAM payload and passed all 20 local-size dispatches
+and all three shader refusal checks.
+[Upstream QPA](evidence/pi4-build521-20261204/results.qpa.gz),
+[board counters](evidence/pi4-build521-20261204/queries.bin)
+and [compute report](evidence/pi4-build521-20261204/wide.bin).
+
 ## Compute workgroup size on Pi 4
 
 The Pi 4 accepts 1 to 255 invocations along X for its storage-buffer
