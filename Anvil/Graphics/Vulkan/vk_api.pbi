@@ -1180,6 +1180,7 @@ Procedure vkDestroyEvent(device.i, event.i, *pAllocator)
 EndProcedure
 
 Procedure.i vkGetEventStatus(device.i, event.i)
+  If device And avkBatchLostDevice[avkDevSlot(device)]=device : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   ProcedureReturn AnvilVkEventState(device, event, 0)
 EndProcedure
@@ -1259,6 +1260,7 @@ Procedure.i vkResetFences(device.i, fenceCount.i, *pFences)
 EndProcedure
 
 Procedure.i vkGetFenceStatus(device.i, fence.i)
+  If device And avkBatchLostDevice[avkDevSlot(device)]=device : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   Define pollResult.i
   ; Give the device a chance to report completion first: a caller that
   ; only ever polls must still be able to see a finished submission.
@@ -1338,9 +1340,8 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
     semaphoreOps[waitCount + i]\operation = #ANVIL_VK_SEM_OP_SIGNAL
     i = i + 1
   Wend
-  If commandCount > 1 Or (commandCount = 1 And *pSubmits\pCommandBuffers = 0)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit was given more than one command buffer, or one command buffer with a null array (Anvil code -20005, bounded command-buffer batch); nothing was submitted. Submit at most one valid command buffer per VkSubmitInfo.")
-  EndIf
+  If commandCount > #ANVIL_VK_MAX_COMMAND_BUFFERS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  If commandCount > 0 And *pSubmits\pCommandBuffers=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   q = avkQueueSlot(queue)
   If q = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   d = avkQueueDev[q]
@@ -1356,8 +1357,16 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
   EndIf
   commandBuffer = #VK_NULL_HANDLE
   If commandCount = 1 : commandBuffer = PeekI(*pSubmits\pCommandBuffers) : EndIf
-  rc = AnvilVkQueueSubmitOne(queue, commandBuffer, fence, reservation)
-  If rc <> #VK_SUCCESS And reservation <> #VK_NULL_HANDLE And avkSemaphoreReservationSlot(reservation) <> 0 And (avkFlightQuarantined = 0 Or avkFlightSemaphoreReservation <> reservation)
+  If commandCount>1
+    rc=avkSubmitBatch(queue,commandCount,*pSubmits\pCommandBuffers,fence,reservation)
+  Else
+    If commandCount=1 And commandBuffer=0
+      rc=#ANVIL_VK_ERR_HANDLE
+    Else
+      rc=AnvilVkQueueSubmitOne(queue,commandBuffer,fence,reservation)
+    EndIf
+  EndIf
+  If rc <> #VK_SUCCESS And reservation <> #VK_NULL_HANDLE And avkSemaphoreReservationSlot(reservation) <> 0 And (avkFlightQuarantined = 0 Or (avkFlightSemaphoreReservation <> reservation And avkBatchSemaphores <> reservation))
     avkSemaphoreRollback(reservation)
   EndIf
   ProcedureReturn rc

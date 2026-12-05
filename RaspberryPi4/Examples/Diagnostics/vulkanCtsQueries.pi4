@@ -165,7 +165,7 @@ Procedure.i cqDispatch()
       PokeI(out,obj) : bytes = 8
     Case 14
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
-      vkDestroyDevice(token,0) : cqDevice = 0 : cqQueue = 0 : cqShaderBytes = 0
+      vkDestroyDevice(token,0) : cqDevice = 0 : cqQueue = 0 : cqShaderBytes = 0 : cqBatchCount=0 : cqBatchOffset=0
     Case 15
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       vkGetDeviceQueue(token,a,b,@obj) : cqQueue = obj
@@ -298,7 +298,7 @@ Procedure.i cqDispatch()
       Else
         rc=vkInvalidateMappedMemoryRanges(token,a,@ranges[0])
       EndIf
-    Case 30 To 58,93,94,114 To 124
+    Case 30 To 58,93,94,114 To 129
       ProcedureReturn cqComputeRequest(op,token,req,reply)
     Case 59 To 69,85,86,90,102 To 104
       ProcedureReturn cqImageRequest(op,token,req,reply)

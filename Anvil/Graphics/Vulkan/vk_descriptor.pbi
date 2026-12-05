@@ -1118,7 +1118,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   img = avkImgSlot(image)
   If img = 0 Or avkImgDev[img] <> avkDsDev[s] Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
   If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 : ProcedureReturn 0 : EndIf
-  If avkImgLayout[img] <> avkDsImageLayout[idx] Or avkImgLayout[img] <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
+  If avkQueueImageLayout(img) <> avkDsImageLayout[idx] Or avkQueueImageLayout(img) <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
   *out\base = AnvilVkImageAddress(image)
   If *out\base = 0 : ProcedureReturn 0 : EndIf
   *out\bytes = avkImgSize[img]
@@ -1126,7 +1126,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   *out\height = avkImgH[img]
   *out\pitch = avkImgPitch[img]
   *out\format = avkImageStorageFormat(avkImgFormat[img])
-  *out\layout = avkImgLayout[img]
+  *out\layout = avkQueueImageLayout(img)
   avkDescSamplerState(sampler,*out)
   If *out\format=#VK_FORMAT_R32_SFLOAT And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
   *out\tiling = avkImgTiling[img]

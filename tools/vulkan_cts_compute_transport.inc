@@ -163,6 +163,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const V
     return compute_call(BEGIN_CMD, TOKEN(cmd), NULL, 0, WORDS(info->flags));
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandBuffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)
+{
+    return compute_call(RESET_COMMAND_BUFFER, TOKEN(cmd), NULL, 0, WORDS(flags));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
+{
+    return compute_call(RESET_COMMAND_POOL, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), flags));
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer cmd)
 {
     return compute_call(END_CMD, TOKEN(cmd), NULL, 0, WORDS(0));
@@ -220,6 +230,20 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier(VkCommandBuffer cmd, VkPipelineS
                  b->offset, b->size));
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkSemaphore *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO && !info->pNext && !allocator && out,
+            "unsupported semaphore create info");
+    return compute_call(CREATE_SEMAPHORE, TOKEN(device), out, sizeof(*out), WORDS(info->flags));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom semaphore allocator unsupported");
+    compute_call(DESTROY_SEMAPHORE, TOKEN(device), NULL, 0, WORDS(TOKEN(semaphore)));
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreateInfo *info,
         const VkAllocationCallbacks *allocator, VkFence *out)
 {
@@ -231,13 +255,42 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreat
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence)
 {
     require(count == 0 || (count == 1 && info && info->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO &&
-            !info->pNext && !info->waitSemaphoreCount && !info->signalSemaphoreCount &&
-            info->commandBufferCount <= 1 && (!info->commandBufferCount || info->pCommandBuffers)),
+            !info->pNext && (!info->waitSemaphoreCount || (info->pWaitSemaphores && info->pWaitDstStageMask)) &&
+            (!info->signalSemaphoreCount || info->pSignalSemaphores) &&
+            (!info->commandBufferCount || info->pCommandBuffers)),
             "unsupported queue submit");
     for (struct mapping *m = active_maps; m; m = m->next)
         copy_mapping(m, 0, m->size, 1);
-    if (!count || !info->commandBufferCount)
+    if (!count || (!info->commandBufferCount && !info->waitSemaphoreCount && !info->signalSemaphoreCount))
         return compute_call(QUEUE_SUBMIT, TOKEN(queue), NULL, 0, WORDS(0, TOKEN(fence), count));
+    if (info->commandBufferCount > 1 || info->waitSemaphoreCount || info->signalSemaphoreCount) {
+        uint32_t commands = info->commandBufferCount, waits = info->waitSemaphoreCount, signals = info->signalSemaphoreCount;
+        if (commands > 32 || waits > 16 || signals > 16 - waits)
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        uint64_t operands[64];
+        for (uint32_t i = 0; i < commands; ++i)
+            operands[i] = TOKEN(info->pCommandBuffers[i]);
+        for (uint32_t i = 0; i < waits; ++i) {
+            operands[commands + i] = TOKEN(info->pWaitSemaphores[i]);
+            operands[commands + waits + i] = info->pWaitDstStageMask[i];
+        }
+        for (uint32_t i = 0; i < signals; ++i)
+            operands[commands + 2 * waits + i] = TOKEN(info->pSignalSemaphores[i]);
+        uint32_t total = commands + 2 * waits + signals;
+        struct request req = {.operation = QUEUE_COMMAND_BATCH, .handle = TOKEN(queue), .b = commands, .d = waits | (signals << 8)};
+        memcpy(req.data, &fence, sizeof(fence));
+        const uint32_t per_packet = (sizeof(req.data) - sizeof(fence)) / sizeof(uint64_t);
+        for (uint32_t offset = 0; offset < total; offset += req.c) {
+            req.a = offset;
+            req.c = total - offset < per_packet ? total - offset : per_packet;
+            memcpy(req.data + sizeof(fence), operands + offset, req.c * sizeof(uint64_t));
+            VkResult rc = exchange(req, NULL, 0, NULL);
+            if (rc != VK_SUCCESS)
+                return rc;
+        }
+        ++submits;
+        return VK_SUCCESS;
+    }
     return compute_call(QUEUE_SUBMIT, TOKEN(queue), NULL, 0, WORDS(TOKEN(info->pCommandBuffers[0]), TOKEN(fence)));
 }
 
@@ -423,7 +476,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkAllocateCommandBuffers); \
     RESOLVE(vkFreeCommandBuffers); \
     RESOLVE(vkBeginCommandBuffer); \
-    RESOLVE(vkEndCommandBuffer); \
+    RESOLVE(vkEndCommandBuffer); RESOLVE(vkResetCommandBuffer); RESOLVE(vkResetCommandPool); \
     RESOLVE(vkCmdBindPipeline); \
     RESOLVE(vkCmdBindDescriptorSets); \
     RESOLVE(vkCmdDispatch); \
@@ -433,7 +486,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkCreateFence); \
     RESOLVE(vkQueueSubmit); \
     RESOLVE(vkCmdSetEvent); RESOLVE(vkCmdResetEvent); RESOLVE(vkCmdWaitEvents); \
-    RESOLVE(vkGetFenceStatus); RESOLVE(vkQueueWaitIdle); RESOLVE(vkDeviceWaitIdle); \
+    RESOLVE(vkCreateSemaphore); RESOLVE(vkDestroySemaphore); RESOLVE(vkGetFenceStatus); RESOLVE(vkQueueWaitIdle); RESOLVE(vkDeviceWaitIdle); \
     RESOLVE(vkCreateEvent); RESOLVE(vkDestroyEvent); RESOLVE(vkGetEventStatus); RESOLVE(vkSetEvent); RESOLVE(vkResetEvent); \
     RESOLVE(vkWaitForFences); \
     RESOLVE(vkDestroyShaderModule); \

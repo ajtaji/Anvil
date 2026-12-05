@@ -526,6 +526,24 @@ Global avkFlightSemaphoreReservation.i = 0
 Global avkFlightGpuLeaseHeld.i = 0
 Global avkFlightBackendAttempted.i = 0
 Global avkFlightQuarantined.i = 0
+Global avkBatchCount.i, avkBatchNext.i, avkBatchCurrent.i, avkBatchQueue.i
+Global avkBatchFence.i, avkBatchSemaphores.i, avkBatchChecking.i, avkBatchCheckIndex.i
+Global avkBatchScratchBytes.i, avkBatchScratch.i
+Global Dim avkBatchLostDevice.i[#ANVIL_VK_MAX_DEVICES+1]
+Global Dim avkBatchCommands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
+Global Dim avkBatchRemaining.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkBatchLayouts.i[#ANVIL_VK_MAX_IMAGES+1]
+Declare.i avkBatchAdvance()
+Declare.i avkBatchAbort(rc.i)
+Procedure.i avkQueueImageLayout(s.i)
+  If avkBatchChecking : ProcedureReturn avkBatchLayouts[s] : EndIf
+  ProcedureReturn avkImgLayout[s]
+EndProcedure
+
+Procedure avkFreeSubmitScratch(s.i)
+  If s And s<>avkBatchScratch : avkInternalFree(s) : EndIf
+EndProcedure
+
 Global avkFlightComputeScratch.i = 0
 Global avkSubmitCount.i = 0
 Global avkCompleteCount.i = 0
@@ -2517,7 +2535,7 @@ Procedure avkFlightReleaseRefs(c.i)
   Wend
   If avkCbComputeRecorded[c] : avkComputeFlightRefs(c,-1) : EndIf
   If avkFlightComputeScratch <> 0
-    avkInternalFree(avkFlightComputeScratch) : avkFlightComputeScratch = 0
+    avkFreeSubmitScratch(avkFlightComputeScratch) : avkFlightComputeScratch = 0
   EndIf
 EndProcedure
 
@@ -2590,7 +2608,7 @@ Procedure avkFlightComplete(ok.i)
   avkFlightFence = 0
   avkFlightSemaphoreReservation = 0
   avkFlightBackendAttempted = 0
-  avkCompleteCount = avkCompleteCount + 1
+  If avkBatchCount=0 : avkCompleteCount = avkCompleteCount + 1 : EndIf
 EndProcedure
 
 ; Undo only an explicitly unlaunched draw admission. No image layouts,
@@ -2614,7 +2632,7 @@ Procedure.i avkFlightCancelAdmission()
   avkFlightNextOp=0 : avkFlightWaitingForEvents=0
   avkFlightActive = 0 : avkFlightCb = 0 : avkFlightFence = 0
   avkFlightSemaphoreReservation = 0 : avkFlightBackendAttempted = 0
-  avkSubmitCount = avkSubmitCount - 1
+  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount - 1 : EndIf
   ProcedureReturn 1
 EndProcedure
 
@@ -2710,8 +2728,8 @@ Procedure.i avkQueueFinishEmpty(d.i, fence.i, semaphoreReservation.i)
     EndIf
   EndIf
   If f > 0 : avkFenceSignal(f) : EndIf
-  avkSubmitCount = avkSubmitCount + 1
-  avkCompleteCount = avkCompleteCount + 1
+  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
+  If avkBatchCount=0 : avkCompleteCount = avkCompleteCount + 1 : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2807,6 +2825,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
         If avkTransferBufferResolve(avkDispatch[op]\indirect,deviceSlot,#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,avkDispatch[op]\indirectOffset,SizeOf(VkDispatchIndirectCommand),@argsBase)=0
           ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"The recorded indirect dispatch buffer or range is no longer live.")
         EndIf
+        If avkBatchChecking And avkBatchCheckIndex>0 : defer=1 : EndIf
         avkPreparedDispatch[op]\arguments=argsBase
         prior=avkCbOpHead[commandSlot]
         While prior<>op
@@ -2828,6 +2847,10 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
     EndIf
     op=avkOpNext[op]
   Wend
+  If avkBatchChecking
+    If (anyWork Or hasEvents) And avkBatchScratchBytes<4096 : avkBatchScratchBytes=4096 : EndIf
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   If anyWork=0 And hasEvents=0
     rc = avkQueueFinishEmpty(deviceSlot,fence,semaphoreReservation)
     If rc = #VK_SUCCESS And (avkCmdBeginFlags[commandSlot] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) <> 0 : avkCmdState[commandSlot] = #ANVIL_VK_CB_INVALID : EndIf
@@ -2848,13 +2871,14 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
     If lease <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
     ProcedureReturn rc
   EndIf
-  scratch = avkInternalAlloc(scratchBytes)
+  scratch = avkBatchScratch
+  If scratch=0 : scratch=avkInternalAlloc(scratchBytes) : EndIf
   If scratch = 0
     If lease <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
     ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY, "compute could not reserve its private GPU scratch page.")
   EndIf
   If (avkInternalBase(scratch) % 4096) <> 0
-    avkInternalFree(scratch)
+    avkFreeSubmitScratch(scratch)
     If lease <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
     ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY, "compute scratch is not page aligned.")
   EndIf
@@ -2862,7 +2886,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   If fence <> #VK_NULL_HANDLE
     f = avkFenceAcquire(deviceSlot, fence)
     If f <= 0
-      avkInternalFree(scratch)
+      avkFreeSubmitScratch(scratch)
       If lease <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       ProcedureReturn f
     EndIf
@@ -2871,7 +2895,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
     rc = avkSemaphoreCommit(semaphoreReservation)
     If rc <> #VK_SUCCESS
       If f > 0 : avkFenceRelease(f) : EndIf
-      avkInternalFree(scratch)
+      avkFreeSubmitScratch(scratch)
       If lease <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       ProcedureReturn rc
     EndIf
@@ -2884,7 +2908,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   avkComputeFlightRefs(commandSlot,1)
   avkCopyBufferRetain(commandSlot)
   avkCmdState[commandSlot] = #ANVIL_VK_CB_PENDING
-  avkSubmitCount = avkSubmitCount + 1
+  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
   avkFlightNextOp=avkCbOpHead[commandSlot]
   ProcedureReturn avkFlightAdvance()
 EndProcedure
@@ -2961,6 +2985,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   q = avkQueueSlot(queue)
   If q = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   d = avkQueueDev[q]
+  If avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d]) : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If avkFlightActive <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was called while an earlier submission on this queue has not completed (Anvil code -20004, queue busy); this slice runs one submission at a time. Wait on the earlier submission's fence, or call vkDeviceWaitIdle, before submitting again.")
   EndIf
@@ -3002,7 +3027,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that references an image which has since been destroyed, replaced or unbound (Anvil code -20004, stale resource reference); re-record the command buffer against the current live image generation.")
     EndIf
     If avkRefEntry[avkRefIndex(c, k)] <> #ANVIL_VK_LAYOUT_ANY
-      If avkImgLayout[s] <> avkRefEntry[avkRefIndex(c, k)]
+      If avkQueueImageLayout(s) <> avkRefEntry[avkRefIndex(c, k)]
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that expects one of its images to already be in a layout the image is not in (Anvil code -20004, layout mismatch at submit); either transition the image with a barrier whose oldLayout is VK_IMAGE_LAYOUT_UNDEFINED, or submit the command buffer that leaves it in the expected layout first.")
       EndIf
     EndIf
@@ -3723,6 +3748,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
+  If avkBatchChecking
+    If avkBatchScratchBytes<blitBytes : avkBatchScratchBytes=blitBytes : EndIf
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   leaseRequired = avkBackendGpuLeaseRequired()
   If leaseRequired <> 0
     If avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE) = 0
@@ -3731,7 +3760,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     EndIf
   EndIf
   If blits
-    blitScratch=avkInternalAlloc(blitBytes)
+    blitScratch=avkBatchScratch
+    If blitScratch=0 : blitScratch=avkInternalAlloc(blitBytes) : EndIf
     If blitScratch=0
       If leaseRequired : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The image blit could not reserve GPU scratch.")
@@ -3741,7 +3771,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If fence <> #VK_NULL_HANDLE
     f = avkFenceAcquire(d, fence)
     If f <= 0
-      If blitScratch : avkInternalFree(blitScratch) : EndIf
+      If blitScratch : avkFreeSubmitScratch(blitScratch) : EndIf
       If leaseRequired <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       avkDrawListDiscard()
       ProcedureReturn f
@@ -3750,7 +3780,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If semaphoreReservation <> #VK_NULL_HANDLE
     job = avkSemaphoreCommit(semaphoreReservation)
     If job <> #VK_SUCCESS
-      If blitScratch : avkInternalFree(blitScratch) : EndIf
+      If blitScratch : avkFreeSubmitScratch(blitScratch) : EndIf
       If leaseRequired <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       If f > 0 : avkFenceRelease(f) : EndIf
       avkDrawListDiscard()
@@ -3768,7 +3798,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkDrawListRetain(c)
   avkRenderClearRetain(c)
   avkCopyBufferRetain(c)
-  avkSubmitCount = avkSubmitCount + 1
+  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
   avkFlightNextOp=avkCbOpHead[c]
   ProcedureReturn avkFlightAdvance()
 EndProcedure
@@ -3791,7 +3821,7 @@ EndProcedure
 
 ; Ask the backend once whether the outstanding job has finished, and
 ; settle the submission if it has. Returns 1 if nothing is outstanding.
-Procedure.i avkFlightPoll()
+Procedure.i avkPollOne()
   Define r.i
   If avkFlightActive = 0
     If avkBackendGpuLeaseRequired() <> 0 And avkBackendGpuLeaseState() < 0
@@ -3824,6 +3854,18 @@ Procedure.i avkFlightPoll()
   ProcedureReturn 1
 EndProcedure
 
+Procedure.i avkFlightPoll()
+  Define rc.i=avkPollOne()
+  If avkBatchCount
+    If rc<0 : avkBatchAbort(#VK_ERROR_DEVICE_LOST) : ProcedureReturn -1 : EndIf
+    If avkFlightActive=0
+      If avkBatchAdvance()<>#VK_SUCCESS : ProcedureReturn -1 : EndIf
+      ProcedureReturn Bool(avkBatchCount=0)
+    EndIf
+  EndIf
+  ProcedureReturn rc
+EndProcedure
+
 ; A VkFence timeout is an unsigned 64-bit nanosecond value. Halving
 ; before division keeps the finite high-bit values representable as signed
 ; integers and avoids overflow when rounding up to the backend's microseconds.
@@ -3846,6 +3888,7 @@ Procedure.i avkWaitForFences(device.i, count.i, *handles, waitAll.i, timeoutNs.i
   Define progress.i, completed.i
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If device=avkBatchLostDevice[d] : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If count < 1 Or *handles = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   i = 0
   While i < count
@@ -3905,6 +3948,7 @@ Procedure.i AnvilVkDeviceWaitIdle(device.i)
   Define pollResult.i
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If device=avkBatchLostDevice[d] : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If avkFlightActive = 0 And avkFlightPoll() < 0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   polls = 0
   While avkFlightActive <> 0

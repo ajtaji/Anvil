@@ -136,7 +136,7 @@ def main():
         group = "dEQP-VK.synchronization.basic."
         cases = [group + "fence." + name for name in ("one", "multi", "empty_submit", "multi_waitall_false")]
         cases.extend(group + "event." + name for name in ("host_set_reset", "device_set_reset",
-                     "host_set_device_wait", "multi_submit_multi_command_buffer"))
+                     "host_set_device_wait", "single_submit_multi_command_buffer", "multi_submit_multi_command_buffer"))
     elif args.suite == "buffer-transfers":
         cases = [f"dEQP-VK.api.fill_and_update_buffer.suballocation.{op}_buffer_{span}"
                  for op in ("fill", "update") for span in ("whole", "first_one", "second_one", "second_part")]

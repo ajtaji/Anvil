@@ -1,6 +1,9 @@
 ; Compute operations for the signed CTS endpoint. The wire encodes Vulkan
 ; handles and scalar values. All Vulkan pointers reference local storage.
 Global Dim cqShaderWords.l[#ANVIL_SPV_MAX_WORDS]
+Global Dim cqBatchOperands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+2*#ANVIL_VK_MAX_SEMAPHORE_OPS]
+Global cqBatchCommands.i,cqBatchSynchronization.i
+Global cqBatchQueue.i,cqBatchFence.i,cqBatchCount.i,cqBatchOffset.i
 Global cqShaderBytes.i
 
 Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
@@ -14,13 +17,14 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected ai.VkDescriptorSetAllocateInfo, write.VkWriteDescriptorSet, info.VkDescriptorBufferInfo
   Protected cmdPool.VkCommandPoolCreateInfo, cmdAlloc.VkCommandBufferAllocateInfo, begin.VkCommandBufferBeginInfo
   Protected Dim fences.i[26]
+  Protected semInfo.VkSemaphoreCreateInfo
   Protected eventInfo.VkEventCreateInfo
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If (op>=48 And op<=53) Or op=58 Or (op>=122 And op<=124)
+  If (op>=48 And op<=53) Or op=58 Or op=126 Or (op>=122 And op<=124)
     c=avkCmdSlot(token)
     If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
-  ElseIf op=56 Or op=115
+  ElseIf op=56 Or op=115 Or op=125
     If token=0 Or token<>cqQueue : ProcedureReturn -1 : EndIf
   ElseIf token<>cqDevice
     ProcedureReturn -1
@@ -28,15 +32,15 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; Every compute message after the shader chunks carries a fixed count of
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
-    Case 32,34,36,38,40,45,48,49,54,55,114 To 121 : total=1
-    Case 31,41,42,44,46,47,50,52,93,122,123 : total=2
+    Case 32,34,36,38,40,45,48,49,54,55,114 To 121,126,128,129 : total=1
+    Case 31,41,42,44,46,47,50,52,93,122,123,127 : total=2
     Case 35
       If n<1 Or n>2 : ProcedureReturn -1 : EndIf
       total=n
     Case 56
       If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
       total=n
-    Case 124 : total=n
+    Case 124,125 : total=n
     Case 57
       If n<3 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
@@ -168,6 +172,42 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       fences[0]=PeekI(data)
       For i=1 To n-3 : fences[i]=PeekI(data+(i+2)*8) : Next
       rc=vkWaitForFences(token,n-2,@fences[0],PeekL(data+8),PeekQ(data+16))
+    Case 126 : rc=vkResetCommandBuffer(token,PeekL(data))
+    Case 127 : rc=vkResetCommandPool(token,PeekI(data),PeekL(data+8))
+    Case 128
+      semInfo\sType=#VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO : semInfo\flags=PeekL(data)
+      rc=vkCreateSemaphore(token,@semInfo,0,@obj) : bytes=8
+    Case 129 : vkDestroySemaphore(token,PeekI(data),0)
+    Case 125
+      Define commands.i=PeekL(req+16) & $FFFFFFFF, sync.i=PeekL(req+24) & $FFFFFFFF
+      Define waits.i=sync & 255,signals.i=sync>>8
+      Define Dim stages.l[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+      part=PeekL(req+20) & $FFFFFFFF : total=commands+2*waits+signals
+      If commands>#ANVIL_VK_MAX_COMMAND_BUFFERS Or waits+signals>#ANVIL_VK_MAX_SEMAPHORE_OPS Or part<1 Or part>27 Or n+part>total : ProcedureReturn -1 : EndIf
+      If n=0
+        cqBatchOffset=0 : cqBatchCount=total : cqBatchQueue=token : cqBatchFence=PeekI(data)
+        cqBatchCommands=commands : cqBatchSynchronization=sync
+      EndIf
+      If n<>cqBatchOffset Or total<>cqBatchCount Or commands<>cqBatchCommands Or sync<>cqBatchSynchronization Or token<>cqBatchQueue Or PeekI(data)<>cqBatchFence : ProcedureReturn -1 : EndIf
+      For i=0 To part-1 : cqBatchOperands[n+i]=PeekI(data+8+i*8) : Next
+      cqBatchOffset=n+part
+      If cqBatchOffset=total
+        cqBatchCount=0 : cqBatchOffset=0
+        submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=commands
+        If commands : submit\pCommandBuffers=@cqBatchOperands[0] : EndIf
+        If waits
+          For i=0 To waits-1
+            If cqBatchOperands[commands+waits+i] & (~$FFFFFFFF) : ProcedureReturn -1 : EndIf
+            stages[i]=cqBatchOperands[commands+waits+i]
+          Next
+          submit\waitSemaphoreCount=waits : submit\pWaitSemaphores=@cqBatchOperands[commands] : submit\pWaitDstStageMask=@stages[0]
+        EndIf
+        If signals : submit\signalSemaphoreCount=signals : submit\pSignalSemaphores=@cqBatchOperands[commands+2*waits] : EndIf
+        done=V3dCsdDoneAfter()
+        rc=vkQueueSubmit(token,1,@submit,cqBatchFence)
+        PokeL(#CQ_REPORT+100,PeekL(#CQ_REPORT+100)+1)
+        PokeL(#CQ_REPORT+104,PeekL(#CQ_REPORT+104)+((V3dCsdDoneAfter()-done) & $FF))
+      EndIf
     Case 114 : rc=vkGetFenceStatus(token,PeekI(data))
     Case 115 : rc=vkQueueWaitIdle(token)
     Case 116 : rc=vkDeviceWaitIdle(token)

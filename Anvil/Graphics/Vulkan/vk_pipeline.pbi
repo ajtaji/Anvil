@@ -631,6 +631,7 @@ Procedure.i AnvilVkBufferBindMemory(device.i, buffer.i, memory.i, memoryOffset.i
   If avkBufDev[s] <> d Or avkMemDev[m] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkBindBufferMemory was given a buffer and an allocation that do not both belong to the VkDevice it was called on (Anvil code -20003, wrong parent); bind a buffer to memory allocated from the same device.")
   EndIf
+  If avkBufInFlight[s] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If avkBufBound[s] <> 0 Or avkBufMemOffset[s] = #ANVIL_VK_RELEASED_BINDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBindBufferMemory was called on a buffer that is already bound (Anvil code -20004, already bound); a non-sparse buffer may be bound exactly once, and rebinding is not a way to move it.")
   EndIf
@@ -4798,6 +4799,9 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       If avkTransferBufferResolve(avkRecordedDraw[slot]\indirectBuffer,avkFbDev[fb],#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,avkRecordedDraw[slot]\indirectOffset,argumentBytes,@argumentAddress) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The indirect draw buffer or its recorded range is no longer valid.")
       EndIf
+      ; Earlier command buffers can produce these arguments. Validate their
+      ; storage now and close the actual draw when this buffer starts.
+      If avkBatchChecking And avkBatchCheckIndex>0 : slot=nextSlot : Continue : EndIf
       *args = argumentAddress
       avkFlightDraw[draw]\vertexCount = *args\vertexCount & $FFFFFFFF
       avkFlightDraw[draw]\instanceCount = *args\instanceCount & $FFFFFFFF
@@ -5263,3 +5267,5 @@ EndProcedure
 Procedure.i AnvilVkLastDrawList()
   ProcedureReturn @avkFlightDrawList
 EndProcedure
+
+XIncludeFile "Anvil/Graphics/Vulkan/vk_submit_batch.pbi"
