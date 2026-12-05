@@ -1645,6 +1645,11 @@ Procedure.i avkSpvVertexScalarGraph(x.i, y.i)
     Select spvValueSrc[id]
       Case #ANVIL_SPV_V_CONST
         If spvConstWord[id] <> 0 And spvConstWord[id] <> $3F800000 : ProcedureReturn -1 : EndIf
+      Case #ANVIL_SPV_V_INPUT
+        attr = avkSpvAttrOfValue(id)
+        If attr < 0 : ProcedureReturn -1 : EndIf
+        If spvPlanAttrComp[attr] <> 1 : ProcedureReturn -1 : EndIf
+        If firstAttr < 0 : firstAttr = attr : EndIf
       Case #ANVIL_SPV_V_EXTRACT
         src = spvValueA[id] : attr = avkSpvAttrOfValue(src)
         If attr < 0 Or spvPlanAttrComp[attr] < 2 Or spvPlanAttrComp[attr] > 4 Or spvValueB[id] < 0 Or spvValueB[id] >= spvPlanAttrComp[attr]

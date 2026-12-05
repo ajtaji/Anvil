@@ -361,7 +361,11 @@ Procedure.i vtpBuildVsB()
 EndProcedure
 
 ; Per-vertex three-component XY rows and perspective multiply for the pyramid.
-Procedure.i vtpBuildVsBScaled()
+Procedure.i vtpEmitVsBScaled(scalarTranslation.i)
+  Define xInputType.i = 4, xScale.i = 29, xShear.i = 30
+  If scalarTranslation
+    xInputType = 3 : xScale = 39 : xShear = 13
+  EndIf
   vtpBuf = @vtpVsBScaled[0]
   vtpHeader(55)
   vtpIns(#VTP_OpCapability, 1) : vtpW(#VTP_CapShader)
@@ -381,7 +385,7 @@ Procedure.i vtpBuildVsBScaled()
   vtpIns(#VTP_OpTypeVector, 3) : vtpW(5) : vtpW(3) : vtpW(4)
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(6) : vtpW(#VTP_ScInput) : vtpW(5)
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(7) : vtpW(#VTP_ScInput) : vtpW(5)
-  vtpIns(#VTP_OpTypePointer, 3) : vtpW(54) : vtpW(#VTP_ScInput) : vtpW(4)
+  vtpIns(#VTP_OpTypePointer, 3) : vtpW(54) : vtpW(#VTP_ScInput) : vtpW(xInputType)
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(53) : vtpW(#VTP_ScInput) : vtpW(4)
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(8) : vtpW(#VTP_ScOutput) : vtpW(5)
   vtpIns(#VTP_OpTypeStruct, 2) : vtpW(9) : vtpW(5)
@@ -403,16 +407,20 @@ Procedure.i vtpBuildVsBScaled()
   vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(23) : vtpW(21) : vtpW(1)
   vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(34) : vtpW(21) : vtpW(2)
   vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(35) : vtpW(21) : vtpW(3)
-  vtpIns(#VTP_OpLoad, 3) : vtpW(4) : vtpW(28) : vtpW(27)
-  vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(29) : vtpW(28) : vtpW(0)
-  vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(30) : vtpW(28) : vtpW(1)
-  vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(36) : vtpW(28) : vtpW(2)
+  If scalarTranslation
+    vtpIns(#VTP_OpLoad, 3) : vtpW(3) : vtpW(36) : vtpW(27)
+  Else
+    vtpIns(#VTP_OpLoad, 3) : vtpW(4) : vtpW(28) : vtpW(27)
+    vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(29) : vtpW(28) : vtpW(0)
+    vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(30) : vtpW(28) : vtpW(1)
+    vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(36) : vtpW(28) : vtpW(2)
+  EndIf
   vtpIns(#VTP_OpLoad, 3) : vtpW(4) : vtpW(37) : vtpW(33)
   vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(38) : vtpW(37) : vtpW(0)
   vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(39) : vtpW(37) : vtpW(1)
   vtpIns(#VTP_OpCompositeExtract, 4) : vtpW(3) : vtpW(40) : vtpW(37) : vtpW(2)
-  vtpIns(#VTP_OpFMul, 4) : vtpW(3) : vtpW(41) : vtpW(22) : vtpW(29)
-  vtpIns(#VTP_OpFMul, 4) : vtpW(3) : vtpW(42) : vtpW(23) : vtpW(30)
+  vtpIns(#VTP_OpFMul, 4) : vtpW(3) : vtpW(41) : vtpW(22) : vtpW(xScale)
+  vtpIns(#VTP_OpFMul, 4) : vtpW(3) : vtpW(42) : vtpW(23) : vtpW(xShear)
   vtpIns(#VTP_OpFMul, 4) : vtpW(3) : vtpW(43) : vtpW(34) : vtpW(36)
   vtpIns(#VTP_OpFAdd, 4) : vtpW(3) : vtpW(44) : vtpW(41) : vtpW(42)
   vtpIns(#VTP_OpFAdd, 4) : vtpW(3) : vtpW(45) : vtpW(44) : vtpW(43)
@@ -431,6 +439,10 @@ Procedure.i vtpBuildVsBScaled()
   vtpIns(#VTP_OpReturn, 0)
   vtpIns(#VTP_OpFunctionEnd, 0)
   ProcedureReturn vtpN * 4
+EndProcedure
+
+Procedure.i vtpBuildVsBScaled()
+  ProcedureReturn vtpEmitVsBScaled(0)
 EndProcedure
 
 ; ----------------------------------------------------------------------

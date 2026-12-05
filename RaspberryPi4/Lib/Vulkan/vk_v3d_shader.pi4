@@ -1019,9 +1019,9 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
 
   inSlots = avkqTotalComponents(pipe)
   varyComps = avkqVaryingComponents(pipe)
-  If inSlots < 2 Or inSlots > #AVKQ_MAX_RECORDS
+  If inSlots < 1 Or inSlots > #AVKQ_MAX_RECORDS
     avkqStage = 1
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU emitter was given a vertex layout of fewer than two or more than sixteen attribute components (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. One attribute record is emitted per component and the shader state record holds sixteen.")
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU emitter was given a vertex layout of zero or more than sixteen attribute components (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. One attribute record is emitted per component and the shader state record holds sixteen.")
   EndIf
   If varyComps <> 0 And varyComps <> 2 And varyComps <> 4
     avkqStage = 2

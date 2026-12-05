@@ -1717,6 +1717,7 @@ EndProcedure
 ; How many components a vertex-attribute format carries, or 0 when this
 ; implementation does not fetch it.
 Procedure.i avkFormatComponents(fmt.i)
+  If fmt = #VK_FORMAT_R32_SFLOAT : ProcedureReturn 1 : EndIf
   If fmt = #VK_FORMAT_R32G32_SFLOAT : ProcedureReturn 2 : EndIf
   If fmt = #VK_FORMAT_R32G32B32_SFLOAT : ProcedureReturn 3 : EndIf
   If fmt = #VK_FORMAT_R32G32B32A32_SFLOAT : ProcedureReturn 4 : EndIf
@@ -1935,7 +1936,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     fmt = *attr\format & $FFFFFFFF
     comps = avkFormatComponents(fmt)
     If comps = 0
-      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateGraphicsPipelines was given a vertex attribute in a format this implementation does not fetch (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); the three formats it reads are VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT and VK_FORMAT_R32G32B32A32_SFLOAT, because every value the emitted shader moves is a binary32.")
+      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateGraphicsPipelines was given a vertex attribute in a format this implementation does not fetch (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); the supported binary32 formats are VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT and VK_FORMAT_R32G32B32A32_SFLOAT, because every value the emitted shader moves is a binary32.")
     EndIf
     If comps <> avkShInComp[(vs * #ANVIL_SPV_MAX_ATTRS) + loc]
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex attribute whose format has a different number of components from the shader input at the same location (Anvil code -20001, interface mismatch); a vec2 input needs a two-component format, and a mismatch would feed the shader components that were never fetched.")

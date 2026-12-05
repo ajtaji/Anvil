@@ -1,0 +1,3 @@
+; Each instance supplies its horizontal translation as a single binary32 attribute.
+#VIP_SCALAR_TRANSLATION = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

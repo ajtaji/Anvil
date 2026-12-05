@@ -1445,7 +1445,10 @@ Procedure.i avk42VertexPositionGraph(*m.AvkIrModule, xId.i, yId.i, *variableOut)
     If avk42VertexScalarBits(*m, id, $00000000) <> 0 Or avk42VertexScalarBits(*m, id, $3F800000) <> 0 : Continue : EndIf
     *n = avkIrFindNode(*m, id)
     If *n = 0 Or avk42VertexFloatShape(*m, *n\resultType, 1) = 0 : ProcedureReturn 0 : EndIf
-    If *n\kind = #ANVIL_IR_OP_COMPOSITE_EXTRACT
+    If *n\kind = #ANVIL_IR_OP_LOAD
+      If avk42VertexWholeInputLoad(*m, id, 1, @variableId) = 0 : ProcedureReturn 0 : EndIf
+      If firstVariable = 0 : firstVariable = variableId : EndIf
+    ElseIf *n\kind = #ANVIL_IR_OP_COMPOSITE_EXTRACT
       If *n\operandCount <> 1 Or *n\literalCount <> 1 : ProcedureReturn 0 : EndIf
       *load = avkIrFindNode(*m, *n\operand0)
       If *load = 0 : ProcedureReturn 0 : EndIf
@@ -1645,12 +1648,12 @@ Procedure.i avk42VertexValidateInputs(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *
     If *found = 0 Or *found\firstSlot <> expectedSlot : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, location, #ANVIL_IR_SPV_VARIABLE, 3) : EndIf
     expectedSlot = expectedSlot + *found\components : location = location + 1
   Wend
-  If expectedSlot < 2 Or expectedSlot > #ANVIL_IR_V3D42_MAX_SLOT + 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, expectedSlot, 0, 3) : EndIf
+  If expectedSlot < 1 Or expectedSlot > #ANVIL_IR_V3D42_MAX_SLOT + 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, expectedSlot, 0, 3) : EndIf
   *found = avk42FindIo(*t\inputs, *t\inputCount, *p\positionInputVariableId, -1)
   If *found = 0
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *p\positionInputVariableId, #ANVIL_IR_SPV_LOAD, 3)
   EndIf
-  If (*p\positionGeneral = 0 And *found\components <> 2) Or (*p\positionGeneral <> 0 And (*found\components < 2 Or *found\components > 4))
+  If (*p\positionGeneral = 0 And *found\components <> 2) Or (*p\positionGeneral <> 0 And (*found\components < 1 Or *found\components > 4))
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *p\positionInputVariableId, #ANVIL_IR_SPV_LOAD, 3)
   EndIf
   If *p\positionScaled
@@ -1693,11 +1696,6 @@ EndProcedure
 Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, *p.AvkIrV3d42VertexPlan, b.i, temp.i, kcount.i, inputSlots.i, *xOut, *yOut)
   Protected i.i
   Protected id.i
-  Protected scratchBase.i = temp + 2
-  ; The current shader records schedule four-way programs, whose register
-  ; budget is RF0..31. Never emit an apparently successful larger graph.
-  Protected scratchLimit.i = 32
-  Protected nextReg.i
   Protected left.i
   Protected right.i
   Protected leftId.i
@@ -1708,14 +1706,17 @@ Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, 
   Protected *n.AvkIrNode
   Protected *c.AvkIrConstant
   Protected *io.AvkIrV3d42Io
-  Dim freeReg.i[64]
-  ; All inputs are loaded before this graph. Index registers above the last
-  ; coordinate output slot are now dead, while input values remain live in
-  ; their separate register bank. Reclaim them for the large input layouts.
-  If inputSlots >= 12
-    scratchBase = 6 + *p\varyingComponents : scratchLimit = inputSlots
-  EndIf
-  nextReg = scratchBase
+  Dim freeReg.i[32]
+  Dim scratch.i[32]
+  ; In a four-way program RF0..31 are available. Input index registers
+  ; above the live output indices become free after the VPM loads. The
+  ; registers above the viewport temporaries form a second disjoint pool.
+  For i = 31 To temp + 2 Step -1
+    scratch[i] = 1 : freeReg[freeCount] = i : freeCount = freeCount + 1
+  Next
+  For i = inputSlots - 1 To 6 + *p\varyingComponents Step -1
+    scratch[i] = 1 : freeReg[freeCount] = i : freeCount = freeCount + 1
+  Next
   i = 0 : While i < 193 : avk42VertexGraphReg[i] = -1 : i = i + 1 : Wend
   i = 0 : While i < 193 : avk42VertexGraphUses[i] = 0 : i = i + 1 : Wend
   avk42VertexGraphUses[*p\positionXValueId] = avk42VertexGraphUses[*p\positionXValueId] + 1
@@ -1756,15 +1757,14 @@ Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, 
         If left < 0 Or right < 0
           ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, id, *n\sourceOpcode, 4)
         EndIf
-        If avk42VertexGraphUses[leftId] = 1 And left >= scratchBase And left < scratchLimit
+        If avk42VertexGraphUses[leftId] = 1 And scratch[left] <> 0
           destReg = left
-        ElseIf avk42VertexGraphUses[rightId] = 1 And right >= scratchBase And right < scratchLimit
+        ElseIf avk42VertexGraphUses[rightId] = 1 And scratch[right] <> 0
           destReg = right
         ElseIf freeCount > 0
           freeCount = freeCount - 1 : destReg = freeReg[freeCount]
         Else
-          If nextReg >= scratchLimit : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, id, *n\sourceOpcode, 4) : EndIf
-          destReg = nextReg : nextReg = nextReg + 1
+          ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, id, *n\sourceOpcode, 4)
         EndIf
         If *n\kind = #ANVIL_IR_OP_FADD
           rc = V3dQpuAdd2(#V3DQ_A_FADD, destReg, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, left, right)
@@ -1778,11 +1778,11 @@ Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, 
         rc = V3dQpuNop()
         If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, id, *n\sourceOpcode, 4) : EndIf
         avk42VertexGraphUses[leftId] = avk42VertexGraphUses[leftId] - 1
-        If avk42VertexGraphUses[leftId] = 0 And avk42VertexGraphReg[leftId] >= scratchBase And avk42VertexGraphReg[leftId] < scratchLimit And avk42VertexGraphReg[leftId] <> destReg
+        If avk42VertexGraphUses[leftId] = 0 And scratch[left] <> 0 And avk42VertexGraphReg[leftId] <> destReg
           freeReg[freeCount] = avk42VertexGraphReg[leftId] : freeCount = freeCount + 1
         EndIf
         avk42VertexGraphUses[rightId] = avk42VertexGraphUses[rightId] - 1
-        If avk42VertexGraphUses[rightId] = 0 And avk42VertexGraphReg[rightId] >= scratchBase And avk42VertexGraphReg[rightId] < scratchLimit And avk42VertexGraphReg[rightId] <> destReg
+        If avk42VertexGraphUses[rightId] = 0 And scratch[right] <> 0 And avk42VertexGraphReg[rightId] <> destReg
           freeReg[freeCount] = avk42VertexGraphReg[rightId] : freeCount = freeCount + 1
         EndIf
         avk42VertexGraphReg[id] = destReg
@@ -1830,6 +1830,7 @@ Procedure.i avk42EmitVertexProgram(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.A
   While k < inputSlots And r = 0 : r = avk42EmitLdvpm(k, b + k) : k = k + 1 : Wend
   If *p\positionGeneral <> 0 And r = 0
     r = avk42VertexEmitGraph(*m, *t, *p, b, temp, kcount, inputSlots, @positionX, @positionY)
+    If r <> 0 : ProcedureReturn r : EndIf
     If inputSlots = 14 : temp = b + 12 : EndIf
   EndIf
   If *p\positionScaled <> 0 And r = 0

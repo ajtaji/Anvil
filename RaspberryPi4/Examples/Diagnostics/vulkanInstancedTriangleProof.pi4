@@ -218,6 +218,8 @@ Procedure.i Main()
   vipPut(54, fp\linearTilingFeatures | fp\optimalTilingFeatures)
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, @fp)
   vipPut(50, fp\bufferFeatures)
+  vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32_SFLOAT, @fp)
+  vipPut(55, fp\bufferFeatures) : vipPut(56, fp\linearTilingFeatures | fp\optimalTilingFeatures)
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
@@ -354,7 +356,12 @@ CompilerEndIf
   vkUnmapMemory(vipDev, vipInstanceMem)
 
   vipPut(2, 4)
-  vsBytes = vtpBuildVsBScaled() : fsBytes = vtpBuildFsB()
+CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
+  vsBytes = vtpEmitVsBScaled(1)
+CompilerElse
+  vsBytes = vtpBuildVsBScaled()
+CompilerEndIf
+  fsBytes = vtpBuildFsB()
   vipPut(12, vsBytes) : vipPut(13, fsBytes)
   smci\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
   smci\pCode = @vtpVsBScaled[0] : smci\codeSize = vsBytes
@@ -379,7 +386,12 @@ CompilerEndIf
   attrs[1]\location = 1 : attrs[1]\binding = 1
   attrs[1]\format = #VK_FORMAT_R32G32B32A32_SFLOAT : attrs[1]\offset = 0
   attrs[2]\location = 2 : attrs[2]\binding = 1
+CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
+  attrs[2]\format = #VK_FORMAT_R32_SFLOAT : attrs[2]\offset = 24
+CompilerElse
   attrs[2]\format = #VK_FORMAT_R32G32B32_SFLOAT : attrs[2]\offset = 16
+CompilerEndIf
+  vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
   attrs[3]\location = 3 : attrs[3]\binding = 1
   attrs[3]\format = #VK_FORMAT_R32G32B32_SFLOAT : attrs[3]\offset = 28
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
