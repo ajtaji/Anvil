@@ -7,6 +7,19 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Raspberry Pi 4 build 519
+
+The physical Pi 4 booted build 519 on December 4, 2026. The 6,920,608-byte
+running image and the SD boot file both matched the signed build. The
+[console capture](evidence/pi4-build519-20261204/console.txt) includes
+the image digests, device-tree reservation, Vulkan display status and watchdog
+state. Capture 36 repeated all 190 device-query cases with the same 137 passes
+and 53 failures as build 518. The [CTS session](evidence/pi4-build519-20261204/results.qpa.gz)
+and [board counters](evidence/pi4-build519-20261204/query-counters.bin)
+record 209 requests including 189 format queries. Signed returning RAM tests
+also verified [three compute workgroups and 2,048 buffer words](evidence/pi4-build519-20261204/compute.bin)
+and [eight pixels from a normalized 16-bit instanced draw](evidence/pi4-build519-20261204/rgba16.bin).
+
 ## Pi 4 normalized 16-bit vertex inputs
 
 The Pi 4 fetches signed and unsigned normalized 16-bit R, RG and RGBA
