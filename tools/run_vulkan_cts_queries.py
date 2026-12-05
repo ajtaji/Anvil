@@ -81,7 +81,8 @@ def main():
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
                     help="select a group of upstream indirect dispatch cases for a bounded board run")
     ap.add_argument("--clear-kind", choices=("image", "attachment", "partial_attachment"), default="image")
-    ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32", "r32_uint", "r32_sint"), default="r8g8b8a8_unorm")
+    ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32", "r32_uint", "r32_sint",
+                                               "r8g8b8a8_uint", "r8g8b8a8_sint", "a8b8g8r8_uint_pack32", "a8b8g8r8_sint_pack32"), default="r8g8b8a8_unorm")
     ap.add_argument("--clear-tiling", choices=("optimal", "linear"), default="optimal")
     ap.add_argument("--blit-shape", choices=("whole", "mirror_x", "mirror_y", "mirror_xy", "mirror_subregions", "without_scaling_partial", "scaling_whole1", "scaling_whole2", "scaling_and_offset"), default="whole")
     ap.add_argument("--blit-case", choices=("nearest", "linear", "r32_sfloat_nearest", "r32_sfloat_linear", "b8g8r8a8_unorm_nearest", "b8g8r8a8_unorm_linear"), default="nearest")

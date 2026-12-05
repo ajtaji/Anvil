@@ -364,6 +364,14 @@ Procedure.i avkImageBlitFeatures(format.i)
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i avkRgba8Integer(format.i)
+  Select format
+    Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+      ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkR32Integer(format.i)
   ProcedureReturn Bool(format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT)
 EndProcedure
@@ -391,6 +399,7 @@ Procedure.i avkImageCopyAlignment(img.i)
 EndProcedure
 
 Procedure.i avkImageFormatAvailable(format.i)
+  If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER) : EndIf
   If avkPackedDepthFormat(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT) : EndIf
   If format = #VK_FORMAT_D16_UNORM : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) : EndIf
   If avkR32Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_R32_INTEGER_TARGET) : EndIf
@@ -428,7 +437,7 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
     ProcedureReturn #VK_SUCCESS
   EndIf
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And format<>#VK_FORMAT_D16_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If (format = #VK_FORMAT_D16_UNORM Or avkR32Integer(format)) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If (format = #VK_FORMAT_D16_UNORM Or avkR32Integer(format) Or avkRgba8Integer(format)) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkColorAttachmentFormat(format)=0 And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) <> 0
