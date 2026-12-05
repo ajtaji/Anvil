@@ -237,7 +237,7 @@ def main():
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
     env = dict(os.environ, ANVIL_CTS_BOARD=str(args.board),
                LD_LIBRARY_PATH=os.pathsep.join(filter(None, (str(lib.parent), os.environ.get("LD_LIBRARY_PATH")))))
-    if args.suite in ("clears", "occlusion", "memory-commitment", "resolves"):
+    if args.suite in ("clears", "renderpass-loads", "occlusion", "memory-commitment", "resolves"):
         env["ANVIL_CTS_FRAME_COMPLETIONS"] = "1"
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
