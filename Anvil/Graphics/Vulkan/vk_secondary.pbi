@@ -44,6 +44,7 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
     avkOpOldLayout[dst]=avkOpOldLayout[src]
     avkOpNewLayout[dst]=avkOpNewLayout[src]
     avkOpColor[dst]=avkOpColor[src]
+    avkOpClearLayerCount[dst]=avkOpClearLayerCount[src]
     avkOpBuffer[dst]=avkOpBuffer[src]
     avkOpBufferOffset[dst]=avkOpBufferOffset[src]
     avkOpDstBuffer[dst]=avkOpDstBuffer[src]

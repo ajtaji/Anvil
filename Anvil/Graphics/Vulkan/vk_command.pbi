@@ -165,6 +165,7 @@ Global Dim avkOpDstRef.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpOldLayout.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpNewLayout.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpColor.i[#ANVIL_VK_MAX_OPS + 1]
+Global Dim avkOpClearLayerCount.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpBuffer.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpBufferOffset.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpDstBuffer.i[#ANVIL_VK_MAX_OPS + 1]
@@ -549,6 +550,7 @@ EndProcedure
 ; The single outstanding submission.
 Global avkFlightActive.i = 0
 Global avkFlightWaitingForEvents.i
+Global avkFlightClearLayerOffset.i
 Global avkFlightLayer.i, avkFlightLayerDrawIndex.i, avkFlightLayerStarted.i
 Global avkFlightNextOp.i
 Global avkFlightCb.i = 0
@@ -2556,7 +2558,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "the graphics backend cannot clear an image of this size (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); the command buffer is now invalid. Create the image with an extent and row pitch supported by the selected backend.")
     ProcedureReturn
   EndIf
-  Define layer.i
+  Define layer.i, firstRef.i
   For layer=baseLayer To baseLayer+layerCount-1
     k = avkCbLayerRef(c,image,s,layer)
     If k < 0
@@ -2567,30 +2569,32 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdClearColorImage claims the image is in a layout that earlier commands in this same command buffer did not leave it in (Anvil code -20004, layout mismatch); the imageLayout argument must be the layout the image is actually in at that point in the recording.")
       ProcedureReturn
     EndIf
-    o = avkOpAppend(c, #ANVIL_VK_OP_CLEAR_COLOR)
-    If o = 0
-      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool ran out of recorded-command storage (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer is now invalid. Reset command buffers that are no longer needed, or record fewer commands per buffer.")
-      ProcedureReturn
-    EndIf
-    avkOpRef[o] = k
-    avkOpOldLayout[o] = imageLayout
-    avkOpNewLayout[o] = imageLayout
-    If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
-      avkOpColor[o]=avkU32(*pColor)
-    ElseIf avkRgba8Integer(avkImgFormat[s])
-      avkOpColor[o]=avkPackRgba8Integer(*pColor)
-    Else
-      red = avkUnorm8FromF32Bits(avkU32(*pColor))
-      green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
-      blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
-      alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
-      If avkImageStorageFormat(avkImgFormat[s]) = #VK_FORMAT_R8G8B8A8_UNORM
-        avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red
-      Else
-        avkOpColor[o]=(alpha<<24) | (red<<16) | (green<<8) | blue
-      EndIf
-    EndIf
+    If layer = baseLayer : firstRef = k : EndIf
   Next
+  o = avkOpAppend(c, #ANVIL_VK_OP_CLEAR_COLOR)
+  If o = 0
+    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool ran out of recorded-command storage (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer is now invalid. Reset command buffers that are no longer needed, or record fewer commands per buffer.")
+    ProcedureReturn
+  EndIf
+  avkOpRef[o] = firstRef
+  avkOpClearLayerCount[o] = layerCount
+  avkOpOldLayout[o] = imageLayout
+  avkOpNewLayout[o] = imageLayout
+  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
+    avkOpColor[o]=avkU32(*pColor)
+  ElseIf avkRgba8Integer(avkImgFormat[s])
+    avkOpColor[o]=avkPackRgba8Integer(*pColor)
+  Else
+    red = avkUnorm8FromF32Bits(avkU32(*pColor))
+    green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
+    blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
+    alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
+    If avkImageStorageFormat(avkImgFormat[s]) = #VK_FORMAT_R8G8B8A8_UNORM
+      avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red
+    Else
+      avkOpColor[o]=(alpha<<24) | (red<<16) | (green<<8) | blue
+    EndIf
+  EndIf
 EndProcedure
 
 Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
@@ -2827,7 +2831,14 @@ Procedure.i avkFlightAdvance()
         avkTargetLayout(img, @layout)
         ; The transfer payload already has destination channel order.
         layout\swapRedBlue = 0
-        job = avkBackendSubmitTargetClear(avkRefAddress(avkRefIndex(avkFlightCb,avkOpRef[op])), avkImgLayerBytes[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkOpColor[op], 0, @layout)
+        Define clearBase.i = avkRefAddress(avkRefIndex(avkFlightCb,avkOpRef[op])) + avkFlightClearLayerOffset * avkImgLayerStride[img]
+        job = avkBackendSubmitTargetClear(clearBase, avkImgLayerBytes[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkOpColor[op], 0, @layout)
+        If job = #ANVIL_VK_JOB_DONE Or job = #ANVIL_VK_JOB_PENDING
+          avkFlightBackendAttempted = 1
+          avkFlightClearLayerOffset = avkFlightClearLayerOffset + 1
+          more = Bool(avkFlightClearLayerOffset < avkOpClearLayerCount[op])
+          If more = 0 : avkFlightClearLayerOffset = 0 : EndIf
+        EndIf
       Case #ANVIL_VK_OP_RENDER_CLEAR, #ANVIL_VK_OP_DRAW_PASS
         avkBackendRefusalCode = 0
         job = avkSubmitRenderSlice(avkFlightCb,avkOpKind[op],@more)
@@ -3257,8 +3268,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_CLEAR_COLOR
       clears = clears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
-      job = avkBackendClearSupported(avkRefAddress(avkRefIndex(c,avkOpRef[o])), avkImgLayerBytes[target], avkImgW[target], avkImgH[target], avkTargetPitch(target))
-      If job <> #VK_SUCCESS : ProcedureReturn avkFault(job, "The backend cannot clear a recorded transfer destination.") : EndIf
+      Define clearOffset.i, clearBase.i = avkRefAddress(avkRefIndex(c,avkOpRef[o]))
+      For clearOffset = 0 To avkOpClearLayerCount[o]-1
+        job = avkBackendClearSupported(clearBase + clearOffset * avkImgLayerStride[target], avkImgLayerBytes[target], avkImgW[target], avkImgH[target], avkTargetPitch(target))
+        If job <> #VK_SUCCESS : ProcedureReturn avkFault(job, "The backend cannot clear a recorded transfer destination.") : EndIf
+      Next
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE
       copies = copies + 1
       If avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_RECT_TAG Or avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_MICRO_TAG Or avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_GRID_TAG Or avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_GRID_4X4_TAG
@@ -3972,6 +3986,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkFlightComputeScratch = blitScratch
   avkFlightActive = 1
   avkFlightCb = c
+  avkFlightClearLayerOffset=0
   avkFlightLayer=0 : avkFlightLayerDrawIndex=0 : avkFlightLayerStarted=0
   avkFlightFence = f
   avkFlightSemaphoreReservation = semaphoreReservation
