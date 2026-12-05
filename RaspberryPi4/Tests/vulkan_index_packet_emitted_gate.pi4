@@ -11,8 +11,8 @@ XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 
-Global Dim vipPacket.a[1023]
-Global Dim vipResult.i[12]
+Global Dim vipPacket.a[1536]
+Global Dim vipResult.i[15]
 
 Procedure.i Main()
   vipResult[0] = V3dClBegin(@vipPacket[0], 512)
@@ -37,5 +37,10 @@ Procedure.i Main()
   V3dClIndexBufferSetup($FFFFFFFC, 8)
   vipResult[10] = V3dClFinish()
   vipResult[11] = V3dClLen()
+  vipResult[12] = V3dClBegin(@vipPacket[1024], 512)
+  V3dClIndexedPrimsRestart(#V3D_PRIM_TRIANGLE_STRIP, 7, 2, 4, 1)
+  V3dClIndexedInstancedPrimsRestart(#V3D_PRIM_TRIANGLE_FAN, 9, 3, 1, 2, 1)
+  vipResult[13] = V3dClFinish()
+  vipResult[14] = V3dClLen()
   ProcedureReturn @vipResult[0]
 EndProcedure

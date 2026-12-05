@@ -74,7 +74,17 @@ CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
 CompilerEndIf
 #VIP_GUARD = $A55A3CC3
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-  #VIP_VERTEX_BYTES = 176
+  CompilerIf Defined(VIP_RESTART, #PB_Constant)
+    #VIP_VERTEX_BYTES = 192
+    #VIP_INDEX_COUNT = 7
+    #VIP_PACKET_LENGTH = $80000007
+    #VIP_PACKET_MODE = #V3D_PRIM_TRIANGLE_STRIP
+  CompilerElse
+    #VIP_VERTEX_BYTES = 176
+    #VIP_INDEX_COUNT = 3
+    #VIP_PACKET_LENGTH = 3
+    #VIP_PACKET_MODE = #V3D_PRIM_TRIANGLES
+  CompilerEndIf
   #VIP_DRAW_COUNT = 2
 CompilerElse
   CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
@@ -193,7 +203,7 @@ Procedure.i vipBasePackets(base.i, bytes.i, bias.i, instance.i, mode.i, offset.i
   Define i.i, matches.i
   For i = 0 To bytes - 19
     If (PeekA(base + i) & $FF) = #V3D_PKT_BASE_VERTEX_INSTANCE And vipLe32(base + i + 1) = (bias & $FFFFFFFF) And vipLe32(base + i + 5) = instance
-      If (PeekA(base + i + 9) & $FF) = #V3D_PKT_INDEXED_PRIM_LIST And (PeekA(base + i + 10) & $FF) = mode And vipLe32(base + i + 11) = 3 And vipLe32(base + i + 15) = offset
+      If (PeekA(base + i + 9) & $FF) = #V3D_PKT_INDEXED_PRIM_LIST And (PeekA(base + i + 10) & $FF) = mode And vipLe32(base + i + 11) = #VIP_PACKET_LENGTH And vipLe32(base + i + 15) = offset
         matches = matches + 1
       EndIf
     EndIf
@@ -422,6 +432,15 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   CompilerEndIf
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
   PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
+  CompilerIf Defined(VIP_RESTART, #PB_Constant)
+    ; Vertex 5 would join the first triangle to the degenerate tail if a
+    ; renderer simply discarded the marker without restarting assembly.
+    For i=80 To 92 Step 4 : PokeL(mapped+i,$3F800000) : Next
+    PokeW(mapped + 152, $FFFF)
+    PokeW(mapped + 154, 0) : PokeW(mapped + 156, 0) : PokeW(mapped + 158, 0)
+    PokeL(mapped + 176, $FFFFFFFF)
+    PokeL(mapped + 180, 21) : PokeL(mapped + 184, 21) : PokeL(mapped + 188, 21)
+  CompilerEndIf
 CompilerEndIf
 CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
   For i = 0 To 44 Step 4 : PokeL(mapped + #VIP_FIRST_VERTEX * 16 + i, PeekL(mapped + i)) : Next
@@ -569,7 +588,11 @@ CompilerEndIf
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
   vi\vertexAttributeDescriptionCount = 4 : vi\pVertexAttributeDescriptions = @attrs[0]
   ia\sType = #VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
+CompilerIf Defined(VIP_RESTART, #PB_Constant)
+  ia\topology = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : ia\primitiveRestartEnable = #VK_TRUE
+CompilerElse
   ia\topology = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+CompilerEndIf
   PokeL(@vp\x, 0) : PokeL(@vp\y, 0)
   PokeL(@vp\width, $43000000) : PokeL(@vp\height, $43000000)
   PokeL(@vp\minDepth, 0) : PokeL(@vp\maxDepth, $3F800000)
@@ -649,9 +672,9 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     vkCmdBindVertexBuffers(vipCmd,1,1,@vipBuffers[1],@vipOffsets[1])
     vkCmdDrawIndexedIndirect(vipCmd,vipArgs,24,1,0)
   CompilerElse
-    vkCmdDrawIndexed(vipCmd, 3, 1, 1, -16, 0)
+    vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, -16, 0)
     vkCmdBindIndexBuffer(vipCmd, vipVertex, 144, #VK_INDEX_TYPE_UINT16)
-    vkCmdDrawIndexed(vipCmd, 3, 1, 1, 5, 1)
+    vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, 5, 1)
   CompilerEndIf
 CompilerElse
   CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
@@ -717,11 +740,11 @@ CompilerEndIf
   vipPut(11, AnvilVkV3dLastShaderRecord())
   bcl = V3dBclStartAddr() : bclBytes = V3dBclBytes()
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-  vipPut(44, vipBasePackets(bcl, bclBytes, -16, 0, $84, 4))
+  vipPut(44, vipBasePackets(bcl, bclBytes, -16, 0, $80 | #VIP_PACKET_MODE, 4))
   CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
-    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 0, $44, 2))
+    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 0, $40 | #VIP_PACKET_MODE, 2))
   CompilerElse
-    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 1, $44, 2))
+    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 1, $40 | #VIP_PACKET_MODE, 2))
   CompilerEndIf
   vipPut(36, Bool(vipWord(44) = 1 And vipWord(45) = 1))
 CompilerElse
@@ -746,6 +769,10 @@ CompilerEndIf
   For i = 20 To 23
     If vipWord(i) <> #VIP_CLEAR : bad = bad + 1 : EndIf
   Next
+CompilerIf Defined(VIP_RESTART, #PB_Constant)
+  vipPut(46,vipPixel(imgAddr,pitch,46,73)) : vipPut(47,vipPixel(imgAddr,pitch,110,73))
+  If vipWord(46)<>#VIP_CLEAR Or vipWord(47)<>#VIP_CLEAR : bad=bad+1 : EndIf
+CompilerEndIf
   vipPut(24, bad)
   If bad <> 0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL, bad) : EndIf
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)

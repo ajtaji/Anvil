@@ -6180,31 +6180,38 @@ EndProcedure
 
 ; v3d_packet.xml:500-506. The first payload byte holds the six-bit
 ; primitive mode and two-bit index type. Length occupies the low 31 bits of
-; the next word; its high bit is primitive restart, deliberately clear here.
+; the next word; its high bit enables primitive restart.
 ; Index offset is in bytes from INDEX_BUFFER_SETUP's address.
-Procedure V3dClIndexedPrims(mode.i, length.i, indexType.i, indexOffset.i)
+Procedure V3dClIndexedPrimsRestart(mode.i, length.i, indexType.i, indexOffset.i, restart.i)
   If mode < 0 Or mode > 63 Or length <= 0 Or length > $7FFFFFFF Or indexType < 1 Or indexType > 2 Or indexOffset < 0 Or indexOffset > $FFFFFFFF
     v3d_clErr = #V3D_ERR_CL_ARGS
     ProcedureReturn
   EndIf
   v3d_ClU8(#V3D_PKT_INDEXED_PRIM_LIST)
   v3d_ClU8((mode & $3F) | ((indexType & 3) << 6))
-  v3d_ClU32(length)
+  v3d_ClU32(length | (Bool(restart) << 31))
   v3d_ClU32(indexOffset)
 EndProcedure
 
-; v3d_packet.xml:493-506, packet 34. Primitive restart remains disabled,
-; so instanceLength occupies only the low 31 bits of its word.
-Procedure V3dClIndexedInstancedPrims(mode.i, instanceLength.i, instances.i, indexType.i, indexOffset.i)
+Procedure V3dClIndexedPrims(mode.i, length.i, indexType.i, indexOffset.i)
+  V3dClIndexedPrimsRestart(mode, length, indexType, indexOffset, 0)
+EndProcedure
+
+; v3d_packet.xml:493-506, packet 34 uses the same length/restart encoding.
+Procedure V3dClIndexedInstancedPrimsRestart(mode.i, instanceLength.i, instances.i, indexType.i, indexOffset.i, restart.i)
   If mode < 0 Or mode > 63 Or instanceLength <= 0 Or instanceLength > $7FFFFFFF Or instances <= 0 Or instances > $FFFFFFFF Or indexType < 1 Or indexType > 2 Or indexOffset < 0 Or indexOffset > $FFFFFFFF
     v3d_clErr = #V3D_ERR_CL_ARGS
     ProcedureReturn
   EndIf
   v3d_ClU8(#V3D_PKT_INDEXED_INSTANCED)
   v3d_ClU8((mode & $3F) | ((indexType & 3) << 6))
-  v3d_ClU32(instanceLength)
+  v3d_ClU32(instanceLength | (Bool(restart) << 31))
   v3d_ClU32(instances)
   v3d_ClU32(indexOffset)
+EndProcedure
+
+Procedure V3dClIndexedInstancedPrims(mode.i, instanceLength.i, instances.i, indexType.i, indexOffset.i)
+  V3dClIndexedInstancedPrimsRestart(mode, instanceLength, instances, indexType, indexOffset, 0)
 EndProcedure
 
 ; v3d_packet.xml:539-543, packet 43. Mesa emits it immediately before a

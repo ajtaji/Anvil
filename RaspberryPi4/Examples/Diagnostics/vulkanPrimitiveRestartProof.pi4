@@ -1,0 +1,4 @@
+; Restart two triangle strips using 16- and 32-bit indices with signed base offsets.
+#VIP_INDEXED_BASE = 1
+#VIP_RESTART = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

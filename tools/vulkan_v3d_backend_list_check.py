@@ -24,7 +24,7 @@ CONTRACTS = (
     "V3dCacheBatchBegin()", "V3dCacheBatchRange(firstByte, endByte - firstByte)",
     "batchRc = V3dCacheBatchEnd()",
     "V3dClIndexBufferSetup(*d\\indexBase, *d\\indexBytes)",
-    "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2)",
+    "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2, AnvilVkPipelinePrimitiveRestart(pipe))",
     "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\maxVertex",
 )
 
@@ -43,7 +43,7 @@ MUTANTS = (
     ("negative scissor offset does not reduce the extent", "If w <= cut : w = 0 : Else : w = w - cut : EndIf", "If w <= cut : w = 0 : EndIf"),
     ("hostile scissor width escapes atomic preflight", "Or *d\\scissorW < 0 Or *d\\scissorW > $FFFFFFFF", "Or *d\\scissorW < 0 Or *d\\scissorW > $1FFFFFFFF"),
     ("cache transaction is not completed", "batchRc = V3dCacheBatchEnd()", "batchRc = cleaned"),
-    ("indexed firstIndex is doubled", "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2)", "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 4)"),
+    ("indexed firstIndex is doubled", "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2, AnvilVkPipelinePrimitiveRestart(pipe))", "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 4, AnvilVkPipelinePrimitiveRestart(pipe))"),
     ("triangle strip silently becomes a triangle list", "ProcedureReturn #AVKQ_PRIM_TRIANGLE_STRIP", "ProcedureReturn #AVKQ_PRIM_TRIANGLES"),
     ("indexed draw slot uses count instead of scanned max", "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\maxVertex, AnvilVkV3dVaryingComponents(pipe))", "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\firstVertex + *d\\vertexCount - 1, AnvilVkV3dVaryingComponents(pipe))"),
     ("index cache clean starts at bind base", "avkV3dCacheIntervalAdd(*d\\indexBase + indexOffset, bytes)", "avkV3dCacheIntervalAdd(*d\\indexBase, bytes)"),

@@ -15,6 +15,13 @@ XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 #V3D_ERR_CSD_ARGS = 23
 #V3D_CSD_CFG5_FLAG_MASK = 7
 #NEON_OK = 0
+#NEON_ERR_ARGS = 15
+#NEON_ERR_GEOMETRY = 4
+#NEON_ERR_SURFACE = 2
+#V3D_MEMFMT_RASTER = 0
+#V3D_MEMFMT_UIF_NO_XOR = 4
+#V3D_OFMT_R32UI = 17
+#V3D_OFMT_R32I = 14
 #DSP_DMA_LINKED = 0
 #NEON_ERR_LIST = 12
 #NEON_ERR_RECORDS = 8
@@ -178,19 +185,30 @@ Procedure V3dClVertexArrayPrims(a.i,b.i,c.i) : gatePrim = gatePrim + 1 : gateArr
 Procedure V3dClIndexBufferSetup(a.i,b.i)
   gateIndexSetup=gateIndexSetup+1 : gateIndexBase=a : gateIndexBytes=b
 EndProcedure
-Procedure V3dClIndexedPrims(a.i,b.i,c.i,d.i)
+Procedure V3dClIndexedPrimsRestart(a.i,b.i,c.i,d.i,restart.i)
   gateIndexed=gateIndexed+1 : gateIndexMode=a : gateIndexCount=b : gateIndexType=c : gateIndexOffset=d
 EndProcedure
 Procedure V3dClBaseVertexBaseInstance(base.i,instance.i) : EndProcedure
 Procedure V3dClVertexArrayInstancedPrims(mode.i,length.i,instances.i,first.i)
   V3dClVertexArrayPrims(mode,length,first)
 EndProcedure
-Procedure V3dClIndexedInstancedPrims(mode.i,length.i,instances.i,type.i,offset.i)
-  V3dClIndexedPrims(mode,length,type,offset)
+Procedure V3dClIndexedInstancedPrimsRestart(mode.i,length.i,instances.i,type.i,offset.i,restart.i)
+  V3dClIndexedPrimsRestart(mode,length,type,offset,restart)
 EndProcedure
 Procedure.i V3dClError() : ProcedureReturn gateClError : EndProcedure
 
 Procedure.i Neon_Ready() : ProcedureReturn gateReady : EndProcedure
+; This fixture submits raster BGRA draw lists. Treat entry into other
+; hardware paths as an observable error so they cannot produce a passing draw.
+Procedure.i avkR32Integer(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_R32_UINT Or format=#VK_FORMAT_R32_SINT)
+EndProcedure
+Procedure.i V3dRenderBegin(w.i,h.i,format.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+Procedure.i V3dRenderTarget(base.i,bytes.i,format.i,stride.i,swap.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+Procedure.i V3dRenderDepth16(base.i,bytes.i,pitch.i,load.i,store.i,clear.l) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+Procedure.i avkUnormFromF32Bits(bits.i,maximum.i) : gateClError=#V3D_ERR_CL_ARGS : ProcedureReturn 0 : EndProcedure
+Procedure avkqWriteTextureSampler(tex.i,sampler.i,*sampled.AnvilVkBackendSampledImage) : gateClError=#V3D_ERR_CL_ARGS : EndProcedure
+Procedure avkqPoke32(addr.i,value.i) : PokeL(addr,value) : EndProcedure
 Procedure.i NeonHardwareReady() : ProcedureReturn gateReady : EndProcedure
 Global gateTicks.i
 Procedure.i Micros() : gateTicks=gateTicks+1 : ProcedureReturn gateTicks : EndProcedure
@@ -240,6 +258,7 @@ EndProcedure
 
 Procedure.i AnvilVkPipelineViewportWidth(p.i) : ProcedureReturn 64 : EndProcedure
 Procedure.i AnvilVkPipelineViewportHeight(p.i) : ProcedureReturn 64 : EndProcedure
+Procedure.i AnvilVkPipelinePrimitiveRestart(p.i) : ProcedureReturn 0 : EndProcedure
 Procedure.i AnvilVkPipelineTopology(p.i) : ProcedureReturn gateTopology : EndProcedure
 Procedure.i AnvilVkPipelineDynamicViewport(p.i) : ProcedureReturn gateDynamicViewport : EndProcedure
 Procedure.i avkqF32FromInt(v.i) : If v=8192 : ProcedureReturn $46000000 : EndIf : If v=4096 : ProcedureReturn $45800000 : EndIf : ProcedureReturn 0 : EndProcedure

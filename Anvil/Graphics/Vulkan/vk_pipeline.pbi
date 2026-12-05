@@ -29,7 +29,7 @@
 ;   * one to four binary32 attributes, plus normalized byte formats when
 ;     the selected backend converts them to floating point
 ;   * TRIANGLE_LIST, TRIANGLE_STRIP and capability-gated TRIANGLE_FAN
-;     without primitive restart
+;     with capability-gated primitive restart on strips and fans
 ;   * one viewport and one scissor; either, both or neither may be dynamic
 ;   * VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, no depth bias, line width
 ;     1.0, no depth clamp, no rasteriser discard
@@ -209,6 +209,7 @@ Global Dim avkPipeBindingType.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SE
 Global Dim avkPipeBindingStages.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkPipeBindingImmutableSampler.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkPipeRp.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindStride.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
@@ -2044,7 +2045,9 @@ Procedure.i avkPipeCheckInputAssembly(*ia.VkPipelineInputAssemblyStateCreateInfo
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for TRIANGLE_FAN but the active backend does not advertise it (Anvil code -20005, unsupported topology); use TRIANGLE_LIST or select a backend with triangle-fan support.")
   EndIf
   If (*ia\primitiveRestartEnable & $FFFFFFFF) <> #VK_FALSE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for primitive restart (Anvil code -20005, unsupported state); indexed strip restart is not implemented.")
+    If *ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST Or (avkBackendCaps() & #ANVIL_VK_CAP_PRIMITIVE_RESTART)=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The topology or backend does not support primitive restart.")
+    EndIf
   EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -2592,6 +2595,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeRp[s] = rp
   avkRenderPassSignatureCopy(@avkPipeSignature[s], @avkRpSignature[rp])
   *ia = *ci\pInputAssemblyState
+  avkPipeRestart[s] = Bool(*ia\primitiveRestartEnable)
   avkPipeTopology[s] = *ia\topology & $FFFFFFFF
   avkPipeDynamicViewport[s] = dynamicViewport
   avkPipeDynamicScissor[s] = dynamicScissor
@@ -2785,7 +2789,7 @@ Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   EndIf
   avkPipeLive[s] = 0
   avkPipeKind[s] = 0 : avkPipeComputeIr[s]\valid = 0
-  avkPipeTopology[s] = 0
+  avkPipeRestart[s] = 0 : avkPipeTopology[s] = 0
   avkPipeDynamicViewport[s] = 0
   avkPipeDynamicScissor[s] = 0
   avkPipeScissorX[s] = 0 : avkPipeScissorY[s] = 0
@@ -3096,6 +3100,11 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   avkCbRpHandle[c] = renderPass
   avkCbRpActive[c] = 1
   avkRefCur[avkRefIndex(c, k)] = avkRpFinalLayout[rp]
+EndProcedure
+
+Procedure.i AnvilVkPipelinePrimitiveRestart(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeRestart[pipe]
 EndProcedure
 
 Procedure.i AnvilVkPipelineTopology(pipe.i)
@@ -4487,7 +4496,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
   Define indexCursor.i
   Define indexRemaining.i
   Define indexPair.i
-  Define indexValue.i
+  Define indexValue.i, restartIndex.i
   Define maxVertex.i
   Define maxInput.i
   Define indexMem.i
@@ -4718,18 +4727,24 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       indexRemaining = avkFlightDraw[draw]\vertexCount
       ; The selected span was checked above. Read two indices per load and
       ; keep the type branch outside the loop; the odd tail reads one element.
-      If avkFlightDraw[draw]\baseVertex <> 0
+      If avkFlightDraw[draw]\baseVertex <> 0 Or avkPipeRestart[p]
+        restartIndex=-1
+        If avkPipeRestart[p]
+          restartIndex=$FFFFFFFF : If indexBytes=2 : restartIndex=$FFFF : EndIf
+        EndIf
         While indexRemaining > 0
           If indexBytes = 2
             indexValue = PeekU(indexCursor) & $FFFF
           Else
             indexValue = PeekL(indexCursor) & $FFFFFFFF
           EndIf
-          indexValue = indexValue + avkFlightDraw[draw]\baseVertex
-          If indexValue < 0 Or indexValue > $FFFFFFFF
-            ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an indexed vertex outside the supported vertex range after applying the signed base vertex.")
+          If indexValue <> restartIndex
+            indexValue = indexValue + avkFlightDraw[draw]\baseVertex
+            If indexValue < 0 Or indexValue > $FFFFFFFF
+              ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an indexed vertex outside the supported vertex range after applying the signed base vertex.")
+            EndIf
+            If indexValue > maxVertex : maxVertex = indexValue : EndIf
           EndIf
-          If indexValue > maxVertex : maxVertex = indexValue : EndIf
           indexCursor = indexCursor + indexBytes
           indexRemaining = indexRemaining - 1
         Wend
