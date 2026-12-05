@@ -67,6 +67,7 @@ Procedure.i cqDispatch()
   Protected Dim second.q[110]
   Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
   Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
+  Protected cache.VkPipelineCacheCreateInfo
   Protected view.VkBufferViewCreateInfo
   Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo, buffer.VkBufferCreateInfo
   out = reply + 16
@@ -212,6 +213,28 @@ Procedure.i cqDispatch()
       EndSelect
       dest = #CQ_REPORT+36+(op-20)*4
       PokeL(dest,PeekL(dest)+1)
+    Case 98 To 101
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      Select op
+        Case 98
+          If b > #CQ_REQUEST_BYTES-40 : ProcedureReturn -1 : EndIf
+          cache\sType = #VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO
+          cache\flags = a : cache\initialDataSize = b
+          If b : cache\pInitialData = req+40 : EndIf
+          rc = vkCreatePipelineCache(token,@cache,0,@obj)
+          PokeI(out,obj) : bytes = 8
+        Case 99
+          vkDestroyPipelineCache(token,PeekI(req+40),0)
+        Case 100
+          If b > 1 Or a > #CQ_REPLY_MAX-24 Or (b = 0 And a <> 0) : ProcedureReturn -1 : EndIf
+          size = a : dest = 0
+          If b : dest = out+8 : EndIf
+          rc = vkGetPipelineCacheData(token,PeekI(req+40),@size,dest)
+          PokeI(out,size) : bytes = 8+a
+        Case 101
+          If a = 0 Or a > (#CQ_REQUEST_BYTES-48)/8 : ProcedureReturn -1 : EndIf
+          rc = vkMergePipelineCaches(token,PeekI(req+40),a,req+48)
+      EndSelect
     Case 91,92
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       If op = 91

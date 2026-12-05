@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "buffer-views", "buffer-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -103,8 +103,9 @@ def main():
         cases = [f"dEQP-VK.memory.allocation.basic.size_{size}.{order}.count_{count}"
                  for size in ("64", "4KiB") for order in ("forward", "reverse", "mixed")
                  for count in (1, 10, 100)]
-    elif args.suite == "samplers":
-        cases = [f"dEQP-VK.api.object_management.{group}.sampler" for group in
+    elif args.suite in ("samplers", "pipeline-caches"):
+        object_name = "sampler" if args.suite == "samplers" else "pipeline_cache"
+        cases = [f"dEQP-VK.api.object_management.{group}.{object_name}" for group in
                  ("single", "multiple_unique_resources", "multiple_shared_resources")]
     elif args.suite == "buffer-views":
         cases = [f"dEQP-VK.api.object_management.{group}.buffer_view_{kind}_r8g8b8a8_unorm"
@@ -185,6 +186,11 @@ def main():
         calls = re.search(r"^Anvil sampler calls: (\d+) creates, (\d+) destroys$", console_text, re.MULTILINE)
         if not calls or int(calls.group(1)) < len(cases):
             raise ValueError("missing live sampler creation calls")
+        print(calls.group(0))
+    if args.suite == "pipeline-caches":
+        calls = re.search(r"^Anvil pipeline cache calls: (\d+) creates, (\d+) destroys$", console_text, re.MULTILINE)
+        if not calls or int(calls.group(1)) < len(cases) or calls.group(1) != calls.group(2):
+            raise ValueError("missing or unbalanced pipeline cache calls")
         print(calls.group(0))
     if args.suite == "buffer-views":
         calls = re.search(r"^Anvil buffer view calls: (\d+) creates, (\d+) destroys$", console_text, re.MULTILINE)
