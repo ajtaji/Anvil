@@ -175,7 +175,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8
+  caps = #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -2358,16 +2358,37 @@ Procedure.i avkV3dComputeStoreWord(sourceRf.i)
   ProcedureReturn V3dQpuAddImm(#V3DQ_A_ADD, 14, 0, #V3DQ_MUX_A, 14, 4)
 EndProcedure
 
+; Emit outputBase + invocationId * (words * 4). rf11 holds the last input
+; address across this calculation. Only rf13 and rf14 are available.
+Procedure.i avkV3dComputeOutputAddress(words.i)
+  Protected bit.i, terms.i, r.i, dest.i
+  For bit = 5 To 0 Step -1
+    If (words & (1 << bit)) <> 0
+      dest = 13
+      If terms = 1 : dest = 14 : EndIf
+      r = V3dQpuAddImm(#V3DQ_A_SHL, dest, 0, #V3DQ_MUX_A, 10, bit + 2)
+      If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+      If terms > 0
+        r = V3dQpuAdd2(#V3DQ_A_ADD, 14, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 14, 13)
+        If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+      EndIf
+      terms = terms + 1
+    EndIf
+  Next
+  If terms = 1 : dest = 13 : Else : dest = 14 : EndIf
+  ProcedureReturn V3dQpuAdd2(#V3DQ_A_ADD, 14, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, dest, 9)
+EndProcedure
+
 ; This predicate has no writes or QPU state changes, so pipeline creation can
 ; refuse a graph before any code allocation or command recording.
 Procedure.i AnvilVkV3dComputeCanLower(*ir.AvkComputeIr)
   Protected k.i, constantBits.i, haveConstant.i
   If *ir = 0 : ProcedureReturn 0 : EndIf
-  If *ir\valid <> 1 Or *ir\localX <> 16 Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\outputIndexScale <> 36 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1 Or *ir\storeCount <> #ANVIL_COMPUTE_MAX_STORES
+  If avkComputeValidStorageTransform(*ir) = 0
     ProcedureReturn 0
   EndIf
   haveConstant = 0 : constantBits = 0
-  For k = 0 To #ANVIL_COMPUTE_MAX_STORES - 1
+  For k = 0 To *ir\storeCount - 1
     If *ir\stores[k]\outputWord <> k : ProcedureReturn 0 : EndIf
     If *ir\stores[k]\sourceKind = #ANVIL_COMPUTE_SOURCE_INPUT
       If *ir\stores[k]\inputByte < 0 Or *ir\stores[k]\inputByte > 44 Or (*ir\stores[k]\inputByte % 4) <> 0
@@ -2385,8 +2406,7 @@ Procedure.i AnvilVkV3dComputeCanLower(*ir.AvkComputeIr)
   ProcedureReturn 1
 EndProcedure
 
-; The represented class has 16 lanes, 48 input bytes per invocation and 36
-; ordered output words. Up to one distinct literal is carried by uniform 2.
+; Each invocation reads a 48-byte record and emits consecutive float words. Up to one distinct literal is carried by uniform 2.
 ; Refuse other IR before the first code byte or uniform word is changed.
 Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i, uniformAddr.i, uniformCapacity.i, inputBase.i, inputBytes.i, outputBase.i, outputBytes.i, *out.AnvilVkV3dComputeCode)
   Protected r.i, k.i, sourceRf.i, constantBits.i
@@ -2408,7 +2428,7 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
     ProcedureReturn #AVK_V3D_COMPUTE_ERR
   EndIf
   constantBits = 0
-  For k = 0 To #ANVIL_COMPUTE_MAX_STORES - 1
+  For k = 0 To *ir\storeCount - 1
     If *ir\stores[k]\sourceKind = #ANVIL_COMPUTE_SOURCE_CONSTANT
       constantBits = *ir\stores[k]\constantBits
       Break
@@ -2451,24 +2471,18 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   r = avkV3dComputeLoad4(13, 4)
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAddImm(#V3DQ_A_SHL, 13, 0, #V3DQ_MUX_A, 10, 7)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAddImm(#V3DQ_A_SHL, 14, 0, #V3DQ_MUX_A, 10, 4)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAdd2(#V3DQ_A_ADD, 14, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 14, 13)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAdd2(#V3DQ_A_ADD, 14, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 14, 9)
+  r = avkV3dComputeOutputAddress(*ir\storeCount)
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   r = avkV3dComputeLoad4(11, 8)
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  For k = 0 To #ANVIL_COMPUTE_MAX_STORES - 1
+  For k = 0 To *ir\storeCount - 1
     sourceRf = 15
     If *ir\stores[k]\sourceKind = #ANVIL_COMPUTE_SOURCE_INPUT
       sourceRf = *ir\stores[k]\inputByte / 4
     EndIf
     r = avkV3dComputeStoreWord(sourceRf)
     If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-    If (k % 6) = 5
+    If (k % 6) = 5 Or k + 1 = *ir\storeCount
       r = V3dQpuAdd0(#V3DQ_A_TMUWT, #V3DQ_WADDR_NOP, 1)
       If r <> #V3DQ_OK : ProcedureReturn r : EndIf
     EndIf
@@ -2477,7 +2491,7 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   r = V3dQpuProgramEnd()
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  If V3dQpuProgramBytes() <> #AVK_V3D_COMPUTE_CODE_BYTES : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
+
   PokeL(uniformAddr + 0, inputBase)
   PokeL(uniformAddr + 4, outputBase)
   PokeL(uniformAddr + 8, constantBits)
@@ -2507,7 +2521,8 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   Protected code.AnvilVkV3dComputeCode
   Protected csd.AnvilVkV3dCsdPlan
   Protected csdResult.AnvilVkV3dCsdResult
-  Protected inputNeed.i, outputNeed.i, rc.i
+  Protected inputNeed.i, outputNeed.i, rc.i, codeCapacity.i
+  Protected *ir.AvkComputeIr
   If *result = 0 : ProcedureReturn -1 : EndIf
   *result\mayHaveLaunched = 0 : *result\complete = 0
   *result\native = #AVK_V3D_COMPUTE_ERR : *result\waited = 0
@@ -2517,7 +2532,9 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
     ProcedureReturn -1
   EndIf
   inputNeed = *job\groupsX * 16 * 48
-  outputNeed = *job\groupsX * 16 * 144
+  *ir = *job\ir
+  If AnvilVkV3dComputeCanLower(*ir) = 0 : ProcedureReturn -1 : EndIf
+  outputNeed = *job\groupsX * 16 * *ir\storeCount * 4
   If *job\inputBytes < inputNeed Or *job\outputBytes < outputNeed Or *job\outputWrittenBytes <> outputNeed
     ProcedureReturn -1
   EndIf
@@ -2527,10 +2544,11 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\inputBase, *job\inputBytes) <> 0 Or avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\outputBase, *job\outputBytes) <> 0 Or avkV3dCsdOverlap(*job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes) <> 0
     ProcedureReturn -1
   EndIf
-  rc = AnvilVkV3dComputeLower(*job\ir, *job\scratchBase, #AVK_V3D_COMPUTE_CODE_BYTES, *job\scratchBase + #AVK_V3D_COMPUTE_CODE_BYTES, #AVK_V3D_COMPUTE_UNIFORM_BYTES, *job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes, @code)
+  codeCapacity = #AVK_V3D_COMPUTE_SCRATCH_BYTES - #AVK_V3D_COMPUTE_UNIFORM_BYTES
+  rc = AnvilVkV3dComputeLower(*job\ir, *job\scratchBase, codeCapacity, *job\scratchBase + codeCapacity, #AVK_V3D_COMPUTE_UNIFORM_BYTES, *job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes, @code)
   If rc <> #V3DQ_OK : *result\native = rc : ProcedureReturn -1 : EndIf
   csd\codeBase = *job\scratchBase : csd\codeBytes = code\codeBytes : csd\codeFlags = 0
-  csd\uniformBase = *job\scratchBase + #AVK_V3D_COMPUTE_CODE_BYTES : csd\uniformBytes = code\uniformBytes
+  csd\uniformBase = *job\scratchBase + codeCapacity : csd\uniformBytes = code\uniformBytes
   csd\inputBase = *job\inputBase : csd\inputBytes = *job\inputBytes
   csd\outputBase = *job\outputBase : csd\outputBytes = *job\outputBytes
   csd\outputWrittenBytes = *job\outputWrittenBytes

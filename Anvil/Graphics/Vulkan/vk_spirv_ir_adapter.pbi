@@ -86,7 +86,7 @@ EndProcedure
 Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
   Protected bound.i, words.i, pos.i, wc.i, op.i, dispatchOp.i, a.i, b.i, c.i, d.i
   Protected id.i, ty.i, elem.i, idx.i, member.i, current.i, base.i
-  Protected scale.i, off.i, k.i, value.i, source.i, target.i
+  Protected scale.i, off.i, k.i, value.i, source.i, target.i, outputStep.i
   Protected entryId.i, functionId.i, localSeen.i, entrySeen.i, modelSeen.i
   Protected capabilitySeen.i, functionSeen.i, labelSeen.i, returnSeen.i
   Protected functionEndSeen.i, inputVar.i, outputVar.i, builtinVar.i
@@ -582,6 +582,11 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
           avkComputeSlot(b)\valueKind=#AVK_CVALUE_INT
         avkComputeSlot(b)\scale=1
         avkComputeSlot(b)\offset=0
+        ElseIf avkComputeSlot(c)\base=inputVar And avkComputeFloatType(a) And avkComputeSlot(c)\scale=48
+          avkComputeSlot(b)\valueKind=#AVK_CVALUE_FLOAT
+          avkComputeSlot(b)\scale=48
+          avkComputeSlot(b)\offset=avkComputeSlot(c)\offset
+          avkComputeSlot(b)\sourceKind=#ANVIL_COMPUTE_SOURCE_INPUT
         ElseIf (avkComputeSlot(c)\base=inputVar) & (a=inputRecord) & (avkComputeSlot(c)\scale=48) & (avkComputeSlot(c)\offset=0)
           avkComputeSlot(b)\valueKind=#AVK_CVALUE_COMPOSITE
         avkComputeSlot(b)\scale=48
@@ -650,7 +655,8 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         avkComputeSlot(b)\scale=scale
         avkComputeSlot(b)\offset=off
       Case #SpvOpStore
-        If (wc <> 3) | (Not labelSeen) | (returnSeen) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (storeCount >= #ANVIL_COMPUTE_MAX_STORES) | (avkComputeSlot(a)\valueKind <> #AVK_CVALUE_POINTER) | (avkComputeSlot(a)\base <> outputVar) | (avkComputeSlot(a)\scale <> 144) | (avkComputeSlot(a)\offset <> storeCount*4) | (avkComputeSlot(b)\valueKind <> #AVK_CVALUE_FLOAT) | (Not avkComputeFloatType(avkComputeSlot(b)\valueType)) | (avkComputeSlot(avkComputeSlot(a)\valueType)\elem <> avkComputeSlot(b)\valueType)
+        If storeCount = 0 : outputStep = avkComputeSlot(a)\scale : EndIf
+        If (wc <> 3) | (Not labelSeen) | (returnSeen) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (storeCount >= #ANVIL_COMPUTE_MAX_STORES) | (avkComputeSlot(a)\valueKind <> #AVK_CVALUE_POINTER) | (avkComputeSlot(a)\base <> outputVar) | (avkComputeSlot(a)\scale <> outputStep) | (avkComputeSlot(a)\offset <> storeCount*4) | (avkComputeSlot(b)\valueKind <> #AVK_CVALUE_FLOAT) | (Not avkComputeFloatType(avkComputeSlot(b)\valueType)) | (avkComputeSlot(avkComputeSlot(a)\valueType)\elem <> avkComputeSlot(b)\valueType)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
         *out\stores[storeCount]\outputWord=storeCount
@@ -682,7 +688,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
     EndSelect
     pos=pos+wc
   Wend
-  If (Not capabilitySeen) | (Not modelSeen) | (Not entrySeen) | (Not localSeen) | (Not functionEndSeen) | (storeCount <> #ANVIL_COMPUTE_MAX_STORES) | (builtinVar=0)
+  If (Not capabilitySeen) | (Not modelSeen) | (Not entrySeen) | (Not localSeen) | (Not functionEndSeen) | (storeCount < 1) | (outputStep <> storeCount * 4) | (builtinVar=0)
     ProcedureReturn #ANVIL_COMPUTE_ERR
   EndIf
   ; Resolve descriptor variables independently of physical IDs.
@@ -749,7 +755,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
       EndIf
     EndIf
   Next
-  If (inputVar=0) | (outputVar=0) | (avkComputeSlot(inputVar)\nonWritable=0) | (avkComputeSlot(outputVar)\nonReadable=0)
+  If (inputVar=0) | (outputVar=0) | ((avkComputeSlot(inputVar)\nonWritable=0) & (avkComputeSlot(inputType)\nonWritable=0)) | ((avkComputeSlot(outputVar)\nonReadable=0) & (avkComputeSlot(outputType)\nonReadable=0))
     ProcedureReturn #ANVIL_COMPUTE_ERR
   EndIf
   If (avkComputeSlot(inputType)\typeKind <> #AVK_CTYPE_STRUCT) | (avkComputeSlot(inputType)\count <> 1) | (avkComputeSlot(inputType)\bufferBlock=0) | (avkCMOffset((inputType)*4+0) <> 0)
@@ -777,7 +783,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         *out\inputStride=48
         *out\outputStride=4
   *out\inputIndexScale=1
-        *out\outputIndexScale=36
+        *out\outputIndexScale=storeCount
   *out\inputBinding=0
         *out\outputBinding=1
         *out\storeCount=storeCount

@@ -71,6 +71,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCmdClearColorImage") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdClearColorImage, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdClearAttachments") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdClearAttachments, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdCopyBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyBuffer, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdDispatch") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdDispatch, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdCopyBufferToImage") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyBufferToImage, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdCopyImage") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyImage, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdCopyImageToBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyImageToBuffer, domain) : EndIf
@@ -85,6 +86,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCmdUpdateBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdUpdateBuffer, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateBuffer, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateCommandPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateCommandPool, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreateComputePipelines") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateComputePipelines, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateDescriptorPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateDescriptorPool, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateDescriptorSetLayout") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateDescriptorSetLayout, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateDevice") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkCreateDevice, domain) : EndIf

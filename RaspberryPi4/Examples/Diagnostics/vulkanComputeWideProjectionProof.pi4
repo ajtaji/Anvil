@@ -1,0 +1,2 @@
+#WIDE_PROJECTION = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanComputeProjectionProof.pi4"

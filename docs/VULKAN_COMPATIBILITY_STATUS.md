@@ -31,12 +31,11 @@ limits before a conformance claim is possible.
 
 ## Pi 4 core 1.0 baseline, 4 December 2026
 
-The pinned registry contains 137 core commands. The current source declares
-106 and the resolvers export 105. The remaining declaration,
-`vkCreateComputePipelines`, returns a feature error. The inventory found
-31 commands without a declaration and passed 295 mutation and lookup checks.
-These counts track entry points. Mandatory formats, limits, shader behavior,
-synchronization and CTS results need separate evidence.
+The pinned registry contains 137 core commands. Anvil declares and exports 107, including `vkCreateComputePipelines` and `vkCmdDispatch`. The remaining 30 lack declarations. The registry inventory passed 295 mutation and lookup checks. Physical capture 27 passed all 253 dispatch lookup and API assertions on the state-test backend. [Dispatch readback](evidence/pi4-public-compute-20261204/dispatch.bin).
+
+The Pi 4 V3D backend supports an initial class of public compute pipelines. A 16×1×1 local group can read a 48-byte storage record per invocation and write a contiguous sequence of 1–36 float words using selected input components and a constant. Captures 24 and 26 used three workgroups. They wrote 336 and 48 output words respectively. Each test checked all 2,048 words of the allocation, waited for its fence and recorded one CSD completion. The seven-word layout exercised a non-power-of-two output stride and a partial final batch of TMU writes. A zero-group dispatch preceded the active dispatch. [Seven-word report](evidence/pi4-public-compute-20261204/wide.bin) and [scalar report](evidence/pi4-public-compute-20261204/scalar.bin).
+
+Capture 25 queried the production code in RAM on monitor build 518. The queue reports graphics, compute and transfer (flags 7). It meets the pinned CTS default queue selection condition. The upstream host readback validator still reports 68 failed limit checks, including the 128-invocation minimum, and robustBufferAccess is false. Current execution supports one active dispatch per command buffer, X workgroups only, two storage bindings and the shader dataflow described above. General compute programs and full device CTS execution remain open. [Device readback](evidence/pi4-public-compute-20261204/device-caps.bin) and [limit diagnostics](evidence/pi4-public-compute-20261204/limits.qpa).
 
 The build 516 physical Pi 4 ran the signed dispatch test against the revised
 shared code. All 247 assertions passed, including all 32 output capacities

@@ -1,0 +1,22 @@
+#version 450
+layout(local_size_x = 16) in;
+struct Record {
+    vec4 first;
+    vec4 second;
+    vec4 third;
+};
+layout(set = 0, binding = 0, std430) readonly buffer Input { Record records[]; };
+layout(set = 0, binding = 1, std430) writeonly buffer Output { float values[]; };
+void main() {
+#ifdef WIDE_PROJECTION
+    values[7 * gl_GlobalInvocationID.x + 0] = records[gl_GlobalInvocationID.x].third.z;
+    values[7 * gl_GlobalInvocationID.x + 1] = records[gl_GlobalInvocationID.x].second.x;
+    values[7 * gl_GlobalInvocationID.x + 2] = 0.625;
+    values[7 * gl_GlobalInvocationID.x + 3] = records[gl_GlobalInvocationID.x].first.w;
+    values[7 * gl_GlobalInvocationID.x + 4] = records[gl_GlobalInvocationID.x].second.y;
+    values[7 * gl_GlobalInvocationID.x + 5] = records[gl_GlobalInvocationID.x].third.x;
+    values[7 * gl_GlobalInvocationID.x + 6] = records[gl_GlobalInvocationID.x].first.x;
+#else
+    values[gl_GlobalInvocationID.x] = records[gl_GlobalInvocationID.x].third.z;
+#endif
+}

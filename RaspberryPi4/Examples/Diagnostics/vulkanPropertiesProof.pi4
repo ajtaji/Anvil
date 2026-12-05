@@ -138,7 +138,7 @@ CompilerElse
   If props\limits\maxUniformBufferRange <> #ANVIL_VK_UNIFORM_BYTES : status = 9 : EndIf
   If props\limits\maxBoundDescriptorSets <> 1 : status = 10 : EndIf
   If props\limits\optimalBufferCopyOffsetAlignment <> avkBackendImageCopySourceAlignment() : status = 11 : EndIf
-  If props\limits\maxComputeWorkGroupInvocations <> 0 : status = 12 : EndIf
+  If props\limits\maxComputeWorkGroupInvocations <> 16 : status = 12 : EndIf
   If vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties") <> @vkGetPhysicalDeviceProperties : status = 13 : EndIf
 CompilerEndIf
   PokeL(#VPP_REPORT + 4, status)

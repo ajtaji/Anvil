@@ -749,10 +749,10 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   *out\outputWrittenBytes = 0 : *out\groupsX = 0 : *out\items = 0
   d = avkDevSlot(device)
   If d = 0 Or *ir = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If *ir\valid <> 1 Or *ir\localX <> 16 Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\outputIndexScale <> 36 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1 Or *ir\storeCount <> #ANVIL_COMPUTE_MAX_STORES
+  If avkComputeValidStorageTransform(*ir) = 0
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
-  For k = 0 To #ANVIL_COMPUTE_MAX_STORES - 1
+  For k = 0 To *ir\storeCount - 1
     If *ir\stores[k]\outputWord <> k : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
     source = *ir\stores[k]\sourceKind
     If source = #ANVIL_COMPUTE_SOURCE_INPUT
@@ -764,7 +764,7 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   If groupsX < 1 Or groupsX > 65535 Or groupsY <> 1 Or groupsZ <> 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   items = groupsX * 16
   inputNeed = items * 48
-  outputNeed = items * 144
+  outputNeed = items * *ir\storeCount * 4
   If AnvilVkDescriptorSetDeviceSlot(set) <> d Or AnvilVkDescriptorSetSchemaCount(set) <> 2 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   For k = 0 To 1
     If AnvilVkDescriptorSetSchemaType(set, k) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or AnvilVkDescriptorSetSchemaStages(set, k) <> #VK_SHADER_STAGE_COMPUTE_BIT
@@ -2909,10 +2909,6 @@ Procedure AnvilVkCmdRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i,
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "compute dispatch requires a recording command buffer.")
     ProcedureReturn
   EndIf
-  If avkCbComputeRecorded[c] <> 0 Or avkCmdOps[c] <> 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "compute dispatch recording supports one isolated dispatch per command buffer.")
-    ProcedureReturn
-  EndIf
   p = avkPipeSlot(avkCbComputePipe[c])
   If p = 0
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "compute dispatch found no live bound pipeline generation.")
@@ -2925,6 +2921,11 @@ Procedure AnvilVkCmdRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i,
   EndIf
   If AnvilVkDescriptorSetDeviceSlot(avkCbComputeSet[c]) <> d
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "compute dispatch found no live bound descriptor-set generation on this device.")
+    ProcedureReturn
+  EndIf
+  If avkCbRpActive[c] = 0 And (groupsX = 0 Or groupsY = 0 Or groupsZ = 0) : ProcedureReturn : EndIf
+  If avkCbComputeRecorded[c] <> 0 Or avkCmdOps[c] <> 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "compute dispatch recording supports one isolated dispatch per command buffer.")
     ProcedureReturn
   EndIf
   rc = AnvilVkComputeBindingPreflight(avkToken(#ANVIL_VK_TYPE_DEVICE, d, avkDevGen[d]), @avkPipeComputeIr[p], avkCbComputeSet[c], groupsX, groupsY, groupsZ, @plan)

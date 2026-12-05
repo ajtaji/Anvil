@@ -290,6 +290,9 @@ Procedure vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.i, *pQueueFami
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0
     *pQueueFamilyProperties\queueFlags = *pQueueFamilyProperties\queueFlags | #VK_QUEUE_GRAPHICS_BIT
   EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
+    *pQueueFamilyProperties\queueFlags = *pQueueFamilyProperties\queueFlags | #VK_QUEUE_COMPUTE_BIT
+  EndIf
   *pQueueFamilyProperties\queueCount = 1
   *pQueueFamilyProperties\timestampValidBits = 0
   *pQueueFamilyProperties\minImageTransferGranularity\width = 1
@@ -793,6 +796,15 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
     ProcedureReturn
   EndIf
   If (srcStageMask & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0 Or (dstStageMask & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0
+    If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
+      If srcStageMask = #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT And dstStageMask = #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT And memoryBarrierCount = 0 And bufferMemoryBarrierCount = 1 And imageMemoryBarrierCount = 0 And *pBufferMemoryBarriers <> 0
+        AnvilVkCmdRecordComputeOutputBarrier(commandBuffer, srcStageMask, dstStageMask, *pBufferMemoryBarriers)
+      ElseIf memoryBarrierCount <> 0 Or bufferMemoryBarrierCount <> 0 Or imageMemoryBarrierCount <> 0
+        avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "This compute memory barrier is not implemented.")
+      EndIf
+      ; Queue submission serializes and waits for every supported compute job.
+      ProcedureReturn
+    EndIf
     avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "vkCmdPipelineBarrier cannot name COMPUTE_SHADER while this queue family does not expose VK_QUEUE_COMPUTE_BIT.")
     ProcedureReturn
   EndIf
@@ -977,9 +989,15 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxVertexInputAttributes = #ANVIL_SPV_MAX_ATTRS
   *pProperties\limits\maxVertexInputBindings = #ANVIL_VK_MAX_BINDINGS
   *pProperties\limits\maxFragmentOutputAttachments = 1
-  ; Leave maxCompute* zero while the queue family omits COMPUTE. The private
-  ; particle CSD path supports fixed 16x1x1 groups, below Vulkan 1.0's
-  ; required general compute limits; publishing those limits would mislead.
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
+    *pProperties\limits\maxComputeWorkGroupCount[0] = 65535
+    *pProperties\limits\maxComputeWorkGroupCount[1] = 1
+    *pProperties\limits\maxComputeWorkGroupCount[2] = 1
+    *pProperties\limits\maxComputeWorkGroupSize[0] = 16
+    *pProperties\limits\maxComputeWorkGroupSize[1] = 1
+    *pProperties\limits\maxComputeWorkGroupSize[2] = 1
+    *pProperties\limits\maxComputeWorkGroupInvocations = 16
+  EndIf
   *pProperties\limits\maxViewports = 1
   *pProperties\limits\maxViewportDimensions[0] = dimension
   *pProperties\limits\maxViewportDimensions[1] = dimension
@@ -1229,14 +1247,12 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
   If AnvilVkBackendCanDraw() <> 0
     allowedStages = allowedStages | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
   EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
+    allowedStages = allowedStages | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+  EndIf
   i = 0
   While i < waitCount
     stage = PeekL(*pSubmits\pWaitDstStageMask + (i * 4)) & $FFFFFFFF
-    ; The internal CSD queue path is private. A public semaphore wait cannot
-    ; name COMPUTE_SHADER until queueFlags exposes VK_QUEUE_COMPUTE_BIT.
-    If (stage & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0
-      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot wait at COMPUTE_SHADER while this queue family does not expose VK_QUEUE_COMPUTE_BIT; nothing was reserved or submitted.")
-    EndIf
     If stage = 0 Or (stage & (~allowedStages & $FFFFFFFF)) <> 0
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given a wait destination stage mask this backend does not execute (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was reserved or submitted. Use only the reported transfer/graphics pipeline stages for this queue.")
     EndIf
@@ -1427,6 +1443,18 @@ Procedure vkCmdBindDescriptorSets(commandBuffer.i, pipelineBindPoint.i, layout.i
   EndIf
   If dynamicOffsetCount <> 0 Or *pDynamicOffsets <> 0
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was given dynamic offsets (Anvil code -20005, dynamic descriptors not implemented); nothing was recorded.")
+    ProcedureReturn
+  EndIf
+  If pipelineBindPoint = #VK_PIPELINE_BIND_POINT_COMPUTE And (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
+    If avkCmdSlot(commandBuffer) = 0
+      avkFault(#ANVIL_VK_ERR_HANDLE, "Compute descriptor binding requires a live command buffer.")
+      ProcedureReturn
+    EndIf
+    If firstSet <> 0
+      avkCbFail(avkCmdSlot(commandBuffer), #ANVIL_VK_ERR_UNSUPPORTED, "Only compute descriptor set zero is implemented.")
+      ProcedureReturn
+    EndIf
+    AnvilVkCmdBindComputeDescriptorSet(commandBuffer, layout, PeekI(*pDescriptorSets))
     ProcedureReturn
   EndIf
   AnvilVkCmdBindDescriptorSet(commandBuffer, pipelineBindPoint, layout, firstSet, PeekI(*pDescriptorSets), dynamicOffsetCount)
@@ -1691,8 +1719,24 @@ Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount
 EndProcedure
 
 Procedure.i vkCreateComputePipelines(device.i, pipelineCache.i, createInfoCount.i, *pCreateInfos.VkComputePipelineCreateInfo, *pAllocator, *pPipelines)
-  If *pPipelines <> 0 And createInfoCount > 0 : PokeI(*pPipelines, #VK_NULL_HANDLE) : EndIf
-  ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateComputePipelines is unavailable until a compute-capable queue, dispatch recording and submission are implemented.")
+  Define i.i, rc.i, firstError.i, slot.i
+  If *pPipelines = 0 Or createInfoCount < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  For i = 0 To createInfoCount - 1
+    PokeI(*pPipelines + i * SizeOf(.i), #VK_NULL_HANDLE)
+  Next
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If *pCreateInfos = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  rc = avkNoAllocator(*pAllocator, 0)
+  If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  If pipelineCache <> #VK_NULL_HANDLE
+    slot = avkCacheSlot(pipelineCache)
+    If slot = 0 Or avkCacheDev[slot] <> avkDevSlot(device) : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  EndIf
+  For i = 0 To createInfoCount - 1
+    rc = AnvilVkComputePipelineCreate(device, *pCreateInfos + i * SizeOf(VkComputePipelineCreateInfo), *pPipelines + i * SizeOf(.i))
+    If rc <> #VK_SUCCESS And firstError = #VK_SUCCESS : firstError = rc : EndIf
+  Next
+  ProcedureReturn firstError
 EndProcedure
 
 Procedure vkDestroyPipeline(device.i, pipeline.i, *pAllocator)
@@ -1726,7 +1770,23 @@ Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBe
 EndProcedure
 
 Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)
+  If pipelineBindPoint = #VK_PIPELINE_BIND_POINT_COMPUTE And (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
+    AnvilVkCmdBindComputePipeline(commandBuffer, pipeline)
+    ProcedureReturn
+  EndIf
   AnvilVkCmdBindPipeline(commandBuffer, pipelineBindPoint, pipeline)
+EndProcedure
+
+Procedure vkCmdDispatch(commandBuffer.i, groupCountX.i, groupCountY.i, groupCountZ.i)
+  If avkCmdSlot(commandBuffer) = 0
+    avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdDispatch requires a live command buffer.")
+    ProcedureReturn
+  EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0
+    avkCbFail(avkCmdSlot(commandBuffer), #VK_ERROR_FEATURE_NOT_PRESENT, "The queue does not support compute dispatch.")
+    ProcedureReturn
+  EndIf
+  AnvilVkCmdRecordComputeDispatch(commandBuffer, groupCountX & $FFFFFFFF, groupCountY & $FFFFFFFF, groupCountZ & $FFFFFFFF)
 EndProcedure
 
 Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *pViewports.VkViewport)

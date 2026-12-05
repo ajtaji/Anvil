@@ -244,6 +244,7 @@ EndProcedure
 ; Matches binary32 attributes to shader inputs by filling or discarding components.
 #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS = $2000000
 #ANVIL_VK_CAP_VERTEX_NORM8 = $4000000
+#ANVIL_VK_CAP_COMPUTE = $8000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
