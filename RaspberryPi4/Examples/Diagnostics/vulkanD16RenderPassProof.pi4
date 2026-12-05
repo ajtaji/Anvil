@@ -1,0 +1,120 @@
+; Returning Pi 4 proof of Vulkan render-pass depth loads, clears and stores.
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/dma.pi4"
+#DSP_DMA_LINKED = 1
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+
+Global Dim drReport.l[16]
+Global Dim drScratch.a[#DMA_SCRATCH_BYTES+256]
+Global drDev.i,drQueue.i,drPool.i,drCmd.i,drFence.i
+Global Dim drImages.i[2]
+Global Dim drViews.i[2]
+Global Dim drMemory.i[2]
+
+Procedure.i drImage(index.i,format.i,usage.i,aspect.i)
+  Protected ci.VkImageCreateInfo,vi.VkImageViewCreateInfo,req.VkMemoryRequirements,rc.i
+  ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=#VK_IMAGE_TYPE_2D : ci\format=format
+  ci\extent\width=65 : ci\extent\height=65 : ci\extent\depth=1 : ci\mipLevels=1 : ci\arrayLayers=1
+  ci\samples=#VK_SAMPLE_COUNT_1_BIT : ci\tiling=#VK_IMAGE_TILING_LINEAR : ci\usage=usage
+  rc=vkCreateImage(drDev,@ci,0,@drImages[index]) : If rc : ProcedureReturn rc : EndIf
+  vkGetImageMemoryRequirements(drDev,drImages[index],@req)
+  rc=AnvilVkMemoryAllocate(drDev,req\size+16,0,@drMemory[index]) : If rc : ProcedureReturn rc : EndIf
+  rc=vkBindImageMemory(drDev,drImages[index],drMemory[index],0) : If rc : ProcedureReturn rc : EndIf
+  vi\sType=#VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO : vi\image=drImages[index] : vi\viewType=#VK_IMAGE_VIEW_TYPE_2D : vi\format=format
+  vi\subresourceRange\aspectMask=aspect : vi\subresourceRange\levelCount=1 : vi\subresourceRange\layerCount=1
+  ProcedureReturn vkCreateImageView(drDev,@vi,0,@drViews[index])
+EndProcedure
+
+Procedure.i drPass(n.i,load.i,store.i,clearBits.l)
+  Protected Dim a.VkAttachmentDescription[2]
+  Protected Dim values.l[8]
+  Protected cr.VkAttachmentReference,zr.VkAttachmentReference,sub.VkSubpassDescription,ri.VkRenderPassCreateInfo
+  Protected fi.VkFramebufferCreateInfo,begin.VkRenderPassBeginInfo,si.VkSubmitInfo,pass.i,fb.i,rc.i,x.i,y.i
+  Protected z.i=AnvilVkImageAddress(drImages[0]),zp.i=AnvilVkImageRowPitch(drImages[0])
+  Protected color.i=AnvilVkImageAddress(drImages[1]),cp.i=AnvilVkImageRowPitch(drImages[1])
+  Protected bin.i=V3dBinJobs(),render.i=V3dRenderJobs(),expected.i,errors.i
+  If zp<130 Or cp<260 Or z=0 Or color=0 : ProcedureReturn -1 : EndIf
+  For y=0 To 64
+    For x=0 To zp/2-1 : PokeW(z+y*zp+2*x,(x*101+y*331+$2001) & $FFFF) : Next
+    For x=0 To cp/4-1 : PokeL(color+y*cp+x*4,$13572468) : Next
+  Next
+  PokeL(z+65*zp,$A567E19D) : PokeL(color+65*cp,$9E4312B5)
+  a[0]\format=#VK_FORMAT_D16_UNORM : a[0]\samples=1 : a[0]\loadOp=load : a[0]\storeOp=store
+  If load=#VK_ATTACHMENT_LOAD_OP_LOAD : a[0]\initialLayout=#VK_IMAGE_LAYOUT_GENERAL : EndIf
+  a[0]\finalLayout=#VK_IMAGE_LAYOUT_GENERAL
+  a[1]\format=#VK_FORMAT_B8G8R8A8_UNORM : a[1]\samples=1 : a[1]\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR : a[1]\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+  a[1]\finalLayout=#VK_IMAGE_LAYOUT_GENERAL
+  For x=0 To 1 : a[x]\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : a[x]\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE : Next
+  cr\attachment=1 : cr\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : zr\layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+  sub\colorAttachmentCount=1 : sub\pColorAttachments=@cr : sub\pDepthStencilAttachment=@zr
+  ri\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : ri\attachmentCount=2 : ri\pAttachments=@a[0] : ri\subpassCount=1 : ri\pSubpasses=@sub
+  rc=vkCreateRenderPass(drDev,@ri,0,@pass) : If rc : ProcedureReturn rc : EndIf
+  fi\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fi\renderPass=pass : fi\attachmentCount=2 : fi\pAttachments=@drViews[0]
+  fi\width=65 : fi\height=65 : fi\layers=1
+  rc=vkCreateFramebuffer(drDev,@fi,0,@fb) : If rc : ProcedureReturn rc : EndIf
+  rc=AnvilVkCommandBufferBegin(drCmd,0) : If rc : ProcedureReturn rc : EndIf
+  begin\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : begin\renderPass=pass : begin\framebuffer=fb
+  begin\renderArea\extent\width=65 : begin\renderArea\extent\height=65 : begin\clearValueCount=2 : begin\pClearValues=@values[0]
+  values[0]=clearBits : values[6]=$3F800000 : values[7]=$3F800000
+  vkCmdBeginRenderPass(drCmd,@begin,#VK_SUBPASS_CONTENTS_INLINE) : vkCmdEndRenderPass(drCmd)
+  rc=vkEndCommandBuffer(drCmd) : If rc : ProcedureReturn rc : EndIf
+  si\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : si\commandBufferCount=1 : si\pCommandBuffers=@drCmd
+  rc=vkQueueSubmit(drQueue,1,@si,drFence) : If rc : ProcedureReturn rc : EndIf
+  rc=vkWaitForFences(drDev,1,@drFence,1,$FFFFFFFFFFFFFFFF) : If rc : ProcedureReturn rc : EndIf
+  For y=0 To 64
+    For x=0 To zp/2-1
+      expected=(x*101+y*331+$2001) & $FFFF
+      If x<65 And store=#VK_ATTACHMENT_STORE_OP_STORE And load=#VK_ATTACHMENT_LOAD_OP_CLEAR
+        expected=0 : If clearBits=$3F800000 : expected=$FFFF : EndIf
+      EndIf
+      If (PeekW(z+y*zp+x*2) & $FFFF)<>expected : errors=errors+1 : EndIf
+    Next
+    For x=0 To cp/4-1
+      expected=$13572468 : If x<65 : expected=$FF0000FF : EndIf
+      If (PeekL(color+y*cp+x*4) & $FFFFFFFF)<>expected : errors=errors+1 : EndIf
+    Next
+  Next
+  If (PeekL(z+65*zp) & $FFFFFFFF)<>$A567E19D Or (PeekL(color+65*cp) & $FFFFFFFF)<>$9E4312B5 : errors=errors+1 : EndIf
+  drReport[3+n*3]=V3dBinJobs()-bin : drReport[4+n*3]=V3dRenderJobs()-render : drReport[5+n*3]=errors
+  If drReport[3+n*3]<>1 Or drReport[4+n*3]<>1 Or errors : ProcedureReturn -2 : EndIf
+  vkDestroyFramebuffer(drDev,fb,0) : vkDestroyRenderPass(drDev,pass,0)
+  rc=vkResetFences(drDev,1,@drFence) : If rc : ProcedureReturn rc : EndIf
+  ProcedureReturn vkResetCommandBuffer(drCmd,0)
+EndProcedure
+
+Procedure.i Main()
+  Protected inst.i,ph.i,count.i=1,rc.i
+  drReport[0]=$31505244
+  rc=NeonArena($0A000000,$01000000)
+  If rc=0 : rc=NeonSurface($06000000,800,1280,3200) : EndIf
+  If rc=0 : NeonSurfaceMapSpan(4096000+$00400000) : rc=NeonInit() : EndIf
+  drReport[1]=rc : If rc : ProcedureReturn @drReport[0] : EndIf
+  If DmaSetScratch((@drScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds($06000000,4096000)=0 Or DmaInit()=0 : rc=-1 : EndIf
+  If rc=0 : rc=AnvilVkV3dWindow($063E8000,$00400000) : EndIf
+  If rc=0 : rc=AnvilVkInstanceCreate(@inst) : EndIf
+  If rc=0 : rc=AnvilVkPhysicalEnumerate(inst,@count,@ph) : EndIf
+  If rc=0 : rc=AnvilVkDeviceCreate(ph,@drDev) : EndIf
+  If rc=0 : rc=AnvilVkDeviceQueue(drDev,@drQueue) : EndIf
+  If rc=0 : rc=AnvilVkCommandPoolCreate(drDev,#VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,@drPool) : EndIf
+  If rc=0 : rc=AnvilVkCommandBufferAllocate(drDev,drPool,0,@drCmd) : EndIf
+  If rc=0 : rc=AnvilVkFenceCreate(drDev,0,@drFence) : EndIf
+  If rc=0 : rc=drImage(0,#VK_FORMAT_D16_UNORM,#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,#VK_IMAGE_ASPECT_DEPTH_BIT) : EndIf
+  If rc=0 : rc=drImage(1,#VK_FORMAT_B8G8R8A8_UNORM,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,#VK_IMAGE_ASPECT_COLOR_BIT) : EndIf
+  If rc=0 : rc=drPass(0,#VK_ATTACHMENT_LOAD_OP_CLEAR,#VK_ATTACHMENT_STORE_OP_STORE,$3F800000) : EndIf
+  If rc=0 : rc=drPass(1,#VK_ATTACHMENT_LOAD_OP_LOAD,#VK_ATTACHMENT_STORE_OP_STORE,0) : EndIf
+  If rc=0 : rc=drPass(2,#VK_ATTACHMENT_LOAD_OP_CLEAR,#VK_ATTACHMENT_STORE_OP_DONT_CARE,0) : EndIf
+  If rc=0 : rc=drPass(3,#VK_ATTACHMENT_LOAD_OP_CLEAR,#VK_ATTACHMENT_STORE_OP_STORE,0) : EndIf
+  drReport[2]=rc : drReport[15]=$454E4444
+  NeonShutdown()
+  ProcedureReturn @drReport[0]
+EndProcedure

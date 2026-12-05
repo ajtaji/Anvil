@@ -309,7 +309,7 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   *plan\alignment = avkBackendImageAlignment()
   If format = #VK_FORMAT_D16_UNORM
     If tiling <> #VK_IMAGE_TILING_LINEAR And tiling <> #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-    If usage = 0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If usage = 0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     *plan\rowPitch = (width*2+15) & (~15)
     *plan\bytes = *plan\rowPitch * height
     *plan\paddedWidth = *plan\rowPitch / 2 : *plan\paddedHeight = height
@@ -429,11 +429,14 @@ Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVk
     Define outputFormat.i = #V3D_OFMT_R32UI
     If *target\integerFormat = #VK_FORMAT_R32_SINT : outputFormat = #V3D_OFMT_R32I : EndIf
     If V3dRenderBegin(w,h,outputFormat) <> #V3D_OK : ProcedureReturn #NEON_ERR_GEOMETRY : EndIf
-  ElseIf *target\memoryFormat = #V3D_MEMFMT_RASTER And *target\swapRedBlue = 0
-    ProcedureReturn #NEON_OK
   EndIf
-  ; Replace the default raster target before frame begin builds the render list.
-  If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue) <> #V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  If avkR32Integer(*target\integerFormat) Or *target\memoryFormat<>#V3D_MEMFMT_RASTER Or *target\swapRedBlue
+    If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue) <> #V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  EndIf
+  Define *depth.AnvilVkBackendDepthTarget=*target\depth
+  If *depth
+    If V3dRenderDepth16(*depth\base,*depth\bytes,*depth\pitch,*depth\load,*depth\store,*depth\clearBits)<>#V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  EndIf
   ProcedureReturn #NEON_OK
 EndProcedure
 
@@ -1372,7 +1375,7 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   Define sc.AvkV3dNormalizedScissor
 
   If *d = 0 Or *first = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If *d\targetLayout\memoryFormat <> *first\targetLayout\memoryFormat Or *d\targetLayout\paddedHeight <> *first\targetLayout\paddedHeight Or *d\targetLayout\swapRedBlue <> *first\targetLayout\swapRedBlue Or *d\targetLayout\integerFormat <> *first\targetLayout\integerFormat
+  If *d\targetLayout\depth <> *first\targetLayout\depth Or *d\targetLayout\memoryFormat <> *first\targetLayout\memoryFormat Or *d\targetLayout\paddedHeight <> *first\targetLayout\paddedHeight Or *d\targetLayout\swapRedBlue <> *first\targetLayout\swapRedBlue Or *d\targetLayout\integerFormat <> *first\targetLayout\integerFormat
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   If *d\targetBase <> *first\targetBase Or *d\targetBytes <> *first\targetBytes Or *d\width <> *first\width Or *d\height <> *first\height Or *d\pitch <> *first\pitch Or *d\clearBgra <> *first\clearBgra Or *d\loadColor <> *first\loadColor Or (*d\loadColor <> 0 And *d\loadColor <> 1)
@@ -2194,6 +2197,7 @@ Procedure.i avkBackendSubmitDraw(*payload)
   oldFormat = Neon_SurfaceFormat()
   oldRotation = Neon_SurfaceRotation()
 
+  targetLayout\depth = *first\targetLayout\depth
   targetLayout\memoryFormat = *first\targetLayout\memoryFormat
   targetLayout\paddedHeight = *first\targetLayout\paddedHeight
   targetLayout\swapRedBlue = *first\targetLayout\swapRedBlue

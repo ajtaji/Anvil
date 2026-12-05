@@ -18,14 +18,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
             out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments && ci->subpassCount == 1 &&
             ci->pSubpasses && !ci->dependencyCount, "unsupported render pass create info");
     const VkSubpassDescription *s = ci->pSubpasses;
-    require(!s->inputAttachmentCount && !s->preserveAttachmentCount && s->colorAttachmentCount == 1 &&
-            s->pColorAttachments && (!s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED),
+    require(!s->inputAttachmentCount && !s->preserveAttachmentCount && s->colorAttachmentCount <= 1 &&
+            (!s->colorAttachmentCount || s->pColorAttachments) && (!s->colorAttachmentCount || !s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED),
             "unsupported subpass attachments");
     const VkAttachmentDescription *a = ci->pAttachments;
     uint64_t words[25] = {ci->flags, a->flags, a->format, a->samples, a->loadOp, a->storeOp,
                           a->stencilLoadOp, a->stencilStoreOp, a->initialLayout, a->finalLayout,
-                          s->flags, s->pipelineBindPoint, s->pColorAttachments->attachment,
-                          s->pColorAttachments->layout};
+                          s->flags, s->pipelineBindPoint, s->colorAttachmentCount ? s->pColorAttachments->attachment : VK_ATTACHMENT_UNUSED,
+                          s->colorAttachmentCount ? s->pColorAttachments->layout : VK_IMAGE_LAYOUT_UNDEFINED};
     size_t count = 14;
     if (ci->attachmentCount == 2) {
         require(s->pDepthStencilAttachment != NULL, "missing depth reference");
@@ -35,6 +35,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
                              s->pDepthStencilAttachment->attachment, s->pDepthStencilAttachment->layout};
         memcpy(words + count, second, sizeof(second));
         count += sizeof(second) / sizeof(*second);
+    } else if (!s->colorAttachmentCount) {
+        require(s->pDepthStencilAttachment != NULL, "missing depth-only attachment");
+        words[count++] = s->pDepthStencilAttachment->attachment;
+        words[count++] = s->pDepthStencilAttachment->layout;
     } else {
         require(!s->pDepthStencilAttachment || s->pDepthStencilAttachment->attachment == VK_ATTACHMENT_UNUSED,
                 "invalid depth reference");
@@ -46,8 +50,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFram
         const VkAllocationCallbacks *allocator, VkFramebuffer *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO && !ci->pNext &&
-            !allocator && out && ci->attachmentCount == 1 && ci->pAttachments,
+            !allocator && out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments,
             "unsupported framebuffer create info");
+    if (ci->attachmentCount == 2)
+        return compute_call(CREATE_FRAMEBUFFER, TOKEN(device), out, sizeof(*out),
+                            WORDS(ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]), ci->width, ci->height,
+                                  ci->layers, TOKEN(ci->pAttachments[1])));
     return compute_call(CREATE_FRAMEBUFFER, TOKEN(device), out, sizeof(*out),
                         WORDS(ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]), ci->width, ci->height, ci->layers));
 }
@@ -83,13 +91,14 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer cmd, const VkRen
         VkSubpassContents contents)
 {
     require(bi && bi->sType == VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO && !bi->pNext &&
-            bi->clearValueCount <= 1 && (!bi->clearValueCount || bi->pClearValues), "unsupported render pass begin info");
-    uint32_t clear[4] = {0};
+            bi->clearValueCount <= 2 && (!bi->clearValueCount || bi->pClearValues), "unsupported render pass begin info");
+    uint32_t clear[8] = {0};
     if (bi->clearValueCount)
-        memcpy(clear, bi->pClearValues, sizeof(clear));
-    compute_call(BEGIN_PASS, TOKEN(cmd), NULL, 0, WORDS(TOKEN(bi->renderPass), TOKEN(bi->framebuffer),
-                 bi->renderArea.offset.x, bi->renderArea.offset.y, bi->renderArea.extent.width, bi->renderArea.extent.height,
-                 contents, bi->clearValueCount, clear[0], clear[1], clear[2], clear[3]));
+        memcpy(clear, bi->pClearValues, bi->clearValueCount * sizeof(*bi->pClearValues));
+    uint64_t args[] = {TOKEN(bi->renderPass), TOKEN(bi->framebuffer), bi->renderArea.offset.x, bi->renderArea.offset.y,
+                       bi->renderArea.extent.width, bi->renderArea.extent.height, contents, bi->clearValueCount,
+                       clear[0], clear[1], clear[2], clear[3], clear[4], clear[5], clear[6], clear[7]};
+    compute_call(BEGIN_PASS, TOKEN(cmd), NULL, 0, args, (bi->clearValueCount == 2 ? 16 : 12) * sizeof(*args));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdEndRenderPass(VkCommandBuffer cmd)

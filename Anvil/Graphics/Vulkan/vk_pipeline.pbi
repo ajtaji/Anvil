@@ -184,6 +184,8 @@ Global Dim avkFbDev.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbRp.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbRpHandle.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbView.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
+Global Dim avkFbDepthView.i[#ANVIL_VK_MAX_FRAMEBUFFERS+1]
+Global Dim avkCbDepthTarget.AnvilVkBackendDepthTarget[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkFbViewHandle.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbW.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbH.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
@@ -1662,25 +1664,70 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   ProcedureReturn avkRenderPassCreateAttachments(device,1,*att,*sub,*out)
 EndProcedure
 
+Procedure.i avkDepthOnlyRenderPassCreate(device.i,*depth.VkAttachmentDescription,*sub.VkSubpassDescription,*out)
+  Define Dim deps.VkAttachmentDescription[2]
+  Define color.VkAttachmentReference,section.VkSubpassDescription,rc.i,rp.i,i.i
+  If *out=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  PokeI(*out,0)
+  If *depth=0 Or *sub=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *sub\pDepthStencilAttachment=0 Or *sub\inputAttachmentCount Or *sub\preserveAttachmentCount : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  If avkU32(*sub\pDepthStencilAttachment)<>0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  ; This backend bins with RT0 enabled. A private framebuffer image absorbs RT0 stores.
+  For i=0 To SizeOf(VkAttachmentDescription)-4 Step 4 : PokeL(@deps[0]+i,PeekL(*depth+i)) : Next
+  deps[1]\format=#VK_FORMAT_B8G8R8A8_UNORM : deps[1]\samples=#VK_SAMPLE_COUNT_1_BIT
+  deps[1]\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR : deps[1]\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+  deps[1]\finalLayout=#VK_IMAGE_LAYOUT_GENERAL
+  color\attachment=1 : color\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+  section\flags=*sub\flags : section\pipelineBindPoint=*sub\pipelineBindPoint
+  section\colorAttachmentCount=1 : section\pColorAttachments=@color : section\pDepthStencilAttachment=*sub\pDepthStencilAttachment
+  rc=avkRenderPassCreateAttachments(device,2,@deps[0],@section,*out)
+  If rc=#VK_SUCCESS
+    rp=avkRpSlot(PeekI(*out)) : avkRpSignature[rp]\format=0 : avkRpColorIndex[rp]=-1
+  EndIf
+  ProcedureReturn rc
+EndProcedure
+
 ; Create a compatible preserving section after the source pass has stored.
 ; Layout and compatibility metadata remain owned by the render-pass layer.
 Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
-  Define d.i,s.i,att.VkAttachmentDescription,ref.VkAttachmentReference,sub.VkSubpassDescription
+  Define d.i,s.i,ref.VkAttachmentReference,depthRef.VkAttachmentReference,sub.VkSubpassDescription
+  Define Dim desc.VkAttachmentDescription[2]
+  Define *att.VkAttachmentDescription, *depth.VkAttachmentDescription, count.i=1
   If *out=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out,0)
   d=avkDevSlot(device) : s=avkRpSlot(renderPass)
   If d=0 Or s=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkRpDev[s]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkRpSignature[s]\depthFormat : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
-  att\flags=avkRpSignature[s]\attachmentFlags
-  att\format=avkRpFormat[s] : att\samples=#VK_SAMPLE_COUNT_1_BIT
-  att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : att\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
-  att\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : att\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
-  att\initialLayout=avkRpFinalLayout[s] : att\finalLayout=avkRpFinalLayout[s]
+  If avkRpColorIndex[s]<0
+    If avkRpDepthStore[s]<>#VK_ATTACHMENT_STORE_OP_STORE : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    desc[0]\format=avkRpSignature[s]\depthFormat : desc[0]\flags=avkRpSignature[s]\depthFlags : desc[0]\samples=1
+    desc[0]\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : desc[0]\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+    desc[0]\initialLayout=avkRpDepthFinal[s] : desc[0]\finalLayout=avkRpDepthFinal[s]
+    depthRef\layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : sub\pDepthStencilAttachment=@depthRef
+    sub\flags=avkRpSignature[s]\subpassFlags
+    ProcedureReturn avkDepthOnlyRenderPassCreate(device,@desc[0],@sub,*out)
+  EndIf
+  ref\attachment=avkRpColorIndex[s]
+  *att=@desc[avkRpColorIndex[s]]
+  If avkRpSignature[s]\depthFormat
+    If avkRpDepthStore[s]<>#VK_ATTACHMENT_STORE_OP_STORE : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    count=2 : depthRef\attachment=1-avkRpColorIndex[s] : depthRef\layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+    *depth=@desc[1-avkRpColorIndex[s]]
+    *depth\flags=avkRpSignature[s]\depthFlags : *depth\format=avkRpSignature[s]\depthFormat : *depth\samples=#VK_SAMPLE_COUNT_1_BIT
+    *depth\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : *depth\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+    *depth\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : *depth\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
+    *depth\initialLayout=avkRpDepthFinal[s] : *depth\finalLayout=avkRpDepthFinal[s]
+    sub\pDepthStencilAttachment=@depthRef
+  EndIf
+  *att\flags=avkRpSignature[s]\attachmentFlags
+  *att\format=avkRpFormat[s] : *att\samples=#VK_SAMPLE_COUNT_1_BIT
+  *att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : *att\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+  *att\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : *att\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
+  *att\initialLayout=avkRpFinalLayout[s] : *att\finalLayout=avkRpFinalLayout[s]
   ref\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
   sub\flags=avkRpSignature[s]\subpassFlags
   sub\pipelineBindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
-  ProcedureReturn AnvilVkRenderPassCreate(device,@att,@sub,*out)
+  ProcedureReturn avkRenderPassCreateAttachments(device,count,@desc[0],@sub,*out)
 EndProcedure
 
 Procedure AnvilVkRenderPassDestroy(device.i, renderPass.i)
@@ -1761,7 +1808,7 @@ Procedure AnvilVkImageViewDestroy(device.i, view.i)
   avkIvLive[s] = 0
 EndProcedure
 
-Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, height.i, layers.i, *out)
+Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.i, width.i, height.i, layers.i, *out)
   Define d.i
   Define s.i
   Define rp.i
@@ -1773,7 +1820,17 @@ Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, he
   rp = avkRpSlot(renderPass)
   iv = avkIvSlot(view)
   If d = 0 Or rp = 0 Or iv = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkRpSignature[rp]\depthFormat : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  Define dv.i, di.i
+  If avkRpSignature[rp]\depthFormat
+    dv=avkIvSlot(depthView)
+    If dv=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    If avkIvDev[dv]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+    di=avkImgSlot(avkIvImage[dv])
+    If di=0 Or di<>avkIvImgSlot[dv] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    If avkImgFormat[di]<>avkRpSignature[rp]\depthFormat Or (avkImgUsage[di] & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)=0 Or width<>avkImgW[di] Or height<>avkImgH[di] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  ElseIf depthView
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
   If avkRpDev[rp] <> d Or avkIvDev[iv] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateFramebuffer was given a render pass or an attachment view from a different VkDevice (Anvil code -20003, wrong parent); every object in a framebuffer must share one device.")
   EndIf
@@ -1802,12 +1859,35 @@ Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, he
   avkFbRpHandle[s] = renderPass
   avkRenderPassSignatureCopy(@avkFbSignature[s], @avkRpSignature[rp])
   avkFbView[s] = iv
+  avkFbDepthView[s] = depthView
   avkFbViewHandle[s] = view
   avkFbW[s] = width
   avkFbH[s] = height
   avkFbLive[s] = 1
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_FRAMEBUFFER, s, avkFbGen[s]))
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure avkReleaseFramebufferColor(device.i,view.i,image.i,memory.i)
+  If view : AnvilVkImageViewDestroy(device,view) : EndIf
+  If image : AnvilVkImageDestroy(device,image) : EndIf
+  If memory : AnvilVkMemoryFree(device,memory) : EndIf
+EndProcedure
+
+Procedure.i avkDepthOnlyFramebufferCreate(device.i,rp.i,depth.i,width.i,height.i,layers.i,*out)
+  Define image.i,mem.i,view.i,rc.i
+  PokeI(*out,0)
+  rc=AnvilVkImageCreate(device,width,height,#VK_FORMAT_B8G8R8A8_UNORM,#VK_IMAGE_TILING_LINEAR,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,#VK_IMAGE_LAYOUT_UNDEFINED,@image)
+  If rc=#VK_SUCCESS : rc=AnvilVkMemoryAllocate(device,AnvilVkImageSize(image),0,@mem) : EndIf
+  If rc=#VK_SUCCESS : rc=AnvilVkImageBindMemory(device,image,mem,0) : EndIf
+  If rc=#VK_SUCCESS : rc=AnvilVkImageViewCreate(device,image,#VK_IMAGE_VIEW_TYPE_2D,#VK_FORMAT_B8G8R8A8_UNORM,@view) : EndIf
+  If rc=#VK_SUCCESS : rc=avkFramebufferCreateViews(device,rp,view,depth,width,height,layers,*out) : EndIf
+  If rc<>#VK_SUCCESS : avkReleaseFramebufferColor(device,view,image,mem) : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, height.i, layers.i, *out)
+  ProcedureReturn avkFramebufferCreateViews(device,renderPass,view,0,width,height,layers,*out)
 EndProcedure
 
 ; Read-only whole-target preflight for renderer adapters. It borrows no
@@ -1819,6 +1899,7 @@ Procedure.i AnvilVkFramebufferTargetCheck(device.i, renderPass.i, framebuffer.i,
   If width < 1 Or height < 1 Or pitch < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   d = avkDevSlot(device) : rp = avkRpSlot(renderPass) : fb = avkFbSlot(framebuffer)
   If d = 0 Or rp = 0 Or fb = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkFbDepthView[fb] : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkFbDev[fb] <> d Or avkRpDev[rp] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
   If avkIvSlot(avkFbViewHandle[fb]) <> avkFbView[fb]
     ProcedureReturn #ANVIL_VK_ERR_STATE
@@ -1880,6 +1961,10 @@ Procedure AnvilVkFramebufferDestroy(device.i, framebuffer.i)
   If avkFbInFlight[s] <> 0
     avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyFramebuffer was called while a submitted command buffer still uses this framebuffer (Anvil code -20004, resource in use); nothing was destroyed. Wait on the submission's fence, or call vkDeviceWaitIdle, first.")
     ProcedureReturn
+  EndIf
+  If avkFbSignature[s]\format=0
+    Define image.i=avkIvImage[avkFbView[s]], mem.i=avkImgMemory[avkIvImgSlot[avkFbView[s]]]
+    avkReleaseFramebufferColor(device,avkFbViewHandle[s],image,mem)
   EndIf
   avkFbLive[s] = 0
 EndProcedure
@@ -2427,7 +2512,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite)
   If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
-  rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode)
+  rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
+  If avkRpColorIndex[rp]>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode) : EndIf
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
   If avkShIntegerFormat[fs] <> 0 Or avkR32Integer(avkRpFormat[rp])
@@ -2940,7 +3026,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   EndIf
   ; Clear values are indexed by attachment. Extra array entries are legal;
   ; this single-colour pass consumes only entry zero (VUID 00902).
-  If avkRpLoadColor[rp] = 0 And (clearCount < 1 Or *pClearValues = 0)
+  If avkRpColorIndex[rp]>=0 And avkRpLoadColor[rp] = 0 And (clearCount <= avkRpColorIndex[rp] Or *pClearValues = 0)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass requires a clear value for attachment zero (Anvil code -20001, missing clear value); supply at least one value and a non-null array for VK_ATTACHMENT_LOAD_OP_CLEAR.")
     ProcedureReturn
   EndIf
@@ -2967,7 +3053,28 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
       ProcedureReturn
     EndIf
   EndIf
-  If avkRpLoadColor[rp] <> 0
+  If avkRpSignature[rp]\depthFormat
+    Define dv.i=avkIvSlot(avkFbDepthView[fb]), di.i, dr.i, depthIndex.i=1-avkRpColorIndex[rp]
+    If avkRpColorIndex[rp]<0 : depthIndex=0 : EndIf
+    If dv=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"The framebuffer depth view is stale.") : ProcedureReturn : EndIf
+    di=avkImgSlot(avkIvImage[dv])
+    If di=0 Or di<>avkIvImgSlot[dv] Or avkImgBound[di]=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"The framebuffer depth image must be live and bound.") : ProcedureReturn : EndIf
+    avkCbDepthTarget[c]\clearBits=0
+    If avkRpDepthLoad[rp]=#VK_ATTACHMENT_LOAD_OP_CLEAR
+      If clearCount<=depthIndex Or *pClearValues=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Missing depth attachment clear value.") : ProcedureReturn : EndIf
+      avkCbDepthTarget[c]\clearBits=avkU32(*pClearValues+depthIndex*16)
+    EndIf
+    dr=avkCbRef(c,avkIvImage[dv],di)
+    If dr<0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth attachment image reference storage is exhausted.") : ProcedureReturn : EndIf
+    If avkRpDepthInitial[rp]<>#VK_IMAGE_LAYOUT_UNDEFINED
+      If avkRefClaim(c,dr,avkRpDepthInitial[rp])=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Depth attachment initial layout disagrees with earlier commands.") : ProcedureReturn : EndIf
+    EndIf
+    avkRefCur[avkRefIndex(c,dr)]=avkRpDepthFinal[rp]
+    avkCbDepthTarget[c]\load=Bool(avkRpDepthLoad[rp]=#VK_ATTACHMENT_LOAD_OP_LOAD)
+    avkCbDepthTarget[c]\store=Bool(avkRpDepthStore[rp]=#VK_ATTACHMENT_STORE_OP_STORE)
+  EndIf
+  If *pClearValues And avkRpColorIndex[rp]>=0 : *pClearValues=*pClearValues+avkRpColorIndex[rp]*16 : EndIf
+  If avkRpColorIndex[rp]<0 Or avkRpLoadColor[rp] <> 0
     avkCbClearWord[c] = 0
   ElseIf avkR32Integer(avkRpFormat[rp])
     avkCbClearWord[c] = avkU32(*pClearValues)
@@ -3012,10 +3119,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     ProcedureReturn
   EndIf
   fb = avkCbFb[c]
-  If fb = 0 Or *attachment\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires the render pass's one colour attachment (Anvil code -20005, unsupported aspect or index); depth and stencil clears are unavailable.")
-    ProcedureReturn
-  EndIf
+  If fb=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"No framebuffer is active.") : ProcedureReturn : EndIf
   If *rect\baseArrayLayer <> 0 Or *rect\layerCount <> 1
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires layer zero of the one-layer framebuffer (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
@@ -3023,6 +3127,17 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   If *rect\rect\offset\x < 0 Or *rect\rect\offset\y < 0 Or *rect\rect\extent\width < 1 Or *rect\rect\extent\height < 1 Or *rect\rect\offset\x > avkFbW[fb] - *rect\rect\extent\width Or *rect\rect\offset\y > avkFbH[fb] - *rect\rect\extent\height
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearAttachments requires a positive rectangle entirely inside the render area (Anvil code -20001); no clear was recorded.")
     ProcedureReturn
+  EndIf
+  If *attachment\aspectMask=#VK_IMAGE_ASPECT_DEPTH_BIT
+    If avkFbDepthView[fb]=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"No depth attachment in this subpass.") : ProcedureReturn : EndIf
+    If avkCbDrawCount[c] Or *rect\rect\offset\x Or *rect\rect\offset\y Or *rect\rect\extent\width<>avkFbW[fb] Or *rect\rect\extent\height<>avkFbH[fb]
+      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"An ordered or partial depth attachment clear is unsupported.") : ProcedureReturn
+    EndIf
+    avkCbDepthTarget[c]\load=0 : avkCbDepthTarget[c]\clearBits=avkU32(@*attachment\clearValue[0])
+    ProcedureReturn
+  EndIf
+  If *attachment\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment<>0 Or avkFbSignature[fb]\format=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The clear must name a color or depth attachment of this subpass.") : ProcedureReturn
   EndIf
   If avkR32Integer(avkImgFormat[avkIvImgSlot[avkFbView[fb]]])
     bgra = avkU32(*attachment + 8)
@@ -4207,6 +4322,19 @@ CompilerEndIf
 ; A render pass with no primitives still performs its loadOp clear and store.
 ; Resolve its generation-tagged attachment before acquiring a fence, then
 ; retain the pass objects for a backend job that may remain outstanding.
+Procedure.i avkFramebufferDepthPreflight(c.i,fb.i)
+  Define view.i, img.i
+  If avkFbDepthView[fb]=0 : ProcedureReturn #VK_SUCCESS : EndIf
+  view=avkIvSlot(avkFbDepthView[fb])
+  If view=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  img=avkImgSlot(avkIvImage[view])
+  If img=0 Or img<>avkIvImgSlot[view] Or avkImgBound[img]=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  avkCbDepthTarget[c]\base=AnvilVkImageAddress(avkIvImage[view])
+  If avkCbDepthTarget[c]\base=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  avkCbDepthTarget[c]\bytes=avkImgSize[img] : avkCbDepthTarget[c]\pitch=avkImgPitch[img]
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i avkRenderClearPreflight(c.i)
   Define fb.i, rp.i, iv.i, img.i, image.i, base.i, rc.i
   avkRenderClearPreparedCb = 0
@@ -4219,6 +4347,7 @@ Procedure.i avkRenderClearPreflight(c.i)
   If rp = 0 Or iv = 0 Or iv <> avkFbView[fb]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a clear-only render pass with a stale render pass or image view (Anvil code -20004, stale framebuffer dependency); nothing was submitted.")
   EndIf
+  If avkFramebufferDepthPreflight(c,fb)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded depth attachment is stale or unbound.") : EndIf
   image = avkIvImage[iv]
   img = avkImgSlot(image)
   If img = 0 Or img <> avkIvImgSlot[iv] Or avkImgBound[img] = 0 Or avkImgMemSlot[img] < 1
@@ -4246,12 +4375,20 @@ Procedure avkRenderClearRetain(c.i)
   avkFbInFlight[avkRenderClearFb] = avkFbInFlight[avkRenderClearFb] + 1
   avkRpInFlight[avkRenderClearRp] = avkRpInFlight[avkRenderClearRp] + 1
   avkIvInFlight[avkRenderClearView] = avkIvInFlight[avkRenderClearView] + 1
+  If avkFbDepthView[avkRenderClearFb]
+    Define depthViewSlot.i=avkIvSlot(avkFbDepthView[avkRenderClearFb])
+    avkIvInFlight[depthViewSlot]=avkIvInFlight[depthViewSlot]+1
+  EndIf
   avkRenderClearRetained = 1
 EndProcedure
 
 Procedure avkRenderClearRelease()
   If avkRenderClearRetained = 0
     ProcedureReturn
+  EndIf
+  If avkFbDepthView[avkRenderClearFb]
+    Define depthViewSlot.i=avkIvSlot(avkFbDepthView[avkRenderClearFb])
+    avkIvInFlight[depthViewSlot]=avkIvInFlight[depthViewSlot]-1
   EndIf
   If avkFbInFlight[avkRenderClearFb] > 0 : avkFbInFlight[avkRenderClearFb] = avkFbInFlight[avkRenderClearFb] - 1 : EndIf
   If avkRpInFlight[avkRenderClearRp] > 0 : avkRpInFlight[avkRenderClearRp] = avkRpInFlight[avkRenderClearRp] - 1 : EndIf
@@ -4271,9 +4408,18 @@ Procedure.i avkRenderClearSubmit()
   If avkRenderClearRetained = 0
     ProcedureReturn -1
   EndIf
+  If avkRpColorIndex[avkRenderClearRp]<0
+    ; An empty depth-only pass needs no rasterization. LOAD preserves its
+    ; contents, and a discarded store has no externally observable result.
+    Define *depth.AnvilVkBackendDepthTarget=@avkCbDepthTarget[avkRenderClearPreparedCb]
+    If *depth\load Or *depth\store=0 : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
+    Define value.i=avkUnormFromF32Bits(avkU32(@*depth\clearBits),65535)
+    ProcedureReturn avkBackendSubmitBufferFill(*depth\base,*depth\bytes,value | (value<<16))
+  EndIf
   img = avkRenderClearImage
   Define target.AnvilVkBackendTargetLayout
   avkTargetLayout(img,@target)
+  If avkFbDepthView[avkRenderClearFb] : target\depth=@avkCbDepthTarget[avkRenderClearPreparedCb] : EndIf
   ProcedureReturn avkBackendSubmitTargetClear(avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img], avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkRenderClearWord, avkRenderClearLoadColor,@target)
 EndProcedure
 
@@ -4368,6 +4514,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
   If rp = 0 Or iv = 0 Or iv <> avkFbView[fb]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a draw list whose render pass or attachment view has since been destroyed or replaced (Anvil code -20004, stale framebuffer dependency); nothing was submitted.")
   EndIf
+  If avkFramebufferDepthPreflight(c,fb)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded depth attachment is stale or unbound.") : EndIf
   image = avkIvImage[iv]
   img = avkImgSlot(image)
   If img = 0 Or img <> avkIvImgSlot[iv] Or avkImgBound[img] = 0
@@ -4419,6 +4566,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightDraw[draw]\width = avkImgW[img] : avkFlightDraw[draw]\height = avkImgH[img]
       avkFlightDraw[draw]\pitch = avkTargetPitch(img)
       avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
+      If avkFbDepthView[fb] : avkFlightDraw[draw]\targetLayout\depth=@avkCbDepthTarget[c] : EndIf
       avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
       avkFlightDraw[draw]\bindingCount = 0 : avkFlightDraw[draw]\bindings = 0
@@ -4509,6 +4657,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\height = avkImgH[img]
     avkFlightDraw[draw]\pitch = avkTargetPitch(img)
     avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
+    If avkFbDepthView[fb] : avkFlightDraw[draw]\targetLayout\depth=@avkCbDepthTarget[c] : EndIf
     avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
     avkFlightDraw[draw]\bindingCount = avkPipeBindCount[p]
@@ -4761,6 +4910,10 @@ Procedure avkDrawListRetain(c.i)
     s = avkFlightSet[draw] : If s > 0 : avkDsInFlight[s] = avkDsInFlight[s] + 1 : EndIf
     s = avkFlightFb[draw] : avkFbInFlight[s] = avkFbInFlight[s] + 1
     s = avkFlightRp[draw] : avkRpInFlight[s] = avkRpInFlight[s] + 1
+    If avkFbDepthView[avkFlightFb[draw]]
+      Define depthViewSlot.i=avkIvSlot(avkFbDepthView[avkFlightFb[draw]])
+      avkIvInFlight[depthViewSlot]=avkIvInFlight[depthViewSlot]+1
+    EndIf
     s = avkFlightTargetView[draw] : avkIvInFlight[s] = avkIvInFlight[s] + 1
     ; The attachment image and memory are already retained once by the command
     ; layer's captured image-reference ledger. Do not double-charge that same
@@ -4818,6 +4971,10 @@ Procedure avkDrawListRelease(c.i)
     s = avkFlightSet[draw] : If s > 0 And avkDsInFlight[s] > 0 : avkDsInFlight[s] = avkDsInFlight[s] - 1 : EndIf
     s = avkFlightFb[draw] : If avkFbInFlight[s] > 0 : avkFbInFlight[s] = avkFbInFlight[s] - 1 : EndIf
     s = avkFlightRp[draw] : If avkRpInFlight[s] > 0 : avkRpInFlight[s] = avkRpInFlight[s] - 1 : EndIf
+    If avkFbDepthView[avkFlightFb[draw]]
+      Define depthViewSlot.i=avkIvSlot(avkFbDepthView[avkFlightFb[draw]])
+      avkIvInFlight[depthViewSlot]=avkIvInFlight[depthViewSlot]-1
+    EndIf
     s = avkFlightTargetView[draw] : If avkIvInFlight[s] > 0 : avkIvInFlight[s] = avkIvInFlight[s] - 1 : EndIf
     baseIdx = draw * #ANVIL_VK_MAX_BINDINGS
     k = 0

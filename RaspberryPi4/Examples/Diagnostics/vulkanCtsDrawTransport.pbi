@@ -4,7 +4,8 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
   Protected Dim att.VkAttachmentDescription[2]
   Protected depthRef.VkAttachmentReference, sub.VkSubpassDescription, ref.VkAttachmentReference
   Protected begin.VkRenderPassBeginInfo, range.VkImageSubresourceRange, rect.VkClearRect, clear.VkClearAttachment
-  Protected Dim rgba.l[4]
+  Protected Dim rgba.l[8]
+  Protected Dim views.i[2]
   Protected c.i, i.i, count.i
   If cqDevice=0 : ProcedureReturn -1 : EndIf
   If op>=77
@@ -25,7 +26,7 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       view\subresourceRange\layerCount=PeekL(data+96)
       rc=vkCreateImageView(token,@view,0,@obj) : bytes=8
     Case 73
-      If n<>14 And n<>25 : ProcedureReturn -1 : EndIf
+      If n<>14 And n<>16 And n<>25 : ProcedureReturn -1 : EndIf
       pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(data)
       pass\attachmentCount=1 : pass\pAttachments=@att[0] : pass\subpassCount=1 : pass\pSubpasses=@sub
       For i=0 To 8 : PokeL(@att[0]+i*4,PeekL(data+8+i*8)) : Next
@@ -36,11 +37,18 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       EndIf
       sub\flags=PeekL(data+80) : sub\pipelineBindPoint=PeekL(data+88) : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
       ref\attachment=PeekL(data+96) : ref\layout=PeekL(data+104)
+      If n=16
+        sub\colorAttachmentCount=0 : sub\pColorAttachments=0
+        depthRef\attachment=PeekL(data+112) : depthRef\layout=PeekL(data+120)
+        sub\pDepthStencilAttachment=@depthRef
+      EndIf
       rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
     Case 75
-      If n<>6 : ProcedureReturn -1 : EndIf
+      If n<>6 And n<>7 : ProcedureReturn -1 : EndIf
       fb\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fb\flags=PeekL(data)
-      fb\renderPass=PeekI(data+8) : fb\attachmentCount=1 : fb\pAttachments=data+16
+      fb\renderPass=PeekI(data+8) : fb\attachmentCount=n-5 : fb\pAttachments=@views[0]
+      views[0]=PeekI(data+16)
+      If n=7 : views[1]=PeekI(data+48) : EndIf
       fb\width=PeekL(data+24) : fb\height=PeekL(data+32) : fb\layers=PeekL(data+40)
       rc=vkCreateFramebuffer(token,@fb,0,@obj) : bytes=8
     Case 72,74,76
@@ -57,13 +65,13 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       range\baseArrayLayer=PeekL(data+72) : range\layerCount=PeekL(data+80)
       vkCmdClearColorImage(token,PeekI(data),PeekL(data+8),@rgba[0],1,@range)
     Case 78
-      If n<>12 Or (PeekL(data+56) & $FFFFFFFF)>1 : ProcedureReturn -1 : EndIf
+      If (n<>12 And n<>16) Or (PeekL(data+56) & $FFFFFFFF)>2 Or (PeekL(data+56)=2 And n<>16) : ProcedureReturn -1 : EndIf
       begin\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : begin\renderPass=PeekI(data) : begin\framebuffer=PeekI(data+8)
       begin\renderArea\offset\x=PeekL(data+16) : begin\renderArea\offset\y=PeekL(data+24)
       begin\renderArea\extent\width=PeekL(data+32) : begin\renderArea\extent\height=PeekL(data+40)
       begin\clearValueCount=PeekL(data+56)
       If begin\clearValueCount
-        For i=0 To 3 : rgba[i]=PeekL(data+64+i*8) : Next
+        For i=0 To begin\clearValueCount*4-1 : rgba[i]=PeekL(data+64+i*8) : Next
         begin\pClearValues=@rgba[0]
       EndIf
       vkCmdBeginRenderPass(token,@begin,PeekL(data+48))

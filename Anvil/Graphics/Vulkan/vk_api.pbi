@@ -201,7 +201,7 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
   If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
-    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
     *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
     ProcedureReturn
   EndIf
@@ -1595,6 +1595,10 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
   If (*pCreateInfo\dependencyCount & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given subpass dependencies (Anvil code -20005, subpass dependencies not implemented); with one subpass and one submission in flight there is nothing for a dependency to order, and honouring one would need a scheduler this implementation does not have.")
   EndIf
+  Define *sub.VkSubpassDescription=*pCreateInfo\pSubpasses
+  If *pCreateInfo\attachmentCount=1 And *sub\colorAttachmentCount=0
+    ProcedureReturn avkDepthOnlyRenderPassCreate(device,*pCreateInfo\pAttachments,*sub,*pRenderPass)
+  EndIf
   ProcedureReturn avkRenderPassCreateAttachments(device, *pCreateInfo\attachmentCount & $FFFFFFFF, *pCreateInfo\pAttachments, *pCreateInfo\pSubpasses, *pRenderPass)
 EndProcedure
 
@@ -1647,7 +1651,7 @@ Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachment
     ProcedureReturn
   EndIf
   If attachmentCount <> 1 Or *pAttachments = 0 Or rectCount < 1 Or rectCount > $FFFFFFFF Or *pRects = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires one colour attachment and a nonempty rectangle array.")
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires one attachment and a nonempty rectangle array.")
     ProcedureReturn
   EndIf
   For i=0 To rectCount-1
@@ -1726,10 +1730,16 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was given a VkFramebufferCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no framebuffer was created.")
   EndIf
-  If (*pCreateInfo\attachmentCount & $FFFFFFFF) <> 1 Or *pCreateInfo\pAttachments = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was given other than exactly one attachment (Anvil code -20005, unsupported framebuffer); the render pass has one attachment, so a framebuffer for it has one view.")
+  Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i
+  If rp=0 Or *pCreateInfo\pAttachments=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkRpColorIndex[rp]<0
+    If count<>1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    ProcedureReturn avkDepthOnlyFramebufferCreate(device,*pCreateInfo\renderPass,PeekI(*pCreateInfo\pAttachments),*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
   EndIf
-  ProcedureReturn AnvilVkFramebufferCreate(device, *pCreateInfo\renderPass, PeekI(*pCreateInfo\pAttachments), *pCreateInfo\width & $FFFFFFFF, *pCreateInfo\height & $FFFFFFFF, *pCreateInfo\layers & $FFFFFFFF, *pFramebuffer)
+  If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  color=PeekI(*pCreateInfo\pAttachments+avkRpColorIndex[rp]*SizeOf(.i))
+  If count=2 : depth=PeekI(*pCreateInfo\pAttachments+(1-avkRpColorIndex[rp])*SizeOf(.i)) : EndIf
+  ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
 EndProcedure
 
 Procedure vkDestroyFramebuffer(device.i, framebuffer.i, *pAllocator)

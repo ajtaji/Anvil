@@ -479,11 +479,21 @@ EndStructure
 #ANVIL_VK_RENDER_OP_DRAW = 0
 #ANVIL_VK_RENDER_OP_CLEAR_RECT = 1
 
+Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
+  base.i
+  bytes.i
+  pitch.i
+  load.i
+  store.i
+  clearBits.l
+EndStructure
+
 Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   paddedHeight.l       ; texels, as returned by the image planner
   memoryFormat.w       ; backend-owned, zero for linear storage
   swapRedBlue.a        ; swap attachment load and store channels
   integerFormat.a      ; zero or VK_FORMAT_R32_UINT / VK_FORMAT_R32_SINT
+  *depth.AnvilVkBackendDepthTarget
 EndStructure
 
 Structure AnvilVkBackendDraw Align #PB_Structure_AlignC

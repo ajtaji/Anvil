@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "d16-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "d16-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -119,6 +119,11 @@ def main():
                      for usage in range(1, 256))
         if args.buffer_shard is not None:
             cases = cases[args.buffer_shard::2]
+    elif args.suite == "d16-attachments":
+        cases = [f"dEQP-VK.api.object_management.{group}.{name}"
+                 for group in ("single", "multiple_unique_resources", "multiple_shared_resources")
+                 for name in ("render_pass", "framebuffer")]
+        cases.append("dEQP-VK.api.image_clearing.core.clear_depth_stencil_attachment.single_layer.d16_unorm")
     elif args.suite == "d16-transfers":
         group = "dEQP-VK.api.copy_and_blit.core.image_to_image.all_formats.depth_stencil.d16_unorm_d16_unorm."
         cases = [group + src + "_" + dst for src in ("optimal", "general") for dst in ("optimal", "general")]
