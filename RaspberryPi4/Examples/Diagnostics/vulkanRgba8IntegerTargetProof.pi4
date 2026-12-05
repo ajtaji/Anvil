@@ -1,0 +1,16 @@
+; Two triangles write only R. G, B and A must retain the integer attachment clear.
+#VIP_RGBA8_INTEGER = 1
+CompilerIf Defined(RGBA8_SIGNED, #PB_Constant)
+  #VIP_INTEGER_TARGET = 1
+  #VIP_TARGET_FORMAT = 42 ; VK_FORMAT_R8G8B8A8_SINT
+  #VIP_RED_VALUE = -23
+  #VIP_CLEAR_ALPHA = -127
+CompilerElse
+  #VIP_INTEGER_TARGET = 0
+  #VIP_TARGET_FORMAT = 41 ; VK_FORMAT_R8G8B8A8_UINT
+  #VIP_RED_VALUE = 233
+  #VIP_CLEAR_ALPHA = 129
+CompilerEndIf
+#VIP_FIRST_PIXEL = $813579E9
+#VIP_SECOND_PIXEL = $81357971
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

@@ -364,16 +364,9 @@ Procedure.i avkImageBlitFeatures(format.i)
   ProcedureReturn 0
 EndProcedure
 
-Procedure.i avkRgba8Integer(format.i)
-  Select format
-    Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32
-      ProcedureReturn 1
-  EndSelect
-  ProcedureReturn 0
-EndProcedure
-
-Procedure.i avkR32Integer(format.i)
-  ProcedureReturn Bool(format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT)
+; All four RGBA8 integer formats store R in the least significant byte.
+Procedure.i avkPackRgba8Integer(*color)
+  ProcedureReturn (avkU32(*color) & 255) | ((avkU32(*color+4) & 255)<<8) | ((avkU32(*color+8) & 255)<<16) | ((avkU32(*color+12) & 255)<<24)
 EndProcedure
 
 Procedure.i avkImageAspect(format.i)
@@ -408,6 +401,7 @@ Procedure.i avkImageFormatAvailable(format.i)
 EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
+  If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET) : EndIf
   If avkR32Integer(format) : ProcedureReturn avkImageFormatAvailable(format) : EndIf
   If format = #VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
   ProcedureReturn Bool(avkImageStorageFormat(format) = #VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT) <> 0)
@@ -422,7 +416,7 @@ EndProcedure
 
 Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
   *target\depth = 0 : *target\integerFormat = 0
-  If avkR32Integer(avkImgFormat[img]) : *target\integerFormat = avkImgFormat[img] : EndIf
+  If avkIntegerColorClass(avkImgFormat[img]) : *target\integerFormat = avkImgFormat[img] : EndIf
   *target\memoryFormat = avkImgBackendLayout[img]
   *target\paddedHeight = avkImgPaddedH[img]
   *target\swapRedBlue = Bool(avkImageStorageFormat(avkImgFormat[img]) = #VK_FORMAT_R8G8B8A8_UNORM)

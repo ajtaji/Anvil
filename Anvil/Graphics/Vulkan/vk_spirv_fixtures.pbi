@@ -535,12 +535,12 @@ Procedure.i vtpBuildFragCoordFs()
   ProcedureReturn vtpN*4
 EndProcedure
 
-Procedure.i vtpBuildIntegerTargetFs(signedness.i)
+Procedure.i vtpBuildIntegerTargetFsValues(signedness.i,firstValue.i,secondValue.i)
   vtpFsBTypedHeader(21,signedness,0)
   vtpIns(#VTP_OpTypeBool,1) : vtpW(13)
   vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(14) : vtpW(0)
-  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(15) : vtpW($FEDCBA98)
-  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(16) : vtpW($1234ABCD)
+  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(15) : vtpW(firstValue)
+  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(16) : vtpW(secondValue)
   vtpIns(#VTP_OpFunction,4) : vtpW(1) : vtpW(9) : vtpW(0) : vtpW(2)
   vtpIns(#VTP_OpLabel,1) : vtpW(10)
   vtpIns(#VTP_OpLoad,3) : vtpW(4) : vtpW(11) : vtpW(7)
@@ -550,6 +550,10 @@ Procedure.i vtpBuildIntegerTargetFs(signedness.i)
   vtpIns(#VTP_OpStore,2) : vtpW(8) : vtpW(19)
   vtpIns(#VTP_OpReturn,0) : vtpIns(#VTP_OpFunctionEnd,0)
   ProcedureReturn vtpN*4
+EndProcedure
+
+Procedure.i vtpBuildIntegerTargetFs(signedness.i)
+  ProcedureReturn vtpBuildIntegerTargetFsValues(signedness,$FEDCBA98,$1234ABCD)
 EndProcedure
 
 Procedure.i vtpEmitFsB(integerCompare.i)

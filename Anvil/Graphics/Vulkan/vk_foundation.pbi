@@ -272,6 +272,7 @@ EndProcedure
 #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER = $400000000000
 #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER = $800000000000
 #ANVIL_VK_CAP_TIMESTAMP = $1000000000000
+#ANVIL_VK_CAP_RGBA8_INTEGER_TARGET = $2000000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -544,7 +545,7 @@ Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   paddedHeight.l       ; texels, as returned by the image planner
   memoryFormat.w       ; backend-owned, zero for linear storage
   swapRedBlue.a        ; swap attachment load and store channels
-  integerFormat.a      ; zero or VK_FORMAT_R32_UINT / VK_FORMAT_R32_SINT
+  integerFormat.a      ; zero for normalized color, otherwise the integer VkFormat
   *depth.AnvilVkBackendDepthTarget
 EndStructure
 
@@ -923,6 +924,28 @@ EndProcedure
 ; Read a uint32_t member without the sign of PeekL's signed 32-bit load
 ; leaking into a 64-bit comparison. VK_QUEUE_FAMILY_IGNORED is $FFFFFFFF
 ; and must compare equal to the constant of the same name.
+Procedure.i avkRgba8Integer(format.i)
+  Select format
+    Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+      ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i avkR32Integer(format.i)
+  ProcedureReturn Bool(format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT)
+EndProcedure
+
+Procedure.i avkIntegerColorClass(format.i)
+  Select format
+    Case #VK_FORMAT_R32_SINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+      ProcedureReturn #VK_FORMAT_R32_SINT
+    Case #VK_FORMAT_R32_UINT,#VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32
+      ProcedureReturn #VK_FORMAT_R32_UINT
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkU32(*p)
   ProcedureReturn PeekL(*p) & $FFFFFFFF
 EndProcedure

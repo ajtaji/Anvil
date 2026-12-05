@@ -2464,9 +2464,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
   If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
     avkOpColor[o]=avkU32(*pColor)
   ElseIf avkRgba8Integer(avkImgFormat[s])
-    ; The clear union holds one 32-bit integer per channel. All four formats
-    ; store R in the low byte of a little-endian texel.
-    avkOpColor[o]=(avkU32(*pColor) & 255) | ((avkU32(*pColor+4) & 255)<<8) | ((avkU32(*pColor+8) & 255)<<16) | ((avkU32(*pColor+12) & 255)<<24)
+    avkOpColor[o]=avkPackRgba8Integer(*pColor)
   Else
     red = avkUnorm8FromF32Bits(avkU32(*pColor))
     green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))

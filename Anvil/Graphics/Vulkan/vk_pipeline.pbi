@@ -2581,8 +2581,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     If avkRpColorIndex[rp]>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor) : EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
-    If avkShIntegerFormat[fs] <> 0 Or avkR32Integer(avkRpFormat[rp])
-      If avkShIntegerFormat[fs] <> avkRpFormat[rp] Or blendMode <> #ANVIL_VK_BLEND_DISABLED
+    Define attachmentClass.i=avkIntegerColorClass(avkRpFormat[rp])
+    If avkShIntegerFormat[fs] <> 0 Or attachmentClass
+      If avkShIntegerFormat[fs] <> attachmentClass Or blendMode <> #ANVIL_VK_BLEND_DISABLED
         ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
       EndIf
     EndIf
@@ -3229,6 +3230,8 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   If *pClearValues And avkRpColorIndex[rp]>=0 : *pClearValues=*pClearValues+avkRpColorIndex[rp]*16 : EndIf
   If avkRpColorIndex[rp]<0 Or avkRpLoadColor[rp] <> 0
     avkCbClearWord[c] = 0
+  ElseIf avkRgba8Integer(avkRpFormat[rp])
+    avkCbClearWord[c] = avkPackRgba8Integer(*pClearValues)
   ElseIf avkR32Integer(avkRpFormat[rp])
     avkCbClearWord[c] = avkU32(*pClearValues)
   Else
@@ -3283,6 +3286,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
         ProcedureReturn #ANVIL_VK_ERR_ARGS
       EndIf
       whole=Bool(avkCbDrawCount[parent]=0 And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
+      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
     If kind=#ANVIL_VK_RENDER_OP_DRAW
       pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
@@ -3363,7 +3367,9 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   If *attachment\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment<>0 Or avkRpSignature[rp]\format=0
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The clear must name a color or depth attachment of this subpass.") : ProcedureReturn
   EndIf
-  If avkR32Integer(avkRpSignature[rp]\format)
+  If avkRgba8Integer(avkRpSignature[rp]\format)
+    bgra = avkPackRgba8Integer(@*attachment\clearValue[0])
+  ElseIf avkR32Integer(avkRpSignature[rp]\format)
     bgra = avkU32(*attachment + 8)
   Else
     red = avkUnorm8FromF32Bits(avkU32(*attachment + 8))
@@ -3377,7 +3383,8 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbLoadColor[c] = 0
     ProcedureReturn
   EndIf
-  If (avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0
+  ; A secondary full clear may fold into the parent load operation on an odd target.
+  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1)
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires even framebuffer dimensions for an ordered rectangle clear (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf

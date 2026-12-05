@@ -5321,6 +5321,8 @@ EndProcedure
 #V3D_OFMT_R32UI        = 17
 #V3D_OFMT_RGBA8        = 27   ; :254
 #V3D_OFMT_RGB8         = 28   ; :255
+#V3D_OFMT_RGBA8I       = 31
+#V3D_OFMT_RGBA8UI      = 34
 #V3D_OFMT_S8           = 44   ; :269
 
 ; Internal Type, v3d_packet.xml:123-133, and Internal BPP, :135-139.
@@ -7149,6 +7151,8 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i V3dInternalTypeFor(outFmt.i)
   Select outFmt
+    Case #V3D_OFMT_RGBA8I : ProcedureReturn #V3D_ITYPE_8I
+    Case #V3D_OFMT_RGBA8UI : ProcedureReturn #V3D_ITYPE_8UI
     Case #V3D_OFMT_R32I : ProcedureReturn #V3D_ITYPE_32I
     Case #V3D_OFMT_R32UI : ProcedureReturn #V3D_ITYPE_32UI
     Case #V3D_OFMT_RGBA8
@@ -7168,7 +7172,7 @@ EndProcedure
 
 Procedure.i V3dInternalBppFor(outFmt.i)
   Select outFmt
-    Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI : ProcedureReturn #V3D_IBPP_32
+    Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI, #V3D_OFMT_RGBA8I, #V3D_OFMT_RGBA8UI : ProcedureReturn #V3D_IBPP_32
     Case #V3D_OFMT_RGBA8
       ProcedureReturn #V3D_IBPP_32     ; format_table.c:234
     Case #V3D_OFMT_RGB8
@@ -7186,7 +7190,7 @@ EndProcedure
 ; clamps to INT, everything else does not clamp.
 Procedure.i V3dRtClampFor(outFmt.i)
   Select outFmt
-    Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI : ProcedureReturn #V3D_RTCLAMP_INT
+    Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI, #V3D_OFMT_RGBA8I, #V3D_OFMT_RGBA8UI : ProcedureReturn #V3D_RTCLAMP_INT
     Case #V3D_OFMT_SRGB8_ALPHA8
       ProcedureReturn #V3D_RTCLAMP_NORM
     Case #V3D_OFMT_RGBA8
@@ -7895,7 +7899,7 @@ Procedure.i V3dRenderLoadColor(on.i)
     v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If on<>0
-    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or (v3d_rtOutFmt<>#V3D_OFMT_RGBA8 And v3d_rtOutFmt<>#V3D_OFMT_R32I And v3d_rtOutFmt<>#V3D_OFMT_R32UI)
+    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or (v3d_rtOutFmt<>#V3D_OFMT_RGBA8 And V3dRtClampFor(v3d_rtOutFmt)<>#V3D_RTCLAMP_INT)
       v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
   EndIf

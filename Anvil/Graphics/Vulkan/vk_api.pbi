@@ -203,6 +203,12 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkRgba8Integer(format) And avkImageFormatAvailable(format)
     *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
     *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
+    If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw()
+      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+      If avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT
+        *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+      EndIf
+    EndIf
     ProcedureReturn
   EndIf
   If avkPackedDepthFormat(format) And avkImageFormatAvailable(format)

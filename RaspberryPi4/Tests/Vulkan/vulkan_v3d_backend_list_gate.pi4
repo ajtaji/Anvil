@@ -24,6 +24,8 @@ XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 #V3D_MEMFMT_UIF_NO_XOR = 4
 #V3D_OFMT_R32UI = 17
 #V3D_OFMT_R32I = 14
+#V3D_OFMT_RGBA8I = 31
+#V3D_OFMT_RGBA8UI = 34
 #DSP_DMA_LINKED = 0
 #NEON_ERR_LIST = 12
 #NEON_ERR_RECORDS = 8
@@ -208,9 +210,6 @@ Procedure.i V3dClError() : ProcedureReturn gateClError : EndProcedure
 Procedure.i Neon_Ready() : ProcedureReturn gateReady : EndProcedure
 ; This fixture submits raster BGRA draw lists. Treat entry into other
 ; hardware paths as an observable error so they cannot produce a passing draw.
-Procedure.i avkR32Integer(format.i)
-  ProcedureReturn Bool(format=#VK_FORMAT_R32_UINT Or format=#VK_FORMAT_R32_SINT)
-EndProcedure
 Procedure.i V3dRenderBegin(w.i,h.i,format.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
 Procedure.i V3dRenderTarget(base.i,bytes.i,format.i,stride.i,swap.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
 #V3D_OFMT_D16 = 42

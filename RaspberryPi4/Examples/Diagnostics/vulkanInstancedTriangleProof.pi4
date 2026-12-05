@@ -45,7 +45,11 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   #VIP_TARGET_PITCH = 0
 CompilerElse
   CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
-    #VIP_CLEAR = $813579AB
+    CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+      #VIP_CLEAR = $81357914
+    CompilerElse
+      #VIP_CLEAR = $813579AB
+    CompilerEndIf
   CompilerElse
     CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
       #VIP_CLEAR = $404080BF
@@ -596,7 +600,11 @@ CompilerElseIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
   CompilerIf Defined(VIP_FRAG_COORD, #PB_Constant)
     fsBytes = vtpBuildFragCoordFs()
   CompilerElse
-    fsBytes = vtpBuildIntegerTargetFs(#VIP_INTEGER_TARGET)
+    CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+      fsBytes = vtpBuildIntegerTargetFsValues(#VIP_INTEGER_TARGET,#VIP_RED_VALUE,113)
+    CompilerElse
+      fsBytes = vtpBuildIntegerTargetFs(#VIP_INTEGER_TARGET)
+    CompilerEndIf
   CompilerEndIf
 CompilerElseIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
   fsBytes = vtpEmitFsB(1)
@@ -683,6 +691,9 @@ CompilerEndIf
   ms\rasterizationSamples = #VK_SAMPLE_COUNT_1_BIT
   cba\blendEnable = #VK_FALSE
   cba\colorWriteMask = #VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT
+CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+  cba\colorWriteMask = #VK_COLOR_COMPONENT_R_BIT
+CompilerEndIf
   cb\sType = #VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO
   cb\attachmentCount = 1 : cb\pAttachments = @cba
   gp\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -786,7 +797,11 @@ CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
   vipClear[0]=$3E800000 : vipClear[1]=$3F000000 : vipClear[2]=$3F400000 : vipClear[3]=$3E800000
 CompilerEndIf
 CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
-  vipClear[0] = #VIP_CLEAR
+  CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+    vipClear[0]=20 : vipClear[1]=121 : vipClear[2]=53 : vipClear[3]=#VIP_CLEAR_ALPHA
+  CompilerElse
+    vipClear[0] = #VIP_CLEAR
+  CompilerEndIf
 CompilerEndIf
   rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb

@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -327,7 +327,7 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   *plan\bytes = 0 : *plan\alignment = 0 : *plan\rowPitch = 0
   *plan\backendLayout = 0 : *plan\paddedWidth = 0 : *plan\paddedHeight = 0
   If format <> #VK_FORMAT_B8G8R8A8_UNORM And format <> #VK_FORMAT_R8G8B8A8_UNORM And format <> #VK_FORMAT_R32_SFLOAT And avkR32Integer(format) = 0 And avkRgba8Integer(format) = 0 And format <> #VK_FORMAT_D16_UNORM And avkPackedDepthFormat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If avkRgba8Integer(format) And (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If avkRgba8Integer(format) And (usage & (~(#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkR32Integer(format) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If width < 1 Or height < 1 Or width > avkBackendMaxImageDimension2D() Or height > avkBackendMaxImageDimension2D()
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
@@ -459,14 +459,20 @@ Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVk
   EndIf
   rc = NeonHardwareRebindSurface(base,w,h,pitch,bytes,#V3D_OFMT_RGBA8,0)
   If rc <> #NEON_OK : ProcedureReturn rc : EndIf
-  ; R32 integer targets have the same tile dimensions and pool requirements
-  ; as RGBA8. Keep the registered pools and select the typed TLB load/store.
-  If avkR32Integer(*target\integerFormat)
-    Define outputFormat.i = #V3D_OFMT_R32UI
-    If *target\integerFormat = #VK_FORMAT_R32_SINT : outputFormat = #V3D_OFMT_R32I : EndIf
+  ; Integer targets use the same tile geometry and registered pools as RGBA8.
+  ; Set the typed load and store format before installing the actual surface.
+  If *target\integerFormat
+    Define outputFormat.i
+    Select *target\integerFormat
+      Case #VK_FORMAT_R32_SINT : outputFormat=#V3D_OFMT_R32I
+      Case #VK_FORMAT_R32_UINT : outputFormat=#V3D_OFMT_R32UI
+      Case #VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32 : outputFormat=#V3D_OFMT_RGBA8I
+      Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32 : outputFormat=#V3D_OFMT_RGBA8UI
+      Default : ProcedureReturn #NEON_ERR_ARGS
+    EndSelect
     If V3dRenderBegin(w,h,outputFormat) <> #V3D_OK : ProcedureReturn #NEON_ERR_GEOMETRY : EndIf
   EndIf
-  If avkR32Integer(*target\integerFormat) Or *target\memoryFormat<>#V3D_MEMFMT_RASTER Or *target\swapRedBlue
+  If *target\integerFormat Or *target\memoryFormat<>#V3D_MEMFMT_RASTER Or *target\swapRedBlue
     If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue) <> #V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
   EndIf
   Define *depth.AnvilVkBackendDepthTarget=*target\depth
@@ -1158,6 +1164,7 @@ EndProcedure
 ; R/B swap is applied later during tile load/store. R32 has one logical lane.
 Procedure.i avkV3dColorWriteMask(*draw.AnvilVkBackendDraw)
   Define m.i=*draw\disabledColorComponents
+  If avkRgba8Integer(*draw\targetLayout\integerFormat) : ProcedureReturn m : EndIf
   If avkR32Integer(*draw\targetLayout\integerFormat)
     If m & #VK_COLOR_COMPONENT_R_BIT : ProcedureReturn 15 : EndIf
     ProcedureReturn 0
@@ -2185,7 +2192,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
       ProcedureReturn avkBackendRefuseBeforeLaunch(rc)
     EndIf
     If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT Or *d\sampleMask <> 0 : liveDraws = liveDraws + 1 : EndIf
-    If avkR32Integer(*first\targetLayout\integerFormat)
+    If *first\targetLayout\integerFormat
       If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
         integerRects = 1
       ElseIf *d\sampleMask <> 0

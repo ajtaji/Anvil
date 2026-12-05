@@ -71,6 +71,10 @@ Procedure.i Main()
 
   ; A non-tile-aligned surface must round outward, never truncate the right
   ; or bottom edge.
+  Vkb(V3dRenderPlanBuild(255, 255, #V3D_OFMT_RGBA8I, 1, 0, 0, @plan) = #V3D_OK)
+  Vkb(plan\internalType = #V3D_ITYPE_8I And plan\internalBpp = #V3D_IBPP_32 And plan\clamp = #V3D_RTCLAMP_INT)
+  Vkb(V3dRenderPlanBuild(255, 255, #V3D_OFMT_RGBA8UI, 1, 0, 0, @plan) = #V3D_OK)
+  Vkb(plan\internalType = #V3D_ITYPE_8UI And plan\internalBpp = #V3D_IBPP_32 And plan\clamp = #V3D_RTCLAMP_INT)
   Vkb(V3dRenderPlanBuild(257, 193, #V3D_OFMT_RGBA8, 1, 0, 0, @plan) = #V3D_OK)
   Vkb(plan\tilesX = 5 And plan\tilesY = 4)
   Vkb(plan\frameSupertilesW = 5 And plan\frameSupertilesH = 4)
@@ -162,7 +166,7 @@ Procedure.i Main()
   ; is refused rather than attempted.
   Vkb(avkBackendRowPitchFor(64) = 256)
   Vkb(avkBackendClearSupported($00200000, 16384, 64, 64, 256) = #VK_ERROR_DEVICE_LOST)
-  Vkb(avkBackendSubmitClear($00200000, 16384, 64, 64, 256, $FF112233) < 0)
+  Vkb(avkBackendSubmitClear($00200000, 16384, 64, 64, 256, $FF112233, 0) < 0)
   Vkb(avkBackendLastNativeError() = #VK_ERROR_DEVICE_LOST)
   Vkb(avkBackendJobs() = 0)
 
