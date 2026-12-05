@@ -1,3 +1,6 @@
+Global Dim avkBatchBoundaries.AnvilVkSemaphoreBoundary[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+Global avkBatchBoundaryCount.i, avkBatchPublished.i, avkBatchRetired.i
+
 ; Ordered primary command buffers share a submission fence and semaphore transaction.
 ; The pending suffix owns its recorded dependencies. Each member acquires its
 ; execution references when it reaches the head of the queue.
@@ -74,12 +77,13 @@ Procedure avkBatchClear()
   If avkBatchScratch : avkInternalFree(avkBatchScratch) : EndIf
   avkBatchScratch=0 : avkBatchCurrent=0 : avkBatchNext=0 : avkBatchCount=0
   avkBatchQueue=0 : avkBatchFence=0 : avkBatchSemaphores=0
+  avkBatchBoundaryCount=0 : avkBatchPublished=0 : avkBatchRetired=0
 EndProcedure
 
 Procedure.i avkBatchAbort(rc.i)
   Define i.i,c.i,d.i
   If avkFlightQuarantined : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
-  If avkBatchNext>1 Or rc=#VK_ERROR_DEVICE_LOST
+  If avkBatchNext>1 Or avkBatchRetired Or rc=#VK_ERROR_DEVICE_LOST
     d=avkQueueDev[avkQueueSlot(avkBatchQueue)]
     avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d])
     rc=#VK_ERROR_DEVICE_LOST
@@ -100,8 +104,22 @@ Procedure.i avkBatchAbort(rc.i)
 EndProcedure
 
 Procedure.i avkBatchAdvance()
-  Define c.i,handle.i,rc.i
+  Define c.i,handle.i,rc.i,t.i
   While avkFlightActive=0
+    If avkBatchBoundaryCount
+      t=avkSemaphoreReservationSlot(avkBatchSemaphores)
+      If t=0 : ProcedureReturn avkBatchAbort(#VK_ERROR_DEVICE_LOST) : EndIf
+      While avkBatchPublished<avkBatchBoundaryCount
+        If avkBatchBoundaries[avkBatchPublished]\command>avkBatchNext : Break : EndIf
+        avkSemaphoreExecuteOp(t,avkBatchPublished)
+        avkBatchPublished=avkBatchPublished+1
+      Wend
+      While avkBatchRetired<avkBatchPublished
+        If avkBatchBoundaries[avkBatchRetired]\batchEnd>avkBatchNext : Break : EndIf
+        avkSemaphoreFinishBatchOp(t,avkBatchRetired)
+        avkBatchRetired=avkBatchRetired+1
+      Wend
+    EndIf
     If avkBatchCurrent And avkBatchRemaining[avkBatchCurrent]>0
       avkCmdState[avkBatchCurrent]=#ANVIL_VK_CB_PENDING
     EndIf
@@ -125,7 +143,7 @@ Procedure.i avkBatchAdvance()
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i)
+Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,boundaryCount.i,*boundaries.AnvilVkSemaphoreBoundary)
   Define q.i=avkQueueSlot(queue),d.i,c.i,i.i,k.i,img.i,layout.i,rc.i,f.i
   Define Dim seen.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
   If q=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
@@ -168,6 +186,14 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i)
       If f : avkFenceRelease(f) : EndIf
       avkBatchClear() : ProcedureReturn rc
     EndIf
+  EndIf
+  If boundaryCount
+    For i=0 To boundaryCount-1
+      avkBatchBoundaries[i]\command=*boundaries\command : avkBatchBoundaries[i]\batchEnd=*boundaries\batchEnd
+      *boundaries=*boundaries+SizeOf(AnvilVkSemaphoreBoundary)
+    Next
+    avkBatchBoundaryCount=boundaryCount
+    avkSemaphoreStartSequence(avkSemaphoreReservationSlot(reservation))
   EndIf
   avkSubmitCount=avkSubmitCount+1
   avkBatchFence=f : avkBatchSemaphores=reservation : avkBatchQueue=queue : avkBatchCount=count

@@ -1,7 +1,8 @@
 ; Compute operations for the signed CTS endpoint. The wire encodes Vulkan
 ; handles and scalar values. All Vulkan pointers reference local storage.
 Global Dim cqShaderWords.l[#ANVIL_SPV_MAX_WORDS]
-Global Dim cqBatchOperands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+2*#ANVIL_VK_MAX_SEMAPHORE_OPS]
+Global Dim cqBatchOperands.i[2*#ANVIL_VK_MAX_COMMAND_BUFFERS+2*#ANVIL_VK_MAX_SEMAPHORE_OPS]
+Global cqBatchOp.i
 Global cqBatchCommands.i,cqBatchSynchronization.i
 Global cqBatchQueue.i,cqBatchFence.i,cqBatchCount.i,cqBatchOffset.i
 Global cqShaderBytes.i
@@ -24,7 +25,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   If (op>=48 And op<=53) Or op=58 Or op=126 Or (op>=122 And op<=124)
     c=avkCmdSlot(token)
     If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
-  ElseIf op=56 Or op=115 Or op=125
+  ElseIf op=56 Or op=115 Or op=125 Or op=130
     If token=0 Or token<>cqQueue : ProcedureReturn -1 : EndIf
   ElseIf token<>cqDevice
     ProcedureReturn -1
@@ -40,7 +41,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 56
       If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
       total=n
-    Case 124,125 : total=n
+    Case 124,125,130 : total=n
     Case 57
       If n<3 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
@@ -178,33 +179,56 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       semInfo\sType=#VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO : semInfo\flags=PeekL(data)
       rc=vkCreateSemaphore(token,@semInfo,0,@obj) : bytes=8
     Case 129 : vkDestroySemaphore(token,PeekI(data),0)
-    Case 125
-      Define commands.i=PeekL(req+16) & $FFFFFFFF, sync.i=PeekL(req+24) & $FFFFFFFF
-      Define waits.i=sync & 255,signals.i=sync>>8
+    Case 125,130
+      Define fieldB.i=PeekL(req+16) & $FFFFFFFF, fieldD.i=PeekL(req+24) & $FFFFFFFF
+      Define commands.i, waits.i, signals.i, groups.i, g.i, pos.i, packed.i, allCommands.i, allSemaphores.i, stagePos.i
       Define Dim stages.l[#ANVIL_VK_MAX_SEMAPHORE_OPS]
-      part=PeekL(req+20) & $FFFFFFFF : total=commands+2*waits+signals
-      If commands>#ANVIL_VK_MAX_COMMAND_BUFFERS Or waits+signals>#ANVIL_VK_MAX_SEMAPHORE_OPS Or part<1 Or part>27 Or n+part>total : ProcedureReturn -1 : EndIf
+      Define Dim infos.VkSubmitInfo[#ANVIL_VK_MAX_COMMAND_BUFFERS]
+      part=PeekL(req+20) & $FFFFFFFF
+      If op=130
+        groups=fieldD : total=fieldB
+        If groups<2 Or groups>#ANVIL_VK_MAX_COMMAND_BUFFERS Or total<groups Or total>groups+#ANVIL_VK_MAX_COMMAND_BUFFERS+2*#ANVIL_VK_MAX_SEMAPHORE_OPS : ProcedureReturn -1 : EndIf
+      Else
+        groups=1 : commands=fieldB : waits=fieldD & 255 : signals=fieldD>>8
+        If commands>#ANVIL_VK_MAX_COMMAND_BUFFERS Or waits+signals>#ANVIL_VK_MAX_SEMAPHORE_OPS : ProcedureReturn -1 : EndIf
+        total=commands+2*waits+signals
+      EndIf
+      If part<1 Or part>27 Or n+part>total : ProcedureReturn -1 : EndIf
       If n=0
         cqBatchOffset=0 : cqBatchCount=total : cqBatchQueue=token : cqBatchFence=PeekI(data)
-        cqBatchCommands=commands : cqBatchSynchronization=sync
+        cqBatchOp=op : cqBatchCommands=fieldB : cqBatchSynchronization=fieldD
       EndIf
-      If n<>cqBatchOffset Or total<>cqBatchCount Or commands<>cqBatchCommands Or sync<>cqBatchSynchronization Or token<>cqBatchQueue Or PeekI(data)<>cqBatchFence : ProcedureReturn -1 : EndIf
+      If n<>cqBatchOffset Or op<>cqBatchOp Or total<>cqBatchCount Or fieldB<>cqBatchCommands Or fieldD<>cqBatchSynchronization Or token<>cqBatchQueue Or PeekI(data)<>cqBatchFence : ProcedureReturn -1 : EndIf
       For i=0 To part-1 : cqBatchOperands[n+i]=PeekI(data+8+i*8) : Next
       cqBatchOffset=n+part
       If cqBatchOffset=total
         cqBatchCount=0 : cqBatchOffset=0
-        submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=commands
-        If commands : submit\pCommandBuffers=@cqBatchOperands[0] : EndIf
-        If waits
-          For i=0 To waits-1
-            If cqBatchOperands[commands+waits+i] & (~$FFFFFFFF) : ProcedureReturn -1 : EndIf
-            stages[i]=cqBatchOperands[commands+waits+i]
-          Next
-          submit\waitSemaphoreCount=waits : submit\pWaitSemaphores=@cqBatchOperands[commands] : submit\pWaitDstStageMask=@stages[0]
-        EndIf
-        If signals : submit\signalSemaphoreCount=signals : submit\pSignalSemaphores=@cqBatchOperands[commands+2*waits] : EndIf
+        For g=0 To groups-1
+          If op=130
+            If pos>=total : ProcedureReturn -1 : EndIf
+            packed=cqBatchOperands[pos] : pos=pos+1
+            If packed & (~$FFFFFF) : ProcedureReturn -1 : EndIf
+            commands=packed & 255 : waits=(packed>>8) & 255 : signals=packed>>16
+          EndIf
+          allCommands=allCommands+commands : allSemaphores=allSemaphores+waits+signals
+          If allCommands>#ANVIL_VK_MAX_COMMAND_BUFFERS Or allSemaphores>#ANVIL_VK_MAX_SEMAPHORE_OPS Or pos+commands+2*waits+signals>total : ProcedureReturn -1 : EndIf
+          infos[g]\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : infos[g]\commandBufferCount=commands
+          If commands : infos[g]\pCommandBuffers=@cqBatchOperands[pos] : pos=pos+commands : EndIf
+          If waits
+            infos[g]\waitSemaphoreCount=waits : infos[g]\pWaitSemaphores=@cqBatchOperands[pos] : pos=pos+waits
+            infos[g]\pWaitDstStageMask=@stages[stagePos]
+            For i=0 To waits-1
+              If cqBatchOperands[pos] & (~$FFFFFFFF) : ProcedureReturn -1 : EndIf
+              stages[stagePos]=cqBatchOperands[pos] : stagePos=stagePos+1 : pos=pos+1
+            Next
+          EndIf
+          If signals
+            infos[g]\signalSemaphoreCount=signals : infos[g]\pSignalSemaphores=@cqBatchOperands[pos] : pos=pos+signals
+          EndIf
+        Next
+        If pos<>total : ProcedureReturn -1 : EndIf
         done=V3dCsdDoneAfter()
-        rc=vkQueueSubmit(token,1,@submit,cqBatchFence)
+        rc=vkQueueSubmit(token,groups,@infos[0],cqBatchFence)
         PokeL(#CQ_REPORT+100,PeekL(#CQ_REPORT+100)+1)
         PokeL(#CQ_REPORT+104,PeekL(#CQ_REPORT+104)+((V3dCsdDoneAfter()-done) & $FF))
       EndIf

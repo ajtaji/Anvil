@@ -14,7 +14,8 @@ Procedure ParentProofReset()
  For n=1 To #ANVIL_VK_WSI_MAX_SURFACES : avkWsiSurfLive[n]=0 : Next
  For n=1 To #ANVIL_VK_WSI_MAX_SWAPCHAINS : avkWsiSwapLive[n]=0 : Next
  For n=0 To (#ANVIL_VK_WSI_MAX_SWAPCHAINS+1)*#ANVIL_VK_WSI_MAX_IMAGES-1 : avkWsiSwapImageState[n]=0 : Next
- For n=1 To #ANVIL_VK_MAX_SEMAPHORES : avkSemLive[n]=0 : Next
+ For n=1 To avkSemHighWater : avkSemLive[n]=0 : Next
+ avkSemHighWater=0 : avkSemFreeHead=0
  avkFlightActive=0 : avkFlightQuarantined=0
  avkTbHeapBase=$6200000 : avkTbHeapBytes=$100000
  ti=0 : tp=0 : td=0 : provider=0 : surface=0 : chain=0
@@ -60,7 +61,7 @@ Procedure.i Main(services.i)
  ParentProofReset() : rc=ParentProofSetup(1) : If rc<>0 : ProcedureReturn 101 : EndIf
  avkFlightActive=1 : rc=AnvilVkInstanceDestroy(ti) : ParentProofRecord(1,rc)
  ParentProofReset() : rc=ParentProofSetup(1) : rc=ParentProofSource(1) : If rc<>0 : ProcedureReturn 102 : EndIf
- avkSemLive[1]=1 : avkSemDev[1]=1 : avkSemDevGen[1]=avkTokenGen(td)
+ rc=avkSemaphoreCreate(td,0,@other) : If rc<>0 : ProcedureReturn 104 : EndIf
  rc=AnvilVkDeviceDestroy(td) : ParentProofRecord(2,rc)
  ParentProofReset() : rc=ParentProofSetup(0) : rc=ParentProofSource(0) : If rc<>0 : ProcedureReturn 103 : EndIf
  rc=AnvilVkInstanceDestroy(ti) : ParentProofRecord(3,rc)

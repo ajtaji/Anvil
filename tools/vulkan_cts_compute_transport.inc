@@ -254,30 +254,40 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreat
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence)
 {
-    require(count == 0 || (count == 1 && info && info->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO &&
-            !info->pNext && (!info->waitSemaphoreCount || (info->pWaitSemaphores && info->pWaitDstStageMask)) &&
-            (!info->signalSemaphoreCount || info->pSignalSemaphores) &&
-            (!info->commandBufferCount || info->pCommandBuffers)),
-            "unsupported queue submit");
+    require(!count || info, "missing queue submit info");
+    if (count > 32)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    uint64_t operands[96];
+    uint32_t total = 0, command_total = 0, semaphore_total = 0;
+    for (uint32_t g = 0; g < count; ++g) {
+        const VkSubmitInfo *group = &info[g];
+        uint32_t commands = group->commandBufferCount, waits = group->waitSemaphoreCount, signals = group->signalSemaphoreCount;
+        require(group->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO && !group->pNext &&
+                (!commands || group->pCommandBuffers) && (!waits || (group->pWaitSemaphores && group->pWaitDstStageMask)) &&
+                (!signals || group->pSignalSemaphores), "unsupported queue submit info");
+        if (commands > 32 - command_total || waits > 16 - semaphore_total || signals > 16 - semaphore_total - waits)
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        command_total += commands;
+        semaphore_total += waits + signals;
+        if (count > 1)
+            operands[total++] = commands | (waits << 8) | (signals << 16);
+        for (uint32_t i = 0; i < commands; ++i)
+            operands[total++] = TOKEN(group->pCommandBuffers[i]);
+        for (uint32_t i = 0; i < waits; ++i)
+            operands[total++] = TOKEN(group->pWaitSemaphores[i]);
+        for (uint32_t i = 0; i < waits; ++i)
+            operands[total++] = group->pWaitDstStageMask[i];
+        for (uint32_t i = 0; i < signals; ++i)
+            operands[total++] = TOKEN(group->pSignalSemaphores[i]);
+    }
     for (struct mapping *m = active_maps; m; m = m->next)
         copy_mapping(m, 0, m->size, 1);
-    if (!count || (!info->commandBufferCount && !info->waitSemaphoreCount && !info->signalSemaphoreCount))
+    if (!total)
         return compute_call(QUEUE_SUBMIT, TOKEN(queue), NULL, 0, WORDS(0, TOKEN(fence), count));
-    if (info->commandBufferCount > 1 || info->waitSemaphoreCount || info->signalSemaphoreCount) {
-        uint32_t commands = info->commandBufferCount, waits = info->waitSemaphoreCount, signals = info->signalSemaphoreCount;
-        if (commands > 32 || waits > 16 || signals > 16 - waits)
-            return VK_ERROR_OUT_OF_HOST_MEMORY;
-        uint64_t operands[64];
-        for (uint32_t i = 0; i < commands; ++i)
-            operands[i] = TOKEN(info->pCommandBuffers[i]);
-        for (uint32_t i = 0; i < waits; ++i) {
-            operands[commands + i] = TOKEN(info->pWaitSemaphores[i]);
-            operands[commands + waits + i] = info->pWaitDstStageMask[i];
-        }
-        for (uint32_t i = 0; i < signals; ++i)
-            operands[commands + 2 * waits + i] = TOKEN(info->pSignalSemaphores[i]);
-        uint32_t total = commands + 2 * waits + signals;
-        struct request req = {.operation = QUEUE_COMMAND_BATCH, .handle = TOKEN(queue), .b = commands, .d = waits | (signals << 8)};
+    if (count > 1 || command_total > 1 || semaphore_total) {
+        struct request req = {.operation = count > 1 ? QUEUE_SUBMIT_INFOS : QUEUE_COMMAND_BATCH, .handle = TOKEN(queue)};
+        req.b = count > 1 ? total : command_total;
+        req.d = count > 1 ? count : info->waitSemaphoreCount | (info->signalSemaphoreCount << 8);
         memcpy(req.data, &fence, sizeof(fence));
         const uint32_t per_packet = (sizeof(req.data) - sizeof(fence)) / sizeof(uint64_t);
         for (uint32_t offset = 0; offset < total; offset += req.c) {

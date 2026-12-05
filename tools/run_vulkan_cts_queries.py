@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -132,6 +132,8 @@ def main():
             group = f"dEQP-VK.api.copy_and_blit.core.image_to_image.all_formats.depth_stencil.{fmt}_{fmt}."
             cases.extend(group + src + "_" + dst for src in ("optimal", "general") for dst in ("optimal", "general"))
             cases.append(f"dEQP-VK.api.image_clearing.core.clear_depth_stencil_image.single_layer.{fmt}")
+    elif args.suite == "semaphores":
+        cases = ["dEQP-VK.synchronization.basic.semaphore." + name for name in ("one_queue", "chain")]
     elif args.suite == "fences-events":
         group = "dEQP-VK.synchronization.basic."
         cases = [group + "fence." + name for name in ("one", "multi", "empty_submit", "multi_waitall_false")]
@@ -186,7 +188,7 @@ def main():
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
                                f"--deqp-log-filename={log}"], env=env, cwd=deqp.parent,
-                              stdout=console, stderr=subprocess.STDOUT, timeout=300)
+                              stdout=console, stderr=subprocess.STDOUT, timeout=1800 if args.suite == "semaphores" else 300)
     if proc.returncode != 0:
         raise ValueError(f"CTS process exited {proc.returncode}, see {out / 'run.log'}")
     console_text = (out / "run.log").read_text(encoding="utf-8")
@@ -272,6 +274,11 @@ def main():
         if not board or tuple(map(int, board.groups())) != expected + (4, regions):
             raise ValueError("blit result lacks the expected board submissions and V3D completions")
         print(board.group(0))
+    if args.suite == "semaphores" and counts["Pass"] == len(cases):
+        calls = re.search(r"^Anvil compute calls: .*?, (\d+) submits, (\d+) fence waits$", console_text, re.MULTILINE)
+        if not calls or tuple(map(int, calls.groups())) != (32770, 2):
+            raise ValueError("semaphore cases require the full 32768-link chain and both fences")
+        print(calls.group(0))
     if args.suite == "fences-events" and counts["Pass"] == len(cases):
         calls = re.search(r"^Anvil compute calls: .*?, (\d+) submits, (\d+) fence waits$", console_text, re.MULTILINE)
         if not calls or min(map(int, calls.groups())) < 8:

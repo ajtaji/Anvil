@@ -1274,49 +1274,19 @@ Procedure.i vkWaitForFences(device.i, fenceCount.i, *pFences, waitAll.i, timeout
 EndProcedure
 
 Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
-  Define q.i
-  Define d.i
-  Define device.i
-  Define waitCount.i
-  Define signalCount.i
-  Define commandCount.i
-  Define allowedStages.i
-  Define stage.i
-  Define i.i
-  Define opCount.i
-  Define reservation.i
-  Define commandBuffer.i
-  Define rc.i
-  Dim semaphoreOps.AnvilVkSemaphoreOp[#ANVIL_VK_MAX_SEMAPHORE_OPS]
-  If submitCount = 0
-    ProcedureReturn AnvilVkQueueSubmitOne(queue, #VK_NULL_HANDLE, fence, #VK_NULL_HANDLE)
-  EndIf
-  If submitCount < 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If *pSubmits = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If submitCount <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit was given more than one VkSubmitInfo in a single call (Anvil code -20005, batched submission not implemented); submit them one at a time, because executing only the first batch would be a silent partial submission.")
-  EndIf
-  If *pSubmits\sType <> #VK_STRUCTURE_TYPE_SUBMIT_INFO
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkQueueSubmit was given a VkSubmitInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_SUBMIT_INFO.")
-  EndIf
-  If *pSubmits\pNext <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit was given a VkSubmitInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was submitted.")
-  EndIf
-  waitCount = *pSubmits\waitSemaphoreCount
-  signalCount = *pSubmits\signalSemaphoreCount
-  commandCount = *pSubmits\commandBufferCount
-  If waitCount < 0 Or signalCount < 0 Or commandCount < 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkQueueSubmit was given a negative array count (Anvil code -20001, invalid count); nothing was reserved or submitted.")
-  EndIf
-  If waitCount > #ANVIL_VK_MAX_SEMAPHORE_OPS Or signalCount > #ANVIL_VK_MAX_SEMAPHORE_OPS Or waitCount > (#ANVIL_VK_MAX_SEMAPHORE_OPS - signalCount)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit named more binary semaphore operations than the bounded transaction can own (Anvil code -20005, semaphore limit); nothing was reserved or submitted. Use at most sixteen waits and signals in total.")
-  EndIf
-  If waitCount > 0 And (*pSubmits\pWaitSemaphores = 0 Or *pSubmits\pWaitDstStageMask = 0)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkQueueSubmit has waitSemaphoreCount greater than zero but a null pWaitSemaphores or pWaitDstStageMask (Anvil code -20001, invalid pointer/count pair); nothing was reserved or submitted.")
-  EndIf
-  If signalCount > 0 And *pSubmits\pSignalSemaphores = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkQueueSubmit has signalSemaphoreCount greater than zero but a null pSignalSemaphores (Anvil code -20001, invalid pointer/count pair); nothing was reserved or submitted.")
-  EndIf
+  Define q.i=avkQueueSlot(queue),d.i,device.i,group.i,i.i,stage.i,allowedStages.i
+  Define commands.i,waits.i,signals.i,commandCount.i,opCount.i,reservation.i,rc.i
+  Define *info.VkSubmitInfo
+  Define Dim buffers.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
+  Define Dim ops.AnvilVkSemaphoreOp[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+  Define Dim boundaries.AnvilVkSemaphoreBoundary[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+  If q=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  d=avkQueueDev[q]
+  If d<1 Or d>#ANVIL_VK_MAX_DEVICES Or avkDevLive[d]=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  device=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d])
+  submitCount=submitCount & $FFFFFFFF
+  If submitCount=0 : ProcedureReturn AnvilVkQueueSubmitOne(queue,0,fence,0) : EndIf
+  If *pSubmits=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   allowedStages = #VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
   If AnvilVkBackendCanDraw() <> 0
     allowedStages = allowedStages | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
@@ -1324,50 +1294,49 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
   If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
     allowedStages = allowedStages | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
   EndIf
-  i = 0
-  While i < waitCount
-    stage = PeekL(*pSubmits\pWaitDstStageMask + (i * 4)) & $FFFFFFFF
-    If stage = 0 Or (stage & (~allowedStages & $FFFFFFFF)) <> 0
-      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given a wait destination stage mask this backend does not execute (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was reserved or submitted. Use only the reported transfer/graphics pipeline stages for this queue.")
+  For group=0 To submitCount-1
+    *info=*pSubmits+group*SizeOf(VkSubmitInfo)
+    If *info\sType<>#VK_STRUCTURE_TYPE_SUBMIT_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *info\pNext : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+    commands=*info\commandBufferCount & $FFFFFFFF
+    waits=*info\waitSemaphoreCount & $FFFFFFFF : signals=*info\signalSemaphoreCount & $FFFFFFFF
+    If commands>#ANVIL_VK_MAX_COMMAND_BUFFERS-commandCount Or waits+signals>#ANVIL_VK_MAX_SEMAPHORE_OPS-opCount
+      ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY
     EndIf
-    semaphoreOps[i]\semaphore = PeekI(*pSubmits\pWaitSemaphores + (i * 8))
-    semaphoreOps[i]\operation = #ANVIL_VK_SEM_OP_WAIT
-    i = i + 1
-  Wend
-  i = 0
-  While i < signalCount
-    semaphoreOps[waitCount + i]\semaphore = PeekI(*pSubmits\pSignalSemaphores + (i * 8))
-    semaphoreOps[waitCount + i]\operation = #ANVIL_VK_SEM_OP_SIGNAL
-    i = i + 1
-  Wend
-  If commandCount > #ANVIL_VK_MAX_COMMAND_BUFFERS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-  If commandCount > 0 And *pSubmits\pCommandBuffers=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  q = avkQueueSlot(queue)
-  If q = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  d = avkQueueDev[q]
-  If d < 1 Or d > #ANVIL_VK_MAX_DEVICES Or avkDevLive[d] = 0
-    ProcedureReturn #ANVIL_VK_ERR_HANDLE
+    If (commands And *info\pCommandBuffers=0) Or (waits And (*info\pWaitSemaphores=0 Or *info\pWaitDstStageMask=0)) Or (signals And *info\pSignalSemaphores=0)
+      ProcedureReturn #ANVIL_VK_ERR_ARGS
+    EndIf
+    For i=0 To waits-1
+      stage=PeekL(*info\pWaitDstStageMask+i*4) & $FFFFFFFF
+      If stage=0 Or (stage & (~allowedStages)) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      ops[opCount]\semaphore=PeekI(*info\pWaitSemaphores+i*8) : ops[opCount]\operation=#ANVIL_VK_SEM_OP_WAIT
+      boundaries[opCount]\command=commandCount : boundaries[opCount]\batchEnd=commandCount+commands
+      opCount=opCount+1
+    Next
+    For i=0 To commands-1
+      buffers[commandCount]=PeekI(*info\pCommandBuffers+i*8)
+      If buffers[commandCount]=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+      commandCount=commandCount+1
+    Next
+    For i=0 To signals-1
+      ops[opCount]\semaphore=PeekI(*info\pSignalSemaphores+i*8) : ops[opCount]\operation=#ANVIL_VK_SEM_OP_SIGNAL
+      boundaries[opCount]\command=commandCount : boundaries[opCount]\batchEnd=commandCount
+      opCount=opCount+1
+    Next
+  Next
+  If opCount
+    rc=avkSemaphoreReserveSequence(device,opCount,@ops[0],@reservation,Bool(submitCount>1))
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   EndIf
-  device = avkToken(#ANVIL_VK_TYPE_DEVICE, d, avkDevGen[d])
-  reservation = #VK_NULL_HANDLE
-  opCount = waitCount + signalCount
-  If opCount > 0
-    rc = avkSemaphoreReserve(device, opCount, @semaphoreOps[0], @reservation)
-    If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  EndIf
-  commandBuffer = #VK_NULL_HANDLE
-  If commandCount = 1 : commandBuffer = PeekI(*pSubmits\pCommandBuffers) : EndIf
-  If commandCount>1
-    rc=avkSubmitBatch(queue,commandCount,*pSubmits\pCommandBuffers,fence,reservation)
+  If commandCount>1 Or (submitCount>1 And commandCount And opCount)
+    rc=avkSubmitBatch(queue,commandCount,@buffers[0],fence,reservation,opCount,@boundaries[0])
   Else
-    If commandCount=1 And commandBuffer=0
-      rc=#ANVIL_VK_ERR_HANDLE
-    Else
-      rc=AnvilVkQueueSubmitOne(queue,commandBuffer,fence,reservation)
-    EndIf
+    rc=AnvilVkQueueSubmitOne(queue,buffers[0],fence,reservation)
   EndIf
-  If rc <> #VK_SUCCESS And reservation <> #VK_NULL_HANDLE And avkSemaphoreReservationSlot(reservation) <> 0 And (avkFlightQuarantined = 0 Or (avkFlightSemaphoreReservation <> reservation And avkBatchSemaphores <> reservation))
-    avkSemaphoreRollback(reservation)
+  If rc<>#VK_SUCCESS And reservation And avkSemaphoreReservationSlot(reservation)
+    If avkFlightQuarantined=0 Or (avkFlightSemaphoreReservation<>reservation And avkBatchSemaphores<>reservation)
+      avkSemaphoreRollback(reservation)
+    EndIf
   EndIf
   ProcedureReturn rc
 EndProcedure
