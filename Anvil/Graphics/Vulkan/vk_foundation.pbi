@@ -241,6 +241,8 @@ EndProcedure
 ; RGB uses SRC_ALPHA/ONE_MINUS_SRC_ALPHA, alpha uses ONE/ONE_MINUS_SRC_ALPHA.
 ; Separate from the older SRC_ALPHA-for-alpha subset: the equations differ.
 #ANVIL_VK_CAP_BLEND_ALPHA_ONE = $1000000
+; Matches binary32 attributes to shader inputs by filling or discarding components.
+#ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS = $2000000
 
 ; Target-neutral closed-draw blend semantics. A backend maps these values to
 ; its own packet vocabulary; V3D blend-factor numbers never cross this seam.

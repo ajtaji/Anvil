@@ -317,6 +317,10 @@ CompilerEndIf
   PokeL(mapped + 24, $3F800000) : PokeL(mapped + 28, $3F800000)
   PokeL(mapped + 32, 0) : PokeL(mapped + 36, $3F000000)
   PokeL(mapped + 40, $3F800000) : PokeL(mapped + 44, $3F800000)
+CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
+  ; The missing W of each position must come from the default, not this zero.
+  For i = 0 To 2 : PokeL(mapped + 16 * i + 12, 0) : Next
+CompilerEndIf
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   ; Red fetches vertices 0..2 with UINT32 indices and bias -16.
   ; Green fetches a second copy at 6..8 with UINT16 indices and bias +5.
@@ -352,6 +356,10 @@ CompilerEndIf
     PokeL(addr + 16, $3EE66666) : PokeL(addr + 20, 0)
     PokeL(addr + 28, 0) : PokeL(addr + 32, $3EE66666)
     PokeL(addr + 36, 0)
+CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
+    ; Poison the missing colour B/A and Y translation components.
+    PokeL(addr + 8, $3F800000) : PokeL(addr + 12, 0) : PokeL(addr + 36, $3F800000)
+CompilerEndIf
   Next
   vkUnmapMemory(vipDev, vipInstanceMem)
 
@@ -391,9 +399,16 @@ CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
 CompilerElse
   attrs[2]\format = #VK_FORMAT_R32G32B32_SFLOAT : attrs[2]\offset = 16
 CompilerEndIf
-  vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
   attrs[3]\location = 3 : attrs[3]\binding = 1
   attrs[3]\format = #VK_FORMAT_R32G32B32_SFLOAT : attrs[3]\offset = 28
+CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
+  attrs[0]\format = #VK_FORMAT_R32G32B32_SFLOAT
+  attrs[1]\format = #VK_FORMAT_R32G32_SFLOAT
+  attrs[2]\format = #VK_FORMAT_R32G32_SFLOAT
+  attrs[3]\format = #VK_FORMAT_R32G32_SFLOAT
+CompilerEndIf
+  vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
+  vipPut(59, attrs[0]\format) : vipPut(60, attrs[1]\format) : vipPut(61, attrs[3]\format)
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
   vi\vertexAttributeDescriptionCount = 4 : vi\pVertexAttributeDescriptions = @attrs[0]

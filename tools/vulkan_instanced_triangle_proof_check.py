@@ -17,7 +17,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
-          scalar_input: bool = False) -> tuple[int, int]:
+          scalar_input: bool = False, component_defaults: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -37,7 +37,9 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         raise ValueError("V3D MMU fault or bin OOM count changed")
     if scalar_input and w[55:59] != (0x40, 0, 100, 24):
         raise ValueError(f"unexpected scalar format masks or pipeline attribute: {w[55:59]}")
-    if (formats or scalar_input) and w[46:55] != (0x40, 0x40, 0x40, 0, 0, 0, 0, 0, 0):
+    if component_defaults and w[55:62] != (0x40, 0, 103, 24, 106, 103, 103):
+        raise ValueError(f"unexpected pipeline formats for component defaults: {w[55:62]}")
+    if (formats or scalar_input or component_defaults) and w[46:55] != (0x40, 0x40, 0x40, 0, 0, 0, 0, 0, 0):
         raise ValueError(f"unexpected vertex buffer or image tiling features: {w[46:55]}")
     if indexed_base:
         if (w[36], w[39], w[44], w[45]) != (1, 2, 1, 1) or w[8] < 176:
@@ -59,8 +61,9 @@ def main() -> int:
     parser.add_argument("--indexed-base", action="store_true", help="check the signed-base indexed variant")
     parser.add_argument("--formats", action="store_true", help="verify the five queried vertex-buffer format masks and image tiling results")
     parser.add_argument("--scalar-input", action="store_true", help="check the scalar translation attribute and all format results")
+    parser.add_argument("--component-defaults", action="store_true", help="verify missing and surplus components in the physical draw")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults)
     if args.indexed_base:
         print(f"PASS: signed indexed draws, exact red/green pixels, guards, both V3D packet pairs, {elapsed} us")
         return 0

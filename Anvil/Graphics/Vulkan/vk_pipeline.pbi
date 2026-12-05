@@ -240,6 +240,7 @@ Global Dim avkPipeCodeBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeMem.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeInFlight.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeAttrComp.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_ATTRS]
+Global Dim avkPipeShaderInputComp.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_ATTRS]
 Global Dim avkPipeAttrOffset.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_ATTRS]
 Global Dim avkPipeVaryComp.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_VARYINGS]
 Global Dim avkPipeVarySrc.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_VARYINGS]
@@ -1938,8 +1939,8 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     If comps = 0
       ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateGraphicsPipelines was given a vertex attribute in a format this implementation does not fetch (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); the supported binary32 formats are VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT and VK_FORMAT_R32G32B32A32_SFLOAT, because every value the emitted shader moves is a binary32.")
     EndIf
-    If comps <> avkShInComp[(vs * #ANVIL_SPV_MAX_ATTRS) + loc]
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex attribute whose format has a different number of components from the shader input at the same location (Anvil code -20001, interface mismatch); a vec2 input needs a two-component format, and a mismatch would feed the shader components that were never fetched.")
+    If comps <> avkShInComp[(vs * #ANVIL_SPV_MAX_ATTRS) + loc] And (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex attribute whose format has a different number of components from the shader input at the same location (Anvil code -20001, interface mismatch); the selected backend requires matching vertex format and shader input widths.")
     EndIf
     j = *attr\offset & $FFFFFFFF
     If j < 0 Or (j % 4) <> 0
@@ -1948,6 +1949,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     If (j + (comps * 4)) > avkPipeBindStride[bbase + bidx]
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex attribute that runs past the end of one vertex of ITS OWN binding (Anvil code -20001, attribute outside the stride); the stride that has to cover an attribute is the stride of the binding that attribute names, which is not the same number once a pipeline has two bindings.")
     EndIf
+    avkPipeShaderInputComp[base + loc] = avkShInComp[(vs * #ANVIL_SPV_MAX_ATTRS) + loc]
     avkPipeAttrComp[base + loc] = comps
     avkPipeAttrOffset[base + loc] = j
     avkPipeAttrBinding[base + loc] = bidx
@@ -2288,6 +2290,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   k = 0
   While k < #ANVIL_SPV_MAX_ATTRS
     avkPipeAttrComp[base + k] = 0
+    avkPipeShaderInputComp[base + k] = 0
     avkPipeAttrOffset[base + k] = 0
     avkPipeAttrBinding[base + k] = 0
     k = k + 1
@@ -2463,6 +2466,12 @@ Procedure.i AnvilVkPipelineAttrComponents(pipe.i, k.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   If k < 0 Or k >= #ANVIL_SPV_MAX_ATTRS : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeAttrComp[(pipe * #ANVIL_SPV_MAX_ATTRS) + k]
+EndProcedure
+
+Procedure.i AnvilVkPipelineShaderInputComponents(pipe.i, k.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  If k < 0 Or k >= #ANVIL_SPV_MAX_ATTRS : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeShaderInputComp[(pipe * #ANVIL_SPV_MAX_ATTRS) + k]
 EndProcedure
 
 Procedure.i AnvilVkPipelineAttrOffset(pipe.i, k.i)

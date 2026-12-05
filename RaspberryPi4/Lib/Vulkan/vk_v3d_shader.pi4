@@ -330,7 +330,7 @@ Procedure.i avkqInSlotOf(pipe.i, a.i)
   n = 0
   k = 0
   While k < a
-    n = n + AnvilVkPipelineAttrComponents(pipe, k)
+    n = n + AnvilVkPipelineShaderInputComponents(pipe, k)
     k = k + 1
   Wend
   ProcedureReturn n
@@ -991,7 +991,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     location = avkqIrDecoration(*vertexIr, *variable\sourceId, #ANVIL_IR_DEC_LOCATION)
     If *variable\storageClass = #ANVIL_IR_STORAGE_INPUT And location >= 0
       components = avkqIrVariableComponents(*vertexIr, *variable)
-      If location >= #ANVIL_IR_V3D42_MAX_IO Or components < 1 Or vertexInputs[location]\components <> 0
+      If location >= #ANVIL_IR_V3D42_MAX_IO Or components < 1 Or vertexInputs[location]\components <> 0 Or components <> AnvilVkPipelineShaderInputComponents(pipe, location)
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler could not map the vertex typed-IR inputs into the bounded attribute table (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created.")
       EndIf
       vertexInputs[location]\variableId = *variable\sourceId
@@ -1149,9 +1149,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the Pi 4 QPU compiler returned an inconsistent fragment uniform layout (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no pipeline was created. Every required patch index must be distinct and inside the retained stream, and absent resources must own no patch index.")
   EndIf
 
-  ; The default attribute values, read for any component a shader asks
-  ; for that an attribute record does not supply. Nothing in an emitted
-  ; program does, but the record's field is not optional.
+  ; Shared by the shader record and the zero-stride fetches for missing lanes.
   avkqPoke32(base + #AVKQ_OFF_DEFAULTS + 0, #AVKQ_F_ZERO)
   avkqPoke32(base + #AVKQ_OFF_DEFAULTS + 4, #AVKQ_F_ZERO)
   avkqPoke32(base + #AVKQ_OFF_DEFAULTS + 8, #AVKQ_F_ZERO)
@@ -1734,8 +1732,13 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
       ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
     c = 0
-    While c < AnvilVkPipelineAttrComponents(pipe, a)
-      V3dAttrRecord(n, vbase + AnvilVkPipelineAttrOffset(pipe, a) + (c * 4), stride, attrMax, 1, 1)
+    While c < AnvilVkPipelineShaderInputComponents(pipe, a)
+      If c < AnvilVkPipelineAttrComponents(pipe, a)
+        V3dAttrRecord(n, vbase + AnvilVkPipelineAttrOffset(pipe, a) + (c * 4), stride, attrMax, 1, 1)
+      Else
+        ; A zero stride keeps the missing component on its immutable (0,0,0,1) word.
+        V3dAttrRecord(n, pipelineBase + #AVKQ_OFF_DEFAULTS + (c * 4), 0, attrMax, 1, 1)
+      EndIf
       If rate = #VK_VERTEX_INPUT_RATE_INSTANCE
         V3dAttrRecordType(n, 1, #V3D_ATTR_FLOAT, 0, 0, 0, 1)
       EndIf

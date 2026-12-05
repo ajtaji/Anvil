@@ -599,6 +599,8 @@ one gets a compile-time refusal naming it.
 
 On Pi 4 build 517, a signed RAM test fetched one binary32 horizontal translation per instance from byte 24 of a 40-byte record. The red and green instances landed on opposite sides of the image. Both the scalar test and the signed-base indexed regression passed eight pixel probes, guard checks and V3D submission checks. Run `tools/vulkan_instanced_triangle_proof_check.py` with `--scalar-input` on the [scalar report](evidence/pi4-vertex-formats-20261204/scalar.bin), or with `--formats --indexed-base` on the [indexed report](evidence/pi4-vertex-formats-20261204/indexed.bin).
 
+On Pi 4 the shader input width determines the VPM layout. A shorter binary32 vertex format supplies zero for missing Y/Z and one for missing W. A wider format supplies the components consumed by the shader. The [physical width-conversion report](evidence/pi4-vertex-formats-20261204/component-defaults.bin) passes `tools/vulkan_instanced_triangle_proof_check.py --component-defaults`.
+
 The fixed-function state a pipeline may declare: one to four vertex input
 bindings numbered 0..n-1, each at vertex or instance rate with a stride
 that is a positive multiple of four, and each read by at least one attribute -

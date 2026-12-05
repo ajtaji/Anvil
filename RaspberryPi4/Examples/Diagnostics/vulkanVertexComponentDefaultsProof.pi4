@@ -1,0 +1,4 @@
+; Position, colour and Y translation need default lanes. X translation ignores an extra lane.
+#VIP_COMPONENT_DEFAULTS = 1
+#VIP_SCALAR_TRANSLATION = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"
