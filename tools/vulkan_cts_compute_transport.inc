@@ -370,21 +370,25 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier(VkCommandBuffer cmd, VkPipelineS
         VkPipelineStageFlags dst, VkDependencyFlags flags, uint32_t nmem, const VkMemoryBarrier *mem,
         uint32_t nbuf, const VkBufferMemoryBarrier *b, uint32_t nimg, const VkImageMemoryBarrier *images)
 {
-    (void)mem;
-    if (nimg) {
+    if (nmem || nimg || nbuf != 1) {
         struct request req = {.operation = MIXED_BARRIERS, .handle = TOKEN(cmd),
-                              .a = src, .b = dst, .c = flags, .d = nbuf, .reserved = nimg};
-        size_t offset = nbuf * sizeof(*b);
-        require(!nmem && nbuf <= 1 && nimg <= 2 && images &&
-                offset + nimg * sizeof(*images) <= sizeof(req.data), "barrier array too large");
-        if (nbuf) {
-            require(b && !b->pNext, "unsupported buffer barrier chain");
-            memcpy(req.data, b, offset);
-        }
+                              .a = src, .b = dst, .c = flags, .reserved = nimg};
+        require(nmem <= 8 && nbuf <= 8 && nimg <= sizeof(req.data) / sizeof(*images) &&
+                (!nmem || mem) && (!nbuf || b) && (!nimg || images), "invalid barrier arrays");
+        size_t memory_bytes = nmem * sizeof(*mem), buffer_bytes = nbuf * sizeof(*b);
+        size_t image_bytes = nimg * sizeof(*images);
+        require(memory_bytes + buffer_bytes + image_bytes <= sizeof(req.data), "barrier arrays exceed packet");
+        req.d = (nmem << 16) | nbuf;
+        for (uint32_t i = 0; i < nmem; ++i)
+            require(!mem[i].pNext, "unsupported memory barrier chain");
+        for (uint32_t i = 0; i < nbuf; ++i)
+            require(!b[i].pNext, "unsupported buffer barrier chain");
         for (uint32_t i = 0; i < nimg; ++i)
             require(!images[i].pNext, "unsupported image barrier chain");
-        memcpy(req.data + offset, images, nimg * sizeof(*images));
-        exchange(req, NULL, 0, NULL);
+        if (nmem) memcpy(req.data, mem, memory_bytes);
+        if (nbuf) memcpy(req.data + memory_bytes, b, buffer_bytes);
+        if (nimg) memcpy(req.data + memory_bytes + buffer_bytes, images, image_bytes);
+        require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "barrier array transport failed");
         return;
     }
     require(!nmem && !nimg && nbuf == 1 && b && b->sType == VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER &&

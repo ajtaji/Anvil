@@ -40,7 +40,7 @@
 ;   * no depth-stencil state, no other dynamic state, no pipeline cache, no
 ;     derivative pipelines
 ;   * a render pass of exactly one colour attachment, one subpass, no
-;     subpass dependencies, CLEAR or capability-gated LOAD, and STORE
+;     subpass dependencies, CLEAR, DONT_CARE or capability-gated LOAD
 ;   * a pipeline layout of no descriptor sets and at most one push
 ;     constant range, in the fragment stage, at offset 0, of 16 bytes
 ;
@@ -150,7 +150,7 @@ Global Dim avkRpDepthInitial.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpDepthFinal.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpFinalLayout.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpInitialLayout.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
-Global Dim avkRpLoadColor.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
+Global Dim avkRpColorLoadOp.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpInFlight.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 
 Global Dim avkIvLive.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
@@ -1619,11 +1619,16 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The attachment sample count is unavailable for this render pass.")
     EndIf
   EndIf
-  If (*att\loadOp & $FFFFFFFF) <> #VK_ATTACHMENT_LOAD_OP_CLEAR
-    If (*att\loadOp & $FFFFFFFF) <> #VK_ATTACHMENT_LOAD_OP_LOAD Or (avkBackendCaps() & #ANVIL_VK_CAP_ATTACHMENT_LOAD) = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass requires CLEAR or backend-supported LOAD; no render pass was created.")
-    EndIf
-  EndIf
+  Select avkU32(@*att\loadOp)
+    Case #VK_ATTACHMENT_LOAD_OP_CLEAR, #VK_ATTACHMENT_LOAD_OP_DONT_CARE
+      ; An unspecified initial color can use the tile clear path.
+    Case #VK_ATTACHMENT_LOAD_OP_LOAD
+      If (avkBackendCaps() & #ANVIL_VK_CAP_ATTACHMENT_LOAD) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend cannot load a color attachment.")
+      EndIf
+    Default
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Unknown color attachment load operation.")
+  EndSelect
   ; The backend may store the attachment when its final contents are unspecified.
   If (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_STORE And (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_DONT_CARE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The colour attachment requires a Vulkan 1.0 store operation.")
@@ -1633,7 +1638,7 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass LOAD requires a defined supported initial image layout; discarded contents cannot be preserved.")
     EndIf
   ElseIf (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_UNDEFINED And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass CLEAR requires UNDEFINED or a supported initial colour image layout.")
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The color attachment initial layout must be UNDEFINED or a supported color image layout.")
   EndIf
   If (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass requires a supported final colour layout: GENERAL, TRANSFER_SRC_OPTIMAL or COLOR_ATTACHMENT_OPTIMAL. No render pass was created.")
@@ -1644,7 +1649,12 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
   If (*sub\colorAttachmentCount & $FFFFFFFF) <> 1 Or *sub\pColorAttachments = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a subpass that does not have exactly one colour attachment (Anvil code -20005, unsupported subpass); this slice renders to one target, so a subpass must name one and only one.")
   EndIf
-  If (*sub\inputAttachmentCount & $FFFFFFFF) <> 0 Or *sub\pResolveAttachments <> 0 Or (*sub\preserveAttachmentCount & $FFFFFFFF) <> 0
+  If *sub\pResolveAttachments
+    If avkU32(*sub\pResolveAttachments) <> $FFFFFFFF
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "This subpass requires an attachment resolve.")
+    EndIf
+  EndIf
+  If (*sub\inputAttachmentCount & $FFFFFFFF) <> 0 Or (*sub\preserveAttachmentCount & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a subpass with input, resolve or preserve attachments (Anvil code -20005, unsupported subpass); one subpass writing one colour attachment is the whole of what this slice renders.")
   EndIf
   ref = PeekL(*sub\pColorAttachments + 4) & $FFFFFFFF
@@ -1675,7 +1685,7 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
   avkRpSignature[s]\subpassFlags = *sub\flags & $FFFFFFFF
   avkRpFinalLayout[s] = *att\finalLayout & $FFFFFFFF
   avkRpInitialLayout[s] = *att\initialLayout & $FFFFFFFF
-  avkRpLoadColor[s] = Bool((*att\loadOp & $FFFFFFFF) = #VK_ATTACHMENT_LOAD_OP_LOAD)
+  avkRpColorLoadOp[s] = avkU32(@*att\loadOp)
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_RENDER_PASS, s, avkRpGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -3205,7 +3215,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   EndIf
   ; Clear values are indexed by attachment. Extra array entries are legal;
   ; this single-colour pass consumes only entry zero (VUID 00902).
-  If avkRpColorIndex[rp]>=0 And avkRpLoadColor[rp] = 0 And (clearCount <= avkRpColorIndex[rp] Or *pClearValues = 0)
+  If avkRpColorIndex[rp]>=0 And avkRpColorLoadOp[rp] = #VK_ATTACHMENT_LOAD_OP_CLEAR And (clearCount <= avkRpColorIndex[rp] Or *pClearValues = 0)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass requires a clear value for attachment zero (Anvil code -20001, missing clear value); supply at least one value and a non-null array for VK_ATTACHMENT_LOAD_OP_CLEAR.")
     ProcedureReturn
   EndIf
@@ -3254,7 +3264,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     avkCbDepthTarget[c]\store=Bool(avkRpDepthStore[rp]=#VK_ATTACHMENT_STORE_OP_STORE)
   EndIf
   If *pClearValues And avkRpColorIndex[rp]>=0 : *pClearValues=*pClearValues+avkRpColorIndex[rp]*16 : EndIf
-  If avkRpColorIndex[rp]<0 Or avkRpLoadColor[rp] <> 0
+  If avkRpColorIndex[rp]<0 Or avkRpColorLoadOp[rp] <> #VK_ATTACHMENT_LOAD_OP_CLEAR
     avkCbClearWord[c] = 0
   ElseIf avkRgba8Integer(avkRpFormat[rp])
     avkCbClearWord[c] = avkPackRgba8Integer(*pClearValues)
@@ -3271,7 +3281,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     alpha = avkUnorm8FromF32Bits(avkU32(*pClearValues + 12))
     avkCbClearWord[c] = (alpha << 24) | (red << 16) | (green << 8) | blue
   EndIf
-  avkCbLoadColor[c] = avkRpLoadColor[rp]
+  avkCbLoadColor[c] = Bool(avkRpColorLoadOp[rp] = #VK_ATTACHMENT_LOAD_OP_LOAD)
   avkCbFb[c] = fb
   avkCbFbHandle[c] = framebuffer
   avkCbRpHandle[c] = renderPass

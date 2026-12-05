@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "resolves", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "resolves", "clears", "renderpass-loads"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -201,6 +201,12 @@ def main():
         if args.clear_kind != "image" and args.clear_layers.startswith("remaining_"):
             ap.error("Upstream attachment cases use single_layer or multiple_layers")
         cases = [f"dEQP-VK.api.image_clearing.core.{group}.{args.clear_layers}.{args.clear_format}"]
+    elif args.suite == "renderpass-loads":
+        cases = [f"dEQP-VK.renderpass.suballocation.formats.{fmt}.{op}.clear"
+                 for fmt in ("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32",
+                             "r32_uint", "r32_sint", "r8g8b8a8_uint", "r8g8b8a8_sint",
+                             "a8b8g8r8_uint_pack32", "a8b8g8r8_sint_pack32")
+                 for op in ("load", "clear", "dont_care")]
     elif args.suite == "resolves":
         prefix = "dEQP-VK.api.copy_and_blit.core.resolve_image."
         cases = [prefix + name + ".4_bit" for name in
@@ -306,15 +312,29 @@ def main():
         if not frames or min(map(int, frames.groups())) == 0:
             raise ValueError("the render pass requires completed binning and rendering")
         print(frames.group(0))
-    if args.suite == "clears" and counts["Pass"]:
+    if args.suite in ("clears", "renderpass-loads") and counts["Pass"] == len(cases):
+        if args.suite == "renderpass-loads":
+            # Each case initializes its attachment and renders a rectangle, then reads it back.
+            jobs = 2 * len(cases)
+            readbacks = submits = len(cases)
+        elif args.clear_layers == "single_layer":
+            readbacks, submits = 1, 2
+            jobs = 2 if args.clear_kind == "image" else 1
+        else:
+            # CTS creates 16 layers, a 12-layer view and a 5-layer clear rectangle range.
+            readbacks, submits = 16, 17
+            if args.clear_kind == "image":
+                jobs = 16 + {"multiple_layers": 5, "remaining_array_layers": 8,
+                             "remaining_array_layers_twostep": 9}[args.clear_layers]
+            else:
+                jobs = 12 + (5 if args.clear_kind == "partial_attachment" else 0)
         frames = re.search(r"^Anvil V3D frame completions: (\d+) bin, (\d+) render$", console_text, re.MULTILINE)
-        jobs = 2 if args.clear_kind == "image" else 1
         if not frames or tuple(map(int, frames.groups())) != (jobs, jobs):
-            raise ValueError(f"this clear case requires {jobs} completed bin and render jobs")
-        board = re.search(r"^Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions$",
-                          console_text, re.MULTILINE)
+            raise ValueError(f"clear qualification requires {jobs} completed bin and render jobs")
+        board = re.search(rf"^Anvil board image totals: 0 uploads, 0 blits, 0 regions, {readbacks} readbacks, "
+                          rf"{submits} submits, 0 CSD completions$", console_text, re.MULTILINE)
         if not board:
-            raise ValueError("the image clear requires a separate submitted readback")
+            raise ValueError("clear qualification requires every submitted readback")
         print(frames.group(0))
         print(board.group(0))
     if args.suite == "resolves" and counts["Pass"] == len(cases):

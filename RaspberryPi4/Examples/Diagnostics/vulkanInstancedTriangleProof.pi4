@@ -487,6 +487,11 @@ CompilerEndIf
   aref\attachment = 0 : aref\layout = #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
   sub\pipelineBindPoint = #VK_PIPELINE_BIND_POINT_GRAPHICS
   sub\colorAttachmentCount = 1 : sub\pColorAttachments = @aref
+CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
+  Define unusedResolve.VkAttachmentReference
+  unusedResolve\attachment = -1 : sub\pResolveAttachments = @unusedResolve
+  att\loadOp = #VK_ATTACHMENT_LOAD_OP_DONT_CARE
+CompilerEndIf
   rpci\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
   rpci\attachmentCount = 1 : rpci\pAttachments = @att
   rpci\subpassCount = 1 : rpci\pSubpasses = @sub
@@ -902,7 +907,18 @@ CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
   vkCmdResetQueryPool(vipCmd,vipQueryPool,0,17)
 CompilerEndIf
+CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
+  rpbi\clearValueCount = 0 : rpbi\pClearValues = 0
+CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
+  Define initialColor.VkClearAttachment, initialRect.VkClearRect
+  initialColor\aspectMask = #VK_IMAGE_ASPECT_COLOR_BIT
+  For i = 0 To 3 : initialColor\clearValue[i] = vipClear[i] : Next
+  initialRect\rect\extent\width = #VIP_W : initialRect\rect\extent\height = #VIP_H
+  initialRect\layerCount = #VIP_FB_LAYERS
+  vkCmdClearAttachments(vipCmd,1,@initialColor,1,@initialRect)
+CompilerEndIf
 CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   vkCmdBeginQuery(vipCmd,vipQueryPool,15,0) : vkCmdEndQuery(vipCmd,vipQueryPool,15)
   vkCmdBeginQuery(vipCmd,vipQueryPool,16,0)

@@ -2277,11 +2277,41 @@ Procedure.i avkStagesKnown(mask.i)
   ProcedureReturn 1
 EndProcedure
 
-Procedure.i avkAccessKnown(mask.i)
-  If (mask & (~(#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_SHADER_READ_BIT | #VK_ACCESS_SHADER_WRITE_BIT | #VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT | #VK_ACCESS_MEMORY_READ_BIT | #VK_ACCESS_MEMORY_WRITE_BIT | #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | #VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | #VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT))) <> 0
-    ProcedureReturn 0
+Procedure.i avkStageAccessKnown(stages.i, access.i)
+  ; Each barrier scopes the accesses of its own resources. The queue waits
+  ; for the preceding job before issuing the next one. ALL_COMMANDS uses
+  ; that full completion boundary, including coherent host visibility.
+  Protected allowed.i = #VK_ACCESS_MEMORY_READ_BIT | #VK_ACCESS_MEMORY_WRITE_BIT
+  Protected graphics.i = #VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+  If stages & (#VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | graphics)
+    allowed = allowed | #VK_ACCESS_INDIRECT_COMMAND_READ_BIT
   EndIf
-  ProcedureReturn 1
+  If stages & (#VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | graphics)
+    allowed = allowed | #VK_ACCESS_INDEX_READ_BIT | #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | graphics)
+    allowed = allowed | #VK_ACCESS_UNIFORM_READ_BIT | #VK_ACCESS_SHADER_READ_BIT | #VK_ACCESS_SHADER_WRITE_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | graphics)
+    allowed = allowed | #VK_ACCESS_INPUT_ATTACHMENT_READ_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | graphics)
+    allowed = allowed | #VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | #VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | graphics)
+    allowed = allowed | #VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
+    allowed = allowed | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT
+  EndIf
+  If stages & (#VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
+    allowed = allowed | #VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT
+  EndIf
+  ProcedureReturn Bool((access & (~allowed)) = 0)
+EndProcedure
+
+Procedure.i avkAccessKnown(access.i)
+  ProcedureReturn avkStageAccessKnown(#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, access)
 EndProcedure
 
 ; The Pi releases CSD output to coherent memory on completion. Record the
@@ -2419,8 +2449,8 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a pipeline stage this implementation does not have (Anvil code -20005, unsupported stage); both scopes must name stages supported by this queue.")
     ProcedureReturn
   EndIf
-  If avkAccessKnown(srcAccessMask) = 0 Or avkAccessKnown(dstAccessMask) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given an access flag this implementation does not have (Anvil code -20005, unsupported access); the access types Anvil tracks are shader reads, transfer reads/writes, colour-attachment writes, host reads/writes and generic memory reads/writes.")
+  If avkStageAccessKnown(srcStageMask,srcAccessMask)=0 Or avkStageAccessKnown(dstStageMask,dstAccessMask)=0
+    avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"The image barrier names an access outside its pipeline stages.")
     ProcedureReturn
   EndIf
   If oldLayout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL Or oldLayout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL Or newLayout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL Or newLayout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
@@ -2448,15 +2478,6 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   If baseMip<>0 Or (levelCount<>1 And levelCount<>#VK_REMAINING_MIP_LEVELS) Or baseLayer>=avkImgLayers[s] Or layerCount<1 Or layerCount>avkImgLayers[s]-baseLayer
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The subresource range exceeds the image mip or layer count.")
     ProcedureReturn
-  EndIf
-  ; An image layout transition can have an empty destination access scope.
-  ; Each memory dependency in an array has its own access masks, even when
-  ; the command's stage masks also include stages used by sibling barriers.
-  If (dstAccessMask & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (dstStageMask & (#VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))=0
-    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Transfer access in an image barrier requires the transfer stage.") : ProcedureReturn
-  EndIf
-  If (dstAccessMask & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_HOST_BIT)=0
-    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Host access in an image barrier requires the host stage.") : ProcedureReturn
   EndIf
   Define layer.i
   For layer=baseLayer To baseLayer+layerCount-1

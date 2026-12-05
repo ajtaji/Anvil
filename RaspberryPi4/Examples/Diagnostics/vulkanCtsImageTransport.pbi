@@ -72,15 +72,26 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
     slot=avkCmdSlot(token)
     If cqDevice=0 Or slot=0 Or avkPoolDev[avkCmdPool[slot]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
     If op=64
-      nb=PeekL(req+24) & $FFFFFFFF : ni=PeekL(req+28) & $FFFFFFFF
-      If nb>1 Or ni<1 Or ni>2 Or nb*SizeOf(VkBufferMemoryBarrier)+ni*SizeOf(VkImageMemoryBarrier)>224 : ProcedureReturn -1 : EndIf
-      *buf=data : images=data+nb*SizeOf(VkBufferMemoryBarrier)
-      If nb And *buf\pNext<>0 : ProcedureReturn -1 : EndIf
-      For i=0 To ni-1
-        *bar=images+i*SizeOf(VkImageMemoryBarrier)
-        If *bar\pNext<>0 : ProcedureReturn -1 : EndIf
+      Protected counts.i = PeekL(req+24) & $FFFFFFFF
+      Protected nm.i = counts >> 16, buffers.i, *memory.VkMemoryBarrier
+      nb = counts & $FFFF : ni = PeekL(req+28) & $FFFFFFFF
+      If nm > 8 Or nb > 8 Or ni > 224 / SizeOf(VkImageMemoryBarrier) : ProcedureReturn -1 : EndIf
+      buffers = data + nm * SizeOf(VkMemoryBarrier)
+      images = buffers + nb * SizeOf(VkBufferMemoryBarrier)
+      If images + ni * SizeOf(VkImageMemoryBarrier) > data + 224 : ProcedureReturn -1 : EndIf
+      For i=0 To nm-1
+        *memory = data + i * SizeOf(VkMemoryBarrier)
+        If *memory\pNext : ProcedureReturn -1 : EndIf
       Next
-      vkCmdPipelineBarrier(token,a,b,c,0,0,nb,data,ni,images)
+      For i=0 To nb-1
+        *buf = buffers + i * SizeOf(VkBufferMemoryBarrier)
+        If *buf\pNext : ProcedureReturn -1 : EndIf
+      Next
+      For i=0 To ni-1
+        *bar = images + i * SizeOf(VkImageMemoryBarrier)
+        If *bar\pNext : ProcedureReturn -1 : EndIf
+      Next
+      vkCmdPipelineBarrier(token,a,b,c,nm,data,nb,buffers,ni,images)
     Else
       If cqImageRegions(op,token,req)<>0 : ProcedureReturn -1 : EndIf
     EndIf
