@@ -298,6 +298,9 @@ EndProcedure
 Procedure.i Main()
 CompilerIf Defined(VIP_LINES, #PB_Constant)
   Define lineState.l=#VK_DYNAMIC_STATE_LINE_WIDTH, dynamic.VkPipelineDynamicStateCreateInfo
+CompilerElseIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  Define blendState.l=#VK_DYNAMIC_STATE_BLEND_CONSTANTS, dynamic.VkPipelineDynamicStateCreateInfo
+  Define Dim constants.l[4]
 CompilerEndIf
   Define fp.VkFormatProperties
   Define rc.i, phys.i, count.i = 1, queue.i, mapped.i, req.VkMemoryRequirements
@@ -698,10 +701,14 @@ CompilerEndIf
 CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
   vipSetBlendState(1,@cba,@cb)
 CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  dynamic\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@blendState : gp\pDynamicState=@dynamic
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
 
-CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) And Not Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   vipSetBlendState(2,@cba,@cb) : sc\offset\x=64 : sc\extent\width=64
   rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipSecondPipe)
   If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
@@ -750,6 +757,16 @@ CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
 CompilerElse
   bi\flags = #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
 CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  rc=vkBeginCommandBuffer(vipCmd,@bi)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  constants[2]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
+  rc=vkEndCommandBuffer(vipCmd)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  rc=vkResetCommandPool(vipDev,vipPool,0)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  constants[2]=0
+CompilerEndIf
   rc = vkBeginCommandBuffer(vipCmd, @bi)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_RECORD, rc) : EndIf
   vipBuffers[0] = vipVertex : vipBuffers[1] = vipInstance
@@ -758,6 +775,10 @@ CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
   vipOffsets[0] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES
 CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  constants[0]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
+  constants[0]=0
+CompilerEndIf
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
@@ -795,7 +816,12 @@ CompilerElse
       vkCmdDraw(vipCmd, 3, 2, #VIP_FIRST_VERTEX, 0)
     CompilerElse
       vkCmdDraw(vipCmd, 3, 2, 0, 0)
-      CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+      CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+        constants[1]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
+        constants[1]=0 : vkCmdDraw(vipCmd,3,2,0,0)
+        vkCmdSetBlendConstants(vipCmd,@constants[0])
+        constants[2]=$3F800000 : vkCmdDraw(vipCmd,3,2,0,0)
+      CompilerElseIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
         vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipSecondPipe)
         vkCmdDraw(vipCmd,3,2,0,0)
         vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipThirdPipe)

@@ -575,6 +575,8 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   depthWrite.i
   disabledColorComponents.i ; Vulkan RGBA component flags
   *blendEquation.AnvilVkBlendEquation ; owned by the referenced pipeline
+  blendConstants01.q
+  blendConstants23.q
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`

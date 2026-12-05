@@ -20,7 +20,7 @@ struct graphics_wire {
     VkPipelineColorBlendAttachmentState attachment;
     float blend_constants[4];
     uint32_t dynamic_flags, dynamic_count, dynamic_states[2], depth[22], tess[2];
-    uint32_t third_dynamic_state;
+    uint32_t extra_dynamic_states[2];
 };
 
 #define GRAPHICS_SPAN(type, first, last, bytes) \
@@ -35,9 +35,9 @@ GRAPHICS_SPAN(VkPipelineTessellationStateCreateInfo, flags, patchControlPoints, 
 static VkResult graphics_send(VkDevice device, const struct graphics_wire *w, VkPipeline *out)
 {
     /* Keep the original wire length for pipelines with up to two dynamic states. */
-    size_t wire_bytes = offsetof(struct graphics_wire, third_dynamic_state);
-    if (w->dynamic_count == 3)
-        wire_bytes += sizeof(w->third_dynamic_state);
+    size_t wire_bytes = offsetof(struct graphics_wire, extra_dynamic_states);
+    if (w->dynamic_count > 2)
+        wire_bytes += (w->dynamic_count - 2) * sizeof(uint32_t);
     for (size_t pos = 0; pos < wire_bytes;) {
         struct request req = {.operation = CREATE_GRAPHICS_PIPE, .handle = TOKEN(device),
                               .a = wire_bytes, .b = (uint32_t)pos};
@@ -119,7 +119,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         return VK_ERROR_FEATURE_NOT_PRESENT;
     if (dyn) {
         if (dyn->sType != VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO || dyn->pNext ||
-            dyn->dynamicStateCount > 3 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
+            dyn->dynamicStateCount > 4 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
             return VK_ERROR_FEATURE_NOT_PRESENT;
         w.present |= GRAPHICS_DYNAMIC;
         w.dynamic_flags = dyn->flags;
@@ -128,7 +128,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
             if (i < 2)
                 w.dynamic_states[i] = dyn->pDynamicStates[i];
             else
-                w.third_dynamic_state = dyn->pDynamicStates[i];
+                w.extra_dynamic_states[i - 2] = dyn->pDynamicStates[i];
             dynamic_viewport |= dyn->pDynamicStates[i] == VK_DYNAMIC_STATE_VIEWPORT;
             dynamic_scissor |= dyn->pDynamicStates[i] == VK_DYNAMIC_STATE_SCISSOR;
         }

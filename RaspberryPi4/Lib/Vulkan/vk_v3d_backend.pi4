@@ -1600,7 +1600,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define pipe.i
   Define config.i = -1
   Define writeMask.i, nextMask.i
-  Define blend.i = -1
+  Define blend.i = -1, previousBlend01.q, previousBlend23.q
   Define vary.i = -1
   Define viewport.AvkV3dViewportState
   Define clipX.i = 0
@@ -1637,9 +1637,9 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         config = avkV3dDrawConfig(*d)
         bytes = bytes + 4
       EndIf
-      If blend<>avkV3dBlendKey(*d)
+      If avkV3dBlendChanged(*d,blend,previousBlend01,previousBlend23)
         bytes=bytes+avkV3dBlendPacketBytes(*d)
-        blend=avkV3dBlendKey(*d)
+        blend=avkV3dBlendKey(*d) : previousBlend01=*d\blendConstants01 : previousBlend23=*d\blendConstants23
       EndIf
       If vary <> AnvilVkV3dVaryingComponents(pipe) : bytes = bytes + 5 : vary = AnvilVkV3dVaryingComponents(pipe) : EndIf
       bytes = bytes + 15
@@ -2066,7 +2066,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   Define oldRotation.i
   Define config.i = -1
   Define writeMask.i, nextMask.i
-  Define blend.i = -1
+  Define blend.i = -1, previousBlend01.q, previousBlend23.q
   Define vary.i = -1
   Define viewport.AvkV3dViewportState
   Define packetBytes.i
@@ -2281,9 +2281,9 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           config = avkV3dDrawConfig(*d)
           V3dClCfgBits(config)
         EndIf
-        If blend<>avkV3dBlendKey(*d)
+        If avkV3dBlendChanged(*d,blend,previousBlend01,previousBlend23)
           avkV3dEmitBlend(*d)
-          blend=avkV3dBlendKey(*d)
+          blend=avkV3dBlendKey(*d) : previousBlend01=*d\blendConstants01 : previousBlend23=*d\blendConstants23
           blendTransitions = blendTransitions + 1
         EndIf
         If vary <> AnvilVkV3dVaryingComponents(pipe)

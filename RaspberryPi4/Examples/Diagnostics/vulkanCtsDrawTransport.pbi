@@ -106,6 +106,10 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       If n<>6 Or PeekI(data+8)<>1 : ProcedureReturn -1 : EndIf
       For i=0 To 3 : PokeL(@scissor+i*4,PeekL(data+16+i*8)) : Next
       vkCmdSetScissor(token,PeekL(data) & $FFFFFFFF,1,@scissor)
+    Case 108 ; vkCmdSetBlendConstants
+      If n<>4 : ProcedureReturn -1 : EndIf
+      For i=0 To 3 : rgba[i]=PeekL(data+i*8) : Next
+      vkCmdSetBlendConstants(token,@rgba[0])
     Case 105 ; vkCmdSetLineWidth
       Define width.f
       If n<>1 : ProcedureReturn -1 : EndIf

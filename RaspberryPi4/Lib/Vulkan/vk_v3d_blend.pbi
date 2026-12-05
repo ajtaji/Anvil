@@ -10,6 +10,16 @@ Procedure.i avkV3dBlendKey(*d.AnvilVkBackendDraw)
   ProcedureReturn *d\blendMode
 EndProcedure
 
+Procedure.i avkV3dBlendChanged(*d.AnvilVkBackendDraw,key.i,previous01.q,previous23.q)
+  If key<>avkV3dBlendKey(*d) : ProcedureReturn 1 : EndIf
+  If *d\blendMode=#ANVIL_VK_BLEND_EQUATION
+    If *d\blendEquation\usesConstants
+      ProcedureReturn Bool(previous01<>*d\blendConstants01 Or previous23<>*d\blendConstants23)
+    EndIf
+  EndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkV3dBlendPacketBytes(*d.AnvilVkBackendDraw)
   If *d\blendMode=#ANVIL_VK_BLEND_DISABLED : ProcedureReturn 2 : EndIf
   If *d\blendMode=#ANVIL_VK_BLEND_EQUATION
@@ -27,7 +37,7 @@ Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw)
     *eq=*d\blendEquation : *a=@*eq\attachment
     If *eq\usesConstants
       ; The generated shader writes BGRA lanes into the tile buffer.
-      V3dClBlendConstantColor(GraphicsF32ToF16Bits(*eq\constants[2]),GraphicsF32ToF16Bits(*eq\constants[1]),GraphicsF32ToF16Bits(*eq\constants[0]),GraphicsF32ToF16Bits(*eq\constants[3]))
+      V3dClBlendConstantColor(GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23)),GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01+4)),GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01)),GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23+4)))
     EndIf
     ; V3D 4.2 and Vulkan use identical encodings for single-source factors
     ; and the five core operations. The pipeline validated their ranges.

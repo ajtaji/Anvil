@@ -1915,6 +1915,16 @@ Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
   avkRecordComputeDispatch(commandBuffer,0,0,0,buffer,offset)
 EndProcedure
 
+Procedure vkCmdSetBlendConstants(commandBuffer.i,*blendConstants)
+  Define c.i=avkCmdSlot(commandBuffer)
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetBlendConstants requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Blend constants require a recording command buffer.") : ProcedureReturn : EndIf
+  If *blendConstants=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Blend constants require four floats.") : ProcedureReturn : EndIf
+  avkCbBlendConstants01[c]=PeekQ(*blendConstants)
+  avkCbBlendConstants23[c]=PeekQ(*blendConstants+8)
+  avkCbBlendSet[c]=1
+EndProcedure
+
 Procedure vkCmdSetLineWidth(commandBuffer.i, lineWidth.f)
   Define c.i=avkCmdSlot(commandBuffer)
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetLineWidth requires a live command buffer.") : ProcedureReturn : EndIf

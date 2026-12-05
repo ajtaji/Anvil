@@ -79,6 +79,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   firstInstance.i
   indirectBuffer.i
   indirectOffset.i
+  blendConstants01.q
+  blendConstants23.q
 EndStructure
 
 #ANVIL_VK_OP_NONE = 0
@@ -224,6 +226,9 @@ Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
 ; Dynamic viewport is command-buffer state just like dynamic scissor. Only an
 ; origin-zero, positive whole-pixel viewport with depth 0..1 is accepted.
+Global Dim avkCbBlendSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbBlendConstants01.q[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbBlendConstants23.q[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbLineWidthSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportX.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -340,6 +345,8 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   ; A reused slot therefore cannot expose bytes from its earlier owner.
   avkRecordedDraw[s]\next = 0
   avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_DRAW
+  avkRecordedDraw[s]\blendConstants01=avkCbBlendConstants01[c]
+  avkRecordedDraw[s]\blendConstants23=avkCbBlendConstants23[c]
   avkRecordedDraw[s]\pipeline = avkCbPipe[c]
   avkRecordedDraw[s]\descriptorSet = avkCbDescSet[c]
   avkRecordedDraw[s]\firstVertex = firstVertex
@@ -1746,6 +1753,7 @@ Procedure.i avkCbClear(c.i)
   avkCbDescPushBytes[c] = 0
   avkCbPushMask[c] = 0
   avkCbScissorSet[c] = 0
+  avkCbBlendSet[c] = 0
   avkCbLineWidthSet[c] = 0
   avkCbViewportSet[c] = 0
   avkCbScissorX[c] = 0
