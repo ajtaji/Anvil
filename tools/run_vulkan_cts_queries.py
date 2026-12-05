@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run selected Vulkan CTS device-query or allocation cases against the signed Pi 4 endpoint.
+"""Run selected Vulkan CTS device-query, allocation or sampler cases against the signed Pi 4 endpoint.
 
 On Linux, start this program as the leased board starts vulkanCtsQueries.pi4.
 Supply the built dEQP executable and query-only libvulkan.so.1. Exit 1 reports
@@ -64,7 +64,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers"), default="queries")
     args = ap.parse_args()
     deqp = args.deqp.resolve(strict=True)
     lib = args.transport.resolve(strict=True)
@@ -77,6 +77,9 @@ def main():
         cases = [f"dEQP-VK.memory.allocation.basic.size_{size}.{order}.count_{count}"
                  for size in ("64", "4KiB") for order in ("forward", "reverse", "mixed")
                  for count in (1, 10, 100)]
+    elif args.suite == "samplers":
+        cases = [f"dEQP-VK.api.object_management.{group}.sampler" for group in
+                 ("single", "multiple_unique_resources", "multiple_shared_resources")]
     casefile = out / "cases.txt"
     log = out / "results.qpa"
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
@@ -98,6 +101,11 @@ def main():
         calls = re.search(r"^Anvil allocation calls: (\d+) allocations, (\d+) frees$", console_text, re.MULTILINE)
         if not calls or min(int(calls.group(1)), int(calls.group(2))) == 0:
             raise ValueError("missing live allocation or free calls")
+        print(calls.group(0))
+    if args.suite == "samplers":
+        calls = re.search(r"^Anvil sampler calls: (\d+) creates, (\d+) destroys$", console_text, re.MULTILINE)
+        if not calls or int(calls.group(1)) < len(cases):
+            raise ValueError("missing live sampler creation calls")
         print(calls.group(0))
     counts = summarize(log, cases)
     print(f"{len(cases)} CTS cases: {counts['Pass']} passed, {counts['Fail']} failed")

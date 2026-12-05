@@ -171,12 +171,16 @@ Global Dim avkIvInFlight.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 ; Samplers are target-neutral Vulkan state. The V3D backend will translate
 ; these values into its sampler-state record when the combined-image
 ; descriptor path lands; object ownership does not belong in that backend.
-Global Dim avkSampLive.a[#ANVIL_VK_MAX_SAMPLERS + 1]
-Global Dim avkSampGen.i[#ANVIL_VK_MAX_SAMPLERS + 1]
-Global Dim avkSampDev.i[#ANVIL_VK_MAX_SAMPLERS + 1]
-Global Dim avkSampMag.i[#ANVIL_VK_MAX_SAMPLERS + 1]
-Global Dim avkSampMin.i[#ANVIL_VK_MAX_SAMPLERS + 1]
-Global Dim avkSampInFlight.i[#ANVIL_VK_MAX_SAMPLERS + 1]
+; A logical device consumes fresh slots in its own range and reuses freed
+; slots from its own list. A zero owner marks a slot as available.
+Global Dim avkSampUsed.u[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkSampFreeHead.u[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkSampFreeNext.u[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampGen.u[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampDev.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampMag.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampMin.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampInFlight.l[#ANVIL_VK_MAX_SAMPLERS + 1]
 
 Global Dim avkFbLive.a[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbGen.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
@@ -349,7 +353,7 @@ EndProcedure
 Procedure.i avkSamplerSlot(h.i)
   Define s.i
   s = avkTokenShape(h, #ANVIL_VK_TYPE_SAMPLER, #ANVIL_VK_MAX_SAMPLERS)
-  If s = 0 Or avkSampLive[s] = 0 Or avkSampGen[s] <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
+  If s = 0 Or avkSampDev[s] = 0 Or avkSampGen[s] <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
   ProcedureReturn s
 EndProcedure
 
@@ -399,7 +403,7 @@ EndProcedure
 ; ======================================================================
 Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   Define d.i
-  Define s.i
+  Define s.i, minLodBits.i, maxLodBits.i
   If *ci = 0 Or *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
@@ -413,8 +417,19 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   If Not ((*ci\magFilter & $FFFFFFFF) = #VK_FILTER_NEAREST Or (*ci\magFilter & $FFFFFFFF) = #VK_FILTER_LINEAR) Or Not ((*ci\minFilter & $FFFFFFFF) = #VK_FILTER_NEAREST Or (*ci\minFilter & $FFFFFFFF) = #VK_FILTER_LINEAR)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler was given a minification or magnification filter outside VkFilter (Anvil code -20001, invalid filter); use VK_FILTER_NEAREST or VK_FILTER_LINEAR.")
   EndIf
-  If (*ci\mipmapMode & $FFFFFFFF) <> #VK_SAMPLER_MIPMAP_MODE_NEAREST Or (PeekL(@*ci\minLod) & $7FFFFFFF) <> 0 Or (PeekL(@*ci\maxLod) & $7FFFFFFF) <> 0 Or (PeekL(@*ci\mipLodBias) & $7FFFFFFF) <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requested mip filtering or a nonzero LOD range or bias (Anvil code -20005, mipmaps not implemented); this image slice has one mip level, so use NEAREST mip mode and zero for minLod, maxLod and mipLodBias.")
+  If (*ci\mipmapMode & $FFFFFFFF) <> #VK_SAMPLER_MIPMAP_MODE_NEAREST Or (PeekL(@*ci\mipLodBias) & $7FFFFFFF) <> 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires nearest mip mode and zero LOD bias for single-level images.")
+  EndIf
+  minLodBits = PeekL(@*ci\minLod) & $FFFFFFFF : maxLodBits = PeekL(@*ci\maxLod) & $FFFFFFFF
+  If (minLodBits & $7FFFFFFF) > $7F800000 Or (maxLodBits & $7FFFFFFF) > $7F800000
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler received a NaN LOD bound.")
+  EndIf
+  If (minLodBits & $7FFFFFFF) <> 0 Or (maxLodBits & $7FFFFFFF) <> 0
+    ; Every image view exposes level zero only. With identical filters and
+    ; zero inside the range, both minification and magnification use that level.
+    If *ci\magFilter <> *ci\minFilter Or (minLodBits > 0 And minLodBits < $80000000) Or maxLodBits > $80000000
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires matching filters and an LOD range containing zero when either LOD bound is nonzero.")
+    EndIf
   EndIf
   If (*ci\addressModeU & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or (*ci\addressModeV & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or (*ci\addressModeW & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requested an address mode other than VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE (Anvil code -20005, unsupported address mode); use clamp-to-edge on U, V and W for this 2D texture slice.")
@@ -422,15 +437,20 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   If *ci\anisotropyEnable <> #VK_FALSE Or *ci\compareEnable <> #VK_FALSE Or *ci\unnormalizedCoordinates <> #VK_FALSE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requested anisotropy, comparison sampling or unnormalized coordinates (Anvil code -20005, unsupported sampler mode); leave all three disabled for normalized colour sampling.")
   EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_SAMPLERS And avkSampLive[s] <> 0 : s = s + 1 : Wend
-  If s > #ANVIL_VK_MAX_SAMPLERS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  s = avkSampFreeHead[d]
+  If s <> 0
+    avkSampFreeHead[d] = avkSampFreeNext[s]
+  Else
+    If avkSampUsed[d] >= #ANVIL_VK_DEVICE_SAMPLER_LIMIT : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+    avkSampUsed[d] = avkSampUsed[d] + 1
+    s = (d - 1) * #ANVIL_VK_DEVICE_SAMPLER_LIMIT + avkSampUsed[d]
+  EndIf
   avkSampGen[s] = avkNextGen(avkSampGen[s])
   avkSampDev[s] = d
+  avkDevSamplerCount[d] = avkDevSamplerCount[d] + 1
   avkSampMag[s] = *ci\magFilter & $FFFFFFFF
   avkSampMin[s] = *ci\minFilter & $FFFFFFFF
   avkSampInFlight[s] = 0
-  avkSampLive[s] = 1
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_SAMPLER, s, avkSampGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -455,7 +475,10 @@ Procedure AnvilVkSamplerDestroy(device.i, sampler.i)
     avkFault(#ANVIL_VK_ERR_STATE, "vkDestroySampler was called while a submission is reading it (Anvil code -20004, resource in use); wait for the submission fence or call vkDeviceWaitIdle before destroying it.")
     ProcedureReturn
   EndIf
-  avkSampLive[s] = 0
+  avkSampDev[s] = 0
+  avkDevSamplerCount[d] = avkDevSamplerCount[d] - 1
+  avkSampFreeNext[s] = avkSampFreeHead[d]
+  avkSampFreeHead[d] = s
 EndProcedure
 
 Procedure.i avkPipeSlot(h.i)

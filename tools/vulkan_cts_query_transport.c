@@ -1,11 +1,12 @@
 /* Linux LP64 host transport for single-threaded Vulkan CTS physical-device
- * queries and memory allocation tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
+ * queries, memory allocation and sampler tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
  * Compile as libvulkan.so.1, using -fPIC -shared -Wl,-Bsymbolic. */
 #include <vulkan/vulkan_core.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +17,7 @@ enum operation {
     INSTANCE_EXT = 1, INSTANCE_LAYERS, CREATE_INSTANCE, DESTROY_INSTANCE,
     PHYSICAL_DEVICES, DEVICE_EXT, DEVICE_LAYERS, QUEUE_FAMILIES,
     FEATURES, PROPERTIES, MEMORY, FORMAT, CREATE_DEVICE, DESTROY_DEVICE, GET_QUEUE,
-    ALLOCATE_MEMORY, FREE_MEMORY
+    ALLOCATE_MEMORY, FREE_MEMORY, CREATE_SAMPLER, DESTROY_SAMPLER
 };
 
 struct request {
@@ -36,7 +37,7 @@ _Static_assert(sizeof(struct request) == 264, "wire request layout");
 _Static_assert(sizeof(void *) == 8 && sizeof(VkPhysicalDeviceFeatures) == 220, "LP64 ABI");
 static const uint32_t magic = 0x31514356;
 static int sock = -1;
-static uint32_t sequence, format_queries, allocations, frees;
+static uint32_t sequence, format_queries, allocations, frees, sampler_creates, sampler_destroys;
 
 __attribute__((destructor)) static void close_transport(void)
 {
@@ -45,6 +46,7 @@ __attribute__((destructor)) static void close_transport(void)
         fprintf(stderr, "Anvil live query totals: %u requests, %u format queries\n",
                 sequence, format_queries);
         fprintf(stderr, "Anvil allocation calls: %u allocations, %u frees\n", allocations, frees);
+        fprintf(stderr, "Anvil sampler calls: %u creates, %u destroys\n", sampler_creates, sampler_destroys);
     }
 }
 
@@ -81,6 +83,10 @@ static VkResult exchange(struct request req, void *out, size_t item_size, uint32
         ++allocations;
     if (req.operation == FREE_MEMORY)
         ++frees;
+    if (req.operation == CREATE_SAMPLER)
+        ++sampler_creates;
+    if (req.operation == DESTROY_SAMPLER)
+        ++sampler_destroys;
     event = (struct pollfd){.fd = sock, .events = POLLIN};
     /* The first request can precede the operator's signed payload launch.
      * Repeating an acknowledged sequence never repeats the board API call. */
@@ -248,6 +254,26 @@ VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, 
     exchange(req, NULL, 0, NULL);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateSampler(VkDevice device, const VkSamplerCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkSampler *out)
+{
+    _Static_assert(offsetof(VkSamplerCreateInfo, unnormalizedCoordinates) + sizeof(VkBool32)
+                   - offsetof(VkSamplerCreateInfo, flags) == 64, "sampler scalar block");
+    require(info && info->sType == VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported sampler creation");
+    struct request req = {.operation = CREATE_SAMPLER, .handle = (uintptr_t)device};
+    memcpy(req.data, (const uint8_t *)info + offsetof(VkSamplerCreateInfo, flags), 64);
+    return exchange(req, out, sizeof(*out), NULL);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroySampler(VkDevice device, VkSampler sampler, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    struct request req = {.operation = DESTROY_SAMPLER, .handle = (uintptr_t)device};
+    memcpy(req.data, &sampler, sizeof(sampler));
+    exchange(req, NULL, 0, NULL);
+}
+
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
 #define RESOLVE(name) if (!strcmp(pName, #name)) return (PFN_vkVoidFunction)name
@@ -259,6 +285,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
     RESOLVE(vkFreeMemory);
+    RESOLVE(vkCreateSampler);
+    RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
     return NULL;
 }
@@ -286,6 +314,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
     RESOLVE(vkFreeMemory);
+    RESOLVE(vkCreateSampler);
+    RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
     return NULL;
 }

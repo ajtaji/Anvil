@@ -7,6 +7,29 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Sampler capacity and one-level texture sampling
+
+Each logical device supports 4,000 live samplers. Capture 50 filled one
+device, created a sampler on a second device, recycled 2,000 nonadjacent
+slots and checked all 4,000 handles after recycling. Device destruction
+checks for live samplers. [Physical capacity report](evidence/pi4-samplers-20261204/capacity.bin)
+
+On a single-level view, matching minification and magnification filters
+also accept LOD bounds spanning zero with nearest mip mode and zero bias.
+Capture 49 passed all three selected upstream object-management cases on
+build 519, with nine creates and nine destroys. Reproduce the run with
+the transport below and `--suite samplers`. The upstream device query
+prints the sampler limit without enforcing its required minimum.
+[Upstream results](evidence/pi4-samplers-20261204/samplers.qpa.gz)
+and [board call counts](evidence/pi4-samplers-20261204/cts.bin).
+
+Capture 51 sampled a four-color texture with nearest filtering and LOD
+bounds of -1000 and +1000. The Pi returned the expected green, blue and red
+interior pixels and the three exterior pixels retained the clear color.
+The V3D bin and render counters advanced with zero MMU, out-of-memory or
+backend errors. Multi-level filtering and other address modes remain open.
+[Physical draw report](evidence/pi4-samplers-20261204/draw.bin)
+
 ## Device allocations and mapped memory
 
 The shared allocator supports 4,096 application allocations per logical

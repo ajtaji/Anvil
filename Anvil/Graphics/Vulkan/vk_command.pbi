@@ -3852,6 +3852,9 @@ Procedure.i AnvilVkDeviceDestroy(device.i)
   If avkBackendGpuLeaseRequired() <> 0 And avkBackendGpuLeaseState() < 0
     ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "vkDestroyDevice found an external GPU lease quarantined after uncertain completion (VkResult -4, VK_ERROR_DEVICE_LOST). Check the external producer; device memory remains owned and was not torn down.")
   EndIf
+  If avkDevSamplerCount[d] <> 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyDevice still owns live samplers. Destroy them before destroying the device.")
+  EndIf
   If *avkDeviceChildGuard <> 0
     rc = avkDeviceChildGuard(device)
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf

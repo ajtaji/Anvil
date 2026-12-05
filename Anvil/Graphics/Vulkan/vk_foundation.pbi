@@ -131,7 +131,8 @@ EndProcedure
 ; promise of heap capacity. All allocations still pay their actual bytes.
 #ANVIL_VK_RENDER_TARGET_SLOTS = 16
 #ANVIL_VK_MAX_SET_BINDINGS = 2
-#ANVIL_VK_MAX_SAMPLERS = 8
+#ANVIL_VK_DEVICE_SAMPLER_LIMIT = 4000
+#ANVIL_VK_MAX_SAMPLERS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_SAMPLER_LIMIT
 
 ; The block a uniform-buffer descriptor supplies: one four-component
 ; colour, the same sixteen bytes the push-constant path carries, so the
@@ -657,6 +658,7 @@ Global Dim avkPhysInst.i[#ANVIL_VK_MAX_PHYSICAL_DEVICES + 1]
 Global Dim avkDevLive.a[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevGen.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevPhys.i[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkDevSamplerCount.u[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkQueueLive.a[#ANVIL_VK_MAX_QUEUES + 1]
 Global Dim avkQueueGen.i[#ANVIL_VK_MAX_QUEUES + 1]
 Global Dim avkQueueDev.i[#ANVIL_VK_MAX_QUEUES + 1]

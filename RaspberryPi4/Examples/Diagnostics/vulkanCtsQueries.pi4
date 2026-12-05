@@ -57,7 +57,7 @@ Procedure.i cqDispatch()
   Protected Dim second.q[110]
   Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
   Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
-  Protected alloc.VkMemoryAllocateInfo
+  Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
   token = PeekI(req+32)
@@ -165,6 +165,18 @@ Procedure.i cqDispatch()
       Else
         vkFreeMemory(token,PeekI(req+40),0)
         PokeL(#CQ_REPORT+24,PeekL(#CQ_REPORT+24)+1)
+      EndIf
+    Case 18,19
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      If op = 18
+        sampler\sType = #VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
+        For i = 0 To 63 : PokeA(@sampler\flags+i,PeekA(req+40+i)) : Next
+        rc = vkCreateSampler(token,@sampler,0,@obj)
+        PokeI(out,obj) : bytes = 8
+        PokeL(#CQ_REPORT+28,PeekL(#CQ_REPORT+28)+1)
+      Else
+        vkDestroySampler(token,PeekI(req+40),0)
+        PokeL(#CQ_REPORT+32,PeekL(#CQ_REPORT+32)+1)
       EndIf
     Default
       ProcedureReturn -1
