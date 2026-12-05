@@ -192,6 +192,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #SpvOpLoopMerge = 246
 #SpvOpAll = 155
 #SpvOpIEqual = 170
+#SpvOpINotEqual = 171
 #SpvOpAtomicIAdd = 234
 #SpvOpSelectionMerge = 247
 #SpvOpLabel = 248
@@ -556,10 +557,7 @@ Procedure.i avkSpvComponents(typeId.i)
   ProcedureReturn 0
 EndProcedure
 
-; 1 when the type is a 32-bit float or a vector of them. Written flat
-; rather than recursively because a vector of vectors is not a SPIR-V
-; type: one step down from a vector is always the scalar.
-Procedure.i avkSpvIsFloatish(typeId.i)
+Procedure.i avkSpvNumericLanes(typeId.i,scalarClass.i)
   Define t.i
   If avkSpvIdOk(typeId) = 0 : ProcedureReturn 0 : EndIf
   t = typeId
@@ -567,9 +565,13 @@ Procedure.i avkSpvIsFloatish(typeId.i)
     t = spvTypeComp[t]
     If avkSpvIdOk(t) = 0 : ProcedureReturn 0 : EndIf
   EndIf
-  If spvTypeClass[t] <> #ANVIL_SPV_T_FLOAT : ProcedureReturn 0 : EndIf
+  If spvTypeClass[t] <> scalarClass : ProcedureReturn 0 : EndIf
   If spvTypeCount[t] <> 32 : ProcedureReturn 0 : EndIf
-  ProcedureReturn 1
+  ProcedureReturn avkSpvComponents(typeId)
+EndProcedure
+
+Procedure.i avkSpvIsFloatish(typeId.i)
+  ProcedureReturn Bool(avkSpvNumericLanes(typeId,#ANVIL_SPV_T_FLOAT)>0)
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -671,7 +673,7 @@ Procedure.i avkSpvBoolLanes(typeId.i)
 EndProcedure
 
 Procedure.i avkSpvLogicalOp(op.i)
-  ProcedureReturn Bool(op=#SpvOpFOrdLessThan Or op=#SpvOpFOrdGreaterThan Or op=#SpvOpLogicalOr Or op=#SpvOpSelect)
+  ProcedureReturn Bool(op=#SpvOpIEqual Or op=#SpvOpINotEqual Or op=#SpvOpFOrdLessThan Or op=#SpvOpFOrdGreaterThan Or op=#SpvOpLogicalOr Or op=#SpvOpSelect)
 EndProcedure
 
 ; Validate before retaining: no out-of-instruction reads, no undeclared types,
@@ -721,6 +723,11 @@ Procedure.i avkSpvLogicalDecl(*words,at.i,count.i,op.i)
     If lanes<1 Or lanes>4 Or conditionLanes<1 Or spvValueType[b]<>t Or spvValueType[c]<>t : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
     If conditionLanes<>lanes
       If conditionLanes<>1 Or spvVersion<$00010400 : ProcedureReturn avkSpvRefuse(op,"Selection condition width does not match its result (Anvil code -20005); scalar selection of a whole vector requires SPIR-V 1.4.") : EndIf
+    EndIf
+  ElseIf op=#SpvOpIEqual Or op=#SpvOpINotEqual
+    lanes=avkSpvBoolLanes(t)
+    If lanes=0 Or avkSpvNumericLanes(spvValueType[a],#ANVIL_SPV_T_INT)<>lanes Or avkSpvNumericLanes(spvValueType[b],#ANVIL_SPV_T_INT)<>lanes
+      ProcedureReturn avkSpvRefuse(op,"Integer equality requires 32-bit integer operands and a Boolean result with matching component counts (Anvil code -20005).")
     EndIf
   ElseIf op=#SpvOpLogicalOr
     If avkSpvBoolLanes(t)<1 Or spvValueType[a]<>t Or spvValueType[b]<>t : ProcedureReturn avkSpvRefuse(op,"Logical OR requires matching Boolean operand and result types (Anvil code -20005).") : EndIf

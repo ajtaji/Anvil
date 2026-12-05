@@ -61,6 +61,7 @@ Global vtpN.i = 0
 #VTP_OpEntryPoint = 15
 #VTP_OpExecutionMode = 16
 #VTP_OpTypeVoid = 19
+#VTP_OpTypeBool = 20
 #VTP_OpTypeInt = 21
 #VTP_OpTypeFloat = 22
 #VTP_OpTypeVector = 23
@@ -70,6 +71,7 @@ Global vtpN.i = 0
 #VTP_OpTypePointer = 32
 #VTP_OpTypeFunction = 33
 #VTP_OpConstant = 43
+#VTP_OpConstantComposite = 44
 #VTP_OpFunction = 54
 #VTP_OpFunctionEnd = 56
 #VTP_OpVariable = 59
@@ -83,6 +85,9 @@ Global vtpN.i = 0
 #VTP_OpFAdd = 129
 #VTP_OpFMul = 133
 #VTP_OpImageSampleImplicitLod = 87
+#VTP_OpSelect = 169
+#VTP_OpIEqual = 170
+#VTP_OpINotEqual = 171
 #VTP_OpLabel = 248
 #VTP_OpReturn = 253
 
@@ -451,9 +456,9 @@ EndProcedure
 ;      layout(location = 0) out vec4 outColour;
 ;      void main() { outColour = vColour; }
 ; ----------------------------------------------------------------------
-Procedure.i vtpBuildFsB()
+Procedure.i vtpEmitFsB(integerCompare.i)
   vtpBuf = @vtpFsB[0]
-  vtpHeader(12)
+  If integerCompare : vtpHeader(35) : Else : vtpHeader(12) : EndIf
   vtpIns(#VTP_OpCapability, 1) : vtpW(#VTP_CapShader)
   vtpIns(#VTP_OpMemoryModel, 2) : vtpW(#VTP_AddrLogical) : vtpW(#VTP_MemGLSL450)
   vtpIns(#VTP_OpEntryPoint, 6) : vtpW(#VTP_EmFragment) : vtpW(9) : vtpW(#VTP_NAME0) : vtpW(#VTP_NAME1) : vtpW(7) : vtpW(8)
@@ -468,13 +473,46 @@ Procedure.i vtpBuildFsB()
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(6) : vtpW(#VTP_ScOutput) : vtpW(4)
   vtpIns(#VTP_OpVariable, 3) : vtpW(5) : vtpW(7) : vtpW(#VTP_ScInput)
   vtpIns(#VTP_OpVariable, 3) : vtpW(6) : vtpW(8) : vtpW(#VTP_ScOutput)
+  If integerCompare
+    vtpIns(#VTP_OpTypeInt,3) : vtpW(12) : vtpW(32) : vtpW(1)
+    vtpIns(#VTP_OpTypeInt,3) : vtpW(13) : vtpW(32) : vtpW(0)
+    vtpIns(#VTP_OpTypeBool,1) : vtpW(14)
+    vtpIns(#VTP_OpTypeVector,3) : vtpW(15) : vtpW(12) : vtpW(2)
+    vtpIns(#VTP_OpTypeVector,3) : vtpW(16) : vtpW(13) : vtpW(2)
+    vtpIns(#VTP_OpTypeVector,3) : vtpW(17) : vtpW(14) : vtpW(2)
+    vtpIns(#VTP_OpTypeVector,3) : vtpW(18) : vtpW(14) : vtpW(4)
+    vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(19) : vtpW($80000000)
+    vtpIns(#VTP_OpConstant,3) : vtpW(13) : vtpW(20) : vtpW($80000000)
+    vtpIns(#VTP_OpConstant,3) : vtpW(13) : vtpW(21) : vtpW($80000001)
+    vtpIns(#VTP_OpConstantComposite,4) : vtpW(15) : vtpW(22) : vtpW(19) : vtpW(19)
+    vtpIns(#VTP_OpConstantComposite,4) : vtpW(16) : vtpW(23) : vtpW(20) : vtpW(21)
+    vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(24) : vtpW(0)
+    vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(25) : vtpW($3F800000)
+    vtpIns(#VTP_OpConstantComposite,6) : vtpW(4) : vtpW(26) : vtpW(25) : vtpW(24) : vtpW(25) : vtpW(24)
+  EndIf
   vtpIns(#VTP_OpFunction, 4) : vtpW(1) : vtpW(9) : vtpW(0) : vtpW(2)
   vtpIns(#VTP_OpLabel, 1) : vtpW(10)
   vtpIns(#VTP_OpLoad, 3) : vtpW(4) : vtpW(11) : vtpW(7)
-  vtpIns(#VTP_OpStore, 2) : vtpW(8) : vtpW(11)
+  If integerCompare
+    vtpIns(#VTP_OpIEqual,4) : vtpW(17) : vtpW(27) : vtpW(22) : vtpW(23)
+    vtpIns(#VTP_OpINotEqual,4) : vtpW(17) : vtpW(28) : vtpW(22) : vtpW(23)
+    vtpIns(#VTP_OpCompositeExtract,4) : vtpW(14) : vtpW(29) : vtpW(27) : vtpW(0)
+    vtpIns(#VTP_OpCompositeExtract,4) : vtpW(14) : vtpW(30) : vtpW(27) : vtpW(1)
+    vtpIns(#VTP_OpCompositeExtract,4) : vtpW(14) : vtpW(31) : vtpW(28) : vtpW(0)
+    vtpIns(#VTP_OpCompositeExtract,4) : vtpW(14) : vtpW(32) : vtpW(28) : vtpW(1)
+    vtpIns(#VTP_OpCompositeConstruct,6) : vtpW(18) : vtpW(33) : vtpW(29) : vtpW(30) : vtpW(31) : vtpW(32)
+    vtpIns(#VTP_OpSelect,5) : vtpW(4) : vtpW(34) : vtpW(33) : vtpW(11) : vtpW(26)
+    vtpIns(#VTP_OpStore,2) : vtpW(8) : vtpW(34)
+  Else
+    vtpIns(#VTP_OpStore, 2) : vtpW(8) : vtpW(11)
+  EndIf
   vtpIns(#VTP_OpReturn, 0)
   vtpIns(#VTP_OpFunctionEnd, 0)
   ProcedureReturn vtpN * 4
+EndProcedure
+
+Procedure.i vtpBuildFsB()
+  ProcedureReturn vtpEmitFsB(0)
 EndProcedure
 
 ; ----------------------------------------------------------------------

@@ -163,6 +163,8 @@ EndProcedure
 #ANVIL_IR_OP_FORD_GREATER      = 17
 #ANVIL_IR_OP_LOGICAL_OR        = 18
 #ANVIL_IR_OP_SELECT            = 19
+#ANVIL_IR_OP_IEQUAL            = 20
+#ANVIL_IR_OP_INOT_EQUAL        = 21
 
 ; Source opcode values from the Khronos grammar, retained in every record.
 #ANVIL_IR_SPV_TYPE_VOID = 19
@@ -195,6 +197,8 @@ EndProcedure
 #ANVIL_IR_SPV_FMUL = 133
 #ANVIL_IR_SPV_DOT = 148
 #ANVIL_IR_SPV_VECTOR_SCALE = 142
+#ANVIL_IR_SPV_IEQUAL = 170
+#ANVIL_IR_SPV_INOT_EQUAL = 171
 #ANVIL_IR_SPV_FORD_LESS = 184
 #ANVIL_IR_SPV_FORD_GREATER = 186
 #ANVIL_IR_SPV_LOGICAL_OR = 166
@@ -480,6 +484,8 @@ Procedure.i avkIrExpectedTypeOpcode(kind.i)
 EndProcedure
 
 Procedure.i avkIrExpectedNodeOpcode(kind.i)
+  If kind = #ANVIL_IR_OP_IEQUAL : ProcedureReturn #ANVIL_IR_SPV_IEQUAL : EndIf
+  If kind = #ANVIL_IR_OP_INOT_EQUAL : ProcedureReturn #ANVIL_IR_SPV_INOT_EQUAL : EndIf
   If kind = #ANVIL_IR_OP_FORD_LESS : ProcedureReturn #ANVIL_IR_SPV_FORD_LESS : EndIf
   If kind = #ANVIL_IR_OP_FORD_GREATER : ProcedureReturn #ANVIL_IR_SPV_FORD_GREATER : EndIf
   If kind = #ANVIL_IR_OP_LOGICAL_OR : ProcedureReturn #ANVIL_IR_SPV_LOGICAL_OR : EndIf
@@ -502,30 +508,24 @@ Procedure.i avkIrExpectedNodeOpcode(kind.i)
   ProcedureReturn 0
 EndProcedure
 
-; Return the number of float32 lanes represented by typeId, or zero for
-; anything outside scalar/vec2/vec3/vec4 binary32. SPIR-V arithmetic requires
-; both operands and the result to have the same type; the caller checks the
-; exact type ID as well as this shape.
-Procedure.i avkIrFloatLanes(*m.AvkIrModule, typeId.i)
+; Numeric comparison operates on 32-bit scalar or vector components.
+Procedure.i avkIrNumericLanes(*m.AvkIrModule, typeId.i, scalarKind.i)
   Protected *t.AvkIrType
-  Protected *component.AvkIrType
-  *t = avkIrFindType(*m, typeId)
-  If *t = 0 : ProcedureReturn 0 : EndIf
-  If *t\kind = #ANVIL_IR_TYPE_FLOAT
-    If *t\width = 32 : ProcedureReturn 1 : EndIf
-    ProcedureReturn 0
+  Protected lanes.i=1
+  *t=avkIrFindType(*m,typeId)
+  If *t=0 : ProcedureReturn 0 : EndIf
+  If *t\kind=#ANVIL_IR_TYPE_VECTOR
+    lanes=*t\componentCount
+    If lanes<2 Or lanes>4 : ProcedureReturn 0 : EndIf
+    *t=avkIrFindType(*m,*t\componentType)
+    If *t=0 : ProcedureReturn 0 : EndIf
   EndIf
-  If *t\kind <> #ANVIL_IR_TYPE_VECTOR Or *t\componentCount < 2 Or *t\componentCount > 4
-    ProcedureReturn 0
-  EndIf
-  *component = avkIrFindType(*m, *t\componentType)
-  If *component = 0
-    ProcedureReturn 0
-  EndIf
-  If *component\kind <> #ANVIL_IR_TYPE_FLOAT Or *component\width <> 32
-    ProcedureReturn 0
-  EndIf
-  ProcedureReturn *t\componentCount
+  If *t\kind<>scalarKind Or *t\width<>32 : ProcedureReturn 0 : EndIf
+  ProcedureReturn lanes
+EndProcedure
+
+Procedure.i avkIrFloatLanes(*m.AvkIrModule, typeId.i)
+  ProcedureReturn avkIrNumericLanes(*m,typeId,#ANVIL_IR_TYPE_FLOAT)
 EndProcedure
 
 ; Boolean shape is logical, with no declared bit width. Backend storage is
@@ -1093,6 +1093,14 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
       valueType=avkIrValueType(*m,*n\operand0)
       lanes=avkIrFloatLanes(*m,valueType)
       If lanes<1 Or avkIrValueType(*m,*n\operand1)<>valueType Or avkIrBoolLanes(*m,*n\resultType)<>lanes
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
+      EndIf
+    ElseIf *n\kind = #ANVIL_IR_OP_IEQUAL Or *n\kind = #ANVIL_IR_OP_INOT_EQUAL
+      lanes=avkIrBoolLanes(*m,*n\resultType)
+      If *n\sourceId=0 Or *n\operandCount<>2 Or *n\literalCount<>0 Or lanes=0
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
+      EndIf
+      If avkIrNumericLanes(*m,avkIrValueType(*m,*n\operand0),#ANVIL_IR_TYPE_INT)<>lanes Or avkIrNumericLanes(*m,avkIrValueType(*m,*n\operand1),#ANVIL_IR_TYPE_INT)<>lanes
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
       EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_LOGICAL_OR

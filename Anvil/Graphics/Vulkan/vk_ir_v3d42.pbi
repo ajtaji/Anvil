@@ -493,12 +493,17 @@ EndProcedure
 ; Ordered comparison follows V3D FCMP/PUSHN; greater reverses the inputs.
 Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
   Protected lanes.i,first.i,k.i,id.i,rc.i,a.i,b.i,c.i,temp.i,ci.i
+  Protected compareOp.i=#V3DQ_A_FCMP,pushFlag.i=#V3DQ_PF_PUSHN,trueCond.i=#V3DQ_COND_IFA
   If *n\kind=#ANVIL_IR_OP_SELECT
     lanes=avkIrSelectableLanes(*m,*n\resultType)
   Else
     lanes=avkIrBoolLanes(*m,*n\resultType)
   EndIf
   If lanes<1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED,*n\sourceId,*n\sourceOpcode,5) : EndIf
+  If *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL
+    compareOp=#V3DQ_A_XOR : pushFlag=#V3DQ_PF_PUSHZ
+    If *n\kind=#ANVIL_IR_OP_INOT_EQUAL : trueCond=#V3DQ_COND_IFNA : EndIf
+  EndIf
   For k=0 To *n\operandCount-1
     id=avkIrOperand(*n,k)
     If avk42Count[id]=0
@@ -534,19 +539,19 @@ Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
         V3dQpuFlags(0,#V3DQ_COND_IFNA,0,0,0,0)
         rc=V3dQpuEmit()
       EndIf
-    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER
+    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL
       If *n\kind=#ANVIL_IR_OP_FORD_GREATER : temp=a : a=b : b=temp : EndIf
       V3dQpuReset()
-      V3dQpuAdd(#V3DQ_A_FCMP,#V3DQ_WADDR_NOP,1,#V3DQ_MUX_A,#V3DQ_MUX_B)
+      V3dQpuAdd(compareOp,#V3DQ_WADDR_NOP,1,#V3DQ_MUX_A,#V3DQ_MUX_B)
       V3dQpuRaddr(a,b)
-      V3dQpuFlags(0,0,#V3DQ_PF_PUSHN,0,0,0)
+      V3dQpuFlags(0,0,pushFlag,0,0,0)
       rc=V3dQpuEmit()
       If rc=0 : rc=V3dQpuMovImm(first+k,0,0) : EndIf
       If rc=0
         V3dQpuReset()
         V3dQpuMul(#V3DQ_M_MOV,first+k,0,#V3DQ_MUX_B,0)
         rc=V3dQpuSmallImm(1)
-        V3dQpuFlags(0,#V3DQ_COND_IFA,0,0,0,0)
+        V3dQpuFlags(0,trueCond,0,0,0,0)
         If rc=0 : rc=V3dQpuEmit() : EndIf
       EndIf
     Else
@@ -1142,7 +1147,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
       avk42Count[*n\sourceId] = *n\operandCount
     ElseIf *n\kind = #ANVIL_IR_OP_FADD Or *n\kind = #ANVIL_IR_OP_FMUL Or *n\kind = #ANVIL_IR_OP_FSUB Or *n\kind = #ANVIL_IR_OP_VECTOR_SCALE
       rc = avk42EmitArithmetic(*m, *n)
-    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT
+    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT
       rc=avk42EmitLogical(*m,*n)
     ElseIf *n\kind = #ANVIL_IR_OP_SMOOTHSTEP
       rc=avk42EmitSmoothStep(*m,*n)

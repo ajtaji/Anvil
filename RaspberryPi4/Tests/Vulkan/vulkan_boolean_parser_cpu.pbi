@@ -13,7 +13,7 @@ Procedure BPCheck(actual.i,expected.i)
   bpChecks=bpChecks+1
   If actual<>expected : bpFailed=bpFailed+1 : EndIf
 EndProcedure
-Procedure.i BPBuild(lanes.i)
+Procedure.i BPBuild(lanes.i, integerCompare.i)
   Protected i.i,n.i=lanes,f.i=3,b.i=4,z.i=10,o.i=11,t.i=12,e.i=13,value.i=33
   If n=1 : n=2 : EndIf
   If lanes>1 : f=5 : b=6 : z=14 : o=15 : t=16 : e=17 : value=35 : EndIf
@@ -40,10 +40,32 @@ Procedure.i BPBuild(lanes.i)
   vtpIns(44,2+n) : vtpW(5) : vtpW(15) : For i=1 To n : vtpW(11) : Next
   vtpIns(44,2+n) : vtpW(6) : vtpW(16) : For i=1 To n : vtpW(12) : Next
   vtpIns(44,2+n) : vtpW(6) : vtpW(17) : For i=1 To n : vtpW(13) : Next
+  If integerCompare
+    vtpIns(21,3) : vtpW(40) : vtpW(32) : vtpW(1)
+    vtpIns(21,3) : vtpW(41) : vtpW(32) : vtpW(0)
+    vtpIns(43,3) : vtpW(40) : vtpW(42) : vtpW($80000000)
+    vtpIns(43,3) : vtpW(41) : vtpW(43) : vtpW($80000000)
+    vtpIns(43,3) : vtpW(41) : vtpW(44) : vtpW($80000001)
+    If lanes>1
+      vtpIns(23,3) : vtpW(45) : vtpW(40) : vtpW(n)
+      vtpIns(23,3) : vtpW(46) : vtpW(41) : vtpW(n)
+      vtpIns(44,2+n) : vtpW(45) : vtpW(47) : For i=1 To n : vtpW(42) : Next
+      vtpIns(44,2+n) : vtpW(46) : vtpW(48)
+      For i=0 To n-1 : vtpW(43+(i & 1)) : Next
+    EndIf
+  EndIf
   vtpIns(54,4) : vtpW(1) : vtpW(70) : vtpW(0) : vtpW(2)
   vtpIns(248,1) : vtpW(71)
-  bpLess=vtpN : vtpIns(184,4) : vtpW(b) : vtpW(30) : vtpW(z) : vtpW(o)
-  vtpIns(186,4) : vtpW(b) : vtpW(31) : vtpW(z) : vtpW(o)
+  bpLess=vtpN
+  If integerCompare
+    Protected leftId.i=42,rightId.i=43
+    If lanes>1 : leftId=47 : rightId=48 : EndIf
+    vtpIns(170,4) : vtpW(b) : vtpW(30) : vtpW(leftId) : vtpW(rightId)
+    vtpIns(171,4) : vtpW(b) : vtpW(31) : vtpW(leftId) : vtpW(rightId)
+  Else
+    vtpIns(184,4) : vtpW(b) : vtpW(30) : vtpW(z) : vtpW(o)
+    vtpIns(186,4) : vtpW(b) : vtpW(31) : vtpW(z) : vtpW(o)
+  EndIf
   vtpIns(166,4) : vtpW(b) : vtpW(32) : vtpW(30) : vtpW(31)
   bpSelect=vtpN : vtpIns(169,5) : vtpW(f) : vtpW(33) : vtpW(32) : vtpW(z) : vtpW(o)
   vtpIns(169,5) : vtpW(b) : vtpW(34) : vtpW(32) : vtpW(t) : vtpW(e)
@@ -62,7 +84,7 @@ Procedure.i Main(services.i)
   For i=0 To 16383 : PokeA($E1C00000+i,0) : Next
   PokeI($E1C00000,$42535031)
   For lanes=1 To 4
-    bytes=BPBuild(lanes)
+    bytes=BPBuild(lanes,0)
     rc=avkSpvWalk(@bpWords[0],bytes,1) : BPCheck(rc,0)
     If rc<>0 : Goto BPDone : EndIf
     rc=AnvilVkSpirvIrAdapt(@bpStore) : BPCheck(rc,0)
@@ -83,32 +105,47 @@ Procedure.i Main(services.i)
     BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
     BPCheck(AnvilVkSpirvRecordsValid(),0)
     BPCheck(AnvilVkIrVerify(@bpStore\module),0)
-    bytes=BPBuild(lanes)
+    bytes=BPBuild(lanes,0)
     BPCheck(avkSpvWalk(@bpWords[0],bytes,0),-20005)
   Next
-  bytes=BPBuild(2) : bpWords[bpSelect+3]=12
+  bytes=BPBuild(2,0) : bpWords[bpSelect+3]=12
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
   bpWords[1]=$00010400
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),0)
   BPCheck(AnvilVkSpirvIrAdapt(@bpStore),0)
-  bytes=BPBuild(2) : bpWords[bpLess+1]=3
+  bytes=BPBuild(2,0) : bpWords[bpLess+1]=3
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
-  bytes=BPBuild(2) : bpWords[bpLess+2]=12
+  bytes=BPBuild(2,0) : bpWords[bpLess+2]=12
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
-  bytes=BPBuild(2) : bpWords[bpSelect+5]=12
+  bytes=BPBuild(2,0) : bpWords[bpSelect+5]=12
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
-  bytes=BPBuild(2) : bpWords[bpLess]=(4<<16)|184
+  bytes=BPBuild(2,0) : bpWords[bpLess]=(4<<16)|184
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
-  bytes=BPBuild(2) : bpWords[bpTrue+1]=3
+  bytes=BPBuild(2,0) : bpWords[bpTrue+1]=3
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
-  bytes=BPBuild(2) : bpWords[bpBool]=(1<<16)|20
+  bytes=BPBuild(2,0) : bpWords[bpBool]=(1<<16)|20
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
-  bytes=BPBuild(2) : bpWords[bpTrue]=(2<<16)|41
+  bytes=BPBuild(2,0) : bpWords[bpTrue]=(2<<16)|41
   BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
   ; A comparison after the terminator is refused before publication.
-  bytes=BPBuild(2) : vtpN=bpReturn+1
+  bytes=BPBuild(2,0) : vtpN=bpReturn+1
   vtpIns(184,4) : vtpW(4) : vtpW(40) : vtpW(10) : vtpW(11) : vtpIns(56,0)
   BPCheck(avkSpvWalk(@bpWords[0],vtpN*4,1),-20005)
+  For lanes=1 To 4
+    bytes=BPBuild(lanes,1)
+    rc=avkSpvWalk(@bpWords[0],bytes,1) : BPCheck(rc,0)
+    If rc<>0 : Goto BPDone : EndIf
+    rc=AnvilVkSpirvIrAdapt(@bpStore) : BPCheck(rc,0)
+    If rc<>0 : Goto BPDone : EndIf
+    *n=avkIrFindNode(@bpStore\module,30) : BPCheck(*n\kind,#ANVIL_IR_OP_IEQUAL)
+    *n=avkIrFindNode(@bpStore\module,31) : BPCheck(*n\kind,#ANVIL_IR_OP_INOT_EQUAL)
+    BPCheck(AnvilVkIrVerify(@bpStore\module),0)
+    *n\operand1=10 : BPCheck(AnvilVkIrVerify(@bpStore\module),#ANVIL_IR_ERR_TYPE)
+    bpWords[bpLess+4]=10 : BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
+    bpWords[bpLess+4]=43 : bpWords[bpLess+1]=6
+    BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
+    bpWords[bpLess]=(4<<16)|170 : BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
+  Next
   BPDone:
   PokeI($E1C00008,bpChecks) : PokeI($E1C00010,bpFailed)
   ProcedureReturn bpFailed

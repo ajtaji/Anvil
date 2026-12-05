@@ -42,16 +42,21 @@ CompilerElse
   #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
   #VIP_TARGET_PITCH = #VIP_W * 4
 CompilerEndIf
-CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
-  #VIP_RED = #VIP_PACKED_FIRST_PIXEL
-  #VIP_GREEN = #VIP_PACKED_SECOND_PIXEL
+CompilerIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
+  #VIP_RED = $FFFF00FF
+  #VIP_GREEN = $FF0000FF
 CompilerElse
-  CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
-    #VIP_RED = $FF0000FF
+  CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
+    #VIP_RED = #VIP_PACKED_FIRST_PIXEL
+    #VIP_GREEN = #VIP_PACKED_SECOND_PIXEL
   CompilerElse
-    #VIP_RED = $FFFF0000
+    CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+      #VIP_RED = $FF0000FF
+    CompilerElse
+      #VIP_RED = $FFFF0000
+    CompilerEndIf
+    #VIP_GREEN = $FF00FF00
   CompilerEndIf
-  #VIP_GREEN = $FF00FF00
 CompilerEndIf
 #VIP_GUARD = $A55A3CC3
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
@@ -459,7 +464,11 @@ CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
 CompilerElse
   vsBytes = vtpBuildVsBScaled()
 CompilerEndIf
+CompilerIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
+  fsBytes = vtpEmitFsB(1)
+CompilerElse
   fsBytes = vtpBuildFsB()
+CompilerEndIf
   vipPut(12, vsBytes) : vipPut(13, fsBytes)
   smci\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
   smci\pCode = @vtpVsBScaled[0] : smci\codeSize = vsBytes

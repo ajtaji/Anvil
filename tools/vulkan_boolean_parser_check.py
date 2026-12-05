@@ -6,6 +6,8 @@ for width in range(1,5):
                  10 if width==1 else 14,11 if width==1 else 15,
                  -20001,0,0,-20005]
 EXPECTED += [-20005,0,0,-20005,-20001,-20005,-20001,-20005,-20001,-20001,-20005]
+EXPECTED += [0,0,20,21,0,-23205,-20005,-20005,-20001]*4
+
 def check(report):
     assert len(report)==16384
     assert struct.unpack_from('<3q',report)==(0x42535031,len(EXPECTED),0)

@@ -986,6 +986,8 @@ Procedure.i avkSpvIrDecorationKind(spvKind.i)
 EndProcedure
 
 Procedure.i avkSpvIrNodeKind(op.i)
+  If op=#SpvOpIEqual : ProcedureReturn #ANVIL_IR_OP_IEQUAL : EndIf
+  If op=#SpvOpINotEqual : ProcedureReturn #ANVIL_IR_OP_INOT_EQUAL : EndIf
   If op=#SpvOpFOrdLessThan : ProcedureReturn #ANVIL_IR_OP_FORD_LESS : EndIf
   If op=#SpvOpFOrdGreaterThan : ProcedureReturn #ANVIL_IR_OP_FORD_GREATER : EndIf
   If op=#SpvOpLogicalOr : ProcedureReturn #ANVIL_IR_OP_LOGICAL_OR : EndIf
