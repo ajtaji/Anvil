@@ -121,6 +121,19 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer bu
     compute_call(BIND_INDEX_BUFFER, TOKEN(cmd), NULL, 0, WORDS(TOKEN(buffer), offset, type));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdDraw(VkCommandBuffer cmd, uint32_t vertex_count, uint32_t instance_count,
+        uint32_t first_vertex, uint32_t first_instance)
+{
+    compute_call(DRAW, TOKEN(cmd), NULL, 0, WORDS(vertex_count, instance_count, first_vertex, first_instance));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexed(VkCommandBuffer cmd, uint32_t index_count, uint32_t instance_count,
+        uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
+{
+    compute_call(DRAW_INDEXED, TOKEN(cmd), NULL, 0,
+                 WORDS(index_count, instance_count, first_index, (uint32_t)vertex_offset, first_instance));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset,
         uint32_t count, uint32_t stride)
 {
@@ -138,4 +151,5 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffe
     RESOLVE(vkDestroyRenderPass); RESOLVE(vkCreateFramebuffer); RESOLVE(vkDestroyFramebuffer); \
     RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdEndRenderPass); \
     RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
+    RESOLVE(vkCmdDraw); RESOLVE(vkCmdDrawIndexed); \
     RESOLVE(vkCmdDrawIndirect); RESOLVE(vkCmdDrawIndexedIndirect);

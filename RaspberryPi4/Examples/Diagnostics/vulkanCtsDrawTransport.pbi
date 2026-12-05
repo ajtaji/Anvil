@@ -82,6 +82,12 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
     Case 82
       If n<>3 : ProcedureReturn -1 : EndIf
       vkCmdBindIndexBuffer(token,PeekI(data),PeekI(data+8),PeekL(data+16))
+    Case 95 ; vkCmdDraw
+      If n <> 4 : ProcedureReturn -1 : EndIf
+      vkCmdDraw(token, PeekL(data) & $FFFFFFFF, PeekL(data+8) & $FFFFFFFF, PeekL(data+16) & $FFFFFFFF, PeekL(data+24) & $FFFFFFFF)
+    Case 96 ; vkCmdDrawIndexed
+      If n <> 5 : ProcedureReturn -1 : EndIf
+      vkCmdDrawIndexed(token, PeekL(data) & $FFFFFFFF, PeekL(data+8) & $FFFFFFFF, PeekL(data+16) & $FFFFFFFF, PeekL(data+24), PeekL(data+32) & $FFFFFFFF)
     Case 83,84
       If n<>4 : ProcedureReturn -1 : EndIf
       If op=83
