@@ -1105,6 +1105,38 @@ Structure VkPipelineMultisampleStateCreateInfo Align #PB_Structure_AlignC
   alphaToOneEnable.l
 EndStructure
 
+Structure VkPipelineTessellationStateCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  flags.l
+  patchControlPoints.l
+EndStructure
+
+Structure VkStencilOpState Align #PB_Structure_AlignC
+  failOp.l
+  passOp.l
+  depthFailOp.l
+  compareOp.l
+  compareMask.l
+  writeMask.l
+  reference.l
+EndStructure
+
+Structure VkPipelineDepthStencilStateCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  flags.l
+  depthTestEnable.l
+  depthWriteEnable.l
+  depthCompareOp.l
+  depthBoundsTestEnable.l
+  stencilTestEnable.l
+  front.VkStencilOpState
+  back.VkStencilOpState
+  minDepthBounds.f
+  maxDepthBounds.f
+EndStructure
+
 Structure VkPipelineColorBlendAttachmentState Align #PB_Structure_AlignC
   blendEnable.l
   srcColorBlendFactor.l

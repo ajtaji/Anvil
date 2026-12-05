@@ -33,7 +33,7 @@ enum operation {
     CREATE_FRAMEBUFFER, DESTROY_FRAMEBUFFER, CLEAR_COLOR_IMAGE, BEGIN_PASS, END_PASS,
     CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT,
     FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS, FILL_BUFFER, UPDATE_BUFFER, BUFFER_WRITE_PROGRESS, COPY_BUFFER,
-    CREATE_BUFFER_VIEW, DESTROY_BUFFER_VIEW, RESET_DESC_POOL, COPY_SET, DRAW, DRAW_INDEXED
+    CREATE_BUFFER_VIEW, DESTROY_BUFFER_VIEW, RESET_DESC_POOL, COPY_SET, DRAW, DRAW_INDEXED, CREATE_GRAPHICS_PIPE
 };
 
 struct request {
@@ -63,6 +63,7 @@ static int has_image_progress, masked_mapping_available;
 enum { MASKED_MAPPING_TAG = 0x4d415031, MAPPING_MASK_BYTES = 24 };
 static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
+static uint32_t graphics_requests, graphics_successes;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
 static uint32_t fills, updates, buffer_copies, buffer_regions, board_writes[6];
 static uint32_t buffer_view_creates, buffer_view_destroys;
@@ -82,6 +83,9 @@ __attribute__((destructor)) static void close_transport(void)
                 buffer_creates, buffer_destroys, buffer_requirements, buffer_binds);
         fprintf(stderr, "Anvil compute calls: %u shader modules, %u pipelines, %u indirect commands, %u submits, %u fence waits\n",
                 shaders, pipelines, indirect_commands, submits, fence_waits);
+        if (graphics_requests)
+            fprintf(stderr, "Anvil graphics pipeline creation: %u submitted, %u successful\n",
+                    graphics_requests, graphics_successes);
         if (recorded_blits || recorded_uploads || recorded_readbacks)
             fprintf(stderr, "Anvil image calls: %u uploads, %u blits, %u blit regions, %u readbacks\n",
                     recorded_uploads, recorded_blits, recorded_blit_regions, recorded_readbacks);
@@ -606,6 +610,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buff
 #include "vulkan_cts_compute_transport.inc"
 #include "vulkan_cts_image_transport.inc"
 #include "vulkan_cts_draw_transport.inc"
+#include "vulkan_cts_graphics_pipeline.inc"
 
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
@@ -631,6 +636,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE_IMAGE_FUNCTIONS
     RESOLVE_DRAW_FUNCTIONS
+    RESOLVE(vkCreateGraphicsPipelines);
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
@@ -674,6 +680,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE_IMAGE_FUNCTIONS
     RESOLVE_DRAW_FUNCTIONS
+    RESOLVE(vkCreateGraphicsPipelines);
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);

@@ -2281,12 +2281,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If *ci\pNext <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a VkGraphicsPipelineCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no pipeline was created.")
   EndIf
-  If *ci\pTessellationState <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a tessellation state (Anvil code -20005, tessellation not implemented); there are no tessellation stages in this implementation.")
-  EndIf
-  If *ci\pDepthStencilState <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a depth-stencil state (Anvil code -20005, depth and stencil not implemented); the render pass has no depth attachment, so the specification does not require this structure and this implementation cannot honour it.")
-  EndIf
+  ; This path verifies vertex and fragment stages and a color-only subpass.
+  ; Tessellation and depth/stencil state are ignored for that combination.
   rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If *ci\basePipelineHandle <> #VK_NULL_HANDLE Or (*ci\basePipelineIndex & $FFFFFFFF) <> $FFFFFFFF

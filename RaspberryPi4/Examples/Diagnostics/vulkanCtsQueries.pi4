@@ -42,6 +42,7 @@ Global cqInstance.i, cqPhysical.i, cqDevice.i, cqQueue.i
 XIncludeFile "vulkanCtsComputeTransport.pbi"
 XIncludeFile "vulkanCtsImageTransport.pbi"
 XIncludeFile "vulkanCtsDrawTransport.pbi"
+XIncludeFile "vulkanCtsGraphicsPipeline.pbi"
 XIncludeFile "vulkanCtsBufferWrites.pbi"
 
 Procedure.i cqReadProperties(op.i, token.i, out.i)
@@ -70,6 +71,7 @@ Procedure.i cqDispatch()
   Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo, buffer.VkBufferCreateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
+  If cqGraphicsNext <> 0 And op <> 97 : ProcedureReturn -1 : EndIf
   If cqUpdateNext <> 0 And op <> 88 : ProcedureReturn -1 : EndIf
   If cqRegionNext<>0 And op<>cqRegionOp : ProcedureReturn -1 : EndIf
   token = PeekI(req+32)
@@ -278,6 +280,7 @@ Procedure.i cqDispatch()
       ProcedureReturn cqImageRequest(op,token,req,reply)
     Case 87 To 89
       ProcedureReturn cqBufferWriteRequest(op,token,req,reply)
+    Case 97 : ProcedureReturn cqGraphicsRequest(token,req,reply)
     Case 71 To 84,95,96
       ProcedureReturn cqDrawRequest(op,token,req,reply)
     Default
