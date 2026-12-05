@@ -77,6 +77,7 @@ Global Dim avkDslDev.i[#ANVIL_VK_MAX_SET_LAYOUTS + 1]
 Global Dim avkDslCount.i[#ANVIL_VK_MAX_SET_LAYOUTS + 1]
 Global Dim avkDslType.i[(#ANVIL_VK_MAX_SET_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDslStages.i[(#ANVIL_VK_MAX_SET_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkDslImmutableSampler.i[(#ANVIL_VK_MAX_SET_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 
 ; ----------------------------------------------------------------------
 ;  DESCRIPTOR POOLS
@@ -112,6 +113,7 @@ Global Dim avkDsPool.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsCount.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsType.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsStages.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkDsImmutableSampler.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsBuf.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsOffset.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsRange.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
@@ -212,8 +214,10 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     ElseIf ((*bind\descriptorType & $FFFFFFFF) = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_COMPUTE_BIT) Or ((*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_FRAGMENT_BIT)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout requires COMPUTE_BIT alone for storage buffers and FRAGMENT_BIT alone for uniform buffers or combined image samplers (Anvil code -20005, unsupported descriptor stage).")
     EndIf
-    If *bind\pImmutableSamplers <> 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given immutable samplers (Anvil code -20005, immutable samplers not implemented); provide the live sampler in VkDescriptorImageInfo when updating the combined image sampler.")
+    If *bind\descriptorType = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And *bind\pImmutableSamplers <> 0
+      If avkDescSamplerDevice(PeekI(*bind\pImmutableSamplers)) <> d
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "An immutable sampler must be live and owned by the descriptor set layout's device.")
+      EndIf
     EndIf
     k = k + 1
   Wend
@@ -234,6 +238,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   While k < #ANVIL_VK_MAX_SET_BINDINGS
     avkDslType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = -1
     avkDslStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
+    avkDslImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
     k = k + 1
   Wend
   k = 0
@@ -242,6 +247,9 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     b = *bind\binding & $FFFFFFFF
     avkDslType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + b] = *bind\descriptorType & $FFFFFFFF
     avkDslStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + b] = *bind\stageFlags & $FFFFFFFF
+    If *bind\descriptorType = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And *bind\pImmutableSamplers
+      avkDslImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + b] = PeekI(*bind\pImmutableSamplers)
+    EndIf
     k = k + 1
   Wend
   avkDslLive[s] = 1
@@ -388,6 +396,7 @@ Procedure avkDescClearSet(s.i)
   While j < #ANVIL_VK_MAX_SET_BINDINGS
     avkDsType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = -1
     avkDsStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
+    avkDsImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
     avkDsBuf[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
     avkDsOffset[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
     avkDsRange[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
@@ -660,14 +669,16 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
       idx = (s * #ANVIL_VK_MAX_SET_BINDINGS) + k
       avkDsType[idx] = -1
       avkDsStages[idx] = 0
+      avkDsImmutableSampler[idx] = 0
       If k < avkDslCount[lay]
         avkDsType[idx] = avkDslType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
         avkDsStages[idx] = avkDslStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
+        avkDsImmutableSampler[idx] = avkDslImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
       EndIf
       avkDsBuf[idx] = 0
       avkDsOffset[idx] = 0
       avkDsRange[idx] = 0
-      avkDsSampler[idx] = 0
+      avkDsSampler[idx] = avkDsImmutableSampler[idx]
       avkDsView[idx] = 0
       avkDsImageLayout[idx] = 0
     Next
@@ -830,7 +841,8 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
     If (*imageInfo\imageLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a combined image sampler whose imageLayout is not VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (Anvil code -20001, wrong sampled layout); transition the image with vkCmdPipelineBarrier and name that layout in VkDescriptorImageInfo.")
     EndIf
-    sampler = *imageInfo\sampler
+    sampler = avkDsImmutableSampler[idx]
+    If sampler = 0 : sampler = *imageInfo\sampler : EndIf
     view = *imageInfo\imageView
     If avkDescSamplerDevice(sampler) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkUpdateDescriptorSets was given a VkSampler handle that is not live (Anvil code -20002, stale sampler); create the bounded sampler before writing the combined image sampler descriptor.")
@@ -911,6 +923,9 @@ Procedure.i AnvilVkDescriptorSetCopyOne(device.i, *copy.VkCopyDescriptorSet)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copy source and destination descriptor types differ (Anvil code -20001); nothing was copied.")
     EndIf
     If j <> 0
+      If Bool(avkDsImmutableSampler[srcIdx] <> 0) <> Bool(avkDsImmutableSampler[srcIdx - j] <> 0) Or Bool(avkDsImmutableSampler[dstIdx] <> 0) <> Bool(avkDsImmutableSampler[dstIdx - j] <> 0)
+        ProcedureReturn #ANVIL_VK_ERR_ARGS
+      EndIf
       If avkDsType[srcIdx] <> avkDsType[srcIdx - j] Or avkDsStages[srcIdx] <> avkDsStages[srcIdx - j] Or avkDsType[dstIdx] <> avkDsType[dstIdx - j] Or avkDsStages[dstIdx] <> avkDsStages[dstIdx - j]
         ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copy crosses bindings with different descriptor types or stage flags (Anvil code -20001); nothing was copied.")
       EndIf
@@ -922,7 +937,7 @@ Procedure.i AnvilVkDescriptorSetCopyOne(device.i, *copy.VkCopyDescriptorSet)
     avkDsBuf[dstIdx] = avkDsBuf[srcIdx]
     avkDsOffset[dstIdx] = avkDsOffset[srcIdx]
     avkDsRange[dstIdx] = avkDsRange[srcIdx]
-    avkDsSampler[dstIdx] = avkDsSampler[srcIdx]
+    If avkDsImmutableSampler[dstIdx] = 0 : avkDsSampler[dstIdx] = avkDsSampler[srcIdx] : EndIf
     avkDsView[dstIdx] = avkDsView[srcIdx]
     avkDsImageLayout[dstIdx] = avkDsImageLayout[srcIdx]
   Next

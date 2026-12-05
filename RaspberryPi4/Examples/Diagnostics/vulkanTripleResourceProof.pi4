@@ -1078,6 +1078,9 @@ Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitIn
     dslb[1]\binding = 1
     dslb[1]\descriptorType = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
     dslb[1]\descriptorCount = 1
+    CompilerIf Defined(VVP_IMMUTABLE_SAMPLER, #PB_Constant)
+      dslb[1]\pImmutableSamplers = @sampler
+    CompilerEndIf
     dslb[1]\stageFlags = #VK_SHADER_STAGE_FRAGMENT_BIT
     dslci\sType = #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
     dslci\bindingCount = 2
@@ -1107,7 +1110,11 @@ Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitIn
     If rc <> #VK_SUCCESS : status = #VVP_ERR_DESCRIPTOR : vvpPut(#VVP_S_TEX_DETAIL, rc) : EndIf
   EndIf
   If status = #VVP_OK
-    dii\sampler = sampler
+    CompilerIf Defined(VVP_IMMUTABLE_SAMPLER, #PB_Constant)
+      dii\sampler = #VK_NULL_HANDLE
+    CompilerElse
+      dii\sampler = sampler
+    CompilerEndIf
     dii\imageView = texView
     dii\imageLayout = #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     dbi\buffer = bufUni

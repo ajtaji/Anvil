@@ -215,6 +215,7 @@ Global Dim avkCbDescBindingCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDescPushBytes.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDescType.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkCbDescStages.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkCbDescImmutableSampler.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 ; A recording may initialize the four fragment words in any order.
 #ANVIL_VK_PUSH_BYTES = 16
 #ANVIL_VK_ALL_PUSH_WORDS = (1 << (#ANVIL_VK_PUSH_BYTES / 4)) - 1
@@ -1748,6 +1749,7 @@ Procedure.i avkCbClear(c.i)
   While k < #ANVIL_VK_MAX_SET_BINDINGS
     avkCbDescType[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = -1
     avkCbDescStages[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
+    avkCbDescImmutableSampler[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
     k = k + 1
   Wend
   k = 0

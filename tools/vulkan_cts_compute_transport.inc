@@ -42,9 +42,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorSetLayout(VkDevice device, cons
         const VkAllocationCallbacks *allocator, VkDescriptorSetLayout *out)
 {
     require(info && info->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO && !info->pNext &&
-            !allocator && out && info->bindingCount == 1 && info->pBindings &&
-            !info->pBindings->pImmutableSamplers, "unsupported descriptor set layout");
+            !allocator && out && info->bindingCount == 1 && info->pBindings, "unsupported descriptor set layout");
     const VkDescriptorSetLayoutBinding *b = info->pBindings;
+    if (b->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && b->pImmutableSamplers && b->descriptorCount == 1)
+        return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8, WORDS(info->flags, b->binding,
+                            b->descriptorType, b->descriptorCount, b->stageFlags, TOKEN(b->pImmutableSamplers[0])));
     return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8,
                         WORDS(info->flags, b->binding, b->descriptorType, b->descriptorCount, b->stageFlags));
 }
@@ -112,6 +114,12 @@ VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice device, uint32_t n, c
     }
     require(n == 1 && w && !copies && w->sType == VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET && !w->pNext &&
             w->descriptorCount == 1, "unsupported descriptor update");
+    if (w->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+        require(w->pImageInfo != NULL, "missing combined image sampler info");
+        compute_call(WRITE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(w->dstSet), w->dstBinding, w->dstArrayElement,
+                     w->descriptorType, TOKEN(w->pImageInfo->sampler), TOKEN(w->pImageInfo->imageView), w->pImageInfo->imageLayout));
+        return;
+    }
     if (w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
         w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
         require(w->pTexelBufferView != NULL, "missing texel buffer view");

@@ -9,6 +9,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected shader.VkShaderModuleCreateInfo, binding.VkDescriptorSetLayoutBinding
   Protected dsl.VkDescriptorSetLayoutCreateInfo, layout.VkPipelineLayoutCreateInfo
   Protected pipe.VkComputePipelineCreateInfo, size.VkDescriptorPoolSize, pool.VkDescriptorPoolCreateInfo
+  Protected imageInfo.VkDescriptorImageInfo
   Protected copy.VkCopyDescriptorSet
   Protected ai.VkDescriptorSetAllocateInfo, write.VkWriteDescriptorSet, info.VkDescriptorBufferInfo
   Protected cmdPool.VkCommandPoolCreateInfo, cmdAlloc.VkCommandBufferAllocateInfo, begin.VkCommandBufferBeginInfo
@@ -32,7 +33,9 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       total=n
     Case 57,58 : total=3
     Case 39,51 : total=4
-    Case 33 : total=5
+    Case 33
+      If n<>5 And n<>6 : ProcedureReturn -1 : EndIf
+      total=n
     Case 43,94 : total=7
     Case 37 : total=8
     Case 53 : total=10
@@ -60,6 +63,10 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       dsl\bindingCount=1 : dsl\pBindings=@binding
       binding\binding=PeekL(data+8) : binding\descriptorType=PeekL(data+16)
       binding\descriptorCount=PeekL(data+24) : binding\stageFlags=PeekL(data+32)
+      If n=6
+        If binding\descriptorType<>#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER Or binding\descriptorCount<>1 : ProcedureReturn -1 : EndIf
+        binding\pImmutableSamplers=data+40
+      EndIf
       rc=vkCreateDescriptorSetLayout(token,@dsl,0,@obj) : bytes=8
     Case 34 : vkDestroyDescriptorSetLayout(token,PeekI(data),0)
     Case 35
@@ -91,6 +98,9 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       write\descriptorType=PeekL(data+24)
       If avkIsTexelDescriptor(write\descriptorType)
         write\pTexelBufferView=data+32
+      ElseIf write\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+        imageInfo\sampler=PeekI(data+32) : imageInfo\imageView=PeekI(data+40) : imageInfo\imageLayout=PeekL(data+48)
+        write\pImageInfo=@imageInfo
       ElseIf write\descriptorType=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or write\descriptorType=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
         write\pBufferInfo=@info
         info\buffer=PeekI(data+32) : info\offset=PeekQ(data+40) : info\range=PeekQ(data+48)

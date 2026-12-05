@@ -120,6 +120,7 @@ Global Dim avkLaySetCount.i[#ANVIL_VK_MAX_LAYOUTS + 1]
 Global Dim avkLayBindingCount.i[#ANVIL_VK_MAX_LAYOUTS + 1]
 Global Dim avkLayBindingType.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkLayBindingStages.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkLayBindingImmutableSampler.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 
 Global Dim avkRpLive.a[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpGen.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
@@ -197,6 +198,7 @@ Global Dim avkPipeSetCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindingCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindingType.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkPipeBindingStages.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkPipeBindingImmutableSampler.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkPipeRp.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1465,9 +1467,11 @@ Procedure.i AnvilVkPipelineLayoutCreate(device.i, setCount.i, *setLayouts, pushC
   While k < #ANVIL_VK_MAX_SET_BINDINGS
     avkLayBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = -1
     avkLayBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
+    avkLayBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
     If k < bindingCount
       avkLayBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = AnvilVkSetLayoutBindingTypeOf(dsl, k)
       avkLayBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = AnvilVkSetLayoutBindingStagesOf(dsl, k)
+      avkLayBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkDslImmutableSampler[(avkDslSlot(dsl) * #ANVIL_VK_MAX_SET_BINDINGS) + k]
     EndIf
     k = k + 1
   Wend
@@ -1509,6 +1513,7 @@ Procedure.i avkSetMatchesLayout(set.i, lay.i)
   While k < avkLayBindingCount[lay]
     If AnvilVkDescriptorSetSchemaType(set, k) <> avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
     If AnvilVkDescriptorSetSchemaStages(set, k) <> avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
+    If avkDsImmutableSampler[(avkDsSlot(set) * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
     k = k + 1
   Wend
   ProcedureReturn 1
@@ -1521,6 +1526,7 @@ Procedure.i avkCbMatchesPipe(c.i, p.i)
   While k < avkPipeBindingCount[p]
     If avkCbDescType[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkPipeBindingType[(p * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
     If avkCbDescStages[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkPipeBindingStages[(p * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
+    If avkCbDescImmutableSampler[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkPipeBindingImmutableSampler[(p * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
     k = k + 1
   Wend
   ProcedureReturn 1
@@ -2428,6 +2434,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   While k < #ANVIL_VK_MAX_SET_BINDINGS
     avkPipeBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
     avkPipeBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
+    avkPipeBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
     k = k + 1
   Wend
   avkPipeRp[s] = rp
@@ -2588,6 +2595,7 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
   For k = 0 To *ir\outputBinding
     avkPipeBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
     avkPipeBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
+    avkPipeBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
   Next
   avkPipeCodeMem[s] = 0 : avkPipeCodeBase[s] = 0 : avkPipeCodeBytes[s] = 0
   avkPipeGen[s] = avkNextGen(avkPipeGen[s])
@@ -3303,6 +3311,7 @@ Procedure AnvilVkCmdBindDescriptorSet(commandBuffer.i, bindPoint.i, layout.i, fi
   While k < #ANVIL_VK_MAX_SET_BINDINGS
     avkCbDescType[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
     avkCbDescStages[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
+    avkCbDescImmutableSampler[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
     k = k + 1
   Wend
 EndProcedure
@@ -4216,6 +4225,7 @@ Procedure.i avkDrawSetMatchesPipe(set.i, p.i)
   While k < avkPipeBindingCount[p]
     If avkDsType[descriptorBase + k] <> avkPipeBindingType[pipelineBase + k] : ProcedureReturn 0 : EndIf
     If avkDsStages[descriptorBase + k] <> avkPipeBindingStages[pipelineBase + k] : ProcedureReturn 0 : EndIf
+    If avkDsImmutableSampler[descriptorBase + k] <> avkPipeBindingImmutableSampler[pipelineBase + k] : ProcedureReturn 0 : EndIf
     k = k + 1
   Wend
   ProcedureReturn 1
