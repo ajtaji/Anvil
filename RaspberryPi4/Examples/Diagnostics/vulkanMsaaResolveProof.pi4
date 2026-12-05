@@ -1,0 +1,104 @@
+; Four V3D 4.2 resolves across raster and UIF surfaces with distinct sample values.
+EnableFloatingPoint
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+
+
+#MR_W=65
+#MR_H=35
+#MR_SRC=$063E9000
+#MR_DST=$06400000
+#MR_REPORT=$06800000
+#MR_GUARD=$A55A6789
+Global Dim mrSource.l[160*72]
+Procedure.i mrOffset(x.i,y.i,memFmt.i,stride.i)
+  If memFmt=#V3D_MEMFMT_RASTER : ProcedureReturn y*stride+x*4 : EndIf
+  ProcedureReturn AnvilVkV3dTextureUifOffset(x,y,stride*8)
+EndProcedure
+
+Procedure.i mrPixel(x.i,y.i,delta.i)
+  Protected a.i=(x+3*y)%224, b.i=(2*x+y)%224, c.i=(x+5*y)%224, d.i=(2*x+7*y)%224
+  ProcedureReturn (a+delta) | ((b+delta)<<8) | ((c+delta)<<16) | ((d+delta)<<24)
+EndProcedure
+
+Procedure.i mrRun(srcFmt.i,dstFmt.i)
+  Protected srcStride.i=544, srcBytes.i=544*70, dstStride.i=272, dstBytes.i=272*35
+  Protected x.i,y.i,s.i,at.i,i.i,rc.i,bad.i
+  If srcFmt=#V3D_MEMFMT_UIF_NO_XOR : srcStride=9 : srcBytes=160*72*4 : EndIf
+  If dstFmt=#V3D_MEMFMT_UIF_NO_XOR : dstStride=5 : dstBytes=96*40*4 : EndIf
+  For i=-16 To srcBytes+12 Step 4 : PokeL(#MR_SRC+i,#MR_GUARD) : Next
+  For i=-16 To dstBytes+12 Step 4 : PokeL(#MR_DST+i,#MR_GUARD) : Next
+  For y=0 To #MR_H-1
+    For x=0 To #MR_W-1
+      For s=0 To 3
+        at=mrOffset(2*x+(s & 1),2*y+(s>>1),srcFmt,srcStride)
+        PokeL(#MR_SRC+at,mrPixel(x,y,4*s))
+      Next
+    Next
+  Next
+  For i=0 To srcBytes/4-1 : mrSource[i]=PeekL(#MR_SRC+4*i) : Next
+  rc=V3dRenderBeginSamples(#MR_W,#MR_H,#V3D_OFMT_RGBA8,1)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  rc=V3dRenderTarget(#MR_SRC,srcBytes,srcFmt,srcStride,0)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  rc=V3dRenderResolveTo(#MR_DST,dstBytes,dstFmt,dstStride,0)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  rc=NeonHardwareFrameBeginLoad(0,0)
+  If rc<>#NEON_OK : ProcedureReturn rc : EndIf
+  rc=NeonHardwareFrameEnd()
+  ; A completion error can leave the GPU using the arena.
+  If rc<>#NEON_OK : ProcedureReturn -1 : EndIf
+  For y=0 To #MR_H-1
+    For x=0 To #MR_W-1
+      at=mrOffset(x,y,dstFmt,dstStride)
+      If (PeekL(#MR_DST+at) & $FFFFFFFF)<>mrPixel(x,y,6) : bad=bad+1 : EndIf
+    Next
+  Next
+  For i=0 To srcBytes/4-1
+    If mrSource[i]<>PeekL(#MR_SRC+4*i) : bad=bad+1 : EndIf
+  Next
+  For i=0 To 12 Step 4
+    If (PeekL(#MR_SRC-16+i) & $FFFFFFFF)<>#MR_GUARD Or (PeekL(#MR_SRC+srcBytes+i) & $FFFFFFFF)<>#MR_GUARD : bad=bad+1 : EndIf
+    If (PeekL(#MR_DST-16+i) & $FFFFFFFF)<>#MR_GUARD Or (PeekL(#MR_DST+dstBytes+i) & $FFFFFFFF)<>#MR_GUARD : bad=bad+1 : EndIf
+  Next
+  ProcedureReturn bad
+EndProcedure
+
+Procedure.i Main()
+  Protected s.i,d.i,rc.i,bin.i,render.i,mmu.i,oom.i,n.i
+  TimerInit()
+  For n=0 To 36 Step 4 : PokeL(#MR_REPORT+n,0) : Next
+  PokeL(#MR_REPORT,$3452534D) : PokeL(#MR_REPORT+4,-1)
+  If NeonArena($0A000000,$01000000)<>#NEON_OK Or NeonSurface($06000000,800,1280,3200)<>#NEON_OK : ProcedureReturn #MR_REPORT : EndIf
+  NeonSurfaceMapSpan(4096000+$00400000)
+  If NeonInit()<>#NEON_OK : ProcedureReturn #MR_REPORT : EndIf
+  bin=V3dBinJobs() : render=V3dRenderJobs() : mmu=V3dMmuFaultsNow() : oom=V3dBinOomCount()
+  n=0
+  For s=0 To 1
+    For d=0 To 1
+      rc=mrRun(s*#V3D_MEMFMT_UIF_NO_XOR,d*#V3D_MEMFMT_UIF_NO_XOR)
+      PokeL(#MR_REPORT+8+4*n,rc)
+      If rc
+        PokeL(#MR_REPORT+4,n+1)
+        If rc>0 : NeonShutdown() : EndIf
+        ProcedureReturn #MR_REPORT
+      EndIf
+      n=n+1
+    Next
+  Next
+  PokeL(#MR_REPORT+24,V3dBinJobs()-bin) : PokeL(#MR_REPORT+28,V3dRenderJobs()-render)
+  PokeL(#MR_REPORT+32,V3dMmuFaultsNow()-mmu) : PokeL(#MR_REPORT+36,V3dBinOomCount()-oom)
+  If PeekL(#MR_REPORT+24)=4 And PeekL(#MR_REPORT+28)=4 And PeekL(#MR_REPORT+32)=0 And PeekL(#MR_REPORT+36)=0 : PokeL(#MR_REPORT+4,0) : EndIf
+  NeonShutdown()
+  ProcedureReturn #MR_REPORT
+EndProcedure

@@ -5034,9 +5034,6 @@ EndProcedure
 ;     asserts exactly that at v3dx_rcl.c:661 - and no Z store, no Z
 ;     load, no Z clear beyond the value word the packet carries
 ;     anyway.
-;   * MULTISAMPLE. job->msaa false everywhere here. It changes the
-;     tile size (v3d_util.c:185-186), the decimate mode and the
-;     internal layout of the tile buffer.
 ;   * DOUBLE BUFFER. V3D_DBG(DOUBLE_BUFFER) is a Mesa debug option
 ;     (v3d_job.c:379) and is off by default. It is what makes
 ;     do_double_initial_tile_clear() (v3dx_rcl.c:484-497) emit the
@@ -5345,7 +5342,7 @@ EndProcedure
 #V3D_RTCLAMP_INT  = 3
 
 ; Decimate Mode, v3d_packet.xml:117-121. SAMPLE_0 is the non-MSAA
-; value and the only one used here.
+; value. ALL transfers four samples and 4X resolves them on store.
 #V3D_DECIMATE_SAMPLE0 = 0
 #V3D_DECIMATE_4X      = 1
 #V3D_DECIMATE_ALL     = 3
@@ -6281,9 +6278,10 @@ EndProcedure
 ; into TILE_LIST_INITIAL_BLOCK_SIZE in the other list - v3dx_rcl.c:833
 ; - and a constant that has to match in two places should be passed,
 ; not repeated.
-Procedure V3dClTileBinningModeCfg(width.i, height.i, nrRts.i, maxBpp.i, blockSize.i, initBlockSize.i)
+Procedure V3dClTileBinningModeCfgSamples(width.i, height.i, nrRts.i, maxBpp.i, blockSize.i, initBlockSize.i, msaa.i)
   Protected lo.i
   Protected hi.i
+  If msaa<0 Or msaa>1 : v3d_clErr=#V3D_ERR_CL_ARGS : ProcedureReturn : EndIf
   If width < 1 Or width > 65536
     v3d_clErr = #V3D_ERR_CL_ARGS
     ProcedureReturn
@@ -6312,17 +6310,16 @@ Procedure V3dClTileBinningModeCfg(width.i, height.i, nrRts.i, maxBpp.i, blockSiz
   lo = ((initBlockSize & 3) << 2) | ((blockSize & 3) << 4)
   lo = lo | (((nrRts - 1) & $F) << 8)
   lo = lo | ((maxBpp & 3) << 12)
-  ; Multisample bit 14 and double-buffer bit 15 are both left clear -
-  ; see WHAT IS DELIBERATELY ABSENT. They are not parameters because a
-  ; caller that set either would also have to change the tile size,
-  ; the decimate mode and the render-mode config, and a single
-  ; argument that silently needs three others changed with it is a
-  ; trap rather than a feature.
+  lo = lo | (msaa << 14)
   hi = ((width - 1) & $FFFF) | (((height - 1) & $FFFF) << 16)
 
   v3d_ClU8(#V3D_PKT_TILE_BINNING_MODE_CFG)
   v3d_ClU32(lo)
   v3d_ClU32(hi)
+EndProcedure
+
+Procedure V3dClTileBinningModeCfg(width.i, height.i, nrRts.i, maxBpp.i, blockSize.i, initBlockSize.i)
+  V3dClTileBinningModeCfgSamples(width, height, nrRts, maxBpp, blockSize, initBlockSize, 0)
 EndProcedure
 
 ; TILE RENDERING MODE CFG (COMMON), v3d_packet.xml:897-924, sub-id 0.
@@ -6340,9 +6337,10 @@ EndProcedure
 ; it: `assert(job->zsbuf || config.early_z_disable)` (v3dx_rcl.c:661),
 ; and reaches the same state through the else branch at :656-659 when
 ; no draw has been queued.
-Procedure V3dClTrmcCommon(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisable.i, depthType.i)
+Procedure V3dClTrmcCommonSamples(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisable.i, depthType.i, msaa.i)
   Protected lo.i
   Protected hi.i
+  If msaa<0 Or msaa>1 : v3d_clErr=#V3D_ERR_CL_ARGS : ProcedureReturn : EndIf
   If imgW < 1 Or imgW > 65535
     v3d_clErr = #V3D_ERR_CL_ARGS
     ProcedureReturn
@@ -6371,6 +6369,7 @@ Procedure V3dClTrmcCommon(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisable.i, de
 
   hi = (imgH >> 8) & $FF
   hi = hi | ((maxBpp & 3) << 8)
+  hi = hi | (msaa << 10)
   If earlyZDisable <> 0
     hi = hi | (1 << 14)
   EndIf
@@ -6379,6 +6378,10 @@ Procedure V3dClTrmcCommon(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisable.i, de
   v3d_ClU8(#V3D_PKT_TILE_RENDER_MODE_CFG)
   v3d_ClU32(lo)
   v3d_ClU32(hi)
+EndProcedure
+
+Procedure V3dClTrmcCommon(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisable.i, depthType.i)
+  V3dClTrmcCommonSamples(imgW, imgH, nrRts, maxBpp, earlyZDisable, depthType, 0)
 EndProcedure
 
 ; TILE RENDERING MODE CFG (COLOR), v3d_packet.xml:963-984, sub-id 1.
@@ -6550,9 +6553,10 @@ EndProcedure
 ; can express is 1048575 bytes. A 1920-wide RGBA8 surface is 7680 and
 ; is nowhere near it; a refusal is here anyway because the alternative
 ; is a silently wrapped stride.
-Procedure V3dClStoreTileBufferGeneral(buffer.i, addr.i, outFmt.i, memFmt.i, strideOrUbHeight.i, rbSwap.i, clearAfterStore.i)
+Procedure V3dClStoreTileBufferGeneralSamples(buffer.i, addr.i, outFmt.i, memFmt.i, strideOrUbHeight.i, rbSwap.i, clearAfterStore.i, decimate.i)
   Protected lo.i
   Protected mid.i
+  If decimate<>#V3D_DECIMATE_SAMPLE0 And decimate<>#V3D_DECIMATE_ALL And decimate<>#V3D_DECIMATE_4X : v3d_clErr=#V3D_ERR_CL_ARGS : ProcedureReturn : EndIf
   If buffer < 0 Or buffer > 15
     v3d_clErr = #V3D_ERR_CL_ARGS
     ProcedureReturn
@@ -6572,10 +6576,7 @@ Procedure V3dClStoreTileBufferGeneral(buffer.i, addr.i, outFmt.i, memFmt.i, stri
 
   lo = (buffer & $F)
   lo = lo | ((memFmt & 7) << 4)
-  ; Dither Mode stays NONE and Decimate mode stays SAMPLE_0. Mesa sets
-  ; decimate to SAMPLE_0 for a non-MSAA surface (v3dx_rcl.c:145) and
-  ; never sets dither at all on this path.
-  lo = lo | ((#V3D_DECIMATE_SAMPLE0 & 3) << 10)
+  lo = lo | (decimate << 10)
   lo = lo | ((outFmt & $3F) << 12)
   If clearAfterStore <> 0
     lo = lo | (1 << 18)
@@ -6595,6 +6596,10 @@ Procedure V3dClStoreTileBufferGeneral(buffer.i, addr.i, outFmt.i, memFmt.i, stri
   v3d_ClU32(addr)
 EndProcedure
 
+Procedure V3dClStoreTileBufferGeneral(buffer.i, addr.i, outFmt.i, memFmt.i, strideOrUbHeight.i, rbSwap.i, clearAfterStore.i)
+  V3dClStoreTileBufferGeneralSamples(buffer, addr, outFmt, memFmt, strideOrUbHeight, rbSwap, clearAfterStore, #V3D_DECIMATE_SAMPLE0)
+EndProcedure
+
 ; The GFXH-1742 dummy store. Buffer NONE, everything else zero, and
 ; the address is meaningless because nothing is written.
 ; v3dx_rcl.c:568-570.
@@ -6609,16 +6614,21 @@ EndProcedure
 ; Hardware fields only: identical address/stride positions to STORE, with
 ; input format at bit 12. Force-alpha-one, channel reverse and flip stay off.
 ; No implementation code is incorporated. Raster stride is measured in bytes.
-Procedure V3dClLoadTileBufferGeneral(buffer.i, addr.i, inFmt.i, memFmt.i, strideOrUbHeight.i, rbSwap.i)
+Procedure V3dClLoadTileBufferGeneralSamples(buffer.i, addr.i, inFmt.i, memFmt.i, strideOrUbHeight.i, rbSwap.i, decimate.i)
   Protected lo.i,mid.i
+  If decimate<>#V3D_DECIMATE_SAMPLE0 And decimate<>#V3D_DECIMATE_ALL : v3d_clErr=#V3D_ERR_CL_ARGS : ProcedureReturn : EndIf
   If buffer<0 Or buffer>15 Or inFmt<0 Or inFmt>63 Or memFmt<0 Or memFmt>7 Or strideOrUbHeight<0 Or strideOrUbHeight>$FFFFF
     v3d_clErr=#V3D_ERR_CL_ARGS : ProcedureReturn
   EndIf
-  lo=buffer | (memFmt<<4) | (inFmt<<12) | ((strideOrUbHeight & $F)<<28)
+  lo=buffer | (memFmt<<4) | (decimate<<10) | (inFmt<<12) | ((strideOrUbHeight & $F)<<28)
   If rbSwap<>0 : lo=lo | (1<<20) : EndIf
   mid=(strideOrUbHeight>>4) & $FFFF
   v3d_ClU8(#V3D_PKT_LOAD_TILE_BUFFER_GEN)
   v3d_ClU32(lo) : v3d_ClU32(mid) : v3d_ClU32(addr)
+EndProcedure
+
+Procedure V3dClLoadTileBufferGeneral(buffer.i, addr.i, inFmt.i, memFmt.i, strideOrUbHeight.i, rbSwap.i)
+  V3dClLoadTileBufferGeneralSamples(buffer, addr, inFmt, memFmt, strideOrUbHeight, rbSwap, #V3D_DECIMATE_SAMPLE0)
 EndProcedure
 
 
@@ -7280,6 +7290,8 @@ Global v3d_jobStW.i     = 0   ; supertile width in tiles
 Global v3d_jobStH.i     = 0   ; supertile height in tiles
 Global v3d_jobFwSt.i    = 0   ; frame width in supertiles
 Global v3d_jobFhSt.i    = 0   ; frame height in supertiles
+Global v3d_jobMsaa.i
+Global v3d_resolveAddr.i, v3d_resolveBytes.i, v3d_resolveMemFmt.i, v3d_resolveStride.i, v3d_resolveSwap.i
 Global v3d_jobMaxBpp.i  = 0
 Global v3d_jobLayers.i  = 1
 
@@ -7636,10 +7648,7 @@ Procedure.i V3dRenderPlanBuild(width.i, height.i, outFmt.i, nrRts.i, msaa.i, dou
   If doubleBuffer <> 0 And doubleBuffer <> 1
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
-  ; The current packet builders deliberately implement one render target,
-  ; no MSAA and no hardware double-buffer mode.  The planner accepts the
-  ; vocabulary only when the rest of the submission path can encode it.
-  If nrRts <> 1 Or msaa <> 0 Or doubleBuffer <> 0
+  If nrRts <> 1 Or doubleBuffer <> 0 Or (msaa And outFmt<>#V3D_OFMT_RGBA8)
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
 
@@ -7726,7 +7735,7 @@ Procedure.i V3dRenderPlanBuild(width.i, height.i, outFmt.i, nrRts.i, msaa.i, dou
   ProcedureReturn #V3D_OK
 EndProcedure
 
-Procedure.i V3dRenderBegin(width.i, height.i, outFmt.i)
+Procedure.i V3dRenderBeginSamples(width.i, height.i, outFmt.i, msaa.i)
   Protected plan.V3dRenderPlan
   Protected r.i
 
@@ -7737,12 +7746,16 @@ Procedure.i V3dRenderBegin(width.i, height.i, outFmt.i)
   v3d_loadColor = 0
   v3d_depthAddr = 0
 
-  r = V3dRenderPlanBuild(width, height, outFmt, 1, 0, 0, @plan)
+  v3d_resolveAddr=0 : v3d_jobMsaa=0
+  r = V3dRenderPlanBuild(width, height, outFmt, 1, msaa, 0, @plan)
   If r <> #V3D_OK
     v3d_err = r
     ProcedureReturn r
   EndIf
 
+  ; A pool may be reused after rebinding if it covers the new tile grid.
+  If v3d_taBytes<plan\tileAllocBytes Or v3d_tsBytes<plan\tileStateBytes : v3d_havePool=0 : EndIf
+  v3d_jobMsaa=plan\msaa
   v3d_rtOutFmt = plan\outFmt
   v3d_rtType = plan\internalType
   v3d_rtBpp = plan\internalBpp
@@ -7762,6 +7775,23 @@ Procedure.i V3dRenderBegin(width.i, height.i, outFmt.i)
 
   v3d_haveGeom = 1
   ProcedureReturn #V3D_OK
+EndProcedure
+
+Procedure.i V3dRenderBegin(width.i,height.i,outFmt.i)
+  ProcedureReturn V3dRenderBeginSamples(width,height,outFmt,0)
+EndProcedure
+
+; V3D 4.2 stores the four samples in a 2-by-2 footprint per logical pixel.
+; UIF_NO_XOR uses four 8-by-8 blocks per column for a four-byte color.
+Procedure.i v3d_ColorSpanValid(addr.i,bytes.i,w.i,h.i,memFmt.i,stride.i)
+  If addr<=0 Or addr>$FFFFFFFF Or (addr & 15) Or bytes<1 Or bytes>$100000000-addr Or stride<1 Or stride>$FFFFF : ProcedureReturn 0 : EndIf
+  Select memFmt
+    Case #V3D_MEMFMT_RASTER
+      ProcedureReturn Bool(stride>=w*4 And bytes>=stride*h)
+    Case #V3D_MEMFMT_UIF_NO_XOR
+      ProcedureReturn Bool((addr & 4095)=0 And stride>=(h+7)/8 And bytes>=((w+31)/32)*32*stride*8*4)
+  EndSelect
+  ProcedureReturn 0
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -7785,6 +7815,7 @@ Procedure.i V3dRenderTarget(addr.i, bytes.i, memFmt.i, strideOrUbHeight.i, rbSwa
 
   v3d_haveRt  = 0
   v3d_haveRcl = 0
+  v3d_resolveAddr=0
 
   If v3d_haveGeom = 0
     v3d_err = #V3D_ERR_CL_ARGS
@@ -7826,12 +7857,31 @@ Procedure.i V3dRenderTarget(addr.i, bytes.i, memFmt.i, strideOrUbHeight.i, rbSwa
     EndIf
   EndIf
 
+  If v3d_jobMsaa And v3d_ColorSpanValid(addr,bytes,v3d_jobW*2,v3d_jobH*2,memFmt,strideOrUbHeight)=0
+    v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
+  EndIf
   v3d_rtAddr   = addr
   v3d_rtBytes  = bytes
   v3d_rtMemFmt = memFmt
   v3d_rtStride = strideOrUbHeight
   v3d_rtRbSwap = rbSwap
   v3d_haveRt   = 1
+  ProcedureReturn #V3D_OK
+EndProcedure
+
+; Select a single-sample store for a resolve-only job. The multisampled
+; RT0 supplies the tile load and remains read-only for this job.
+Procedure.i V3dRenderResolveTo(addr.i,bytes.i,memFmt.i,stride.i,rbSwap.i)
+  v3d_resolveAddr = 0
+  v3d_haveRcl = 0
+  If v3d_haveRt=0 Or v3d_jobMsaa=0 Or v3d_ColorSpanValid(addr,bytes,v3d_jobW,v3d_jobH,memFmt,stride)=0
+    v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
+  EndIf
+  If addr<v3d_rtAddr+v3d_rtBytes And v3d_rtAddr<addr+bytes
+    v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
+  EndIf
+  v3d_resolveAddr=addr : v3d_resolveBytes=bytes : v3d_resolveMemFmt=memFmt
+  v3d_resolveStride=stride : v3d_resolveSwap=rbSwap
   ProcedureReturn #V3D_OK
 EndProcedure
 
@@ -7847,7 +7897,7 @@ Procedure.i V3dRenderDepthStencil(addr.i, bytes.i, pitch.i, format.i, loadAspect
     Default
       ProcedureReturn #V3D_ERR_CL_ARGS
   EndSelect
-  If v3d_haveGeom = 0 Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
+  If v3d_haveGeom = 0 Or v3d_jobMsaa Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If pitch < v3d_jobW*texelBytes Or pitch > $FFFFF Or (pitch & 15)
@@ -8095,7 +8145,7 @@ Procedure.i V3dBclBegin(addr.i, bytes.i)
   EndIf
 
   V3dClNumberOfLayers(v3d_jobLayers)
-  V3dClTileBinningModeCfg(v3d_jobW, v3d_jobH, 1, v3d_jobMaxBpp, #V3D_TILE_BLOCK_64B, #V3D_TILE_BLOCK_64B)
+  V3dClTileBinningModeCfgSamples(v3d_jobW,v3d_jobH,1,v3d_jobMaxBpp,#V3D_TILE_BLOCK_64B,#V3D_TILE_BLOCK_64B,v3d_jobMsaa)
   V3dClFlushVcdCache()
   V3dClOcclusionQueryCounter(0)
   V3dClStartTileBinning()
@@ -8262,8 +8312,10 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   ; the tile from loading to rendering on 4.x - v3dx_rcl.c:328-329,
   ; "V3D 4.x/7.x only requires a single tile coordinates, and
   ; END_OF_LOADS switches us between loading and rendering."
-  If v3d_loadColor<>0
-    V3dClLoadTileBufferGeneral(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap)
+  Protected sampleMode.i=#V3D_DECIMATE_SAMPLE0
+  If v3d_jobMsaa : sampleMode=#V3D_DECIMATE_ALL : EndIf
+  If v3d_loadColor Or v3d_resolveAddr
+    V3dClLoadTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap,sampleMode)
   EndIf
   If v3d_depthAddr And v3d_depthLoad
     V3dClLoadTileBufferGeneral(V3dTileDepthStencilBuffer(v3d_depthLoad),v3d_depthAddr,v3d_depthFormat,#V3D_MEMFMT_RASTER,v3d_depthPitch,0)
@@ -8281,7 +8333,11 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   If v3d_probeNoStore <> 0
     V3dClStoreNone()
   Else
-    V3dClStoreTileBufferGeneral(#V3D_BUF_RT0, v3d_rtAddr, v3d_rtOutFmt, v3d_rtMemFmt, v3d_rtStride, v3d_rtRbSwap, 0)
+    If v3d_resolveAddr
+      V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_resolveAddr,v3d_rtOutFmt,v3d_resolveMemFmt,v3d_resolveStride,v3d_resolveSwap,0,#V3D_DECIMATE_4X)
+    Else
+      V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap,0,sampleMode)
+    EndIf
     If v3d_depthAddr And v3d_depthStore
       V3dClStoreTileBufferGeneral(V3dTileDepthStencilBuffer(v3d_depthStore),v3d_depthAddr,v3d_depthFormat,#V3D_MEMFMT_RASTER,v3d_depthPitch,0,0)
     EndIf
@@ -8318,7 +8374,7 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
       depthType=#V3D_INTERNAL_DEPTH_24 : clearS=v3d_depthClearStencil
     EndIf
   EndIf
-  V3dClTrmcCommon(v3d_jobW, v3d_jobH, 1, v3d_jobMaxBpp, 1, depthType)
+  V3dClTrmcCommonSamples(v3d_jobW,v3d_jobH,1,v3d_jobMaxBpp,1,depthType,v3d_jobMsaa)
   V3dClTrmcClearColor1(0, v3d_clearColor, 0)
   V3dClTrmcColor(v3d_rtBpp, v3d_rtType, v3d_rtClamp)
   V3dClTrmcZsClear(clearZ, clearS)
@@ -8684,6 +8740,7 @@ Procedure.i V3dRenderSubmit()
   V3dCacheRange(v3d_rclStart, v3d_rclEnd - v3d_rclStart)
   V3dCacheRange(v3d_tlStart, v3d_tlEnd - v3d_tlStart)
   V3dCacheRange(v3d_rtAddr, v3d_rtBytes)
+  If v3d_resolveAddr : V3dCacheRange(v3d_resolveAddr,v3d_resolveBytes) : EndIf
   If v3d_depthAddr : V3dCacheRange(v3d_depthAddr, v3d_depthSpan) : EndIf
   v3d_tProf1 = V3dTicks()
 
@@ -8817,6 +8874,7 @@ Procedure.i V3dRenderWait(us.i)
   ; it is correct in both directions - see the coherency section at
   ; the top of this file.
   V3dCacheRange(v3d_rtAddr, v3d_rtBytes)
+  If v3d_resolveAddr : V3dCacheRange(v3d_resolveAddr,v3d_resolveBytes) : EndIf
   If v3d_depthAddr : V3dCacheRange(v3d_depthAddr, v3d_depthSpan) : EndIf
   V3dBarrier()
   v3d_tProf6 = V3dTicks()
