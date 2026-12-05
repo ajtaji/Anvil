@@ -207,7 +207,7 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
       *pFormatProperties\optimalTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
-    If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanDraw() <> 0
+    If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
       If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
         *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
@@ -216,7 +216,7 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
         EndIf
       EndIf
     EndIf
-    If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanBlendSourceOver() <> 0
+    If avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
     EndIf
     Define blitFeatures.i=avkImageBlitFeatures(format)
@@ -1609,9 +1609,13 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a VkImageViewCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no view was created.")
   EndIf
-  If (*pCreateInfo\components\r & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY Or (*pCreateInfo\components\g & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY Or (*pCreateInfo\components\b & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY Or (*pCreateInfo\components\a & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a component swizzle (Anvil code -20005, unsupported swizzle); the tile store writes the shader's components in the attachment's own order, so a swizzle would be declared and not carried out.")
-  EndIf
+  Define channel.i, swizzle.i
+  For channel = 0 To 3
+    swizzle = PeekL(@*pCreateInfo\components + channel*4) & $FFFFFFFF
+    If swizzle <> #VK_COMPONENT_SWIZZLE_IDENTITY And swizzle <> #VK_COMPONENT_SWIZZLE_R + channel
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.")
+    EndIf
+  Next
   If (*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF) <> #VK_IMAGE_ASPECT_COLOR_BIT
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect other than colour (Anvil code -20001, wrong aspect); a colour view names VK_IMAGE_ASPECT_COLOR_BIT and nothing else.")
   EndIf

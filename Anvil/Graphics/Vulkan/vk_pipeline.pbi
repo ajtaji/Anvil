@@ -1511,8 +1511,8 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If (*att\format & $FFFFFFFF) <> #VK_FORMAT_B8G8R8A8_UNORM
-    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateRenderPass was given a colour attachment in a format this implementation does not render (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); the only attachment format Anvil implements is VK_FORMAT_B8G8R8A8_UNORM, which is the format the display scans.")
+  If avkColorAttachmentFormat(*att\format & $FFFFFFFF) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected backend cannot render into this attachment format.")
   EndIf
   If (*att\samples & $FFFFFFFF) <> #VK_SAMPLE_COUNT_1_BIT
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a multisampled colour attachment (Anvil code -20005, multisampling not implemented); the render target this backend configures has one sample per pixel and there is no resolve path.")
@@ -1691,6 +1691,9 @@ Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, he
   img = avkImgSlot(avkIvImage[iv])
   If img = 0 Or img <> avkIvImgSlot[iv]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkCreateFramebuffer was given an image view whose image has since been destroyed or replaced (Anvil code -20004, stale image-view dependency); create a new view from the current live image first.")
+  EndIf
+  If avkImgFormat[img] <> avkRpFormat[rp]
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image format does not match the render pass attachment.")
   EndIf
   If width <> avkImgW[img] Or height <> avkImgH[img]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateFramebuffer was given a width or height that is not the attachment image's own extent (Anvil code -20001, framebuffer does not match its attachment); a smaller framebuffer over a larger image would render into part of it, and this backend renders the whole render target at one geometry.")
@@ -3985,7 +3988,8 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\targetBytes = avkImgSize[img]
   avkDrawRecord\width = avkImgW[img]
   avkDrawRecord\height = avkImgH[img]
-  avkDrawRecord\pitch = avkImgPitch[img]
+  avkDrawRecord\pitch = avkTargetPitch(img)
+  avkTargetLayout(img,@avkDrawRecord\targetLayout)
   avkDrawRecord\clearBgra = avkCbClearWord[c]
   avkDrawRecord\loadColor = avkCbLoadColor[c]
   avkDrawRecord\bindingCount = avkPipeBindCount[p]
@@ -4086,7 +4090,7 @@ Procedure.i avkRenderClearPreflight(c.i)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a clear-only render pass with a stale or unbound colour image (Anvil code -20004, stale attachment); nothing was submitted.")
   EndIf
   base = AnvilVkImageAddress(image)
-  rc = avkBackendClearSupported(base, avkImgSize[img], avkImgW[img], avkImgH[img], avkImgPitch[img])
+  rc = avkBackendClearSupported(base, avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img))
   If rc <> #VK_SUCCESS
     ProcedureReturn avkFault(rc, "vkQueueSubmit found that the graphics backend cannot clear this render-pass attachment (backend refusal); nothing was submitted.")
   EndIf
@@ -4133,7 +4137,9 @@ Procedure.i avkRenderClearSubmit()
     ProcedureReturn -1
   EndIf
   img = avkRenderClearImage
-  ProcedureReturn avkBackendSubmitClear(avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img], avkImgSize[img], avkImgW[img], avkImgH[img], avkImgPitch[img], avkRenderClearWord, avkRenderClearLoadColor)
+  Define target.AnvilVkBackendTargetLayout
+  avkTargetLayout(img,@target)
+  ProcedureReturn avkBackendSubmitTargetClear(avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img], avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkRenderClearWord, avkRenderClearLoadColor,@target)
 EndProcedure
 
 Procedure.i avkFlightVertexIndex(draw.i, binding.i)
@@ -4275,7 +4281,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]
       avkFlightDraw[draw]\targetBytes = avkImgSize[img]
       avkFlightDraw[draw]\width = avkImgW[img] : avkFlightDraw[draw]\height = avkImgH[img]
-      avkFlightDraw[draw]\pitch = avkImgPitch[img]
+      avkFlightDraw[draw]\pitch = avkTargetPitch(img)
+      avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
       avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
       avkFlightDraw[draw]\bindingCount = 0 : avkFlightDraw[draw]\bindings = 0
@@ -4364,7 +4371,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\targetBytes = avkImgSize[img]
     avkFlightDraw[draw]\width = avkImgW[img]
     avkFlightDraw[draw]\height = avkImgH[img]
-    avkFlightDraw[draw]\pitch = avkImgPitch[img]
+    avkFlightDraw[draw]\pitch = avkTargetPitch(img)
+    avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
     avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
     avkFlightDraw[draw]\bindingCount = avkPipeBindCount[p]

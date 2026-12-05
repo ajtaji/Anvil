@@ -2306,7 +2306,10 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
   EndIf
   ; The backend has to be able to run it. Asking now, at record time,
   ; means an unsupported clear never reaches a queue at all.
-  If avkBackendClearSupported(AnvilVkImageAddress(image), avkImgSize[s], avkImgW[s], avkImgH[s], avkImgPitch[s]) <> #VK_SUCCESS
+  If avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) = 0
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The selected backend cannot clear tiled images.") : ProcedureReturn
+  EndIf
+  If avkBackendClearSupported(AnvilVkImageAddress(image), avkImgSize[s], avkImgW[s], avkImgH[s], avkTargetPitch(s)) <> #VK_SUCCESS
     avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "the graphics backend cannot clear an image of this size (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); the command buffer is now invalid. Create the image with an extent and row pitch supported by the selected backend.")
     ProcedureReturn
   EndIf
@@ -3897,7 +3900,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     avkFlightComplete(1)
     ProcedureReturn #VK_SUCCESS
   EndIf
-  job = avkBackendSubmitClear(avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target], avkImgSize[target], avkImgW[target], avkImgH[target], avkImgPitch[target], colour, 0)
+  Define targetLayout.AnvilVkBackendTargetLayout
+  avkTargetLayout(target,@targetLayout)
+  ; Transfer clear words have already been packed in the destination format.
+  targetLayout\swapRedBlue = 0
+  job = avkBackendSubmitTargetClear(avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target], avkImgSize[target], avkImgW[target], avkImgH[target], avkTargetPitch(target), colour, 0,@targetLayout)
   If job < 0
     avkFlightBackendAttempted = 1
     avkFlightComplete(0)

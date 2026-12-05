@@ -18,7 +18,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
-          half_float: bool = False) -> tuple[int, int]:
+          half_float: bool = False, tiled_rgba: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -40,6 +40,10 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         if w[57:63] != (76, 10, 97, 90, 83, 1):
             raise ValueError(f"unexpected binary16 attribute layout: {w[57:63]}")
         pixels = (0xFFBF2040, 0xFFBF2040, 0xFF309F60, 0xFF309F60, CLEAR, CLEAR, CLEAR, CLEAR)
+    if tiled_rgba:
+        pixels = (0xFF0000FF,) * 2 + (GREEN,) * 2 + (0xFFBF8040,) * 4
+        if (w[44], w[45]) != (128 * 128, 0):
+            raise ValueError("the full-image tiled attachment LOAD check did not pass")
     if tuple(w[16:24]) != pixels:
         raise ValueError(f"incorrect two-instance pixel pattern: {w[16:24]}")
     if any(w[i] for i in (24, 25, 26, 27, 40, 41, 42, 43)):
@@ -60,7 +64,7 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
             raise ValueError("expected both signed base/index packet pairs and two backend draws")
     elif w[36] != 1 or w[37] == 0xFFFFFFFF or w[39] != 1:
         raise ValueError("expected one full instanced packet and one backend draw")
-    if w[10] != 128 * 4 or w[8] < 48 or w[9] < 80:
+    if w[10] != (0 if tiled_rgba else 128 * 4) or w[8] < 48 or w[9] < 80:
         raise ValueError("unexpected image pitch or vertex/instance allocation")
     if any(w[i] == 0 for i in (5, 6, 7, 11, 12, 13)):
         raise ValueError("missing image, vertex, instance, or shader resource")
@@ -78,8 +82,12 @@ def main() -> int:
     parser.add_argument("--component-defaults", action="store_true", help="verify missing and surplus components in the physical draw")
     parser.add_argument("--norm8", choices=("rgba", "red"), help="check byte fetch, conversion and odd-stride draws")
     parser.add_argument("--half-float", action="store_true", help="verify four binary16 vertex formats and RGB alpha fill")
+    parser.add_argument("--tiled-rgba", action="store_true", help="check optimal RGBA8 storage and a preserving second pass")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba)
+    if args.tiled_rgba:
+        print(f"PASS: optimal RGBA8 storage, draw pixels and 16,384 preserved/updated texels, {elapsed} us")
+        return 0
     if args.half_float:
         print(f"PASS: four binary16 formats, eight pixels, guards and instanced packet, {elapsed} us")
         return 0

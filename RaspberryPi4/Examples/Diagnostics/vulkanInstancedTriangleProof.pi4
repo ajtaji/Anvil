@@ -31,12 +31,26 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VIP_ARENA_BYTES = $01000000
 #VIP_W = 128
 #VIP_H = 128
-#VIP_CLEAR = $FF000000
+CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+  #VIP_CLEAR = $FFBF8040
+  #VIP_TARGET_FORMAT = #VK_FORMAT_R8G8B8A8_UNORM
+  #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
+  #VIP_TARGET_PITCH = 0
+CompilerElse
+  #VIP_CLEAR = $FF000000
+  #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
+  #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
+  #VIP_TARGET_PITCH = #VIP_W * 4
+CompilerEndIf
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
   #VIP_RED = #VIP_PACKED_FIRST_PIXEL
   #VIP_GREEN = #VIP_PACKED_SECOND_PIXEL
 CompilerElse
-  #VIP_RED = $FFFF0000
+  CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+    #VIP_RED = $FF0000FF
+  CompilerElse
+    #VIP_RED = $FFFF0000
+  CompilerEndIf
   #VIP_GREEN = $FF00FF00
 CompilerEndIf
 #VIP_GUARD = $A55A3CC3
@@ -120,7 +134,11 @@ Procedure vipFill(base.i, bytes.i, word.i)
 EndProcedure
 
 Procedure.i vipPixel(base.i, pitch.i, x.i, y.i)
-  ProcedureReturn PeekL(base + y * pitch + x * 4) & $FFFFFFFF
+  CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+    ProcedureReturn PeekL(base + AnvilVkV3dTextureUifOffset(x,y,#VIP_H)) & $FFFFFFFF
+  CompilerElse
+    ProcedureReturn PeekL(base + y * pitch + x * 4) & $FFFFFFFF
+  CompilerEndIf
 EndProcedure
 
 Procedure.i vipLe32(addr.i)
@@ -164,6 +182,11 @@ Procedure.i vipUnsafe(status.i, detail.i)
   While 1 : delay(100) : Wend
 EndProcedure
 
+CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+Global Dim vipOriginal.l[#VIP_W * #VIP_H]
+Global vipLoadPass.i
+CompilerEndIf
+
 Procedure.i vipFinish(status.i, detail.i)
   Define idle.i = #VK_SUCCESS
   vipPut(1, status) : vipPut(3, detail)
@@ -178,6 +201,9 @@ Procedure.i vipFinish(status.i, detail.i)
   If vipVs <> 0 : vkDestroyShaderModule(vipDev, vipVs, 0) : EndIf
   If vipFs <> 0 : vkDestroyShaderModule(vipDev, vipFs, 0) : EndIf
   If vipFb <> 0 : vkDestroyFramebuffer(vipDev, vipFb, 0) : EndIf
+CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+  If vipLoadPass <> 0 : vkDestroyRenderPass(vipDev,vipLoadPass,0) : EndIf
+CompilerEndIf
   If vipPass <> 0 : vkDestroyRenderPass(vipDev, vipPass, 0) : EndIf
   If vipView <> 0 : vkDestroyImageView(vipDev, vipView, 0) : EndIf
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
@@ -272,10 +298,10 @@ Procedure.i Main()
 
   vipPut(2, 2)
   imgci\sType = #VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
-  imgci\imageType = #VK_IMAGE_TYPE_2D : imgci\format = #VK_FORMAT_B8G8R8A8_UNORM
+  imgci\imageType = #VK_IMAGE_TYPE_2D : imgci\format = #VIP_TARGET_FORMAT
   imgci\extent\width = #VIP_W : imgci\extent\height = #VIP_H : imgci\extent\depth = 1
   imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VK_SAMPLE_COUNT_1_BIT
-  imgci\tiling = #VK_IMAGE_TILING_LINEAR
+  imgci\tiling = #VIP_TARGET_TILING
   imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT
   imgci\sharingMode = #VK_SHARING_MODE_EXCLUSIVE
   imgci\initialLayout = #VK_IMAGE_LAYOUT_UNDEFINED
@@ -289,7 +315,7 @@ Procedure.i Main()
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   imgAddr = AnvilVkImageAddress(vipImage) : pitch = AnvilVkImageRowPitch(vipImage)
   vipPut(5, imgAddr) : vipPut(10, pitch)
-  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_W * 4 Or req\size <> #VIP_W * #VIP_H * 4
+  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, req\size)
   EndIf
   rc = vkMapMemory(vipDev, vipImageMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
@@ -297,12 +323,12 @@ Procedure.i Main()
   vipFill(mapped, req\size, $A5A5A5A5) : vkUnmapMemory(vipDev, vipImageMem)
   ivci\sType = #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
   ivci\image = vipImage : ivci\viewType = #VK_IMAGE_VIEW_TYPE_2D
-  ivci\format = #VK_FORMAT_B8G8R8A8_UNORM
+  ivci\format = #VIP_TARGET_FORMAT
   ivci\subresourceRange\aspectMask = #VK_IMAGE_ASPECT_COLOR_BIT
   ivci\subresourceRange\levelCount = 1 : ivci\subresourceRange\layerCount = 1
   rc = vkCreateImageView(vipDev, @ivci, 0, @vipView)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
-  att\format = #VK_FORMAT_B8G8R8A8_UNORM : att\samples = #VK_SAMPLE_COUNT_1_BIT
+  att\format = #VIP_TARGET_FORMAT : att\samples = #VK_SAMPLE_COUNT_1_BIT
   att\loadOp = #VK_ATTACHMENT_LOAD_OP_CLEAR : att\storeOp = #VK_ATTACHMENT_STORE_OP_STORE
   att\stencilLoadOp = #VK_ATTACHMENT_LOAD_OP_DONT_CARE
   att\stencilStoreOp = #VK_ATTACHMENT_STORE_OP_DONT_CARE
@@ -524,6 +550,9 @@ CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   vkUnmapMemory(vipDev,vipArgsMem)
 CompilerEndIf
   vipPut(2, 5)
+CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+  vipClear[0] = $3E800000 : vipClear[1] = $3F000000 : vipClear[2] = $3F400000
+CompilerEndIf
   vipClear[3] = $3F800000
   rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb
@@ -682,6 +711,48 @@ CompilerEndIf
     ProcedureReturn vipFinish(#VIP_ERR_FAULT, vipWord(33))
   EndIf
   If vipWord(36) <> 1 : ProcedureReturn vipFinish(#VIP_ERR_PACKET, vipWord(36)) : EndIf
+CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+  ; Save the raw UIF words from the first pass, then LOAD and modify a
+  ; small rectangle. Check every texel, including those outside the rectangle.
+  Define x.i,y.i,expected.i,at.i,loadCmd.i,loadFence.i
+  Define clear.VkClearAttachment, rect.VkClearRect
+  For i=0 To #VIP_W*#VIP_H-1 : vipOriginal[i]=PeekL(imgAddr+i*4) : Next
+  att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : att\initialLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+  rc=vkCreateRenderPass(vipDev,@rpci,0,@vipLoadPass)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  rc=vkAllocateCommandBuffers(vipDev,@cbai,@loadCmd)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  rc=vkBeginCommandBuffer(loadCmd,@bi)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  rpbi\renderPass=vipLoadPass : rpbi\clearValueCount=0 : rpbi\pClearValues=0
+  vkCmdBeginRenderPass(loadCmd,@rpbi,#VK_SUBPASS_CONTENTS_INLINE)
+  clear\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : clear\clearValue[2]=$3F800000 : clear\clearValue[3]=$3F800000
+  rect\rect\extent\width=8 : rect\rect\extent\height=8 : rect\layerCount=1
+  vkCmdClearAttachments(loadCmd,1,@clear,1,@rect)
+  vkCmdEndRenderPass(loadCmd)
+  rc=vkEndCommandBuffer(loadCmd)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  rc=vkCreateFence(vipDev,@fci,0,@loadFence)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  cmdHandle=loadCmd : rc=vkQueueSubmit(queue,1,@si,loadFence)
+  If rc<>0 : ProcedureReturn vipUnsafe(#VIP_ERR_SUBMIT,rc) : EndIf
+  rc=vkWaitForFences(vipDev,1,@loadFence,1,2000000000)
+  If rc<>0 : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT,rc) : EndIf
+  vkDestroyFence(vipDev,loadFence,0)
+  bad=0
+  For y=0 To #VIP_H-1
+    For x=0 To #VIP_W-1
+      at=AnvilVkV3dTextureUifOffset(x,y,#VIP_H)
+      expected=vipOriginal[at/4] & $FFFFFFFF
+      If x<8 And y<8 : expected=$FFFF0000 : EndIf
+      If (PeekL(imgAddr+at) & $FFFFFFFF)<>expected : bad=bad+1 : EndIf
+    Next
+  Next
+  vipPut(44,#VIP_W*#VIP_H) : vipPut(45,bad)
+  If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
+  If V3dBinJobs()<>bin0+2 Or V3dRenderJobs()<>render0+2 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,2) : EndIf
+  If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,2) : EndIf
+CompilerEndIf
   vipPut(2, 8) : vipPut(38, Micros() - vipStart)
   ProcedureReturn vipFinish(#VIP_OK, 0)
 EndProcedure

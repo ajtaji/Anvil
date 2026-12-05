@@ -7793,7 +7793,7 @@ Procedure V3dRenderClear(colorLow32.i, zClearBits.i, stencil.i)
   v3d_haveRcl    = 0
 EndProcedure
 
-; Preserve the registered raster RGBA8 attachment instead of clearing it.
+; Preserve the registered raster or UIF_NO_XOR RGBA8 attachment.
 ; Select after RenderClear and before building the render list. A refused
 ; selection preserves the prior mode. The next RenderBegin/Clear resets it.
 Procedure.i V3dRenderLoadColor(on.i)
@@ -7801,7 +7801,13 @@ Procedure.i V3dRenderLoadColor(on.i)
     v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If on<>0
-    If v3d_haveGeom=0 Or v3d_haveRt=0 Or v3d_rtMemFmt<>#V3D_MEMFMT_RASTER Or v3d_rtOutFmt<>#V3D_OFMT_RGBA8
+    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or v3d_rtOutFmt<>#V3D_OFMT_RGBA8
+      v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
+    EndIf
+  EndIf
+  If on And v3d_rtMemFmt=#V3D_MEMFMT_UIF_NO_XOR
+    ; RGBA8 has 8x8-texel UIF blocks in columns four blocks across.
+    If v3d_rtStride < (v3d_jobH+7)/8 Or v3d_rtBytes < ((v3d_jobW+31)/32)*32*v3d_rtStride*8*4
       v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
   EndIf
