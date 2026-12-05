@@ -299,7 +299,7 @@ Procedure.i cqDispatch()
       EndIf
     Case 30 To 58,93,94
       ProcedureReturn cqComputeRequest(op,token,req,reply)
-    Case 59 To 69,85,86,90
+    Case 59 To 69,85,86,90,102 To 104
       ProcedureReturn cqImageRequest(op,token,req,reply)
     Case 87 To 89
       ProcedureReturn cqBufferWriteRequest(op,token,req,reply)

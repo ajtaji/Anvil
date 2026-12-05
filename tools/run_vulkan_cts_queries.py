@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "d16-transfers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -119,6 +119,10 @@ def main():
                      for usage in range(1, 256))
         if args.buffer_shard is not None:
             cases = cases[args.buffer_shard::2]
+    elif args.suite == "d16-transfers":
+        group = "dEQP-VK.api.copy_and_blit.core.image_to_image.all_formats.depth_stencil.d16_unorm_d16_unorm."
+        cases = [group + src + "_" + dst for src in ("optimal", "general") for dst in ("optimal", "general")]
+        cases.append("dEQP-VK.api.image_clearing.core.clear_depth_stencil_image.single_layer.d16_unorm")
     elif args.suite == "buffer-transfers":
         cases = [f"dEQP-VK.api.fill_and_update_buffer.suballocation.{op}_buffer_{span}"
                  for op in ("fill", "update") for span in ("whole", "first_one", "second_one", "second_part")]
@@ -210,6 +214,10 @@ def main():
             raise ValueError("missing live mapping calls")
         print(calls.group(0))
     counts = summarize(log, cases, allow_unsupported=args.suite == "blits")
+    if args.suite == "d16-transfers" and counts["Pass"] == len(cases):
+        if not re.search(r"^Anvil board image totals: 8 uploads, 0 blits, 0 regions, 5 readbacks, 18 submits, 0 CSD completions$",
+                         console_text, re.MULTILINE):
+            raise ValueError("D16 copy and clear qualification requires all uploads, submissions and readbacks")
     if args.suite == "buffer-transfers" and counts["Pass"] == len(cases):
         calls = re.search(r"^Anvil buffer transfers: (\d+) fills, (\d+) updates, (\d+) copies, (\d+) regions; "
                           r"endpoint (\d+) fills, (\d+) updates, (\d+) update bytes, (\d+) DMA operations, "

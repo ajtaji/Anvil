@@ -95,6 +95,7 @@ EndStructure
 #ANVIL_VK_OP_DISPATCH = 11
 #ANVIL_VK_OP_BLIT_IMAGE = 12
 #ANVIL_VK_OP_RENDER_CLEAR = 13
+#ANVIL_VK_OP_CLEAR_DEPTH = 14
 Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
 ; It reuses the existing buffer-barrier op so normal in-flight retention applies.
@@ -102,10 +103,10 @@ Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
 #ANVIL_VK_COMPUTE_INDIRECT_BARRIER = 2
 #ANVIL_VK_COMPUTE_STORAGE_BARRIER = 3
 #ANVIL_VK_COMPUTE_HOST_BARRIER = 4
-#ANVIL_VK_BUFFER_TILED_RECT_TAG = 1 ; avkOpDstOffset marker for optimal buffer uploads
-#ANVIL_VK_BUFFER_TILED_MICRO_TAG = 2 ; one-utile, byte-bounded optimal buffer upload
-#ANVIL_VK_BUFFER_TILED_GRID_TAG = 3 ; at most two adjacent UIF tile rows and columns
-#ANVIL_VK_BUFFER_TILED_GRID_4X4_TAG = 4 ; at most four adjacent UIF tile rows and columns
+#ANVIL_VK_BUFFER_TILED_RECT_TAG = -1 ; avkOpDstOffset marker for optimal buffer uploads
+#ANVIL_VK_BUFFER_TILED_MICRO_TAG = -2 ; one-utile, byte-bounded optimal buffer upload
+#ANVIL_VK_BUFFER_TILED_GRID_TAG = -3 ; at most two adjacent UIF tile rows and columns
+#ANVIL_VK_BUFFER_TILED_GRID_4X4_TAG = -4 ; at most four adjacent UIF tile rows and columns
 
 ; "the tracker does not know yet" for a layout inside a recording.
 #ANVIL_VK_LAYOUT_UNKNOWN = -2
@@ -827,23 +828,23 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyBufferToImage was given a destination image with no memory bound (Anvil code -20004, image not bound); call vkBindImageMemory first.")
     ProcedureReturn
   EndIf
-  If (avkImgTiling[s] <> #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[s] <> #VK_IMAGE_TILING_LINEAR) Or (avkImgUsage[s] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT) = 0
+  If (avkImageStorageTiling(s) <> #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(s) <> #VK_IMAGE_TILING_LINEAR) Or (avkImgUsage[s] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT) = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a linear or optimal BGRA8 destination with TRANSFER_DST usage (Anvil code -20001, wrong destination contract); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[s] = #VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) = 0
+  If avkImageStorageTiling(s) = #VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) = 0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyBufferToImage requires a backend that executes linear-image uploads (Anvil code -20005, unsupported transfer); choose a device with linear transfer support.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL And regionCount <> 1
+  If avkImageStorageTiling(s) = #VK_IMAGE_TILING_OPTIMAL And regionCount <> 1
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyBufferToImage supports one optimal-image region per call (Anvil code -20005); no region array was recorded.")
     ProcedureReturn
   EndIf
-  If dstImageLayout <> #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL And (avkImgTiling[s] <> #VK_IMAGE_TILING_LINEAR Or dstImageLayout <> #VK_IMAGE_LAYOUT_GENERAL)
+  If dstImageLayout <> #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL And (avkImageStorageTiling(s) <> #VK_IMAGE_TILING_LINEAR Or dstImageLayout <> #VK_IMAGE_LAYOUT_GENERAL)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires TRANSFER_DST_OPTIMAL or, for a linear image, GENERAL layout (Anvil code -20001, wrong copy layout); transition the image before copying.")
     ProcedureReturn
   EndIf
-  copyAlign = avkBackendImageCopySourceAlignment()
+  copyAlign = avkImageCopyAlignment(s)
   If copyAlign < 1 Or (copyAlign & (copyAlign - 1)) <> 0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyBufferToImage could not obtain a power-of-two source-alignment contract from the active backend (Anvil code -20005, incomplete copy backend); no transfer was recorded.")
     ProcedureReturn
@@ -854,7 +855,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a non-negative bufferOffset aligned to the active backend's image-copy source requirement (Anvil code -20001, misaligned buffer offset); query and obey the target's published transfer contract.")
     ProcedureReturn
   EndIf
-  If *r\imageSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *r\imageSubresource\mipLevel <> 0 Or *r\imageSubresource\baseArrayLayer <> 0 Or *r\imageSubresource\layerCount <> 1
+  If *r\imageSubresource\aspectMask <> avkImageAspect(avkImgFormat[s]) Or *r\imageSubresource\mipLevel <> 0 Or *r\imageSubresource\baseArrayLayer <> 0 Or *r\imageSubresource\layerCount <> 1
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyBufferToImage was given a subresource other than colour mip zero, layer zero, count one (Anvil code -20005, unsupported subresource); every image in this subset has exactly that one subresource.")
     ProcedureReturn
   EndIf
@@ -874,7 +875,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage bufferRowLength cannot be represented as a signed byte pitch (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL And (*r\imageOffset\x <> 0 Or *r\imageOffset\y <> 0 Or *r\imageExtent\width <> avkImgW[s] Or *r\imageExtent\height <> avkImgH[s])
+  If avkImageStorageTiling(s) = #VK_IMAGE_TILING_OPTIMAL And (*r\imageOffset\x <> 0 Or *r\imageOffset\y <> 0 Or *r\imageExtent\width <> avkImgW[s] Or *r\imageExtent\height <> avkImgH[s])
     partialOptimal = 1
     gridCols = (*r\imageOffset\x + *r\imageExtent\width - 1) / 4 - *r\imageOffset\x / 4 + 1
     gridRows = (*r\imageOffset\y + *r\imageExtent\height - 1) / 4 - *r\imageOffset\y / 4 + 1
@@ -958,10 +959,10 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
       EndIf
     EndIf
   EndIf
-  sourcePitch = *r\imageExtent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+  sourcePitch = *r\imageExtent\width * avkImageTexelBytes(avkImgFormat[s])
   rows = *r\imageExtent\height
   bufferPitch = sourcePitch
-  If *r\bufferRowLength <> 0 : bufferPitch = *r\bufferRowLength * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
+  If *r\bufferRowLength <> 0 : bufferPitch = *r\bufferRowLength * avkImageTexelBytes(avkImgFormat[s]) : EndIf
   sourceBytes = (rows - 1) * bufferPitch + sourcePitch
   If sourcePitch < 1 Or bufferPitch < sourcePitch Or sourceBytes < sourcePitch
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage computed a wrapped source span (Anvil code -20001, invalid extent); nothing was recorded.")
@@ -983,11 +984,11 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyBufferToImage partial optimal upload exceeds the backend DMA source stride (Anvil code -20005); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[s] = #VK_IMAGE_TILING_LINEAR And (sourcePitch > avkImgPitch[s] Or *r\imageOffset\y * avkImgPitch[s] + *r\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES + (*r\imageExtent\height - 1) * avkImgPitch[s] + sourcePitch > avkImgSize[s])
+  If avkImageStorageTiling(s) = #VK_IMAGE_TILING_LINEAR And (sourcePitch > avkImgPitch[s] Or *r\imageOffset\y * avkImgPitch[s] + *r\imageOffset\x * avkImageTexelBytes(avkImgFormat[s]) + (*r\imageExtent\height - 1) * avkImgPitch[s] + sourcePitch > avkImgSize[s])
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyBufferToImage found a linear image pitch or allocation too short for the requested rows (Anvil code -20004); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkCopyBufferResolve(srcBuffer, d, *r\bufferOffset, sourceBytes, @sourceBase) = 0
+  If avkCopyBufferResolve(srcBuffer, d, *r\bufferOffset, sourceBytes, @sourceBase, copyAlign) = 0
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyBufferToImage could not resolve a live, bound VK_BUFFER_USAGE_TRANSFER_SRC_BIT buffer covering the complete source region (Anvil code -20004, invalid source buffer); bind sufficient memory and keep the buffer live.")
     ProcedureReturn
   EndIf
@@ -1001,7 +1002,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     EndIf
     If priorPartialOp <> 0
       priorBytes = avkOpSourceBytes[priorPartialOp]
-      If avkCopyBufferResolve(avkOpBuffer[priorPartialOp], d, avkOpBufferOffset[priorPartialOp], priorBytes, @priorSource) = 0
+      If avkCopyBufferResolve(avkOpBuffer[priorPartialOp], d, avkOpBufferOffset[priorPartialOp], priorBytes, @priorSource, copyAlign) = 0
         avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyBufferToImage lost the earlier partial upload source (Anvil code -20004); nothing was recorded.")
         ProcedureReturn
       EndIf
@@ -1027,22 +1028,22 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
       EndIf
     EndIf
   EndIf
-  If avkImgTiling[s] = #VK_IMAGE_TILING_LINEAR
-    destinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[s]] + avkImgMemOffset[s] + *r\imageOffset\y * avkImgPitch[s] + *r\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+  If avkImageStorageTiling(s) = #VK_IMAGE_TILING_LINEAR
+    destinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[s]] + avkImgMemOffset[s] + *r\imageOffset\y * avkImgPitch[s] + *r\imageOffset\x * avkImageTexelBytes(avkImgFormat[s])
     If avkImageRowsOverlap(sourceBase, bufferPitch, sourcePitch, rows, destinationBase, avkImgPitch[s], sourcePitch, rows) <> 0
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage source and destination memory overlap (Anvil code -20001); no array region was recorded.")
       ProcedureReturn
     EndIf
     For j = 0 To i - 1
       *prior = *regions + j * SizeOf(VkBufferImageCopy)
-      priorBytes = *prior\imageExtent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+      priorBytes = *prior\imageExtent\width * avkImageTexelBytes(avkImgFormat[s])
       priorPitch = priorBytes
-      If *prior\bufferRowLength <> 0 : priorPitch = *prior\bufferRowLength * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
-      If avkCopyBufferResolve(srcBuffer, d, *prior\bufferOffset, (*prior\imageExtent\height - 1) * priorPitch + priorBytes, @priorSource) = 0
+      If *prior\bufferRowLength <> 0 : priorPitch = *prior\bufferRowLength * avkImageTexelBytes(avkImgFormat[s]) : EndIf
+      If avkCopyBufferResolve(srcBuffer, d, *prior\bufferOffset, (*prior\imageExtent\height - 1) * priorPitch + priorBytes, @priorSource, copyAlign) = 0
         avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyBufferToImage lost an earlier source while validating the array (Anvil code -20004); nothing was recorded.")
         ProcedureReturn
       EndIf
-      priorDestination = avkHeapBase + avkMemOffset[avkImgMemSlot[s]] + avkImgMemOffset[s] + *prior\imageOffset\y * avkImgPitch[s] + *prior\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+      priorDestination = avkHeapBase + avkMemOffset[avkImgMemSlot[s]] + avkImgMemOffset[s] + *prior\imageOffset\y * avkImgPitch[s] + *prior\imageOffset\x * avkImageTexelBytes(avkImgFormat[s])
       If avkImageRowsOverlap(sourceBase, bufferPitch, sourcePitch, rows, priorDestination, avkImgPitch[s], priorBytes, *prior\imageExtent\height) <> 0 Or avkImageRowsOverlap(priorSource, priorPitch, priorBytes, *prior\imageExtent\height, destinationBase, avkImgPitch[s], sourcePitch, rows) <> 0 Or avkImageRowsOverlap(destinationBase, avkImgPitch[s], sourcePitch, rows, priorDestination, avkImgPitch[s], priorBytes, *prior\imageExtent\height) <> 0
         avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage regions overlap source and destination memory or two destinations (Anvil code -20001); no array region was recorded.")
         ProcedureReturn
@@ -1074,8 +1075,8 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     avkOpNewLayout[o] = dstImageLayout
     avkOpBuffer[o] = srcBuffer
     avkOpBufferOffset[o] = *r\bufferOffset
-    If avkImgTiling[s] = #VK_IMAGE_TILING_LINEAR
-      avkOpDstOffset[o] = *r\imageOffset\y * avkImgPitch[s] + *r\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    If avkImageStorageTiling(s) = #VK_IMAGE_TILING_LINEAR
+      avkOpDstOffset[o] = *r\imageOffset\y * avkImgPitch[s] + *r\imageOffset\x * avkImageTexelBytes(avkImgFormat[s])
     ElseIf partialOptimal <> 0
       avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_RECT_TAG
       If microOptimal <> 0 : avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_MICRO_TAG : EndIf
@@ -1083,9 +1084,9 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
       If gridWide <> 0 : avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_GRID_4X4_TAG : EndIf
       avkOpImageX[o] = *r\imageOffset\x : avkOpImageY[o] = *r\imageOffset\y
     EndIf
-    avkOpSourcePitch[o] = *r\imageExtent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    avkOpSourcePitch[o] = *r\imageExtent\width * avkImageTexelBytes(avkImgFormat[s])
     avkOpBufferPitch[o] = avkOpSourcePitch[o]
-    If *r\bufferRowLength <> 0 : avkOpBufferPitch[o] = *r\bufferRowLength * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
+    If *r\bufferRowLength <> 0 : avkOpBufferPitch[o] = *r\bufferRowLength * avkImageTexelBytes(avkImgFormat[s]) : EndIf
     avkOpRows[o] = *r\imageExtent\height
     avkOpSourceBytes[o] = (avkOpRows[o] - 1) * avkOpBufferPitch[o] + avkOpSourcePitch[o]
   Next
@@ -1220,15 +1221,19 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdCopyImage requires both images to belong to the command buffer's device (Anvil code -20003); no copy was recorded.")
     ProcedureReturn
   EndIf
+  If avkImageAspect(avkImgFormat[src]) <> avkImageAspect(avkImgFormat[dst])
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires matching image aspects.")
+    ProcedureReturn
+  EndIf
   If avkImgBound[src] = 0 Or avkImgBound[dst] = 0
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImage requires bound source and destination images (Anvil code -20004); no copy was recorded.")
     ProcedureReturn
   EndIf
-  If (avkImgTiling[src] <> #VK_IMAGE_TILING_LINEAR And avkImgTiling[src] <> #VK_IMAGE_TILING_OPTIMAL) Or (avkImgTiling[dst] <> #VK_IMAGE_TILING_LINEAR And avkImgTiling[dst] <> #VK_IMAGE_TILING_OPTIMAL)
+  If (avkImageStorageTiling(src) <> #VK_IMAGE_TILING_LINEAR And avkImageStorageTiling(src) <> #VK_IMAGE_TILING_OPTIMAL) Or (avkImageStorageTiling(dst) <> #VK_IMAGE_TILING_LINEAR And avkImageStorageTiling(dst) <> #VK_IMAGE_TILING_OPTIMAL)
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImage requires linear or optimal BGRA8 images (Anvil code -20005); no copy was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[dst] = #VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) = 0
+  If avkImageStorageTiling(dst) = #VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) = 0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImage requires a backend that executes copies into linear images (Anvil code -20005, unsupported transfer); choose a device with linear transfer support.")
     ProcedureReturn
   EndIf
@@ -1244,27 +1249,27 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires GENERAL layout for both roles when copying within one image (Anvil code -20001); no copy was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL Or avkImgTiling[dst] = #VK_IMAGE_TILING_OPTIMAL
+  If avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL Or avkImageStorageTiling(dst) = #VK_IMAGE_TILING_OPTIMAL
     *r = *regions
-    partialRead = Bool(avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[dst] = #VK_IMAGE_TILING_LINEAR)
-    partialTiled = Bool(avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[dst] = #VK_IMAGE_TILING_OPTIMAL And (*r\srcOffset\x <> 0 Or *r\srcOffset\y <> 0 Or *r\dstOffset\x <> 0 Or *r\dstOffset\y <> 0 Or *r\extent\width <> avkImgW[src] Or *r\extent\height <> avkImgH[src]))
+    partialRead = Bool(avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(dst) = #VK_IMAGE_TILING_LINEAR)
+    partialTiled = Bool(avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(dst) = #VK_IMAGE_TILING_OPTIMAL And (*r\srcOffset\x <> 0 Or *r\srcOffset\y <> 0 Or *r\dstOffset\x <> 0 Or *r\dstOffset\y <> 0 Or *r\extent\width <> avkImgW[src] Or *r\extent\height <> avkImgH[src]))
     microTiled = Bool(partialTiled <> 0 And *r\srcOffset\x >= 0 And *r\srcOffset\y >= 0 And *r\dstOffset\x >= 0 And *r\dstOffset\y >= 0 And *r\extent\width >= 1 And *r\extent\width <= 4 And *r\extent\height >= 1 And *r\extent\height <= 4 And (*r\srcOffset\x % 4) + *r\extent\width <= 4 And (*r\srcOffset\y % 4) + *r\extent\height <= 4 And (*r\dstOffset\x % 4) + *r\extent\width <= 4 And (*r\dstOffset\y % 4) + *r\extent\height <= 4 And ((*r\srcOffset\x % 4) <> 0 Or (*r\srcOffset\y % 4) <> 0 Or (*r\dstOffset\x % 4) <> 0 Or (*r\dstOffset\y % 4) <> 0 Or *r\extent\width <> 4 Or *r\extent\height <> 4))
     tailTiled = Bool(partialTiled <> 0 And microTiled = 0 And ((*r\extent\width % 4) <> 0 Or (*r\extent\height % 4) <> 0))
-    partialLinearTiled = Bool(avkImgTiling[src] = #VK_IMAGE_TILING_LINEAR And avkImgTiling[dst] = #VK_IMAGE_TILING_OPTIMAL And (*r\srcOffset\x <> 0 Or *r\srcOffset\y <> 0 Or *r\dstOffset\x <> 0 Or *r\dstOffset\y <> 0 Or *r\extent\width <> avkImgW[src] Or *r\extent\height <> avkImgH[src]))
+    partialLinearTiled = Bool(avkImageStorageTiling(src) = #VK_IMAGE_TILING_LINEAR And avkImageStorageTiling(dst) = #VK_IMAGE_TILING_OPTIMAL And (*r\srcOffset\x <> 0 Or *r\srcOffset\y <> 0 Or *r\dstOffset\x <> 0 Or *r\dstOffset\y <> 0 Or *r\extent\width <> avkImgW[src] Or *r\extent\height <> avkImgH[src]))
     microLinearTiled = Bool(partialLinearTiled <> 0 And *r\dstOffset\x >= 0 And *r\dstOffset\y >= 0 And *r\extent\width >= 1 And *r\extent\width <= 4 And *r\extent\height >= 1 And *r\extent\height <= 4 And (*r\dstOffset\x % 4) + *r\extent\width <= 4 And (*r\dstOffset\y % 4) + *r\extent\height <= 4 And ((*r\dstOffset\x % 4) <> 0 Or (*r\dstOffset\y % 4) <> 0 Or *r\extent\width <> 4 Or *r\extent\height <> 4))
-    If regionCount <> 1 Or srcImage = dstImage Or avkImgW[src] <> avkImgW[dst] Or avkImgH[src] <> avkImgH[dst] Or (avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL And avkImgBackendLayout[src] = 0) Or (avkImgTiling[dst] = #VK_IMAGE_TILING_OPTIMAL And avkImgBackendLayout[dst] = 0) Or (avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[dst] = #VK_IMAGE_TILING_OPTIMAL And (avkImgBackendLayout[src] <> avkImgBackendLayout[dst] Or avkImgPaddedW[src] <> avkImgPaddedW[dst] Or avkImgPaddedH[src] <> avkImgPaddedH[dst] Or avkImgSize[src] <> avkImgSize[dst]))
+    If regionCount <> 1 Or srcImage = dstImage Or avkImgW[src] <> avkImgW[dst] Or avkImgH[src] <> avkImgH[dst] Or (avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL And avkImgBackendLayout[src] = 0) Or (avkImageStorageTiling(dst) = #VK_IMAGE_TILING_OPTIMAL And avkImgBackendLayout[dst] = 0) Or (avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(dst) = #VK_IMAGE_TILING_OPTIMAL And (avkImgBackendLayout[src] <> avkImgBackendLayout[dst] Or avkImgPaddedW[src] <> avkImgPaddedW[dst] Or avkImgPaddedH[src] <> avkImgPaddedH[dst] Or avkImgSize[src] <> avkImgSize[dst]))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImage requires one region between distinct compatible images when either image is optimal-tiled (Anvil code -20005); nothing was recorded.")
       ProcedureReturn
     EndIf
-    If avkImgTiling[src] = #VK_IMAGE_TILING_LINEAR And (avkImgPitch[src] < avkImgW[src] * #ANVIL_VK_BGRA8_TEXEL_BYTES Or (avkImgPitch[src] % #ANVIL_VK_BGRA8_TEXEL_BYTES) <> 0 Or avkImgSize[src] < avkImgPitch[src] * avkImgH[src])
+    If avkImageStorageTiling(src) = #VK_IMAGE_TILING_LINEAR And (avkImgPitch[src] < avkImgW[src] * avkImageTexelBytes(avkImgFormat[src]) Or (avkImgPitch[src] % avkImageTexelBytes(avkImgFormat[src])) <> 0 Or avkImgSize[src] < avkImgPitch[src] * avkImgH[src])
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImage found an invalid linear source pitch or allocation for the TFU (Anvil code -20004); nothing was recorded.")
       ProcedureReturn
     EndIf
-    If avkImgTiling[dst] = #VK_IMAGE_TILING_LINEAR And (avkImgPitch[dst] < avkImgW[dst] * #ANVIL_VK_BGRA8_TEXEL_BYTES Or (avkImgPitch[dst] % #ANVIL_VK_BGRA8_TEXEL_BYTES) <> 0 Or avkImgSize[dst] < avkImgPitch[dst] * avkImgH[dst])
+    If avkImageStorageTiling(dst) = #VK_IMAGE_TILING_LINEAR And (avkImgPitch[dst] < avkImgW[dst] * avkImageTexelBytes(avkImgFormat[src]) Or (avkImgPitch[dst] % avkImageTexelBytes(avkImgFormat[src])) <> 0 Or avkImgSize[dst] < avkImgPitch[dst] * avkImgH[dst])
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImage found an invalid linear destination pitch or allocation for tiled readback (Anvil code -20004); nothing was recorded.")
       ProcedureReturn
     EndIf
-    If *r\srcSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *r\dstSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *r\srcSubresource\mipLevel <> 0 Or *r\dstSubresource\mipLevel <> 0 Or *r\srcSubresource\baseArrayLayer <> 0 Or *r\dstSubresource\baseArrayLayer <> 0 Or *r\srcSubresource\layerCount <> 1 Or *r\dstSubresource\layerCount <> 1 Or *r\srcOffset\z <> 0 Or *r\dstOffset\z <> 0 Or *r\extent\depth <> 1
+    If *r\srcSubresource\aspectMask <> avkImageAspect(avkImgFormat[src]) Or *r\dstSubresource\aspectMask <> avkImageAspect(avkImgFormat[dst]) Or *r\srcSubresource\mipLevel <> 0 Or *r\dstSubresource\mipLevel <> 0 Or *r\srcSubresource\baseArrayLayer <> 0 Or *r\dstSubresource\baseArrayLayer <> 0 Or *r\srcSubresource\layerCount <> 1 Or *r\dstSubresource\layerCount <> 1 Or *r\srcOffset\z <> 0 Or *r\dstOffset\z <> 0 Or *r\extent\depth <> 1
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImage requires colour mip zero and layer zero for an optimal-image transfer (Anvil code -20005); nothing was recorded.")
       ProcedureReturn
     EndIf
@@ -1292,9 +1297,9 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
           i = avkOpNext[i]
         Wend
       EndIf
-      rowBytes = *r\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+      rowBytes = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
       rows = *r\extent\height
-      dstOffset = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+      dstOffset = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
       If rowBytes > avkImgPitch[dst] Or dstOffset + (rows - 1) * avkImgPitch[dst] + rowBytes > avkImgSize[dst] Or (microLinear <> 0 And avkImgPitch[dst] - rowBytes > 32767)
         avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImage optimal-to-linear destination rows exceed its allocation (Anvil code -20004); nothing was recorded.")
         ProcedureReturn
@@ -1413,8 +1418,8 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
       If microLinear <> 0 : avkOpRows[o] = 4 : EndIf
       avkOpImageX[o] = *r\srcOffset\x : avkOpImageY[o] = *r\srcOffset\y
       avkOpBufferOffset[o] = *r\dstOffset\x : avkOpBufferPitch[o] = *r\dstOffset\y
-      avkOpDstOffset[o] = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
-      avkOpSourceBytes[o] = *r\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+      avkOpDstOffset[o] = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
+      avkOpSourceBytes[o] = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
       avkOpSourcePitch[o] = *r\extent\height
     ElseIf partialTiled <> 0
       avkOpRows[o] = 1
@@ -1422,7 +1427,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
       If tailTiled <> 0 : avkOpRows[o] = 6 : EndIf
       avkOpImageX[o] = *r\srcOffset\x : avkOpImageY[o] = *r\srcOffset\y
       avkOpBufferOffset[o] = *r\dstOffset\x : avkOpBufferPitch[o] = *r\dstOffset\y
-      avkOpSourceBytes[o] = *r\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+      avkOpSourceBytes[o] = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
       avkOpSourcePitch[o] = *r\extent\height
     ElseIf partialLinearTiled <> 0
       avkOpRows[o] = 2
@@ -1439,7 +1444,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
   EndIf
   For i = 0 To regionCount - 1
   *r = *regions + i * SizeOf(VkImageCopy)
-  If *r\srcSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *r\dstSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *r\srcSubresource\mipLevel <> 0 Or *r\dstSubresource\mipLevel <> 0 Or *r\srcSubresource\baseArrayLayer <> 0 Or *r\dstSubresource\baseArrayLayer <> 0 Or *r\srcSubresource\layerCount <> 1 Or *r\dstSubresource\layerCount <> 1
+  If *r\srcSubresource\aspectMask <> avkImageAspect(avkImgFormat[src]) Or *r\dstSubresource\aspectMask <> avkImageAspect(avkImgFormat[dst]) Or *r\srcSubresource\mipLevel <> 0 Or *r\dstSubresource\mipLevel <> 0 Or *r\srcSubresource\baseArrayLayer <> 0 Or *r\dstSubresource\baseArrayLayer <> 0 Or *r\srcSubresource\layerCount <> 1 Or *r\dstSubresource\layerCount <> 1
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImage supports only the complete colour subresource at mip zero and layer zero (Anvil code -20005); no copy was recorded.")
     ProcedureReturn
   EndIf
@@ -1451,10 +1456,10 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires the complete rectangle to fit both image extents (Anvil code -20001); no copy was recorded.")
     ProcedureReturn
   EndIf
-  rowBytes = *r\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+  rowBytes = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
   rows = *r\extent\height
-  srcOffset = *r\srcOffset\y * avkImgPitch[src] + *r\srcOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
-  dstOffset = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+  srcOffset = *r\srcOffset\y * avkImgPitch[src] + *r\srcOffset\x * avkImageTexelBytes(avkImgFormat[src])
+  dstOffset = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
   If rowBytes < 1 Or rowBytes > avkImgPitch[src] Or rowBytes > avkImgPitch[dst] Or srcOffset + (rows - 1) * avkImgPitch[src] + rowBytes > avkImgSize[src] Or dstOffset + (rows - 1) * avkImgPitch[dst] + rowBytes > avkImgSize[dst]
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImage found an image pitch or allocation too short for the requested rows (Anvil code -20004); no copy was recorded.")
     ProcedureReturn
@@ -1467,13 +1472,13 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
   EndIf
   For j = 0 To i - 1
     *prior = *regions + j * SizeOf(VkImageCopy)
-    priorSource = avkHeapBase + avkMemOffset[avkImgMemSlot[src]] + avkImgMemOffset[src] + *prior\srcOffset\y * avkImgPitch[src] + *prior\srcOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
-    priorDestination = avkHeapBase + avkMemOffset[avkImgMemSlot[dst]] + avkImgMemOffset[dst] + *prior\dstOffset\y * avkImgPitch[dst] + *prior\dstOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
-    If avkImageRowsOverlap(sourceBase, avkImgPitch[src], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES, *prior\extent\height) <> 0 Or avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorSource, avkImgPitch[src], *prior\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES, *prior\extent\height) <> 0
+    priorSource = avkHeapBase + avkMemOffset[avkImgMemSlot[src]] + avkImgMemOffset[src] + *prior\srcOffset\y * avkImgPitch[src] + *prior\srcOffset\x * avkImageTexelBytes(avkImgFormat[src])
+    priorDestination = avkHeapBase + avkMemOffset[avkImgMemSlot[dst]] + avkImgMemOffset[dst] + *prior\dstOffset\y * avkImgPitch[dst] + *prior\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
+    If avkImageRowsOverlap(sourceBase, avkImgPitch[src], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * avkImageTexelBytes(avkImgFormat[src]), *prior\extent\height) <> 0 Or avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorSource, avkImgPitch[src], *prior\extent\width * avkImageTexelBytes(avkImgFormat[src]), *prior\extent\height) <> 0
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage has a source region overlapping a destination region in the same call (Anvil code -20001); no array region was recorded.")
       ProcedureReturn
     EndIf
-    If avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES, *prior\extent\height)
+    If avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * avkImageTexelBytes(avkImgFormat[src]), *prior\extent\height)
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage has two overlapping destination regions (Anvil code -20001); no array region was recorded.")
       ProcedureReturn
     EndIf
@@ -1501,9 +1506,9 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkOpCopyGroup[o] = group
     avkOpRef[o] = srcRef
     avkOpDstRef[o] = dstRef
-    avkOpBufferOffset[o] = *r\srcOffset\y * avkImgPitch[src] + *r\srcOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
-    avkOpDstOffset[o] = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
-    avkOpSourceBytes[o] = *r\extent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    avkOpBufferOffset[o] = *r\srcOffset\y * avkImgPitch[src] + *r\srcOffset\x * avkImageTexelBytes(avkImgFormat[src])
+    avkOpDstOffset[o] = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
+    avkOpSourceBytes[o] = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
     avkOpSourcePitch[o] = *r\extent\height
   Next
 EndProcedure
@@ -1549,7 +1554,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImageToBuffer requires a bound image owned by the command buffer's device (Anvil code -20004); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If (avkImgTiling[src] <> #VK_IMAGE_TILING_LINEAR And avkImgTiling[src] <> #VK_IMAGE_TILING_OPTIMAL) Or (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT) = 0
+  If (avkImageStorageTiling(src) <> #VK_IMAGE_TILING_LINEAR And avkImageStorageTiling(src) <> #VK_IMAGE_TILING_OPTIMAL) Or (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT) = 0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImageToBuffer requires a supported source with TRANSFER_SRC usage (Anvil code -20005); nothing was recorded.")
     ProcedureReturn
   EndIf
@@ -1568,7 +1573,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a non-negative four-byte-aligned destination buffer offset (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If *r\imageSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *r\imageSubresource\mipLevel <> 0 Or *r\imageSubresource\baseArrayLayer <> 0 Or *r\imageSubresource\layerCount <> 1
+  If *r\imageSubresource\aspectMask <> avkImageAspect(avkImgFormat[src]) Or *r\imageSubresource\mipLevel <> 0 Or *r\imageSubresource\baseArrayLayer <> 0 Or *r\imageSubresource\layerCount <> 1
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyImageToBuffer supports only colour aspect at mip zero and layer zero (Anvil code -20005); nothing was recorded.")
     ProcedureReturn
   EndIf
@@ -1580,7 +1585,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires the complete rectangle to fit the source image (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL
+  If avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL
     If *r\imageExtent\width <= 4 And *r\imageExtent\height <= 4 And (*r\imageOffset\x % 4) + *r\imageExtent\width <= 4 And (*r\imageOffset\y % 4) + *r\imageExtent\height <= 4 And ((*r\imageOffset\x % 4) <> 0 Or (*r\imageOffset\y % 4) <> 0 Or ((*r\imageExtent\width % 4) <> 0 And *r\imageOffset\x <> avkImgW[src] - *r\imageExtent\width) Or ((*r\imageExtent\height % 4) <> 0 And *r\imageOffset\y <> avkImgH[src] - *r\imageExtent\height))
       microReadback = 1
       If (avkBackendCaps() & #ANVIL_VK_CAP_TILED_MICRO_READBACK) = 0
@@ -1605,14 +1610,14 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires an explicit bufferRowLength and bufferImageHeight to cover the copied rectangle (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
-  rowBytes = *r\imageExtent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+  rowBytes = *r\imageExtent\width * avkImageTexelBytes(avkImgFormat[src])
   rows = *r\imageExtent\height
   bufferPitch = rowBytes
-  If *r\bufferRowLength <> 0 : bufferPitch = *r\bufferRowLength * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
+  If *r\bufferRowLength <> 0 : bufferPitch = *r\bufferRowLength * avkImageTexelBytes(avkImgFormat[src]) : EndIf
   bytes = (rows - 1) * bufferPitch + rowBytes
   sourceOffset = 0
-  If avkImgTiling[src] = #VK_IMAGE_TILING_LINEAR : sourceOffset = *r\imageOffset\y * avkImgPitch[src] + *r\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
-  If rowBytes < 1 Or bufferPitch < rowBytes Or bytes < rowBytes Or (avkImgTiling[src] = #VK_IMAGE_TILING_LINEAR And (rowBytes > avkImgPitch[src] Or sourceOffset + (rows - 1) * avkImgPitch[src] + rowBytes > avkImgSize[src])) Or (avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL And (avkImgBackendLayout[src] = 0 Or avkImgSize[src] < rowBytes * rows))
+  If avkImageStorageTiling(src) = #VK_IMAGE_TILING_LINEAR : sourceOffset = *r\imageOffset\y * avkImgPitch[src] + *r\imageOffset\x * avkImageTexelBytes(avkImgFormat[src]) : EndIf
+  If rowBytes < 1 Or bufferPitch < rowBytes Or bytes < rowBytes Or (avkImageStorageTiling(src) = #VK_IMAGE_TILING_LINEAR And (rowBytes > avkImgPitch[src] Or sourceOffset + (rows - 1) * avkImgPitch[src] + rowBytes > avkImgSize[src])) Or (avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL And (avkImgBackendLayout[src] = 0 Or avkImgSize[src] < rowBytes * rows))
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImageToBuffer found an image pitch or allocation too short for the requested rows (Anvil code -20004); nothing was recorded.")
     ProcedureReturn
   EndIf
@@ -1632,17 +1637,17 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
       ProcedureReturn
     EndIf
   EndIf
-  If (avkImgTiling[src] = #VK_IMAGE_TILING_OPTIMAL And sourceBase < destinationBase + bytes And destinationBase < sourceBase + avkImgSize[src]) Or (avkImgTiling[src] = #VK_IMAGE_TILING_LINEAR And avkImageRowsOverlap(sourceBase, avkImgPitch[src], rowBytes, rows, destinationBase, bufferPitch, rowBytes, rows) <> 0)
+  If (avkImageStorageTiling(src) = #VK_IMAGE_TILING_OPTIMAL And sourceBase < destinationBase + bytes And destinationBase < sourceBase + avkImgSize[src]) Or (avkImageStorageTiling(src) = #VK_IMAGE_TILING_LINEAR And avkImageRowsOverlap(sourceBase, avkImgPitch[src], rowBytes, rows, destinationBase, bufferPitch, rowBytes, rows) <> 0)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer source and destination memory overlap (Anvil code -20001); no array region was recorded.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[src] = #VK_IMAGE_TILING_LINEAR
+  If avkImageStorageTiling(src) = #VK_IMAGE_TILING_LINEAR
   For j = 0 To i - 1
     *prior = *regions + j * SizeOf(VkBufferImageCopy)
-    priorBytes = *prior\imageExtent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    priorBytes = *prior\imageExtent\width * avkImageTexelBytes(avkImgFormat[src])
     priorPitch = priorBytes
-    If *prior\bufferRowLength <> 0 : priorPitch = *prior\bufferRowLength * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
-    priorSource = avkHeapBase + avkMemOffset[avkImgMemSlot[src]] + avkImgMemOffset[src] + *prior\imageOffset\y * avkImgPitch[src] + *prior\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    If *prior\bufferRowLength <> 0 : priorPitch = *prior\bufferRowLength * avkImageTexelBytes(avkImgFormat[src]) : EndIf
+    priorSource = avkHeapBase + avkMemOffset[avkImgMemSlot[src]] + avkImgMemOffset[src] + *prior\imageOffset\y * avkImgPitch[src] + *prior\imageOffset\x * avkImageTexelBytes(avkImgFormat[src])
     If avkTransferBufferResolve(dstBuffer, d, #VK_BUFFER_USAGE_TRANSFER_DST_BIT, *prior\bufferOffset, (*prior\imageExtent\height - 1) * priorPitch + priorBytes, @priorDestination) = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImageToBuffer lost an earlier destination while validating the region array (Anvil code -20004); nothing was recorded.")
       ProcedureReturn
@@ -1676,14 +1681,14 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     avkOpRef[o] = ref
     avkOpBuffer[o] = dstBuffer
     avkOpBufferOffset[o] = *r\bufferOffset
-    avkOpDstOffset[o] = *r\imageOffset\y * avkImgPitch[src] + *r\imageOffset\x * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    avkOpDstOffset[o] = *r\imageOffset\y * avkImgPitch[src] + *r\imageOffset\x * avkImageTexelBytes(avkImgFormat[src])
     avkOpImageX[o] = *r\imageOffset\x
     avkOpImageY[o] = *r\imageOffset\y
-    avkOpSourceBytes[o] = *r\imageExtent\width * #ANVIL_VK_BGRA8_TEXEL_BYTES
+    avkOpSourceBytes[o] = *r\imageExtent\width * avkImageTexelBytes(avkImgFormat[src])
     avkOpSourcePitch[o] = *r\imageExtent\height
     If microReadback <> 0 : avkOpRows[o] = 1 : EndIf
     avkOpBufferPitch[o] = avkOpSourceBytes[o]
-    If *r\bufferRowLength <> 0 : avkOpBufferPitch[o] = *r\bufferRowLength * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
+    If *r\bufferRowLength <> 0 : avkOpBufferPitch[o] = *r\bufferRowLength * avkImageTexelBytes(avkImgFormat[src]) : EndIf
   Next
 EndProcedure
 
@@ -1818,18 +1823,9 @@ Procedure.i avkOpAppend(c.i, kind.i)
   ProcedureReturn o
 EndProcedure
 
-; ----------------------------------------------------------------------
-;  binary32 to 8-bit UNORM, WITHOUT TOUCHING THE FLOATING-POINT UNIT.
-;
-;  VkClearColorValue's float32 arm is four IEEE-754 binary32 values, and
-;  the conversion the specification asks for is a clamp to [0,1] followed
-;  by round-to-nearest of v * 255. Doing that on the BIT PATTERN keeps
-;  this file free of any floating-point state: the portable layer must
-;  not decide whether FPEN is on, and a compare against 1.0f that needed
-;  a live FPU would be the one line in the engine that failed at EL3 or
-;  in a context that had not enabled it.
-; ----------------------------------------------------------------------
-Procedure.i avkUnorm8FromF32Bits(bits.i)
+; Round binary32 to UNORM8 or UNORM16 without requiring the floating-point unit.
+; The significand times either maximum fits in a 64-bit integer.
+Procedure.i avkUnormFromF32Bits(bits.i, maximum.i)
   Define exp.i
   Define man.i
   Define shift.i
@@ -1843,16 +1839,20 @@ Procedure.i avkUnorm8FromF32Bits(bits.i)
     ; An infinity clamps to 1.0; a NaN has no defined colour, so it is
     ; taken as 0 rather than as whatever its payload happens to be.
     If man <> 0 : ProcedureReturn 0 : EndIf
-    ProcedureReturn 255
+    ProcedureReturn maximum
   EndIf
   If exp = 0 : ProcedureReturn 0 : EndIf                    ; zero or subnormal
-  If exp >= 127 : ProcedureReturn 255 : EndIf               ; 1.0 or greater
+  If exp >= 127 : ProcedureReturn maximum : EndIf               ; 1.0 or greater
   shift = 150 - exp                                         ; 24 .. 149
   If shift > 40 : ProcedureReturn 0 : EndIf                 ; below half a step
-  n = ($800000 | man) * 255
+  n = ($800000 | man) * maximum
   r = (n + (1 << (shift - 1))) >> shift
-  If r > 255 : r = 255 : EndIf
+  If r > maximum : r = maximum : EndIf
   ProcedureReturn r
+EndProcedure
+
+Procedure.i avkUnorm8FromF32Bits(bits.i)
+  ProcedureReturn avkUnormFromF32Bits(bits, 255)
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2207,8 +2207,8 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was asked for a queue-family ownership transfer (Anvil code -20005, unsupported ownership transfer); this device exposes one queue family, so srcQueueFamilyIndex and dstQueueFamilyIndex must both be VK_QUEUE_FAMILY_IGNORED or both be family 0.")
     ProcedureReturn
   EndIf
-  If aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a subresource aspect that this image does not have (Anvil code -20005, unsupported aspect); a VK_FORMAT_B8G8R8A8_UNORM image has only VK_IMAGE_ASPECT_COLOR_BIT. Set the barrier's subresourceRange.aspectMask to VK_IMAGE_ASPECT_COLOR_BIT.")
+  If aspectMask <> avkImageAspect(avkImgFormat[s])
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a subresource aspect that this image does not have (Anvil code -20005, unsupported aspect); use the aspect of the image format.")
     ProcedureReturn
   EndIf
   If baseMip <> 0 Or baseLayer <> 0 Or Not (levelCount = 1 Or levelCount = #VK_REMAINING_MIP_LEVELS) Or Not (layerCount = 1 Or layerCount = #VK_REMAINING_ARRAY_LAYERS)
@@ -2303,7 +2303,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage was told the image is in a layout it may not be cleared in (Anvil code -20001, wrong layout); outside a render pass the specification permits only VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL and VK_IMAGE_LAYOUT_GENERAL. Record a vkCmdPipelineBarrier into that layout first, and then use the layout the image is actually in.")
     ProcedureReturn
   EndIf
-  If aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT
+  If aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[s]) <> #VK_IMAGE_ASPECT_COLOR_BIT
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage was given a subresource aspect other than colour (Anvil code -20001, wrong aspect); a colour clear names VK_IMAGE_ASPECT_COLOR_BIT and nothing else.")
     ProcedureReturn
   EndIf
@@ -2350,6 +2350,38 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
       avkOpColor[o]=(alpha<<24) | (red<<16) | (green<<8) | blue
     EndIf
   EndIf
+EndProcedure
+
+Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
+  Define c.i=avkCmdSlot(commandBuffer), img.i=avkImgSlot(image), i.i, ref.i, op.i, depth.i
+  Define *range.VkImageSubresourceRange
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdClearDepthStencilImage requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCbRpActive[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdClearDepthStencilImage requires recording outside a render pass.") : ProcedureReturn
+  EndIf
+  If img=0 Or avkImgDev[img]<>avkPoolDev[avkCmdPool[c]] Or avkImgBound[img]=0
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdClearDepthStencilImage requires a bound image on the command buffer's device.") : ProcedureReturn
+  EndIf
+  If avkImgFormat[img]<>#VK_FORMAT_D16_UNORM Or (avkImgUsage[img] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a D16 transfer destination.") : ProcedureReturn
+  EndIf
+  If (imageLayout<>#VK_IMAGE_LAYOUT_GENERAL And imageLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) Or *value=0 Or *ranges=0 Or count<1
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a writable layout, a clear value and subresource ranges.") : ProcedureReturn
+  EndIf
+  For i=0 To count-1
+    *range=*ranges+i*SizeOf(VkImageSubresourceRange)
+    If *range\aspectMask<>#VK_IMAGE_ASPECT_DEPTH_BIT Or *range\baseMipLevel<>0 Or *range\baseArrayLayer<>0 Or ((*range\levelCount & $FFFFFFFF)<>#VK_REMAINING_MIP_LEVELS And *range\levelCount<>1) Or ((*range\layerCount & $FFFFFFFF)<>#VK_REMAINING_ARRAY_LAYERS And *range\layerCount<>1)
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires the depth aspect of mip zero and layer zero.") : ProcedureReturn
+    EndIf
+  Next
+  ref=avkCbRef(c,image,img)
+  If ref<0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth clear image reference storage is exhausted.") : ProcedureReturn : EndIf
+  If avkRefClaim(c,ref,imageLayout)=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"The depth clear layout disagrees with earlier commands.") : ProcedureReturn : EndIf
+  op=avkOpAppend(c,#ANVIL_VK_OP_CLEAR_DEPTH)
+  If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth clear command storage is exhausted.") : ProcedureReturn : EndIf
+  depth=avkUnormFromF32Bits(avkU32(*value),65535)
+  avkOpRef[op]=ref : avkOpOldLayout[op]=imageLayout : avkOpNewLayout[op]=imageLayout
+  avkOpColor[op]=depth | (depth<<16)
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2485,6 +2517,9 @@ Procedure.i avkFlightSubmitClears()
     op = avkFlightNextClearOp
     avkFlightNextClearOp = avkOpNext[op]
     Select avkOpKind[op]
+      Case #ANVIL_VK_OP_CLEAR_DEPTH
+        img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
+        job = avkBackendSubmitBufferFill(AnvilVkImageAddress(avkRefImage[avkRefIndex(avkFlightCb, avkOpRef[op])]), avkImgSize[img], avkOpColor[op])
       Case #ANVIL_VK_OP_CLEAR_COLOR
         img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
         avkTargetLayout(img, @layout)
@@ -2877,7 +2912,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   target = 0
   o = avkCbOpHead[c]
   While o <> 0
-    If avkOpKind[o] = #ANVIL_VK_OP_CLEAR_COLOR
+    If avkOpKind[o] = #ANVIL_VK_OP_CLEAR_DEPTH
+      clears = clears + 1
+      target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
+      If avkImgFormat[target] <> #VK_FORMAT_D16_UNORM Or avkImgBound[target] = 0 Or (avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "The recorded D16 clear destination is unavailable.")
+      EndIf
+    ElseIf avkOpKind[o] = #ANVIL_VK_OP_CLEAR_COLOR
       clears = clears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
       job = avkBackendClearSupported(AnvilVkImageAddress(avkRefImage[avkRefIndex(c, avkOpRef[o])]), avkImgSize[target], avkImgW[target], avkImgH[target], avkTargetPitch(target))
@@ -3039,12 +3080,12 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires an image-readback backend for this recorded command (Anvil code -20005, unsupported transfer); use a device with linear transfer support.")
       ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE
         target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
-        If avkImgTiling[target] = #VK_IMAGE_TILING_LINEAR
+        If avkImageStorageTiling(target) = #VK_IMAGE_TILING_LINEAR
           ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires a linear-image upload backend for this recorded command (Anvil code -20005, unsupported transfer); use a device with linear transfer support.")
         EndIf
       ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
         target = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
-        If avkImgTiling[target] = #VK_IMAGE_TILING_LINEAR
+        If avkImageStorageTiling(target) = #VK_IMAGE_TILING_LINEAR
           ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires a linear-image copy backend for this recorded command (Anvil code -20005, unsupported transfer); use a device with linear transfer support.")
         EndIf
       EndIf
@@ -3096,14 +3137,14 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         If target < 1 Or avkImgBound[target] = 0
           ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a stale or unbound buffer-to-image destination (Anvil code -20004); nothing was submitted.")
         EndIf
-        copyAlign = avkBackendImageCopySourceAlignment()
+        copyAlign = avkImageCopyAlignment(target)
         If copyAlign < 1 Or (copyAlign & (copyAlign - 1)) <> 0 Or (avkOpBufferOffset[o] % copyAlign) <> 0
           ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a recorded copy no longer satisfies the active backend's image-copy source alignment (Anvil code -20004); re-record against the current target contract.")
         EndIf
-        If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase) = 0
+        If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase, avkImageCopyAlignment(target)) = 0
           ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a vkCmdCopyBufferToImage source buffer is no longer live, bound, owned, aligned or large enough (Anvil code -20004, stale source resource); re-record against a valid transfer-source buffer.")
         EndIf
-        If avkImgTiling[target] = #VK_IMAGE_TILING_OPTIMAL
+        If avkImageStorageTiling(target) = #VK_IMAGE_TILING_OPTIMAL
           If avkImgBackendLayout[target] = 0
             ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an incomplete optimal-image TFU transaction (Anvil code -20004); nothing was submitted.")
           EndIf
@@ -3164,7 +3205,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
                 If otherBytes < 4 Or (otherBytes % 4) <> 0 Or otherRows < 1 Or (avkOpImageX[o] < avkOpImageX[other] + otherBytes / 4 And avkOpImageX[other] < avkOpImageX[o] + copyBytes / 4 And avkOpImageY[o] < avkOpImageY[other] + otherRows And avkOpImageY[other] < avkOpImageY[o] + copyRows)
                   ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found overlapping or malformed ordered partial optimal destinations (Anvil code -20004); nothing was submitted.")
                 EndIf
-                If avkCopyBufferResolve(avkOpBuffer[other], d, avkOpBufferOffset[other], avkOpSourceBytes[other], @otherSourceBase) = 0
+                If avkCopyBufferResolve(avkOpBuffer[other], d, avkOpBufferOffset[other], avkOpSourceBytes[other], @otherSourceBase, avkImageCopyAlignment(target)) = 0
                   ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a stale later partial upload source (Anvil code -20004); nothing was submitted.")
                 EndIf
                 If avkImageRowsOverlap(sourceBase, sourceSpan, sourceSpan, 1, otherSourceBase, avkOpSourceBytes[other], avkOpSourceBytes[other], 1) <> 0
@@ -3190,7 +3231,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
             ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid optimal-image TFU source, destination or layout (Anvil code -20004); nothing was submitted.")
           EndIf
           EndIf
-        ElseIf avkImgTiling[target] = #VK_IMAGE_TILING_LINEAR
+        ElseIf avkImageStorageTiling(target) = #VK_IMAGE_TILING_LINEAR
           copyBytes = avkOpSourcePitch[o]
           sourcePitch = avkOpBufferPitch[o]
           copyRows = avkOpRows[o]
@@ -3210,7 +3251,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
             If avkOpKind[other] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE And avkOpCopyGroup[other] = avkOpCopyGroup[o]
               otherBytes = avkOpSourcePitch[other]
               otherRows = avkOpRows[other]
-              If otherBytes < 1 Or otherRows < 1 Or avkCopyBufferResolve(avkOpBuffer[other], d, avkOpBufferOffset[other], avkOpSourceBytes[other], @otherSourceBase) = 0
+              If otherBytes < 1 Or otherRows < 1 Or avkCopyBufferResolve(avkOpBuffer[other], d, avkOpBufferOffset[other], avkOpSourceBytes[other], @otherSourceBase, avkImageCopyAlignment(target)) = 0
                 ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a stale source in the buffer-to-image array (Anvil code -20004); nothing was submitted.")
               EndIf
               otherDestinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target] + avkOpDstOffset[other]
@@ -3236,7 +3277,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     If sourceImageSlot < 1 Or destinationImageSlot < 1 Or avkImgBound[sourceImageSlot] = 0 Or avkImgBound[destinationImageSlot] = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a stale or incompatible image-copy resource (Anvil code -20004); nothing was submitted.")
     EndIf
-    If avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_OPTIMAL
+    If avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(destinationImageSlot) = #VK_IMAGE_TILING_OPTIMAL
       If avkOpRows[imageCopyOp] = 1 Or avkOpRows[imageCopyOp] = 3 Or avkOpRows[imageCopyOp] = 6
         copyBytes = avkOpSourceBytes[imageCopyOp]
         copyRows = avkOpSourcePitch[imageCopyOp]
@@ -3295,7 +3336,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid optimal-image TFU copy or changed resource layout (Anvil code -20004); nothing was submitted.")
       EndIf
       EndIf
-    ElseIf avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_LINEAR
+    ElseIf avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(destinationImageSlot) = #VK_IMAGE_TILING_LINEAR
       copyBytes = avkOpSourceBytes[imageCopyOp]
       copyRows = avkOpSourcePitch[imageCopyOp]
       destinationPitch = avkImgPitch[destinationImageSlot]
@@ -3339,7 +3380,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       Else
         If avkBackendTiledReadbackValidate(@tiledRead) <> 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid optimal-to-linear DMA readback (Anvil code -20004); nothing was submitted.") : EndIf
       EndIf
-    ElseIf avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_LINEAR And avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_OPTIMAL
+    ElseIf avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_LINEAR And avkImageStorageTiling(destinationImageSlot) = #VK_IMAGE_TILING_OPTIMAL
       If avkOpRows[imageCopyOp] = 2 Or avkOpRows[imageCopyOp] = 5
         copyBytes = avkOpSourceBytes[imageCopyOp] : copyRows = avkOpSourcePitch[imageCopyOp]
         sourcePitch = avkImgPitch[sourceImageSlot]
@@ -3397,7 +3438,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid linear-to-optimal TFU source, destination or layout (Anvil code -20004); nothing was submitted.")
       EndIf
       EndIf
-    ElseIf avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_LINEAR And avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_LINEAR
+    ElseIf avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_LINEAR And avkImageStorageTiling(destinationImageSlot) = #VK_IMAGE_TILING_LINEAR
     sourcePitch = avkImgPitch[sourceImageSlot]
     destinationPitch = avkImgPitch[destinationImageSlot]
     copyBytes = avkOpSourceBytes[imageCopyOp]
@@ -3451,7 +3492,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         If sourceImageSlot < 1 Or avkImgBound[sourceImageSlot] = 0
           ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a stale image-to-buffer source (Anvil code -20004); nothing was submitted.")
         EndIf
-        If avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL
+        If avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL
           destinationPitch = avkOpBufferPitch[o]
           If copyBytes < 4 Or (copyBytes % 4) <> 0 Or copyRows < 1 Or destinationPitch < copyBytes Or avkOpImageX[o] < 0 Or avkOpImageY[o] < 0 Or avkOpImageX[o] > avkImgW[sourceImageSlot] - copyBytes / 4 Or avkOpImageY[o] > avkImgH[sourceImageSlot] - copyRows
             ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid optimal-image readback rectangle (Anvil code -20004); nothing was submitted.")
@@ -3493,7 +3534,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
           o = avkOpNext[o]
           Continue
         EndIf
-        If avkImgTiling[sourceImageSlot] <> #VK_IMAGE_TILING_LINEAR
+        If avkImageStorageTiling(sourceImageSlot) <> #VK_IMAGE_TILING_LINEAR
           ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an unsupported image-to-buffer tiling (Anvil code -20004); nothing was submitted.")
         EndIf
         sourcePitch = avkImgPitch[sourceImageSlot]
@@ -3644,7 +3685,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
         sourceImageSlot = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
         destinationImageSlot = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
-        If avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_LINEAR
+        If avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL And avkImageStorageTiling(destinationImageSlot) = #VK_IMAGE_TILING_LINEAR
           copyBytes = avkOpSourceBytes[o]
           copyRows = avkOpSourcePitch[o]
           destinationPitch = avkImgPitch[destinationImageSlot]
@@ -3669,7 +3710,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
             avkFlightComplete(0)
             ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the DMA backend failed while copying an optimal Vulkan image to linear memory (VkResult -4); the flight may remain quarantined until completion is proven.")
           EndIf
-        ElseIf avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL
+        ElseIf avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL
           If avkOpRows[o] = 1 Or avkOpRows[o] = 3 Or avkOpRows[o] = 6
             tiledRect\windowBase = avkHeapBase : tiledRect\windowBytes = avkHeapBytes
             tiledRect\sourceBase = avkHeapBase + avkMemOffset[avkImgMemSlot[sourceImageSlot]] + avkImgMemOffset[sourceImageSlot]
@@ -3711,7 +3752,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
             ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the TFU backend failed while copying an optimal Vulkan image (VkResult -4); the flight may remain quarantined until completion is proven.")
           EndIf
           EndIf
-        ElseIf avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_OPTIMAL
+        ElseIf avkImageStorageTiling(destinationImageSlot) = #VK_IMAGE_TILING_OPTIMAL
           If avkOpRows[o] = 2 Or avkOpRows[o] = 5
             linearTiledRect\windowBase = avkHeapBase : linearTiledRect\windowBytes = avkHeapBytes
             linearTiledRect\sourceBase = avkHeapBase + avkMemOffset[avkImgMemSlot[sourceImageSlot]] + avkImgMemOffset[sourceImageSlot]
@@ -3773,13 +3814,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         EndIf
       ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE
         target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
-        If avkImgTiling[target] = #VK_IMAGE_TILING_LINEAR
+        If avkImageStorageTiling(target) = #VK_IMAGE_TILING_LINEAR
           copyBytes = avkOpSourcePitch[o]
           sourcePitch = avkOpBufferPitch[o]
           copyRows = avkOpRows[o]
           destinationPitch = avkImgPitch[target]
           destinationBase = avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target] + avkOpDstOffset[o]
-          If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase) = 0
+          If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase, avkImageCopyAlignment(target)) = 0
             avkFlightComplete(0)
             ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the buffer-to-image source changed after submission preflight (VkResult -4); the flight may remain quarantined until completion is proven.")
           EndIf
@@ -3799,7 +3840,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
             EndIf
           EndIf
         Else
-          If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase) = 0
+          If avkCopyBufferResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], @sourceBase, avkImageCopyAlignment(target)) = 0
             avkFlightComplete(0)
             ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the optimal-image source changed after submission preflight (VkResult -4); the flight may remain quarantined until completion is proven.")
           EndIf
@@ -3880,7 +3921,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
           avkFlightComplete(0)
           ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the image-to-buffer readback destination changed after submission preflight (VkResult -4); the flight may remain quarantined until completion is proven.")
         EndIf
-        If avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL
+        If avkImageStorageTiling(sourceImageSlot) = #VK_IMAGE_TILING_OPTIMAL
           tiledRead\windowBase = avkHeapBase : tiledRead\windowBytes = avkHeapBytes
           tiledRead\sourceBase = avkHeapBase + avkMemOffset[avkImgMemSlot[sourceImageSlot]] + avkImgMemOffset[sourceImageSlot]
           tiledRead\sourceBytes = avkImgSize[sourceImageSlot]

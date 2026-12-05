@@ -646,6 +646,11 @@ Structure VkImageCreateInfo Align #PB_Structure_AlignC
   initialLayout.l
 EndStructure
 
+Structure VkClearDepthStencilValue Align #PB_Structure_AlignC
+  depth.f
+  stencil.l
+EndStructure
+
 Structure VkImageSubresourceRange Align #PB_Structure_AlignC
   aspectMask.l
   baseMipLevel.l
@@ -866,6 +871,9 @@ EndStructure
 #VK_DYNAMIC_STATE_STENCIL_REFERENCE = 8
 
 ; VkFormat, the vertex-attribute entries this slice names.
+#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT = $4000
+#VK_FORMAT_FEATURE_TRANSFER_DST_BIT = $8000
+#VK_FORMAT_D16_UNORM = 124
 #VK_FORMAT_R32_UINT = 98
 #VK_FORMAT_R32_SINT = 99
 #VK_FORMAT_R32_SFLOAT = 100

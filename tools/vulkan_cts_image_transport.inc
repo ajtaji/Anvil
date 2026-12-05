@@ -85,6 +85,32 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyImageToBuffer(VkCommandBuffer cmd, VkImage s
     transfer_regions(COPY_FROM_IMAGE, cmd, TOKEN(src), TOKEN(dst), layout, 0, 0, count, regions, sizeof(*regions));
 }
 
+_Static_assert(sizeof(VkImageCopy) == 68, "wire image copy region ABI");
+
+VKAPI_ATTR void VKAPI_CALL vkCmdCopyImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
+        VkImage dst, VkImageLayout dst_layout, uint32_t count, const VkImageCopy *regions)
+{
+    transfer_regions(COPY_IMAGE, cmd, TOKEN(src), TOKEN(dst), src_layout, dst_layout, 0, count, regions, sizeof(*regions));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(VkDevice device, VkImage image,
+        const VkImageSubresource *sub, VkSubresourceLayout *layout)
+{
+    require(sub && layout, "missing image subresource or layout");
+    compute_call(IMAGE_SUBRESOURCE_LAYOUT, TOKEN(device), layout, sizeof(*layout),
+                 WORDS(TOKEN(image), sub->aspectMask, sub->mipLevel, sub->arrayLayer));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdClearDepthStencilImage(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+        const VkClearDepthStencilValue *value, uint32_t count, const VkImageSubresourceRange *ranges)
+{
+    uint64_t clear_bits;
+    _Static_assert(sizeof(*value) == sizeof(clear_bits), "wire depth and stencil ABI");
+    require(value != NULL, "missing depth clear value");
+    memcpy(&clear_bits, value, sizeof(clear_bits));
+    transfer_regions(CLEAR_DEPTH_IMAGE, cmd, TOKEN(image), clear_bits, 0, layout, 0, count, ranges, sizeof(*ranges));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdBlitImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
         VkImage dst, VkImageLayout dst_layout, uint32_t count, const VkImageBlit *regions, VkFilter filter)
 {
@@ -102,4 +128,4 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyBuffer(VkCommandBuffer cmd, VkBuffer src, Vk
 #define RESOLVE_IMAGE_FUNCTIONS \
     RESOLVE(vkCreateImage); RESOLVE(vkDestroyImage); RESOLVE(vkGetImageMemoryRequirements); \
     RESOLVE(vkCmdCopyBuffer); RESOLVE(vkBindImageMemory); RESOLVE(vkCmdCopyBufferToImage); RESOLVE(vkCmdCopyImageToBuffer); \
-    RESOLVE(vkCmdBlitImage); RESOLVE(vkResetFences);
+    RESOLVE(vkCmdClearDepthStencilImage); RESOLVE(vkCmdCopyImage); RESOLVE(vkGetImageSubresourceLayout); RESOLVE(vkCmdBlitImage); RESOLVE(vkResetFences);

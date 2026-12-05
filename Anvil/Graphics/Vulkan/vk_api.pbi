@@ -200,6 +200,11 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
+  If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
+    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
+    ProcedureReturn
+  EndIf
   If avkImageFormatAvailable(format)
     If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
       *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
@@ -579,8 +584,8 @@ Procedure vkGetImageSubresourceLayout(device.i, image.i, *pSubresource.VkImageSu
     avkFault(#ANVIL_VK_ERR_OWNER, "vkGetImageSubresourceLayout was given a device that does not own the image (Anvil code -20003, wrong parent); the layout was left untouched.")
     ProcedureReturn
   EndIf
-  If avkImgTiling[s] <> #VK_IMAGE_TILING_LINEAR Or *pSubresource\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *pSubresource\mipLevel <> 0 Or *pSubresource\arrayLayer <> 0
-    avkFault(#ANVIL_VK_ERR_ARGS, "vkGetImageSubresourceLayout only accepts the color aspect, mip zero and layer zero of a linear image (Anvil code -20001, invalid subresource); the layout was left untouched.")
+  If avkImgTiling[s] <> #VK_IMAGE_TILING_LINEAR Or *pSubresource\aspectMask <> avkImageAspect(avkImgFormat[s]) Or *pSubresource\mipLevel <> 0 Or *pSubresource\arrayLayer <> 0
+    avkFault(#ANVIL_VK_ERR_ARGS, "vkGetImageSubresourceLayout requires the format's aspect, mip zero and layer zero of a linear image (Anvil code -20001, invalid subresource); the layout was left untouched.")
     ProcedureReturn
   EndIf
   *pLayout\offset = 0
@@ -1034,10 +1039,10 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   PokeL(*ranges + 4, $3F800000)
 EndProcedure
 
-; pColor is a VkClearColorValue. Its float32 arm is read here, because
-; the only format this implementation creates is a UNORM one and the
-; specification says a UNORM image is cleared from float32. The four
-; components are in R, G, B, A order whatever the format's byte order is.
+Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
+  AnvilVkCmdClearDepthStencilImage(commandBuffer,image,imageLayout,*value,count,*ranges)
+EndProcedure
+
 Procedure vkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
   Define c.i
   c = avkCmdSlot(commandBuffer)
@@ -1694,8 +1699,8 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.")
     EndIf
   Next
-  If (*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF) <> #VK_IMAGE_ASPECT_COLOR_BIT
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect other than colour (Anvil code -20001, wrong aspect); a colour view names VK_IMAGE_ASPECT_COLOR_BIT and nothing else.")
+  If (*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF) <> avkImageAspect(*pCreateInfo\format)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect inconsistent with the view format (Anvil code -20001).")
   EndIf
   If (*pCreateInfo\subresourceRange\baseMipLevel & $FFFFFFFF) <> 0 Or (*pCreateInfo\subresourceRange\baseArrayLayer & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a subresource range that does not start at mip level zero, array layer zero (Anvil code -20005, unsupported subresource range); every image here has one mip level and one array layer.")

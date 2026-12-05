@@ -9,6 +9,8 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   Protected src.i=PeekI(data), dst.i=PeekI(data+8), sl.i=PeekL(req+16), dl.i=PeekL(req+20), filter.i=PeekL(req+24)
   Protected stride.i=SizeOf(VkBufferImageCopy), n.i, i.i, regions.i=@cqRegionWords[0]
   Protected attachment.VkClearAttachment
+  If op=104 : stride=SizeOf(VkImageSubresourceRange) : EndIf
+  If op=102 : stride=SizeOf(VkImageCopy) : EndIf
   If op=90 : stride=SizeOf(VkBufferCopy) : EndIf
   If op=67 : stride=SizeOf(VkImageBlit) : EndIf
   If op=86 : stride=SizeOf(VkClearRect) : EndIf
@@ -21,12 +23,16 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   EndIf
   n=(#CQ_REQUEST_BYTES-56)/stride
   If n>count-first : n=count-first : EndIf
-  For i=0 To n*stride-8 Step 8
-    PokeQ(regions+first*stride+i,PeekQ(data+16+i))
+  For i=0 To n*stride-4 Step 4
+    PokeL(regions+first*stride+i,PeekL(data+16+i))
   Next
   cqRegionNext=first+n
   If cqRegionNext=count
     Select op
+      Case 104
+        vkCmdClearDepthStencilImage(cmd,src,dl,@dst,count,regions)
+      Case 102
+        vkCmdCopyImage(cmd,src,sl,dst,dl,count,regions)
       Case 90
         vkCmdCopyBuffer(cmd,src,dst,count,regions)
         cqBufferCopies=cqBufferCopies+1 : cqBufferRegions=cqBufferRegions+count
@@ -54,11 +60,12 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
   Protected data.i=req+40,out.i=reply+16,rc.i,bytes.i,obj.i,slot.i,i.i,nb.i,ni.i,images.i
   Protected a.i=PeekL(req+12) & $FFFFFFFF,b.i=PeekL(req+16) & $FFFFFFFF,c.i=PeekL(req+20) & $FFFFFFFF
   Protected ci.VkImageCreateInfo,*bar.VkImageMemoryBarrier,*buf.VkBufferMemoryBarrier
+  Protected sub.VkImageSubresource
   If op=59
     If token=0 Or token<>cqPhysical Or a<>5 : ProcedureReturn -1 : EndIf
     rc=vkGetPhysicalDeviceImageFormatProperties(token,PeekL(data),PeekL(data+8),PeekL(data+16),PeekL(data+24),PeekL(data+32),out)
     bytes=SizeOf(VkImageFormatProperties)
-  ElseIf (op>=64 And op<=67) Or op=86 Or op=90
+  ElseIf (op>=64 And op<=67) Or op=86 Or op=90 Or op=102 Or op=104
     slot=avkCmdSlot(token)
     If cqDevice=0 Or slot=0 Or avkPoolDev[avkCmdPool[slot]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
     If op=64
@@ -94,6 +101,10 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
       Case 63
         If a<>3 : ProcedureReturn -1 : EndIf
         rc=vkBindImageMemory(token,PeekI(data),PeekI(data+8),PeekQ(data+16))
+      Case 103
+        If a<>4 : ProcedureReturn -1 : EndIf
+        sub\aspectMask=PeekL(data+8) : sub\mipLevel=PeekL(data+16) : sub\arrayLayer=PeekL(data+24)
+        vkGetImageSubresourceLayout(token,PeekI(data),@sub,out) : bytes=SizeOf(VkSubresourceLayout)
       Case 68
         If a<>1 : ProcedureReturn -1 : EndIf
         rc=vkResetFences(token,1,data)

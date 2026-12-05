@@ -654,17 +654,15 @@ EndProcedure
 ; submission. The handle, generation, binding, usage, owner and exact range
 ; are checked every time; recording never turns a resource into a borrowed
 ; raw address that can survive destruction or slot reuse.
-Procedure.i avkCopyBufferResolve(buffer.i, deviceSlot.i, offset.i, bytes.i, *baseOut)
+Procedure.i avkCopyBufferResolve(buffer.i, deviceSlot.i, offset.i, bytes.i, *baseOut, alignment.i)
   Define b.i
   Define base.i
-  Define alignment.i
   If *baseOut <> 0 : PokeI(*baseOut, 0) : EndIf
   b = avkBufSlot(buffer)
   If b = 0 Or avkBufDev[b] <> deviceSlot Or avkBufBound[b] = 0 : ProcedureReturn 0 : EndIf
   If (avkBufUsage[b] & #VK_BUFFER_USAGE_TRANSFER_SRC_BIT) = 0 : ProcedureReturn 0 : EndIf
   If offset < 0 Or bytes < 1 Or offset > avkBufSize[b] Or bytes > (avkBufSize[b] - offset) : ProcedureReturn 0 : EndIf
   base = AnvilVkBufferAddress(buffer)
-  alignment = avkBackendImageCopySourceAlignment()
   If alignment < 1 Or (alignment & (alignment - 1)) <> 0 : ProcedureReturn 0 : EndIf
   If base = 0 Or ((base + offset) % alignment) <> 0 : ProcedureReturn 0 : EndIf
   If *baseOut <> 0 : PokeI(*baseOut, base + offset) : EndIf
