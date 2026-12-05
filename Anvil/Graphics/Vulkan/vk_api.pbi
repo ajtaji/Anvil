@@ -797,7 +797,7 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
   EndIf
   If (srcStageMask & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0 Or (dstStageMask & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0
     If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
-      If srcStageMask = #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT And dstStageMask = #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT And memoryBarrierCount = 0 And bufferMemoryBarrierCount = 1 And imageMemoryBarrierCount = 0 And *pBufferMemoryBarriers <> 0
+      If srcStageMask = #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT And (dstStageMask = #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT Or dstStageMask = #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT) And memoryBarrierCount = 0 And bufferMemoryBarrierCount = 1 And imageMemoryBarrierCount = 0 And *pBufferMemoryBarriers <> 0
         AnvilVkCmdRecordComputeOutputBarrier(commandBuffer, srcStageMask, dstStageMask, *pBufferMemoryBarriers)
       ElseIf memoryBarrierCount <> 0 Or bufferMemoryBarrierCount <> 0 Or imageMemoryBarrierCount <> 0
         avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "This compute memory barrier is not implemented.")
@@ -1251,7 +1251,7 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
     allowedStages = allowedStages | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
   EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
-    allowedStages = allowedStages | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+    allowedStages = allowedStages | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
   EndIf
   i = 0
   While i < waitCount
@@ -1790,6 +1790,23 @@ Procedure vkCmdDispatch(commandBuffer.i, groupCountX.i, groupCountY.i, groupCoun
     ProcedureReturn
   EndIf
   AnvilVkCmdRecordComputeDispatch(commandBuffer, groupCountX & $FFFFFFFF, groupCountY & $FFFFFFFF, groupCountZ & $FFFFFFFF)
+EndProcedure
+
+Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
+  Define c.i = avkCmdSlot(commandBuffer)
+  If c = 0
+    avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdDispatchIndirect requires a live command buffer.")
+    ProcedureReturn
+  EndIf
+  If buffer = #VK_NULL_HANDLE
+    avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"vkCmdDispatchIndirect requires a live argument buffer.")
+    ProcedureReturn
+  EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The queue does not support indirect compute dispatch.")
+    ProcedureReturn
+  EndIf
+  avkRecordComputeDispatch(commandBuffer,0,0,0,buffer,offset)
 EndProcedure
 
 Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *pViewports.VkViewport)

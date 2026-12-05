@@ -7,6 +7,41 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Indirect compute dispatch
+
+`vkCmdDispatchIndirect` records a buffer handle and a byte offset. Anvil
+reads the three 32-bit workgroup counts when the queue executes the command.
+A compute-write to indirect-read buffer barrier can precede the dispatch,
+and the queue accepts a binary semaphore wait at the draw-indirect stage.
+A zero in any dimension completes synchronization without launching a V3D
+compute job. Nonempty dispatches retain the existing compute restrictions
+of one dispatch per command buffer and one workgroup in Y and Z.
+
+In captures 58 and 59 a direct GPU dispatch wrote (2, 1, 1) at offsets
+4,276 and 5,368 for scalar and seven-word output shaders respectively.
+The indirect command had already been recorded. It consumed those counts
+after the semaphore signal and buffer barrier. Five submissions of that
+same recording produced 32, 0, 0, 0 and 16 invocations. The three empty
+submissions signalled their fences while the hardware completion counter
+held steady. Both probes checked output guards, alignment, bounds, usage
+and a destroyed argument buffer replaced in the same slot.
+[Scalar report](evidence/pi4-indirect-dispatch-20261204/scalar.bin)
+and [seven-word report](evidence/pi4-indirect-dispatch-20261204/wide.bin).
+
+The public access flags now match all 17 Vulkan 1.0 registry values.
+Both probes used the raw registry masks to distinguish index read (2)
+from vertex attribute read (4) at a vertex-input dependency.
+
+Capture 60 passed all 256 public dispatch checks. Capture 61 tested module
+creation with the verification shader from the pinned Vulkan CTS 1.0.2.6
+indirect compute group. The Vulkan 1.0 SPIR-V passed host validation.
+On the Pi, `vkCreateShaderModule` returned -20005 with a null handle.
+The first rejected instruction was `OpExecutionMode LocalSize 1 1 1` at
+word 22. This prevented pipeline creation and execution of the CTS workload.
+[Dispatch report](evidence/pi4-indirect-dispatch-20261204/dispatch.bin),
+[shader creation report](evidence/pi4-indirect-dispatch-20261204/cts-verifier.bin)
+and [upstream shader source](https://github.com/KhronosGroup/VK-GL-CTS/blob/6b3bca439862e986409ffd76e857ada0cc7c9080/external/vulkancts/modules/vulkan/compute/vktComputeIndirectComputeDispatchTests.cpp).
+
 ## Pi 4 sampler address modes
 
 The Pi 4 supports all four core Vulkan 1.0 sampler address modes on the
@@ -212,7 +247,7 @@ limits before a conformance claim is possible.
 
 ## Pi 4 core 1.0 baseline, 4 December 2026
 
-The pinned registry contains 137 core commands. Anvil declares and exports 107, including `vkCreateComputePipelines` and `vkCmdDispatch`. The remaining 30 lack declarations. The registry inventory passed 295 mutation and lookup checks. Physical capture 27 passed all 253 dispatch lookup and API assertions on the state-test backend. [Dispatch readback](evidence/pi4-public-compute-20261204/dispatch.bin).
+The pinned registry contains 137 core commands. Anvil declares and exports 108, including `vkCreateComputePipelines`, `vkCmdDispatch` and `vkCmdDispatchIndirect`. The remaining 29 lack declarations. The registry inventory passed 295 mutation and lookup checks. Physical capture 27 passed all 253 dispatch lookup and API assertions on the state-test backend. [Dispatch readback](evidence/pi4-public-compute-20261204/dispatch.bin).
 
 The Pi 4 V3D backend supports an initial class of public compute pipelines. A 16×1×1 local group can read a 48-byte storage record per invocation and write a contiguous sequence of 1–36 float words using selected input components and a constant. Captures 24 and 26 used three workgroups. They wrote 336 and 48 output words respectively. Each test checked all 2,048 words of the allocation, waited for its fence and recorded one CSD completion. The seven-word layout exercised a non-power-of-two output stride and a partial final batch of TMU writes. A zero-group dispatch preceded the active dispatch. [Seven-word report](evidence/pi4-public-compute-20261204/wide.bin) and [scalar report](evidence/pi4-public-compute-20261204/scalar.bin).
 

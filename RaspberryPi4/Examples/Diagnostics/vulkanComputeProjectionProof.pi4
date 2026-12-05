@@ -44,6 +44,11 @@ Procedure.i project()
   Protected Dim writes.VkWriteDescriptorSet[2]
   Protected poolInfo.VkCommandPoolCreateInfo, cbAlloc.VkCommandBufferAllocateInfo
   Protected beginInfo.VkCommandBufferBeginInfo, submit.VkSubmitInfo, fc.VkFenceCreateInfo
+  Protected semInfo.VkSemaphoreCreateInfo, readySem.i, waitStage.l = #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
+  Protected barrier.VkBufferMemoryBarrier
+  Protected invalidCmd.i, argBuffer.i, oldArg.i
+  Protected indirectCmd.i, argumentOffset.i, pass.i, activeItems.i, before.i
+  Protected Dim reference.l[34*#PROJECT_WIDTH]
   Protected Dim shaderWords.l[#PROJECT_SHADER_WORDS]
   If NeonArena($0A000000, $01000000) <> #NEON_OK : ProcedureReturn 1 : EndIf
   If NeonSurface($06000000, 800, 1280, 3200) <> #NEON_OK : ProcedureReturn 2 : EndIf
@@ -63,6 +68,7 @@ Procedure.i project()
   If vkCreateDevice(phys, @dci, 0, @device) <> 0 : ProcedureReturn 8 : EndIf
   vkGetDeviceQueue(device, 0, 0, @queue)
   If vkGetDeviceProcAddr(device, "vkCreateComputePipelines") <> @vkCreateComputePipelines Or vkGetDeviceProcAddr(device, "vkCmdDispatch") <> @vkCmdDispatch : ProcedureReturn 9 : EndIf
+  If vkGetInstanceProcAddr(inst,"vkCmdDispatchIndirect") <> @vkCmdDispatchIndirect Or vkGetDeviceProcAddr(device,"vkCmdDispatchIndirect") <> @vkCmdDispatchIndirect : ProcedureReturn 29 : EndIf
   Restore projectShader
   For i = 0 To #PROJECT_SHADER_WORDS-1
     Read.l word
@@ -86,7 +92,7 @@ Procedure.i project()
   cp\stage\module = shader : cp\stage\pName = "main"
   If vkCreateComputePipelines(device, 0, 1, @cp, 0, @pipeline) <> 0 : ProcedureReturn 13 : EndIf
   vkDestroyShaderModule(device, shader, 0)
-  buf\sType = #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO : buf\size = 8192 : buf\usage = #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+  buf\sType = #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO : buf\size = 8192 : buf\usage = #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
   If vkCreateBuffer(device, @buf, 0, @buffer) <> 0 : ProcedureReturn 14 : EndIf
   alloc\sType = #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : alloc\allocationSize = 8192
   If vkAllocateMemory(device, @alloc, 0, @memory) <> 0 : ProcedureReturn 15 : EndIf
@@ -105,7 +111,7 @@ Procedure.i project()
     writes[i]\descriptorCount = 1 : writes[i]\descriptorType = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : writes[i]\pBufferInfo = @infos[i]
   Next
   vkUpdateDescriptorSets(device, 2, @writes[0], 0, 0)
-  poolInfo\sType = #VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
+  poolInfo\sType = #VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : poolInfo\flags = #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
   If vkCreateCommandPool(device, @poolInfo, 0, @cmdPool) <> 0 : ProcedureReturn 20 : EndIf
   cbAlloc\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cbAlloc\commandPool = cmdPool : cbAlloc\commandBufferCount = 1
   If vkAllocateCommandBuffers(device, @cbAlloc, @cmd) <> 0 : ProcedureReturn 21 : EndIf
@@ -144,13 +150,118 @@ Procedure.i project()
   PokeL(#REPORT+40, 2048) : PokeL(#REPORT+44, PeekL(mapped + 4096)) : PokeL(#REPORT+48, PeekL(mapped + 4096 + (#PROJECT_ITEMS * #PROJECT_WIDTH - 1)*4))
   PokeL(#REPORT+52, #PROJECT_WIDTH)
   If V3dCsdDoneBefore() = V3dCsdDoneAfter() : ProcedureReturn 28 : EndIf
+  ; Record against a nonzero offset before the producer writes the counts.
+  ; Its arguments occupy the tail of the 48-item output. The consumer writes
+  ; at most 32 items, so its stores cannot overlap the indirect arguments.
+  If #PROJECT_WIDTH = 1
+    argumentOffset = 4096 + 45*4
+    PokeL(mapped+(45*12+10)*4,2) : PokeL(mapped+(46*12+10)*4,1) : PokeL(mapped+(47*12+10)*4,1)
+  Else
+    argumentOffset = 4096 + (45*#PROJECT_WIDTH+3)*4
+    PokeL(mapped+(45*12+3)*4,2) : PokeL(mapped+(45*12+5)*4,1) : PokeL(mapped+(45*12+8)*4,1)
+  EndIf
+  For i = 0 To 34*#PROJECT_WIDTH-1 : reference[i] = PeekL(mapped+4096+i*4) : Next
+  If vkAllocateCommandBuffers(device,@cbAlloc,@indirectCmd) <> 0 : ProcedureReturn 30 : EndIf
+  If vkBeginCommandBuffer(indirectCmd,@beginInfo) <> 0 : ProcedureReturn 31 : EndIf
+  vkCmdBindPipeline(indirectCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
+  vkCmdBindDescriptorSets(indirectCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,@set,0,0)
+  barrier\sType = #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER
+  barrier\buffer = buffer : barrier\offset = argumentOffset : barrier\size = 12
+  barrier\srcQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED : barrier\dstQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
+  barrier\srcAccessMask = #VK_ACCESS_SHADER_WRITE_BIT : barrier\dstAccessMask = #VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+  vkCmdPipelineBarrier(indirectCmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,0,0,1,@barrier,0,0)
+  vkCmdDispatchIndirect(indirectCmd,buffer,argumentOffset)
+  If vkEndCommandBuffer(indirectCmd) <> 0 : ProcedureReturn 32 : EndIf
+  semInfo\sType = #VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
+  If vkCreateSemaphore(device,@semInfo,0,@readySem) <> 0 : ProcedureReturn 42 : EndIf
+  submit\signalSemaphoreCount = 1 : submit\pSignalSemaphores = @readySem
+  If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 33 : EndIf
+  If vkQueueSubmit(queue,1,@submit,fence) <> 0 : ProcedureReturn 34 : EndIf
+  If vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 35 : EndIf
+  If PeekL(mapped+argumentOffset) <> 2 Or PeekL(mapped+argumentOffset+4) <> 1 Or PeekL(mapped+argumentOffset+8) <> 1 : ProcedureReturn 36 : EndIf
+  PokeL(#REPORT+64,argumentOffset)
+  submit\pCommandBuffers = @indirectCmd : submit\signalSemaphoreCount = 0
+  submit\waitSemaphoreCount = 1 : submit\pWaitSemaphores = @readySem : submit\pWaitDstStageMask = @waitStage
+  For pass = 0 To 4
+    activeItems = 0
+    Select pass
+      Case 0
+        activeItems = 32 ; all three argument words came from the preceding GPU dispatch
+      Case 1
+        PokeL(mapped+argumentOffset,0)
+      Case 2
+        PokeL(mapped+argumentOffset,3) : PokeL(mapped+argumentOffset+4,0)
+      Case 3
+        PokeL(mapped+argumentOffset+4,1) : PokeL(mapped+argumentOffset+8,0)
+      Case 4
+        activeItems = 16 : PokeL(mapped+argumentOffset,1) : PokeL(mapped+argumentOffset+8,1)
+    EndSelect
+    For i = 0 To 34*#PROJECT_WIDTH-1 : PokeL(mapped+4096+i*4,$DEADBEEF) : Next
+    before = V3dCsdDoneAfter()
+    If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 37 : EndIf
+    If vkQueueSubmit(queue,1,@submit,fence) <> 0 : ProcedureReturn 38 : EndIf
+    If vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 39 : EndIf
+    submit\waitSemaphoreCount = 0 ; only the GPU producer signals the binary semaphore
+    For i = 0 To 34*#PROJECT_WIDTH-1
+      word = $DEADBEEF
+      If i < activeItems*#PROJECT_WIDTH : word = reference[i] : EndIf
+      If PeekL(mapped+4096+i*4) <> word : ProcedureReturn 40 : EndIf
+    Next
+    If (activeItems = 0) <> (V3dCsdDoneAfter() = before) : ProcedureReturn 41 : EndIf
+    PokeL(#REPORT+68+pass*4,activeItems) : PokeL(#REPORT+88+pass*4,V3dCsdDoneAfter())
+    PokeL(#REPORT+56,pass+1)
+  Next
+  ; Wrong alignment, truncated data and missing INDIRECT usage fail recording.
+  buf\size = 64 : buf\usage = #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+  If vkCreateBuffer(device,@buf,0,@argBuffer) <> 0 Or vkBindBufferMemory(device,argBuffer,memory,0) <> 0 : ProcedureReturn 43 : EndIf
+  If vkAllocateCommandBuffers(device,@cbAlloc,@invalidCmd) <> 0 : ProcedureReturn 44 : EndIf
+  For pass = 0 To 4
+    If pass <> 0 And vkResetCommandBuffer(invalidCmd,0) <> 0 : ProcedureReturn 45 : EndIf
+    If vkBeginCommandBuffer(invalidCmd,@beginInfo) <> 0 : ProcedureReturn 46 : EndIf
+    vkCmdBindPipeline(invalidCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
+    vkCmdBindDescriptorSets(invalidCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,@set,0,0)
+    Select pass
+      Case 0 : vkCmdDispatchIndirect(invalidCmd,buffer,2)
+      Case 1 : vkCmdDispatchIndirect(invalidCmd,buffer,8192-8)
+      Case 2 : vkCmdDispatchIndirect(invalidCmd,argBuffer,0)
+      Case 3,4
+        ; Use the registry's numeric values independently of the declarations.
+        barrier\dstAccessMask = 2
+        If pass = 4 : barrier\dstAccessMask = 4 : EndIf
+        vkCmdPipelineBarrier(invalidCmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,0,0,1,@barrier,0,0)
+    EndSelect
+    If pass = 4
+      If vkEndCommandBuffer(invalidCmd) <> 0 : ProcedureReturn 47 : EndIf
+    Else
+      If vkEndCommandBuffer(invalidCmd) = 0 : ProcedureReturn 48 : EndIf
+    EndIf
+    PokeL(#REPORT+108,pass+1)
+  Next
+  vkDestroyBuffer(device,argBuffer,0)
+  buf\usage = #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
+  If vkCreateBuffer(device,@buf,0,@argBuffer) <> 0 Or vkBindBufferMemory(device,argBuffer,memory,0) <> 0 : ProcedureReturn 49 : EndIf
+  If vkResetCommandBuffer(invalidCmd,0) <> 0 Or vkBeginCommandBuffer(invalidCmd,@beginInfo) <> 0 : ProcedureReturn 50 : EndIf
+  vkCmdBindPipeline(invalidCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
+  vkCmdBindDescriptorSets(invalidCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,@set,0,0)
+  vkCmdDispatchIndirect(invalidCmd,argBuffer,0)
+  If vkEndCommandBuffer(invalidCmd) <> 0 : ProcedureReturn 51 : EndIf
+  oldArg = argBuffer : vkDestroyBuffer(device,argBuffer,0)
+  If vkCreateBuffer(device,@buf,0,@argBuffer) <> 0 Or oldArg = argBuffer : ProcedureReturn 52 : EndIf
+  If vkBindBufferMemory(device,argBuffer,memory,0) <> 0 : ProcedureReturn 53 : EndIf
+  submit\pCommandBuffers = @invalidCmd
+  If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 54 : EndIf
+  before = V3dCsdDoneAfter()
+  If vkQueueSubmit(queue,1,@submit,fence) = 0 Or vkGetFenceStatus(device,fence) <> #VK_NOT_READY Or before <> V3dCsdDoneAfter() : ProcedureReturn 55 : EndIf
+  PokeL(#REPORT+112,1)
+  vkDestroyBuffer(device,argBuffer,0)
+  vkDestroySemaphore(device,readySem,0)
   vkUnmapMemory(device, memory)
   ProcedureReturn 0
 EndProcedure
 
 Procedure.i Main()
   Protected i.i, rc.i
-  For i=0 To 60 Step 4 : PokeL(#REPORT+i, 0) : Next
+  For i=0 To 112 Step 4 : PokeL(#REPORT+i, 0) : Next
   PokeL(#REPORT, $43535031)
   rc = project()
   PokeL(#REPORT+4, rc)

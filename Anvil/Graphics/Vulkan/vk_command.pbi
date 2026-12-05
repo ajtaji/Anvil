@@ -93,6 +93,7 @@ EndStructure
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
 ; It reuses the existing buffer-barrier op so normal in-flight retention applies.
 #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER = 1
+#ANVIL_VK_COMPUTE_INDIRECT_BARRIER = 2
 #ANVIL_VK_BUFFER_TILED_RECT_TAG = 1 ; avkOpDstOffset marker for optimal buffer uploads
 #ANVIL_VK_BUFFER_TILED_MICRO_TAG = 2 ; one-utile, byte-bounded optimal buffer upload
 #ANVIL_VK_BUFFER_TILED_GRID_TAG = 3 ; at most two adjacent UIF tile rows and columns
@@ -161,6 +162,8 @@ Global Dim avkCbComputeSet.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeRecorded.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeRecordPipe.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeRecordSet.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbComputeIndirect.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbComputeIndirectOffset.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeGroupsX.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeInputBase.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeInputBuffer.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -469,6 +472,7 @@ Global avkFlightSemaphoreReservation.i = 0
 Global avkFlightGpuLeaseHeld.i = 0
 Global avkFlightBackendAttempted.i = 0
 Global avkFlightQuarantined.i = 0
+Global avkFlightComputeIndirect.i = 0
 Global avkFlightComputePipe.i = 0
 Global avkFlightComputeSet.i = 0
 Global avkFlightComputeInputBuf.i = 0
@@ -498,7 +502,7 @@ Structure AnvilVkComputeFlightPlan Align #PB_Structure_AlignC
 EndStructure
 Declare.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i, *out.AnvilVkComputeFlightPlan)
 Declare.i avkComputeFlightIr(pipelineSlot.i)
-Declare avkComputeFlightRetain(*plan.AnvilVkComputeFlightPlan)
+Declare avkComputeFlightRetain(*plan.AnvilVkComputeFlightPlan, indirectBuffer.i)
 Declare avkComputeFlightRelease()
 
 Procedure.i avkRefIndex(c.i, k.i)
@@ -1635,6 +1639,7 @@ Procedure.i avkCbClear(c.i)
   avkCbPipe[c] = 0
   avkCbComputePipe[c] = 0 : avkCbComputeSet[c] = 0
   avkCbComputeRecorded[c] = 0
+  avkCbComputeIndirect[c] = 0 : avkCbComputeIndirectOffset[c] = 0
   avkCbComputeRecordPipe[c] = 0 : avkCbComputeRecordSet[c] = 0
   avkCbComputeGroupsX[c] = 0 : avkCbComputeItems[c] = 0
   avkCbComputeInputBase[c] = 0 : avkCbComputeInputBytes[c] = 0
@@ -1806,6 +1811,16 @@ Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+; A dispatch can consume one leading compute-write to indirect-read barrier.
+; The backend has finished and made CSD output visible before the next submit.
+Procedure.i avkDispatchBarrierCovers(c.i, buffer.i, offset.i)
+  Define o.i = avkCbOpHead[c], delta.i
+  If avkCmdOps[c] <> 1 Or o = 0 Or avkOpKind[o] <> #ANVIL_VK_OP_BUFFER_BARRIER : ProcedureReturn 0 : EndIf
+  If avkOpSourcePitch[o] <> #ANVIL_VK_COMPUTE_INDIRECT_BARRIER Or avkOpBuffer[o] <> buffer Or offset < avkOpBufferOffset[o] : ProcedureReturn 0 : EndIf
+  delta = offset - avkOpBufferOffset[o]
+  ProcedureReturn Bool(delta <= avkOpSourceBytes[o] - SizeOf(VkDispatchIndirectCommand))
+EndProcedure
+
 Procedure.i AnvilVkCommandBufferEnd(commandBuffer.i)
   Define c.i
   Define k.i
@@ -1821,14 +1836,14 @@ Procedure.i AnvilVkCommandBufferEnd(commandBuffer.i)
     avkCmdState[c] = #ANVIL_VK_CB_INVALID
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkEndCommandBuffer was called inside a render pass (Anvil code -20004, render pass still open); the specification requires every vkCmdBeginRenderPass to be matched by a vkCmdEndRenderPass before the recording ends, and a pass left open would have had its store operation skipped.")
   EndIf
-  If avkCbComputeRecorded[c] <> 0 And (avkCmdOps[c] <> 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpDone[c] <> 0)
+  If avkCbComputeRecorded[c] <> 0 And ((avkCmdOps[c] <> 0 And avkDispatchBarrierCovers(c,avkCbComputeIndirect[c],avkCbComputeIndirectOffset[c]) = 0) Or avkCbDrawCount[c] <> 0 Or avkCbRpDone[c] <> 0)
     avkCmdState[c] = #ANVIL_VK_CB_INVALID
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkEndCommandBuffer cannot mix the passive compute dispatch record with graphics or transfer work; no compute queue execution exists yet.")
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "This command buffer combines a compute dispatch with unsupported graphics or transfer work.")
   EndIf
-  If avkCbOpHead[c] <> 0 And avkOpKind[avkCbOpHead[c]] = #ANVIL_VK_OP_BUFFER_BARRIER And avkOpSourcePitch[avkCbOpHead[c]] = #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER
-    If avkCmdOps[c] <> 1 Or avkCbDrawCount[c] <> 0 Or avkCbRpDone[c] <> 0 Or avkCbComputeRecorded[c] <> 0
+  If avkCbOpHead[c] <> 0 And avkOpKind[avkCbOpHead[c]] = #ANVIL_VK_OP_BUFFER_BARRIER And avkOpSourcePitch[avkCbOpHead[c]] <> 0
+    If avkCmdOps[c] <> 1 Or avkCbDrawCount[c] <> 0 Or avkCbRpDone[c] <> 0 Or (avkCbComputeRecorded[c] <> 0 And avkDispatchBarrierCovers(c,avkCbComputeIndirect[c],avkCbComputeIndirectOffset[c]) = 0)
       avkCmdState[c] = #ANVIL_VK_CB_INVALID
-      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "private compute output barrier must be the only command in its command buffer.")
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "A compute output barrier must stand alone or precede its matching indirect dispatch.")
     EndIf
   EndIf
   ; A reference whose layout was never established inside the recording
@@ -1958,7 +1973,7 @@ EndProcedure
 
 Procedure.i avkStagesKnown(mask.i)
   If mask = 0 : ProcedureReturn 0 : EndIf
-  If (mask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT))) <> 0
+  If (mask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT))) <> 0
     ProcedureReturn 0
   EndIf
   ProcedureReturn 1
@@ -1971,16 +1986,10 @@ Procedure.i avkAccessKnown(mask.i)
   ProcedureReturn 1
 EndProcedure
 
-; Private, exact-scope synchronization record for the one supported CSD output
-; buffer. The Pi4 CSD submit proves completion and cleans its written range;
-; a later graphics submit cleans vertex-read ranges before V3D consumes them.
-; Queue submission is serialized under the GPU lease. This marker is therefore
-; an ordered dependency between separate command buffers, not a cache no-op
-; standing in for an unproven asynchronous compute completion. Public
-; vkCmdPipelineBarrier continues to refuse COMPUTE_SHADER while queueFlags
-; lacks VK_QUEUE_COMPUTE_BIT.
+; The Pi releases CSD output to coherent memory on completion. Record the
+; buffer generation and range so submission validates the dependency again.
 Procedure.i AnvilVkCmdRecordComputeOutputBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, *barrier.VkBufferMemoryBarrier)
-  Define c.i, d.i, o.i, actualBytes.i
+  Define c.i, d.i, o.i, actualBytes.i, dstUsage.i, dstAccess.i, tag.i
   c = avkCmdSlot(commandBuffer)
   If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING Or avkCmdOps[c] <> 0 Or avkCbComputeRecorded[c] <> 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
@@ -1991,12 +2000,23 @@ Procedure.i AnvilVkCmdRecordComputeOutputBarrier(commandBuffer.i, srcStageMask.i
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "private compute output barrier requires the leased GPU compute backend.")
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
-  If srcStageMask <> #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT Or dstStageMask <> #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT Or *barrier = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "private compute output barrier requires COMPUTE_SHADER to VERTEX_INPUT and one buffer barrier.")
+  Select dstStageMask
+    Case #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+      dstUsage = #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : dstAccess = #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT
+      tag = #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER
+    Case #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
+      dstUsage = #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : dstAccess = #VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+      tag = #ANVIL_VK_COMPUTE_INDIRECT_BARRIER
+    Default
+      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"Compute output barriers support vertex input and indirect command reads.")
+      ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
+  EndSelect
+  If srcStageMask <> #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT Or *barrier = 0
+    avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A compute output dependency needs a compute source stage and a buffer barrier.")
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
-  If *barrier\sType <> #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER Or *barrier\pNext <> 0 Or *barrier\srcAccessMask <> #VK_ACCESS_SHADER_WRITE_BIT Or *barrier\dstAccessMask <> #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "private compute output barrier requires SHADER_WRITE to VERTEX_ATTRIBUTE_READ without extensions.")
+  If *barrier\sType <> #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER Or *barrier\pNext <> 0 Or *barrier\srcAccessMask <> #VK_ACCESS_SHADER_WRITE_BIT Or *barrier\dstAccessMask <> dstAccess
+    avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"Compute output barriers require shader writes and the destination stage's matching access.")
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
   If Not (((*barrier\srcQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED And (*barrier\dstQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED) Or (*barrier\srcQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY And *barrier\dstQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY))
@@ -2008,8 +2028,8 @@ Procedure.i AnvilVkCmdRecordComputeOutputBarrier(commandBuffer.i, srcStageMask.i
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "private compute output barrier needs a live, bound same-device buffer and nonempty range.")
     ProcedureReturn #ANVIL_VK_ERR_STATE
   EndIf
-  If avkTransferBufferResolve(*barrier\buffer, d, #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, *barrier\offset, actualBytes, 0) = 0 Or avkTransferBufferResolve(*barrier\buffer, d, #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, *barrier\offset, actualBytes, 0) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "private compute output barrier requires a storage and vertex buffer.")
+  If avkTransferBufferResolve(*barrier\buffer, d, #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, *barrier\offset, actualBytes, 0) = 0 Or avkTransferBufferResolve(*barrier\buffer, d, dstUsage, *barrier\offset, actualBytes, 0) = 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "The buffer must support storage writes and the requested destination usage.")
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
   o = avkOpAppend(c, #ANVIL_VK_OP_BUFFER_BARRIER)
@@ -2020,7 +2040,7 @@ Procedure.i AnvilVkCmdRecordComputeOutputBarrier(commandBuffer.i, srcStageMask.i
   avkOpBuffer[o] = *barrier\buffer
   avkOpBufferOffset[o] = *barrier\offset
   avkOpSourceBytes[o] = actualBytes
-  avkOpSourcePitch[o] = #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER
+  avkOpSourcePitch[o] = tag
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2392,20 +2412,67 @@ Procedure.i avkFlightCancelAdmission()
   ProcedureReturn 1
 EndProcedure
 
-; Internal one-dispatch path. Public vkCmdDispatch and the queue's compute
-; capability remain withheld until hardware proof.
+Procedure.i avkQueueFinishEmpty(d.i, fence.i, semaphoreReservation.i)
+  Define f.i, job.i
+  f = 0
+  If fence <> #VK_NULL_HANDLE
+    f = avkFenceAcquire(d, fence)
+    If f <= 0 : ProcedureReturn f : EndIf
+  EndIf
+  If semaphoreReservation <> #VK_NULL_HANDLE
+    job = avkSemaphoreCommit(semaphoreReservation)
+    If job <> #VK_SUCCESS
+      If f > 0 : avkFenceRelease(f) : EndIf
+      ProcedureReturn job
+    EndIf
+    job = avkSemaphoreComplete(semaphoreReservation)
+    If job <> #VK_SUCCESS
+      avkSemaphoreRollback(semaphoreReservation)
+      If f > 0 : avkFenceRelease(f) : EndIf
+      ProcedureReturn job
+    EndIf
+  EndIf
+  If f > 0 : avkFenceSignal(f) : EndIf
+  avkSubmitCount = avkSubmitCount + 1
+  avkCompleteCount = avkCompleteCount + 1
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, semaphoreReservation.i)
   Define plan.AnvilVkComputeFlightPlan
   Define work.AnvilVkBackendComputeJob
   Define result.AnvilVkBackendComputeResult
   Define rc.i, f.i, scratch.i, scratchBytes.i, lease.i
-  If avkCbComputeRecordPipe[commandSlot] = 0 Or avkCbComputeRecordSet[commandSlot] = 0 Or avkCmdOps[commandSlot] <> 0 Or avkCbDrawCount[commandSlot] <> 0 Or avkCbRpDone[commandSlot] <> 0
+  If avkCbComputeRecordPipe[commandSlot] = 0 Or avkCbComputeRecordSet[commandSlot] = 0 Or (avkCmdOps[commandSlot] <> 0 And avkDispatchBarrierCovers(commandSlot,avkCbComputeIndirect[commandSlot],avkCbComputeIndirectOffset[commandSlot]) = 0) Or avkCbDrawCount[commandSlot] <> 0 Or avkCbRpDone[commandSlot] <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "compute submission needs exactly one isolated recorded dispatch.")
   EndIf
-  rc = avkComputeFlightPreflight(deviceSlot, avkCbComputeRecordPipe[commandSlot], avkCbComputeRecordSet[commandSlot], avkCbComputeGroupsX[commandSlot], @plan)
-  If rc <> #VK_SUCCESS : ProcedureReturn avkFault(rc, "compute submission found a stale pipeline, descriptor, buffer or range.") : EndIf
-  If plan\inputBuffer <> avkCbComputeInputBuffer[commandSlot] Or plan\outputBuffer <> avkCbComputeOutputBuffer[commandSlot] Or plan\inputBase <> avkCbComputeInputBase[commandSlot] Or plan\inputBytes <> avkCbComputeInputBytes[commandSlot] Or plan\outputBase <> avkCbComputeOutputBase[commandSlot] Or plan\outputBytes <> avkCbComputeOutputBytes[commandSlot] Or plan\outputWrittenBytes <> avkCbComputeOutputWrittenBytes[commandSlot] Or plan\items <> avkCbComputeItems[commandSlot]
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "compute descriptors changed after dispatch recording; re-record the command buffer.")
+  Define indirect.i = avkCbComputeIndirect[commandSlot], groupsX.i = avkCbComputeGroupsX[commandSlot], groupsY.i, groupsZ.i
+  Define argsBase.i, *args.VkDispatchIndirectCommand
+  If indirect <> 0
+    If avkTransferBufferResolve(indirect,deviceSlot,#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,avkCbComputeIndirectOffset[commandSlot],SizeOf(VkDispatchIndirectCommand),@argsBase) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"The recorded indirect dispatch buffer or range is no longer live.")
+    EndIf
+    If avkCmdOps[commandSlot] <> 0
+      If avkBufferBarrierResolve(indirect,deviceSlot,avkOpBufferOffset[avkCbOpHead[commandSlot]],avkOpSourceBytes[avkCbOpHead[commandSlot]],0) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded indirect buffer barrier no longer names a live range.")
+      EndIf
+    EndIf
+    *args = argsBase
+    groupsX = *args\x & $FFFFFFFF : groupsY = *args\y & $FFFFFFFF : groupsZ = *args\z & $FFFFFFFF
+    If groupsY = 0 Or groupsZ = 0 : groupsX = 0 : EndIf
+    If groupsX <> 0 And (groupsY <> 1 Or groupsZ <> 1) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This compute backend accepts one workgroup in Y and Z.") : EndIf
+  EndIf
+  rc = avkComputeFlightPreflight(deviceSlot, avkCbComputeRecordPipe[commandSlot], avkCbComputeRecordSet[commandSlot], groupsX, @plan)
+  If rc <> #VK_SUCCESS : ProcedureReturn avkFault(rc, "Compute submission found an invalid group count, pipeline, descriptor or storage range.") : EndIf
+  If groupsX = 0
+    rc = avkQueueFinishEmpty(deviceSlot,fence,semaphoreReservation)
+    If rc = #VK_SUCCESS And (avkCmdBeginFlags[commandSlot] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) <> 0 : avkCmdState[commandSlot] = #ANVIL_VK_CB_INVALID : EndIf
+    ProcedureReturn rc
+  EndIf
+  If indirect = 0
+    If plan\inputBuffer <> avkCbComputeInputBuffer[commandSlot] Or plan\outputBuffer <> avkCbComputeOutputBuffer[commandSlot] Or plan\inputBase <> avkCbComputeInputBase[commandSlot] Or plan\inputBytes <> avkCbComputeInputBytes[commandSlot] Or plan\outputBase <> avkCbComputeOutputBase[commandSlot] Or plan\outputBytes <> avkCbComputeOutputBytes[commandSlot] Or plan\outputWrittenBytes <> avkCbComputeOutputWrittenBytes[commandSlot] Or plan\items <> avkCbComputeItems[commandSlot]
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "compute descriptors changed after dispatch recording; re-record the command buffer.")
+    EndIf
   EndIf
   scratchBytes = avkBackendComputeScratchBytes()
   If scratchBytes <> 4096 Or avkBackendComputeCanLower(avkComputeFlightIr(plan\pipelineSlot)) = 0
@@ -2457,7 +2524,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   avkFlightComputeInputBuf = plan\inputBufferSlot : avkFlightComputeOutputBuf = plan\outputBufferSlot
   avkFlightComputeInputMem = plan\inputMemorySlot : avkFlightComputeOutputMem = plan\outputMemorySlot
   avkFlightComputeScratch = scratch
-  avkComputeFlightRetain(@plan)
+  avkComputeFlightRetain(@plan,indirect)
   avkCmdState[commandSlot] = #ANVIL_VK_CB_PENDING
   avkSubmitCount = avkSubmitCount + 1
   work\ir = avkComputeFlightIr(plan\pipelineSlot)
@@ -2564,33 +2631,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   ; that closure. Never let a later transfer/barrier submission inherit it.
   avkDrawListDiscard()
   avkRenderClearDiscard()
-  If commandBuffer = #VK_NULL_HANDLE
-    ; A submission with no command buffers is legal. Its wait/signal
-    ; semaphore operations and fence complete synchronously because there is
-    ; no backend work to wait for.
-    f = 0
-    If fence <> #VK_NULL_HANDLE
-      f = avkFenceAcquire(d, fence)
-      If f <= 0 : ProcedureReturn f : EndIf
-    EndIf
-    If semaphoreReservation <> #VK_NULL_HANDLE
-      job = avkSemaphoreCommit(semaphoreReservation)
-      If job <> #VK_SUCCESS
-        If f > 0 : avkFenceRelease(f) : EndIf
-        ProcedureReturn job
-      EndIf
-      job = avkSemaphoreComplete(semaphoreReservation)
-      If job <> #VK_SUCCESS
-        avkSemaphoreRollback(semaphoreReservation)
-        If f > 0 : avkFenceRelease(f) : EndIf
-        ProcedureReturn job
-      EndIf
-    EndIf
-    If f > 0 : avkFenceSignal(f) : EndIf
-    avkSubmitCount = avkSubmitCount + 1
-    avkCompleteCount = avkCompleteCount + 1
-    ProcedureReturn #VK_SUCCESS
-  EndIf
+  If commandBuffer = #VK_NULL_HANDLE : ProcedureReturn avkQueueFinishEmpty(d,fence,semaphoreReservation) : EndIf
   c = avkCmdSlot(commandBuffer)
   If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkPoolDev[avkCmdPool[c]] <> d
@@ -2713,7 +2754,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> readbackGroup
         readbackGroups = readbackGroups + 1
       EndIf
-    ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER And avkOpSourcePitch[o] = #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER
+    ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER And avkOpSourcePitch[o] <> 0
       privateComputeBarrier = privateComputeBarrier + 1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER
       bufferCopies = bufferCopies + 1
