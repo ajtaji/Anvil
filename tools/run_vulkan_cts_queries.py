@@ -123,7 +123,8 @@ def main():
         cases = [f"dEQP-VK.api.object_management.{group}.{name}"
                  for group in ("single", "multiple_unique_resources", "multiple_shared_resources")
                  for name in ("render_pass", "framebuffer")]
-        cases.append("dEQP-VK.api.image_clearing.core.clear_depth_stencil_attachment.single_layer.d16_unorm")
+        for operation in ("clear_depth_stencil_attachment", "partial_clear_depth_stencil_attachment"):
+            cases.append(f"dEQP-VK.api.image_clearing.core.{operation}.single_layer.d16_unorm")
     elif args.suite == "d16-transfers":
         group = "dEQP-VK.api.copy_and_blit.core.image_to_image.all_formats.depth_stencil.d16_unorm_d16_unorm."
         cases = [group + src + "_" + dst for src in ("optimal", "general") for dst in ("optimal", "general")]

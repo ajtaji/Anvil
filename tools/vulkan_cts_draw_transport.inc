@@ -110,19 +110,22 @@ VKAPI_ATTR void VKAPI_CALL vkCmdEndRenderPass(VkCommandBuffer cmd)
 VKAPI_ATTR void VKAPI_CALL vkCmdClearAttachments(VkCommandBuffer cmd, uint32_t count,
         const VkClearAttachment *attachments, uint32_t rect_count, const VkClearRect *rects)
 {
-    require(count == 1 && attachments && rect_count && rects, "unsupported attachment clear ranges");
-    if (rect_count > 1) {
-        uint64_t color[2];
-        memcpy(color, &attachments->clearValue, sizeof(color));
-        transfer_regions(CLEAR_ATTACHMENT_RECTS, cmd, color[0], color[1], attachments->aspectMask,
-                      attachments->colorAttachment, 0, rect_count, rects, sizeof(*rects));
-        return;
+    require(count && attachments && rect_count && rects, "empty attachment clear ranges");
+    for (uint32_t i = 0; i < count; ++i) {
+        const VkClearAttachment *attachment = &attachments[i];
+        if (rect_count > 1) {
+            uint64_t color[2];
+            memcpy(color, &attachment->clearValue, sizeof(color));
+            transfer_regions(CLEAR_ATTACHMENT_RECTS, cmd, color[0], color[1], attachment->aspectMask,
+                          attachment->colorAttachment, 0, rect_count, rects, sizeof(*rects));
+            continue;
+        }
+        const VkClearColorValue *value = &attachment->clearValue.color;
+        compute_call(CLEAR_ATTACHMENTS, TOKEN(cmd), NULL, 0, WORDS(attachment->aspectMask, attachment->colorAttachment,
+                     value->uint32[0], value->uint32[1], value->uint32[2], value->uint32[3],
+                     rects->rect.offset.x, rects->rect.offset.y, rects->rect.extent.width, rects->rect.extent.height,
+                     rects->baseArrayLayer, rects->layerCount));
     }
-    const VkClearColorValue *value = &attachments->clearValue.color;
-    compute_call(CLEAR_ATTACHMENTS, TOKEN(cmd), NULL, 0, WORDS(attachments->aspectMask, attachments->colorAttachment,
-                 value->uint32[0], value->uint32[1], value->uint32[2], value->uint32[3],
-                 rects->rect.offset.x, rects->rect.offset.y, rects->rect.extent.width, rects->rect.extent.height,
-                 rects->baseArrayLayer, rects->layerCount));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count,

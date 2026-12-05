@@ -385,7 +385,7 @@ EndProcedure
 
 ; Append one already-validated in-pass colour rectangle. It owns no pipeline
 ; or descriptor state; its kind and five values are the entire clear snapshot.
-Procedure.i avkRecordedClearRectAppend(c.i, x.i, y.i, w.i, h.i, bgra.i)
+Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearValue.i)
   Define s.i, nextFree.i, k.i
   If c < 1 Or c > #ANVIL_VK_MAX_COMMAND_BUFFERS Or x < 0 Or y < 0 Or w < 1 Or h < 1
     ProcedureReturn -1
@@ -403,7 +403,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, x.i, y.i, w.i, h.i, bgra.i)
   EndIf
   nextFree = avkRecordedDraw[s]\next
   avkRecordedDraw[s]\next = 0
-  avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
+  avkRecordedDraw[s]\kind = kind
   avkRecordedDraw[s]\indirectBuffer = 0 : avkRecordedDraw[s]\indirectOffset = 0
   avkRecordedDraw[s]\pipeline = 0 : avkRecordedDraw[s]\descriptorSet = 0
   avkRecordedDraw[s]\firstVertex = 0 : avkRecordedDraw[s]\vertexCount = 0
@@ -420,7 +420,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, x.i, y.i, w.i, h.i, bgra.i)
     avkRecordedDraw[s]\pushWord[k] = 0
     k = k + 1
   Wend
-  avkRecordedDraw[s]\pushWord[0] = bgra & $FFFFFFFF
+  avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF
   avkRecordedDrawFreeHead = nextFree
   avkRecordedDrawFreeCount = avkRecordedDrawFreeCount - 1
   If avkCbDrawCount[c] = 0

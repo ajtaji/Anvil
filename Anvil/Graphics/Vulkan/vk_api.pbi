@@ -1644,19 +1644,21 @@ EndProcedure
 ; The portable recorder folds an early whole clear into the load operation or
 ; appends an ordered rectangle clear when the backend advertises that path.
 Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachments.VkClearAttachment, rectCount.i, *pRects.VkClearRect)
-  Define c.i, i.i
+  Define c.i, a.i, i.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearAttachments was given a stale VkCommandBuffer (Anvil code -20002, invalid handle); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If attachmentCount <> 1 Or *pAttachments = 0 Or rectCount < 1 Or rectCount > $FFFFFFFF Or *pRects = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires one attachment and a nonempty rectangle array.")
+  If attachmentCount < 1 Or attachmentCount > $FFFFFFFF Or *pAttachments = 0 Or rectCount < 1 Or rectCount > $FFFFFFFF Or *pRects = 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires nonempty attachment and rectangle arrays.")
     ProcedureReturn
   EndIf
-  For i=0 To rectCount-1
-    AnvilVkCmdClearAttachments(commandBuffer, *pAttachments, *pRects + i*SizeOf(VkClearRect))
-    If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn : EndIf
+  For a=0 To attachmentCount-1
+    For i=0 To rectCount-1
+      AnvilVkCmdClearAttachments(commandBuffer, *pAttachments + a*SizeOf(VkClearAttachment), *pRects + i*SizeOf(VkClearRect))
+      If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn : EndIf
+    Next
   Next
 EndProcedure
 

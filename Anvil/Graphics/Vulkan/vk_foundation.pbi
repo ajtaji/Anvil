@@ -478,6 +478,7 @@ EndStructure
 ; application pipeline, blend, scissor, viewport and sample-mask state.
 #ANVIL_VK_RENDER_OP_DRAW = 0
 #ANVIL_VK_RENDER_OP_CLEAR_RECT = 1
+#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT = 2
 
 Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
   base.i
@@ -485,6 +486,7 @@ Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
   pitch.i
   load.i
   store.i
+  depthOnly.i
   clearBits.l
 EndStructure
 

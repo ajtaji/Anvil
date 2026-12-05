@@ -3071,6 +3071,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     EndIf
     avkRefCur[avkRefIndex(c,dr)]=avkRpDepthFinal[rp]
     avkCbDepthTarget[c]\load=Bool(avkRpDepthLoad[rp]=#VK_ATTACHMENT_LOAD_OP_LOAD)
+    avkCbDepthTarget[c]\depthOnly=Bool(avkRpColorIndex[rp]<0)
     avkCbDepthTarget[c]\store=Bool(avkRpDepthStore[rp]=#VK_ATTACHMENT_STORE_OP_STORE)
   EndIf
   If *pClearValues And avkRpColorIndex[rp]>=0 : *pClearValues=*pClearValues+avkRpColorIndex[rp]*16 : EndIf
@@ -3130,10 +3131,11 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   EndIf
   If *attachment\aspectMask=#VK_IMAGE_ASPECT_DEPTH_BIT
     If avkFbDepthView[fb]=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"No depth attachment in this subpass.") : ProcedureReturn : EndIf
-    If avkCbDrawCount[c] Or *rect\rect\offset\x Or *rect\rect\offset\y Or *rect\rect\extent\width<>avkFbW[fb] Or *rect\rect\extent\height<>avkFbH[fb]
-      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"An ordered or partial depth attachment clear is unsupported.") : ProcedureReturn
+    If avkCbDrawCount[c]=0 And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
+      avkCbDepthTarget[c]\load=0 : avkCbDepthTarget[c]\clearBits=avkU32(@*attachment\clearValue[0])
+    ElseIf avkRecordedClearRectAppend(c,#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT,*rect\rect\offset\x,*rect\rect\offset\y,*rect\rect\extent\width,*rect\rect\extent\height,avkU32(@*attachment\clearValue[0]))<1
+      avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth clear rectangle command storage is exhausted.")
     EndIf
-    avkCbDepthTarget[c]\load=0 : avkCbDepthTarget[c]\clearBits=avkU32(@*attachment\clearValue[0])
     ProcedureReturn
   EndIf
   If *attachment\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment<>0 Or avkFbSignature[fb]\format=0
@@ -3162,7 +3164,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires ordered hardware colour-rectangle support (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
-  If avkRecordedClearRectAppend(c, *rect\rect\offset\x, *rect\rect\offset\y, *rect\rect\extent\width, *rect\rect\extent\height, bgra) < 1
+  If avkRecordedClearRectAppend(c, #ANVIL_VK_RENDER_OP_CLEAR_RECT, *rect\rect\offset\x, *rect\rect\offset\y, *rect\rect\extent\width, *rect\rect\extent\height, bgra) < 1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdClearAttachments exhausted the bounded ordered render-command pool (VkResult -1); reset the invalid command buffer.")
   EndIf
 EndProcedure
@@ -4542,11 +4544,11 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a truncated recorded-draw chain (Anvil code -20004, corrupt draw list); nothing was submitted.")
     EndIf
 
-    If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
+    If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT Or avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT
       If (avkBackendCaps() & #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT) = 0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear without backend rectangle support (VkResult -8); nothing was submitted.")
       EndIf
-      If (avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0
+      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0)
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear with unsupported odd framebuffer dimensions (VkResult -8); nothing was submitted.")
       EndIf
       If avkRecordedDraw[slot]\viewportX < 0 Or avkRecordedDraw[slot]\viewportY < 0 Or avkRecordedDraw[slot]\viewportW < 1 Or avkRecordedDraw[slot]\viewportH < 1 Or avkRecordedDraw[slot]\viewportX > avkFbW[fb] - avkRecordedDraw[slot]\viewportW Or avkRecordedDraw[slot]\viewportY > avkFbH[fb] - avkRecordedDraw[slot]\viewportH
@@ -4559,7 +4561,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightIndexBuf[draw] = 0 : avkFlightIndexMem[draw] = 0
       avkFlightSampleImage[draw] = 0 : avkFlightSampleMem[draw] = 0
       avkFlightSampler[draw] = 0 : avkFlightSampleView[draw] = 0
-      avkFlightDraw[draw]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
+      avkFlightDraw[draw]\kind = avkRecordedDraw[slot]\kind
       avkFlightDraw[draw]\pipeline = 0
       avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]
       avkFlightDraw[draw]\targetBytes = avkImgSize[img]

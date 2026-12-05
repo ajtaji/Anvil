@@ -14,7 +14,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
-Global Dim drReport.l[16]
+Global Dim drReport.l[19]
 Global Dim drScratch.a[#DMA_SCRATCH_BYTES+256]
 Global drDev.i,drQueue.i,drPool.i,drCmd.i,drFence.i
 Global Dim drImages.i[2]
@@ -38,6 +38,7 @@ EndProcedure
 Procedure.i drPass(n.i,load.i,store.i,clearBits.l)
   Protected Dim a.VkAttachmentDescription[2]
   Protected Dim values.l[8]
+  Protected clear.VkClearAttachment,rect.VkClearRect
   Protected cr.VkAttachmentReference,zr.VkAttachmentReference,sub.VkSubpassDescription,ri.VkRenderPassCreateInfo
   Protected fi.VkFramebufferCreateInfo,begin.VkRenderPassBeginInfo,si.VkSubmitInfo,pass.i,fb.i,rc.i,x.i,y.i
   Protected z.i=AnvilVkImageAddress(drImages[0]),zp.i=AnvilVkImageRowPitch(drImages[0])
@@ -66,7 +67,16 @@ Procedure.i drPass(n.i,load.i,store.i,clearBits.l)
   begin\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : begin\renderPass=pass : begin\framebuffer=fb
   begin\renderArea\extent\width=65 : begin\renderArea\extent\height=65 : begin\clearValueCount=2 : begin\pClearValues=@values[0]
   values[0]=clearBits : values[6]=$3F800000 : values[7]=$3F800000
-  vkCmdBeginRenderPass(drCmd,@begin,#VK_SUBPASS_CONTENTS_INLINE) : vkCmdEndRenderPass(drCmd)
+  vkCmdBeginRenderPass(drCmd,@begin,#VK_SUBPASS_CONTENTS_INLINE)
+  If n=4
+    clear\aspectMask=#VK_IMAGE_ASPECT_DEPTH_BIT : rect\layerCount=1
+    rect\rect\offset\x=3 : rect\rect\offset\y=5 : rect\rect\extent\width=51 : rect\rect\extent\height=47
+    clear\clearValue[0]=$3E800000 : vkCmdClearAttachments(drCmd,1,@clear,1,@rect)
+    rect\rect\offset\x=49 : rect\rect\offset\y=45 : rect\rect\extent\width=16 : rect\rect\extent\height=20
+    clear\clearValue[0]=$3F000000 : vkCmdClearAttachments(drCmd,1,@clear,1,@rect)
+    clear\clearValue[0]=0 : rect\rect\extent\width=1
+  EndIf
+  vkCmdEndRenderPass(drCmd)
   rc=vkEndCommandBuffer(drCmd) : If rc : ProcedureReturn rc : EndIf
   si\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : si\commandBufferCount=1 : si\pCommandBuffers=@drCmd
   rc=vkQueueSubmit(drQueue,1,@si,drFence) : If rc : ProcedureReturn rc : EndIf
@@ -76,6 +86,10 @@ Procedure.i drPass(n.i,load.i,store.i,clearBits.l)
       expected=(x*101+y*331+$2001) & $FFFF
       If x<65 And store=#VK_ATTACHMENT_STORE_OP_STORE And load=#VK_ATTACHMENT_LOAD_OP_CLEAR
         expected=0 : If clearBits=$3F800000 : expected=$FFFF : EndIf
+      EndIf
+      If n=4
+        If x>=3 And x<54 And y>=5 And y<52 : expected=16384 : EndIf
+        If x>=49 And x<65 And y>=45 : expected=32768 : EndIf
       EndIf
       If (PeekW(z+y*zp+x*2) & $FFFF)<>expected : errors=errors+1 : EndIf
     Next
@@ -114,7 +128,8 @@ Procedure.i Main()
   If rc=0 : rc=drPass(1,#VK_ATTACHMENT_LOAD_OP_LOAD,#VK_ATTACHMENT_STORE_OP_STORE,0) : EndIf
   If rc=0 : rc=drPass(2,#VK_ATTACHMENT_LOAD_OP_CLEAR,#VK_ATTACHMENT_STORE_OP_DONT_CARE,0) : EndIf
   If rc=0 : rc=drPass(3,#VK_ATTACHMENT_LOAD_OP_CLEAR,#VK_ATTACHMENT_STORE_OP_STORE,0) : EndIf
-  drReport[2]=rc : drReport[15]=$454E4444
+  If rc=0 : rc=drPass(4,#VK_ATTACHMENT_LOAD_OP_LOAD,#VK_ATTACHMENT_STORE_OP_STORE,0) : EndIf
+  drReport[2]=rc : drReport[18]=$454E4444
   NeonShutdown()
   ProcedureReturn @drReport[0]
 EndProcedure
