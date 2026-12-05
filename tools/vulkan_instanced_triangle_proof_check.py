@@ -18,7 +18,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
-          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False) -> tuple[int, int]:
+          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False, integer_target: str | None = None) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -29,6 +29,11 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
             f"payload failed: status={w[1]} phase={w[2]} detail=0x{w[3]:08X} native=0x{w[4]:08X}"
         )
     pixels = PIXELS
+    if integer_target:
+        fmt = {"uint": 98, "sint": 99}[integer_target]
+        if w[59:62] != (fmt, fmt, fmt):
+            raise ValueError(f"incorrect integer image, view or attachment format: {w[59:62]}")
+        pixels = (0xFEDCBA98,) * 2 + (0x1234ABCD,) * 2 + (0x813579AB,) * 4
     if conditional_output:
         pixels = (RED,) * 2 + (0xFF0000FF,) * 2 + (CLEAR,) * 4
     if integer_compare:
@@ -103,10 +108,11 @@ def main() -> int:
     parser.add_argument("--half-float", action="store_true", help="verify four binary16 vertex formats and RGB alpha fill")
     parser.add_argument("--tiled-packed", action="store_true", help="check packed RGBA8 format identity, tiled draw, LOAD and clears")
     parser.add_argument("--tiled-rgba", action="store_true", help="check optimal RGBA8 storage and a preserving second pass")
+    parser.add_argument('--integer-target', choices=('uint', 'sint'), help='verify 32-bit integer fragment and clear words')
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')
     parser.add_argument('--conditional-output', action='store_true', help='check the true and false fragment branch colors')
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target)
     if args.conditional_output:
         print(f'PASS: conditional fragment stores produced red and blue instances, {elapsed} us')
         return 0

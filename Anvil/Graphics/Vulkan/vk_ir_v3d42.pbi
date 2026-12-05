@@ -208,6 +208,7 @@ Procedure.i avk42Components(*m.AvkIrModule, typeId.i)
   Protected *t.AvkIrType = avkIrFindType(*m, typeId)
   If *t = 0 : ProcedureReturn 0 : EndIf
   If *t\kind = #ANVIL_IR_TYPE_FLOAT : ProcedureReturn 1 : EndIf
+  If *t\kind = #ANVIL_IR_TYPE_INT And *t\width = 32 : ProcedureReturn 1 : EndIf
   If *t\kind = #ANVIL_IR_TYPE_VECTOR : ProcedureReturn *t\componentCount : EndIf
   ProcedureReturn 0
 EndProcedure
@@ -1201,12 +1202,23 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     If rc = 0 : rc = V3dQpuAdd0(#V3DQ_A_VPMWT, #V3DQ_WADDR_NOP, 1) : EndIf
     If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
   Else
-    If *io\components <> 4 Or *t\outputCount <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
+    Define scalarInt.i = Bool(avkIrNumericLanes(*m,avkIrValueType(*m,valueId),#ANVIL_IR_TYPE_INT) = 1)
+    If (*io\components <> 4 And scalarInt = 0) Or *t\outputCount <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
     rc = V3dQpuLastThrsw()
-    *r\tlbConfigWord = avk42AppendUniform(*t\tlbConfig)
+    If scalarInt
+      ; V3D 4.2 uses the same raw 32-bit TLB write for signed and unsigned
+      ; color. RT0, per pixel, one component (Mesa nir_to_vir.c).
+      *r\tlbConfigWord = avk42AppendUniform($FFFFFF3C)
+    Else
+      *r\tlbConfigWord = avk42AppendUniform(*t\tlbConfig)
+    EndIf
     If *r\tlbConfigWord < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, variableId, *n\sourceOpcode, 6) : EndIf
-    If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, avk42Reg[(valueId * 4) + 2], avk42Reg[(valueId * 4) + 1]) : EndIf
-    If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, avk42Reg[valueId * 4], avk42Reg[(valueId * 4) + 3]) : EndIf
+    If scalarInt
+      If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[valueId * 4], 0) : EndIf
+    Else
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, avk42Reg[(valueId * 4) + 2], avk42Reg[(valueId * 4) + 1]) : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, avk42Reg[valueId * 4], avk42Reg[(valueId * 4) + 3]) : EndIf
+    EndIf
     If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
   EndIf
   If rc <> 0 Or V3dQpuProgramEnd() <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, variableId, *n\sourceOpcode, 6) : EndIf

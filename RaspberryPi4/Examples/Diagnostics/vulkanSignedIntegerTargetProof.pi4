@@ -1,0 +1,2 @@
+#R32_SIGNED = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanIntegerTargetProof.pi4"

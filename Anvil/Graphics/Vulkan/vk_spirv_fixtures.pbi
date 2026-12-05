@@ -479,7 +479,7 @@ EndProcedure
 ;      layout(location = 0) out vec4 outColour;
 ;      void main() { outColour = vColour; }
 ; ----------------------------------------------------------------------
-Procedure vtpFsBHeader(bound.i)
+Procedure vtpFsBTypedHeader(bound.i, integerSignedness.i)
   vtpBuf = @vtpFsB[0]
   vtpHeader(bound)
   vtpIns(#VTP_OpCapability, 1) : vtpW(#VTP_CapShader)
@@ -493,9 +493,35 @@ Procedure vtpFsBHeader(bound.i)
   vtpIns(#VTP_OpTypeFloat, 2) : vtpW(3) : vtpW(32)
   vtpIns(#VTP_OpTypeVector, 3) : vtpW(4) : vtpW(3) : vtpW(4)
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(5) : vtpW(#VTP_ScInput) : vtpW(4)
-  vtpIns(#VTP_OpTypePointer, 3) : vtpW(6) : vtpW(#VTP_ScOutput) : vtpW(4)
+  If integerSignedness >= 0
+    vtpIns(#VTP_OpTypeInt, 3) : vtpW(12) : vtpW(32) : vtpW(integerSignedness)
+    vtpIns(#VTP_OpTypePointer, 3) : vtpW(6) : vtpW(#VTP_ScOutput) : vtpW(12)
+  Else
+    vtpIns(#VTP_OpTypePointer, 3) : vtpW(6) : vtpW(#VTP_ScOutput) : vtpW(4)
+  EndIf
   vtpIns(#VTP_OpVariable, 3) : vtpW(5) : vtpW(7) : vtpW(#VTP_ScInput)
   vtpIns(#VTP_OpVariable, 3) : vtpW(6) : vtpW(8) : vtpW(#VTP_ScOutput)
+EndProcedure
+
+Procedure vtpFsBHeader(bound.i)
+  vtpFsBTypedHeader(bound,-1)
+EndProcedure
+
+Procedure.i vtpBuildIntegerTargetFs(signedness.i)
+  vtpFsBTypedHeader(21,signedness)
+  vtpIns(#VTP_OpTypeBool,1) : vtpW(13)
+  vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(14) : vtpW(0)
+  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(15) : vtpW($FEDCBA98)
+  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(16) : vtpW($1234ABCD)
+  vtpIns(#VTP_OpFunction,4) : vtpW(1) : vtpW(9) : vtpW(0) : vtpW(2)
+  vtpIns(#VTP_OpLabel,1) : vtpW(10)
+  vtpIns(#VTP_OpLoad,3) : vtpW(4) : vtpW(11) : vtpW(7)
+  vtpIns(#VTP_OpCompositeExtract,4) : vtpW(3) : vtpW(17) : vtpW(11) : vtpW(0)
+  vtpIns(#VTP_OpFOrdGreaterThan,4) : vtpW(13) : vtpW(18) : vtpW(17) : vtpW(14)
+  vtpIns(#VTP_OpSelect,5) : vtpW(12) : vtpW(19) : vtpW(18) : vtpW(15) : vtpW(16)
+  vtpIns(#VTP_OpStore,2) : vtpW(8) : vtpW(19)
+  vtpIns(#VTP_OpReturn,0) : vtpIns(#VTP_OpFunctionEnd,0)
+  ProcedureReturn vtpN*4
 EndProcedure
 
 Procedure.i vtpEmitFsB(integerCompare.i)

@@ -254,6 +254,7 @@ EndProcedure
 #ANVIL_VK_CAP_BLIT_R32_SFLOAT = $200000000
 #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT = $400000000
 #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 = $800000000
+#ANVIL_VK_CAP_R32_INTEGER_TARGET = $1000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -479,7 +480,8 @@ EndStructure
 Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   paddedHeight.l       ; texels, as returned by the image planner
   memoryFormat.w       ; backend-owned, zero for linear storage
-  swapRedBlue.w        ; swap attachment load and store channels
+  swapRedBlue.a        ; swap attachment load and store channels
+  integerFormat.a      ; zero or VK_FORMAT_R32_UINT / VK_FORMAT_R32_SINT
 EndStructure
 
 Structure AnvilVkBackendDraw Align #PB_Structure_AlignC

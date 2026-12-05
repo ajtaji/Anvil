@@ -9,7 +9,11 @@ described as a conformant Vulkan implementation.
 
 ## Buffer views and texel descriptors
 
-The shared driver creates generation-checked views of bound buffers and accepts uniform and storage texel descriptors. The view limit is 65,536 texels with four-byte offset alignment. Both pinned CTS releases passed the six RGBA8 object-management cases against the AArch64 endpoint on the laptop. Shader reads and writes through these descriptors and physical qualification remain open. The three CTS 1.1.3.0 buffer-view access cases currently stop at creation of their R32_UINT color attachment.
+The shared driver creates generation-checked views of bound buffers and accepts uniform and storage texel descriptors. The view limit is 65,536 texels with four-byte offset alignment. Both pinned CTS releases passed the six RGBA8 object-management cases against the AArch64 endpoint on the laptop. Shader reads and writes through these descriptors and physical qualification remain open. The three CTS 1.1.3.0 buffer-view access cases create their R32_UINT color attachment and buffer view. All three stop at fragment shader module creation because the shader uses the SampledBuffer capability for a uniform texel fetch indexed by gl_FragCoord.x.
+
+## Signed and unsigned 32-bit integer color attachments
+
+The Pi 4 candidate supports R32_UINT and R32_SINT attachment formats with scalar 32-bit fragment outputs and raw integer clears. Eight CTS 1.1.3.0 clear cases passed on the AArch64 endpoint using laptop reference rendering and independently on desktop lavapipe. The hardware qualification runner rejected the modeled partial clear because it observed zero completed GPU jobs. Separate guarded draw diagnostics check the exact format, eight pixel values, and bin and render job completion. Physical verification is pending. The driver currently rejects a submission that mixes integer draws and ordered rectangular clears.
 
 ## Pi 4 image blits
 

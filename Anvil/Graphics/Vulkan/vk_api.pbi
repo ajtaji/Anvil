@@ -201,22 +201,22 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
   If avkImageFormatAvailable(format)
-    If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
+    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
       *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
-    If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
+    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
       *pFormatProperties\optimalTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
     If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
       If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
         *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-        If AnvilVkBackendCanBlendSourceOver() <> 0
+        If avkR32Integer(format) = 0 And AnvilVkBackendCanBlendSourceOver() <> 0
           *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
         EndIf
       EndIf
     EndIf
-    If avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
+    If avkR32Integer(format) = 0 And avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
     EndIf
     Define blitFeatures.i=avkImageBlitFeatures(format)
@@ -1355,7 +1355,7 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
   Select *ci\format
     Case #VK_FORMAT_R8_UNORM : texelBytes = 1
     Case #VK_FORMAT_R8G8_UNORM : texelBytes = 2
-    Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_A8B8G8R8_UNORM_PACK32, #VK_FORMAT_R32_SFLOAT : texelBytes = 4
+    Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_A8B8G8R8_UNORM_PACK32, #VK_FORMAT_R32_SFLOAT, #VK_FORMAT_R32_SINT, #VK_FORMAT_R32_UINT : texelBytes = 4
     Case #VK_FORMAT_B8G8R8A8_UNORM
       If avkBufUsage[b] & #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
       texelBytes = 4

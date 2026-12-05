@@ -1,0 +1,11 @@
+; Two instanced triangles select high-bit and positive 32-bit fragment values.
+CompilerIf Defined(R32_SIGNED, #PB_Constant)
+  #VIP_INTEGER_TARGET = 1
+  #VIP_TARGET_FORMAT = 99 ; VK_FORMAT_R32_SINT
+CompilerElse
+  #VIP_INTEGER_TARGET = 0
+  #VIP_TARGET_FORMAT = 98 ; VK_FORMAT_R32_UINT
+CompilerEndIf
+#VIP_FIRST_PIXEL = $FEDCBA98
+#VIP_SECOND_PIXEL = $1234ABCD
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

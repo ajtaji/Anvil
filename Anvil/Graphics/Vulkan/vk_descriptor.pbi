@@ -206,7 +206,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given a descriptorCount other than one (Anvil code -20005, unsupported descriptor array); an array of descriptors is indexed in the shader, and the SPIR-V front end refuses arrays and non-constant indices. A count of zero would declare a binding nothing can be written to.")
     EndIf
     If avkIsTexelDescriptor(*bind\descriptorType)
-      If *bind\stageFlags = 0 Or (*bind\stageFlags & (~(#VK_SHADER_STAGE_VERTEX_BIT | #VK_SHADER_STAGE_FRAGMENT_BIT | #VK_SHADER_STAGE_COMPUTE_BIT))) <> 0
+      If *bind\stageFlags <> #VK_SHADER_STAGE_ALL And (*bind\stageFlags & (~(#VK_SHADER_STAGE_ALL_GRAPHICS | #VK_SHADER_STAGE_COMPUTE_BIT))) <> 0
         ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
       EndIf
     ElseIf ((*bind\descriptorType & $FFFFFFFF) = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_COMPUTE_BIT) Or ((*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_FRAGMENT_BIT)

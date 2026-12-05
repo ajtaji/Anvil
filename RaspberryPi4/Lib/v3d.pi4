@@ -5308,6 +5308,8 @@ EndProcedure
 ; colour target can use are named; the enum has 45 values on 4.2.
 #V3D_OFMT_SRGB8_ALPHA8 = 0    ; :227
 #V3D_OFMT_BGR565       = 7    ; :234
+#V3D_OFMT_R32I         = 14
+#V3D_OFMT_R32UI        = 17
 #V3D_OFMT_RGBA8        = 27   ; :254
 #V3D_OFMT_RGB8         = 28   ; :255
 #V3D_OFMT_S8           = 44   ; :269
@@ -5317,6 +5319,8 @@ EndProcedure
 #V3D_ITYPE_8UI = 1
 #V3D_ITYPE_8   = 2
 #V3D_ITYPE_16F = 6
+#V3D_ITYPE_32I = 8
+#V3D_ITYPE_32UI = 9
 #V3D_ITYPE_32F = 10
 #V3D_IBPP_32   = 0
 #V3D_IBPP_64   = 1
@@ -7108,6 +7112,8 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i V3dInternalTypeFor(outFmt.i)
   Select outFmt
+    Case #V3D_OFMT_R32I : ProcedureReturn #V3D_ITYPE_32I
+    Case #V3D_OFMT_R32UI : ProcedureReturn #V3D_ITYPE_32UI
     Case #V3D_OFMT_RGBA8
       ProcedureReturn #V3D_ITYPE_8     ; format_table.c:226-234
     Case #V3D_OFMT_RGB8
@@ -7125,6 +7131,7 @@ EndProcedure
 
 Procedure.i V3dInternalBppFor(outFmt.i)
   Select outFmt
+    Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI : ProcedureReturn #V3D_IBPP_32
     Case #V3D_OFMT_RGBA8
       ProcedureReturn #V3D_IBPP_32     ; format_table.c:234
     Case #V3D_OFMT_RGB8
@@ -7142,6 +7149,7 @@ EndProcedure
 ; clamps to INT, everything else does not clamp.
 Procedure.i V3dRtClampFor(outFmt.i)
   Select outFmt
+    Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI : ProcedureReturn #V3D_RTCLAMP_INT
     Case #V3D_OFMT_SRGB8_ALPHA8
       ProcedureReturn #V3D_RTCLAMP_NORM
     Case #V3D_OFMT_RGBA8
@@ -7807,7 +7815,7 @@ Procedure.i V3dRenderLoadColor(on.i)
     v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If on<>0
-    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or v3d_rtOutFmt<>#V3D_OFMT_RGBA8
+    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or (v3d_rtOutFmt<>#V3D_OFMT_RGBA8 And v3d_rtOutFmt<>#V3D_OFMT_R32I And v3d_rtOutFmt<>#V3D_OFMT_R32UI)
       v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
   EndIf

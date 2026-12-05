@@ -234,6 +234,7 @@ Procedure.i avkqIrVariableComponents(*m.AvkIrModule, *v.AvkIrVariable)
   If *v = 0 : ProcedureReturn 0 : EndIf
   *p = avkIrFindType(*m, *v\pointerType)
   If *p = 0 Or *p\kind <> #ANVIL_IR_TYPE_POINTER : ProcedureReturn 0 : EndIf
+  If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And avkIrNumericLanes(*m, *p\pointeeType, #ANVIL_IR_TYPE_INT) = 1 : ProcedureReturn 1 : EndIf
   ProcedureReturn avkIrFloatLanes(*m, *p\pointeeType)
 EndProcedure
 

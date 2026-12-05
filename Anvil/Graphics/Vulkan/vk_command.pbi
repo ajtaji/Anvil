@@ -1145,6 +1145,9 @@ Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,
   If (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 Or (srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) Or (dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The blit images need transfer usage and matching transfer or GENERAL layouts.") : ProcedureReturn
   EndIf
+  If (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_BLIT_SRC_BIT) = 0 Or (avkImageBlitFeatures(avkImgFormat[dst]) & #VK_FORMAT_FEATURE_BLIT_DST_BIT) = 0
+    avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected source or destination format lacks blit support.") : ProcedureReturn
+  EndIf
   If filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The source image format does not support linear blit filtering.") : ProcedureReturn
   EndIf
@@ -2332,7 +2335,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
   avkOpRef[o] = k
   avkOpOldLayout[o] = imageLayout
   avkOpNewLayout[o] = imageLayout
-  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT
+  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
     avkOpColor[o]=avkU32(*pColor)
   Else
     red = avkUnorm8FromF32Bits(avkU32(*pColor))

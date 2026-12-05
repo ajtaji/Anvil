@@ -39,8 +39,12 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
   #VIP_TARGET_PITCH = 0
 CompilerElse
-  #VIP_CLEAR = $FF000000
-  #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
+  CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+    #VIP_CLEAR = $813579AB
+  CompilerElse
+    #VIP_CLEAR = $FF000000
+    #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
+  CompilerEndIf
   #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
   #VIP_TARGET_PITCH = #VIP_W * 4
 CompilerEndIf
@@ -496,7 +500,9 @@ CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
 CompilerElse
   vsBytes = vtpBuildVsBScaled()
 CompilerEndIf
-CompilerIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
+CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+  fsBytes = vtpBuildIntegerTargetFs(#VIP_INTEGER_TARGET)
+CompilerElseIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
   fsBytes = vtpEmitFsB(1)
 CompilerElse
   CompilerIf Defined(VIP_OUTPUT_BRANCH, #PB_Constant)
@@ -550,7 +556,11 @@ CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
   attrs[3]\format = #VIP_PACKED_Y_FORMAT : attrs[3]\offset = #VIP_Y_OFFSET_UNITS * #VIP_PACKED_BYTES
 CompilerEndIf
   vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
+CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+  vipPut(59, imgci\format) : vipPut(60, ivci\format) : vipPut(61, att\format)
+CompilerElse
   vipPut(59, attrs[0]\format) : vipPut(60, attrs[1]\format) : vipPut(61, attrs[3]\format)
+CompilerEndIf
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
   vi\vertexAttributeDescriptionCount = 4 : vi\pVertexAttributeDescriptions = @attrs[0]
@@ -602,6 +612,9 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   vipClear[0] = $3E800000 : vipClear[1] = $3F000000 : vipClear[2] = $3F400000
 CompilerEndIf
   vipClear[3] = $3F800000
+CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+  vipClear[0] = #VIP_CLEAR
+CompilerEndIf
   rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb
   rpbi\renderArea\extent\width = #VIP_W : rpbi\renderArea\extent\height = #VIP_H

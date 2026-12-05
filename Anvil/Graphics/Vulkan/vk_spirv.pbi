@@ -2215,8 +2215,9 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
     rc = avkSpvBuildFragmentPlan()
     If rc <> #ANVIL_VK_OK : ProcedureReturn rc : EndIf
   Else
-    If spvPosVar <> 0 Or spvPlanVaryCount <> 1 Or spvPlanVaryLoc[0] <> 0 Or spvPlanVaryComp[0] <> 4
-      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires one four-component fragment output at Location 0 and no built-in output (Anvil code -20005, unsupported fragment interface); the retained IR must name the one render target exactly.")
+    Define scalarIntOutput.i = Bool(spvPlanVaryComp[0] = 1 And spvTypeClass[spvValueType[spvPlanVarySrc[0]]] = #ANVIL_SPV_T_INT)
+    If spvPosVar <> 0 Or spvPlanVaryCount <> 1 Or spvPlanVaryLoc[0] <> 0 Or (spvPlanVaryComp[0] <> 4 And scalarIntOutput = 0)
+      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires a vec4 or scalar integer fragment output at Location 0 and no built-in output (Anvil code -20005, unsupported fragment interface); the retained IR must name the one render target exactly.")
     EndIf
     If spvUniformVar <> 0
       rc = avkSpvCheckUniformBlock()

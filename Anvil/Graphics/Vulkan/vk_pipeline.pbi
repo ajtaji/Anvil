@@ -92,6 +92,7 @@ Global Dim avkShInstr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShInCount.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShOutCount.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShPosAttr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+Global Dim avkShIntegerFormat.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShColourSrc.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShColourIdx.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShPush.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
@@ -1091,6 +1092,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   Define outputVariableId.i
   Define base.i
 
+  avkShIntegerFormat[slot] = 0
   avkShInCount[slot] = 0
   avkShOutCount[slot] = 0
   avkShPosAttr[slot] = -1
@@ -1147,6 +1149,16 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
     location = avkShIrDecoration(*m, *v\sourceId, #ANVIL_IR_DEC_LOCATION)
     If location >= 0
       comps = avkShIrComponents(*m, *v\sourceId)
+      If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And *v\sourceId = outputVariableId
+        Define *pointer.AvkIrType = avkIrFindType(*m, *v\pointerType)
+        If *pointer = 0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+        Define *scalar.AvkIrType = avkIrFindType(*m, *pointer\pointeeType)
+        If *scalar And *scalar\kind = #ANVIL_IR_TYPE_INT And *scalar\width = 32
+          comps = 1
+          avkShIntegerFormat[slot] = #VK_FORMAT_R32_UINT
+          If *scalar\signedness : avkShIntegerFormat[slot] = #VK_FORMAT_R32_SINT : EndIf
+        EndIf
+      EndIf
       If comps < 1 Or location >= #ANVIL_SPV_MAX_ATTRS
         ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
       EndIf
@@ -2347,6 +2359,12 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
+  If avkShIntegerFormat[fs] <> 0 Or avkR32Integer(avkRpFormat[rp])
+    If avkShIntegerFormat[fs] <> avkRpFormat[rp] Or blendMode <> #ANVIL_VK_BLEND_DISABLED
+      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
+    EndIf
+  EndIf
+
   ; The stage interface. Every varying the vertex shader writes must be
   ; the input the fragment shader reads, at the same location and the
   ; same width; the specification calls this interface matching and it is
@@ -2878,8 +2896,10 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   EndIf
   If avkRpLoadColor[rp] <> 0
     avkCbClearWord[c] = 0
+  ElseIf avkR32Integer(avkRpFormat[rp])
+    avkCbClearWord[c] = avkU32(*pClearValues)
   Else
-    ; VkClearValue is a union; its colour arm is four binary32 components in
+    ; For normalized attachments VkClearValue is a union; its colour arm is four binary32 components in
     ; R, G, B, A order whatever the attachment's format is. The packing into
     ; VK_FORMAT_B8G8R8A8_UNORM's byte order is exactly what
     ; vkCmdClearColorImage does, and for the same reason.
@@ -2931,13 +2951,15 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearAttachments requires a positive rectangle entirely inside the render area (Anvil code -20001); no clear was recorded.")
     ProcedureReturn
   EndIf
-  ; The VkClearValue union begins after two uint32 members. Read its four
-  ; binary32 words exactly as vkCmdBeginRenderPass reads pClearValues.
-  red = avkUnorm8FromF32Bits(avkU32(*attachment + 8))
-  green = avkUnorm8FromF32Bits(avkU32(*attachment + 12))
-  blue = avkUnorm8FromF32Bits(avkU32(*attachment + 16))
-  alpha = avkUnorm8FromF32Bits(avkU32(*attachment + 20))
-  bgra = (alpha << 24) | (red << 16) | (green << 8) | blue
+  If avkR32Integer(avkImgFormat[avkIvImgSlot[avkFbView[fb]]])
+    bgra = avkU32(*attachment + 8)
+  Else
+    red = avkUnorm8FromF32Bits(avkU32(*attachment + 8))
+    green = avkUnorm8FromF32Bits(avkU32(*attachment + 12))
+    blue = avkUnorm8FromF32Bits(avkU32(*attachment + 16))
+    alpha = avkUnorm8FromF32Bits(avkU32(*attachment + 20))
+    bgra = (alpha << 24) | (red << 16) | (green << 8) | blue
+  EndIf
   If avkCbDrawCount[c] = 0 And *rect\rect\offset\x = 0 And *rect\rect\offset\y = 0 And *rect\rect\extent\width = avkFbW[fb] And *rect\rect\extent\height = avkFbH[fb]
     avkCbClearWord[c] = bgra
     avkCbLoadColor[c] = 0
