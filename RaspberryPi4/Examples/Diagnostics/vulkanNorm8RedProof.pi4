@@ -1,0 +1,9 @@
+XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
+#VIP_SCALAR_TRANSLATION = 1
+#VIP_NORM8 = 1
+#VIP_NORM_COLOR_FORMAT = #VK_FORMAT_R8_UNORM
+#VIP_NORM_Y_FORMAT = #VK_FORMAT_R8G8_SNORM
+#VIP_NORM_Y_SCALE = 57
+#VIP_NORM_FIRST_PIXEL = $FFC00000
+#VIP_NORM_SECOND_PIXEL = $FF300000
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

@@ -32,8 +32,13 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VIP_W = 128
 #VIP_H = 128
 #VIP_CLEAR = $FF000000
-#VIP_RED = $FFFF0000
-#VIP_GREEN = $FF00FF00
+CompilerIf Defined(VIP_NORM8, #PB_Constant)
+  #VIP_RED = #VIP_NORM_FIRST_PIXEL
+  #VIP_GREEN = #VIP_NORM_SECOND_PIXEL
+CompilerElse
+  #VIP_RED = $FFFF0000
+  #VIP_GREEN = $FF00FF00
+CompilerEndIf
 #VIP_GUARD = $A55A3CC3
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   #VIP_VERTEX_BYTES = 176
@@ -220,6 +225,7 @@ Procedure.i Main()
   vipPut(50, fp\bufferFeatures)
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32_SFLOAT, @fp)
   vipPut(55, fp\bufferFeatures) : vipPut(56, fp\linearTilingFeatures | fp\optimalTilingFeatures)
+  vipPut(62, 1)
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
@@ -328,6 +334,16 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
   PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
 CompilerEndIf
+CompilerIf Defined(VIP_NORM8, #PB_Constant)
+  ; Both the buffer binding and the attribute have a one-byte offset.
+  For i = 0 To 2
+    addr = mapped + 2 + i * 5
+    PokeA(addr + 2, 127) : PokeA(addr + 3, 127)
+    If i = 0 : PokeA(addr, 192) : PokeA(addr + 1, 192) : EndIf
+    If i = 1 : PokeA(addr, 64) : PokeA(addr + 1, 192) : EndIf
+    If i = 2 : PokeA(addr, 0) : PokeA(addr + 1, 64) : EndIf
+  Next
+CompilerEndIf
   vkUnmapMemory(vipDev, vipVertexMem)
   bufci\size = #VIP_INSTANCE_BYTES
   rc = vkCreateBuffer(vipDev, @bufci, 0, @vipInstance)
@@ -361,6 +377,17 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
     PokeL(addr + 8, $3F800000) : PokeL(addr + 12, 0) : PokeL(addr + 36, $3F800000)
 CompilerEndIf
   Next
+CompilerIf Defined(VIP_NORM8, #PB_Constant)
+  For i = 0 To 1
+    addr = mapped + 1 + i * 11
+    If i = 0
+      PokeA(addr + 1, 192) : PokeA(addr + 2, 32) : PokeA(addr + 3, 64) : PokeA(addr + 5, 192)
+    Else
+      PokeA(addr + 1, 48) : PokeA(addr + 2, 160) : PokeA(addr + 3, 96) : PokeA(addr + 5, 64)
+    EndIf
+    PokeA(addr + 4, 255) : PokeA(addr + 7, 0) : PokeA(addr + 8, #VIP_NORM_Y_SCALE)
+  Next
+CompilerEndIf
   vkUnmapMemory(vipDev, vipInstanceMem)
 
   vipPut(2, 4)
@@ -407,6 +434,13 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
   attrs[2]\format = #VK_FORMAT_R32G32_SFLOAT
   attrs[3]\format = #VK_FORMAT_R32G32_SFLOAT
 CompilerEndIf
+CompilerIf Defined(VIP_NORM8, #PB_Constant)
+  binds[0]\stride = 5 : binds[1]\stride = 11
+  attrs[0]\format = #VK_FORMAT_R8G8B8A8_SNORM : attrs[0]\offset = 1
+  attrs[1]\format = #VIP_NORM_COLOR_FORMAT : attrs[1]\offset = 1
+  attrs[2]\format = #VK_FORMAT_R8_SNORM : attrs[2]\offset = 5
+  attrs[3]\format = #VIP_NORM_Y_FORMAT : attrs[3]\offset = 7
+CompilerEndIf
   vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
   vipPut(59, attrs[0]\format) : vipPut(60, attrs[1]\format) : vipPut(61, attrs[3]\format)
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
@@ -452,6 +486,9 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_RECORD, rc) : EndIf
   vipBuffers[0] = vipVertex : vipBuffers[1] = vipInstance
   vipOffsets[0] = 0 : vipOffsets[1] = 0
+CompilerIf Defined(VIP_NORM8, #PB_Constant)
+  vipOffsets[0] = 1 : vipOffsets[1] = 1
+CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])

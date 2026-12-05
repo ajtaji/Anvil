@@ -534,7 +534,7 @@ one gets a compile-time refusal naming it.
 | `vkEnumeratePhysicalDevices` | Implemented, including the two-call `pPhysicalDeviceCount` form and `VK_INCOMPLETE`. |
 | `vkEnumerateInstanceLayerProperties` / `vkEnumerateInstanceExtensionProperties` / `vkEnumerateDeviceLayerProperties` / `vkEnumerateDeviceExtensionProperties` | Layer/device-extension lists are empty. Instance extension discovery reports VK_KHR_surface revision 25 with proper count/capacity and VK_INCOMPLETE behavior. Named-layer queries refuse. |
 | `vkGetPhysicalDeviceMemoryProperties` | Implemented. One heap, backend-reported. |
-| `vkGetPhysicalDeviceFormatProperties` | Implemented. Linear `B8G8R8A8_UNORM` reports `SAMPLED_IMAGE`; a draw-capable backend additionally reports `COLOR_ATTACHMENT`, and a backend with the independent exact source-over capability additionally reports `COLOR_ATTACHMENT_BLEND`. A backend with the optimal-image planner reports optimal `SAMPLED_IMAGE`; draw-capable backends report the vertex-buffer feature for one- through four-component R32 float formats. Other buffer formats report zero. Storage, depth/stencil and blit support are not advertised. |
+| `vkGetPhysicalDeviceFormatProperties` | Implemented. Linear `B8G8R8A8_UNORM` reports `SAMPLED_IMAGE`; a draw-capable backend additionally reports `COLOR_ATTACHMENT`, and a backend with the independent exact source-over capability additionally reports `COLOR_ATTACHMENT_BLEND`. A backend with the optimal-image planner reports optimal `SAMPLED_IMAGE`; draw-capable backends report the vertex-buffer feature for one- through four-component R32 float formats. Pi 4 additionally reports vertex-buffer support for R8, R8G8 and R8G8B8A8 in UNORM and SNORM encoding. Storage, depth/stencil and blit support are not advertised. |
 | `vkGetPhysicalDeviceImageFormatProperties` | Implemented for the exact combinations `vkCreateImage` accepts: bounded 2D `B8G8R8A8_UNORM`, flags zero, one mip/layer/sample, with linear usage within transfer/sample/attachment rules and optimal usage limited to transfer source/destination plus sampled. It reports backend-derived maxima and resource size; every other combination returns `VK_ERROR_FORMAT_NOT_SUPPORTED`. |
 | `vkGetPhysicalDeviceSparseImageFormatProperties` | Implemented. Sparse residency is not supported, so the query returns zero properties and leaves supplied property storage untouched. |
 | `vkGetPhysicalDeviceQueueFamilyProperties` | Implemented. One family always advertises `VK_QUEUE_TRANSFER_BIT`; it also advertises `VK_QUEUE_GRAPHICS_BIT` exactly when the linked backend has the draw capability. A transfer-only backend remains transfer-only. Compute is not advertised. |
@@ -605,12 +605,14 @@ The physical Pi 4 returned every core format-property row on build 517. For the 
 
 To reproduce, run `tools/vulkan_core_format_inventory_check.py` with the [board report](evidence/pi4-vertex-formats-20261204/core-format-properties.bin), the pinned v1.4.350 `vk.xml` and the [CTS source](https://raw.githubusercontent.com/KhronosGroup/VK-GL-CTS/6b3bca439862e986409ffd76e857ada0cc7c9080/external/vulkancts/modules/vulkan/api/vktApiFeatureInfo.cpp). It compiles the two upstream requirement functions with the host C++ compiler and prints each missing mask. Exit 1 records unmet requirements.
 
+On Pi 4, R8, R8G8 and R8G8B8A8 vertices support both UNORM and SNORM conversion by the V3D fetcher. The [RGBA draw](evidence/pi4-normalized-vertex-20261204/rgba.bin) and the [single-channel draw](evidence/pi4-normalized-vertex-20261204/red.bin) use 5-byte vertex and 11-byte instance strides with unaligned byte offsets. Their checkers use `--norm8 rgba` and `--norm8 red`. The updated [format readback](evidence/pi4-normalized-vertex-20261204/formats.bin) reports 10 of the 45 required vertex-buffer flags. The other format features keep the overall count at 55 formats missing a mandatory bit.
+
 The fixed-function state a pipeline may declare: one to four vertex input
 bindings numbered 0..n-1, each at vertex or instance rate with a stride
-that is a positive multiple of four, and each read by at least one attribute -
+that is positive and aligned for its component widths, and each read by at least one attribute -
 a binding nothing reads is refused rather than ignored; attributes at locations
 0..n-1 (n <= 4) in `R32_SFLOAT`, `R32G32_SFLOAT`, `R32G32B32_SFLOAT` or
-`R32G32B32A32_SFLOAT`, each naming one of those bindings and fitting inside
+`R32G32B32A32_SFLOAT` or a supported normalized format, each naming one of those bindings and fitting inside
 THAT binding's stride; `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST` or
 `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP`, with no primitive restart; one
 viewport and one scissor. The viewport has a nonnegative whole-pixel origin and

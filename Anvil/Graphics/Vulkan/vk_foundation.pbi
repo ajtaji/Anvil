@@ -243,6 +243,12 @@ EndProcedure
 #ANVIL_VK_CAP_BLEND_ALPHA_ONE = $1000000
 ; Matches binary32 attributes to shader inputs by filling or discarding components.
 #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS = $2000000
+#ANVIL_VK_CAP_VERTEX_NORM8 = $4000000
+
+; Vertex fetch encodings passed to a graphics backend.
+#ANVIL_VK_VERTEX_FLOAT32 = 0
+#ANVIL_VK_VERTEX_UNORM8 = 1
+#ANVIL_VK_VERTEX_SNORM8 = 2
 
 ; Target-neutral closed-draw blend semantics. A backend maps these values to
 ; its own packet vocabulary; V3D blend-factor numbers never cross this seam.

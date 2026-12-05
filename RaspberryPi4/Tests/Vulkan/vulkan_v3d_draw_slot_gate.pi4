@@ -37,6 +37,7 @@ Global Dim vdsgUses.a[4]
 Procedure.i AnvilVkPipelineAttrCount(pipe.i) : ProcedureReturn 4 : EndProcedure
 Procedure.i AnvilVkPipelineAttrComponents(pipe.i, k.i) : ProcedureReturn vdsgAttrComp[k] : EndProcedure
 Procedure.i AnvilVkPipelineShaderInputComponents(pipe.i, k.i) : ProcedureReturn vdsgAttrComp[k] : EndProcedure
+Procedure.i AnvilVkPipelineAttrEncoding(pipe.i, k.i) : ProcedureReturn #ANVIL_VK_VERTEX_FLOAT32 : EndProcedure
 Procedure.i AnvilVkPipelineAttrOffset(pipe.i, k.i) : ProcedureReturn vdsgAttrOff[k] : EndProcedure
 Procedure.i AnvilVkPipelineAttrBinding(pipe.i, k.i) : ProcedureReturn 0 : EndProcedure
 Procedure.i AnvilVkPipelineBindingRate(pipe.i, b.i) : ProcedureReturn vdsgBindingRate : EndProcedure

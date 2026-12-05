@@ -17,7 +17,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
-          scalar_input: bool = False, component_defaults: bool = False) -> tuple[int, int]:
+          scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -27,8 +27,16 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         raise ValueError(
             f"payload failed: status={w[1]} phase={w[2]} detail=0x{w[3]:08X} native=0x{w[4]:08X}"
         )
-    if tuple(w[16:24]) != PIXELS:
-        raise ValueError("two-instance red/green pixel pattern is incorrect")
+    pixels = PIXELS
+    if norm8:
+        rgba = norm8 == "rgba"
+        expected = (10, 5, 38, 37 if rgba else 9, 16 if rgba else 17, 1)
+        if w[57:63] != expected:
+            raise ValueError(f"unexpected normalized attribute layout: {w[57:63]}")
+        first, second = (0xFFC02040, 0xFF30A060) if rgba else (0xFFC00000, 0xFF300000)
+        pixels = (first, first, second, second, CLEAR, CLEAR, CLEAR, CLEAR)
+    if tuple(w[16:24]) != pixels:
+        raise ValueError(f"incorrect two-instance pixel pattern: {w[16:24]}")
     if any(w[i] for i in (24, 25, 26, 27, 40, 41, 42, 43)):
         raise ValueError("pixel/guard, command-buffer, fault, idle, or in-flight check failed")
     if w[29] != w[28] + 1 or w[31] != w[30] + 1:
@@ -39,7 +47,8 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         raise ValueError(f"unexpected scalar format masks or pipeline attribute: {w[55:59]}")
     if component_defaults and w[55:62] != (0x40, 0, 103, 24, 106, 103, 103):
         raise ValueError(f"unexpected pipeline formats for component defaults: {w[55:62]}")
-    if (formats or scalar_input or component_defaults) and w[46:55] != (0x40, 0x40, 0x40, 0, 0, 0, 0, 0, 0):
+    rgba8_buffer = 0x40 if w[62] == 1 else 0
+    if (formats or scalar_input or component_defaults or norm8) and w[46:55] != (0x40, 0x40, 0x40, rgba8_buffer, 0, 0, 0, 0, 0):
         raise ValueError(f"unexpected vertex buffer or image tiling features: {w[46:55]}")
     if indexed_base:
         if (w[36], w[39], w[44], w[45]) != (1, 2, 1, 1) or w[8] < 176:
@@ -62,8 +71,12 @@ def main() -> int:
     parser.add_argument("--formats", action="store_true", help="verify the five queried vertex-buffer format masks and image tiling results")
     parser.add_argument("--scalar-input", action="store_true", help="check the scalar translation attribute and all format results")
     parser.add_argument("--component-defaults", action="store_true", help="verify missing and surplus components in the physical draw")
+    parser.add_argument("--norm8", choices=("rgba", "red"), help="check byte fetch, conversion and odd-stride draws")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8)
+    if args.norm8:
+        print(f"PASS: normalized byte attributes, exact {args.norm8} pixels, odd strides, guards, {elapsed} us")
+        return 0
     if args.indexed_base:
         print(f"PASS: signed indexed draws, exact red/green pixels, guards, both V3D packet pairs, {elapsed} us")
         return 0
