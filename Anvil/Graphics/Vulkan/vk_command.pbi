@@ -534,6 +534,9 @@ Global Dim avkBatchLostDevice.i[#ANVIL_VK_MAX_DEVICES+1]
 Global Dim avkBatchCommands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
 Global Dim avkBatchRemaining.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkBatchLayouts.i[#ANVIL_VK_MAX_IMAGES+1]
+Global avkQueuedCount.i
+Declare.i avkQueueAdvance()
+Declare avkQueueDiscard()
 Declare.i avkBatchAdvance()
 Declare.i avkBatchAbort(rc.i)
 Procedure.i avkQueueImageLayout(s.i)
@@ -2662,7 +2665,7 @@ Procedure.i avkFlightCancelAdmission()
   avkFlightNextOp=0 : avkFlightWaitingForEvents=0
   avkFlightActive = 0 : avkFlightCb = 0 : avkFlightFence = 0
   avkFlightSemaphoreReservation = 0 : avkFlightBackendAttempted = 0
-  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount - 1 : EndIf
+  If avkBatchCount=0 And avkQueuePromoting=0 : avkSubmitCount = avkSubmitCount - 1 : EndIf
   ProcedureReturn 1
 EndProcedure
 
@@ -2762,7 +2765,7 @@ Procedure.i avkQueueFinishEmpty(d.i, fence.i, semaphoreReservation.i)
     EndIf
   EndIf
   If f > 0 : avkFenceSignal(f) : EndIf
-  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
+  If avkBatchCount=0 And avkQueuePromoting=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
   If avkBatchCount=0 : avkCompleteCount = avkCompleteCount + 1 : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -2943,7 +2946,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   avkComputeFlightRefs(commandSlot,1)
   avkCopyBufferRetain(commandSlot)
   avkCmdState[commandSlot] = #ANVIL_VK_CB_PENDING
-  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
+  If avkBatchCount=0 And avkQueuePromoting=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
   avkFlightNextOp=avkCbOpHead[commandSlot]
   ProcedureReturn avkFlightAdvance()
 EndProcedure
@@ -3833,7 +3836,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkDrawListRetain(c)
   avkRenderClearRetain(c)
   avkCopyBufferRetain(c)
-  If avkBatchCount=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
+  If avkBatchCount=0 And avkQueuePromoting=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
   avkFlightNextOp=avkCbOpHead[c]
   ProcedureReturn avkFlightAdvance()
 EndProcedure
@@ -3851,7 +3854,7 @@ Procedure.i AnvilVkCompleteCount()
 EndProcedure
 
 Procedure.i AnvilVkSubmissionOutstanding()
-  ProcedureReturn avkFlightActive
+  ProcedureReturn Bool(avkFlightActive Or avkBatchCount Or avkQueuedCount)
 EndProcedure
 
 ; Ask the backend once whether the outstanding job has finished, and
@@ -3891,14 +3894,18 @@ EndProcedure
 
 Procedure.i avkFlightPoll()
   Define rc.i=avkPollOne()
-  If avkBatchCount
-    If rc<0 : avkBatchAbort(#VK_ERROR_DEVICE_LOST) : ProcedureReturn -1 : EndIf
-    If avkFlightActive=0
-      If avkBatchAdvance()<>#VK_SUCCESS : ProcedureReturn -1 : EndIf
-      ProcedureReturn Bool(avkBatchCount=0)
-    EndIf
+  If rc<0
+    If avkBatchCount : avkBatchAbort(#VK_ERROR_DEVICE_LOST) : EndIf
+    avkQueueDiscard()
+    ProcedureReturn -1
   EndIf
-  ProcedureReturn rc
+  If avkBatchCount And avkFlightActive=0
+    If avkBatchAdvance()<>#VK_SUCCESS : avkQueueDiscard() : ProcedureReturn -1 : EndIf
+  EndIf
+  If avkQueuedCount And avkBatchCount=0 And avkFlightActive=0
+    If avkQueueAdvance()<>#VK_SUCCESS : ProcedureReturn -1 : EndIf
+  EndIf
+  ProcedureReturn Bool(avkFlightActive=0 And avkBatchCount=0 And avkQueuedCount=0)
 EndProcedure
 
 ; A VkFence timeout is an unsigned 64-bit nanosecond value. Halving
@@ -3986,7 +3993,7 @@ Procedure.i AnvilVkDeviceWaitIdle(device.i)
   If device=avkBatchLostDevice[d] : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If avkFlightActive = 0 And avkFlightPoll() < 0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   polls = 0
-  While avkFlightActive <> 0
+  While avkFlightActive Or avkBatchCount Or avkQueuedCount
     pollResult = avkFlightPoll()
     If pollResult < 0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
     polls = polls + 1
@@ -4005,7 +4012,7 @@ Procedure.i AnvilVkDeviceDestroy(device.i)
   Define rc.i
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkDestroyDevice requires a live device; no child or parent was changed.") : EndIf
-  If avkFlightActive <> 0
+  If avkFlightActive Or avkBatchCount Or avkQueuedCount
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyDevice was called with a submission still outstanding (Anvil code -20004, device busy); nothing was destroyed. Call vkDeviceWaitIdle before destroying a device.")
   EndIf
   If avkBackendGpuLeaseRequired() <> 0 And avkBackendGpuLeaseState() < 0

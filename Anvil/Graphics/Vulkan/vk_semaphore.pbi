@@ -189,6 +189,10 @@ Procedure avkSemaphoreRecycle(s.i)
   avkSemFreeHead = s
 EndProcedure
 
+Global Dim avkQueuedSemaphoreRefs.l[#ANVIL_VK_MAX_SEMAPHORES+1]
+Global Dim avkQueuedSemaphoreFinal.a[#ANVIL_VK_MAX_SEMAPHORES+1]
+Global avkQueuePromoting.i
+
 Procedure.i avkSemaphoreDestroy(device.i, semaphore.i)
   Define d.i
   Define s.i
@@ -197,7 +201,7 @@ Procedure.i avkSemaphoreDestroy(device.i, semaphore.i)
   s = avkSemaphoreSlot(semaphore)
   If d = 0 Or s = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkSemDev[s] <> d Or avkSemDevGen[s] <> avkTokenGen(device) : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkSemPendingSignal[s] <> 0 Or avkSemPendingWait[s] <> 0 Or avkSemaphoreReservedByAny(s) <> 0
+  If avkQueuedSemaphoreRefs[s] Or avkSemPendingSignal[s] <> 0 Or avkSemPendingWait[s] <> 0 Or avkSemaphoreReservedByAny(s) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "binary semaphore destruction was requested while a reservation or submitted operation still references it (Anvil code -20004, semaphore in use); the semaphore was left alive.")
   EndIf
   avkSemaphoreRecycle(s)
@@ -244,7 +248,7 @@ Procedure.i avkSemaphoreReserveSequence(device.i, count.i, *ops.AnvilVkSemaphore
     ; Exactly one reservation may own a payload. This also prevents two
     ; independently validated batches from both committing against the same
     ; old binary state.
-    If avkSemPendingSignal[s] <> 0 Or avkSemPendingWait[s] <> 0 Or avkSemaphoreReservedByAny(s) <> 0
+    If (avkQueuedSemaphoreRefs[s] And avkQueuePromoting=0) Or avkSemPendingSignal[s] <> 0 Or avkSemPendingWait[s] <> 0 Or avkSemaphoreReservedByAny(s) <> 0
       avkSemaphoreClearReservation(t)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "a binary semaphore operation was reserved while earlier submitted work still owns that semaphore (Anvil code -20004, semaphore pending); the whole reservation was refused.")
     EndIf
@@ -427,7 +431,7 @@ Procedure.i avkSemaphoreResetDevice(device.i)
   s = 1
   While s <= avkSemHighWater
     If avkSemLive[s] <> 0 And avkSemDev[s] = d And avkSemDevGen[s] = avkTokenGen(device)
-      If avkSemPendingSignal[s] <> 0 Or avkSemPendingWait[s] <> 0
+      If avkQueuedSemaphoreRefs[s] Or avkSemPendingSignal[s] <> 0 Or avkSemPendingWait[s] <> 0
         ProcedureReturn #ANVIL_VK_ERR_STATE
       EndIf
     EndIf

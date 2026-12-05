@@ -89,7 +89,7 @@ Procedure.i avkBatchAbort(rc.i)
     rc=#VK_ERROR_DEVICE_LOST
     avkCompleteCount=avkCompleteCount+1
   Else
-    avkSubmitCount=avkSubmitCount-1
+    If avkQueuePromoting=0 : avkSubmitCount=avkSubmitCount-1 : EndIf
   EndIf
   For i=avkBatchNext To avkBatchCount-1
     c=avkCmdSlot(avkBatchCommands[i])
@@ -195,7 +195,7 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
     avkBatchBoundaryCount=boundaryCount
     avkSemaphoreStartSequence(avkSemaphoreReservationSlot(reservation))
   EndIf
-  avkSubmitCount=avkSubmitCount+1
+  If avkQueuePromoting=0 : avkSubmitCount=avkSubmitCount+1 : EndIf
   avkBatchFence=f : avkBatchSemaphores=reservation : avkBatchQueue=queue : avkBatchCount=count
   For i=0 To count-1
     c=avkCmdSlot(avkBatchCommands[i])
@@ -203,4 +203,162 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
     avkBatchRemaining[c]=avkBatchRemaining[c]+1 : avkCmdState[c]=#ANVIL_VK_CB_PENDING
   Next
   ProcedureReturn avkBatchAdvance()
+EndProcedure
+
+; Queue submissions retain their own completion fence and ordered semaphore
+; operations even when the one hardware flight is stopped at a host event.
+#ANVIL_VK_MAX_QUEUED_SUBMISSIONS = 64
+Structure AnvilVkQueuedSubmission
+  queue.i
+  fence.i
+  groups.i
+  commandCount.i
+  opCount.i
+  commands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
+  ops.AnvilVkSemaphoreOp[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+  boundaries.AnvilVkSemaphoreBoundary[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+EndStructure
+Global Dim avkQueued.AnvilVkQueuedSubmission[#ANVIL_VK_MAX_QUEUED_SUBMISSIONS]
+Global avkQueueHead.i
+
+Procedure.i avkQueueStartSubmission(queue.i,count.i,*commands,fence.i,opCount.i,*ops.AnvilVkSemaphoreOp,*boundaries.AnvilVkSemaphoreBoundary,groups.i)
+  Define d.i=avkQueueDev[avkQueueSlot(queue)],reservation.i,rc.i,command.i
+  If opCount
+    rc=avkSemaphoreReserveSequence(avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d]),opCount,*ops,@reservation,Bool(groups>1))
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+  EndIf
+  If count>1 Or (groups>1 And count And opCount)
+    rc=avkSubmitBatch(queue,count,*commands,fence,reservation,opCount,*boundaries)
+  Else
+    If count : command=PeekI(*commands) : EndIf
+    rc=AnvilVkQueueSubmitOne(queue,command,fence,reservation)
+  EndIf
+  If rc<>#VK_SUCCESS And reservation And avkSemaphoreReservationSlot(reservation)
+    If avkFlightQuarantined=0 Or (avkFlightSemaphoreReservation<>reservation And avkBatchSemaphores<>reservation)
+      avkSemaphoreRollback(reservation)
+    EndIf
+  EndIf
+  ProcedureReturn rc
+EndProcedure
+
+; Binary payload state after previously accepted work finishes on the serial queue.
+Procedure.i avkQueueSemaphoreState(s.i)
+  Define t.i,x.i
+  If avkQueuedSemaphoreRefs[s] : ProcedureReturn avkQueuedSemaphoreFinal[s] : EndIf
+  If avkSemPendingSignal[s] Or avkSemPendingWait[s]
+    For t=1 To #ANVIL_VK_MAX_SEMAPHORE_RESERVATIONS
+      If avkSemTxStage[t]=#ANVIL_VK_SEM_TX_COMMITTED
+        x=avkSemTxStateIndex(t,s)
+        If x And avkSemTxTouched[x] : ProcedureReturn avkSemTxFinal[x] : EndIf
+      EndIf
+    Next
+  EndIf
+  ProcedureReturn avkSemSignaled[s]
+EndProcedure
+
+Procedure.i avkQueueAppend(queue.i,count.i,*commands,fence.i,opCount.i,*ops.AnvilVkSemaphoreOp,*boundaries.AnvilVkSemaphoreBoundary,groups.i)
+  Define d.i=avkQueueDev[avkQueueSlot(queue)],i.i,j.i,c.i,s.i,handle.i,signal.i,prior.i,rc.i
+  Define Dim seen.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+  If avkFlightQuarantined Or avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d]) : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  If avkQueuedCount=#ANVIL_VK_MAX_QUEUED_SUBMISSIONS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  Define *entry.AnvilVkQueuedSubmission=@avkQueued[(avkQueueHead+avkQueuedCount) % #ANVIL_VK_MAX_QUEUED_SUBMISSIONS]
+  For i=0 To count-1
+    handle=PeekI(*commands+i*8) : c=avkCmdSlot(handle)
+    If c=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    If avkPoolDev[avkCmdPool[c]]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+    If avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY Or (avkCmdState[c]<>#ANVIL_VK_CB_EXECUTABLE And avkCmdState[c]<>#ANVIL_VK_CB_PENDING)
+      ProcedureReturn #ANVIL_VK_ERR_STATE
+    EndIf
+    If seen[c] Or avkEffectiveCommandState(c)=#ANVIL_VK_CB_PENDING
+      If (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)=0 Or (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) Or avkSecondaryChildrenReusable(c)=0
+        ProcedureReturn #ANVIL_VK_ERR_STATE
+      EndIf
+    EndIf
+    If avkFlightEventRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    For j=0 To avkCbRefCount[c]-1
+      s=avkImgSlot(avkRefImage[avkRefIndex(c,j)])
+      If s=0 Or s<>avkRefSlot[avkRefIndex(c,j)] Or avkImgBound[s]=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    Next
+    *entry\commands[i]=handle : seen[c]=1
+  Next
+  For i=0 To opCount-1
+    handle=*ops\semaphore : s=avkSemaphoreSlot(handle)
+    If s=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    If avkSemDev[s]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+    If avkSemaphoreReservedByAny(s) : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    signal=Bool(*ops\operation=#ANVIL_VK_SEM_OP_SIGNAL)
+    prior=avkQueueSemaphoreState(s)
+    For j=0 To i-1
+      If *entry\ops[j]\semaphore=handle
+        prior=Bool(*entry\ops[j]\operation=#ANVIL_VK_SEM_OP_SIGNAL)
+        If groups<=1 And prior=signal : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+      EndIf
+    Next
+    If signal=prior : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    *entry\ops[i]\semaphore=handle : *entry\ops[i]\operation=*ops\operation
+    *entry\boundaries[i]\command=*boundaries\command : *entry\boundaries[i]\batchEnd=*boundaries\batchEnd
+    *ops=*ops+SizeOf(AnvilVkSemaphoreOp) : *boundaries=*boundaries+SizeOf(AnvilVkSemaphoreBoundary)
+  Next
+  If fence
+    rc=avkFenceAcquire(d,fence)
+    If rc<=0 : ProcedureReturn rc : EndIf
+  EndIf
+  *entry\queue=queue : *entry\fence=fence : *entry\groups=groups
+  *entry\commandCount=count : *entry\opCount=opCount
+  For i=0 To count-1
+    c=avkCmdSlot(*entry\commands[i])
+    avkBatchMemberRefs(c,1) : avkQueuedCommandRefs[c]=avkQueuedCommandRefs[c]+1
+  Next
+  For i=0 To opCount-1
+    s=avkSemaphoreSlot(*entry\ops[i]\semaphore)
+    avkQueuedSemaphoreRefs[s]=avkQueuedSemaphoreRefs[s]+1
+    avkQueuedSemaphoreFinal[s]=Bool(*entry\ops[i]\operation=#ANVIL_VK_SEM_OP_SIGNAL)
+  Next
+  avkQueuedCount=avkQueuedCount+1 : avkSubmitCount=avkSubmitCount+1
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure avkQueueRemoveHead(*entry.AnvilVkQueuedSubmission)
+  Define i.i,c.i,s.i
+  If *entry\fence : avkFenceRelease(avkFenceSlot(*entry\fence)) : EndIf
+  For i=0 To *entry\commandCount-1
+    c=avkCmdSlot(*entry\commands[i])
+    avkBatchMemberRefs(c,-1) : avkQueuedCommandRefs[c]=avkQueuedCommandRefs[c]-1
+  Next
+  For i=0 To *entry\opCount-1
+    s=avkSemaphoreSlot(*entry\ops[i]\semaphore)
+    avkQueuedSemaphoreRefs[s]=avkQueuedSemaphoreRefs[s]-1
+  Next
+  avkQueueHead=(avkQueueHead+1) % #ANVIL_VK_MAX_QUEUED_SUBMISSIONS
+  avkQueuedCount=avkQueuedCount-1
+EndProcedure
+
+Procedure avkQueueDiscard()
+  Define *entry.AnvilVkQueuedSubmission,d.i
+  While avkQueuedCount
+    *entry=@avkQueued[avkQueueHead]
+    d=avkQueueDev[avkQueueSlot(*entry\queue)]
+    avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d])
+    avkQueueRemoveHead(*entry)
+  Wend
+EndProcedure
+
+Procedure.i avkQueueAdvance()
+  Define *entry.AnvilVkQueuedSubmission,d.i,rc.i
+  While avkQueuedCount And avkFlightActive=0 And avkBatchCount=0
+    *entry=@avkQueued[avkQueueHead]
+    ; No user call intervenes between dropping queue references and acquiring
+    ; the flight references. The fence becomes owned by this submission.
+    avkQueueRemoveHead(*entry)
+    avkQueuePromoting=1
+    rc=avkQueueStartSubmission(*entry\queue,*entry\commandCount,@*entry\commands[0],*entry\fence,*entry\opCount,@*entry\ops[0],@*entry\boundaries[0],*entry\groups)
+    avkQueuePromoting=0
+    If rc<>#VK_SUCCESS
+      d=avkQueueDev[avkQueueSlot(*entry\queue)]
+      avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d])
+      avkQueueDiscard()
+      ProcedureReturn #VK_ERROR_DEVICE_LOST
+    EndIf
+  Wend
+  ProcedureReturn #VK_SUCCESS
 EndProcedure

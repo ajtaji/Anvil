@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "command-allocation", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -148,6 +148,12 @@ def main():
         cases = ["dEQP-VK.api.object_management.single." + name for name in (
             "descriptor_set_layout_empty", "descriptor_set_layout_single", "pipeline_layout_empty",
             "pipeline_layout_single", "descriptor_pool", "descriptor_pool_free_descriptor_set", "descriptor_set")]
+    elif args.suite == "queue-submissions":
+        cases = ["dEQP-VK.api.command_buffers." + name for name in (
+            "submit_twice_primary", "submit_twice_secondary", "record_simul_use_primary",
+            "record_simul_use_secondary", "submit_count_non_zero", "submit_count_equal_zero",
+            "submit_wait_single_semaphore", "submit_wait_many_semaphores", "submit_null_fence",
+            "submit_two_buffers_one_buffer_null_with_fence", "secondary_execute_twice")]
     elif args.suite == "command-allocation":
         cases = [f"dEQP-VK.api.command_buffers.allocate_{count}_{level}"
                  for level in ("primary", "secondary") for count in ("single", "many")]

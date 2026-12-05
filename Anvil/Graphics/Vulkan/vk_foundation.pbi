@@ -1384,11 +1384,14 @@ Procedure.i avkSecondaryIndex(parent.i,child.i)
   ProcedureReturn parent*(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)+child
 EndProcedure
 
+Global Dim avkQueuedCommandRefs.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+
 Procedure.i avkEffectiveCommandState(c.i)
   Define parent.i
+  If avkQueuedCommandRefs[c] : ProcedureReturn #ANVIL_VK_CB_PENDING : EndIf
   If avkSecondaryParents[c] And avkCmdState[c]=#ANVIL_VK_CB_EXECUTABLE
     For parent=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
-      If avkSecondaryLink[avkSecondaryIndex(parent,c)] And avkCmdState[parent]=#ANVIL_VK_CB_PENDING
+      If avkSecondaryLink[avkSecondaryIndex(parent,c)] And (avkCmdState[parent]=#ANVIL_VK_CB_PENDING Or avkQueuedCommandRefs[parent])
         ProcedureReturn #ANVIL_VK_CB_PENDING
       EndIf
     Next

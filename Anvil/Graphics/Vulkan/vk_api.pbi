@@ -1324,8 +1324,8 @@ Procedure.i vkWaitForFences(device.i, fenceCount.i, *pFences, waitAll.i, timeout
 EndProcedure
 
 Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
-  Define q.i=avkQueueSlot(queue),d.i,device.i,group.i,i.i,stage.i,allowedStages.i
-  Define commands.i,waits.i,signals.i,commandCount.i,opCount.i,reservation.i,rc.i
+  Define q.i=avkQueueSlot(queue),d.i,group.i,i.i,stage.i,allowedStages.i
+  Define commands.i,waits.i,signals.i,commandCount.i,opCount.i
   Define *info.VkSubmitInfo
   Define Dim buffers.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
   Define Dim ops.AnvilVkSemaphoreOp[#ANVIL_VK_MAX_SEMAPHORE_OPS]
@@ -1333,10 +1333,8 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
   If q=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   d=avkQueueDev[q]
   If d<1 Or d>#ANVIL_VK_MAX_DEVICES Or avkDevLive[d]=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  device=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d])
   submitCount=submitCount & $FFFFFFFF
-  If submitCount=0 : ProcedureReturn AnvilVkQueueSubmitOne(queue,0,fence,0) : EndIf
-  If *pSubmits=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If submitCount And *pSubmits=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   allowedStages = #VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
   If AnvilVkBackendCanDraw() <> 0
     allowedStages = allowedStages | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
@@ -1374,21 +1372,10 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
       opCount=opCount+1
     Next
   Next
-  If opCount
-    rc=avkSemaphoreReserveSequence(device,opCount,@ops[0],@reservation,Bool(submitCount>1))
-    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+  If avkFlightActive Or avkBatchCount Or avkQueuedCount
+    ProcedureReturn avkQueueAppend(queue,commandCount,@buffers[0],fence,opCount,@ops[0],@boundaries[0],submitCount)
   EndIf
-  If commandCount>1 Or (submitCount>1 And commandCount And opCount)
-    rc=avkSubmitBatch(queue,commandCount,@buffers[0],fence,reservation,opCount,@boundaries[0])
-  Else
-    rc=AnvilVkQueueSubmitOne(queue,buffers[0],fence,reservation)
-  EndIf
-  If rc<>#VK_SUCCESS And reservation And avkSemaphoreReservationSlot(reservation)
-    If avkFlightQuarantined=0 Or (avkFlightSemaphoreReservation<>reservation And avkBatchSemaphores<>reservation)
-      avkSemaphoreRollback(reservation)
-    EndIf
-  EndIf
-  ProcedureReturn rc
+  ProcedureReturn avkQueueStartSubmission(queue,commandCount,@buffers[0],fence,opCount,@ops[0],@boundaries[0],submitCount)
 EndProcedure
 
 ; ----------------------------------------------------------------------

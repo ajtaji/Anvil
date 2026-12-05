@@ -57,6 +57,76 @@ Procedure VktEmptyDescriptorLayout(device.i)
   Vkt(vkCreateDescriptorSetLayout(device,@info,0,@layout)=#ANVIL_VK_ERR_UNSUPPORTED And layout=0)
 EndProcedure
 
+Procedure VktQueuedSubmissions(device.i,pool.i,queue.i)
+  Define bi.VkCommandBufferBeginInfo,alloc.VkCommandBufferAllocateInfo,submit.VkSubmitInfo
+  Define fi.VkFenceCreateInfo,ei.VkEventCreateInfo,semInfo.VkSemaphoreCreateInfo
+  Define Dim commands.i[2]
+  Define Dim events.i[3]
+  Define Dim fences.i[4]
+  Define Dim semaphores.i[2]
+  Define i.i,stage.l=#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,accepted.i,finished.i
+  alloc\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : alloc\commandPool=pool
+  alloc\commandBufferCount=2 : alloc\level=#VK_COMMAND_BUFFER_LEVEL_PRIMARY
+  Vkt(vkAllocateCommandBuffers(device,@alloc,@commands[0])=#VK_SUCCESS)
+  fi\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+  ei\sType=#VK_STRUCTURE_TYPE_EVENT_CREATE_INFO
+  semInfo\sType=#VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
+  For i=0 To 3 : Vkt(vkCreateFence(device,@fi,0,@fences[i])=#VK_SUCCESS) : Next
+  For i=0 To 2 : Vkt(vkCreateEvent(device,@ei,0,@events[i])=#VK_SUCCESS) : Next
+  For i=0 To 1 : Vkt(vkCreateSemaphore(device,@semInfo,0,@semaphores[i])=#VK_SUCCESS) : Next
+  bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  For i=0 To 1
+    Vkt(vkBeginCommandBuffer(commands[i],@bi)=#VK_SUCCESS)
+    vkCmdWaitEvents(commands[i],1,@events[i],#VK_PIPELINE_STAGE_HOST_BIT,stage,0,0,0,0,0,0)
+    If i=1 : vkCmdSetEvent(commands[i],events[2],stage) : EndIf
+    Vkt(vkEndCommandBuffer(commands[i])=#VK_SUCCESS)
+  Next
+
+  accepted=AnvilVkSubmitCount() : finished=AnvilVkCompleteCount()
+  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1
+  submit\pCommandBuffers=@commands[0] : submit\signalSemaphoreCount=1 : submit\pSignalSemaphores=@semaphores[0]
+  Vkt(vkQueueSubmit(queue,1,@submit,fences[0])=#VK_SUCCESS)
+  submit\pCommandBuffers=@commands[1] : submit\waitSemaphoreCount=1
+  submit\pWaitSemaphores=@semaphores[0] : submit\pWaitDstStageMask=@stage
+  submit\pSignalSemaphores=@semaphores[1]
+  Vkt(vkQueueSubmit(queue,1,@submit,fences[1])=#VK_SUCCESS)
+  Vkt(AnvilVkCommandBufferState(commands[1])=#ANVIL_VK_CB_PENDING)
+  Vkt(vkResetCommandBuffer(commands[1],0)=#ANVIL_VK_ERR_STATE)
+  Vkt(avkSemaphoreDestroy(device,semaphores[1])=#ANVIL_VK_ERR_STATE)
+  submit\signalSemaphoreCount=0 : submit\commandBufferCount=0
+  Vkt(vkQueueSubmit(queue,1,@submit,fences[2])=#ANVIL_VK_ERR_STATE)
+  submit\pWaitSemaphores=@semaphores[1]
+  Vkt(vkQueueSubmit(queue,1,@submit,fences[2])=#VK_SUCCESS)
+  Vkt(vkQueueSubmit(queue,0,0,fences[3])=#VK_SUCCESS)
+  Vkt(AnvilVkSubmitCount()=accepted+4 And AnvilVkCompleteCount()=finished)
+  For i=0 To 3 : Vkt(vkGetFenceStatus(device,fences[i])=#VK_NOT_READY) : Next
+
+  Vkt(vkSetEvent(device,events[0])=#VK_SUCCESS)
+  Vkt(vkGetFenceStatus(device,fences[0])=#VK_SUCCESS)
+  For i=1 To 3 : Vkt(vkGetFenceStatus(device,fences[i])=#VK_NOT_READY) : Next
+  Vkt(vkGetEventStatus(device,events[2])=#VK_EVENT_RESET)
+  Vkt(vkSetEvent(device,events[1])=#VK_SUCCESS)
+  Vkt(vkWaitForFences(device,4,@fences[0],1,0)=#VK_SUCCESS)
+  Vkt(vkGetEventStatus(device,events[2])=#VK_EVENT_SET)
+  Vkt(AnvilVkSubmitCount()=accepted+4 And AnvilVkCompleteCount()=finished+4)
+  Vkt(AnvilVkSubmissionOutstanding()=0)
+
+  ; A full queue refuses atomically, then drains and reuses its slots.
+  Vkt(vkResetFences(device,4,@fences[0])=#VK_SUCCESS)
+  Vkt(vkResetEvent(device,events[0])=#VK_SUCCESS)
+  submit\commandBufferCount=1 : submit\pCommandBuffers=@commands[0] : submit\waitSemaphoreCount=0
+  Vkt(vkQueueSubmit(queue,1,@submit,fences[0])=#VK_SUCCESS)
+  For i=1 To #ANVIL_VK_MAX_QUEUED_SUBMISSIONS : Vkt(vkQueueSubmit(queue,0,0,0)=#VK_SUCCESS) : Next
+  Vkt(vkQueueSubmit(queue,0,0,fences[1])=#VK_ERROR_OUT_OF_HOST_MEMORY)
+  Vkt(vkSetEvent(device,events[0])=#VK_SUCCESS)
+  Vkt(vkQueueSubmit(queue,0,0,fences[1])=#VK_SUCCESS)
+  Vkt(vkWaitForFences(device,2,@fences[0],1,0)=#VK_SUCCESS)
+  For i=0 To 1 : vkDestroySemaphore(device,semaphores[i],0) : Next
+  For i=0 To 2 : vkDestroyEvent(device,events[i],0) : Next
+  For i=0 To 3 : vkDestroyFence(device,fences[i],0) : Next
+  vkFreeCommandBuffers(device,pool,2,@commands[0])
+EndProcedure
+
 Procedure VktSecondaryLifetimes(device.i,pool.i,queue.i)
   Define alloc.VkCommandBufferAllocateInfo,beginInfo.VkCommandBufferBeginInfo,inherit.VkCommandBufferInheritanceInfo,submit.VkSubmitInfo
   Define Dim parents.i[2]
@@ -643,6 +713,7 @@ Procedure.i Main()
 
   VktEmptyDescriptorLayout(dev)
   VktSecondaryLifetimes(dev,pool,queue)
+  VktQueuedSubmissions(dev,pool,queue)
   VktSecondaryEventStream(dev,pool,queue)
 
   ; A live device holds the instance. Retire it before checking stale handles.
