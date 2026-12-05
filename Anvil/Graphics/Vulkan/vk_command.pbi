@@ -2036,7 +2036,7 @@ EndProcedure
 
 Procedure.i avkStagesKnown(mask.i)
   If mask = 0 : ProcedureReturn 0 : EndIf
-  If (mask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT))) <> 0
+  If (mask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT))) <> 0
     ProcedureReturn 0
   EndIf
   ProcedureReturn 1
@@ -2181,7 +2181,7 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     ProcedureReturn
   EndIf
   If avkStagesKnown(srcStageMask) = 0 Or avkStagesKnown(dstStageMask) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a pipeline stage this implementation does not have (Anvil code -20005, unsupported stage); the stages Anvil tracks are TOP_OF_PIPE, VERTEX_INPUT, VERTEX_SHADER, FRAGMENT_SHADER, COLOR_ATTACHMENT_OUTPUT, TRANSFER, BOTTOM_OF_PIPE, HOST and ALL_COMMANDS.")
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a pipeline stage this implementation does not have (Anvil code -20005, unsupported stage); both scopes must name stages supported by this queue.")
     ProcedureReturn
   EndIf
   If avkAccessKnown(srcAccessMask) = 0 Or avkAccessKnown(dstAccessMask) = 0
@@ -2211,7 +2211,7 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   ; An image layout transition can have an empty destination access scope.
   ; Each memory dependency in an array has its own access masks, even when
   ; the command's stage masks also include stages used by sibling barriers.
-  If (dstAccessMask & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT)=0
+  If (dstAccessMask & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (dstStageMask & (#VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))=0
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Transfer access in an image barrier requires the transfer stage.") : ProcedureReturn
   EndIf
   If (dstAccessMask & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_HOST_BIT)=0
