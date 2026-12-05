@@ -1959,10 +1959,10 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   Define layers.i=*pCreateInfo\subresourceRange\layerCount & $FFFFFFFF
   Define levels.i=*pCreateInfo\subresourceRange\levelCount & $FFFFFFFF
   If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[avkImgSlot(*pCreateInfo\image)]-layer : EndIf
-  If *pCreateInfo\subresourceRange\baseMipLevel<>0 Or (levels<>1 And levels<>#VK_REMAINING_MIP_LEVELS) Or layers<>1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"A 2D image view covers one mip and one array layer.")
+  If *pCreateInfo\subresourceRange\baseMipLevel<>0 Or (levels<>1 And levels<>#VK_REMAINING_MIP_LEVELS)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"This image view must cover mip zero.")
   EndIf
-  ProcedureReturn avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer)
+  ProcedureReturn avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers)
 EndProcedure
 
 Procedure vkDestroyImageView(device.i, imageView.i, *pAllocator)

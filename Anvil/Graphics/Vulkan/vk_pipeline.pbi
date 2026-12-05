@@ -156,6 +156,7 @@ Global Dim avkRpInFlight.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkIvLive.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvGen.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvDev.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvLayerCount.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvBaseLayer.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImage.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImgSlot.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
@@ -1777,7 +1778,7 @@ EndProcedure
 ; ======================================================================
 ;  IMAGE VIEW and FRAMEBUFFER
 ; ======================================================================
-Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i)
+Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i,count.i)
   Define d.i
   Define s.i
   Define img.i
@@ -1789,10 +1790,15 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
   If avkImgDev[img] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateImageView was given an image that belongs to a different VkDevice (Anvil code -20003, wrong parent); create the view on the device that created the image.")
   EndIf
-  If layer<0 Or layer>=avkImgLayers[img] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If viewType <> #VK_IMAGE_VIEW_TYPE_2D
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was asked for a view type other than VK_IMAGE_VIEW_TYPE_2D (Anvil code -20005, unsupported view type); every image this implementation creates is a single-layer two-dimensional image.")
-  EndIf
+  If layer<0 Or layer>=avkImgLayers[img] Or count<1 Or count>avkImgLayers[img]-layer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  Select viewType
+    Case #VK_IMAGE_VIEW_TYPE_2D
+      If count<>1 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"A 2D view covers one image layer.") : EndIf
+    Case #VK_IMAGE_VIEW_TYPE_2D_ARRAY
+      If avkImageLayerLimit(format,avkImgUsage[img])=1 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This format and usage do not support array views.") : EndIf
+    Default
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Unsupported image view type.")
+  EndSelect
   If format<>avkImgFormat[img]
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image view must match the format of its image.")
   EndIf
@@ -1802,7 +1808,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
   avkIvGen[s] = avkNextGen(avkIvGen[s])
   avkIvLive[s] = 1
   avkIvDev[s] = d
-  avkIvBaseLayer[s]=layer
+  avkIvLayerCount[s]=count : avkIvBaseLayer[s]=layer
   avkIvImage[s] = image
   avkIvImgSlot[s] = img
   avkIvInFlight[s] = 0
@@ -1811,7 +1817,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
 EndProcedure
 
 Procedure.i AnvilVkImageViewCreate(device.i,image.i,viewType.i,format.i,*out)
-  ProcedureReturn avkCreateLayerView(device,image,viewType,format,*out,0)
+  ProcedureReturn avkCreateLayerView(device,image,viewType,format,*out,0,1)
 EndProcedure
 
 Procedure.i avkViewAddress(iv.i)
@@ -1868,8 +1874,9 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   If avkRpDev[rp] <> d Or avkIvDev[iv] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateFramebuffer was given a render pass or an attachment view from a different VkDevice (Anvil code -20003, wrong parent); every object in a framebuffer must share one device.")
   EndIf
+  If layers>avkIvLayerCount[iv] Or (dv And layers>avkIvLayerCount[dv]) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If layers <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was asked for more than one layer (Anvil code -20005, layered rendering not implemented); every image here has one array layer.")
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The framebuffer backend currently renders one layer per framebuffer.")
   EndIf
   img = avkImgSlot(avkIvImage[iv])
   If img = 0 Or img <> avkIvImgSlot[iv]

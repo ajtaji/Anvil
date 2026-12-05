@@ -1,4 +1,5 @@
 ; Read all four stored samples of two instanced triangles drawn with sample mask 0x5.
 #VIP_SAMPLES = 4
 #VIP_TARGET_LAYER = 1
+#VIP_VIEW_LAYERS = 2
 XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"
