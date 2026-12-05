@@ -27,7 +27,8 @@ enum operation {
     BIND_PIPE, BIND_SET, DISPATCH_INDIRECT, BUFFER_BARRIER,
     CREATE_FENCE, DESTROY_FENCE, QUEUE_SUBMIT, WAIT_FENCE, DISPATCH_DIRECT,
     IMAGE_FORMAT, CREATE_IMAGE, DESTROY_IMAGE, IMAGE_REQUIREMENTS, BIND_IMAGE,
-    MIXED_BARRIERS, COPY_TO_IMAGE, COPY_FROM_IMAGE, BLIT_IMAGE, RESET_FENCES, IMAGE_PROGRESS
+    MIXED_BARRIERS, COPY_TO_IMAGE, COPY_FROM_IMAGE, BLIT_IMAGE, RESET_FENCES, IMAGE_PROGRESS,
+    WRITE_MAPPING_MASKED
 };
 
 struct request {
@@ -50,7 +51,9 @@ static int sock = -1;
 static uint32_t sequence, format_queries, allocations, frees, sampler_creates, sampler_destroys;
 
 static uint32_t board_images[6];
-static int has_image_progress;
+static int has_image_progress, masked_mapping_available;
+/* The fixed-size device reply advertises masked writes in its unused count. */
+enum { MASKED_MAPPING_TAG = 0x4d415031, MAPPING_MASK_BYTES = 24 };
 static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
@@ -146,6 +149,8 @@ static VkResult exchange(struct request req, void *out, size_t item_size, uint32
             return (VkResult)reply.result;
         }
         require(length <= sizeof(reply.data) && (size_t)bytes == 16 + length, "bad reply length");
+        if (req.operation == CREATE_DEVICE && reply.result == VK_SUCCESS)
+            masked_mapping_available = reply.count == MASKED_MAPPING_TAG;
         if (length)
             memcpy(out, reply.data, length);
         return (VkResult)reply.result;
@@ -318,26 +323,37 @@ static void copy_mapping(struct mapping *m, size_t start, size_t bytes, int uplo
                           .handle = (uintptr_t)m->device};
     memcpy(req.data, &m->memory, 8);
     require(start <= m->size && bytes <= m->size - start, "mapping span outside allocation");
+    if (upload && masked_mapping_available)
+        req.operation = WRITE_MAPPING_MASKED;
     size_t end = start + bytes;
     while (start < end) {
         size_t amount = end - start;
         if (upload) {
-            if (amount > sizeof(req.data) - 16)
-                amount = sizeof(req.data) - 16;
+            size_t data_offset = req.operation == WRITE_MAPPING_MASKED ? 16 + MAPPING_MASK_BYTES : 16;
+            if (amount > sizeof(req.data) - data_offset)
+                amount = sizeof(req.data) - data_offset;
             if (!memcmp(m->data + start, m->last_seen + start, amount)) {
                 start += amount;
                 continue;
             }
             /* Preserve device writes to neighboring clean bytes. */
-            while (m->data[start] == m->last_seen[start]) {
-                ++start;
-                --amount;
+            if (req.operation == WRITE_MAPPING_MASKED) {
+                uint8_t *mask = req.data + 16;
+                memset(mask, 0, MAPPING_MASK_BYTES);
+                for (size_t i = 0; i < amount; ++i)
+                    if (m->data[start + i] != m->last_seen[start + i])
+                        mask[i / 8] |= 1u << (i % 8);
+            } else {
+                while (m->data[start] == m->last_seen[start]) {
+                    ++start;
+                    --amount;
+                }
+                size_t dirty = 1;
+                while (dirty < amount && m->data[start + dirty] != m->last_seen[start + dirty])
+                    ++dirty;
+                amount = dirty;
             }
-            size_t dirty = 1;
-            while (dirty < amount && m->data[start + dirty] != m->last_seen[start + dirty])
-                ++dirty;
-            amount = dirty;
-            memcpy(req.data + 16, m->data + start, amount);
+            memcpy(req.data + data_offset, m->data + start, amount);
             ++writes;
         } else {
             if (amount > sizeof(((struct reply *)0)->data))
