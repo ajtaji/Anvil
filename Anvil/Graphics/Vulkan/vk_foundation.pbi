@@ -650,6 +650,7 @@ EndStructure
 Structure AnvilVkBackendDrawList Align #PB_Structure_AlignC
   drawCount.i
   draws.i
+  validateOnly.i       ; color-array backends can close a layer job without launching it
 EndStructure
 
 ; One closed, synchronous pipeline-build transaction. Both IR pointers name

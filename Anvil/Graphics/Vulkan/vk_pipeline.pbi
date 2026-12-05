@@ -193,6 +193,7 @@ Global Dim avkFbDepthView.i[#ANVIL_VK_MAX_FRAMEBUFFERS+1]
 Global Dim avkCbDepthTarget.AnvilVkBackendDepthTarget[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkFbViewHandle.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbW.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
+Global Dim avkFbLayers.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbH.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbInFlight.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 
@@ -282,6 +283,7 @@ Global Dim avkPipeConst.i[(#ANVIL_VK_MAX_PIPELINES + 1) * 4]
 ; One closed record plus pointer-owned payload per recorded draw. No pointer in
 ; the list aliases current command-buffer bind state, and later draws cannot
 ; overwrite earlier push, binding or sampled-image records.
+Global Dim avkFlightDrawSlot.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightDraw.AnvilVkBackendDraw[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightBinding.AnvilVkBackendBinding[(#ANVIL_VK_MAX_RECORDED_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
 Global Dim avkFlightPush.l[(#ANVIL_VK_MAX_RECORDED_DRAWS + 1) * 4]
@@ -1875,9 +1877,7 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateFramebuffer was given a render pass or an attachment view from a different VkDevice (Anvil code -20003, wrong parent); every object in a framebuffer must share one device.")
   EndIf
   If layers>avkIvLayerCount[iv] Or (dv And layers>avkIvLayerCount[dv]) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If layers <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The framebuffer backend currently renders one layer per framebuffer.")
-  EndIf
+  If layers<1 Or layers>#ANVIL_VK_MAX_COLOR_LAYERS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   img = avkImgSlot(avkIvImage[iv])
   If img = 0 Or img <> avkIvImgSlot[iv]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkCreateFramebuffer was given an image view whose image has since been destroyed or replaced (Anvil code -20004, stale image-view dependency); create a new view from the current live image first.")
@@ -1904,6 +1904,7 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   avkFbDepthView[s] = depthView
   avkFbViewHandle[s] = view
   avkFbW[s] = width
+  avkFbLayers[s]=layers
   avkFbH[s] = height
   avkFbLive[s] = 1
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_FRAMEBUFFER, s, avkFbGen[s]))
@@ -3218,19 +3219,15 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass reached an attachment image that was not created with VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT (Anvil code -20001, missing usage); framebuffer creation normally owns this refusal, and transfer usage cannot authorize rendering.")
     ProcedureReturn
   EndIf
-  k = avkCbLayerRef(c,avkIvImage[iv],img,avkIvBaseLayer[iv])
-  If k < 0
-    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); this slice retains two images per command buffer.")
-    ProcedureReturn
-  EndIf
-  ; A defined initial layout is a submission precondition even when CLEAR
-  ; replaces the pixels. Only UNDEFINED permits discarding the layout claim.
-  If avkRpInitialLayout[rp] <> #VK_IMAGE_LAYOUT_UNDEFINED
-    If avkRefClaim(c, k, avkRpInitialLayout[rp]) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdBeginRenderPass disagrees with the attachment's recorded initial layout; no render pass was begun.")
-      ProcedureReturn
+  Define layer.i
+  For layer=0 To avkFbLayers[fb]-1
+    k=avkCbLayerRef(c,avkIvImage[iv],img,avkIvBaseLayer[iv]+layer)
+    If k<0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command buffer cannot retain all framebuffer layers.") : ProcedureReturn : EndIf
+    If avkRpInitialLayout[rp]<>#VK_IMAGE_LAYOUT_UNDEFINED
+      If avkRefClaim(c,k,avkRpInitialLayout[rp])=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"An attachment layer disagrees with the render pass initial layout.") : ProcedureReturn : EndIf
     EndIf
-  EndIf
+    avkRefCur[avkRefIndex(c,k)]=avkRpFinalLayout[rp]
+  Next
   If avkRpSignature[rp]\depthFormat
     Define dv.i=avkIvSlot(avkFbDepthView[fb]), di.i, dr.i, depthIndex.i=1-avkRpColorIndex[rp]
     If avkRpColorIndex[rp]<0 : depthIndex=0 : EndIf
@@ -3279,7 +3276,10 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   avkCbFbHandle[c] = framebuffer
   avkCbRpHandle[c] = renderPass
   avkCbRpActive[c] = 1
-  avkRefCur[avkRefIndex(c, k)] = avkRpFinalLayout[rp]
+EndProcedure
+
+Procedure.i avkFullLayerRect(fb.i,w.i,h.i)
+  ProcedureReturn Bool(avkFbLayers[fb]>1 And w=avkFbW[fb] And h=avkFbH[fb])
 EndProcedure
 
 Procedure.i AnvilVkPipelinePrimitiveRestart(pipe.i)
@@ -3314,8 +3314,9 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
       If avkRecordedDraw[src]\viewportX>avkFbW[fb]-avkRecordedDraw[src]\viewportW Or avkRecordedDraw[src]\viewportY>avkFbH[fb]-avkRecordedDraw[src]\viewportH
         ProcedureReturn #ANVIL_VK_ERR_ARGS
       EndIf
-      whole=Bool(avkCbDrawCount[parent]=0 And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
-      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      If avkRecordedDraw[src]\clearBaseLayer>=avkFbLayers[fb] Or avkRecordedDraw[src]\clearLayerCount>avkFbLayers[fb]-avkRecordedDraw[src]\clearBaseLayer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      whole=Bool(avkRecordedDraw[src]\clearBaseLayer=0 And avkRecordedDraw[src]\clearLayerCount=avkFbLayers[fb] And avkCbDrawCount[parent]=0 And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
+      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
     If kind=#ANVIL_VK_RENDER_OP_DRAW
       pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
@@ -3369,9 +3370,10 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   If rp=0 Or (fb=0 And inherited=0) Or avkCbSecondaryContents[c]
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"An inline attachment clear requires a compatible active render pass.") : ProcedureReturn
   EndIf
-  If *rect\baseArrayLayer <> 0 Or *rect\layerCount <> 1
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires layer zero of the one-layer framebuffer (Anvil code -20005); no clear was recorded.")
-    ProcedureReturn
+  Define baseLayer.i=avkU32(@*rect\baseArrayLayer),layerCount.i=avkU32(@*rect\layerCount),limit.i=#ANVIL_VK_MAX_COLOR_LAYERS
+  If fb : limit=avkFbLayers[fb] : EndIf
+  If baseLayer>=limit Or layerCount<1 Or layerCount>limit-baseLayer
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The attachment clear exceeds the framebuffer layers.") : ProcedureReturn
   EndIf
   If *rect\rect\offset\x < 0 Or *rect\rect\offset\y < 0 Or *rect\rect\extent\width < 1 Or *rect\rect\extent\height < 1 Or (fb And (*rect\rect\offset\x > avkFbW[fb] - *rect\rect\extent\width Or *rect\rect\offset\y > avkFbH[fb] - *rect\rect\extent\height))
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearAttachments requires a positive rectangle entirely inside the render area (Anvil code -20001); no clear was recorded.")
@@ -3379,6 +3381,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   EndIf
   Define aspects.i=avkU32(@*attachment\aspectMask)
   If aspects & (#VK_IMAGE_ASPECT_DEPTH_BIT | #VK_IMAGE_ASPECT_STENCIL_BIT)
+    If baseLayer<>0 Or layerCount<>1 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The depth attachment has one layer.") : ProcedureReturn : EndIf
     If aspects & (~avkImageAspect(avkRpSignature[rp]\depthFormat)) : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The attachment lacks a requested clear aspect.") : ProcedureReturn : EndIf
     If avkRpSignature[rp]\depthFormat=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"No depth attachment in this subpass.") : ProcedureReturn : EndIf
     If inherited=0 And avkCbDrawCount[c]=0 And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
@@ -3407,13 +3410,13 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     alpha = avkUnorm8FromF32Bits(avkU32(*attachment + 20))
     bgra = (alpha << 24) | (red << 16) | (green << 8) | blue
   EndIf
-  If inherited=0 And avkCbDrawCount[c] = 0 And *rect\rect\offset\x = 0 And *rect\rect\offset\y = 0 And *rect\rect\extent\width = avkFbW[fb] And *rect\rect\extent\height = avkFbH[fb]
+  If inherited=0 And baseLayer=0 And layerCount=avkFbLayers[fb] And avkCbDrawCount[c] = 0 And *rect\rect\offset\x = 0 And *rect\rect\offset\y = 0 And *rect\rect\extent\width = avkFbW[fb] And *rect\rect\extent\height = avkFbH[fb]
     avkCbClearWord[c] = bgra
     avkCbLoadColor[c] = 0
     ProcedureReturn
   EndIf
   ; A secondary full clear may fold into the parent load operation on an odd target.
-  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1)
+  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkFullLayerRect(fb,*rect\rect\extent\width,*rect\rect\extent\height)=0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires even framebuffer dimensions for an ordered rectangle clear (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
@@ -3422,8 +3425,11 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires ordered hardware colour-rectangle support (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
-  If avkRecordedClearRectAppend(c, #ANVIL_VK_RENDER_OP_CLEAR_RECT, *rect\rect\offset\x, *rect\rect\offset\y, *rect\rect\extent\width, *rect\rect\extent\height, bgra,0,0) < 1
+  Define slot.i=avkRecordedClearRectAppend(c, #ANVIL_VK_RENDER_OP_CLEAR_RECT, *rect\rect\offset\x, *rect\rect\offset\y, *rect\rect\extent\width, *rect\rect\extent\height, bgra,0,0)
+  If slot<1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdClearAttachments exhausted the bounded ordered render-command pool (VkResult -1); reset the invalid command buffer.")
+  Else
+    avkRecordedDraw[slot]\clearBaseLayer=baseLayer : avkRecordedDraw[slot]\clearLayerCount=layerCount
   EndIf
 EndProcedure
 
@@ -4849,6 +4855,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     If slot < 1 Or slot > #ANVIL_VK_MAX_RECORDED_DRAWS
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded-draw link outside the bounded pool (Anvil code -20004, corrupt draw list); nothing was submitted.")
     EndIf
+    avkFlightDrawSlot[draw]=slot
     nextSlot = avkRecordedDraw[slot]\next
     If visited = count
       If slot <> avkCbDrawTail[c] Or nextSlot <> 0
@@ -4862,7 +4869,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       If (avkBackendCaps() & #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT) = 0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear without backend rectangle support (VkResult -8); nothing was submitted.")
       EndIf
-      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0)
+      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0) And avkFullLayerRect(fb,avkRecordedDraw[slot]\viewportW,avkRecordedDraw[slot]\viewportH)=0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear with unsupported odd framebuffer dimensions (VkResult -8); nothing was submitted.")
       EndIf
       If avkRecordedDraw[slot]\viewportX < 0 Or avkRecordedDraw[slot]\viewportY < 0 Or avkRecordedDraw[slot]\viewportW < 1 Or avkRecordedDraw[slot]\viewportH < 1 Or avkRecordedDraw[slot]\viewportX > avkFbW[fb] - avkRecordedDraw[slot]\viewportW Or avkRecordedDraw[slot]\viewportY > avkFbH[fb] - avkRecordedDraw[slot]\viewportH
@@ -5371,6 +5378,85 @@ Procedure.i avkDrawListSubmit()
   EndIf
   If avkFlightDrawCount <> 1 : ProcedureReturn -1 : EndIf
   ProcedureReturn avkBackendSubmitDraw(@avkFlightDraw[0])
+EndProcedure
+
+Global avkLayerDraw.AnvilVkBackendDraw
+Global avkLayerList.AnvilVkBackendDrawList
+
+Procedure.i avkValidateLayerPass(fb.i,n.i)
+  Protected iv.i=avkFbView[fb],img.i=avkIvImgSlot[iv],base.i=avkViewAddress(iv)
+  Protected layer.i,draw.i,slot.i,rc.i
+  For layer=0 To avkFbLayers[fb]-1
+    rc=avkBackendClearSupported(base+layer*avkImgLayerStride[img],avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img))
+    If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
+  Next
+  ; All layers share geometry and alignment. Geometry fetches target the
+  ; first layer, and rectangle records have no buffers, textures or pipeline.
+  avkLayerList\drawCount=1 : avkLayerList\draws=@avkLayerDraw : avkLayerList\validateOnly=1
+  For draw=0 To n-1
+    avkCopyRecordedData(@avkLayerDraw,@avkFlightDraw[draw],SizeOf(AnvilVkBackendDraw))
+    If avkLayerDraw\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
+      slot=avkFlightDrawSlot[draw]
+      If avkFullLayerRect(fb,avkLayerDraw\clearRectW,avkLayerDraw\clearRectH) : Continue : EndIf
+      avkLayerDraw\targetBase=base+avkRecordedDraw[slot]\clearBaseLayer*avkImgLayerStride[img]
+    EndIf
+    rc=avkBackendSubmitDraw(@avkLayerList)
+    If rc<>#ANVIL_VK_JOB_DONE : Break : EndIf
+  Next
+  avkLayerList\validateOnly=0
+  ProcedureReturn rc
+EndProcedure
+
+; Vertex-only pipelines rasterize on layer zero. Attachment operations apply
+; to every selected layer. Keep the description stable through asynchronous
+; completion, and resume the next operation from the queue's flight cursor.
+Procedure.i avkSubmitRenderSlice(c.i,kind.i,*more)
+  Protected fb.i=avkCbFb[c],iv.i=avkFbView[fb],img.i=avkIvImgSlot[iv],n.i,slot.i,draw.i,base.i,job.i
+  Protected layout.AnvilVkBackendTargetLayout
+  If avkFbLayers[fb]<=1
+    If kind=#ANVIL_VK_OP_DRAW_PASS : ProcedureReturn avkDrawListSubmit() : EndIf
+    ProcedureReturn avkRenderClearSubmit()
+  EndIf
+  If kind=#ANVIL_VK_OP_DRAW_PASS : n=avkFlightDrawCount : EndIf
+  If avkFlightLayer=0 And avkFlightLayerDrawIndex=0 And avkFlightLayerStarted=0
+    job=avkValidateLayerPass(fb,n)
+    If job<>#ANVIL_VK_JOB_DONE : ProcedureReturn job : EndIf
+  EndIf
+  While avkFlightLayer<avkFbLayers[fb]
+    base=avkViewAddress(iv)+avkFlightLayer*avkImgLayerStride[img]
+    While avkFlightLayerDrawIndex<n
+      draw=avkFlightLayerDrawIndex : avkFlightLayerDrawIndex=draw+1 : slot=avkFlightDrawSlot[draw]
+      If avkFlightDraw[draw]\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
+        If avkFlightLayer<avkRecordedDraw[slot]\clearBaseLayer Or avkFlightLayer>=avkRecordedDraw[slot]\clearBaseLayer+avkRecordedDraw[slot]\clearLayerCount : Continue : EndIf
+      ElseIf avkFlightLayer<>0
+        Continue
+      EndIf
+      avkCopyRecordedData(@avkLayerDraw,@avkFlightDraw[draw],SizeOf(AnvilVkBackendDraw))
+      avkLayerDraw\targetBase=base
+      If avkFlightLayerStarted : avkLayerDraw\loadColor=1 : EndIf
+      If avkLayerDraw\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And avkFullLayerRect(fb,avkLayerDraw\clearRectW,avkLayerDraw\clearRectH)
+        job=avkBackendSubmitTargetClear(base,avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img),avkLayerDraw\clearRectBgra,0,@avkLayerDraw\targetLayout)
+      Else
+        avkLayerList\drawCount=1 : avkLayerList\draws=@avkLayerDraw
+        job=avkBackendSubmitDraw(@avkLayerList)
+      EndIf
+      If job=#ANVIL_VK_JOB_DONE Or job=#ANVIL_VK_JOB_PENDING
+        avkFlightLayerStarted=1 : avkFlightBackendAttempted=1 : PokeI(*more,1)
+      EndIf
+      ProcedureReturn job
+    Wend
+    job=#ANVIL_VK_JOB_DONE
+    If avkFlightLayerStarted=0 And avkCbLoadColor[c]=0
+      avkTargetLayout(img,@layout)
+      job=avkBackendSubmitTargetClear(base,avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img),avkCbClearWord[c],0,@layout)
+      If job=#ANVIL_VK_JOB_DONE Or job=#ANVIL_VK_JOB_PENDING : avkFlightBackendAttempted=1 : EndIf
+    EndIf
+    avkFlightLayer=avkFlightLayer+1 : avkFlightLayerDrawIndex=0 : avkFlightLayerStarted=0
+    If job<>#ANVIL_VK_JOB_DONE
+      PokeI(*more,Bool(avkFlightLayer<avkFbLayers[fb])) : ProcedureReturn job
+    EndIf
+  Wend
+  ProcedureReturn #ANVIL_VK_JOB_DONE
 EndProcedure
 
 ; The address of the record the last draw was submitted with. A gate

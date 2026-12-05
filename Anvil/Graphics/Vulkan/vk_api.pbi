@@ -1090,7 +1090,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxViewportDimensions[1] = dimension
   *pProperties\limits\maxFramebufferWidth = dimension
   *pProperties\limits\maxFramebufferHeight = dimension
-  *pProperties\limits\maxFramebufferLayers = 1
+  *pProperties\limits\maxFramebufferLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
   *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
   If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X : *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT : EndIf
   *pProperties\limits\maxColorAttachments = 1

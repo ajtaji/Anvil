@@ -80,6 +80,7 @@ def main():
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
                     help="select a group of upstream indirect dispatch cases for a bounded board run")
+    ap.add_argument("--clear-layers", choices=("single_layer", "multiple_layers", "remaining_array_layers", "remaining_array_layers_twostep"), default="single_layer")
     ap.add_argument("--clear-kind", choices=("image", "attachment", "partial_attachment"), default="image")
     ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32", "r32_uint", "r32_sint",
                                                "r8g8b8a8_uint", "r8g8b8a8_sint", "a8b8g8r8_uint_pack32", "a8b8g8r8_sint_pack32"), default="r8g8b8a8_unorm")
@@ -197,7 +198,9 @@ def main():
             if args.clear_tiling != "optimal":
                 ap.error("the upstream attachment clear cases use optimal tiling")
             group = "partial_clear_color_attachment" if args.clear_kind == "partial_attachment" else "clear_color_attachment"
-        cases = [f"dEQP-VK.api.image_clearing.core.{group}.single_layer.{args.clear_format}"]
+        if args.clear_kind != "image" and args.clear_layers.startswith("remaining_"):
+            ap.error("Upstream attachment cases use single_layer or multiple_layers")
+        cases = [f"dEQP-VK.api.image_clearing.core.{group}.{args.clear_layers}.{args.clear_format}"]
     elif args.suite == "resolves":
         prefix = "dEQP-VK.api.copy_and_blit.core.resolve_image."
         cases = [prefix + name + ".4_bit" for name in

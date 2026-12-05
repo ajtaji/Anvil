@@ -2240,6 +2240,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   Wend
   If integerRects And integerDraws : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
   avkV3dProf[1] = Micros()
+  Define validateOnly.i=*list\validateOnly
   logicalDraws = *list\drawCount
   *list = avkV3dCompactDraws(*list)
   If *list = 0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#ANVIL_VK_ERR_STATE) : EndIf
@@ -2295,7 +2296,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     Wend
     ; `lastRecord` still names the live arena here. Snapshot it before any
     ; later operation can fail and before the arena is ever released.
-    If preparedDraws > 0 : avkV3dPublishLastRecord(lastRecord, AnvilVkV3dDrawLiveRecordBytes(pipe)) : EndIf
+    If preparedDraws > 0 And validateOnly=0 : avkV3dPublishLastRecord(lastRecord, AnvilVkV3dDrawLiveRecordBytes(pipe)) : EndIf
   EndIf
 
   avkV3dProf[7] = Micros() ; private shader records completed
@@ -2333,6 +2334,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     Wend
     avkV3dProf[2] = Micros()
     cacheInputRanges = avkV3dCacheIntervalCount
+    If validateOnly : avkInternalFree(arenaMem) : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
     vertexCacheRanges = avkV3dCleanCacheIntervals()
     avkV3dProf[3] = Micros()
     If vertexCacheRanges < 0
@@ -2343,6 +2345,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     EndIf
   EndIf
 
+  If validateOnly : avkInternalFree(arenaMem) : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
   oldBase = Neon_SurfaceBase()
   oldBytes = Neon_SurfaceBytes()
   oldW = Neon_SurfaceW()

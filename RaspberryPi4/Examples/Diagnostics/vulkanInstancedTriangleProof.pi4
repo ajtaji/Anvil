@@ -36,6 +36,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 #VIP_ARENA_BYTES = $01000000
 #VIP_W = 128
 #VIP_H = 128
+CompilerIf Not Defined(VIP_FB_LAYERS,#PB_Constant)
+  #VIP_FB_LAYERS=1
+CompilerEndIf
 CompilerIf Not Defined(VIP_VIEW_LAYERS,#PB_Constant)
   #VIP_VIEW_LAYERS=1
 CompilerEndIf
@@ -499,7 +502,7 @@ CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   vipDiscardViews[0]=vipView : vipDiscardViews[1]=vipDiscardView
   fbci\attachmentCount=2 : fbci\pAttachments=@vipDiscardViews[0]
 CompilerEndIf
-  fbci\width = #VIP_W : fbci\height = #VIP_H : fbci\layers = 1
+  fbci\width = #VIP_W : fbci\height = #VIP_H : fbci\layers = #VIP_FB_LAYERS
   rc = vkCreateFramebuffer(vipDev, @fbci, 0, @vipFb)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
 
@@ -1051,9 +1054,12 @@ CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   If queryRows[0]<>0 Or queryRows[1]=0 Or queryRows[2]=0 Or queryRows[3]=0 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,queryRows[2]) : EndIf
 CompilerEndIf
 CompilerIf #VIP_VIEW_LAYERS > 1
-  ; A one-layer framebuffer starts at the array view's base layer.
-  For i=0 To (#VIP_VIEW_LAYERS-1)*#VIP_W*#VIP_H*#VIP_SAMPLES-1
-    If (PeekL(imgAddr+#VIP_W*#VIP_H*#VIP_SAMPLES*4+i*4) & $FFFFFFFF)<>$A5A5A5A5 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,i) : EndIf
+  Define layerWord.i,layer.i
+  For layer=1 To #VIP_VIEW_LAYERS-1
+    layerWord=$A5A5A5A5 : If layer<#VIP_FB_LAYERS : layerWord=#VIP_CLEAR : EndIf
+    For i=0 To #VIP_W*#VIP_H*#VIP_SAMPLES-1
+      If (PeekL(imgAddr+(layer*#VIP_W*#VIP_H*#VIP_SAMPLES+i)*4) & $FFFFFFFF)<>layerWord : ProcedureReturn vipFinish(#VIP_ERR_PACKET,i) : EndIf
+    Next
   Next
 CompilerEndIf
 CompilerIf #VIP_TARGET_LAYER > 0

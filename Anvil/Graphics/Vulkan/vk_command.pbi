@@ -39,9 +39,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 ; Thus 2 * 4096 flat + 2048 textured = 10240 bounded snapshots support the
 ; full combined native quota without per-command-buffer reservations.
 XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
-#ANVIL_VK_RECORDED_DRAW_BYTES = 320
+#ANVIL_VK_RECORDED_DRAW_BYTES = 344
 
-; Exactly 320 bytes on the AArch64 ABI. Pipeline, descriptor and buffer values
+; Exactly 344 bytes on the AArch64 ABI. Pipeline, descriptor and buffer values
 ; remain generation-tagged Vulkan handles. They are deliberately not resolved
 ; to slots or addresses while recording: submission owns that later lifetime
 ; boundary. Binding count/strides and all other immutable graphics state remain
@@ -87,6 +87,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   biasSlopeBits.l
   blendConstants01.q
   blendConstants23.q
+  clearBaseLayer.l
+  clearLayerCount.l
 EndStructure
 
 #ANVIL_VK_OP_NONE = 0
@@ -307,6 +309,7 @@ Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
 Declare.i avkDrawListSubmit()
+Declare.i avkSubmitRenderSlice(c.i,kind.i,*more)
 Declare.i avkRenderClearPreflight(c.i)
 Declare avkRenderClearRetain(c.i)
 Declare avkRenderClearRelease()
@@ -465,6 +468,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearVal
   nextFree = avkRecordedDraw[s]\next
   avkRecordedDraw[s]\next = 0
   avkRecordedDraw[s]\kind = kind
+  avkRecordedDraw[s]\clearBaseLayer=0 : avkRecordedDraw[s]\clearLayerCount=1
   avkRecordedDraw[s]\indirectBuffer = 0 : avkRecordedDraw[s]\indirectOffset = 0
   avkRecordedDraw[s]\pipeline = 0 : avkRecordedDraw[s]\descriptorSet = 0
   avkRecordedDraw[s]\firstVertex = 0 : avkRecordedDraw[s]\vertexCount = 0
@@ -545,6 +549,7 @@ EndProcedure
 ; The single outstanding submission.
 Global avkFlightActive.i = 0
 Global avkFlightWaitingForEvents.i
+Global avkFlightLayer.i, avkFlightLayerDrawIndex.i, avkFlightLayerStarted.i
 Global avkFlightNextOp.i
 Global avkFlightCb.i = 0
 Global avkFlightFence.i = 0
@@ -2804,10 +2809,10 @@ EndProcedure
 XIncludeFile "Anvil/Graphics/Vulkan/vk_submit_transfer.pbi"
 
 Procedure.i avkFlightAdvance()
-  Define op.i, img.i, job.i, slot.i, i.i, layout.AnvilVkBackendTargetLayout
+  Define op.i, img.i, job.i, slot.i, i.i, more.i, layout.AnvilVkBackendTargetLayout
   avkFlightWaitingForEvents=0
   While avkFlightNextOp
-    op=avkFlightNextOp
+    op=avkFlightNextOp : more=0
     Select avkOpKind[op]
       Case #ANVIL_VK_OP_CLEAR_DEPTH
         img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
@@ -2823,17 +2828,16 @@ Procedure.i avkFlightAdvance()
         ; The transfer payload already has destination channel order.
         layout\swapRedBlue = 0
         job = avkBackendSubmitTargetClear(avkRefAddress(avkRefIndex(avkFlightCb,avkOpRef[op])), avkImgLayerBytes[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkOpColor[op], 0, @layout)
-      Case #ANVIL_VK_OP_RENDER_CLEAR
-        job = avkRenderClearSubmit()
-      Case #ANVIL_VK_OP_DRAW_PASS
+      Case #ANVIL_VK_OP_RENDER_CLEAR, #ANVIL_VK_OP_DRAW_PASS
         avkBackendRefusalCode = 0
-        job = avkDrawListSubmit()
+        job = avkSubmitRenderSlice(avkFlightCb,avkOpKind[op],@more)
         If job = #ANVIL_VK_JOB_REFUSED And avkBackendRefusalCode < 0
           job = avkBackendRefusalCode
           If avkFlightCancelAdmission() <> 0
             ProcedureReturn avkFault(job, "the graphics backend refused draw admission before launch; reservations were rolled back, the fence remains unsignalled and the command buffer may be retried.")
           EndIf
-          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "draw admission was refused before launch but the shared GPU lease could not be released; retained resources remain quarantined.")
+          avkFlightComplete(0)
+          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The queued render operation could not complete after GPU admission.")
         EndIf
         If job < 0
           avkFlightBackendAttempted = 1
@@ -2872,7 +2876,7 @@ Procedure.i avkFlightAdvance()
         job=avkFlightTransfer(avkFlightCb,avkPoolDev[avkCmdPool[avkFlightCb]],op)
         If job<0 : ProcedureReturn job : EndIf
     EndSelect
-    avkFlightNextOp=avkOpNext[op]
+    If more=0 : avkFlightNextOp=avkOpNext[op] : EndIf
     If job=#ANVIL_VK_JOB_PENDING : ProcedureReturn #VK_SUCCESS : EndIf
     If job<>#ANVIL_VK_JOB_DONE
       avkFlightBackendAttempted=1 : avkFlightComplete(0)
@@ -3968,6 +3972,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkFlightComputeScratch = blitScratch
   avkFlightActive = 1
   avkFlightCb = c
+  avkFlightLayer=0 : avkFlightLayerDrawIndex=0 : avkFlightLayerStarted=0
   avkFlightFence = f
   avkFlightSemaphoreReservation = semaphoreReservation
   avkFlightGpuLeaseHeld = leaseRequired : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0
