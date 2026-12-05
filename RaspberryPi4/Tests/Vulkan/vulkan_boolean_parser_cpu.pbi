@@ -76,6 +76,48 @@ Procedure.i BPBuild(lanes.i, integerCompare.i)
   vtpIns(56,0)
   ProcedureReturn vtpN*4
 EndProcedure
+Procedure BPOutputBranch()
+  Protected bytes.i=vtpBuildConditionalFs()
+  Protected rc.i,at.i,word.i,i.i,mergeWord.i,branchWord.i,storeWord.i
+  Protected *n.AvkIrNode
+  rc=avkSpvWalk(@vtpFsB[0],bytes,1) : BPCheck(rc,0)
+  If rc<>0 : ProcedureReturn : EndIf
+  BPCheck(Bool(AnvilVkSpirvRecordWordCount()<>bytes/4),0)
+  For i=0 To bytes/4-1
+    rc=AnvilVkSpirvRecordWordRead(i,@word)
+    If rc<>0 Or word<>(vtpFsB[i] & $FFFFFFFF) : Break : EndIf
+  Next
+  BPCheck(Bool(i<>bytes/4),0)
+  rc=AnvilVkSpirvIrAdapt(@bpStore) : BPCheck(rc,0)
+  If rc<>0 : ProcedureReturn : EndIf
+  *n=avkIrFindNode(@bpStore\module,22)
+  If *n=0 : BPCheck(0,1) : ProcedureReturn : EndIf
+  BPCheck(*n\kind,#ANVIL_IR_OP_BRANCH_SELECT) : BPCheck(*n\sourceOpcode,#SpvOpBranchConditional)
+  BPCheck(*n\resultType,4) : BPCheck(*n\operand0,17) : BPCheck(*n\operand1,20) : BPCheck(*n\operand2,15)
+  at=5
+  While at<bytes/4
+    word=vtpFsB[at] & $FFFF
+    If word=#SpvOpSelectionMerge : mergeWord=at : EndIf
+    If word=#SpvOpBranchConditional : branchWord=at : EndIf
+    If word=#SpvOpStore : storeWord=at : EndIf
+    at=at+((vtpFsB[at] & $FFFFFFFF)>>16)
+  Wend
+  ; Reverse the condition edges without rearranging the physical block order.
+  vtpFsB[branchWord+2]=19 : vtpFsB[branchWord+3]=18
+  BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),0) : BPCheck(AnvilVkSpirvIrAdapt(@bpStore),0)
+  *n=avkIrFindNode(@bpStore\module,22)
+  If *n=0 : BPCheck(0,1) : ProcedureReturn : EndIf
+  BPCheck(*n\operand1,15) : BPCheck(*n\operand2,20)
+  vtpFsB[branchWord+1]=11 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  vtpBuildConditionalFs() : vtpFsB[branchWord+3]=18 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  vtpBuildConditionalFs() : vtpFsB[mergeWord+1]=18 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  vtpBuildConditionalFs() : vtpFsB[storeWord+1]=7 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  vtpBuildConditionalFs() : vtpFsB[storeWord+2]=13 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  vtpBuildConditionalFs() : vtpFsB[storeWord+4]=10 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  vtpBuildConditionalFs() : vtpFsB[storeWord-1]=8 : BPCheck(avkSpvWalk(@vtpFsB[0],bytes,1),-20005)
+  BPCheck(AnvilVkSpirvRecordsValid(),0)
+EndProcedure
+
 Procedure.i Main(services.i)
   Protected i.i,lanes.i,bytes.i,rc.i,saved.i
   Protected *n.AvkIrNode
@@ -146,6 +188,7 @@ Procedure.i Main(services.i)
     BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20005)
     bpWords[bpLess]=(4<<16)|170 : BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
   Next
+  BPOutputBranch()
   BPDone:
   PokeI($E1C00008,bpChecks) : PokeI($E1C00010,bpFailed)
   ProcedureReturn bpFailed

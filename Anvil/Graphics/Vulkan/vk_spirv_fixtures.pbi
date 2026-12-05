@@ -88,7 +88,11 @@ Global vtpN.i = 0
 #VTP_OpSelect = 169
 #VTP_OpIEqual = 170
 #VTP_OpINotEqual = 171
+#VTP_OpFOrdGreaterThan = 186
+#VTP_OpSelectionMerge = 247
 #VTP_OpLabel = 248
+#VTP_OpBranch = 249
+#VTP_OpBranchConditional = 250
 #VTP_OpReturn = 253
 
 #VTP_CapShader = 1
@@ -456,9 +460,9 @@ EndProcedure
 ;      layout(location = 0) out vec4 outColour;
 ;      void main() { outColour = vColour; }
 ; ----------------------------------------------------------------------
-Procedure.i vtpEmitFsB(integerCompare.i)
+Procedure vtpFsBHeader(bound.i)
   vtpBuf = @vtpFsB[0]
-  If integerCompare : vtpHeader(35) : Else : vtpHeader(12) : EndIf
+  vtpHeader(bound)
   vtpIns(#VTP_OpCapability, 1) : vtpW(#VTP_CapShader)
   vtpIns(#VTP_OpMemoryModel, 2) : vtpW(#VTP_AddrLogical) : vtpW(#VTP_MemGLSL450)
   vtpIns(#VTP_OpEntryPoint, 6) : vtpW(#VTP_EmFragment) : vtpW(9) : vtpW(#VTP_NAME0) : vtpW(#VTP_NAME1) : vtpW(7) : vtpW(8)
@@ -473,6 +477,10 @@ Procedure.i vtpEmitFsB(integerCompare.i)
   vtpIns(#VTP_OpTypePointer, 3) : vtpW(6) : vtpW(#VTP_ScOutput) : vtpW(4)
   vtpIns(#VTP_OpVariable, 3) : vtpW(5) : vtpW(7) : vtpW(#VTP_ScInput)
   vtpIns(#VTP_OpVariable, 3) : vtpW(6) : vtpW(8) : vtpW(#VTP_ScOutput)
+EndProcedure
+
+Procedure.i vtpEmitFsB(integerCompare.i)
+  If integerCompare : vtpFsBHeader(35) : Else : vtpFsBHeader(12) : EndIf
   If integerCompare
     vtpIns(#VTP_OpTypeInt,3) : vtpW(12) : vtpW(32) : vtpW(1)
     vtpIns(#VTP_OpTypeInt,3) : vtpW(13) : vtpW(32) : vtpW(0)
@@ -509,6 +517,34 @@ Procedure.i vtpEmitFsB(integerCompare.i)
   vtpIns(#VTP_OpReturn, 0)
   vtpIns(#VTP_OpFunctionEnd, 0)
   ProcedureReturn vtpN * 4
+EndProcedure
+
+; The false arm is stored first in the instruction stream. The incoming red
+; channel chooses the edge: copy the varying if positive, otherwise write blue.
+Procedure.i vtpBuildConditionalFs()
+  vtpFsBHeader(23)
+  vtpIns(#VTP_OpTypeBool,1) : vtpW(12)
+  vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(13) : vtpW(0)
+  vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(14) : vtpW(#VTP_SPV_F_ONE)
+  vtpIns(#VTP_OpConstantComposite,6) : vtpW(4) : vtpW(15) : vtpW(13) : vtpW(13) : vtpW(14) : vtpW(14)
+  vtpIns(#VTP_OpFunction,4) : vtpW(1) : vtpW(9) : vtpW(0) : vtpW(2)
+  vtpIns(#VTP_OpLabel,1) : vtpW(10)
+  vtpIns(#VTP_OpLoad,3) : vtpW(4) : vtpW(11) : vtpW(7)
+  vtpIns(#VTP_OpCompositeExtract,4) : vtpW(3) : vtpW(16) : vtpW(11) : vtpW(0)
+  vtpIns(#VTP_OpFOrdGreaterThan,4) : vtpW(12) : vtpW(17) : vtpW(16) : vtpW(13)
+  vtpIns(#VTP_OpSelectionMerge,2) : vtpW(22) : vtpW(0)
+  vtpIns(#VTP_OpBranchConditional,5) : vtpW(17) : vtpW(18) : vtpW(19) : vtpW(2) : vtpW(1)
+  vtpIns(#VTP_OpLabel,1) : vtpW(19)
+  vtpIns(#VTP_OpStore,2) : vtpW(8) : vtpW(15)
+  vtpIns(#VTP_OpBranch,1) : vtpW(22)
+  vtpIns(#VTP_OpLabel,1) : vtpW(18)
+  vtpIns(#VTP_OpLoad,3) : vtpW(4) : vtpW(20) : vtpW(7)
+  vtpIns(#VTP_OpStore,2) : vtpW(8) : vtpW(20)
+  vtpIns(#VTP_OpBranch,1) : vtpW(22)
+  vtpIns(#VTP_OpLabel,1) : vtpW(22)
+  vtpIns(#VTP_OpReturn,0)
+  vtpIns(#VTP_OpFunctionEnd,0)
+  ProcedureReturn vtpN*4
 EndProcedure
 
 Procedure.i vtpBuildFsB()

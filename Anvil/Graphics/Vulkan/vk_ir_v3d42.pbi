@@ -494,7 +494,8 @@ EndProcedure
 Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
   Protected lanes.i,first.i,k.i,id.i,rc.i,a.i,b.i,c.i,temp.i,ci.i
   Protected compareOp.i=#V3DQ_A_FCMP,pushFlag.i=#V3DQ_PF_PUSHN,trueCond.i=#V3DQ_COND_IFA
-  If *n\kind=#ANVIL_IR_OP_SELECT
+  Protected selectValue.i=Bool(*n\kind=#ANVIL_IR_OP_SELECT Or *n\kind=#ANVIL_IR_OP_BRANCH_SELECT)
+  If selectValue
     lanes=avkIrSelectableLanes(*m,*n\resultType)
   Else
     lanes=avkIrBoolLanes(*m,*n\resultType)
@@ -511,7 +512,7 @@ Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
       If rc<>0 : ProcedureReturn rc : EndIf
     EndIf
     If avk42Count[id]<>lanes
-      If *n\kind<>#ANVIL_IR_OP_SELECT Or k<>0 Or avk42Count[id]<>1
+      If selectValue=0 Or k<>0 Or avk42Count[id]<>1
         ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED,*n\sourceId,*n\sourceOpcode,5)
       EndIf
     EndIf
@@ -520,11 +521,11 @@ Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
   If first<0 : ProcedureReturn first : EndIf
   For k=0 To lanes-1
     ci=k
-    If *n\kind=#ANVIL_IR_OP_SELECT And avk42Count[*n\operand0]=1 : ci=0 : EndIf
+    If selectValue And avk42Count[*n\operand0]=1 : ci=0 : EndIf
     a=avk42Reg[*n\operand0*4+ci] : b=avk42Reg[*n\operand1*4+k]
     If *n\kind=#ANVIL_IR_OP_LOGICAL_OR
       rc=V3dQpuAdd2(#V3DQ_A_OR,first+k,0,#V3DQ_MUX_A,#V3DQ_MUX_B,a,b)
-    ElseIf *n\kind=#ANVIL_IR_OP_SELECT
+    ElseIf selectValue
       c=avk42Reg[*n\operand2*4+k]
       V3dQpuReset()
       V3dQpuAdd(#V3DQ_A_OR,#V3DQ_WADDR_NOP,1,#V3DQ_MUX_A,#V3DQ_MUX_A)
@@ -1147,7 +1148,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
       avk42Count[*n\sourceId] = *n\operandCount
     ElseIf *n\kind = #ANVIL_IR_OP_FADD Or *n\kind = #ANVIL_IR_OP_FMUL Or *n\kind = #ANVIL_IR_OP_FSUB Or *n\kind = #ANVIL_IR_OP_VECTOR_SCALE
       rc = avk42EmitArithmetic(*m, *n)
-    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT
+    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT Or *n\kind=#ANVIL_IR_OP_BRANCH_SELECT
       rc=avk42EmitLogical(*m,*n)
     ElseIf *n\kind = #ANVIL_IR_OP_SMOOTHSTEP
       rc=avk42EmitSmoothStep(*m,*n)

@@ -1,4 +1,6 @@
 ; Compare mixed signed and unsigned high-bit integers in a fragment shader.
 ; The four selected color channels exercise both outcomes of both comparisons.
 #VIP_INTEGER_COMPARE = 1
+#VIP_FIRST_PIXEL = $FFFF00FF
+#VIP_SECOND_PIXEL = $FF0000FF
 XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

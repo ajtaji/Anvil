@@ -165,6 +165,7 @@ EndProcedure
 #ANVIL_IR_OP_SELECT            = 19
 #ANVIL_IR_OP_IEQUAL            = 20
 #ANVIL_IR_OP_INOT_EQUAL        = 21
+#ANVIL_IR_OP_BRANCH_SELECT     = 22 ; scalar control predicate selects the whole value
 
 ; Source opcode values from the Khronos grammar, retained in every record.
 #ANVIL_IR_SPV_TYPE_VOID = 19
@@ -197,6 +198,7 @@ EndProcedure
 #ANVIL_IR_SPV_FMUL = 133
 #ANVIL_IR_SPV_DOT = 148
 #ANVIL_IR_SPV_VECTOR_SCALE = 142
+#ANVIL_IR_SPV_BRANCH_CONDITIONAL = 250
 #ANVIL_IR_SPV_IEQUAL = 170
 #ANVIL_IR_SPV_INOT_EQUAL = 171
 #ANVIL_IR_SPV_FORD_LESS = 184
@@ -489,6 +491,7 @@ Procedure.i avkIrExpectedNodeOpcode(kind.i)
   If kind = #ANVIL_IR_OP_FORD_LESS : ProcedureReturn #ANVIL_IR_SPV_FORD_LESS : EndIf
   If kind = #ANVIL_IR_OP_FORD_GREATER : ProcedureReturn #ANVIL_IR_SPV_FORD_GREATER : EndIf
   If kind = #ANVIL_IR_OP_LOGICAL_OR : ProcedureReturn #ANVIL_IR_SPV_LOGICAL_OR : EndIf
+  If kind = #ANVIL_IR_OP_BRANCH_SELECT : ProcedureReturn #ANVIL_IR_SPV_BRANCH_CONDITIONAL : EndIf
   If kind = #ANVIL_IR_OP_SELECT : ProcedureReturn #ANVIL_IR_SPV_SELECT : EndIf
   If kind = #ANVIL_IR_OP_LOAD : ProcedureReturn #ANVIL_IR_SPV_LOAD : EndIf
   If kind = #ANVIL_IR_OP_ACCESS_CHAIN : ProcedureReturn #ANVIL_IR_SPV_ACCESS_CHAIN : EndIf
@@ -1110,7 +1113,7 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
       If avkIrValueType(*m,*n\operand0)<>*n\resultType Or avkIrValueType(*m,*n\operand1)<>*n\resultType
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
       EndIf
-    ElseIf *n\kind = #ANVIL_IR_OP_SELECT
+    ElseIf *n\kind = #ANVIL_IR_OP_SELECT Or *n\kind = #ANVIL_IR_OP_BRANCH_SELECT
       If *n\sourceId=0 Or *n\operandCount<>3 Or *n\literalCount<>0
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
       EndIf
@@ -1119,7 +1122,9 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
       If lanes<1 Or valueType<1 Or avkIrValueType(*m,*n\operand1)<>*n\resultType Or avkIrValueType(*m,*n\operand2)<>*n\resultType
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
       EndIf
-      If valueType<>lanes
+      If *n\kind=#ANVIL_IR_OP_BRANCH_SELECT
+        If valueType<>1 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i) : EndIf
+      ElseIf valueType<>lanes
         If valueType<>1 Or (*m\sourceVersion<>0 And *m\sourceVersion<$00010400)
           ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
         EndIf

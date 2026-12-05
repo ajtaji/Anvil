@@ -113,6 +113,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_SPV_REC_BLOCK       = 8
 #ANVIL_SPV_REC_NODE        = 9
 #ANVIL_SPV_REC_END         = 10
+#ANVIL_SPV_REC_CONTROL     = 11
 
 ; ----------------------------------------------------------------------
 ;  Opcodes. Only the ones this file names are listed; the rest are
@@ -599,7 +600,7 @@ Procedure.i avkSpvRefuseOpcode(op.i)
     ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an integer arithmetic or conversion opcode - OpIAdd, OpISub, OpIMul, OpConvertFToU, OpConvertFToS, OpConvertSToF or OpConvertUToF (Anvil code -20005, unsupported instruction); the only integers this slice understands are the literal indices of an access chain and a composite extract.")
   EndIf
   If op = #SpvOpBranch Or op = #SpvOpBranchConditional Or op = #SpvOpSelectionMerge Or op = #SpvOpLoopMerge Or op = #SpvOpKill Or op = #SpvOpUnreachable
-    ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused a control-flow opcode - OpBranch, OpBranchConditional, OpSelectionMerge, OpLoopMerge, OpKill or OpUnreachable (Anvil code -20005, unsupported instruction); an accepted shader is one basic block ending in OpReturn, because there is no block ordering, no phi and no discard in this slice.")
+    ProcedureReturn avkSpvRefuse(op, "The graphics front end supports a terminal conditional whose two arms store to the same output and jump to a shared return block (Anvil code -20005, unsupported control flow).")
   EndIf
   If op = #SpvOpFunctionCall Or op = #SpvOpFunctionParameter
     ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpFunctionCall or OpFunctionParameter (Anvil code -20005, unsupported instruction); an accepted module holds exactly one function, the entry point, and it takes no parameters. Inline every helper before compiling to SPIR-V.")
@@ -1919,6 +1920,87 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Declare.i avkSpvRetain(*words, at.i, count.i, op.i)
 
+; Accept a terminal structured selection when each arm writes the same output.
+; A plain shader Input load has no side effects and may execute in both arms.
+; Other reads, memory operands, extra stores and escaping values need real CFG
+; lowering. Keep every source instruction in the public record and word stream.
+Procedure.i avkSpvExact(*code,words.i,at.i,op.i,count.i)
+  If at<0 Or at+count>words : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(avkSpvWord(*code,at)=((count<<16)|op))
+EndProcedure
+
+Procedure.i avkSpvKeepControl(*code,at.i,count.i,op.i)
+  Protected rc.i=avkSpvRetain(*code,at,count,op)
+  If rc=0
+    spvRecords[spvRecordCount-1]\section=#ANVIL_SPV_REC_CONTROL
+    spvInstructions=spvInstructions+1
+  EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i avkSpvOutputSelection(*code,words.i,start.i)
+  Protected at.i=start,merge.i,yes.i,no.i,condition.i,arm.i,label.i,firstLabel.i
+  Protected dest.i,value.i,output.i,firstLoad.i,loadId.i,pointer.i,wc.i=4,rc.i
+  If avkSpvExact(*code,words,at,#SpvOpSelectionMerge,3)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpSelectionMerge) : EndIf
+  merge=avkSpvWord(*code,at+1)
+  If avkSpvIdOk(merge)=0 Or avkSpvWord(*code,at+2)>2 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpSelectionMerge) : EndIf
+  rc=avkSpvKeepControl(*code,at,3,#SpvOpSelectionMerge) : If rc<>0 : ProcedureReturn rc : EndIf
+  at=at+3
+  If avkSpvExact(*code,words,at,#SpvOpBranchConditional,wc)=0
+    wc=6
+    If avkSpvExact(*code,words,at,#SpvOpBranchConditional,wc)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  EndIf
+  condition=avkSpvWord(*code,at+1) : yes=avkSpvWord(*code,at+2) : no=avkSpvWord(*code,at+3)
+  If avkSpvIdOk(condition)=0 Or avkSpvIdOk(yes)=0 Or avkSpvIdOk(no)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  If spvKind[condition]<>#ANVIL_SPV_K_CONST And spvKind[condition]<>#ANVIL_SPV_K_VALUE : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  If avkSpvBoolLanes(spvValueType[condition])<>1 Or yes=no Or yes=merge Or no=merge : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  rc=avkSpvKeepControl(*code,at,wc,#SpvOpBranchConditional) : If rc<>0 : ProcedureReturn rc : EndIf
+  at=at+wc
+  For arm=0 To 1
+    If avkSpvExact(*code,words,at,#SpvOpLabel,2)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+    label=avkSpvWord(*code,at+1)
+    If label<>yes And label<>no : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+    If label=firstLabel Or spvKind[label]<>#ANVIL_SPV_K_NONE : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+    If arm=0 : firstLabel=label : EndIf
+    spvKind[label]=#ANVIL_SPV_K_LABEL
+    rc=avkSpvKeepControl(*code,at,2,#SpvOpLabel) : If rc<>0 : ProcedureReturn rc : EndIf
+    at=at+2
+    If avkSpvExact(*code,words,at,#SpvOpLoad,4)
+      loadId=avkSpvWord(*code,at+2) : pointer=avkSpvWord(*code,at+3)
+      If avkSpvIdOk(loadId)=0 Or avkSpvIdOk(pointer)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLoad) : EndIf
+      If spvKind[loadId]<>#ANVIL_SPV_K_NONE Or spvKind[pointer]<>#ANVIL_SPV_K_VARIABLE Or spvTypeStorage[pointer]<>#SpvStorageClassInput Or spvValueType[pointer]<>avkSpvWord(*code,at+1) : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLoad) : EndIf
+      rc=avkSpvDecl(*code,at,4,#SpvOpLoad,1) : If rc<>0 : ProcedureReturn rc : EndIf
+      rc=avkSpvRetain(*code,at,4,#SpvOpLoad) : If rc<>0 : ProcedureReturn rc : EndIf
+      If arm=0 : firstLoad=loadId : EndIf
+      spvInstructions=spvInstructions+1 : at=at+4
+    EndIf
+    If avkSpvExact(*code,words,at,#SpvOpStore,3)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpStore) : EndIf
+    dest=avkSpvWord(*code,at+1) : value=avkSpvWord(*code,at+2)
+    If avkSpvIdOk(dest)=0 Or avkSpvIdOk(value)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpStore) : EndIf
+    If spvKind[dest]<>#ANVIL_SPV_K_VARIABLE Or spvTypeStorage[dest]<>#SpvStorageClassOutput Or spvDecLocation[dest]<0 Or spvDecBuiltIn[dest]<>-1 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpStore) : EndIf
+    If spvKind[value]<>#ANVIL_SPV_K_VALUE And spvKind[value]<>#ANVIL_SPV_K_CONST : ProcedureReturn avkSpvRefuseOpcode(#SpvOpStore) : EndIf
+    If spvValueType[value]<>spvValueType[dest] Or (arm=1 And (dest<>output Or value=firstLoad)) : ProcedureReturn avkSpvRefuseOpcode(#SpvOpStore) : EndIf
+    output=dest
+    ; Publish the interface once; the adapter supplies its selected value.
+    If arm=0
+      rc=avkSpvDecl(*code,at,3,#SpvOpStore,1) : If rc<>0 : ProcedureReturn rc : EndIf
+      spvPlanVarySrc[spvPlanVaryCount-1]=merge
+    EndIf
+    rc=avkSpvKeepControl(*code,at,3,#SpvOpStore) : If rc<>0 : ProcedureReturn rc : EndIf
+    at=at+3
+    If avkSpvExact(*code,words,at,#SpvOpBranch,2)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranch) : EndIf
+    If avkSpvWord(*code,at+1)<>merge : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranch) : EndIf
+    rc=avkSpvKeepControl(*code,at,2,#SpvOpBranch) : If rc<>0 : ProcedureReturn rc : EndIf
+    at=at+2
+  Next
+  If avkSpvExact(*code,words,at,#SpvOpLabel,2)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+  If avkSpvWord(*code,at+1)<>merge Or spvKind[merge]<>#ANVIL_SPV_K_NONE : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+  If avkSpvExact(*code,words,at+2,#SpvOpReturn,1)=0 Or avkSpvExact(*code,words,at+3,#SpvOpFunctionEnd,1)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpSelectionMerge) : EndIf
+  spvKind[merge]=#ANVIL_SPV_K_LABEL
+  rc=avkSpvKeepControl(*code,at,2,#SpvOpLabel) : If rc<>0 : ProcedureReturn rc : EndIf
+  ProcedureReturn at+2
+EndProcedure
+
 Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
   Define words.i
   Define at.i
@@ -1998,6 +2080,13 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
       If op = #SpvOpFunctionEnd And (inFunction = 0 Or inBlock = 0 Or blockReturned = 0)
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V IR walk refused OpFunctionEnd before the sole block's OpReturn terminator (Anvil code -20005, unsupported function order); an exactly representable function ends only after its block.")
       EndIf
+    EndIf
+    If irMode<>0 And op=#SpvOpSelectionMerge
+      If inBlock=0 Or blockReturned : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      rc=avkSpvOutputSelection(*code,words,at)
+      If rc<0 : ProcedureReturn rc : EndIf
+      at=rc
+      Continue
     EndIf
     rc = avkSpvDecl(*code, at, count, op, irMode)
     If rc <> #ANVIL_VK_OK : ProcedureReturn rc : EndIf
@@ -2397,6 +2486,13 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\literalCount=1:*r\literal0=avkSpvWord(*words,at+3)
     Case #SpvOpFunction
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=1:*r\id0=avkSpvWord(*words,at+4):*r\literalCount=1:*r\literal0=avkSpvWord(*words,at+3)
+    Case #SpvOpBranchConditional
+      *r\idCount=3 : *r\id0=avkSpvWord(*words,at+1) : *r\id1=avkSpvWord(*words,at+2) : *r\id2=avkSpvWord(*words,at+3)
+      If count=6 : *r\literalCount=2 : *r\literal0=avkSpvWord(*words,at+4) : *r\literal1=avkSpvWord(*words,at+5) : EndIf
+    Case #SpvOpSelectionMerge
+      *r\idCount=1 : *r\id0=avkSpvWord(*words,at+1) : *r\literalCount=1 : *r\literal0=avkSpvWord(*words,at+2)
+    Case #SpvOpBranch
+      *r\idCount=1 : *r\id0=avkSpvWord(*words,at+1)
     Case #SpvOpLabel
       *r\sourceId=avkSpvWord(*words,at+1)
     Case #SpvOpLoad

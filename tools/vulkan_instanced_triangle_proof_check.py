@@ -18,7 +18,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
-          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False) -> tuple[int, int]:
+          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -29,6 +29,8 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
             f"payload failed: status={w[1]} phase={w[2]} detail=0x{w[3]:08X} native=0x{w[4]:08X}"
         )
     pixels = PIXELS
+    if conditional_output:
+        pixels = (RED,) * 2 + (0xFF0000FF,) * 2 + (CLEAR,) * 4
     if integer_compare:
         pixels = (0xFFFF00FF,) * 2 + (0xFF0000FF,) * 2 + (CLEAR,) * 4
     if norm8:
@@ -88,8 +90,12 @@ def main() -> int:
     parser.add_argument("--half-float", action="store_true", help="verify four binary16 vertex formats and RGB alpha fill")
     parser.add_argument("--tiled-rgba", action="store_true", help="check optimal RGBA8 storage and a preserving second pass")
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')
+    parser.add_argument('--conditional-output', action='store_true', help='check the true and false fragment branch colors')
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output)
+    if args.conditional_output:
+        print(f'PASS: conditional fragment stores produced red and blue instances, {elapsed} us')
+        return 0
     if args.integer_compare:
         print(f'PASS: integer comparison produced magenta and blue instances, {elapsed} us')
         return 0
