@@ -170,7 +170,22 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier(VkCommandBuffer cmd, VkPipelineS
         uint32_t nbuf, const VkBufferMemoryBarrier *b, uint32_t nimg, const VkImageMemoryBarrier *images)
 {
     (void)mem;
-    (void)images;
+    if (nimg) {
+        struct request req = {.operation = MIXED_BARRIERS, .handle = TOKEN(cmd),
+                              .a = src, .b = dst, .c = flags, .d = nbuf, .reserved = nimg};
+        size_t offset = nbuf * sizeof(*b);
+        require(!nmem && nbuf <= 1 && nimg <= 2 && images &&
+                offset + nimg * sizeof(*images) <= sizeof(req.data), "barrier array too large");
+        if (nbuf) {
+            require(b && !b->pNext, "unsupported buffer barrier chain");
+            memcpy(req.data, b, offset);
+        }
+        for (uint32_t i = 0; i < nimg; ++i)
+            require(!images[i].pNext, "unsupported image barrier chain");
+        memcpy(req.data + offset, images, nimg * sizeof(*images));
+        exchange(req, NULL, 0, NULL);
+        return;
+    }
     require(!nmem && !nimg && nbuf == 1 && b && b->sType == VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER &&
             !b->pNext, "unsupported pipeline barrier");
     compute_call(BUFFER_BARRIER, TOKEN(cmd), NULL, 0, WORDS(src, dst, flags, b->srcAccessMask,

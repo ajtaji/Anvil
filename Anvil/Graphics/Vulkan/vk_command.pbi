@@ -1851,7 +1851,9 @@ Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBeginCommandBuffer was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); wait on the submission's fence with vkWaitForFences before recording into it again.")
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_INITIAL
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBeginCommandBuffer was called on a command buffer that is not in the initial state (Anvil code -20004, wrong command buffer state); reset it with vkResetCommandBuffer, or reset its pool, before recording into it again.")
+    If avkCmdState[c] = #ANVIL_VK_CB_RECORDING Or (avkPoolFlags[avkCmdPool[c]] & #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "Implicit command buffer reset requires an individual-reset pool and a completed command buffer.")
+    EndIf
   EndIf
   If (flags & (~(#VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT | #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT))) <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
@@ -2198,25 +2200,14 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a subresource range that is not the whole image (Anvil code -20005, unsupported subresource range); every image Anvil creates has one mip level and one array layer, so the range must start at zero and cover one of each.")
     ProcedureReturn
   EndIf
-  ; The dependency that makes a following clear correct. A transition into
-  ; TRANSFER_DST_OPTIMAL whose destination scope does not include the
-  ; transfer stage and a transfer write is the classic silently-wrong
-  ; barrier, so it is refused rather than recorded.
-  If newLayout = #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-    If (dstAccessMask & (#VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_MEMORY_WRITE_BIT)) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier transitions an image into VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL without making transfer writes visible (Anvil code -20001, incomplete dependency); dstAccessMask must include VK_ACCESS_TRANSFER_WRITE_BIT for the transfer that follows the transition.")
-      ProcedureReturn
-    EndIf
-    If (dstStageMask & (#VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier transitions an image into VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL but its destination stage does not include the transfer stage (Anvil code -20001, incomplete dependency); dstStageMask must include VK_PIPELINE_STAGE_TRANSFER_BIT so the transition is ordered before the transfer.")
-      ProcedureReturn
-    EndIf
+  ; An image layout transition can have an empty destination access scope.
+  ; Each memory dependency in an array has its own access masks, even when
+  ; the command's stage masks also include stages used by sibling barriers.
+  If (dstAccessMask & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT)=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Transfer access in an image barrier requires the transfer stage.") : ProcedureReturn
   EndIf
-  If (dstStageMask & #VK_PIPELINE_STAGE_HOST_BIT) <> 0
-    If (dstAccessMask & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT | #VK_ACCESS_MEMORY_READ_BIT | #VK_ACCESS_MEMORY_WRITE_BIT)) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier names the host stage in its destination scope but no host access (Anvil code -20001, incomplete dependency); a barrier that exists so the processor can read the pixels must include VK_ACCESS_HOST_READ_BIT.")
-      ProcedureReturn
-    EndIf
+  If (dstAccessMask & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_HOST_BIT)=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Host access in an image barrier requires the host stage.") : ProcedureReturn
   EndIf
   k = avkCbRef(c, image, s)
   If k < 0

@@ -765,6 +765,13 @@ EndProcedure
 ;  a9f412a6; keeping the former argument-record surrogate here would now
 ;  make this API needlessly source-incompatible with Vulkan.
 ; ----------------------------------------------------------------------
+Procedure.i avkHostTransferAccess(stages.i,access.i)
+  If (access & (~(#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT))) <> 0 : ProcedureReturn 0 : EndIf
+  If (access & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT)) And (stages & #VK_PIPELINE_STAGE_HOST_BIT)=0 : ProcedureReturn 0 : EndIf
+  If (access & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (stages & #VK_PIPELINE_STAGE_TRANSFER_BIT)=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn 1
+EndProcedure
+
 Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, dependencyFlags.i, memoryBarrierCount.i, *pMemoryBarriers, bufferMemoryBarrierCount.i, *pBufferMemoryBarriers, imageMemoryBarrierCount.i, *pImageMemoryBarriers.VkImageMemoryBarrier)
   Define c.i
   Define i.i
@@ -828,7 +835,7 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "transfer-scoped global and buffer barriers require a command buffer outside a render pass (Anvil code -20005, unsupported render-pass dependency).")
       ProcedureReturn
     EndIf
-    If (srcStageMask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT))) <> 0 Or (dstStageMask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT))) <> 0
+    If (srcStageMask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT))) <> 0 Or (dstStageMask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT))) <> 0
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "global and buffer memory barriers currently synchronize only the ordered transfer stage (Anvil code -20005, unsupported stage scope).")
       ProcedureReturn
     EndIf
@@ -845,12 +852,8 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier has a VkMemoryBarrier with the wrong sType (Anvil code -20001, invalid argument).")
       ProcedureReturn
     EndIf
-    If *memory\pNext <> 0 Or ((*memory\srcAccessMask | *memory\dstAccessMask) & (~(#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT))) <> 0
-      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "the global memory barrier requests an extension or access outside Anvil's ordered transfer path (Anvil code -20005, unsupported dependency).")
-      ProcedureReturn
-    EndIf
-    If (*memory\srcAccessMask <> 0 And (srcStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT) = 0) Or (*memory\dstAccessMask <> 0 And (dstStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT) = 0)
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "a global transfer access must name the transfer stage in the matching pipeline stage mask (Anvil code -20001, incomplete dependency).")
+    If *memory\pNext <> 0 Or avkHostTransferAccess(srcStageMask,*memory\srcAccessMask)=0 Or avkHostTransferAccess(dstStageMask,*memory\dstAccessMask)=0
+      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A host or transfer memory dependency names an unsupported access or stage.")
       ProcedureReturn
     EndIf
     i = i + 1
@@ -862,12 +865,8 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier has a VkBufferMemoryBarrier with the wrong sType (Anvil code -20001, invalid argument).")
       ProcedureReturn
     EndIf
-    If *bufferBarrier\pNext <> 0 Or ((*bufferBarrier\srcAccessMask | *bufferBarrier\dstAccessMask) & (~(#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT))) <> 0
-      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "the buffer memory barrier requests an extension or access outside Anvil's ordered transfer path (Anvil code -20005, unsupported dependency).")
-      ProcedureReturn
-    EndIf
-    If (*bufferBarrier\srcAccessMask <> 0 And (srcStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT) = 0) Or (*bufferBarrier\dstAccessMask <> 0 And (dstStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT) = 0)
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "a buffer transfer access must name the transfer stage in the matching pipeline stage mask (Anvil code -20001, incomplete dependency).")
+    If *bufferBarrier\pNext <> 0 Or avkHostTransferAccess(srcStageMask,*bufferBarrier\srcAccessMask)=0 Or avkHostTransferAccess(dstStageMask,*bufferBarrier\dstAccessMask)=0
+      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A host or transfer memory dependency names an unsupported access or stage.")
       ProcedureReturn
     EndIf
     If Not (((*bufferBarrier\srcQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED And (*bufferBarrier\dstQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED) Or (*bufferBarrier\srcQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY And *bufferBarrier\dstQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY))

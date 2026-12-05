@@ -16,13 +16,15 @@ XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
 XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
-#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/dma.pi4"
+#DSP_DMA_LINKED = 1
 XIncludeFile "RaspberryPi4/Lib/display.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 
@@ -33,10 +35,12 @@ XIncludeFile "Anvil/Network/udp_payload.pbi"
 #CQ_REQUEST_BYTES = 264
 #CQ_REPLY_MAX = 1104
 Global *cqPet, *cqClock
+Global Dim cqDmaScratch.a[767]
 Global Dim cqIn.q[33]
 Global Dim cqOut.q[138]
 Global cqInstance.i, cqPhysical.i, cqDevice.i, cqQueue.i
 XIncludeFile "vulkanCtsComputeTransport.pbi"
+XIncludeFile "vulkanCtsImageTransport.pbi"
 
 Procedure.i cqReadProperties(op.i, token.i, out.i)
   Select op
@@ -63,6 +67,7 @@ Procedure.i cqDispatch()
   Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo, buffer.VkBufferCreateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
+  If cqRegionNext<>0 And op<>cqRegionOp : ProcedureReturn -1 : EndIf
   token = PeekI(req+32)
   PokeL(reply,#CQ_MAGIC) : PokeL(reply+4,PeekL(req+4))
   ; Leave visibly unwritten output if an API fails to fill a queried field.
@@ -245,6 +250,8 @@ Procedure.i cqDispatch()
       EndIf
     Case 30 To 58
       ProcedureReturn cqComputeRequest(op,token,req,reply)
+    Case 59 To 69
+      ProcedureReturn cqImageRequest(op,token,req,reply)
     Default
       ProcedureReturn -1
   EndSelect
@@ -292,7 +299,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected rc.i, i.i
-  For i=0 To 112 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
+  For i=0 To 128 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
   PokeL(#CQ_REPORT,#CQ_MAGIC)
   rc = UdpPayloadBind(cqServices)
   If rc <> 0 : PokeL(#CQ_REPORT+4,1) : ProcedureReturn #CQ_REPORT : EndIf
@@ -301,6 +308,9 @@ Procedure.i Main()
   If NeonSurface($06000000,800,1280,3200) <> #NEON_OK : PokeL(#CQ_REPORT+4,3) : ProcedureReturn #CQ_REPORT : EndIf
   NeonSurfaceMapSpan(4096000+$00400000)
   If NeonInit() <> #NEON_OK : PokeL(#CQ_REPORT+4,4) : ProcedureReturn #CQ_REPORT : EndIf
+  If DmaSetScratch((@cqDmaScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds($06000000,4096000)=0 Or DmaInit()=0
+    NeonShutdown() : PokeL(#CQ_REPORT+4,5) : ProcedureReturn #CQ_REPORT
+  EndIf
   rc = AnvilVkV3dWindow($063E8000,$00400000)
   If rc = 0 : rc = cqServe() : EndIf
   If cqDevice <> 0 : vkDestroyDevice(cqDevice,0) : EndIf

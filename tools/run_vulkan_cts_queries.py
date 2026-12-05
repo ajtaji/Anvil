@@ -37,7 +37,7 @@ def selected_cases(registry):
                "format_properties.depth_stencil", "format_properties.compressed_formats")])
 
 
-def summarize(log, expected):
+def summarize(log, expected, allow_unsupported=False):
     text = log.read_text(encoding="utf-8")
     if "#endSession" not in text.splitlines():
         raise ValueError("CTS session did not finish")
@@ -52,7 +52,10 @@ def summarize(log, expected):
     if set(found) != set(expected):
         raise ValueError(f"case coverage mismatch: {len(found)} results for {len(expected)} cases")
     counts = Counter(found.values())
-    if set(counts) - {"Pass", "Fail"}:
+    allowed = {"Pass", "Fail"}
+    if allow_unsupported:
+        allowed.add("NotSupported")
+    if set(counts) - allowed:
         raise ValueError(f"unexpected CTS status: {counts}")
     return counts
 
@@ -64,11 +67,13 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "mappings", "indirect", "indirect-generated"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "mappings", "indirect", "indirect-generated", "blits"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
                     help="select a group of upstream indirect dispatch cases for a bounded board run")
+    ap.add_argument("--blit-shape", choices=("whole", "mirror_x", "mirror_y", "mirror_xy", "mirror_subregions", "without_scaling_partial", "scaling_whole1", "scaling_whole2", "scaling_and_offset"), default="whole")
+    ap.add_argument("--blit-case", choices=("nearest", "linear", "r32_sfloat_nearest", "r32_sfloat_linear", "b8g8r8a8_unorm_nearest", "b8g8r8a8_unorm_linear"), default="nearest")
     args = ap.parse_args()
     if args.indirect_group and not args.suite.startswith("indirect"):
         ap.error("--indirect-group requires an indirect suite")
@@ -104,6 +109,8 @@ def main():
                  for operation in ("simple", "remap", "flush", "subflush", "subflush_separate",
                                    "subflush_overlapping", "invalidate", "subinvalidate",
                                    "subinvalidate_separate", "subinvalidate_overlapping")]
+    elif args.suite == "blits":
+        cases = [f"dEQP-VK.api.copy_and_blit.core.blit_image.simple_tests.{args.blit_shape}.{args.blit_case}"]
     elif args.suite.startswith("indirect"):
         groups = {"short": ("single_invocation", "multiple_groups", "multiple_groups_multiple_invocations",
                             "small_offset", "empty_command"),
@@ -153,7 +160,20 @@ def main():
         if not calls or min(map(int, calls.groups())) == 0:
             raise ValueError("missing live mapping calls")
         print(calls.group(0))
-    counts = summarize(log, cases)
+    counts = summarize(log, cases, allow_unsupported=args.suite == "blits")
+    if args.suite == "blits" and counts["Pass"]:
+        calls = re.search(r"^Anvil image calls: (\d+) uploads, (\d+) blits, (\d+) blit regions, (\d+) readbacks$",
+                          console_text, re.MULTILINE)
+        regions = 4 if args.blit_shape == "mirror_subregions" else 1
+        expected = (2, 1, regions, 1)
+        if not calls or tuple(map(int, calls.groups())) != expected:
+            raise ValueError(f"passing blit case did not execute the upstream image calls {expected}")
+        print(calls.group(0))
+        board = re.search(r"^Anvil board image totals: (\d+) uploads, (\d+) blits, (\d+) regions, (\d+) readbacks, (\d+) submits, (\d+) CSD completions$",
+                          console_text, re.MULTILINE)
+        if not board or tuple(map(int, board.groups())) != expected + (4, regions):
+            raise ValueError("blit result lacks the expected board submissions and V3D completions")
+        print(board.group(0))
     if args.suite.startswith("indirect"):
         calls = re.search(r"^Anvil compute calls: (\d+) shader modules, (\d+) pipelines, (\d+) indirect commands, (\d+) submits, (\d+) fence waits$",
                           console_text, re.MULTILINE)
@@ -161,7 +181,9 @@ def main():
             raise ValueError("missing live compute calls for passing CTS cases")
         print(calls.group(0))
     print(f"{len(cases)} CTS cases: {counts['Pass']} passed, {counts['Fail']} failed")
-    return int(bool(counts["Fail"]))
+    if counts["NotSupported"]:
+        print(f"{counts['NotSupported']} cases reported NotSupported")
+    return int(bool(counts["Fail"] or counts["NotSupported"]))
 
 
 if __name__ == "__main__":

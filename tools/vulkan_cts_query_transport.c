@@ -25,7 +25,9 @@ enum operation {
     CREATE_DESC_POOL, DESTROY_DESC_POOL, ALLOC_SET, FREE_SET, WRITE_SET,
     CREATE_CMD_POOL, DESTROY_CMD_POOL, ALLOC_CMD, FREE_CMD, BEGIN_CMD, END_CMD,
     BIND_PIPE, BIND_SET, DISPATCH_INDIRECT, BUFFER_BARRIER,
-    CREATE_FENCE, DESTROY_FENCE, QUEUE_SUBMIT, WAIT_FENCE, DISPATCH_DIRECT
+    CREATE_FENCE, DESTROY_FENCE, QUEUE_SUBMIT, WAIT_FENCE, DISPATCH_DIRECT,
+    IMAGE_FORMAT, CREATE_IMAGE, DESTROY_IMAGE, IMAGE_REQUIREMENTS, BIND_IMAGE,
+    MIXED_BARRIERS, COPY_TO_IMAGE, COPY_FROM_IMAGE, BLIT_IMAGE, RESET_FENCES, IMAGE_PROGRESS
 };
 
 struct request {
@@ -47,8 +49,11 @@ static const uint32_t magic = 0x31514356;
 static int sock = -1;
 static uint32_t sequence, format_queries, allocations, frees, sampler_creates, sampler_destroys;
 
+static uint32_t board_images[6];
+static int has_image_progress;
 static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
+static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
 static uint32_t buffer_creates, buffer_destroys, buffer_requirements, buffer_binds;
 
 __attribute__((destructor)) static void close_transport(void)
@@ -63,6 +68,13 @@ __attribute__((destructor)) static void close_transport(void)
                 buffer_creates, buffer_destroys, buffer_requirements, buffer_binds);
         fprintf(stderr, "Anvil compute calls: %u shader modules, %u pipelines, %u indirect commands, %u submits, %u fence waits\n",
                 shaders, pipelines, indirect_commands, submits, fence_waits);
+        if (recorded_blits || recorded_uploads || recorded_readbacks)
+            fprintf(stderr, "Anvil image calls: %u uploads, %u blits, %u blit regions, %u readbacks\n",
+                    recorded_uploads, recorded_blits, recorded_blit_regions, recorded_readbacks);
+        if (has_image_progress)
+            fprintf(stderr, "Anvil board image totals: %u uploads, %u blits, %u regions, %u readbacks, %u submits, %u CSD completions\n",
+                    board_images[0], board_images[1], board_images[2], board_images[3],
+                    board_images[4], board_images[5]);
         fprintf(stderr, "Anvil mapping calls: %u maps, %u unmaps, %u reads, %u writes, %u flushes, %u invalidations\n",
                 maps, unmaps, reads, writes, flushes, invalidations);
     }
@@ -244,6 +256,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical, const V
 VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *allocator)
 {
     require(!allocator, "custom allocator unsupported");
+    if (recorded_blits || recorded_uploads || recorded_readbacks) {
+        struct request req = {.operation = IMAGE_PROGRESS, .handle = (uintptr_t)device};
+        require(exchange(req, board_images, sizeof(board_images), NULL) == VK_SUCCESS,
+                "missing board image counters");
+        has_image_progress = 1;
+    }
     exchange((struct request){.operation = DESTROY_DEVICE, .handle = (uintptr_t)device}, NULL, 0, NULL);
 }
 
@@ -508,6 +526,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buff
 }
 
 #include "vulkan_cts_compute_transport.inc"
+#include "vulkan_cts_image_transport.inc"
 
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
@@ -529,6 +548,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkGetBufferMemoryRequirements);
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
+    RESOLVE_IMAGE_FUNCTIONS
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
@@ -553,6 +573,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkGetPhysicalDeviceProperties);
     RESOLVE(vkGetPhysicalDeviceMemoryProperties);
     RESOLVE(vkGetPhysicalDeviceFormatProperties);
+    RESOLVE(vkGetPhysicalDeviceImageFormatProperties);
     RESOLVE(vkCreateDevice);
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
@@ -567,6 +588,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkGetBufferMemoryRequirements);
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
+    RESOLVE_IMAGE_FUNCTIONS
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
