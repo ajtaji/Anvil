@@ -155,7 +155,7 @@ Procedure.i avkDescRefuseType(t.i)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for a dynamic buffer descriptor - VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC or STORAGE_BUFFER_DYNAMIC (Anvil code -20005, unsupported descriptor type); a dynamic descriptor takes its offset from vkCmdBindDescriptorSets, and this implementation takes no dynamic offsets. Use VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER and put the offset in the write.")
   EndIf
   If t = #VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT (Anvil code -20005, unsupported descriptor type); an input attachment is read by a later subpass, and the render pass this slice creates has exactly one subpass.")
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT (Anvil code -20005, unsupported descriptor type); shader reads from input attachments are unavailable.")
   EndIf
   ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Anvil was given a descriptor type that is not one of the eleven VkDescriptorType values (Anvil code -20001, invalid descriptor type); check the value against the registry's own enumeration.")
 EndProcedure

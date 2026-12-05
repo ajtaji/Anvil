@@ -39,8 +39,8 @@
 ;     ADD for colour and alpha)
 ;   * no depth-stencil state, no other dynamic state, no pipeline cache, no
 ;     derivative pipelines
-;   * a render pass of exactly one colour attachment, one subpass, no
-;     subpass dependencies, CLEAR, DONT_CARE or capability-gated LOAD
+;   * tile-local subpasses sharing their color/depth targets, forward regional
+;     dependencies, CLEAR, DONT_CARE or capability-gated LOAD
 ;   * a pipeline layout of no descriptor sets and at most one push
 ;     constant range, in the fragment stage, at offset 0, of 16 bytes
 ;
@@ -126,10 +126,10 @@ Global Dim avkRpLive.a[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpGen.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpDev.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpFormat.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
- ; Compatibility snapshots outlive the render pass used at creation.
-; The accepted shape is one color reference at index zero, one sample and
-; one subpass, without input/depth/resolve/dependencies. Preserve every
-; remaining compatibility-significant field; load/store and layouts differ.
+; Compatibility snapshots outlive the original pass. Each supported subpass
+; references the same attachments. Layouts and load/store operations may differ
+; between compatible passes. Dependencies are retained in declaration order.
+#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES = 32
 Structure AvkRenderPassSignature
   samples.i
   depthFormat.i
@@ -137,6 +137,9 @@ Structure AvkRenderPassSignature
   format.i
   attachmentFlags.i
   subpassFlags.i
+  subpassCount.i
+  dependencyCount.i
+  dependencies.l[#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES * 7]
 EndStructure
 Global Dim avkRpSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkFbSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
@@ -214,6 +217,7 @@ Global Dim avkPipeBindingCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindingType.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkPipeBindingStages.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkPipeBindingImmutableSampler.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkPipeSubpass.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeRp.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1560,9 +1564,17 @@ Procedure avkRenderPassSignatureCopy(*dst.AvkRenderPassSignature, *src.AvkRender
   *dst\format = *src\format
   *dst\attachmentFlags = *src\attachmentFlags
   *dst\subpassFlags = *src\subpassFlags
+  *dst\subpassCount = *src\subpassCount
+  *dst\dependencyCount = *src\dependencyCount
+  avkCopyRecordedData(@*dst\dependencies[0],@*src\dependencies[0],*src\dependencyCount*SizeOf(VkSubpassDependency))
 EndProcedure
 
 Procedure.i avkRenderPassSignatureEqual(*a.AvkRenderPassSignature, *b.AvkRenderPassSignature)
+  Define i.i
+  If *a\subpassCount<>*b\subpassCount Or *a\dependencyCount<>*b\dependencyCount : ProcedureReturn 0 : EndIf
+  For i=0 To *a\dependencyCount*7-1
+    If *a\dependencies[i]<>*b\dependencies[i] : ProcedureReturn 0 : EndIf
+  Next
   ProcedureReturn Bool(*a\samples = *b\samples And *a\depthFormat = *b\depthFormat And *a\depthFlags = *b\depthFlags And *a\format = *b\format And *a\attachmentFlags = *b\attachmentFlags And *a\subpassFlags = *b\subpassFlags)
 EndProcedure
 
@@ -1667,6 +1679,7 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
   avkRpGen[s] = avkNextGen(avkRpGen[s])
   avkRpLive[s] = 1
   avkRpDev[s] = d
+  avkRpSignature[s]\subpassCount=1 : avkRpSignature[s]\dependencyCount=0
   avkRpColorIndex[s]=colorIndex
   avkRpSignature[s]\depthFormat=0 : avkRpSignature[s]\depthFlags=0
   If *depth
@@ -1719,7 +1732,7 @@ EndProcedure
 
 ; Create a compatible preserving section after the source pass has stored.
 ; Layout and compatibility metadata remain owned by the render-pass layer.
-Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
+Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
   Define d.i,s.i,ref.VkAttachmentReference,depthRef.VkAttachmentReference,sub.VkSubpassDescription
   Define Dim desc.VkAttachmentDescription[2]
   Define *att.VkAttachmentDescription, *depth.VkAttachmentDescription, count.i=1
@@ -1763,6 +1776,14 @@ Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
   sub\flags=avkRpSignature[s]\subpassFlags
   sub\pipelineBindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
   ProcedureReturn avkRenderPassCreateAttachments(device,count,@desc[0],@sub,*out)
+EndProcedure
+
+Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
+  Define rc.i=avkCreatePreservingAttachments(device,renderPass,*out)
+  If rc=#VK_SUCCESS
+    avkRenderPassSignatureCopy(@avkRpSignature[avkRpSlot(PeekI(*out))],@avkRpSignature[avkRpSlot(renderPass)])
+  EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure AnvilVkRenderPassDestroy(device.i, renderPass.i)
@@ -2546,9 +2567,6 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked to derive a pipeline from another (Anvil code -20005, pipeline derivatives not implemented); create each pipeline independently.")
     EndIf
   EndIf
-  If (*ci\subpass & $FFFFFFFF) <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a subpass index other than zero (Anvil code -20001, invalid subpass); the render pass this slice creates has one subpass and its index is zero.")
-  EndIf
   lay = avkLaySlot(*ci\layout)
   rp = avkRpSlot(*ci\renderPass)
   If lay = 0
@@ -2556,6 +2574,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   EndIf
   If rp = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkCreateGraphicsPipelines was given a stale or foreign VkRenderPass (Anvil code -20002, invalid render-pass handle); create a live render pass on this device before building the pipeline.")
+  EndIf
+  If (*ci\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Pipeline subpass index exceeds the render pass.")
   EndIf
   If avkLayDev[lay] <> d Or avkRpDev[rp] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateGraphicsPipelines was given a pipeline layout or a render pass from a different VkDevice (Anvil code -20003, wrong parent); every object in one pipeline must share a device.")
@@ -2696,6 +2717,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     avkPipeBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
     k = k + 1
   Wend
+  avkPipeSubpass[s] = *ci\subpass & $FFFFFFFF
   avkPipeRp[s] = rp
   avkRenderPassSignatureCopy(@avkPipeSignature[s], @avkRpSignature[rp])
   avkPipeRestart[s] = Bool(*ia\primitiveRestartEnable)
@@ -3284,6 +3306,7 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   avkCbLoadColor[c] = Bool(avkRpColorLoadOp[rp] = #VK_ATTACHMENT_LOAD_OP_LOAD)
   avkCbFb[c] = fb
   avkCbFbHandle[c] = framebuffer
+  avkCbSubpass[c] = 0
   avkCbRpHandle[c] = renderPass
   avkCbRpActive[c] = 1
 EndProcedure
@@ -3307,6 +3330,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
   Define src.i,dst.i,nextFree.i,kind.i,whole.i,aspects.i,pipe.i
   If rp=0 Or active=0 Or fb=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkRenderPassSignatureEqual(@avkRpSignature[rp],@avkRpSignature[active])=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkCbSubpass[parent]<>avkCbSubpass[child] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkCbFbHandle[child] And avkCbFbHandle[child]<>avkCbFbHandle[parent] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   src=avkCbOpHead[child]
   While src
@@ -3894,7 +3918,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"The draw requires a compatible inline subpass and live framebuffer binding.")
     ProcedureReturn
   EndIf
-  If avkRenderPassSignatureEqual(@avkPipeSignature[p],@avkRpSignature[passSlot])=0
+  If avkRenderPassSignatureEqual(@avkPipeSignature[p],@avkRpSignature[passSlot])=0 Or avkPipeSubpass[p]<>avkCbSubpass[c]
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The graphics pipeline is incompatible with the active render pass.")
     ProcedureReturn
   EndIf
@@ -4126,7 +4150,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"The draw requires a compatible inline subpass and live framebuffer binding.")
     ProcedureReturn
   EndIf
-  If avkRenderPassSignatureEqual(@avkPipeSignature[p],@avkRpSignature[passSlot])=0
+  If avkRenderPassSignatureEqual(@avkPipeSignature[p],@avkRpSignature[passSlot])=0 Or avkPipeSubpass[p]<>avkCbSubpass[c]
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The graphics pipeline is incompatible with the active render pass.")
     ProcedureReturn
   EndIf
@@ -4298,6 +4322,10 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
   If avkCbQueryInPass[c]
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"End the occlusion query before ending this render pass.")
     ProcedureReturn
+  EndIf
+  Define rp.i=avkRpSlot(avkCbRpHandle[c])
+  If rp=0 Or avkCbSubpass[c]+1<>avkRpSignature[rp]\subpassCount
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdEndRenderPass requires the final subpass.") : ProcedureReturn
   EndIf
   Define kind.i=#ANVIL_VK_OP_RENDER_CLEAR
   If avkCbDrawCount[c] : kind=#ANVIL_VK_OP_DRAW_PASS : EndIf

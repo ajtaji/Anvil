@@ -797,13 +797,14 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
     If *inherit\pNext Or *inherit\occlusionQueryEnable Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If *pBeginInfo\flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
       Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkHandlePool[id]]
-      If rp=0 Or avkRpDev[rp]<>d Or *inherit\subpass<>0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      If rp=0 Or avkRpDev[rp]<>d Or (*inherit\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       If *inherit\framebuffer And (fb=0 Or avkFbDev[fb]<>d Or avkRenderPassSignatureEqual(@avkFbSignature[fb],@avkRpSignature[rp])=0)
         ProcedureReturn #ANVIL_VK_ERR_ARGS
       EndIf
       rc=AnvilVkCommandBufferBegin(commandBuffer,*pBeginInfo\flags)
       If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
       c=avkHandleRecord[id]
+      avkCbSubpass[c]=*inherit\subpass & $FFFFFFFF
       avkCbRpActive[c]=1 : avkCbRpHandle[c]=*inherit\renderPass
       avkCbFb[c]=fb : avkCbFbHandle[c]=*inherit\framebuffer
       ProcedureReturn #VK_SUCCESS
@@ -1791,6 +1792,33 @@ Procedure vkDestroyPipelineLayout(device.i, pipelineLayout.i, *pAllocator)
   AnvilVkPipelineLayoutDestroy(device, pipelineLayout)
 EndProcedure
 
+Procedure.i avkSubpassReferenceMatch(*a.VkAttachmentReference,*b.VkAttachmentReference)
+  If *a
+    If avkU32(*a)=$FFFFFFFF : *a=0 : EndIf
+  EndIf
+  If *b
+    If avkU32(*b)=$FFFFFFFF : *b=0 : EndIf
+  EndIf
+  If *a=0 Or *b=0 : ProcedureReturn Bool(*a=*b) : EndIf
+  ProcedureReturn Bool(*a\attachment=*b\attachment And *a\layout=*b\layout)
+EndProcedure
+
+Procedure.i avkSubpassTargetsMatch(*first.VkSubpassDescription,*sub.VkSubpassDescription)
+  If *sub\pipelineBindPoint<>#VK_PIPELINE_BIND_POINT_GRAPHICS Or *sub\flags<>*first\flags : ProcedureReturn 0 : EndIf
+  If *sub\inputAttachmentCount Or *sub\preserveAttachmentCount Or *sub\colorAttachmentCount<>*first\colorAttachmentCount : ProcedureReturn 0 : EndIf
+  If *sub\colorAttachmentCount
+    If *sub\colorAttachmentCount<>1 Or avkSubpassReferenceMatch(*first\pColorAttachments,*sub\pColorAttachments)=0 : ProcedureReturn 0 : EndIf
+    If avkSubpassReferenceMatch(*sub\pResolveAttachments,0)=0 : ProcedureReturn 0 : EndIf
+  EndIf
+  ProcedureReturn avkSubpassReferenceMatch(*first\pDepthStencilAttachment,*sub\pDepthStencilAttachment)
+EndProcedure
+
+Procedure.i avkTileDependencyScope(stages.i,access.i)
+  Define tileStages.i=#VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+  If stages=0 Or (stages & (~tileStages)) : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkStageAccessKnown(stages,access)
+EndProcedure
+
 Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *pAllocator, *pRenderPass)
   Define rc.i
   If *pCreateInfo = 0 Or *pRenderPass = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -1802,17 +1830,38 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a VkRenderPassCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no render pass was created.")
   EndIf
-  If (*pCreateInfo\subpassCount & $FFFFFFFF) <> 1 Or *pCreateInfo\pSubpasses = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given other than exactly one subpass (Anvil code -20005, unsupported render pass); multiple subpasses need the tile-buffer preservation rules this slice does not implement.")
+  PokeI(*pRenderPass,0)
+  Define count.i=avkU32(@*pCreateInfo\subpassCount),deps.i=avkU32(@*pCreateInfo\dependencyCount)
+  Define *first.VkSubpassDescription=*pCreateInfo\pSubpasses,*sub.VkSubpassDescription,*dep.VkSubpassDependency
+  Define i.i,rp.i,source.i,destination.i
+  If count=0 Or *first=0 Or (deps And *pCreateInfo\pDependencies=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *pCreateInfo\flags : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If deps>#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  ; The Pi 4 can keep these attachments in one tile job throughout the pass.
+  For i=1 To count-1
+    *sub=*first+i*SizeOf(VkSubpassDescription)
+    If avkSubpassTargetsMatch(*first,*sub)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  Next
+  For i=0 To deps-1
+    *dep=*pCreateInfo\pDependencies+i*SizeOf(VkSubpassDependency)
+    source=avkU32(@*dep\srcSubpass) : destination=avkU32(@*dep\dstSubpass)
+    If source>=count Or destination>=count Or source>=destination : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If *dep\dependencyFlags<>#VK_DEPENDENCY_BY_REGION_BIT : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If avkTileDependencyScope(*dep\srcStageMask,*dep\srcAccessMask)=0 Or avkTileDependencyScope(*dep\dstStageMask,*dep\dstAccessMask)=0
+      ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+    EndIf
+  Next
+  If *pCreateInfo\attachmentCount=1 And *first\colorAttachmentCount=0
+    rc=avkDepthOnlyRenderPassCreate(device,*pCreateInfo\pAttachments,*first,*pRenderPass)
+  Else
+    rc=avkRenderPassCreateAttachments(device,avkU32(@*pCreateInfo\attachmentCount),*pCreateInfo\pAttachments,*first,*pRenderPass)
   EndIf
-  If (*pCreateInfo\dependencyCount & $FFFFFFFF) <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given subpass dependencies (Anvil code -20005, subpass dependencies not implemented); with one subpass and one submission in flight there is nothing for a dependency to order, and honouring one would need a scheduler this implementation does not have.")
+  If rc=#VK_SUCCESS
+    rp=avkRpSlot(PeekI(*pRenderPass))
+    avkRpSignature[rp]\subpassCount=count : avkRpSignature[rp]\dependencyCount=deps
+    avkCopyRecordedData(@avkRpSignature[rp]\dependencies[0],*pCreateInfo\pDependencies,deps*SizeOf(VkSubpassDependency))
   EndIf
-  Define *sub.VkSubpassDescription=*pCreateInfo\pSubpasses
-  If *pCreateInfo\attachmentCount=1 And *sub\colorAttachmentCount=0
-    ProcedureReturn avkDepthOnlyRenderPassCreate(device,*pCreateInfo\pAttachments,*sub,*pRenderPass)
-  EndIf
-  ProcedureReturn avkRenderPassCreateAttachments(device, *pCreateInfo\attachmentCount & $FFFFFFFF, *pCreateInfo\pAttachments, *pCreateInfo\pSubpasses, *pRenderPass)
+  ProcedureReturn rc
 EndProcedure
 
 Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
@@ -2272,6 +2321,27 @@ EndProcedure
 
 Procedure vkCmdDrawIndexedIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
   avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,1)
+EndProcedure
+
+Procedure vkCmdNextSubpass(commandBuffer.i, contents.i)
+  Define c.i=avkCmdSlot(commandBuffer),rp.i
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdNextSubpass requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY Or avkCbRpActive[c]=0
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Only a recording primary inside a render pass can advance the subpass.") : ProcedureReturn
+  EndIf
+  rp=avkRpSlot(avkCbRpHandle[c])
+  If rp=0 Or avkCbSubpass[c]+1>=avkRpSignature[rp]\subpassCount
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"No following subpass exists in this render pass.") : ProcedureReturn
+  EndIf
+  If contents<>#VK_SUBPASS_CONTENTS_INLINE And contents<>#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown subpass contents.") : ProcedureReturn
+  EndIf
+  If avkCbQueryInPass[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"An in-subpass occlusion query must end before advancing.") : ProcedureReturn
+  EndIf
+  ; Compatible targets stay in tile memory. The existing stream preserves primitive order.
+  avkCbSubpass[c]=avkCbSubpass[c]+1
+  avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS)
 EndProcedure
 
 Procedure vkCmdEndRenderPass(commandBuffer.i)

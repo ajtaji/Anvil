@@ -1,0 +1,3 @@
+; Inline clear, inherited secondary clear, and an inline draw in subpass two.
+#VIP_SUBPASSES = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanFourSampleDrawProof.pi4"

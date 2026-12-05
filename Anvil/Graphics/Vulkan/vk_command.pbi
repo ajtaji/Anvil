@@ -242,6 +242,7 @@ Global Dim avkCbVtxOffset.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_
 Global Dim avkCbIndexBuf.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbIndexOffset.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbIndexType.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbSubpass.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbSecondaryContents.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbRpActive.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbRpDone.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -1946,6 +1947,7 @@ Procedure.i avkCbClear(c.i)
   avkCmdState[c] = #ANVIL_VK_CB_INITIAL
   avkCbComputeRecorded[c] = 0
   avkCbQueryPool[c]=0 : avkCbQueryIndex[c]=0 : avkCbQueryInPass[c]=0
+  avkCbSubpass[c] = 0
   avkCbSecondaryContents[c] = 0
   avkCbRpActive[c] = 0
   avkCbRpDone[c] = 0

@@ -15,8 +15,34 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
         const VkAllocationCallbacks *allocator, VkRenderPass *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO && !ci->pNext && !allocator &&
-            out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments && ci->subpassCount == 1 &&
-            ci->pSubpasses && !ci->dependencyCount, "unsupported render pass create info");
+            out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments && ci->subpassCount &&
+            ci->pSubpasses && (!ci->dependencyCount || ci->pDependencies), "unsupported render pass create info");
+    if (ci->subpassCount > 1 || ci->dependencyCount) {
+        struct request req = {.operation = CREATE_SUBPASSES, .handle = TOKEN(device),
+            .a = ci->attachmentCount, .b = ci->subpassCount, .c = ci->dependencyCount, .d = ci->flags};
+        const size_t attachment_bytes = ci->attachmentCount * sizeof(VkAttachmentDescription);
+        const size_t dependency_bytes = ci->dependencyCount * sizeof(VkSubpassDependency);
+        size_t cursor = attachment_bytes;
+        if (cursor + 28ull * ci->subpassCount + dependency_bytes > sizeof(req.data))
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        memcpy(req.data, ci->pAttachments, attachment_bytes);
+        for (uint32_t i = 0; i < ci->subpassCount; ++i) {
+            const VkSubpassDescription *phase = &ci->pSubpasses[i];
+            const VkAttachmentReference unused = {VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED};
+            if (phase->inputAttachmentCount || phase->preserveAttachmentCount || phase->colorAttachmentCount > 1 ||
+                (phase->colorAttachmentCount && (!phase->pColorAttachments ||
+                 (phase->pResolveAttachments && phase->pResolveAttachments->attachment != VK_ATTACHMENT_UNUSED))))
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+            const VkAttachmentReference color = phase->colorAttachmentCount ? *phase->pColorAttachments : unused;
+            const VkAttachmentReference depth = phase->pDepthStencilAttachment ? *phase->pDepthStencilAttachment : unused;
+            const uint32_t fields[] = {phase->flags, phase->pipelineBindPoint, phase->colorAttachmentCount,
+                color.attachment, color.layout, depth.attachment, depth.layout};
+            memcpy(req.data + cursor, fields, sizeof(fields));
+            cursor += sizeof(fields);
+        }
+        if (dependency_bytes) memcpy(req.data + cursor, ci->pDependencies, dependency_bytes);
+        return exchange(req, out, sizeof(*out), NULL);
+    }
     const VkSubpassDescription *s = ci->pSubpasses;
     require(!s->inputAttachmentCount && !s->preserveAttachmentCount && s->colorAttachmentCount <= 1 &&
             (!s->colorAttachmentCount || s->pColorAttachments) && (!s->colorAttachmentCount || !s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED),
@@ -99,6 +125,11 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer cmd, const VkRen
                        bi->renderArea.extent.width, bi->renderArea.extent.height, contents, bi->clearValueCount,
                        clear[0], clear[1], clear[2], clear[3], clear[4], clear[5], clear[6], clear[7]};
     compute_call(BEGIN_PASS, TOKEN(cmd), NULL, 0, args, (bi->clearValueCount == 2 ? 16 : 12) * sizeof(*args));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdNextSubpass(VkCommandBuffer cmd, VkSubpassContents contents)
+{
+    compute_call(NEXT_SUBPASS, TOKEN(cmd), NULL, 0, WORDS(contents));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdEndRenderPass(VkCommandBuffer cmd)
@@ -237,7 +268,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffe
 #define RESOLVE_DRAW_FUNCTIONS \
     RESOLVE(vkCreateImageView); RESOLVE(vkDestroyImageView); RESOLVE(vkCreateRenderPass); \
     RESOLVE(vkDestroyRenderPass); RESOLVE(vkCreateFramebuffer); RESOLVE(vkDestroyFramebuffer); \
-    RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdEndRenderPass); \
+    RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdNextSubpass); RESOLVE(vkCmdEndRenderPass); \
     RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
     RESOLVE(vkCmdSetDepthBounds); RESOLVE(vkCmdSetStencilCompareMask); RESOLVE(vkCmdSetStencilWriteMask); RESOLVE(vkCmdSetStencilReference); \
     RESOLVE(vkCmdSetDepthBias); RESOLVE(vkCmdSetBlendConstants); RESOLVE(vkCmdSetLineWidth); RESOLVE(vkCmdSetViewport); RESOLVE(vkCmdSetScissor); \

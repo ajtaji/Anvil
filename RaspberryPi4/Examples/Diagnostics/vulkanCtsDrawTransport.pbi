@@ -8,7 +8,7 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
   Protected Dim views.i[2]
   Protected c.i, i.i, count.i
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If op>=77
+  If op>=77 And op<>143
     c=avkCmdSlot(token)
     If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
   ElseIf token<>cqDevice
@@ -42,6 +42,27 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
         depthRef\attachment=PeekL(data+112) : depthRef\layout=PeekL(data+120)
         sub\pDepthStencilAttachment=@depthRef
       EndIf
+      rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
+    Case 142 ; vkCmdNextSubpass
+      If n<>1 : ProcedureReturn -1 : EndIf
+      vkCmdNextSubpass(token,PeekL(data))
+    Case 143 ; attachments, pointer-free subpass records, then dependencies
+      Protected phases.i=avkU32(req+16),deps.i=avkU32(req+20),cursor.i
+      Protected Dim sections.VkSubpassDescription[7]
+      If n<1 Or n>2 Or phases<1 Or phases>6 Or deps>6 : ProcedureReturn -1 : EndIf
+      If n*SizeOf(VkAttachmentDescription)+(phases+deps)*28>224 : ProcedureReturn -1 : EndIf
+      pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(req+24)
+      pass\attachmentCount=n : pass\pAttachments=data : cursor=data+n*SizeOf(VkAttachmentDescription)
+      pass\subpassCount=phases : pass\pSubpasses=@sections[0]
+      For i=0 To phases-1
+        sections[i]\flags=PeekL(cursor) : sections[i]\pipelineBindPoint=PeekL(cursor+4)
+        sections[i]\colorAttachmentCount=PeekL(cursor+8)
+        If sections[i]\colorAttachmentCount>1 Or sections[i]\colorAttachmentCount<0 : ProcedureReturn -1 : EndIf
+        If sections[i]\colorAttachmentCount : sections[i]\pColorAttachments=cursor+12 : EndIf
+        If avkU32(cursor+20)<>$FFFFFFFF : sections[i]\pDepthStencilAttachment=cursor+20 : EndIf
+        cursor=cursor+28
+      Next
+      pass\dependencyCount=deps : pass\pDependencies=cursor
       rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
     Case 75
       If n<>6 And n<>7 : ProcedureReturn -1 : EndIf

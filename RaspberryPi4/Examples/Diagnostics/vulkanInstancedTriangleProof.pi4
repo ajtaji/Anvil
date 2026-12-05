@@ -499,6 +499,23 @@ CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   rc=vipDiscardAddDepth(@rpci,@sub,@att)
   If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
 CompilerEndIf
+CompilerIf Defined(VIP_SUBPASSES,#PB_Constant)
+  Define Dim phases.VkSubpassDescription[3]
+  Define Dim dependencies.VkSubpassDependency[2]
+  For i=0 To 2
+    avkCopyRecordedData(@phases[i],@sub,SizeOf(VkSubpassDescription))
+  Next
+  For i=0 To 1
+    dependencies[i]\srcSubpass=i : dependencies[i]\dstSubpass=i+1
+    dependencies[i]\srcStageMask=#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+    dependencies[i]\dstStageMask=#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+    dependencies[i]\srcAccessMask=#VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+    dependencies[i]\dstAccessMask=#VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+    dependencies[i]\dependencyFlags=#VK_DEPENDENCY_BY_REGION_BIT
+  Next
+  rpci\subpassCount=3 : rpci\pSubpasses=@phases[0]
+  rpci\dependencyCount=2 : rpci\pDependencies=@dependencies[0]
+CompilerEndIf
   rc = vkCreateRenderPass(vipDev, @rpci, 0, @vipPass)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   fbci\sType = #VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO
@@ -765,6 +782,9 @@ CompilerEndIf
   gp\pViewportState = @vpstate : gp\pRasterizationState = @rs
   gp\pMultisampleState = @ms : gp\pColorBlendState = @cb
   gp\layout = vipLayout : gp\renderPass = vipPass : gp\basePipelineIndex = -1
+CompilerIf Defined(VIP_SUBPASSES,#PB_Constant)
+  gp\subpass=2
+CompilerEndIf
 CompilerIf Defined(VIP_LINES, #PB_Constant)
   ia\topology=#VK_PRIMITIVE_TOPOLOGY_LINE_LIST : ia\primitiveRestartEnable=0
   rs\cullMode=#VK_CULL_MODE_FRONT_AND_BACK
@@ -917,7 +937,29 @@ CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
   For i = 0 To 3 : initialColor\clearValue[i] = vipClear[i] : Next
   initialRect\rect\extent\width = #VIP_W : initialRect\rect\extent\height = #VIP_H
   initialRect\layerCount = #VIP_FB_LAYERS
-  vkCmdClearAttachments(vipCmd,1,@initialColor,1,@initialRect)
+  CompilerIf Defined(VIP_SUBPASSES,#PB_Constant)
+    Define secondary.i,inherit.VkCommandBufferInheritanceInfo,childBegin.VkCommandBufferBeginInfo
+    initialColor\clearValue[0]=$3F800000
+    vkCmdClearAttachments(vipCmd,1,@initialColor,1,@initialRect)
+    cbai\level=#VK_COMMAND_BUFFER_LEVEL_SECONDARY
+    rc=vkAllocateCommandBuffers(vipDev,@cbai,@secondary)
+    If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+    inherit\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+    inherit\renderPass=vipPass : inherit\subpass=1 : inherit\framebuffer=vipFb
+    childBegin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+    childBegin\flags=#VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT : childBegin\pInheritanceInfo=@inherit
+    rc=vkBeginCommandBuffer(secondary,@childBegin)
+    If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+    initialColor\clearValue[0]=vipClear[0]
+    vkCmdClearAttachments(secondary,1,@initialColor,1,@initialRect)
+    rc=vkEndCommandBuffer(secondary)
+    If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+    vkCmdNextSubpass(vipCmd,#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS)
+    vkCmdExecuteCommands(vipCmd,1,@secondary)
+    vkCmdNextSubpass(vipCmd,#VK_SUBPASS_CONTENTS_INLINE)
+  CompilerElse
+    vkCmdClearAttachments(vipCmd,1,@initialColor,1,@initialRect)
+  CompilerEndIf
 CompilerEndIf
 CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   vkCmdBeginQuery(vipCmd,vipQueryPool,15,0) : vkCmdEndQuery(vipCmd,vipQueryPool,15)
