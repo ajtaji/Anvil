@@ -65,8 +65,7 @@ Declare.i avkDescBufferDevice(buffer.i)
 Declare.i avkDescImageViewDevice(view.i)
 Declare.i avkDescImageViewImage(view.i)
 Declare.i avkDescSamplerDevice(sampler.i)
-Declare.i avkDescSamplerMagFilter(sampler.i)
-Declare.i avkDescSamplerMinFilter(sampler.i)
+Declare avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
 
 ; ----------------------------------------------------------------------
 ;  DESCRIPTOR SET LAYOUTS
@@ -1032,6 +1031,8 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   *out\layout = 0
   *out\magFilter = 0
   *out\minFilter = 0
+  *out\hasAddressModes = 0 : *out\addressModeU = 0 : *out\addressModeV = 0
+  *out\addressModeW = 0 : *out\borderColor = 0
   *out\tiling = 0
   *out\backendLayout = 0
   *out\paddedWidth = 0
@@ -1056,8 +1057,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   *out\pitch = avkImgPitch[img]
   *out\format = #VK_FORMAT_B8G8R8A8_UNORM
   *out\layout = avkImgLayout[img]
-  *out\magFilter = avkDescSamplerMagFilter(sampler)
-  *out\minFilter = avkDescSamplerMinFilter(sampler)
+  avkDescSamplerState(sampler,*out)
   *out\tiling = avkImgTiling[img]
   *out\backendLayout = avkImgBackendLayout[img]
   *out\paddedWidth = avkImgPaddedW[img]

@@ -1242,7 +1242,7 @@ def grade(cpu, rc) -> Grader:
                              (4 << 4) | (4 << 12) | (3 << 15) | (2 << 18) | (5 << 21)))
     g.need_bytes("the sampler state carries linear-mag, nearest-min and clamp-to-edge",
                  blob(cpu, tex_base + OFF_SAMP_STATE, 8),
-                 struct.pack("<2I", 0x82, (1 << 16) | (1 << 19)))
+                 struct.pack("<2I", 0x82, (1 << 16) | (1 << 19) | (1 << 22)))
     g.need_bytes("the sampled fragment stream points at texture state, sampler state, then TLB",
                  blob(cpu, tex_base + OFF_UNIF_FS, 12),
                  struct.pack("<3I", (tex_address_base + OFF_TEX_STATE) | 0xF,
@@ -1902,11 +1902,11 @@ PIPELINE_MUTANTS = (
      "    avkDrawRecord\\sampledImage = @avkSampleStage\n",
      "    avkDrawRecord\\sampledImage = 0\n"),
     ("a created sampler is left non-live",
-     "  avkSampInFlight[s] = 0\n  avkSampLive[s] = 1\n",
-     "  avkSampInFlight[s] = 0\n  avkSampLive[s] = 0\n"),
+     "  avkSampDev[s] = d\n",
+     "  avkSampDev[s] = 0\n"),
     ("a sampler silently accepts repeat addressing",
-     "  If (*ci\\addressModeU & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or (*ci\\addressModeV & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or (*ci\\addressModeW & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE\n",
-     "  If (*ci\\addressModeU & $FFFFFFFF) < 0 Or (*ci\\addressModeV & $FFFFFFFF) < 0 Or (*ci\\addressModeW & $FFFFFFFF) < 0\n"),
+     "    If (avkBackendCaps() & #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES) = 0\n",
+     "    If 0\n"),
     ("a supplied zero sample mask is read as all enabled",
      "    PokeI(*outMask, PeekL(*ms\\pSampleMask) & 1)\n",
      "    PokeI(*outMask, 1)\n"),
@@ -2093,8 +2093,8 @@ DESCRIPTOR_MUTANTS = (
      "  *out\\pitch = avkImgPitch[img]\n",
      "  *out\\pitch = 0\n"),
     ("the sampled record drops the sampler's magnification filter",
-     "  *out\\magFilter = avkDescSamplerMagFilter(sampler)\n",
-     "  *out\\magFilter = 0\n"),
+     "  avkDescSamplerState(sampler,*out)\n",
+     "  avkDescSamplerState(sampler,*out) : *out\\magFilter = 0\n"),
 )
 
 

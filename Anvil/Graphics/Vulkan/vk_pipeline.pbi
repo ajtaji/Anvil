@@ -180,6 +180,13 @@ Global Dim avkSampGen.u[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampDev.a[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampMag.a[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampMin.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Structure AnvilVkSamplerAddress
+  u.a
+  v.a
+  w.a
+  borderColor.a
+EndStructure
+Global Dim avkSampAddress.AnvilVkSamplerAddress[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampInFlight.l[#ANVIL_VK_MAX_SAMPLERS + 1]
 
 Global Dim avkFbLive.a[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
@@ -398,12 +405,24 @@ Procedure.i avkDescSamplerMinFilter(sampler.i)
   ProcedureReturn avkSampMin[s]
 EndProcedure
 
+Procedure avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
+  Define s.i = avkSamplerSlot(sampler)
+  If s = 0 : ProcedureReturn : EndIf
+  *out\magFilter = avkSampMag[s]
+  *out\minFilter = avkSampMin[s]
+  *out\hasAddressModes = 1
+  *out\addressModeU = avkSampAddress[s]\u
+  *out\addressModeV = avkSampAddress[s]\v
+  *out\addressModeW = avkSampAddress[s]\w
+  *out\borderColor = avkSampAddress[s]\borderColor
+EndProcedure
+
 ; ======================================================================
 ;  SAMPLERS -- the object/lifecycle half of the sampled-image path
 ; ======================================================================
 Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   Define d.i
-  Define s.i, minLodBits.i, maxLodBits.i
+  Define s.i, minLodBits.i, maxLodBits.i, usesBorder.i
   If *ci = 0 Or *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
@@ -431,8 +450,19 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires matching filters and an LOD range containing zero when either LOD bound is nonzero.")
     EndIf
   EndIf
-  If (*ci\addressModeU & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or (*ci\addressModeV & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or (*ci\addressModeW & $FFFFFFFF) <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requested an address mode other than VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE (Anvil code -20005, unsupported address mode); use clamp-to-edge on U, V and W for this 2D texture slice.")
+  If (*ci\addressModeU & $FFFFFFFF) > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or (*ci\addressModeV & $FFFFFFFF) > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or (*ci\addressModeW & $FFFFFFFF) > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires a core Vulkan 1.0 address mode on each axis.")
+  EndIf
+  If *ci\addressModeU <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or *ci\addressModeV <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or *ci\addressModeW <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+    If (avkBackendCaps() & #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend supports clamp-to-edge on all three sampler axes.")
+    EndIf
+  EndIf
+  usesBorder = Bool(*ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or *ci\addressModeV = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or *ci\addressModeW = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER)
+  If usesBorder <> 0
+    If (*ci\borderColor & $FFFFFFFF) > #VK_BORDER_COLOR_INT_OPAQUE_WHITE
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires a core border color when an axis uses clamp-to-border.")
+    EndIf
   EndIf
   If *ci\anisotropyEnable <> #VK_FALSE Or *ci\compareEnable <> #VK_FALSE Or *ci\unnormalizedCoordinates <> #VK_FALSE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requested anisotropy, comparison sampling or unnormalized coordinates (Anvil code -20005, unsupported sampler mode); leave all three disabled for normalized colour sampling.")
@@ -450,6 +480,13 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   avkDevSamplerCount[d] = avkDevSamplerCount[d] + 1
   avkSampMag[s] = *ci\magFilter & $FFFFFFFF
   avkSampMin[s] = *ci\minFilter & $FFFFFFFF
+  avkSampAddress[s]\u = *ci\addressModeU
+  avkSampAddress[s]\v = *ci\addressModeV
+  avkSampAddress[s]\w = *ci\addressModeW
+  avkSampAddress[s]\borderColor = #VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK
+  If usesBorder <> 0
+    avkSampAddress[s]\borderColor = *ci\borderColor
+  EndIf
   avkSampInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_SAMPLER, s, avkSampGen[s]))
   ProcedureReturn #VK_SUCCESS

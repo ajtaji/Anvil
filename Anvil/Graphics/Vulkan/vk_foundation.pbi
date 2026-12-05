@@ -248,6 +248,7 @@ EndProcedure
 #ANVIL_VK_CAP_COMPUTE = $8000000
 #ANVIL_VK_CAP_VERTEX_NORM16 = $10000000
 #ANVIL_VK_CAP_VERTEX_FLOAT16 = $20000000
+#ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES = $40000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -316,6 +317,12 @@ Structure AnvilVkBackendSampledImage Align #PB_Structure_AlignC
   backendLayout.i
   paddedWidth.i
   paddedHeight.i
+  ; Older direct backend callers omit sampler addressing and use clamp-to-edge.
+  hasAddressModes.a
+  addressModeU.a
+  addressModeV.a
+  addressModeW.a
+  borderColor.a
 EndStructure
 
 ; Closed resource plan returned by the backend that owns the physical image

@@ -7,6 +7,29 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 sampler address modes
+
+The Pi 4 supports all four core Vulkan 1.0 sampler address modes on the
+existing single-level 2D image path. A descriptor preserves the sampler's
+individual U, V and W selections and border color through queue submission.
+Capture 55 checked eight draws on a 4 x 4 BGRA8 texture. Interchanging
+repeat and mirrored repeat on U and V returned yellow and red respectively.
+Clamp-to-edge returned blue. Clamp-to-border returned transparent black,
+opaque black and opaque white. Linear filtering returned FFFF8080 at a
+white border and FF808000 at a repeat seam. The final interpolated texture
+draw retained its three interior texels and three clear exterior pixels.
+
+The report includes all eight packed V3D sampler words, including W.
+Three-dimensional sampling remains open. The bin and render counters both
+advanced from 3 to 12 with zero MMU, out-of-memory or backend faults.
+[Physical sampler and pixel report](evidence/pi4-sampler-address-20261204/draw.bin)
+
+Capture 56 passed all three upstream sampler object-management cases with
+nine creates and nine destroys counted on the Pi. These cases exercise
+object lifetime. Capture 55 supplies the addressing and filtering evidence.
+[Upstream results](evidence/pi4-sampler-address-20261204/samplers.qpa.gz)
+and [board counters](evidence/pi4-sampler-address-20261204/cts.bin).
+
 ## Installed Pi 4 build 520
 
 Build 520 includes the half-float vertex formats, 4,096 memory allocations
@@ -45,7 +68,7 @@ Capture 51 sampled a four-color texture with nearest filtering and LOD
 bounds of -1000 and +1000. The Pi returned the expected green, blue and red
 interior pixels and the three exterior pixels retained the clear color.
 The V3D bin and render counters advanced with zero MMU, out-of-memory or
-backend errors. Multi-level filtering and other address modes remain open.
+backend errors. Multi-level filtering remains open.
 [Physical draw report](evidence/pi4-samplers-20261204/draw.bin)
 
 ## Device allocations and mapped memory
@@ -730,7 +753,7 @@ one gets a compile-time refusal naming it.
 | `vkCreateShaderModule` / `vkDestroyShaderModule` | Implemented. Creation walks and verifies the accepted SPIR-V subset, then retains an immutable exact-word image and typed IR owned by the shader-module generation. Pipeline creation consumes that verified IR synchronously and copies its executable metadata, so a compiled pipeline survives later module destruction and slot reuse. Modules outside the accepted subset are refused with a whole sentence before publication. |
 | `vkCreateBuffer` / `vkDestroyBuffer` / `vkGetBufferMemoryRequirements` / `vkBindBufferMemory` | Implemented for `VK_BUFFER_USAGE_VERTEX_BUFFER_BIT`, `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`, `VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT` and the two transfer bits, exclusive sharing, page-granular alignment. |
 | `vkCreateImageView` / `vkDestroyImageView` | Implemented for `VK_IMAGE_VIEW_TYPE_2D`, `VK_FORMAT_B8G8R8A8_UNORM`, identity swizzle, the whole colour subresource. |
-| `vkCreateSampler` / `vkDestroySampler` | Implemented as a typed, device-owned object for normalized 2D sampling with nearest or linear min/mag filters, nearest mip mode at LOD zero, clamp-to-edge on all coordinates, and no anisotropy or comparison. It is retained by the bounded combined-image-sampler descriptor and consumed by both the measured linear one-texel path and the bounded optimal-image path. |
+| `vkCreateSampler` / `vkDestroySampler` | Implemented as a typed, device-owned object for normalized 2D sampling with nearest or linear min/mag filters, nearest mip mode on single-level views, and independently selected repeat, mirrored repeat, clamp-to-edge or clamp-to-border on the Pi 4. Other backends retain clamp-to-edge unless they provide address-mode support. Anisotropy and comparison sampling remain open. It is retained by the bounded combined-image-sampler descriptor and consumed by both the measured linear one-texel path and the bounded optimal-image path. |
 | `vkCreateRenderPass` / `vkDestroyRenderPass` | Implemented for one colour attachment, one subpass, no dependencies, `loadOp` CLEAR and `storeOp` STORE. |
 | `vkGetRenderAreaGranularity` | Implemented for a live, same-device render pass. The Pi 4 V3D backend derives 64Ã—64 from its one-target, 32-bpp, no-MSAA tile planner; the no-GPU test backend reports 1Ã—1. Invalid handles leave the output untouched. This is an optimal-area hint; accepted render areas remain limited to the whole framebuffer. |
 | `vkCreateFramebuffer` / `vkDestroyFramebuffer` | Implemented for one attachment at the image's own extent, one layer. |

@@ -175,7 +175,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1295,6 +1295,13 @@ Procedure.i avkV3dPrimitiveMode(pipe.i)
   ProcedureReturn -1
 EndProcedure
 
+Procedure.i avkV3dSamplerValid(*sampled.AnvilVkBackendSampledImage)
+  If (*sampled\magFilter <> #VK_FILTER_NEAREST And *sampled\magFilter <> #VK_FILTER_LINEAR) Or (*sampled\minFilter <> #VK_FILTER_NEAREST And *sampled\minFilter <> #VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
+  If *sampled\hasAddressModes = 0 : ProcedureReturn 1 : EndIf
+  If *sampled\addressModeU > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or *sampled\addressModeV > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or *sampled\addressModeW > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(*sampled\borderColor <= #VK_BORDER_COLOR_INT_OPAQUE_WHITE)
+EndProcedure
+
 Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBackendDraw)
   Define pipe.i
   Define b.i
@@ -1439,7 +1446,7 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
     If *sampled\format <> #VK_FORMAT_B8G8R8A8_UNORM Or *sampled\layout <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
-    If (*sampled\magFilter <> #VK_FILTER_NEAREST And *sampled\magFilter <> #VK_FILTER_LINEAR) Or (*sampled\minFilter <> #VK_FILTER_NEAREST And *sampled\minFilter <> #VK_FILTER_LINEAR)
+    If avkV3dSamplerValid(*sampled) = 0
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
     If *sampled\bytes < 4 Or *sampled\bytes > avkV3dWindowBytes Or *sampled\base < avkV3dWindowBase Or *sampled\base > $FFFFFFFF Or (*sampled\base - avkV3dWindowBase) > (avkV3dWindowBytes - *sampled\bytes)
@@ -1730,8 +1737,8 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
       avkFault(#ANVIL_VK_ERR_ARGS, "the Pi 4 Vulkan backend was handed a sampled image with the wrong format or layout (Anvil code -20001, invalid sampled state); nothing was submitted. This path accepts one B8G8R8A8_UNORM texel in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL.")
       ProcedureReturn -1
     EndIf
-    If (*sampled\magFilter <> #VK_FILTER_NEAREST And *sampled\magFilter <> #VK_FILTER_LINEAR) Or (*sampled\minFilter <> #VK_FILTER_NEAREST And *sampled\minFilter <> #VK_FILTER_LINEAR)
-      avkFault(#ANVIL_VK_ERR_ARGS, "the Pi 4 Vulkan backend was handed sampled filter state outside nearest or linear (Anvil code -20001, invalid sampler state); nothing was submitted.")
+    If avkV3dSamplerValid(*sampled) = 0
+      avkFault(#ANVIL_VK_ERR_ARGS, "The Pi 4 Vulkan backend received invalid sampler filters, address modes or border color.")
       ProcedureReturn -1
     EndIf
     If *sampled\bytes < 4 Or *sampled\bytes > avkV3dWindowBytes Or *sampled\base < avkV3dWindowBase Or (*sampled\base - avkV3dWindowBase) > (avkV3dWindowBytes - *sampled\bytes)

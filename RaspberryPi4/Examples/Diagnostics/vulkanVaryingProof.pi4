@@ -284,7 +284,9 @@
 ;   172  transfer buffer allocation bytes
 ;   173  VkMemoryAllocateInfo sType at the call boundary
 ;   174  transfer buffer vkAllocateMemory result
-;   175  tail magic $56415259
+;   175  tail magic $56415259 for the original varying report
+;   176..183  sampled pixel in each address-mode case
+;   184..191  V3D sampler wrap and border word from that draw
 ;
 ;  THE PROBE PIXELS, in panel coordinates:
 ;    0 (400, 346)  inset from the apex          - red dominant
@@ -347,7 +349,11 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
 #VVP_MAGIC = $59524156                 ; "VARY", slot 0
 #VVP_TAIL_MAGIC = $56415259            ; "YRAV", final report slot
-#VVP_REPORT_BYTES = 176 * 4
+#VVP_ADDRESS_CASES = 8
+#VVP_ADDRESS_PIXELS = 176
+#VVP_ADDRESS_WORDS = #VVP_ADDRESS_PIXELS + #VVP_ADDRESS_CASES
+#VVP_REPORT_SLOTS = #VVP_ADDRESS_WORDS + #VVP_ADDRESS_CASES
+#VVP_REPORT_BYTES = #VVP_REPORT_SLOTS * 4
 
 #VVP_ARENA = $0A000000
 #VVP_ARENA_BYTES = $01000000
@@ -601,7 +607,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 ;  below 4 GiB, the pixels are 32-bit words by definition, and the area
 ;  and the guard sum are masked to 32 bits below.
 ; ======================================================================
-Global Dim vvpReport.l[176]
+Global Dim vvpReport.l[#VVP_REPORT_SLOTS]
 Global Dim vvpClear.l[4]
 Global Dim vvpProbeX.i[7]
 Global Dim vvpProbeY.i[7]
@@ -609,7 +615,7 @@ Global Dim vvpOutX.i[3]
 Global Dim vvpOutY.i[3]
 
 Procedure vvpPut(slot.i, value.i)
-  If slot < 0 Or slot > 175
+  If slot < 0 Or slot >= #VVP_REPORT_SLOTS
     ProcedureReturn
   EndIf
   vvpReport[slot] = value & $FFFFFFFF
@@ -619,7 +625,7 @@ EndProcedure
 ; 64-bit comparison. A pixel of $FFFF0000 read from a .l is -65536, and
 ; comparing that against the constant would fail on every correct run.
 Procedure.i vvpGet(slot.i)
-  If slot < 0 Or slot > 175
+  If slot < 0 Or slot >= #VVP_REPORT_SLOTS
     ProcedureReturn 0
   EndIf
   ProcedureReturn vvpReport[slot] & $FFFFFFFF
@@ -684,7 +690,56 @@ EndProcedure
 ; One complete sampled-image pass over the already-created device and render
 ; target. The source is a separate 1x1 image: using the colour attachment as
 ; its own sampler would be invalid Vulkan and would prove nothing.
-Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitInfo, *bi.VkCommandBufferBeginInfo, *rpbi.VkRenderPassBeginInfo, bufAll.i, imgBase.i)
+; All vertices share a coordinate, so every inside pixel samples the same
+; location independently of rasterization or interpolation precision.
+Procedure.i vvpAddressCase(n.i, *ci.VkSamplerCreateInfo, *uv)
+  PokeL(*uv,$3FF00000) : PokeL(*uv+4,$BF600000) ; (1.875,-0.875)
+  *ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_REPEAT
+  *ci\addressModeV = #VK_SAMPLER_ADDRESS_MODE_REPEAT
+  ; W is present in the packed state even though this texture is 2D.
+  *ci\addressModeW = n % 4
+  *ci\magFilter = #VK_FILTER_NEAREST : *ci\minFilter = #VK_FILTER_NEAREST
+  *ci\borderColor = #VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK
+  Select n
+    Case 0
+      *ci\addressModeV = #VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
+      ProcedureReturn #VVP_TEX_YELLOW
+    Case 1
+      *ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
+      ProcedureReturn #VVP_TEX_RED
+    Case 2
+      *ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+      *ci\addressModeV = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+      PokeL(*uv,$BFB00000) : PokeL(*uv+4,$3FB00000) ; (-1.375,1.375)
+      ProcedureReturn #VVP_TEX_BLUE
+    Case 3
+      *ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+      *ci\borderColor = #VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
+      ProcedureReturn $FFFFFFFF
+    Case 4
+      *ci\addressModeV = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+      *ci\borderColor = #VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK
+      ProcedureReturn $FF000000
+    Case 5
+      *ci\addressModeV = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+      ProcedureReturn 0
+    Case 6
+      ; The footprint straddles the red texel and the white border.
+      PokeL(*uv,0) : PokeL(*uv+4,$3E000000) ; (0,0.125)
+      *ci\magFilter = #VK_FILTER_LINEAR : *ci\minFilter = #VK_FILTER_LINEAR
+      *ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+      *ci\borderColor = #VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
+      ProcedureReturn $FFFF8080
+    Case 7
+      ; At the repeat seam the last green and first red texels meet.
+      PokeL(*uv,$3F800000) : PokeL(*uv+4,$3E000000) ; (1,0.125)
+      *ci\magFilter = #VK_FILTER_LINEAR : *ci\minFilter = #VK_FILTER_LINEAR
+      ProcedureReturn $FF808000
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitInfo, *bi.VkCommandBufferBeginInfo, *rpbi.VkRenderPassBeginInfo, bufAll.i, memAll.i, imgBase.i)
   Define status.i
   Define rc.i
   Define tex.i
@@ -1030,7 +1085,35 @@ Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitIn
     If rc <> #VK_SUCCESS : status = #VVP_ERR_FENCE : vvpPut(#VVP_S_TEX_DETAIL, rc) : EndIf
   EndIf
 
-  If status = #VVP_OK
+  Define addressCase.i, testSampler.i, expectedPixel.i, pixel.i, uv.q
+  Define Dim originalUv.q[3]
+  Define addrCi.VkSamplerCreateInfo, channel.i, level.i
+  addrCi\sType = #VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
+  For addressCase = 0 To #VVP_ADDRESS_CASES
+    If status <> #VVP_OK : Break : EndIf
+    ; Run the original interpolated clamp-to-edge draw last for the panel.
+    rc = vkMapMemory(dev,memAll,0,#VK_WHOLE_SIZE,0,@mapped)
+    If rc <> #VK_SUCCESS : status = #VVP_ERR_MAP : Break : EndIf
+    If addressCase < #VVP_ADDRESS_CASES
+      expectedPixel = vvpAddressCase(addressCase,@addrCi,@uv)
+      For k = 0 To 2
+        If addressCase = 0 : originalUv[k] = PeekQ(mapped+k*#VVP_STRIDE_ALL+8) : EndIf
+        PokeQ(mapped+k*#VVP_STRIDE_ALL+8,uv)
+      Next
+    Else
+      For k = 0 To 2 : PokeQ(mapped+k*#VVP_STRIDE_ALL+8,originalUv[k]) : Next
+    EndIf
+    vkUnmapMemory(dev,memAll)
+    If addressCase < #VVP_ADDRESS_CASES
+      rc = vkCreateSampler(dev,@addrCi,0,@testSampler)
+      If rc <> #VK_SUCCESS : status = #VVP_ERR_DESCRIPTOR : Break : EndIf
+      dii\sampler = testSampler
+    Else
+      dii\sampler = sampler
+    EndIf
+    AnvilVkFaultClear()
+    vkUpdateDescriptorSets(dev,1,@wds,0,0)
+    If AnvilVkFaultCode() <> 0 : status = #VVP_ERR_DESCRIPTOR : Break : EndIf
     vkResetCommandBuffer(cmd, 0)
     rc = vkBeginCommandBuffer(cmd, *bi)
     dsetArray = dset
@@ -1058,7 +1141,28 @@ Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitIn
       EndIf
       If rc <> #VK_SUCCESS : status = #VVP_ERR_SUBMIT : vvpPut(#VVP_S_TEX_DETAIL, rc) : EndIf
     EndIf
-  EndIf
+
+    If addressCase < #VVP_ADDRESS_CASES And status = #VVP_OK
+      pixel = vvpPixel(imgBase,#VVP_PANEL_PITCH,vvpProbeX[0],vvpProbeY[0])
+      vvpPut(#VVP_ADDRESS_PIXELS+addressCase,pixel)
+      shrec = AnvilVkV3dLastShaderRecord()
+      If shrec = 0 : status = #VVP_ERR_DESCRIPTOR_LOWERING : Break : EndIf
+      stream = PeekL(shrec+16) & $FFFFFFFF
+      sampState = (PeekL(stream+4) & $FFFFFFFF) & $FFFFFFFE
+      If sampState = 0 : status = #VVP_ERR_DESCRIPTOR_LOWERING : Break : EndIf
+      vvpPut(#VVP_ADDRESS_WORDS+addressCase,PeekL(sampState+4))
+      For channel = 0 To 24 Step 8
+        level = (expectedPixel >> channel) & 255
+        k = (pixel >> channel) & 255
+        ; The exact halfway value 127.5 can quantize to 127 or 128.
+        If k <> level And (level <> 128 Or k <> 127)
+          status = #VVP_ERR_PIXELS_IN : vvpPut(#VVP_S_TEX_DETAIL,addressCase+1)
+        EndIf
+      Next
+      vkDestroySampler(dev,testSampler,0) : testSampler = 0
+    EndIf
+  Next
+  If testSampler <> 0 : vkDeviceWaitIdle(dev) : vkDestroySampler(dev,testSampler,0) : EndIf
 
   If status = #VVP_OK
     shrec = AnvilVkV3dLastShaderRecord()
@@ -2173,7 +2277,7 @@ Procedure.i Main()
   ; PASS D: the fragment shader performs a real V3D texture request through
   ; a combined image sampler. This final pass is what remains on the panel.
   vvpStep(10)
-  vvpPut(#VVP_S_STATUS_D, vvpSamplePass(phys, dev, queue, cmd, fence, @si, @bi, @rpbi, bufAll, imgBase))
+  vvpPut(#VVP_S_STATUS_D, vvpSamplePass(phys, dev, queue, cmd, fence, @si, @bi, @rpbi, bufAll, memAll, imgBase))
 
   vvpPut(#VVP_S_BIN_AFTER, V3dBinJobs())
   vvpPut(#VVP_S_RENDER_AFTER, V3dRenderJobs())
