@@ -34,14 +34,17 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
     if integer_compare:
         pixels = (0xFFFF00FF,) * 2 + (0xFF0000FF,) * 2 + (CLEAR,) * 4
     if norm8:
-        rgba = norm8 == "rgba"
-        expected = (10, 5, 38, 37 if rgba else 9, 16 if rgba else 17, 1)
-        if w[57:63] != expected:
+        expected = {"rgba": (10, 5, 38, 37, 16), "red": (10, 5, 38, 9, 17),
+                    "packed": (10, 5, 52, 44, 51)}[norm8]
+        if w[57:62] != expected:
             raise ValueError(f"unexpected normalized attribute layout: {w[57:63]}")
-        first, second = (0xFFC02040, 0xFF30A060) if rgba else (0xFFC00000, 0xFF300000)
+        if norm8 == "packed" and w[62] != 2:
+            raise ValueError("BGRA vertex fetch requires the updated format report")
+        first, second = {"rgba": (0xFFC02040, 0xFF30A060), "packed": (0xFF4020C0, 0xFF60A030),
+                         "red": (0xFFC00000, 0xFF300000)}[norm8]
         pixels = (first, first, second, second, CLEAR, CLEAR, CLEAR, CLEAR)
     if half_float:
-        if w[57:63] != (76, 10, 97, 90, 83, 1):
+        if w[57:62] != (76, 10, 97, 90, 83):
             raise ValueError(f"unexpected binary16 attribute layout: {w[57:63]}")
         pixels = (0xFFBF2040, 0xFFBF2040, 0xFF309F60, 0xFF309F60, CLEAR, CLEAR, CLEAR, CLEAR)
     if tiled_rgba:
@@ -58,12 +61,18 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         raise ValueError("expected exactly one bin and one render job")
     if w[33] != w[32] or w[35] != w[34]:
         raise ValueError("V3D MMU fault or bin OOM count changed")
-    if scalar_input and w[55:59] != (0x40, 0, 100, 24):
+    current = w[62] == 2
+    scalar_image = 0xC01 if current else 0
+    if scalar_input and w[55:59] != (0x40, scalar_image, 100, 24):
         raise ValueError(f"unexpected scalar format masks or pipeline attribute: {w[55:59]}")
-    if component_defaults and w[55:62] != (0x40, 0, 103, 24, 106, 103, 103):
+    if component_defaults and w[55:62] != (0x40, scalar_image, 103, 24, 106, 103, 103):
         raise ValueError(f"unexpected pipeline formats for component defaults: {w[55:62]}")
-    rgba8_buffer = 0x40 if w[62] == 1 else 0
-    if (formats or scalar_input or component_defaults or norm8 or half_float) and w[46:55] != (0x40, 0x40, 0x40, rgba8_buffer, 0, 0, 0, 0, 0):
+    if (norm8 or half_float) and w[62] not in (1, 2):
+        raise ValueError("unexpected normalized or binary16 format report version")
+    rgba8_buffer = 0x40 if w[62] in (1, 2) else 0
+    expected_formats = (0x40, 0x40, 0x40, rgba8_buffer, 0x40 if current else 0,
+                        0, 0, 0, 0x1D81 if current else 0)
+    if (formats or scalar_input or component_defaults or norm8 or half_float) and w[46:55] != expected_formats:
         raise ValueError(f"unexpected vertex buffer or image tiling features: {w[46:55]}")
     if indexed_base:
         if (w[36], w[39], w[44], w[45]) != (1, 2, 1, 1) or w[8] < 176:
@@ -86,7 +95,7 @@ def main() -> int:
     parser.add_argument("--formats", action="store_true", help="verify the five queried vertex-buffer format masks and image tiling results")
     parser.add_argument("--scalar-input", action="store_true", help="check the scalar translation attribute and all format results")
     parser.add_argument("--component-defaults", action="store_true", help="verify missing and surplus components in the physical draw")
-    parser.add_argument("--norm8", choices=("rgba", "red"), help="check byte fetch, conversion and odd-stride draws")
+    parser.add_argument("--norm8", choices=("rgba", "red", "packed"), help="check byte fetch, conversion and odd-stride draws")
     parser.add_argument("--half-float", action="store_true", help="verify four binary16 vertex formats and RGB alpha fill")
     parser.add_argument("--tiled-rgba", action="store_true", help="check optimal RGBA8 storage and a preserving second pass")
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')

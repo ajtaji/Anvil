@@ -1711,7 +1711,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   Define bidx.i
   Define vbase.i
   Define stride.i
-  Define attrMax.i, attrBase.i, encoding.i, divisor.i
+  Define attrMax.i, attrBase.i, encoding.i, divisor.i, byteOffset.i
   Define rate.i
   Define singleSegFs.i
   Define *bind.AnvilVkBackendBinding
@@ -1778,7 +1778,10 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
         V3dAttrRecord(n, attrBase + c * 2, stride, attrMax, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_SHORT, Bool(encoding = #ANVIL_VK_VERTEX_SNORM16), 1, 0, divisor)
       Else
-        V3dAttrRecord(n, attrBase + c, stride, attrMax, 1, 1)
+        byteOffset = c
+        ; BGRA stores B in byte zero, but the shader consumes R first.
+        If encoding = #ANVIL_VK_VERTEX_BGRA8_UNORM And c < 3 : byteOffset = 2 - c : EndIf
+        V3dAttrRecord(n, attrBase + byteOffset, stride, attrMax, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_BYTE, Bool(encoding = #ANVIL_VK_VERTEX_SNORM8), 1, 0, divisor)
       EndIf
       n = n + 1

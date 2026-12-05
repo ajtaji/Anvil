@@ -58,6 +58,14 @@ CompilerElse
     #VIP_GREEN = $FF00FF00
   CompilerEndIf
 CompilerEndIf
+CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
+  CompilerIf Not Defined(VIP_VERTEX_STRIDE_UNITS, #PB_Constant)
+    #VIP_VERTEX_STRIDE_UNITS = 5
+    #VIP_INSTANCE_STRIDE_UNITS = 11
+    #VIP_BIND_OFFSET_UNITS = 1
+    #VIP_Y_OFFSET_UNITS = 7
+  CompilerEndIf
+CompilerEndIf
 #VIP_GUARD = $A55A3CC3
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   #VIP_VERTEX_BYTES = 176
@@ -291,7 +299,7 @@ Procedure.i Main()
   vipPut(50, fp\bufferFeatures)
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32_SFLOAT, @fp)
   vipPut(55, fp\bufferFeatures) : vipPut(56, fp\linearTilingFeatures | fp\optimalTilingFeatures)
-  vipPut(62, 1)
+  vipPut(62, 2) ; Format report includes BGRA vertex fetch and the current image masks.
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
@@ -416,9 +424,9 @@ CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
   Next
 CompilerEndIf
 CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
-  ; Both the binding and the attribute start one component into the buffer.
+  ; The bound buffer offset and the attribute offset both contribute to the fetch address.
   For i = 0 To 2
-    addr = mapped + (2 + i * 5) * #VIP_PACKED_BYTES
+    addr = mapped + (#VIP_BIND_OFFSET_UNITS + 1 + i * #VIP_VERTEX_STRIDE_UNITS) * #VIP_PACKED_BYTES
     vipStoreNorm(addr, 2, 127, 1) : vipStoreNorm(addr, 3, 127, 1)
     If i = 0 : vipStoreNorm(addr, 0, 192, 1) : vipStoreNorm(addr, 1, 192, 1) : EndIf
     If i = 1 : vipStoreNorm(addr, 0, 64, 1) : vipStoreNorm(addr, 1, 192, 1) : EndIf
@@ -463,13 +471,16 @@ CompilerEndIf
   Next
 CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
   For i = 0 To 1
-    addr = mapped + (1 + i * 11) * #VIP_PACKED_BYTES
+    addr = mapped + (#VIP_BIND_OFFSET_UNITS + i * #VIP_INSTANCE_STRIDE_UNITS) * #VIP_PACKED_BYTES
     If i = 0
       vipStoreNorm(addr, 1, 192, 0) : vipStoreNorm(addr, 2, 32, 0) : vipStoreNorm(addr, 3, 64, 0) : vipStoreNorm(addr, 5, 192, 1)
     Else
       vipStoreNorm(addr, 1, 48, 0) : vipStoreNorm(addr, 2, 160, 0) : vipStoreNorm(addr, 3, 96, 0) : vipStoreNorm(addr, 5, 64, 1)
     EndIf
-    vipStoreNorm(addr, 4, 255, 0) : vipStoreNorm(addr, 7, 0, 0) : vipStoreNorm(addr, 8, #VIP_NORM_Y_SCALE, Bool(#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R8G8_SNORM Or #VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SNORM))
+    vipStoreNorm(addr, 4, 255, 0) : vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS, 0, 0) : vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS + 1, #VIP_NORM_Y_SCALE, Bool(#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R8G8_SNORM Or #VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SNORM))
+    CompilerIf #VIP_PACKED_Y_FORMAT = #VK_FORMAT_A8B8G8R8_UNORM_PACK32
+      vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS + 2, 0, 0) : vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS + 3, 255, 0)
+    CompilerEndIf
   Next
 CompilerEndIf
 CompilerIf Defined(VIP_FLOAT16, #PB_Constant)
@@ -530,11 +541,11 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
   attrs[3]\format = #VK_FORMAT_R32G32_SFLOAT
 CompilerEndIf
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
-  binds[0]\stride = 5 * #VIP_PACKED_BYTES : binds[1]\stride = 11 * #VIP_PACKED_BYTES
+  binds[0]\stride = #VIP_VERTEX_STRIDE_UNITS * #VIP_PACKED_BYTES : binds[1]\stride = #VIP_INSTANCE_STRIDE_UNITS * #VIP_PACKED_BYTES
   attrs[0]\format = #VIP_PACKED_POSITION_FORMAT : attrs[0]\offset = #VIP_PACKED_BYTES
   attrs[1]\format = #VIP_PACKED_COLOR_FORMAT : attrs[1]\offset = #VIP_PACKED_BYTES
   attrs[2]\format = #VIP_PACKED_X_FORMAT : attrs[2]\offset = 5 * #VIP_PACKED_BYTES
-  attrs[3]\format = #VIP_PACKED_Y_FORMAT : attrs[3]\offset = 7 * #VIP_PACKED_BYTES
+  attrs[3]\format = #VIP_PACKED_Y_FORMAT : attrs[3]\offset = #VIP_Y_OFFSET_UNITS * #VIP_PACKED_BYTES
 CompilerEndIf
   vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
   vipPut(59, attrs[0]\format) : vipPut(60, attrs[1]\format) : vipPut(61, attrs[3]\format)
@@ -604,7 +615,7 @@ CompilerEndIf
   vipBuffers[0] = vipVertex : vipBuffers[1] = vipInstance
   vipOffsets[0] = 0 : vipOffsets[1] = 0
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
-  vipOffsets[0] = #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_PACKED_BYTES
+  vipOffsets[0] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES
 CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
