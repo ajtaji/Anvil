@@ -200,14 +200,14 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
-  If format = #VK_FORMAT_B8G8R8A8_UNORM
+  If avkImageFormatAvailable(format)
     If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
       *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
     If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
       *pFormatProperties\optimalTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
-    If AnvilVkBackendCanDraw() <> 0
+    If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanDraw() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
       If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
         *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
@@ -216,8 +216,12 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
         EndIf
       EndIf
     EndIf
-    If AnvilVkBackendCanBlendSourceOver() <> 0
+    If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanBlendSourceOver() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+    EndIf
+    If (avkBackendCaps() & #ANVIL_VK_CAP_IMAGE_BLIT)<>0
+      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
     EndIf
   EndIf
 EndProcedure
@@ -1523,6 +1527,10 @@ Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
     ProcedureReturn
   EndIf
   AnvilVkRenderPassDestroy(device, renderPass)
+EndProcedure
+
+Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageBlit,filter.i)
+  AnvilVkCmdBlitImage(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,filter)
 EndProcedure
 
 Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkImageCopy)

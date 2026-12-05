@@ -1632,8 +1632,8 @@ Procedure.i AnvilVkImageViewCreate(device.i, image.i, viewType.i, format.i, *out
   If viewType <> #VK_IMAGE_VIEW_TYPE_2D
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was asked for a view type other than VK_IMAGE_VIEW_TYPE_2D (Anvil code -20005, unsupported view type); every image this implementation creates is a single-layer two-dimensional image.")
   EndIf
-  If format <> #VK_FORMAT_B8G8R8A8_UNORM
-    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImageView was asked for a format other than VK_FORMAT_B8G8R8A8_UNORM (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); a view may not reinterpret an image's format here, so it must name the format the image was created with.")
+  If format<>avkImgFormat[img]
+    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image view must match the format of its image.")
   EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_IMAGE_VIEWS And avkIvLive[s] <> 0 : s = s + 1 : Wend

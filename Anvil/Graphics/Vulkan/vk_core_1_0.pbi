@@ -138,6 +138,9 @@
 ; against registry values rather than treated as arbitrary integers.
 #VK_FILTER_NEAREST = 0
 #VK_FILTER_LINEAR = 1
+#VK_FORMAT_FEATURE_BLIT_SRC_BIT = $400
+#VK_FORMAT_FEATURE_BLIT_DST_BIT = $800
+#VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT = $1000
 #VK_SAMPLER_MIPMAP_MODE_NEAREST = 0
 #VK_SAMPLER_MIPMAP_MODE_LINEAR = 1
 #VK_SAMPLER_ADDRESS_MODE_REPEAT = 0
@@ -675,6 +678,13 @@ Structure VkImageSubresourceLayers Align #PB_Structure_AlignC
   mipLevel.l
   baseArrayLayer.l
   layerCount.l
+EndStructure
+
+Structure VkImageBlit Align #PB_Structure_AlignC
+  srcSubresource.VkImageSubresourceLayers
+  srcOffsets.VkOffset3D[2]
+  dstSubresource.VkImageSubresourceLayers
+  dstOffsets.VkOffset3D[2]
 EndStructure
 
 Structure VkImageCopy Align #PB_Structure_AlignC

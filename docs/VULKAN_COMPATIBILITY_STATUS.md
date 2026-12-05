@@ -7,6 +7,10 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 image blits
+
+The public vkCmdBlitImage command passed four physical readbacks across RGBA8 and BGRA8, nearest and linear filters, and linear and optimal tiling. V3D executed four jobs. The independent reference checked 10,640 channels and found zero mismatches. The command inventory now resolves 109 of 137 core commands. [Diagnostic, coverage and raw report](evidence/pi4-image-blits-20261204/README.md).
+
 ## Installed Pi 4 build 522
 
 The Pi 4 booted build 522 on December 4, 2026. The 6,975,888-byte running

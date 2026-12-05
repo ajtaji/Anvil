@@ -91,6 +91,8 @@ EndStructure
 #ANVIL_VK_OP_COPY_IMAGE = 9
 #ANVIL_VK_OP_COPY_IMAGE_BUFFER = 10
 #ANVIL_VK_OP_DISPATCH = 11
+#ANVIL_VK_OP_BLIT_IMAGE = 12
+Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
 ; It reuses the existing buffer-barrier op so normal in-flight retention applies.
 #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER = 1
@@ -1103,6 +1105,60 @@ EndProcedure
 ; for tiled destinations. Partial linear-to-optimal and optimal-to-linear
 ; rectangles use guarded 2D DMA.
 ; The stream is preflighted before submission writes any image byte.
+Procedure avkBlitImageResolve(s.i,image.i,*out.AnvilVkBlitImage)
+  *out\base=AnvilVkImageAddress(image) : *out\bytes=avkImgSize[s]
+  *out\width=avkImgW[s] : *out\height=avkImgH[s] : *out\pitch=avkImgPitch[s]
+  *out\tiling=avkImgTiling[s] : *out\format=avkImgFormat[s]
+EndProcedure
+
+Procedure.i avkBlitBoxValid(*sub.VkImageSubresourceLayers,*start.VkOffset3D,*stop.VkOffset3D,s.i)
+  If *sub\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *sub\mipLevel<>0 Or *sub\baseArrayLayer<>0 Or *sub\layerCount<>1 : ProcedureReturn 0 : EndIf
+  If *start\z<>0 Or *stop\z<>1 : ProcedureReturn 0 : EndIf
+  If *start\x<0 Or *start\x>avkImgW[s] Or *stop\x<0 Or *stop\x>avkImgW[s] : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(*start\y>=0 And *start\y<=avkImgH[s] And *stop\y>=0 And *stop\y<=avkImgH[s])
+EndProcedure
+
+Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,count.i,*regions.VkImageBlit,filter.i)
+  Protected c.i=avkCmdSlot(commandBuffer),src.i,dst.i,i.i,k.i,o.i,freeOps.i,srcRef.i,dstRef.i
+  Protected *r.VkImageBlit
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdBlitImage requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCbRpActive[c] Or avkCbComputeRecorded[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdBlitImage requires a transfer recording outside a render pass.") : ProcedureReturn
+  EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_IMAGE_BLIT)=0
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The active backend cannot blit images.") : ProcedureReturn
+  EndIf
+  If count<1 Or count>#ANVIL_VK_MAX_OPS Or *regions=0 Or (filter<>#VK_FILTER_NEAREST And filter<>#VK_FILTER_LINEAR)
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid blit region array or filter.") : ProcedureReturn
+  EndIf
+  src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
+  If src=0 Or dst=0 Or avkImgDev[src]<>avkPoolDev[avkCmdPool[c]] Or avkImgDev[dst]<>avkImgDev[src] Or avkImgBound[src]=0 Or avkImgBound[dst]=0
+    avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"The blit needs bound images on the recording device.") : ProcedureReturn
+  EndIf
+  If (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 Or (srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) Or (dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The blit images need transfer usage and matching transfer or GENERAL layouts.") : ProcedureReturn
+  EndIf
+  For o=1 To #ANVIL_VK_MAX_OPS : If avkOpLive[o]=0 : freeOps=freeOps+1 : EndIf : Next
+  If count>freeOps : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The blit region array exceeds the remaining operation pool.") : ProcedureReturn : EndIf
+  For i=0 To count-1
+    *r=*regions+i*SizeOf(VkImageBlit)
+    If Not avkBlitBoxValid(@*r\srcSubresource,@*r\srcOffsets[0],@*r\srcOffsets[1],src) Or Not avkBlitBoxValid(@*r\dstSubresource,@*r\dstOffsets[0],@*r\dstOffsets[1],dst) Or *r\dstOffsets[0]\x=*r\dstOffsets[1]\x Or *r\dstOffsets[0]\y=*r\dstOffsets[1]\y
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A blit region has an invalid subresource or extent.") : ProcedureReturn
+    EndIf
+  Next
+  srcRef=avkCbRef(c,srcImage,src) : dstRef=avkCbRef(c,dstImage,dst)
+  If srcRef<0 Or dstRef<0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The blit exceeded the image reference pool.") : ProcedureReturn : EndIf
+  If avkRefClaim(c,srcRef,srcLayout)=0 Or avkRefClaim(c,dstRef,dstLayout)=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Blit layouts disagree with earlier commands.") : ProcedureReturn : EndIf
+  For i=0 To count-1
+    o=avkOpAppend(c,#ANVIL_VK_OP_BLIT_IMAGE)
+    avkOpRef[o]=srcRef : avkOpDstRef[o]=dstRef : avkOpBlit[o]\filter=filter
+    *r=*regions+i*SizeOf(VkImageBlit)
+    For k=0 To SizeOf(VkImageBlit)-4 Step 4
+      PokeL(@avkOpBlit[o]\region+k,PeekL(*r+k))
+    Next
+  Next
+EndProcedure
+
 Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage.i, dstLayout.i, regionCount.i, *regions.VkImageCopy)
   Define c.i, d.i, src.i, dst.i, srcRef.i, dstRef.i, o.i, i.i, j.i, freeOps.i, group.i
   Define rowBytes.i, rows.i, srcOffset.i, dstOffset.i
@@ -2279,6 +2335,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
   avkOpOldLayout[o] = imageLayout
   avkOpNewLayout[o] = imageLayout
   avkOpColor[o] = (alpha << 24) | (red << 16) | (green << 8) | blue
+  If avkImgFormat[s]=#VK_FORMAT_R8G8B8A8_UNORM : avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red : EndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2635,6 +2692,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define imageCopyOp.i
   Define imageCopyGroup.i
   Define imageCopyGroups.i
+  Define srcRef.i, dstRef.i, blits.i, blitScratch.i, blitBytes.i, blitCopy.AnvilVkBackendImageCopy
   Define tiledRectCount.i
   Define tiledEdgeTailCount.i
   Define tiledMicroCount.i
@@ -2795,6 +2853,14 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> copyGroup
         copyGroups = copyGroups + 1
       EndIf
+    ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
+      blits=blits+1
+      srcref=avkRefIndex(c,avkOpRef[o]) : dstref=avkRefIndex(c,avkOpDstRef[o])
+      avkBlitImageResolve(avkRefSlot[srcref],avkRefImage[srcref],@avkOpBlit[o]\source)
+      avkBlitImageResolve(avkRefSlot[dstref],avkRefImage[dstref],@avkOpBlit[o]\destination)
+      blitCopy\blit=@avkOpBlit[o]
+      If avkBackendImageCopyValidate(@blitCopy)<>0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The backend refused the blit image spans before submission.") : EndIf
+      If blitBytes<avkOpBlit[o]\scratchBytes : blitBytes=avkOpBlit[o]\scratchBytes : EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
       imageCopies = imageCopies + 1
       If avkOpRows[o] = 1 : tiledRectCount = tiledRectCount + 1 : EndIf
@@ -2925,6 +2991,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
+  If blits And (clears Or avkCbDrawCount[c] Or avkCbRpDone[c]) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This backend executes blits in transfer command buffers.") : EndIf
   If clears > 1
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given a command buffer holding more than one clear (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. This slice lowers one clear per submission, so record one clear per command buffer until the backend carries a command list.")
   EndIf
@@ -3436,10 +3503,18 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "another GPU owner holds the shared lease; queue work was not submitted.")
     EndIf
   EndIf
+  If blits
+    blitScratch=avkInternalAlloc(blitBytes)
+    If blitScratch=0
+      If leaseRequired : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
+      ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The image blit could not reserve GPU scratch.")
+    EndIf
+  EndIf
   f = 0
   If fence <> #VK_NULL_HANDLE
     f = avkFenceAcquire(d, fence)
     If f <= 0
+      If blitScratch : avkInternalFree(blitScratch) : EndIf
       If leaseRequired <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       avkDrawListDiscard()
       ProcedureReturn f
@@ -3448,12 +3523,14 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If semaphoreReservation <> #VK_NULL_HANDLE
     job = avkSemaphoreCommit(semaphoreReservation)
     If job <> #VK_SUCCESS
+      If blitScratch : avkInternalFree(blitScratch) : EndIf
       If leaseRequired <> 0 : avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) : EndIf
       If f > 0 : avkFenceRelease(f) : EndIf
       avkDrawListDiscard()
       ProcedureReturn job
     EndIf
   EndIf
+  avkFlightComputeScratch = blitScratch
   avkFlightActive = 1
   avkFlightCb = c
   avkFlightFence = f
@@ -3496,10 +3573,18 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     If job = #ANVIL_VK_JOB_DONE : avkFlightComplete(1) : EndIf
     ProcedureReturn #VK_SUCCESS
   EndIf
-  If imageCopies > 0 Or copies > 0 Or bufferCopies > 0 Or readbacks > 0
+  If imageCopies > 0 Or copies > 0 Or bufferCopies > 0 Or readbacks > 0 Or blits > 0
     o = avkCbOpHead[c]
     While o <> 0
-      If avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
+      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
+        avkOpBlit[o]\scratch=avkInternalBase(blitScratch)
+        blitCopy\blit=@avkOpBlit[o]
+        job=avkBackendSubmitImageCopy(@blitCopy)
+        If job<>#ANVIL_VK_JOB_DONE
+          avkFlightBackendAttempted=1 : avkFlightQuarantined=1 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_QUEUE)
+          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Image blit completion was uncertain. Its scratch and image references remain held.")
+        EndIf
+      ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
         sourceImageSlot = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
         destinationImageSlot = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
         If avkImgTiling[sourceImageSlot] = #VK_IMAGE_TILING_OPTIMAL And avkImgTiling[destinationImageSlot] = #VK_IMAGE_TILING_LINEAR

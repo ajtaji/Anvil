@@ -1480,6 +1480,56 @@ EndProcedure
 ; Patch one already-private fragment stream and its private texture/sampler
 ; records. The addresses are explicit rather than reconstructed from a common
 ; base, which is the property the split pipeline/draw ABI needs.
+Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBackendSampledImage)
+  Protected k.i
+  ; Clear the whole state records before writing the bounded fields. This is
+  ; per-draw state: no byte from a previous sampler can survive a rebinding.
+  k = 0
+  While k < 8
+    avkqPoke32(textureBase + (k * 4), 0)
+    avkqPoke32(samplerBase + (k * 4), 0)
+    k = k + 1
+  Wend
+  avkqPoke32(textureBase + 0, *sampled\base & $FFFFFFFF)
+  ; Image Width is 14 bits split across words 1 and 2: the low six
+  ; bits occupy word1[31:26], while the remaining eight occupy word2[7:0].
+  ; Omitting the high part aliases widths 64..16383 to a narrow texture.
+  avkqPoke32(textureBase + 4, ((*sampled\width & $3F) << 26) & $FFFFFFFF)
+  avkqPoke32(textureBase + 8, (((*sampled\width >> 6) & $FF) | ((*sampled\height << 8) & $003FFF00) | (1 << 22)) & $FFFFFFFF)
+  ; The hardware texture type is RGBA8, but Vulkan B8G8R8A8's logical
+  ; channels are Z,Y,X,W relative to those stored bytes. Mesa 24.3.4's
+  ; v3dx_format_table.c:62 owns that format contract, and
+  ; v3d_translate_pipe_swizzle() maps Z,Y,X,W to hardware selectors
+  ; 4,3,2,5. XYZW here is not an equivalent byte-order choice: silicon
+  ; returns B,G,R,A to the shader and reverses red and blue.
+  k = (4 << 4) | (4 << 12) | (3 << 15) | (2 << 18) | (5 << 21)
+  If *sampled\format = #VK_FORMAT_R8G8B8A8_UNORM
+    k = (4 << 4) | (2 << 12) | (3 << 15) | (4 << 18) | (5 << 21)
+  EndIf
+  If *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
+    ; V3D 4.2 Texture Shader State: Extended is bit 107 (word 3,
+    ; bit 11), Level 0 is strictly UIF is bit 134 (word 4, bit 6).
+    ; UIF_NO_XOR keeps Level 0 XOR enable clear. This is the exact state
+    ; paired with the TFU destination layout, not a heuristic based on size.
+    k = k | (1 << 11)
+    avkqPoke32(textureBase + 16, (1 << 6))
+  EndIf
+  avkqPoke32(textureBase + 12, k)
+  ; V3D filter bits are one for nearest and zero for linear. Mip filtering
+  ; is fixed at level zero by the accepted VkSampler contract.
+  k = $80
+  If *sampled\magFilter = #VK_FILTER_NEAREST : k = k | 1 : EndIf
+  If *sampled\minFilter = #VK_FILTER_NEAREST : k = k | 2 : EndIf
+  avkqPoke32(samplerBase + 0, k)
+  ; V3D 4.2 Sampler State bits 48, 51 and 54 select S, T and R.
+  ; The three built-in colors at bit 58 are 0000, 0001 and 1111.
+  k = (1 << 16) | (1 << 19)
+  If *sampled\hasAddressModes <> 0
+    k = (avkqWrapMode(*sampled\addressModeU) << 16) | (avkqWrapMode(*sampled\addressModeV) << 19) | (avkqWrapMode(*sampled\addressModeW) << 22) | ((*sampled\borderColor >> 1) << 26)
+  EndIf
+  avkqPoke32(samplerBase + 4, k)
+EndProcedure
+
 Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.i, samplerBase.i, *push, uniformBase.i, *sampled.AnvilVkBackendSampledImage)
   Define r.i
   Define g.i
@@ -1503,49 +1553,7 @@ Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.
     avkqPoke32(fragmentBase + (avkqFsUniformAddress[pipe] * 4), uniformBase & $FFFFFFFF)
   EndIf
   If avkqDrawUsesSample[pipe] <> 0
-    ; Clear the whole state records before writing the bounded fields. This is
-    ; per-draw state: no byte from a previous sampler can survive a rebinding.
-    k = 0
-    While k < 8
-      avkqPoke32(textureBase + (k * 4), 0)
-      avkqPoke32(samplerBase + (k * 4), 0)
-      k = k + 1
-    Wend
-    avkqPoke32(textureBase + 0, *sampled\base & $FFFFFFFF)
-    ; Image Width is 14 bits split across words 1 and 2: the low six
-    ; bits occupy word1[31:26], while the remaining eight occupy word2[7:0].
-    ; Omitting the high part aliases widths 64..16383 to a narrow texture.
-    avkqPoke32(textureBase + 4, ((*sampled\width & $3F) << 26) & $FFFFFFFF)
-    avkqPoke32(textureBase + 8, (((*sampled\width >> 6) & $FF) | ((*sampled\height << 8) & $003FFF00) | (1 << 22)) & $FFFFFFFF)
-    ; The hardware texture type is RGBA8, but Vulkan B8G8R8A8's logical
-    ; channels are Z,Y,X,W relative to those stored bytes. Mesa 24.3.4's
-    ; v3dx_format_table.c:62 owns that format contract, and
-    ; v3d_translate_pipe_swizzle() maps Z,Y,X,W to hardware selectors
-    ; 4,3,2,5. XYZW here is not an equivalent byte-order choice: silicon
-    ; returns B,G,R,A to the shader and reverses red and blue.
-    k = (4 << 4) | (4 << 12) | (3 << 15) | (2 << 18) | (5 << 21)
-    If *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
-      ; V3D 4.2 Texture Shader State: Extended is bit 107 (word 3,
-      ; bit 11), Level 0 is strictly UIF is bit 134 (word 4, bit 6).
-      ; UIF_NO_XOR keeps Level 0 XOR enable clear. This is the exact state
-      ; paired with the TFU destination layout, not a heuristic based on size.
-      k = k | (1 << 11)
-      avkqPoke32(textureBase + 16, (1 << 6))
-    EndIf
-    avkqPoke32(textureBase + 12, k)
-    ; V3D filter bits are one for nearest and zero for linear. Mip filtering
-    ; is fixed at level zero by the accepted VkSampler contract.
-    k = $80
-    If *sampled\magFilter = #VK_FILTER_NEAREST : k = k | 1 : EndIf
-    If *sampled\minFilter = #VK_FILTER_NEAREST : k = k | 2 : EndIf
-    avkqPoke32(samplerBase + 0, k)
-    ; V3D 4.2 Sampler State bits 48, 51 and 54 select S, T and R.
-    ; The three built-in colors at bit 58 are 0000, 0001 and 1111.
-    k = (1 << 16) | (1 << 19)
-    If *sampled\hasAddressModes <> 0
-      k = (avkqWrapMode(*sampled\addressModeU) << 16) | (avkqWrapMode(*sampled\addressModeV) << 19) | (avkqWrapMode(*sampled\addressModeW) << 22) | ((*sampled\borderColor >> 1) << 26)
-    EndIf
-    avkqPoke32(samplerBase + 4, k)
+    avkqWriteTextureSampler(textureBase,samplerBase,*sampled)
     avkqPoke32(fragmentBase + (avkqFsTextureState[pipe] * 4), textureBase | $F)
     avkqPoke32(fragmentBase + (avkqFsSamplerState[pipe] * 4), samplerBase | 1)
   EndIf

@@ -1,0 +1,177 @@
+; Public vkCmdBlitImage readback and independent texel-center reference.
+EnableFloatingPoint
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+#REPORT=$06800000
+Procedure.i blitColour(x.i,y.i,k.i)
+  Select k
+    Case 0 : ProcedureReturn (11*x+3*y+23) & 255
+    Case 1 : ProcedureReturn (2*x+17*y+40) & 255
+    Case 2 : ProcedureReturn (7*x+5*y+79) & 255
+  EndSelect
+  ProcedureReturn (3*x+4*y+127) & 255
+EndProcedure
+
+Procedure.i blitClamp(i.i,n.i)
+  If i<0 : ProcedureReturn 0 : EndIf
+  If i>=n : ProcedureReturn n-1 : EndIf
+  ProcedureReturn i
+EndProcedure
+
+Procedure.i blitImage(device.i,*desc.AnvilVkBlitImage,*image,*memory)
+  Protected ci.VkImageCreateInfo, alloc.VkMemoryAllocateInfo, req.VkMemoryRequirements, address.i
+  ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=#VK_IMAGE_TYPE_2D
+  ci\extent\width=*desc\width : ci\extent\height=*desc\height : ci\extent\depth=1
+  ci\mipLevels=1 : ci\arrayLayers=1 : ci\samples=#VK_SAMPLE_COUNT_1_BIT
+  ci\format=*desc\format : ci\tiling=*desc\tiling
+  ci\usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  If vkCreateImage(device,@ci,0,*image)<>0 : ProcedureReturn 30 : EndIf
+  vkGetImageMemoryRequirements(device,PeekI(*image),@req)
+  alloc\sType=#VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : alloc\allocationSize=req\size+req\alignment+4
+  If vkAllocateMemory(device,@alloc,0,*memory)<>0 : ProcedureReturn 31 : EndIf
+  If vkBindImageMemory(device,PeekI(*image),PeekI(*memory),req\alignment)<>0 : ProcedureReturn 32 : EndIf
+  If vkMapMemory(device,PeekI(*memory),0,alloc\allocationSize,0,@address)<>0 : ProcedureReturn 33 : EndIf
+  *desc\base=address+req\alignment : *desc\bytes=req\size : *desc\pitch=AnvilVkImageRowPitch(PeekI(*image))
+  ProcedureReturn 0
+EndProcedure
+
+Procedure blitLayout(cmd.i,image.i,layout.i,access.i)
+  Protected bar.VkImageMemoryBarrier
+  bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\image=image : bar\newLayout=layout
+  bar\dstAccessMask=access : bar\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
+  bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=1
+  vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@bar)
+EndProcedure
+
+Procedure.i checkBlits()
+  Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,box.VkImageBlit
+  Protected pass.i,x.i,y.i,i.i,k.i,offset.i,word.i,rc.i,filter.i,before.i,channel.i,expected.i,delta.i,errors.i
+  Protected j.i,l.i,a.i,b.i,fx.i,fy.i,nx.i,ny.i,loX.i,loY.i,c.i
+  Protected total.i,checks.i,sourceWord.i
+  Protected inst.i,phys.i,device.i,queue.i,count.l=1,priority.l=$3F800000
+  Protected ici.VkInstanceCreateInfo,qci.VkDeviceQueueCreateInfo,dci.VkDeviceCreateInfo
+  Protected poolInfo.VkCommandPoolCreateInfo, cbAlloc.VkCommandBufferAllocateInfo, beginInfo.VkCommandBufferBeginInfo
+  Protected submit.VkSubmitInfo,fc.VkFenceCreateInfo, pool.i,cmd.i,fence.i,si.i,di.i,sm.i,dm.i,sch.i
+  If NeonArena($0A000000,$01000000)<>#NEON_OK Or NeonSurface($06000000,800,1280,3200)<>#NEON_OK : ProcedureReturn 1 : EndIf
+  NeonSurfaceMapSpan(4096000+$00400000)
+  If NeonInit()<>#NEON_OK : ProcedureReturn 2 : EndIf
+  If AnvilVkV3dWindow($063E8000,$00400000)<>#VK_SUCCESS : ProcedureReturn 3 : EndIf
+  ici\sType=#VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+  If vkCreateInstance(@ici,0,@inst)<>0 Or vkEnumeratePhysicalDevices(inst,@count,@phys)<>0 : ProcedureReturn 10 : EndIf
+  qci\sType=#VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount=1 : qci\pQueuePriorities=@priority
+  dci\sType=#VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount=1 : dci\pQueueCreateInfos=@qci
+  If vkCreateDevice(phys,@dci,0,@device)<>0 : ProcedureReturn 11 : EndIf
+  vkGetDeviceQueue(device,0,0,@queue)
+  If vkGetDeviceProcAddr(device,"vkCmdBlitImage")<>@vkCmdBlitImage : ProcedureReturn 12 : EndIf
+  poolInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : poolInfo\flags=#VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+  If vkCreateCommandPool(device,@poolInfo,0,@pool)<>0 : ProcedureReturn 13 : EndIf
+  cbAlloc\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cbAlloc\commandPool=pool : cbAlloc\commandBufferCount=1
+  If vkAllocateCommandBuffers(device,@cbAlloc,@cmd)<>0 : ProcedureReturn 14 : EndIf
+  beginInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : fc\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+  If vkCreateFence(device,@fc,0,@fence)<>0 : ProcedureReturn 15 : EndIf
+  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  src\width=16 : src\height=12 : dst\width=35 : dst\height=19
+  box\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\srcSubresource\layerCount=1
+  box\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\dstSubresource\layerCount=1
+  box\srcOffsets[0]\x=15 : box\srcOffsets[0]\y=0 : box\srcOffsets[1]\x=2 : box\srcOffsets[1]\y=11 : box\srcOffsets[1]\z=1
+  box\dstOffsets[0]\x=3 : box\dstOffsets[0]\y=16 : box\dstOffsets[1]\x=32 : box\dstOffsets[1]\y=1 : box\dstOffsets[1]\z=1
+  For pass=0 To 3
+    src\tiling=#VK_IMAGE_TILING_OPTIMAL : dst\tiling=#VK_IMAGE_TILING_LINEAR
+    If pass>=2 : src\tiling=#VK_IMAGE_TILING_LINEAR : dst\tiling=#VK_IMAGE_TILING_OPTIMAL : EndIf
+    dst\format=#VK_FORMAT_B8G8R8A8_UNORM : If pass>=2 : dst\format=#VK_FORMAT_R8G8B8A8_UNORM : EndIf
+    src\format=#VK_FORMAT_R8G8B8A8_UNORM : If pass>=2 : src\format=#VK_FORMAT_B8G8R8A8_UNORM : EndIf
+    rc=blitImage(device,@src,@si,@sm) : If rc<>0 : ProcedureReturn rc : EndIf
+    rc=blitImage(device,@dst,@di,@dm) : If rc<>0 : ProcedureReturn rc : EndIf
+    filter=pass & 1
+    For y=0 To 11
+      For x=0 To 15
+        word=0
+        For k=0 To 3
+          sch=k : If src\format=#VK_FORMAT_B8G8R8A8_UNORM And (k=0 Or k=2) : sch=2-k : EndIf
+          word=word | (blitColour(x,y,sch)<<(8*k))
+        Next
+        offset=y*src\pitch+x*4 : If src\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=AnvilVkV3dTextureUifOffset(x,y,16) : EndIf
+        PokeL(src\base+offset,word)
+      Next
+    Next
+    For i=-4 To dst\bytes Step 4 : PokeL(dst\base+i,$56565656) : Next
+    before=V3dCsdDoneAfter()
+    If vkBeginCommandBuffer(cmd,@beginInfo)<>0 : ProcedureReturn 16 : EndIf
+    blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT)
+    blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+    vkCmdBlitImage(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@box,filter)
+    rc=vkEndCommandBuffer(cmd) : PokeL(#REPORT+12,rc) : If rc<>0 : ProcedureReturn 17 : EndIf
+    rc=vkQueueSubmit(queue,1,@submit,fence)
+    PokeL(#REPORT+8,pass) : PokeL(#REPORT+12,rc) : PokeL(#REPORT+16,V3dQpuError())
+    If rc<>0 : ProcedureReturn 4 : EndIf
+    If vkWaitForFences(device,1,@fence,1,-1)<>0 : ProcedureReturn 18 : EndIf
+    PokeL(#REPORT+40+4*pass,(V3dCsdDoneAfter()-before) & $FF)
+    If PeekL(#REPORT+40+4*pass)<>1 : ProcedureReturn 5 : EndIf
+    For y=0 To 18
+      For x=0 To 34
+        offset=y*dst\pitch+x*4 : If dst\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=AnvilVkV3dTextureUifOffset(x,y,24) : EndIf
+        word=PeekL(dst\base+offset) & $FFFFFFFF
+        For k=0 To 3
+          channel=k : If dst\format=#VK_FORMAT_B8G8R8A8_UNORM And (k=0 Or k=2) : channel=2-k : EndIf
+          expected=$56 : delta=0
+          If x>=3 And x<32 And y>=1 And y<16
+            ; Coordinates use denominators 58 and 30. Bias before integer
+            ; division handles negative half-texel coordinates at the border.
+            nx=15*58-(2*(x-3)+1)*13 : ny=(2*(16-y)-1)*11
+            If filter=#VK_FILTER_NEAREST
+              expected=blitColour(blitClamp(nx/58,16),blitClamp(ny/30,12),channel)
+            Else
+              nx=nx-29 : ny=ny-15
+              loX=(nx+58)/58-1 : loY=(ny+30)/30-1
+              fx=nx-loX*58 : fy=ny-loY*30 : total=0
+              For l=0 To 1
+                For j=0 To 1
+                  a=58-fx : b=30-fy : If j : a=fx : EndIf : If l : b=fy : EndIf
+                  total=total+a*b*blitColour(blitClamp(loX+j,16),blitClamp(loY+l,12),channel)
+                Next
+              Next
+              expected=(total+870)/1740 : delta=1
+            EndIf
+          EndIf
+          c=(word>>(8*k)) & 255
+          If c<expected-delta Or c>expected+delta
+            If errors=0
+              PokeL(#REPORT+20,x) : PokeL(#REPORT+24,y) : PokeL(#REPORT+28,k) : PokeL(#REPORT+32,c) : PokeL(#REPORT+36,expected)
+            EndIf
+            errors=errors+1
+          EndIf
+          checks=checks+1
+        Next
+      Next
+    Next
+    If PeekL(dst\base-4)<>$56565656 Or PeekL(dst\base+dst\bytes)<>$56565656 : ProcedureReturn 6 : EndIf
+    PokeL(#REPORT+56,checks) : PokeL(#REPORT+60,errors)
+    If errors : ProcedureReturn 7 : EndIf
+    If vkResetCommandBuffer(cmd,0)<>0 Or vkResetFences(device,1,@fence)<>0 : ProcedureReturn 19 : EndIf
+    vkUnmapMemory(device,dm) : vkUnmapMemory(device,sm)
+    vkDestroyImage(device,di,0) : vkDestroyImage(device,si,0) : vkFreeMemory(device,dm,0) : vkFreeMemory(device,sm,0)
+  Next
+  vkDestroyFence(device,fence,0) : vkDestroyCommandPool(device,pool,0)
+  vkDestroyDevice(device,0) : vkDestroyInstance(inst,0)
+  NeonShutdown()
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Protected i.i
+  For i=0 To 64 Step 4 : PokeL(#REPORT+i,0) : Next
+  PokeL(#REPORT,$314C4256) : PokeL(#REPORT+4,checkBlits())
+  ProcedureReturn #REPORT
+EndProcedure

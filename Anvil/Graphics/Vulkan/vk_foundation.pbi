@@ -249,6 +249,7 @@ EndProcedure
 #ANVIL_VK_CAP_VERTEX_NORM16 = $10000000
 #ANVIL_VK_CAP_VERTEX_FLOAT16 = $20000000
 #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES = $40000000
+#ANVIL_VK_CAP_IMAGE_BLIT = $100000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -341,7 +342,27 @@ EndStructure
 ; One already-validated whole-image transfer. No Vulkan handles cross the
 ; backend boundary: the portable layer resolves them again at submission and
 ; retains both resources until this operation has completed or failed.
+Structure AnvilVkBlitImage Align #PB_Structure_AlignC
+  base.i
+  bytes.i
+  width.i
+  height.i
+  pitch.i
+  tiling.i
+  format.i
+EndStructure
+
+Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
+  source.AnvilVkBlitImage
+  destination.AnvilVkBlitImage
+  region.VkImageBlit
+  filter.i
+  scratch.i
+  scratchBytes.i
+EndStructure
+
 Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
+  *blit.AnvilVkBackendBlit
   windowBase.i
   windowBytes.i
   sourceBase.i

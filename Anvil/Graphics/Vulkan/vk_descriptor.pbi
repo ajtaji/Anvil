@@ -1055,7 +1055,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   *out\width = avkImgW[img]
   *out\height = avkImgH[img]
   *out\pitch = avkImgPitch[img]
-  *out\format = #VK_FORMAT_B8G8R8A8_UNORM
+  *out\format = avkImgFormat[img]
   *out\layout = avkImgLayout[img]
   avkDescSamplerState(sampler,*out)
   *out\tiling = avkImgTiling[img]
