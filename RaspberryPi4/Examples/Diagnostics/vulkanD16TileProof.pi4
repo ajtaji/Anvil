@@ -1,0 +1,82 @@
+; Returning Pi 4 tile-memory test. The public Vulkan depth path is tracked
+; separately. Exercise four tiles, a padded pitch, and a partial edge tile.
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/dma.pi4"
+#DSP_DMA_LINKED = 1
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+
+#DTP_COLOR = $063E8000
+#DTP_DEPTH = $063EE000
+#DTP_W = 65
+#DTP_H = 65
+#DTP_PITCH = 160
+#DTP_BYTES = #DTP_PITCH * #DTP_H
+Global Dim dtpReport.l[32]
+
+Procedure.i dtpPattern(x.i,y.i)
+  ProcedureReturn (x*109 + y*521 + $1234) & $FFFF
+EndProcedure
+
+Procedure.i dtpPass(n.i, loadDepth.i, storeDepth.i, clearBits.l)
+  Protected x.i, y.i, at.i, expected.i, rc.i, bin.i, render.i, mismatch.i
+  For y=0 To #DTP_H-1
+    For x=0 To #DTP_PITCH/2-1
+      PokeW(#DTP_DEPTH+y*#DTP_PITCH+x*2,dtpPattern(x,y))
+    Next
+  Next
+  PokeL(#DTP_DEPTH-4,$13579BDF) : PokeL(#DTP_DEPTH+#DTP_BYTES,$2468ACE0)
+  rc=V3dRenderDepth16(#DTP_DEPTH,#DTP_BYTES,#DTP_PITCH,loadDepth,storeDepth,clearBits)
+  bin=V3dBinJobs() : render=V3dRenderJobs()
+  If rc=0 : rc=NeonHardwareFrameBeginLoad($33333333,0) : EndIf
+  If rc=0 : rc=NeonHardwareFrameEnd() : EndIf
+  dtpReport[4+n*5]=rc
+  dtpReport[5+n*5]=V3dBinJobs()-bin : dtpReport[6+n*5]=V3dRenderJobs()-render
+  If rc<>0 : ProcedureReturn 1 : EndIf
+  For y=0 To #DTP_H-1
+    For x=0 To #DTP_PITCH/2-1
+      expected=dtpPattern(x,y)
+      If storeDepth And loadDepth=0 And x<#DTP_W
+        expected=0
+        If clearBits=$3F800000 : expected=$FFFF : EndIf
+      EndIf
+      at=#DTP_DEPTH+y*#DTP_PITCH+x*2
+      If (PeekW(at) & $FFFF)<>expected : mismatch=mismatch+1 : EndIf
+    Next
+  Next
+  If (PeekL(#DTP_DEPTH-4) & $FFFFFFFF)<>$13579BDF Or (PeekL(#DTP_DEPTH+#DTP_BYTES) & $FFFFFFFF)<>$2468ACE0 : mismatch=mismatch+1 : EndIf
+  dtpReport[7+n*5]=mismatch
+  For x=0 To #DTP_W*#DTP_H-1
+    If PeekL(#DTP_COLOR+x*4)<>$33333333 : dtpReport[8+n*5]=dtpReport[8+n*5]+1 : EndIf
+  Next
+  If mismatch Or dtpReport[8+n*5] Or dtpReport[5+n*5]<>1 Or dtpReport[6+n*5]<>1 : ProcedureReturn 1 : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Protected rc.i, i.i
+  For i=0 To 31 : dtpReport[i]=0 : Next
+  dtpReport[0]=$315A5444
+  rc=NeonArena($0A000000,$01000000)
+  If rc=0 : rc=NeonSurface($06000000,800,1280,3200) : EndIf
+  If rc=0 : NeonSurfaceMapSpan(4096000+$00400000) : rc=NeonInit() : EndIf
+  dtpReport[1]=rc
+  If rc=0
+    rc=NeonHardwareRebindSurface(#DTP_COLOR,#DTP_W,#DTP_H,#DTP_W*4,#DTP_W*#DTP_H*4,#V3D_OFMT_RGBA8,0)
+    dtpReport[2]=rc
+    If rc=0
+      rc=dtpPass(0,0,1,$3F800000)
+      If rc=0 : rc=dtpPass(1,1,1,0) : EndIf
+      If rc=0 : rc=dtpPass(2,0,0,0) : EndIf
+      If rc=0 : rc=dtpPass(3,0,1,0) : EndIf
+    EndIf
+    NeonShutdown()
+  EndIf
+  dtpReport[3]=rc : dtpReport[24]=$454E445A
+  ProcedureReturn @dtpReport[0]
+EndProcedure

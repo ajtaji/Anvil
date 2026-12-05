@@ -5289,6 +5289,8 @@ EndProcedure
 #V3D_BUF_RT2     = 2
 #V3D_BUF_RT3     = 3
 #V3D_BUF_NONE    = 8
+#V3D_OFMT_D16 = 42                    ; Mesa 24.3.4 v3d_packet.xml, Output Image Format
+#V3D_INTERNAL_DEPTH_16 = 2            ; Internal Depth Type
 #V3D_BUF_Z       = 9
 #V3D_BUF_STENCIL = 10
 #V3D_BUF_ZS      = 11
@@ -7260,6 +7262,8 @@ Global v3d_rtClamp.i  = 0
 
 Global v3d_clearColor.i = 0
 Global v3d_loadColor.i = 0
+Global v3d_depthAddr.i, v3d_depthSpan.i, v3d_depthPitch.i
+Global v3d_depthLoad.i, v3d_depthStore.i, v3d_depthClear.l
 Global v3d_clearZ.i     = 0
 Global v3d_clearS.i     = 0
 
@@ -7697,6 +7701,7 @@ Procedure.i V3dRenderBegin(width.i, height.i, outFmt.i)
   v3d_haveBcl  = 0
   v3d_haveRcl  = 0
   v3d_loadColor = 0
+  v3d_depthAddr = 0
 
   r = V3dRenderPlanBuild(width, height, outFmt, 1, 0, 0, @plan)
   If r <> #V3D_OK
@@ -7793,6 +7798,26 @@ Procedure.i V3dRenderTarget(addr.i, bytes.i, memFmt.i, strideOrUbHeight.i, rbSwa
   v3d_rtStride = strideOrUbHeight
   v3d_rtRbSwap = rbSwap
   v3d_haveRt   = 1
+  ProcedureReturn #V3D_OK
+EndProcedure
+
+; Single-sample D16 raster Z attachment for the current render geometry.
+; Pitch is in bytes. Cache maintenance covers the mapped rows, including padding.
+Procedure.i V3dRenderDepth16(addr.i, bytes.i, pitch.i, loadDepth.i, storeDepth.i, clearBits.l)
+  Protected span.i
+  If v3d_haveGeom = 0 Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
+    ProcedureReturn #V3D_ERR_CL_ARGS
+  EndIf
+  If pitch < v3d_jobW*2 Or pitch > $FFFFF Or (pitch & 15)
+    ProcedureReturn #V3D_ERR_CL_ARGS
+  EndIf
+  span = pitch*v3d_jobH
+  If span > bytes Or span-1 > $FFFFFFFF-addr Or (loadDepth & ~1) Or (storeDepth & ~1)
+    ProcedureReturn #V3D_ERR_CL_ARGS
+  EndIf
+  v3d_depthAddr = addr : v3d_depthSpan = span : v3d_depthPitch = pitch
+  v3d_depthLoad = loadDepth : v3d_depthStore = storeDepth : v3d_depthClear = clearBits
+  v3d_haveRcl = 0
   ProcedureReturn #V3D_OK
 EndProcedure
 
@@ -8187,6 +8212,9 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   If v3d_loadColor<>0
     V3dClLoadTileBufferGeneral(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap)
   EndIf
+  If v3d_depthAddr And v3d_depthLoad
+    V3dClLoadTileBufferGeneral(#V3D_BUF_Z,v3d_depthAddr,#V3D_OFMT_D16,#V3D_MEMFMT_RASTER,v3d_depthPitch,0)
+  EndIf
   V3dClEndOfLoads()
 
   V3dClPrimListFormat(#V3D_PLF_TRIANGLES, 0)
@@ -8201,6 +8229,9 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
     V3dClStoreNone()
   Else
     V3dClStoreTileBufferGeneral(#V3D_BUF_RT0, v3d_rtAddr, v3d_rtOutFmt, v3d_rtMemFmt, v3d_rtStride, v3d_rtRbSwap, 0)
+    If v3d_depthAddr And v3d_depthStore
+      V3dClStoreTileBufferGeneral(#V3D_BUF_Z,v3d_depthAddr,#V3D_OFMT_D16,#V3D_MEMFMT_RASTER,v3d_depthPitch,0,0)
+    EndIf
   EndIf
 
   ; job->clear_tlb is set for a target nothing has written yet
@@ -8225,14 +8256,16 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
     ProcedureReturn r
   EndIf
 
-  ; Early-Z is DISABLED because there is no depth buffer. Internal
-  ; depth type is left at 0 for the same reason - it is only read when
-  ; there is a zsbuf, and Mesa leaves it at the packet default in that
-  ; case (v3dx_rcl.c:635-638 only sets it inside `if (job->zsbuf)`).
-  V3dClTrmcCommon(v3d_jobW, v3d_jobH, 1, v3d_jobMaxBpp, 1, 0)
+  ; Use late depth testing. The tile's depth representation must agree with
+  ; the load/store format even when the pass contains only a clear.
+  Protected depthType.i, clearZ.l = v3d_clearZ
+  If v3d_depthAddr
+    depthType = #V3D_INTERNAL_DEPTH_16 : clearZ = v3d_depthClear
+  EndIf
+  V3dClTrmcCommon(v3d_jobW, v3d_jobH, 1, v3d_jobMaxBpp, 1, depthType)
   V3dClTrmcClearColor1(0, v3d_clearColor, 0)
   V3dClTrmcColor(v3d_rtBpp, v3d_rtType, v3d_rtClamp)
-  V3dClTrmcZsClear(v3d_clearZ, v3d_clearS)
+  V3dClTrmcZsClear(clearZ, v3d_clearS)
   V3dClTileListInitialBlockSize(1, #V3D_TILE_BLOCK_64B)
 
   ; One layer, so the tile-alloc offset (v3dx_rcl.c:507-508) is zero.
@@ -8595,6 +8628,7 @@ Procedure.i V3dRenderSubmit()
   V3dCacheRange(v3d_rclStart, v3d_rclEnd - v3d_rclStart)
   V3dCacheRange(v3d_tlStart, v3d_tlEnd - v3d_tlStart)
   V3dCacheRange(v3d_rtAddr, v3d_rtBytes)
+  If v3d_depthAddr : V3dCacheRange(v3d_depthAddr, v3d_depthSpan) : EndIf
   v3d_tProf1 = V3dTicks()
 
   ; v3d_sched.c:251, and its comment is worth keeping because it says
@@ -8727,6 +8761,7 @@ Procedure.i V3dRenderWait(us.i)
   ; it is correct in both directions - see the coherency section at
   ; the top of this file.
   V3dCacheRange(v3d_rtAddr, v3d_rtBytes)
+  If v3d_depthAddr : V3dCacheRange(v3d_depthAddr, v3d_depthSpan) : EndIf
   V3dBarrier()
   v3d_tProf6 = V3dTicks()
 
