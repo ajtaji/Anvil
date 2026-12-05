@@ -11,7 +11,7 @@ XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
 XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   #DSP_DMA_LINKED = 1
 CompilerElse
   #DSP_DMA_LINKED = 0
@@ -273,7 +273,7 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   If vipLoadPass <> 0 : vkDestroyRenderPass(vipDev,vipLoadPass,0) : EndIf
 CompilerEndIf
   If vipPass <> 0 : vkDestroyRenderPass(vipDev, vipPass, 0) : EndIf
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   vipDiscardDestroyDepth()
 CompilerEndIf
   If vipView <> 0 : vkDestroyImageView(vipDev, vipView, 0) : EndIf
@@ -333,7 +333,7 @@ CompilerEndIf
   NeonSurfaceMapSpan(#VIP_SURFACE_BYTES + #VIP_WINDOW_BYTES)
   If NeonInit() <> #NEON_OK : ProcedureReturn vipFinish(#VIP_ERR_SETUP, Neon_Error()) : EndIf
   vipNeon = 1
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   If DmaSetScratch((@vipDiscardScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds(#VIP_SURFACE,#VIP_SURFACE_BYTES)=0 Or DmaInit()=0
     ProcedureReturn vipFinish(#VIP_ERR_SETUP,-1)
   EndIf
@@ -425,7 +425,7 @@ CompilerEndIf
   rpci\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
   rpci\attachmentCount = 1 : rpci\pAttachments = @att
   rpci\subpassCount = 1 : rpci\pSubpasses = @sub
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   rc=vipDiscardAddDepth(@rpci,@sub,@att)
   If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
 CompilerEndIf
@@ -433,7 +433,7 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   fbci\sType = #VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO
   fbci\renderPass = vipPass : fbci\attachmentCount = 1 : fbci\pAttachments = @vipView
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   vipDiscardViews[0]=vipView : vipDiscardViews[1]=vipDiscardView
   fbci\attachmentCount=2 : fbci\pAttachments=@vipDiscardViews[0]
 CompilerEndIf
@@ -705,6 +705,13 @@ CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   dynamic\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
   dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@blendState : gp\pDynamicState=@dynamic
 CompilerEndIf
+CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+  Define depthState.VkPipelineDepthStencilStateCreateInfo
+  depthState\sType=#VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
+  depthState\depthTestEnable=1 : depthState\depthWriteEnable=1 : depthState\depthCompareOp=1 ; VK_COMPARE_OP_LESS
+  gp\pDepthStencilState=@depthState : rs\depthBiasEnable=1
+  PokeL(@rs\depthBiasConstantFactor,$45800000) : PokeL(@rs\depthBiasSlopeFactor,$BF000000)
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
 
@@ -747,7 +754,7 @@ CompilerEndIf
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb
   rpbi\renderArea\extent\width = #VIP_W : rpbi\renderArea\extent\height = #VIP_H
   rpbi\clearValueCount = 1 : rpbi\pClearValues = @vipClear[0]
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   For i=0 To 3 : vipDiscardClears[i]=vipClear[i] : Next
   vipDiscardClears[4]=$3E800000 : rpbi\clearValueCount=2 : rpbi\pClearValues=@vipDiscardClears[0]
 CompilerEndIf
@@ -921,7 +928,7 @@ CompilerIf Defined(VIP_DISCARD, #PB_Constant)
     If vipLe32(bcl+i)=(#V3D_PKT_CFG_BITS | (V3dCfgBitsWord(0,0,1,#AVK_V3D_CFG_DEPTH_ALWAYS)<<8)) : vipPut(47,vipWord(47)+1) : EndIf
   Next
   If vipWord(47)<>1 : bad=bad+1 : EndIf
-  vipPut(46,vipDiscardCheckDepth())
+  vipPut(46,vipDiscardCheckDepth(imgAddr,pitch))
   If vipWord(46) : bad=bad+1 : EndIf
   For i=0 To #VIP_W*#VIP_H-1
     If vipPixel(imgAddr,pitch,i % #VIP_W,i / #VIP_W)<>#VIP_CLEAR : bad=bad+1 : EndIf
@@ -931,6 +938,10 @@ CompilerElse
   If vipWord(17) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(18) <> #VIP_GREEN : bad = bad + 1 : EndIf
   If vipWord(19) <> #VIP_GREEN : bad = bad + 1 : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+  vipPut(46,vipDiscardCheckDepth(imgAddr,pitch))
+  If vipWord(46) : bad=bad+1 : EndIf
 CompilerEndIf
   For i = 20 To 23
     If vipWord(i) <> #VIP_CLEAR : bad = bad + 1 : EndIf

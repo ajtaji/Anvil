@@ -176,7 +176,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1092,6 +1092,7 @@ Procedure.i avkV3dDrawConfig(*draw.AnvilVkBackendDraw)
   If *draw\depthCompare : compare=*draw\depthCompare-1 : EndIf
   ; Mesa V3DV 24.3.4 uses the counter-clockwise Vulkan winding for the hardware CW bit.
   word=V3dCfgBitsWord(Bool((*draw\cullMode & #VK_CULL_MODE_FRONT_BIT)=0),Bool((*draw\cullMode & #VK_CULL_MODE_BACK_BIT)=0),Bool(*draw\frontFace=#VK_FRONT_FACE_COUNTER_CLOCKWISE),compare)
+  If *draw\depthBiasEnable : word=word | (1<<3) : EndIf
   If *draw\depthCompare And *draw\depthWrite : word=word | (1<<15) : EndIf
   If *draw\blendMode<>#ANVIL_VK_BLEND_DISABLED : word=word | (1<<19) : EndIf
   ProcedureReturn word
@@ -1109,6 +1110,7 @@ Procedure.i avkV3dColorWriteMask(*draw.AnvilVkBackendDraw)
 EndProcedure
 
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_blend.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_depth_bias.pbi"
 
 Global avkV3dDraws.i = 0
 Global avkV3dLastRecord.i = 0
@@ -1599,6 +1601,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define bytes.i
   Define pipe.i
   Define config.i = -1
+  Define biasWord.i=-1, nextBias.i
   Define writeMask.i, nextMask.i
   Define blend.i = -1, previousBlend01.q, previousBlend23.q
   Define vary.i = -1
@@ -1616,7 +1619,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
     *d = *list\draws + (draw * SizeOf(AnvilVkBackendDraw))
     If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
       bytes = bytes + 128
-      config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0
+      config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0 : biasWord=-1
       clipX = -1 : clipY = -1 : clipW = -1 : clipH = -1
       draw = draw + 1
       Continue
@@ -1630,6 +1633,10 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
       EndIf
       If avkV3dViewportTransition(*d, @viewport) <> 0
         bytes = bytes + 18
+      EndIf
+      If *d\depthBiasEnable
+        nextBias=avkV3dDepthBiasWord(*d)
+        If biasWord<>nextBias : bytes=bytes+9 : biasWord=nextBias : EndIf
       EndIf
       nextMask=avkV3dColorWriteMask(*d)
       If nextMask<>writeMask : bytes=bytes+5 : writeMask=nextMask : EndIf
@@ -1879,6 +1886,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; and the exact colour/alpha equation. Nothing here interprets a Vulkan
     ; enum; the portable layer already normalized the supported equation.
     If *d\disabledColorComponents : V3dClColorWriteMasks(avkV3dColorWriteMask(*d)) : EndIf
+    If *d\depthBiasEnable : V3dClDepthOffset(avkV3dDepthBiasWord(*d),0) : EndIf
     V3dClCfgBits(avkV3dDrawConfig(*d))
     avkV3dEmitBlend(*d)
     ; The varyings this fragment shader reads with a plain add against
@@ -2065,6 +2073,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   Define oldFormat.i
   Define oldRotation.i
   Define config.i = -1
+  Define biasWord.i=-1, nextBias.i
   Define writeMask.i, nextMask.i
   Define blend.i = -1, previousBlend01.q, previousBlend23.q
   Define vary.i = -1
@@ -2254,7 +2263,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         rc = avkV3dEmitClearRect(*d)
         If rc <> #NEON_OK : Break : EndIf
         clipX = -1 : clipY = -1 : clipW = -1 : clipH = -1
-        config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0
+        config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0 : biasWord=-1
         draw = draw + 1
         Continue
       EndIf
@@ -2274,6 +2283,10 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
           V3dClViewportOffset(avkV3dDrawViewportOffsetXFine(*d), 0, avkV3dDrawViewportOffsetYFine(*d), 0)
           viewportTransitions = viewportTransitions + 1
+        EndIf
+        If *d\depthBiasEnable
+          nextBias=avkV3dDepthBiasWord(*d)
+          If biasWord<>nextBias : V3dClDepthOffset(nextBias,0) : biasWord=nextBias : EndIf
         EndIf
         nextMask=avkV3dColorWriteMask(*d)
         If nextMask<>writeMask : V3dClColorWriteMasks(nextMask) : writeMask=nextMask : EndIf

@@ -31,7 +31,7 @@
 ;   * TRIANGLE_LIST, TRIANGLE_STRIP and capability-gated TRIANGLE_FAN, LINE_LIST and LINE_STRIP
 ;     with capability-gated primitive restart on strips and fans
 ;   * one viewport and one scissor; either, both or neither may be dynamic
-;   * VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, no depth bias, line width
+;   * VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, backend-supported depth bias, line width
 ;     1.0, no depth clamp, no rasteriser discard
 ;   * one sample, no sample shading, no alpha to coverage
 ;   * one colour attachment, every channel written, with blending either
@@ -246,6 +246,9 @@ Global Dim avkPipeDepthCompare.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDepthWrite.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeCullMode.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeFrontFace.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeDepthBias.a[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeBiasConstant.l[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeBiasSlope.l[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDisabledColor.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBlendEquation.AnvilVkBlendEquation[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeBlendMode.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -2086,8 +2089,9 @@ Procedure.i avkPipeCheckRasterization(*rs.VkPipelineRasterizationStateCreateInfo
   If *rs\cullMode<>#VK_CULL_MODE_NONE And (avkBackendCaps() & #ANVIL_VK_CAP_FACE_CULL)=0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The backend cannot cull the requested triangle faces.")
   EndIf
-  If (*rs\depthBiasEnable & $FFFFFFFF) <> #VK_FALSE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for depth bias (Anvil code -20005, unsupported state); there is no depth buffer in this render pass for a bias to apply to.")
+  If *rs\depthBiasEnable
+    If *rs\depthBiasEnable<>#VK_TRUE : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Invalid depth bias enable.") : EndIf
+    If (avkBackendCaps() & #ANVIL_VK_CAP_DEPTH_BIAS)=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The backend cannot apply polygon depth bias.") : EndIf
   EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -2493,6 +2497,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If discard=0
     rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor, @dynamicLineWidth, @dynamicBlend)
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+    If *raster\depthBiasEnable And (PeekL(@*raster\depthBiasClamp) & $7FFFFFFF)
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The device does not support a nonzero depth bias clamp.")
+    EndIf
   EndIf
   If *ci\basePipelineHandle <> #VK_NULL_HANDLE Or (*ci\basePipelineIndex & $FFFFFFFF) <> $FFFFFFFF
     If (*ci\basePipelineIndex & $FFFFFFFF) <> 0 Or *ci\basePipelineHandle <> #VK_NULL_HANDLE
@@ -2675,6 +2682,11 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If discard
     avkPipeCullMode[s]=#VK_CULL_MODE_FRONT_AND_BACK : avkPipeFrontFace[s]=#VK_FRONT_FACE_COUNTER_CLOCKWISE
     avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
+  EndIf
+  avkPipeDepthBias[s]=Bool(discard=0 And *raster\depthBiasEnable)
+  If avkPipeDepthBias[s]
+    avkPipeBiasConstant[s]=PeekL(@*raster\depthBiasConstantFactor)
+    avkPipeBiasSlope[s]=PeekL(@*raster\depthBiasSlopeFactor)
   EndIf
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeDisabledColor[s] = disabledColor
@@ -4377,6 +4389,8 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\sampleMask = avkPipeSampleMask[p]
   avkDrawRecord\cullMode = avkPipeCullMode[p] : avkDrawRecord\frontFace = avkPipeFrontFace[p]
     avkDrawRecord\depthCompare = avkPipeDepthCompare[p] : avkDrawRecord\depthWrite = avkPipeDepthWrite[p]
+    avkDrawRecord\depthBiasEnable=avkPipeDepthBias[p]
+    avkDrawRecord\depthBiasConstantBits=avkPipeBiasConstant[p] : avkDrawRecord\depthBiasSlopeBits=avkPipeBiasSlope[p]
     avkResolveDrawBlend(@avkDrawRecord,p,avkCbDrawHead[c])
     avkDrawRecord\disabledColorComponents=avkPipeDisabledColor[p]
   avkDrawRecord\viewportX = avkRecordedDraw[avkCbDrawHead[c]]\viewportX
@@ -4785,6 +4799,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\sampleMask = avkPipeSampleMask[p]
     avkFlightDraw[draw]\cullMode = avkPipeCullMode[p] : avkFlightDraw[draw]\frontFace = avkPipeFrontFace[p]
     avkFlightDraw[draw]\depthCompare = avkPipeDepthCompare[p] : avkFlightDraw[draw]\depthWrite = avkPipeDepthWrite[p]
+    avkFlightDraw[draw]\depthBiasEnable=avkPipeDepthBias[p]
+    avkFlightDraw[draw]\depthBiasConstantBits=avkPipeBiasConstant[p] : avkFlightDraw[draw]\depthBiasSlopeBits=avkPipeBiasSlope[p]
     avkResolveDrawBlend(@avkFlightDraw[draw],p,slot)
     avkFlightDraw[draw]\disabledColorComponents=avkPipeDisabledColor[p]
     avkFlightDraw[draw]\viewportX = avkRecordedDraw[slot]\viewportX

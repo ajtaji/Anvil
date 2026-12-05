@@ -20,7 +20,7 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
           half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False, integer_target: str | None = None,
           rasterizer_discard: bool = False, color_write_masks: bool = False, blend_equations: bool = False,
-          dynamic_blend: bool = False) -> tuple[int, int]:
+          dynamic_blend: bool = False, depth_bias: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -30,6 +30,8 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         raise ValueError(
             f"payload failed: status={w[1]} phase={w[2]} detail=0x{w[3]:08X} native=0x{w[4]:08X}"
         )
+    if depth_bias and w[46]:
+        raise ValueError(f"unexpected D16 polygon offset or guard failures: {w[46]}")
     pixels = PIXELS
     if dynamic_blend:
         pixels = (0x40FF00BF,) * 2 + (0x4000FFBF,) * 2 + (0x404080BF,) * 4
@@ -133,8 +135,12 @@ def main() -> int:
     parser.add_argument("--color-write-masks", action="store_true", help="check red-only, alpha-only and fully masked instanced draws")
     parser.add_argument("--blend-equations", action="store_true", help="check all five core blend operations and static blend constants")
     parser.add_argument("--dynamic-blend", action="store_true", help="check three distinct sets of blend constants within one pipeline")
+    parser.add_argument("--depth-bias", action="store_true", help="check the color coverage, D16 polygon offset and depth guards")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard, args.color_write_masks, args.blend_equations, args.dynamic_blend)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard, args.color_write_masks, args.blend_equations, args.dynamic_blend, args.depth_bias)
+    if args.depth_bias:
+        print(f"PASS: instanced draw and D16 polygon offset across the framebuffer, {elapsed} us")
+        return 0
     if args.dynamic_blend:
         print(f"PASS: three dynamic blend values captured for three draws, {elapsed} us")
         return 0

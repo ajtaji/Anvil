@@ -1,5 +1,6 @@
 ; Vertex-only instanced drawing must leave every framebuffer pixel clear.
 #VIP_DISCARD = 1
+#VIP_DEPTH_TARGET = 1
 EnableFloatingPoint
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"

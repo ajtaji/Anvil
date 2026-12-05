@@ -5241,6 +5241,7 @@ EndProcedure
 #V3D_PKT_BLEND_ENABLES         = 83   ; :674
 #V3D_PKT_BLEND_CFG             = 84   ; :678, the max_ver="42" arm
 #V3D_PKT_BLEND_CONSTANT_COLOR   = 86
+#V3D_PKT_DEPTH_OFFSET          = 106
 #V3D_PKT_COLOR_WRITE_MASKS     = 87   ; :705
 #V3D_PKT_ZERO_ALL_CENTROID     = 88   ; :709
 #V3D_PKT_SAMPLE_STATE          = 91   ; :718
@@ -5966,6 +5967,11 @@ Procedure V3dClBlendEnables(mask.i)
   EndIf
   v3d_ClU8(#V3D_PKT_BLEND_ENABLES)
   v3d_ClU8(mask)
+EndProcedure
+
+Procedure V3dClDepthOffset(factorAndUnits.i,limitBits.i)
+  v3d_ClU8(#V3D_PKT_DEPTH_OFFSET)
+  v3d_ClU32(factorAndUnits) : v3d_ClU32(limitBits)
 EndProcedure
 
 Procedure V3dClBlendConstantColor(red.i,green.i,blue.i,alpha.i)

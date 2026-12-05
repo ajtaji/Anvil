@@ -1,5 +1,5 @@
-CompilerIf Defined(VIP_DISCARD, #PB_Constant)
-; D16 attachment and pixel checks for the returning rasterizer-discard proof.
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+; D16 attachment and pixel checks for the returning discard and depth-bias proofs.
 Global Dim vipDiscardScratch.a[#DMA_SCRATCH_BYTES+256]
 Global Dim vipDiscardAttachments.VkAttachmentDescription[2]
 Global Dim vipDiscardViews.i[2]
@@ -34,11 +34,21 @@ Procedure.i vipDiscardAddDepth(*pass.VkRenderPassCreateInfo,*sub.VkSubpassDescri
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i vipDiscardCheckDepth()
-  Define pitch.i=AnvilVkImageRowPitch(vipDiscardImage), x.i,y.i,errors.i
+Procedure.i vipDiscardCheckDepth(color.i,colorPitch.i)
+  Define pitch.i=AnvilVkImageRowPitch(vipDiscardImage), x.i,y.i,errors.i,value.i, pixel.i
   For y=0 To #VIP_H-1
     For x=0 To #VIP_W-1
-      If (PeekW(vipDiscardAddr+y*pitch+x*2) & $FFFF)<>$4000 : errors=errors+1 : EndIf
+      value=PeekW(vipDiscardAddr+y*pitch+x*2) & $FFFF
+CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+      pixel=PeekL(color+y*colorPitch+x*4) & $FFFFFFFF
+      If pixel=#VIP_RED Or pixel=#VIP_GREEN
+        If value<4095 Or value>4097 : errors=errors+1 : EndIf
+      ElseIf pixel<>#VIP_CLEAR Or value<>$4000
+        errors=errors+1
+      EndIf
+CompilerElse
+      If value<>$4000 : errors=errors+1 : EndIf
+CompilerEndIf
     Next
   Next
   For x=0 To 12 Step 4 : If (PeekL(vipDiscardAddr+vipDiscardBytes+x) & $FFFFFFFF)<>#VIP_GUARD : errors=errors+1 : EndIf : Next

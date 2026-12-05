@@ -262,6 +262,7 @@ EndProcedure
 #ANVIL_VK_CAP_RASTERIZER_DISCARD = $20000000000
 #ANVIL_VK_CAP_COLOR_WRITE_MASK = $40000000000
 #ANVIL_VK_CAP_BLEND_EQUATION = $80000000000
+#ANVIL_VK_CAP_DEPTH_BIAS = $100000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -577,6 +578,9 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   *blendEquation.AnvilVkBlendEquation ; owned by the referenced pipeline
   blendConstants01.q
   blendConstants23.q
+  depthBiasEnable.i
+  depthBiasConstantBits.l
+  depthBiasSlopeBits.l
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`
