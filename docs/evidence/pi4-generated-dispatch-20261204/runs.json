@@ -64,5 +64,42 @@
     "trace": "nested-stores.bin",
     "payload_sha256": "0d9f138436950b33db56cd493a90dc3128d0aac20ad658cfa8070e6889b4de02",
     "report_word_1": 0
+  },
+  {
+    "capture": 102,
+    "trace": "post522-multi.bin",
+    "payload_sha256": "171881426b3cd1b7c01d97a2840092931b289f120755acf52437b65cf33e0327",
+    "report_word_1": 0,
+    "qpa": "post522-multi.qpa.gz",
+    "qpa_sha256": "8d71d97f509fea2d5f94c7570502e26a3f833715fdac0413f147cea9ba7d55b6",
+    "outcomes": {
+      "Pass": 2
+    },
+    "requests": 265,
+    "indirect_commands": 12,
+    "submissions": 2,
+    "gpu_jobs": 14
+  },
+  {
+    "capture": 103,
+    "trace": "post522-queries.bin",
+    "payload_sha256": "171881426b3cd1b7c01d97a2840092931b289f120755acf52437b65cf33e0327",
+    "report_word_1": 0,
+    "qpa": "post522-queries.qpa.gz",
+    "qpa_sha256": "1aa13be903814f4c08b0618819007a24f1b34427a0f8d820be1d88f4f86d45d7",
+    "outcomes": {
+      "Fail": 53,
+      "Pass": 137
+    },
+    "requests": 209,
+    "indirect_commands": 0,
+    "submissions": 0,
+    "gpu_jobs": 0
+  },
+  {
+    "capture": 104,
+    "trace": "post522-wide.bin",
+    "payload_sha256": "ca277f5b4df8a4ec7df2adf7cf9233b1fd522c5ffeff946863780d5e72a7ea1f",
+    "report_word_1": 0
   }
 ]

@@ -7,6 +7,22 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 522
+
+The Pi 4 booted build 522 on December 4, 2026. The 6,975,888-byte running
+image and the boot file both matched the signed release. After installation,
+both generated multi-dispatch cases passed again and the Pi completed
+fourteen GPU jobs.
+
+All 190 device and format query outcomes and result messages matched build
+521, with 137 passes and 53 failures. The device feature test still identifies
+robustBufferAccess, and the property test still lists limits below the core
+minimum. Among the individual format failures, 47 report a missing blit-source
+bit, 46 a missing sampled-image bit and 38 each a missing blit-destination,
+color-attachment or uniform-texel-buffer bit. The same formats can lack more
+than one feature. The public command inventory remains 108 of 137.
+[Boot verification and physical CTS evidence](evidence/pi4-generated-dispatch-20261204/README.md).
+
 ## GPU-generated indirect arguments on Pi 4
 
 The shared SPIR-V compute adapter accepts entry points with no interface
