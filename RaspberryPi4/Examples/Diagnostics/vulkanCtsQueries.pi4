@@ -1,0 +1,216 @@
+; Returning, opt-in endpoint for the Vulkan CTS host query transport.
+; Build with --entry-returns --wants-services. The first request selects one
+; peer for this run. Requests contain values and Vulkan tokens only.
+; Capture x0 before included libraries run their startup initializers.
+Global cqServices.i
+Procedure cqTable()
+  ASM
+  adrp x1, global_cqservices
+  add x1, x1, #:lo12:global_cqservices
+  str x0, [x1]
+  EndASM
+EndProcedure
+cqTable()
+
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+
+XIncludeFile "Anvil/Network/udp_payload.pbi"
+#CQ_MAGIC = $31514356
+#CQ_PORT = 55184
+#CQ_REPORT = $06800000
+#CQ_REQUEST_BYTES = 264
+#CQ_REPLY_MAX = 1104
+Global *cqPet, *cqClock
+Global Dim cqIn.q[33]
+Global Dim cqOut.q[138]
+Global cqInstance.i, cqPhysical.i, cqDevice.i
+
+Procedure.i cqReadProperties(op.i, token.i, out.i)
+  Select op
+    Case 9
+      vkGetPhysicalDeviceFeatures(token,out)
+      ProcedureReturn SizeOf(VkPhysicalDeviceFeatures)
+    Case 10
+      vkGetPhysicalDeviceProperties(token,out)
+      ProcedureReturn SizeOf(VkPhysicalDeviceProperties)
+    Case 11
+      vkGetPhysicalDeviceMemoryProperties(token,out)
+      ProcedureReturn SizeOf(VkPhysicalDeviceMemoryProperties)
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i cqDispatch()
+  Protected req.i = @cqIn[0], reply.i = @cqOut[0], out.i, n.l, dest.i, bytes.i, fieldBytes.i
+  Protected Dim second.q[110]
+  Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
+  Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
+  out = reply + 16
+  op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
+  token = PeekI(req+32)
+  PokeL(reply,#CQ_MAGIC) : PokeL(reply+4,PeekL(req+4))
+  ; Leave visibly unwritten output if an API fails to fill a queried field.
+  For i=16 To #CQ_REPLY_MAX-1 : PokeA(reply+i,$CD) : Next
+  n = a
+  If b <> 0 : dest = out : EndIf
+  Select op
+    Case 1,2,5,6,7,8
+      ; Anvil currently has at most one instance extension, physical device
+      ; or queue family. Refuse unsupported capacities before writing.
+      If b > 1 Or (b = 1 And a > 1) : ProcedureReturn -1 : EndIf
+      Select op
+        Case 1
+          rc = vkEnumerateInstanceExtensionProperties(0,@n,dest)
+          bytes = SizeOf(VkExtensionProperties)
+        Case 2
+          rc = vkEnumerateInstanceLayerProperties(@n,dest)
+          bytes = SizeOf(VkLayerProperties)
+        Case 5
+          If token = 0 Or token <> cqInstance : ProcedureReturn -1 : EndIf
+          rc = vkEnumeratePhysicalDevices(token,@n,dest)
+          If rc = 0 And dest <> 0 And n = 1 : cqPhysical = PeekI(out) : EndIf
+          bytes = 8
+        Case 6,7,8
+          If token = 0 Or token <> cqPhysical : ProcedureReturn -1 : EndIf
+          If op = 6
+            rc = vkEnumerateDeviceExtensionProperties(token,0,@n,dest)
+            bytes = SizeOf(VkExtensionProperties)
+          ElseIf op = 7
+            rc = vkEnumerateDeviceLayerProperties(token,@n,dest)
+            bytes = SizeOf(VkLayerProperties)
+          Else
+            vkGetPhysicalDeviceQueueFamilyProperties(token,@n,dest)
+            bytes = SizeOf(VkQueueFamilyProperties)
+          EndIf
+      EndSelect
+      If n < 0 Or n > 1 : ProcedureReturn -1 : EndIf
+      If dest = 0 Or n = 0 : bytes = 0 : EndIf
+    Case 3
+      If cqInstance <> 0 Or b > 1 : ProcedureReturn -1 : EndIf
+      app\sType = #VK_STRUCTURE_TYPE_APPLICATION_INFO : app\apiVersion = a
+      app\pApplicationName = "deqp" : app\pEngineName = "deqp"
+      app\applicationVersion = PeekL(req+20) : app\engineVersion = PeekL(req+24)
+      inst\sType = #VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO : inst\pApplicationInfo = @app
+      inst\enabledExtensionCount = b
+      If b = 1 : name = "VK_KHR_surface" : inst\ppEnabledExtensionNames = @name : EndIf
+      rc = vkCreateInstance(@inst,0,@obj)
+      If rc = 0 : cqInstance = obj : EndIf
+      PokeI(out,obj) : bytes = 8
+    Case 4
+      If token = 0 Or token <> cqInstance Or cqDevice <> 0 : ProcedureReturn -1 : EndIf
+      vkDestroyInstance(token,0) : cqInstance = 0 : cqPhysical = 0
+    Case 9,10,11,12
+      If token = 0 Or token <> cqPhysical : ProcedureReturn -1 : EndIf
+      If op = 12
+        vkGetPhysicalDeviceFormatProperties(token,a,out) : bytes = SizeOf(VkFormatProperties)
+        PokeL(#CQ_REPORT+16,PeekL(#CQ_REPORT+16)+1)
+      Else
+        ; Preserve the caller's original bytes wherever a property query leaves
+        ; output untouched. Two local fills avoid sending host memory to the Pi.
+        For i = 0 To SizeOf(VkPhysicalDeviceProperties)+31 : PokeA(@second[0]+i,$32) : Next
+        fieldBytes = cqReadProperties(op,token,out)
+        cqReadProperties(op,token,@second[0])
+        For i = fieldBytes To fieldBytes+31
+          If PeekA(out+i) <> $CD Or PeekA(@second[0]+i) <> $32 : ProcedureReturn -1 : EndIf
+        Next
+        bytes = fieldBytes + (fieldBytes+7)/8
+        For i = fieldBytes To bytes-1 : PokeA(out+i,0) : Next
+        For i = 0 To fieldBytes-1
+          If PeekA(out+i) <> PeekA(@second[0]+i)
+            If PeekA(out+i) <> $CD Or PeekA(@second[0]+i) <> $32 : ProcedureReturn -1 : EndIf
+            dest = out + fieldBytes + i/8
+            PokeA(dest, PeekA(dest) | (1 << (i % 8)))
+          EndIf
+        Next
+      EndIf
+    Case 13
+      If token = 0 Or token <> cqPhysical Or cqDevice <> 0 : ProcedureReturn -1 : EndIf
+      priority = PeekL(req+20)
+      queue\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : queue\queueFamilyIndex = a
+      queue\queueCount = 1 : queue\pQueuePriorities = @priority
+      dev\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dev\queueCreateInfoCount = 1
+      dev\pQueueCreateInfos = @queue
+      If b = 1 : dev\pEnabledFeatures = req+40 : EndIf
+      rc = vkCreateDevice(token,@dev,0,@obj)
+      If rc = 0 : cqDevice = obj : EndIf
+      PokeI(out,obj) : bytes = 8
+    Case 14
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      vkDestroyDevice(token,0) : cqDevice = 0
+    Case 15
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      vkGetDeviceQueue(token,a,b,@obj)
+      PokeI(out,obj) : bytes = 8
+    Default
+      ProcedureReturn -1
+  EndSelect
+  PokeL(reply+8,rc) : PokeL(reply+12,n)
+  ProcedureReturn 16+bytes
+EndProcedure
+
+Procedure.i cqServe()
+  Protected sock.i, rc.i, seq.i, last.i, length.i, start.i, active.i, i.i
+  Protected peer.UdpEndpoint, info.UdpDatagramInfo
+  sock = UdpPayloadOpen(4,0,#CQ_PORT)
+  If sock < 1 : ProcedureReturn 11 : EndIf
+  start = cqClock() : active = start
+  While cqClock()-active < 8000000 And cqClock()-start < 180000000
+    cqPet()
+    rc = UdpPayloadService()
+    If rc < 0 : UdpPayloadClose(sock) : ProcedureReturn 12 : EndIf
+    rc = UdpPayloadReceive(sock,@info,@cqIn[0],#CQ_REQUEST_BYTES)
+    If rc = #CQ_REQUEST_BYTES And PeekL(@cqIn[0]) = #CQ_MAGIC
+      seq = PeekL(@cqIn[0]+4)
+      If last = 0 And seq = 1
+        peer\family=4 : peer\kind=info\kind : peer\port=info\peerPort
+        For i=0 To 15 : PokeA(@peer\address+i,PeekA(@info\peerAddress+i)) : Next
+      EndIf
+      If peer\port <> info\peerPort Or PeekL(@peer\address) <> PeekL(@info\peerAddress) : Continue : EndIf
+      If seq = last+1
+        length = cqDispatch()
+        If length < 16 : UdpPayloadClose(sock) : ProcedureReturn 13 : EndIf
+        last = seq : PokeL(#CQ_REPORT+12,last)
+      ElseIf seq <> last Or last = 0
+        Continue
+      EndIf
+      UdpPayloadSendTo(sock,@peer,@cqOut[0],length)
+      active = cqClock()
+    EndIf
+  Wend
+  UdpPayloadClose(sock)
+  If last = 0 : ProcedureReturn 14 : EndIf
+  If cqDevice <> 0 Or cqInstance <> 0 : ProcedureReturn 15 : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Protected rc.i, i.i
+  For i=0 To 60 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
+  PokeL(#CQ_REPORT,#CQ_MAGIC)
+  rc = UdpPayloadBind(cqServices)
+  If rc <> 0 : PokeL(#CQ_REPORT+4,1) : ProcedureReturn #CQ_REPORT : EndIf
+  *cqPet = PeekI(cqServices+16+6*8) : *cqClock = PeekI(cqServices+16+11*8)
+  If NeonArena($0A000000,$01000000) <> #NEON_OK : PokeL(#CQ_REPORT+4,2) : ProcedureReturn #CQ_REPORT : EndIf
+  If NeonSurface($06000000,800,1280,3200) <> #NEON_OK : PokeL(#CQ_REPORT+4,3) : ProcedureReturn #CQ_REPORT : EndIf
+  NeonSurfaceMapSpan(4096000+$00400000)
+  If NeonInit() <> #NEON_OK : PokeL(#CQ_REPORT+4,4) : ProcedureReturn #CQ_REPORT : EndIf
+  rc = AnvilVkV3dWindow($063E8000,$00400000)
+  If rc = 0 : rc = cqServe() : EndIf
+  If cqDevice <> 0 : vkDestroyDevice(cqDevice,0) : EndIf
+  If cqInstance <> 0 : vkDestroyInstance(cqInstance,0) : EndIf
+  NeonShutdown()
+  PokeL(#CQ_REPORT+4,rc) : PokeL(#CQ_REPORT+60,$4351454E)
+  ProcedureReturn #CQ_REPORT
+EndProcedure

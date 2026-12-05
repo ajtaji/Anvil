@@ -7,6 +7,54 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Physical Vulkan CTS device queries
+
+On December 4, 2026 the upstream Vulkan CTS 1.0.2.6 runner executed 190 cases
+against the production Vulkan provider in a returning RAM payload on a Pi 4
+running monitor build 518. It recorded **131 passes and 59 failures** across
+two runs, with identical outcomes. Of the 184 individually named format cases,
+129 passed and 55 failed. Some formats have no required flags. Queue-family
+and memory properties passed. Four other checks failed:
+
+- Device features required `robustBufferAccess`.
+- Device properties failed 68 limit checks, listed in the session log.
+- Neither X8_D24_UNORM_PACK32 nor D32_SFLOAT reported depth attachment support.
+- The device reported no supported compression family among BC, ETC2 and ASTC.
+
+The Linux runner and the Pi independently counted 209 requests and 189 format
+queries in the repeat run. The [complete upstream session](evidence/pi4-live-cts-queries-20261204/results.qpa.gz)
+has uncompressed SHA-256 `6f27ccb13a4503bc8eb7a26ce7e629ceb62392b678a15cc99530b4cacbef936f`.
+The [board report](evidence/pi4-live-cts-queries-20261204/board.bin) stores
+the two little-endian counters at byte offsets 12 and 16. This selection
+covers reported capabilities. Rendering, shader execution, synchronization
+and the remaining CTS groups still need qualification.
+
+To repeat, build Khronos VK-GL-CTS commit
+`6b3bca439862e986409ffd76e857ada0cc7c9080` and its `deqp-vk` target.
+On an LP64 Linux host, build the query transport using Vulkan headers:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -fPIC -shared -Wl,-Bsymbolic \
+  tools/vulkan_cts_query_transport.c -o libvulkan.so.1
+```
+
+Build `RaspberryPi4/Examples/Diagnostics/vulkanCtsQueries.pi4` for target
+`pi4` with `--load-addr 0x00900000 --stack-addr 0x04F00000 --entry-returns
+--wants-services`. Verify the signed payload catalog. With the Pi leased,
+run the payload through `tools/board_run_leased.py` with `--tier dma --deadman 15
+--expect-x0 0x06800000 --trace 06800000:64`. Start the following command
+as the board starts the payload, substituting the local paths and board IP:
+
+```sh
+python3 tools/run_vulkan_cts_queries.py --deqp /path/to/deqp-vk \
+  --transport "$PWD/libvulkan.so.1" --registry /path/to/pinned/vk.xml \
+  --board "$BOARD_IP" --out /path/to/results
+```
+
+The runner returns 0 when all cases pass, 1 when it records CTS failures,
+and 2 for a setup, transport or coverage error. Compare the counters printed
+by the runner with the board report after the payload returns.
+
 The prerequisite for honest non-native image extents is implemented and
 silicon-proved in `docs/VULKAN_DYNAMIC_RENDER_GEOMETRY_DESIGN.md`. The public
 image-format query derives its limits from that same geometry and pitch owner.
