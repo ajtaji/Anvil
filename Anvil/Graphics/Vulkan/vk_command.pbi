@@ -3876,7 +3876,7 @@ Procedure.i AnvilVkDeviceDestroy(device.i)
   Wend
   i = 1
   While i <= #ANVIL_VK_MAX_MEMORY
-    If avkMemLive[i] <> 0 And avkMemDev[i] = d : avkMemLive[i] = 0 : EndIf
+    If avkMemLive[i] <> 0 And avkMemDev[i] = d : avkHeapRelease(i) : EndIf
     i = i + 1
   Wend
   i = 1

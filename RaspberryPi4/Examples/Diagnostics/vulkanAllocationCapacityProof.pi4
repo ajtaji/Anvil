@@ -1,0 +1,99 @@
+; Exercise the Vulkan 1.0 per-device allocation limit and physical mappings.
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+
+#LIMIT = 4096
+#REPORT = $07600000
+#WINDOW = $063E8000
+#WINDOW_BYTES = $01010000
+Global Dim handles.i[#LIMIT]
+Global Dim bases.i[#LIMIT]
+Global inst.i, device.i, otherDevice.i, ready.i
+
+Procedure.i exercise()
+  Protected phys.i, count.l = 1, priority.l = $3F800000, i.i, addr.i, extra.i, rc.i
+  Protected ici.VkInstanceCreateInfo, qci.VkDeviceQueueCreateInfo, dci.VkDeviceCreateInfo
+  Protected props.VkPhysicalDeviceProperties, alloc.VkMemoryAllocateInfo
+  If NeonArena($0A000000,$01000000) <> #NEON_OK : ProcedureReturn 1 : EndIf
+  If NeonSurface($06000000,800,1280,3200) <> #NEON_OK : ProcedureReturn 2 : EndIf
+  NeonSurfaceMapSpan(4096000 + #WINDOW_BYTES)
+  If NeonInit() <> #NEON_OK : ProcedureReturn 3 : EndIf
+  ready = 1
+  If AnvilVkV3dWindow(#WINDOW,#WINDOW_BYTES) <> #VK_SUCCESS : ProcedureReturn 4 : EndIf
+  ici\sType = #VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+  If vkCreateInstance(@ici,0,@inst) <> 0 : ProcedureReturn 5 : EndIf
+  If vkEnumeratePhysicalDevices(inst,@count,@phys) <> 0 : ProcedureReturn 6 : EndIf
+  vkGetPhysicalDeviceProperties(phys,@props)
+  PokeL(#REPORT+8,props\limits\maxMemoryAllocationCount)
+  PokeL(#REPORT+12,props\limits\minMemoryMapAlignment)
+  If props\limits\maxMemoryAllocationCount <> #LIMIT Or props\limits\minMemoryMapAlignment < 64 : ProcedureReturn 7 : EndIf
+  qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1 : qci\pQueuePriorities = @priority
+  dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1 : dci\pQueueCreateInfos = @qci
+  If vkCreateDevice(phys,@dci,0,@device) <> 0 : ProcedureReturn 8 : EndIf
+  If vkCreateDevice(phys,@dci,0,@otherDevice) <> 0 : ProcedureReturn 9 : EndIf
+  alloc\sType = #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : alloc\allocationSize = 96
+  For i = 0 To #LIMIT-1
+    If vkAllocateMemory(device,@alloc,0,@handles[i]) <> 0 : ProcedureReturn 10 : EndIf
+    If vkMapMemory(device,handles[i],17,31,0,@addr) <> 0 : ProcedureReturn 11 : EndIf
+    If (addr-17) % props\limits\minMemoryMapAlignment <> 0 : ProcedureReturn 12 : EndIf
+    bases[i] = addr-17
+    PokeA(addr,i & 255) : PokeA(addr+30,i >> 8)
+    vkUnmapMemory(device,handles[i])
+    PokeL(#REPORT+16,i+1)
+  Next
+  rc = vkAllocateMemory(device,@alloc,0,@extra)
+  PokeL(#REPORT+20,rc)
+  If rc <> #VK_ERROR_TOO_MANY_OBJECTS Or extra <> 0 : ProcedureReturn 13 : EndIf
+  If vkAllocateMemory(otherDevice,@alloc,0,@extra) <> 0 : ProcedureReturn 14 : EndIf
+  If vkMapMemory(otherDevice,extra,0,#VK_WHOLE_SIZE,0,@addr) <> 0 : ProcedureReturn 15 : EndIf
+  PokeA(addr+17,$AB) : PokeA(addr+47,$CD)
+  vkUnmapMemory(otherDevice,extra)
+  vkFreeMemory(otherDevice,extra,0)
+  For i = 0 To #LIMIT-1
+    If vkMapMemory(device,handles[i],0,#VK_WHOLE_SIZE,0,@addr) <> 0 : ProcedureReturn 16 : EndIf
+    If addr <> bases[i] Or PeekA(addr+17) <> (i & 255) Or PeekA(addr+47) <> (i >> 8) : ProcedureReturn 17 : EndIf
+    vkUnmapMemory(device,handles[i])
+    PokeL(#REPORT+24,i+1)
+  Next
+  ; Reuse non-adjacent holes while all neighboring allocations remain live.
+  For i = 0 To 63 Step 2 : vkFreeMemory(device,handles[i],0) : Next
+  For i = 0 To 63 Step 2
+    If vkAllocateMemory(device,@alloc,0,@handles[i]) <> 0 : ProcedureReturn 18 : EndIf
+    If vkMapMemory(device,handles[i],0,96,0,@addr) <> 0 : ProcedureReturn 19 : EndIf
+    If addr <> bases[i] : ProcedureReturn 20 : EndIf
+    vkUnmapMemory(device,handles[i])
+    PokeL(#REPORT+28,i/2+1)
+  Next
+  For i = #LIMIT-1 To 0 Step -1 : vkFreeMemory(device,handles[i],0) : Next
+  ; The freed spans must again form one contiguous allocation.
+  alloc\allocationSize = #WINDOW_BYTES
+  If vkAllocateMemory(device,@alloc,0,@extra) <> 0 : ProcedureReturn 21 : EndIf
+  If vkMapMemory(device,extra,0,#VK_WHOLE_SIZE,0,@addr) <> 0 : ProcedureReturn 22 : EndIf
+  If addr <> #WINDOW : ProcedureReturn 23 : EndIf
+  vkUnmapMemory(device,extra) : vkFreeMemory(device,extra,0)
+  PokeL(#REPORT+32,#WINDOW_BYTES)
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Protected i.i, rc.i
+  For i=0 To 60 Step 4 : PokeL(#REPORT+i,0) : Next
+  PokeL(#REPORT,$31434D56)
+  rc = exercise() : PokeL(#REPORT+4,rc)
+  If otherDevice <> 0 : vkDestroyDevice(otherDevice,0) : EndIf
+  If device <> 0 : vkDestroyDevice(device,0) : EndIf
+  If inst <> 0 : vkDestroyInstance(inst,0) : EndIf
+  If ready <> 0 : NeonShutdown() : EndIf
+  PokeL(#REPORT+60,$45434D56)
+  ProcedureReturn #REPORT
+EndProcedure

@@ -25,19 +25,11 @@
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 
-; The prior sixteen-allocation table was raised from eight when the
-; descriptor path and split vertex layout arrived. It holds the APPLICATION's
-; VkDeviceMemory objects AND the internal allocation each compiled
-; pipeline takes for its shaders, which no handle names - so a program
-; with four pipelines and five allocations needs nine slots, and both
-; instruments in this tree reached exactly that. A limit an instrument
-; sits on refuses the next honest use of it, and the failure it produces
-; is VK_ERROR_OUT_OF_DEVICE_MEMORY on a heap with almost all of itself
-; still free, which reads as the wrong problem entirely.
-; The sprite table reserve adds one memory row per separate image,
-; one additional image generation for replacement, and one transient
-; staging row. The heap itself remains caller-sized and may still refuse.
-#ANVIL_VK_MAX_MEMORY = 16 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
+; Each logical device has its own 4096 public handles. Driver scratch and
+; shader allocations have separate slots and share the same physical heap.
+#ANVIL_VK_DEVICE_MEMORY_LIMIT = 4096
+#ANVIL_VK_PUBLIC_MEMORY_SLOTS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_MEMORY_LIMIT
+#ANVIL_VK_MAX_MEMORY = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + 16 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
 #ANVIL_VK_MAX_IMAGES = 8 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
 
 ; BGRA8 is four bytes per texel. This is the one format this slice knows,
@@ -46,13 +38,13 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_VK_BGRA8_TEXEL_BYTES = 4
 
 Global Dim avkMemLive.a[#ANVIL_VK_MAX_MEMORY + 1]
-Global Dim avkMemGen.i[#ANVIL_VK_MAX_MEMORY + 1]
-Global Dim avkMemDev.i[#ANVIL_VK_MAX_MEMORY + 1]
-Global Dim avkMemType.i[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemGen.u[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemDev.u[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemType.u[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemOffset.i[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemSize.i[#ANVIL_VK_MAX_MEMORY + 1]
-Global Dim avkMemBinds.i[#ANVIL_VK_MAX_MEMORY + 1]
-Global Dim avkMemInFlight.i[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemBinds.l[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemInFlight.l[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemMapped.a[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemMapOffset.i[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemMapSize.i[#ANVIL_VK_MAX_MEMORY + 1]
@@ -60,6 +52,12 @@ Global Dim avkMemMapSize.i[#ANVIL_VK_MAX_MEMORY + 1]
 ; pipeline's shaders and records. No handle names one; see INTERNAL
 ; ALLOCATIONS below.
 Global Dim avkMemInternal.a[#ANVIL_VK_MAX_MEMORY + 1]
+
+; Address-ordered live spans. Slot zero links the first and last spans.
+Global Dim avkMemPrev.u[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemNext.u[#ANVIL_VK_MAX_MEMORY + 1]
+Global Dim avkMemNextPublic.i[#ANVIL_VK_MAX_DEVICES + 1]
+Global avkHeapHasHoles.i
 
 Global Dim avkImgLive.a[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgGen.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -128,38 +126,36 @@ Procedure.i avkHeapBind()
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-; Returns a byte offset into the heap, or -1 when no run of `bytes` at
-; `align` is free. The loop restarts whenever it is pushed past a live
-; allocation, so the answer does not depend on table order.
-Procedure.i avkHeapAlloc(bytes.i, align.i)
-  Define off.i
-  Define moved.i
-  Define i.i
-  Define guard.i
-  If bytes <= 0 : ProcedureReturn -1 : EndIf
-  If align < 1 : align = 1 : EndIf
-  off = 0
-  moved = 1
-  guard = 0
-  While moved <> 0
-    moved = 0
-    guard = guard + 1
-    If guard > (#ANVIL_VK_MAX_MEMORY + 2) : ProcedureReturn -1 : EndIf
-    off = ((off + align - 1) / align) * align
-    If off < 0 Or off > avkHeapBytes : ProcedureReturn -1 : EndIf
-    If (avkHeapBytes - off) < bytes : ProcedureReturn -1 : EndIf
-    i = 1
-    While i <= #ANVIL_VK_MAX_MEMORY
-      If avkMemLive[i] <> 0
-        If off < (avkMemOffset[i] + avkMemSize[i]) And (off + bytes) > avkMemOffset[i]
-          off = avkMemOffset[i] + avkMemSize[i]
-          moved = 1
-        EndIf
-      EndIf
-      i = i + 1
-    Wend
-  Wend
+; First fit in address order. While the heap is packed, start at its tail.
+; Moving the cursor past an occupied span never requires a second scan.
+Procedure.i avkHeapAlloc(slot.i, bytes.i, align.i)
+  Protected before.i, after.i, off.i, pad.i
+  If bytes <= 0 Or align <= 0 : ProcedureReturn -1 : EndIf
+  If avkHeapHasHoles = 0 : before = avkMemPrev[0] : EndIf
+  Repeat
+    If before <> 0 : off = avkMemOffset[before] + avkMemSize[before] : EndIf
+    pad = (align - off % align) % align
+    If pad > avkHeapBytes - off : ProcedureReturn -1 : EndIf
+    off = off + pad
+    If bytes > avkHeapBytes - off : ProcedureReturn -1 : EndIf
+    after = avkMemNext[before]
+    If after = 0 : Break : EndIf
+    If bytes <= avkMemOffset[after] - off : Break : EndIf
+    before = after
+  ForEver
+  avkMemPrev[slot] = before : avkMemNext[slot] = after
+  avkMemNext[before] = slot : avkMemPrev[after] = slot
   ProcedureReturn off
+EndProcedure
+
+Procedure avkHeapRelease(slot.i)
+  Protected before.i = avkMemPrev[slot], after.i = avkMemNext[slot]
+  Protected owner.i = avkMemDev[slot]
+  avkMemNext[before] = after : avkMemPrev[after] = before
+  If after <> 0 : avkHeapHasHoles = 1 : EndIf
+  If avkMemNext[0] = 0 : avkHeapHasHoles = 0 : EndIf
+  If owner > 0 And slot < avkMemNextPublic[owner] : avkMemNextPublic[owner] = slot : EndIf
+  avkMemLive[slot] = 0
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -200,6 +196,7 @@ Procedure.i AnvilVkMemoryAllocate(device.i, size.i, typeIndex.i, *out)
   Define d.i
   Define s.i
   Define off.i
+  Define last.i
   Define rc.i
   If *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
@@ -213,11 +210,14 @@ Procedure.i AnvilVkMemoryAllocate(device.i, size.i, typeIndex.i, *out)
   EndIf
   rc = avkHeapBind()
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_MEMORY And avkMemLive[s] <> 0 : s = s + 1 : Wend
-  If s > #ANVIL_VK_MAX_MEMORY : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  off = avkHeapAlloc(size, avkBackendImageAlignment())
+  last = d * #ANVIL_VK_DEVICE_MEMORY_LIMIT
+  s = avkMemNextPublic[d]
+  If s = 0 : s = last - #ANVIL_VK_DEVICE_MEMORY_LIMIT + 1 : EndIf
+  While s <= last And avkMemLive[s] <> 0 : s = s + 1 : Wend
+  If s > last : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  off = avkHeapAlloc(s, size, avkBackendImageAlignment())
   If off < 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+  avkMemNextPublic[d] = s + 1
   avkMemGen[s] = avkNextGen(avkMemGen[s])
   avkMemLive[s] = 1
   avkMemDev[s] = d
@@ -256,10 +256,10 @@ Procedure.i avkInternalAlloc(bytes.i)
   Define off.i
   If bytes <= 0 : ProcedureReturn 0 : EndIf
   If avkHeapReady = 0 : ProcedureReturn 0 : EndIf
-  s = 1
+  s = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + 1
   While s <= #ANVIL_VK_MAX_MEMORY And avkMemLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_MEMORY : ProcedureReturn 0 : EndIf
-  off = avkHeapAlloc(bytes, avkBackendImageAlignment())
+  off = avkHeapAlloc(s, bytes, avkBackendImageAlignment())
   If off < 0 : ProcedureReturn 0 : EndIf
   avkMemGen[s] = avkNextGen(avkMemGen[s])
   avkMemLive[s] = 1
@@ -283,7 +283,7 @@ Procedure avkInternalFree(s.i)
   If avkMemInternal[s] = 0
     ProcedureReturn
   EndIf
-  avkMemLive[s] = 0
+  avkHeapRelease(s)
   avkMemMapped[s] = 0
   avkMemInternal[s] = 0
 EndProcedure
@@ -458,7 +458,7 @@ Procedure AnvilVkMemoryFree(device.i, memory.i)
     avkFault(#ANVIL_VK_ERR_STATE, "vkFreeMemory was called while a VkImage is still bound to this allocation (Anvil code -20004, resource still bound); the allocation was left untouched. Destroy every image bound to an allocation with vkDestroyImage before freeing it.")
     ProcedureReturn
   EndIf
-  avkMemLive[s] = 0
+  avkHeapRelease(s)
 EndProcedure
 
 ; ----------------------------------------------------------------------

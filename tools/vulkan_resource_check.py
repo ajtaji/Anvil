@@ -403,6 +403,10 @@ def stage(work: pathlib.Path, sources: dict[str, str]) -> pathlib.Path:
         if text is None:
             text = path.read_text(encoding="utf-8")
         (work / "Anvil" / "Graphics" / "Vulkan" / path.name).write_text(text, encoding="utf-8")
+    # Forge includes the A64 string runtime before the first source line.
+    runtime = pathlib.Path("Shared/A64/string.pmi")
+    (work / runtime.parent).mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / runtime, work / runtime)
     shutil.copy2(GATE, work / "RaspberryPi4" / "Tests" / GATE.name)
     for name in ("Intrinsics",):
         src = ROOT / "RaspberryPi4" / name

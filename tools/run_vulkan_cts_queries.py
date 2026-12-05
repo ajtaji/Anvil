@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the 190 supported Vulkan CTS query cases against the signed Pi 4 endpoint.
+"""Run selected Vulkan CTS device-query or allocation cases against the signed Pi 4 endpoint.
 
 On Linux, start this program as the leased board starts vulkanCtsQueries.pi4.
 Supply the built dEQP executable and query-only libvulkan.so.1. Exit 1 reports
@@ -64,6 +64,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--suite", choices=("queries", "allocations"), default="queries")
     args = ap.parse_args()
     deqp = args.deqp.resolve(strict=True)
     lib = args.transport.resolve(strict=True)
@@ -72,6 +73,10 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     cases = selected_cases(args.registry)
+    if args.suite == "allocations":
+        cases = [f"dEQP-VK.memory.allocation.basic.size_{size}.{order}.count_{count}"
+                 for size in ("64", "4KiB") for order in ("forward", "reverse", "mixed")
+                 for count in (1, 10, 100)]
     casefile = out / "cases.txt"
     log = out / "results.qpa"
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
@@ -86,9 +91,14 @@ def main():
     console_text = (out / "run.log").read_text(encoding="utf-8")
     totals = re.search(r"^Anvil live query totals: (\d+) requests, (\d+) format queries$",
                        console_text, re.MULTILINE)
-    if not totals or int(totals.group(2)) < FORMAT_COUNT - 1:
+    if not totals or int(totals.group(1)) == 0 or (args.suite == "queries" and int(totals.group(2)) < FORMAT_COUNT - 1):
         raise ValueError("missing live Anvil transport totals")
     print(totals.group(0))
+    if args.suite == "allocations":
+        calls = re.search(r"^Anvil allocation calls: (\d+) allocations, (\d+) frees$", console_text, re.MULTILINE)
+        if not calls or min(int(calls.group(1)), int(calls.group(2))) == 0:
+            raise ValueError("missing live allocation or free calls")
+        print(calls.group(0))
     counts = summarize(log, cases)
     print(f"{len(cases)} CTS cases: {counts['Pass']} passed, {counts['Fail']} failed")
     return int(bool(counts["Fail"]))

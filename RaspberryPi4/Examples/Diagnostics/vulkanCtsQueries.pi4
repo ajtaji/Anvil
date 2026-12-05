@@ -57,6 +57,7 @@ Procedure.i cqDispatch()
   Protected Dim second.q[110]
   Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
   Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
+  Protected alloc.VkMemoryAllocateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
   token = PeekI(req+32)
@@ -153,6 +154,18 @@ Procedure.i cqDispatch()
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       vkGetDeviceQueue(token,a,b,@obj)
       PokeI(out,obj) : bytes = 8
+    Case 16,17
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      If op = 16
+        alloc\sType = #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+        alloc\allocationSize = PeekQ(req+40) : alloc\memoryTypeIndex = a
+        rc = vkAllocateMemory(token,@alloc,0,@obj)
+        PokeI(out,obj) : bytes = 8
+        PokeL(#CQ_REPORT+20,PeekL(#CQ_REPORT+20)+1)
+      Else
+        vkFreeMemory(token,PeekI(req+40),0)
+        PokeL(#CQ_REPORT+24,PeekL(#CQ_REPORT+24)+1)
+      EndIf
     Default
       ProcedureReturn -1
   EndSelect

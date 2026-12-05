@@ -18,7 +18,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 #VKR_TEXT = $06002000
 #VKR_CONV = $06003000
 
-#VKR_HEAP = $00200000
+#VKR_HEAP = $06600000          ; free payload RAM on the physical Pi 4
 #VKR_HEAP_BYTES = $00010000      ; 64 KiB: four 64x64 images exactly
 #VKR_W = 64
 #VKR_H = 64
@@ -45,7 +45,7 @@ Global vkrFails.i = 0
 Global vkrTexts.i = 0
 
 Procedure Vkr(ok.i)
-  PokeN(#VKR_ROWS + (vkrChecks * 8), ok)
+  PokeQ(#VKR_ROWS + (vkrChecks * 8), ok)
   vkrChecks = vkrChecks + 1
   If ok = 0
     vkrFails = vkrFails + 1
@@ -1265,17 +1265,21 @@ Procedure.i Main()
   Vkr(vkGetFenceStatus(dev, fence) = #ANVIL_VK_ERR_HANDLE)
   Vkr(AnvilVkCommandPoolDestroy(dev, pool) = #VK_SUCCESS)
   Vkr(AnvilVkCommandBufferState(cmd) = #ANVIL_VK_ERR_HANDLE)
+  Vkr(AnvilVkInstanceDestroy(inst) = #ANVIL_VK_ERR_STATE)
+  vkDestroyImage(dev, img2, 0)
+  vkFreeMemory(dev, memA, 0)
+  Vkr(AnvilVkDeviceDestroy(dev) = #VK_SUCCESS)
   Vkr(AnvilVkInstanceDestroy(inst) = #VK_SUCCESS)
   Vkr(AnvilVkImageLayout(img2) = #ANVIL_VK_ERR_HANDLE)
 
-  PokeN(#VKR_OUT + 0, $564B5247) ; "VKRG"
-  PokeN(#VKR_OUT + 8, vkrChecks)
-  PokeN(#VKR_OUT + 16, vkrFails)
-  PokeN(#VKR_OUT + 24, AnvilVkTestBackendCalls())
+  PokeQ(#VKR_OUT + 0, $564B5247) ; "VKRG"
+  PokeQ(#VKR_OUT + 8, vkrChecks)
+  PokeQ(#VKR_OUT + 16, vkrFails)
+  PokeQ(#VKR_OUT + 24, AnvilVkTestBackendCalls())
   PokeI(#VKR_OUT + 32, AnvilVkTestBackendLastColor())
   PokeI(#VKR_OUT + 40, AnvilVkTestBackendLastBase())
-  PokeN(#VKR_OUT + 48, vkrTexts)
-  PokeN(#VKR_OUT + 56, AnvilVkFaultCount())
+  PokeQ(#VKR_OUT + 48, vkrTexts)
+  PokeQ(#VKR_OUT + 56, AnvilVkFaultCount())
   PokeI(#VKR_OUT + 64, AnvilVkBackendName())
   ProcedureReturn vkrFails
 EndProcedure

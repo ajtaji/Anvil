@@ -1,5 +1,5 @@
 /* Linux LP64 host transport for single-threaded Vulkan CTS physical-device
- * queries. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
+ * queries and memory allocation tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
  * Compile as libvulkan.so.1, using -fPIC -shared -Wl,-Bsymbolic. */
 #include <vulkan/vulkan_core.h>
 #include <arpa/inet.h>
@@ -15,7 +15,8 @@
 enum operation {
     INSTANCE_EXT = 1, INSTANCE_LAYERS, CREATE_INSTANCE, DESTROY_INSTANCE,
     PHYSICAL_DEVICES, DEVICE_EXT, DEVICE_LAYERS, QUEUE_FAMILIES,
-    FEATURES, PROPERTIES, MEMORY, FORMAT, CREATE_DEVICE, DESTROY_DEVICE, GET_QUEUE
+    FEATURES, PROPERTIES, MEMORY, FORMAT, CREATE_DEVICE, DESTROY_DEVICE, GET_QUEUE,
+    ALLOCATE_MEMORY, FREE_MEMORY
 };
 
 struct request {
@@ -35,7 +36,7 @@ _Static_assert(sizeof(struct request) == 264, "wire request layout");
 _Static_assert(sizeof(void *) == 8 && sizeof(VkPhysicalDeviceFeatures) == 220, "LP64 ABI");
 static const uint32_t magic = 0x31514356;
 static int sock = -1;
-static uint32_t sequence, format_queries;
+static uint32_t sequence, format_queries, allocations, frees;
 
 __attribute__((destructor)) static void close_transport(void)
 {
@@ -43,6 +44,7 @@ __attribute__((destructor)) static void close_transport(void)
         close(sock);
         fprintf(stderr, "Anvil live query totals: %u requests, %u format queries\n",
                 sequence, format_queries);
+        fprintf(stderr, "Anvil allocation calls: %u allocations, %u frees\n", allocations, frees);
     }
 }
 
@@ -75,6 +77,10 @@ static VkResult exchange(struct request req, void *out, size_t item_size, uint32
     req.sequence = ++sequence;
     if (req.operation == FORMAT)
         ++format_queries;
+    if (req.operation == ALLOCATE_MEMORY)
+        ++allocations;
+    if (req.operation == FREE_MEMORY)
+        ++frees;
     event = (struct pollfd){.fd = sock, .events = POLLIN};
     /* The first request can precede the operator's signed payload launch.
      * Repeating an acknowledged sequence never repeats the board API call. */
@@ -223,6 +229,25 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue(VkDevice device, uint32_t family, ui
              out, sizeof(*out), NULL);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
+        const VkAllocationCallbacks *allocator, VkDeviceMemory *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported memory allocation");
+    struct request req = {.operation = ALLOCATE_MEMORY, .handle = (uintptr_t)device,
+                          .a = info->memoryTypeIndex};
+    memcpy(req.data, &info->allocationSize, sizeof(info->allocationSize));
+    return exchange(req, out, sizeof(*out), NULL);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    struct request req = {.operation = FREE_MEMORY, .handle = (uintptr_t)device};
+    memcpy(req.data, &memory, sizeof(memory));
+    exchange(req, NULL, 0, NULL);
+}
+
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
 #define RESOLVE(name) if (!strcmp(pName, #name)) return (PFN_vkVoidFunction)name
@@ -232,6 +257,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
         return NULL;
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
+    RESOLVE(vkAllocateMemory);
+    RESOLVE(vkFreeMemory);
     RESOLVE(vkGetDeviceProcAddr);
     return NULL;
 }
@@ -257,6 +284,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkCreateDevice);
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
+    RESOLVE(vkAllocateMemory);
+    RESOLVE(vkFreeMemory);
     RESOLVE(vkGetDeviceProcAddr);
     return NULL;
 }

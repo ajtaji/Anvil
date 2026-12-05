@@ -7,6 +7,29 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Device allocations and mapped memory
+
+The shared allocator supports 4,096 application allocations per logical
+device. Internal GPU allocations have separate handle slots and use the same
+heap. The Pi 4 guarantees 64-byte alignment for a mapped pointer after
+subtracting the mapping offset. Capture 44 kept 4,096 allocation handles live,
+wrote distinct markers at offset 17, and remapped every allocation to verify
+the data. A second device could still allocate while the first was at the
+limit. After freeing interleaved slots and reusing them, the test recovered
+the entire 16,842,752-byte heap as a single allocation.
+[Physical capacity report](evidence/pi4-device-allocation-20261204/capacity.bin)
+
+Run `tools/run_vulkan_cts_queries.py` with `--suite allocations` and the
+transport arguments below to reproduce the 18 upstream cases. These cover
+64-byte and 4 KiB allocations with counts 1, 10 and 100 in each of three
+allocation/free orders. The [baseline](evidence/pi4-device-allocation-20261204/baseline.qpa.gz)
+failed four cases at the old limit of 50. The [repeat run](evidence/pi4-device-allocation-20261204/allocations.qpa.gz)
+passed all 18. The host and Pi counted 666 allocation calls and 666 frees.
+The separate [190-case capability suite](evidence/pi4-device-allocation-20261204/device-queries.qpa.gz)
+still reports 137 passes and 53 failures. Its device-properties case now accepts
+`maxMemoryAllocationCount` and `minMemoryMapAlignment`, leaving 66 failed
+limit checks. All results used signed RAM payloads on build 519.
+
 ## Pi 4 half-float vertex inputs
 
 V3D fetches one through four binary16 components per attribute and delivers

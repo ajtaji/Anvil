@@ -973,7 +973,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
   *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
-  *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_MAX_MEMORY
+  *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_DEVICE_MEMORY_LIMIT
   *pProperties\limits\maxSamplerAllocationCount = #ANVIL_VK_MAX_SAMPLERS
   *pProperties\limits\bufferImageGranularity = avkBackendImageAlignment()
   *pProperties\limits\maxBoundDescriptorSets = 1
@@ -1008,6 +1008,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxColorAttachments = 1
   *pProperties\limits\sampledImageColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
   *pProperties\limits\minMemoryMapAlignment = 1
+  If avkBackendHeapBase() <> 0 And avkBackendHeapBase() % 64 = 0 And avkBackendImageAlignment() % 64 = 0
+    *pProperties\limits\minMemoryMapAlignment = 64
+  EndIf
   *pProperties\limits\minUniformBufferOffsetAlignment = #ANVIL_VK_UNIFORM_ALIGN
   *pProperties\limits\minStorageBufferOffsetAlignment = #ANVIL_VK_STORAGE_ALIGN
   *pProperties\limits\optimalBufferCopyOffsetAlignment = avkBackendImageCopySourceAlignment()
