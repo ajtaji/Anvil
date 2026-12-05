@@ -77,7 +77,7 @@ Procedure.i Main()
   Define physical2.i
   Define device1.i
   Define device2.i
-  Define count.l
+  Define count.l, clearCalls.i
   Define semA.i
   Define semB.i
   Define semC.i
@@ -382,7 +382,7 @@ Procedure.i Main()
   si\pSignalSemaphores = 0
   Vks(vkQueueSubmit(queue2, 1, @si, #VK_NULL_HANDLE) = #ANVIL_VK_ERR_ARGS)
 
-  ; Build one real clear so the test backend can hold the flight. The
+  ; Queue two distinct clears so the test backend can hold the first. The
   ; semaphore must remain pending after vkQueueSubmit returns and settle only
   ; when avkFlightPoll observes actual completion.
   Vks(AnvilVkCommandPoolCreate(device2, #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, @pool) = #VK_SUCCESS)
@@ -415,6 +415,8 @@ Procedure.i Main()
   clearColor[2] = 0
   clearColor[3] = $3F800000
   AnvilVkCmdClearColorImage(cmd, image, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, @clearColor[0], @range)
+  clearColor[0] = 0 : clearColor[2] = $3F800000
+  AnvilVkCmdClearColorImage(cmd, image, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, @clearColor[0], @range)
   Vks(AnvilVkCommandBufferEnd(cmd) = #VK_SUCCESS)
   commandHandle = cmd
   si\commandBufferCount = 1
@@ -424,9 +426,12 @@ Procedure.i Main()
   si\pSignalSemaphores = @publicHandles[0]
   Vks(AnvilVkFenceCreate(device2, 0, @fence) = #VK_SUCCESS)
   AnvilVkTestBackendHold(1)
+  clearCalls = AnvilVkTestBackendCalls()
   Vks(vkQueueSubmit(queue2, 1, @si, fence) = #VK_SUCCESS)
   Vks(AnvilVkSubmissionOutstanding() = 1)
   Vks(avkSemaphoreState(device2, pubC) = #ANVIL_VK_SEM_UNSIGNALED)
+  Vks(AnvilVkTestBackendCalls() = clearCalls + 1)
+  Vks((AnvilVkTestBackendLastColor() & $FFFFFFFF) = $FFFF0000)
   Vks(avkSemPendingSignal[avkSemaphoreSlot(pubC)] = 1)
   AnvilVkFaultClear()
   vkDestroySemaphore(device2, pubC, 0)
@@ -436,6 +441,8 @@ Procedure.i Main()
   Vks(vkDeviceWaitIdle(device2) = #VK_SUCCESS)
   Vks(AnvilVkSubmissionOutstanding() = 0)
   Vks(avkSemaphoreState(device2, pubC) = #ANVIL_VK_SEM_SIGNALED)
+  Vks(AnvilVkTestBackendCalls() = clearCalls + 2)
+  Vks((AnvilVkTestBackendLastColor() & $FFFFFFFF) = $FF0000FF)
   Vks(AnvilVkFenceStatus(device2, fence) = #VK_SUCCESS)
 
   ; A fault reported by a later poll restores the consumed wait and pending

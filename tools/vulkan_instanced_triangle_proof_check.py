@@ -44,6 +44,8 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         pixels = (0xFF0000FF,) * 2 + (GREEN,) * 2 + (0xFFBF8040,) * 4
         if (w[44], w[45]) != (128 * 128, 0):
             raise ValueError("the full-image tiled attachment LOAD check did not pass")
+        if w[55:59] != (128 * 128, 0, 5, 5):
+            raise ValueError("the ordered clears did not produce the expected texels and completed jobs")
     if tuple(w[16:24]) != pixels:
         raise ValueError(f"incorrect two-instance pixel pattern: {w[16:24]}")
     if any(w[i] for i in (24, 25, 26, 27, 40, 41, 42, 43)):
@@ -86,7 +88,7 @@ def main() -> int:
     args = parser.parse_args()
     elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba)
     if args.tiled_rgba:
-        print(f"PASS: optimal RGBA8 storage, draw pixels and 16,384 preserved/updated texels, {elapsed} us")
+        print(f"PASS: optimal RGBA8 draw, LOAD and ordered clears across 16,384 texels, {elapsed} us")
         return 0
     if args.half_float:
         print(f"PASS: four binary16 formats, eight pixels, guards and instanced packet, {elapsed} us")

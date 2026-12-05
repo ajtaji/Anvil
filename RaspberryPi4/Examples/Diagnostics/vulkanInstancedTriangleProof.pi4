@@ -303,6 +303,9 @@ Procedure.i Main()
   imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VK_SAMPLE_COUNT_1_BIT
   imgci\tiling = #VIP_TARGET_TILING
   imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+  imgci\usage = imgci\usage | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+CompilerEndIf
   imgci\sharingMode = #VK_SHARING_MODE_EXCLUSIVE
   imgci\initialLayout = #VK_IMAGE_LAYOUT_UNDEFINED
   rc = vkCreateImage(vipDev, @imgci, 0, @vipImage)
@@ -752,6 +755,48 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
   If V3dBinJobs()<>bin0+2 Or V3dRenderJobs()<>render0+2 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,2) : EndIf
   If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,2) : EndIf
+
+  ; A transfer clear on either side of the attachment clear in one submission.
+  Define mixedCmd.i, barrier.VkImageMemoryBarrier
+  Define Dim transferColor.l[4]
+  rc=vkAllocateCommandBuffers(vipDev,@cbai,@mixedCmd)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  rc=vkBeginCommandBuffer(mixedCmd,@bi)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  barrier\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER
+  barrier\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : barrier\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
+  barrier\image=vipImage : barrier\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT
+  barrier\subresourceRange\levelCount=1 : barrier\subresourceRange\layerCount=1
+  barrier\oldLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : barrier\newLayout=#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+  barrier\srcAccessMask=#VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : barrier\dstAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT
+  vkCmdPipelineBarrier(mixedCmd,#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@barrier)
+  transferColor[1]=$3F800000 : transferColor[3]=$3F800000
+  vkCmdClearColorImage(mixedCmd,vipImage,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,@transferColor[0],1,@barrier\subresourceRange)
+  ; Order the first transfer before the render pass discards the old contents.
+  vkCmdPipelineBarrier(mixedCmd,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,0,0,0,0,0,0)
+  rpbi\renderPass=vipPass : rpbi\clearValueCount=1 : rpbi\pClearValues=@vipClear[0]
+  vkCmdBeginRenderPass(mixedCmd,@rpbi,#VK_SUBPASS_CONTENTS_INLINE)
+  vkCmdEndRenderPass(mixedCmd)
+  vkCmdPipelineBarrier(mixedCmd,#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@barrier)
+  transferColor[0]=$3F800000 : transferColor[1]=0 : transferColor[2]=$3E800000
+  vkCmdClearColorImage(mixedCmd,vipImage,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,@transferColor[0],1,@barrier\subresourceRange)
+  rc=vkEndCommandBuffer(mixedCmd)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  rc=vkResetFences(vipDev,1,@vipFence)
+  If rc<>0 : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  cmdHandle=mixedCmd : rc=vkQueueSubmit(queue,1,@si,vipFence)
+  If rc<>0 : ProcedureReturn vipUnsafe(#VIP_ERR_SUBMIT,rc) : EndIf
+  rc=vkWaitForFences(vipDev,1,@vipFence,1,2000000000)
+  If rc<>0 : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT,rc) : EndIf
+  bad=0
+  For i=0 To #VIP_W*#VIP_H-1
+    If (PeekL(imgAddr+i*4) & $FFFFFFFF)<>$FF4000FF : bad=bad+1 : EndIf
+  Next
+  vipPut(55,#VIP_W*#VIP_H) : vipPut(56,bad)
+  vipPut(57,V3dBinJobs()-bin0) : vipPut(58,V3dRenderJobs()-render0)
+  If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
+  If vipWord(57)<>5 Or vipWord(58)<>5 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,5) : EndIf
+  If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,5) : EndIf
 CompilerEndIf
   vipPut(2, 8) : vipPut(38, Micros() - vipStart)
   ProcedureReturn vipFinish(#VIP_OK, 0)
