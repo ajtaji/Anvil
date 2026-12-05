@@ -1,0 +1,15 @@
+#version 450
+layout(local_size_x=1) in;
+layout(set=0,binding=0,std430) buffer Dest { uint words[]; } outputData;
+void put(uint index, uint value) {
+    outputData.words[index] = value;
+}
+void scatter(uint index, uvec3 values) {
+    put(index*2u, values.z);
+    put(index*2u+3u, values.y);
+}
+void main() {
+    scatter(2u,uvec3(0u,42u,0x87654321u));
+    scatter(4u,uvec3(1u,0u,37u));
+    put(7u,99u);
+}

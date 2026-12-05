@@ -789,16 +789,22 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   *out\outputWrittenBytes = 0 : *out\groupsX = 0 : *out\items = 0
   d = avkDevSlot(device)
   If d = 0 Or *ir = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkComputeValidAtomic(*ir)
+  If avkComputeValidAtomic(*ir) Or avkComputeStaticBytes(*ir)
     If groupsX<1 Or groupsX>65535 Or groupsY<1 Or groupsY>65535 Or groupsZ<1 Or groupsZ>65535 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If groupsX*groupsY*groupsZ>65535 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If AnvilVkDescriptorSetDeviceSlot(set)<>d Or AnvilVkDescriptorSetSchemaCount(set)<>1 Or AnvilVkDescriptorSetSchemaType(set,0)<>#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or (AnvilVkDescriptorSetSchemaStages(set,0) & #VK_SHADER_STAGE_COMPUTE_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     inputBuffer=AnvilVkDescriptorSetStorageBuffer(set,0)
     inputOffset=AnvilVkDescriptorSetStorageOffset(set,0) : inputRange=AnvilVkDescriptorSetStorageRange(set,0)
-    If inputRange < *ir\comparisonOffset+12 Or inputRange < *ir\atomicOffset+4 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If avkTransferBufferResolve(inputBuffer,d,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,inputOffset,inputRange,@inputBase)=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-    *out\inputBase=inputBase+*ir\comparisonOffset : *out\inputBytes=12
-    *out\outputBase=inputBase+*ir\atomicOffset : *out\outputBytes=4 : *out\outputWrittenBytes=4
+    If *ir\staticStores
+      outputNeed=avkComputeStaticBytes(*ir)
+      If inputRange<outputNeed : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      *out\outputBase=inputBase : *out\outputBytes=outputNeed : *out\outputWrittenBytes=outputNeed
+    Else
+      If inputRange < *ir\comparisonOffset+12 Or inputRange < *ir\atomicOffset+4 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      *out\inputBase=inputBase+*ir\comparisonOffset : *out\inputBytes=12
+      *out\outputBase=inputBase+*ir\atomicOffset : *out\outputBytes=4 : *out\outputWrittenBytes=4
+    EndIf
     *out\groupsX=groupsX : *out\items=groupsX*groupsY*groupsZ* *ir\localX* *ir\localY* *ir\localZ
     ProcedureReturn #VK_SUCCESS
   EndIf

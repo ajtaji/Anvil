@@ -120,6 +120,7 @@ EndProcedure
 ; closed ranges. Configure cannot launch hardware, so its refusals leave the
 ; caller outside its quarantine. Submit consumes one successful configure.
 Structure AnvilVkV3dCsdPlan Align #PB_Structure_AlignC
+  writeOnly.i
   codeBase.i
   codeBytes.i
   codeFlags.i
@@ -906,7 +907,7 @@ Procedure.i AnvilVkV3dCsdConfigure(*plan.AnvilVkV3dCsdPlan, *result.AnvilVkV3dCs
   If *plan = 0 Or *result = 0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If v3d_ready = 0 : ProcedureReturn #V3D_ERR_NOINIT : EndIf
   If v3d_mmuOn = 0 : ProcedureReturn #V3D_ERR_MMU_OFF : EndIf
-  If avkV3dCsdInside(*plan\codeBase, *plan\codeBytes) = 0 Or avkV3dCsdInside(*plan\uniformBase, *plan\uniformBytes) = 0 Or avkV3dCsdInside(*plan\inputBase, *plan\inputBytes) = 0 Or avkV3dCsdInside(*plan\outputBase, *plan\outputBytes) = 0
+  If avkV3dCsdInside(*plan\codeBase, *plan\codeBytes) = 0 Or avkV3dCsdInside(*plan\uniformBase, *plan\uniformBytes) = 0 Or (avkV3dCsdInside(*plan\inputBase, *plan\inputBytes) = 0 And (*plan\writeOnly = 0 Or *plan\inputBase <> 0 Or *plan\inputBytes <> 0)) Or avkV3dCsdInside(*plan\outputBase, *plan\outputBytes) = 0
     ProcedureReturn #V3D_ERR_CSD_ARGS
   EndIf
   If *plan\codeBytes < 8 Or (*plan\codeBase % 8) <> 0 Or (*plan\codeFlags & #V3D_CSD_CFG5_FLAG_MASK) <> *plan\codeFlags Or (*plan\uniformBase % 4) <> 0 Or (*plan\uniformBytes % 4) <> 0 Or (*plan\inputBase % 4) <> 0 Or (*plan\outputBase % 4) <> 0 Or *plan\outputWrittenBytes < 1 Or *plan\outputWrittenBytes > *plan\outputBytes Or *plan\timeoutUs < 1
@@ -929,7 +930,7 @@ Procedure.i AnvilVkV3dCsdConfigure(*plan.AnvilVkV3dCsdPlan, *result.AnvilVkV3dCs
   rc = V3dCsdUniforms(*plan\uniformBase, *plan\uniformBytes)
   If rc <> #V3D_OK : ProcedureReturn rc : EndIf
   V3dCsdOutput(*plan\outputBase, *plan\outputBytes)
-  V3dCacheRange(*plan\inputBase, *plan\inputBytes)
+  If *plan\inputBytes > 0 : V3dCacheRange(*plan\inputBase, *plan\inputBytes) : EndIf
   avkV3dCsdOutputBase = *plan\outputBase
   avkV3dCsdOutputWrittenBytes = *plan\outputWrittenBytes
   avkV3dCsdResultPtr = *result
@@ -2392,7 +2393,7 @@ EndProcedure
 Procedure.i AnvilVkV3dComputeCanLower(*ir.AvkComputeIr)
   Protected k.i, constantBits.i, haveConstant.i
   If *ir = 0 : ProcedureReturn 0 : EndIf
-  If avkComputeValidAtomic(*ir) : ProcedureReturn 1 : EndIf
+  If avkComputeValidAtomic(*ir) Or avkComputeStaticBytes(*ir) : ProcedureReturn 1 : EndIf
   If avkComputeValidStorageTransform(*ir) = 0
     ProcedureReturn 0
   EndIf
@@ -2424,7 +2425,7 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
   If AnvilVkV3dComputeCanLower(*ir) = 0 Or codeAddr <= 0 Or (codeAddr % 8) <> 0 Or codeCapacity < #AVK_V3D_COMPUTE_CODE_BYTES Or uniformAddr <= 0 Or (uniformAddr % 4) <> 0 Or uniformCapacity < #AVK_V3D_COMPUTE_UNIFORM_BYTES
     ProcedureReturn #AVK_V3D_COMPUTE_ERR
   EndIf
-  If *ir\conditionalAtomic : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
+  If *ir\conditionalAtomic Or *ir\staticStores : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
   ; Variable-size groups add one QPU instruction to the 16-lane program.
   If *ir\localX <> 16 And codeCapacity < #AVK_V3D_COMPUTE_CODE_BYTES + 8 : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
   If codeAddr > $100000000 - #AVK_V3D_COMPUTE_CODE_BYTES Or uniformAddr > $100000000 - #AVK_V3D_COMPUTE_UNIFORM_BYTES
@@ -2592,6 +2593,36 @@ Procedure.i avkV3dLowerConditionalAtomic(*job.AnvilVkBackendComputeJob, *ir.AvkC
   ProcedureReturn #V3DQ_OK
 EndProcedure
 
+; Emit address/value uniforms in program order. Each address has already been
+; checked against the current descriptor range. A TMU wait preserves repeated
+; writes to the same word within one invocation.
+Procedure.i avkV3dLowerStaticStores(*job.AnvilVkBackendComputeJob, *ir.AvkComputeIr, codeCapacity.i, *out.AnvilVkV3dComputeCode)
+  Protected k.i, r.i, uniforms.i
+  If avkComputeStaticBytes(*ir)=0 Or codeCapacity<>#AVK_V3D_COMPUTE_SCRATCH_BYTES-8* *ir\storeCount : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
+  If avkV3dCsdInside(*job\scratchBase,#AVK_V3D_COMPUTE_SCRATCH_BYTES)=0 : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
+  uniforms=*job\scratchBase+codeCapacity
+  r = V3dQpuProgramBegin(*job\scratchBase,codeCapacity)
+  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  For k=0 To *ir\storeCount-1
+    PokeL(uniforms+8*k,*job\outputBase+4* *ir\stores[k]\outputWord)
+    PokeL(uniforms+8*k+4,*ir\stores[k]\constantBits)
+    r=V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF,14,0)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r=V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF,15,0)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r=avkV3dComputeStoreWord(15)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r=V3dQpuAdd0(#V3DQ_A_TMUWT,#V3DQ_WADDR_NOP,1)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  Next
+  r=V3dQpuThreadEnd()
+  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  r=V3dQpuProgramEnd()
+  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  *out\codeBytes=V3dQpuProgramBytes() : *out\uniformBytes=8* *ir\storeCount
+  ProcedureReturn #V3DQ_OK
+EndProcedure
+
 ; Compute-pipeline capability is gated by this exact backend lowering class.
 Procedure.i avkBackendComputeCanLower(*ir.AvkComputeIr)
   ProcedureReturn AnvilVkV3dComputeCanLower(*ir)
@@ -2622,6 +2653,8 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If AnvilVkV3dComputeCanLower(*ir) = 0 : ProcedureReturn -1 : EndIf
   If *ir\conditionalAtomic
     inputNeed = 12 : outputNeed = 4
+  ElseIf *ir\staticStores
+    inputNeed=0 : outputNeed=avkComputeStaticBytes(*ir)
   Else
     inputNeed = *job\groupsX * *ir\localX * 48
     outputNeed = *job\groupsX * *ir\localX * *ir\storeCount * 4
@@ -2629,7 +2662,7 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If *job\inputBytes < inputNeed Or *job\outputBytes < outputNeed Or *job\outputWrittenBytes <> outputNeed
     ProcedureReturn -1
   EndIf
-  If avkV3dCsdInside(*job\scratchBase, *job\scratchBytes) = 0 Or avkV3dCsdInside(*job\inputBase, *job\inputBytes) = 0 Or avkV3dCsdInside(*job\outputBase, *job\outputBytes) = 0
+  If avkV3dCsdInside(*job\scratchBase, *job\scratchBytes) = 0 Or (avkV3dCsdInside(*job\inputBase, *job\inputBytes) = 0 And (*ir\staticStores = 0 Or *job\inputBase <> 0 Or *job\inputBytes <> 0)) Or avkV3dCsdInside(*job\outputBase, *job\outputBytes) = 0
     ProcedureReturn -1
   EndIf
   If avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\inputBase, *job\inputBytes) <> 0 Or avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\outputBase, *job\outputBytes) <> 0 Or avkV3dCsdOverlap(*job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes) <> 0
@@ -2638,6 +2671,10 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   codeCapacity = #AVK_V3D_COMPUTE_SCRATCH_BYTES - #AVK_V3D_COMPUTE_UNIFORM_BYTES
   If *ir\conditionalAtomic
     rc = avkV3dLowerConditionalAtomic(*job, *ir, codeCapacity, @code)
+  ElseIf *ir\staticStores
+    codeCapacity=#AVK_V3D_COMPUTE_SCRATCH_BYTES-8* *ir\storeCount
+    rc=avkV3dLowerStaticStores(*job,*ir,codeCapacity,@code)
+    csd\writeOnly=1
   Else
     rc = AnvilVkV3dComputeLower(*job\ir, *job\scratchBase, codeCapacity, *job\scratchBase + codeCapacity, #AVK_V3D_COMPUTE_UNIFORM_BYTES, *job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes, @code)
   EndIf
@@ -2649,7 +2686,7 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   csd\outputWrittenBytes = *job\outputWrittenBytes
   csd\groupsX = *job\groupsX : csd\groupsY = 1 : csd\groupsZ = 1
   csd\workgroupSize = *ir\localX : csd\workgroupsPerSupergroup = 1
-  If *ir\conditionalAtomic
+  If *ir\conditionalAtomic Or *ir\staticStores
     csd\groupsY = *job\groupsY : csd\groupsZ = *job\groupsZ
     csd\workgroupSize = *ir\localX * *ir\localY * *ir\localZ
   EndIf

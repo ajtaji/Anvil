@@ -86,6 +86,8 @@ Procedure.i avkComputeFloatType(typeId.i)
   ProcedureReturn 0
 EndProcedure
 
+XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_static_stores.pbi"
+
 ; Converts an entire straight-line GLCompute function into an affine,
 ; typed summary. Every accepted executable opcode contributes to the result.
 ; Array bounds, descriptor layout and SSA dependencies are checked before a
@@ -222,29 +224,14 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
          EndIf
         modelSeen=1
       Case #SpvOpEntryPoint
-        If (wc < 6) | (a <> #SpvExecutionModelGLCompute) | (Not avkComputeId(b,bound)) | (entrySeen) | (functionSeen)
-         ProcedureReturn #ANVIL_COMPUTE_ERR
-         EndIf
-        ; Pipeline creation currently names only main. Require the module's
-        ; actual NUL-terminated entry name, not merely a caller-supplied name.
-        If wc <> 6 Or avkComputeWord(*code,pos+3) <> $6E69616D Or avkComputeWord(*code,pos+4) <> 0
-         ProcedureReturn #ANVIL_COMPUTE_ERR
+        If (wc<>5 And wc<>6) Or a<>#SpvExecutionModelGLCompute Or Not avkComputeId(b,bound) Or entrySeen Or functionSeen
+          ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
-        nameEnd=3
-        While nameEnd < wc
-          value=avkComputeWord(*code,pos+nameEnd)
-          nameEnd=nameEnd+1
-          If ((value & $FF)=0) | ((value & $FF00)=0) | ((value & $FF0000)=0) | ((value & $FF000000)=0)
-         Break
-         EndIf
-        Wend
-        If (nameEnd >= wc) | (wc-nameEnd <> 1)
-         ProcedureReturn #ANVIL_COMPUTE_ERR
-         EndIf
-        builtinVar=avkComputeWord(*code,pos+nameEnd)
-        If Not avkComputeId(builtinVar,bound)
-         ProcedureReturn #ANVIL_COMPUTE_ERR
-         EndIf
+        If avkComputeWord(*code,pos+3)<>$6E69616D Or avkComputeWord(*code,pos+4)<>0 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        If wc=6
+          builtinVar=avkComputeWord(*code,pos+5)
+          If Not avkComputeId(builtinVar,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        EndIf
         entryId = b
         entrySeen = 1
       Case #SpvOpExecutionMode
@@ -452,18 +439,21 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
             If (wc <> 4) | (Not avkComputeId(c,bound)) | (avkComputeSlot(c)\typeKind=0)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
-             If (b <> #SpvStorageClassInput) & (b <> #SpvStorageClassUniform)
+             If (b <> #SpvStorageClassInput) & (b <> #SpvStorageClassUniform) & (b <> #SpvStorageClassFunction Or builtinVar<>0)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
             *slot\typeKind=#AVK_CTYPE_POINTER
         *slot\elem=c
         *slot\storage=b
           Case #SpvOpTypeFunction
-            If (wc <> 3) | (Not avkComputeId(b,bound)) | (avkComputeSlot(b)\typeKind <> #AVK_CTYPE_VOID)
-         ProcedureReturn #ANVIL_COMPUTE_ERR
-         EndIf
-            *slot\typeKind=#AVK_CTYPE_FUNCTION
-        *slot\elem=b
+            If wc<3 Or wc>7 Or avkComputeSlot(b)\typeKind<>#AVK_CTYPE_VOID Or (builtinVar And wc<>3) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+            *slot\typeKind=#AVK_CTYPE_FUNCTION : *slot\elem=b : *slot\count=wc-3
+            For k=3 To wc-1
+              ty=avkComputeWord(*code,pos+k)
+              If Not avkComputeId(ty,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+              If avkComputeSlot(ty)\typeKind<>#AVK_CTYPE_POINTER Or avkComputeSlot(ty)\storage<>#SpvStorageClassFunction : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+              avkCMType(id*4+k-3)=ty
+            Next
         EndSelect
       Case #SpvOpConstant
         If (wc <> 4) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (avkComputeSlot(b)\valueKind) | (avkComputeSlot(b)\typeKind) | (functionSeen)
@@ -496,6 +486,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         ElseIf avkComputeSlot(b)\builtin >= 0
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
+        For k=3 To 5 : avkCMType(b*4+k-3)=avkComputeWord(*code,pos+k) : Next
         avkComputeSlot(b)\valueKind=#AVK_CVALUE_COMPOSITE
         avkComputeSlot(b)\valueType=a
       Case #SpvOpVariable
@@ -531,6 +522,10 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
           EndIf
         EndIf
       Case #SpvOpFunction
+        If builtinVar=0
+          If Not capabilitySeen Or Not modelSeen Or Not localSeen Or Not entrySeen Or inputVar=0 Or outputVar<>0 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+          ProcedureReturn avkAdaptStaticStores(*code,words,pos,bound,entryId,inputVar,*out)
+        EndIf
         If (wc <> 5) | (functionSeen) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (b <> entryId) | (c <> 0) | (Not avkComputeId(d,bound)) | (avkComputeSlot(a)\typeKind <> #AVK_CTYPE_VOID) | (avkComputeSlot(d)\typeKind <> #AVK_CTYPE_FUNCTION) | (avkComputeSlot(d)\elem <> a)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf

@@ -57,6 +57,7 @@ Structure AvkComputeIr Align #PB_Structure_AlignC
   localZ.i
   inputStride.i
   outputStride.i
+  staticStores.i
   conditionalAtomic.i
   comparisonOffset.i
   atomicOffset.i
@@ -70,9 +71,22 @@ Structure AvkComputeIr Align #PB_Structure_AlignC
   storeCount.i
   stores.AvkComputeStore[#ANVIL_COMPUTE_MAX_STORES]
 EndStructure
+Procedure.i avkComputeStaticBytes(*ir.AvkComputeIr)
+  Protected k.i, lastWord.i
+  If *ir=0 : ProcedureReturn 0 : EndIf
+  If *ir\valid<>1 Or *ir\staticStores<>1 Or *ir\conditionalAtomic Or *ir\inputBinding Or *ir\outputBinding : ProcedureReturn 0 : EndIf
+  If *ir\localX<1 Or *ir\localY<1 Or *ir\localZ<1 Or *ir\localX>255 Or *ir\localY>255 Or *ir\localZ>255 : ProcedureReturn 0 : EndIf
+  If *ir\localX * *ir\localY * *ir\localZ>255 Or *ir\storeCount<1 Or *ir\storeCount>#ANVIL_COMPUTE_MAX_STORES : ProcedureReturn 0 : EndIf
+  For k=0 To *ir\storeCount-1
+    If *ir\stores[k]\sourceKind<>#ANVIL_COMPUTE_SOURCE_CONSTANT Or *ir\stores[k]\outputWord<0 Or *ir\stores[k]\outputWord>$3FFFFFFE : ProcedureReturn 0 : EndIf
+    If *ir\stores[k]\outputWord>lastWord : lastWord=*ir\stores[k]\outputWord : EndIf
+  Next
+  ProcedureReturn 4*(lastWord+1)
+EndProcedure
+
 Procedure.i avkComputeValidAtomic(*ir.AvkComputeIr)
   If *ir=0 : ProcedureReturn 0 : EndIf
-  If *ir\valid<>1 Or *ir\conditionalAtomic<>1 Or *ir\storeCount<>0 Or *ir\inputBinding<>0 Or *ir\outputBinding<>0 : ProcedureReturn 0 : EndIf
+  If *ir\valid<>1 Or *ir\staticStores Or *ir\conditionalAtomic<>1 Or *ir\storeCount<>0 Or *ir\inputBinding<>0 Or *ir\outputBinding<>0 : ProcedureReturn 0 : EndIf
   If *ir\localX<1 Or *ir\localX>255 Or *ir\localY<1 Or *ir\localY>255 Or *ir\localZ<1 Or *ir\localZ>255 : ProcedureReturn 0 : EndIf
   If *ir\localX * *ir\localY * *ir\localZ > 255 Or *ir\comparisonOffset<0 Or *ir\comparisonOffset>4096 Or (*ir\comparisonOffset & 15)<>0 : ProcedureReturn 0 : EndIf
   If *ir\atomicOffset<0 Or *ir\atomicOffset>4096 Or (*ir\atomicOffset & 3)<>0 Or (*ir\atomicOnMismatch & ~1)<>0 : ProcedureReturn 0 : EndIf
@@ -81,7 +95,7 @@ EndProcedure
 
 Procedure.i avkComputeValidStorageTransform(*ir.AvkComputeIr)
   If *ir = 0 : ProcedureReturn 0 : EndIf
-  If *ir\valid <> 1 Or *ir\localX < 1 Or *ir\localX > #ANVIL_COMPUTE_MAX_LOCAL_X Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1
+  If *ir\valid <> 1 Or *ir\staticStores Or *ir\conditionalAtomic Or *ir\localX < 1 Or *ir\localX > #ANVIL_COMPUTE_MAX_LOCAL_X Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1
     ProcedureReturn 0
   EndIf
   ProcedureReturn Bool(*ir\storeCount >= 1 And *ir\storeCount <= #ANVIL_COMPUTE_MAX_STORES And *ir\outputIndexScale = *ir\storeCount)

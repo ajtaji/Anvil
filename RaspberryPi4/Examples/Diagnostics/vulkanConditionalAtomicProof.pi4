@@ -20,6 +20,10 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 Global device.i
 Global graphicsReady.i
 
+CompilerIf Defined(STATIC_STORE_PROOF, #PB_Constant)
+  Declare.i verifyStaticStores(queue.i,layout.i,set.i,cmd.i,fence.i,mapped.i,*info.VkDescriptorBufferInfo,*write.VkWriteDescriptorSet)
+CompilerEndIf
+
 Procedure.i verifyAtomic()
   Protected inst.i, phys.i, queue.i, count.l = 1, priority.l = $3F800000
   Protected ici.VkInstanceCreateInfo, qci.VkDeviceQueueCreateInfo, dci.VkDeviceCreateInfo
@@ -106,6 +110,10 @@ Procedure.i verifyAtomic()
   barrier\sType = #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER : barrier\buffer=buffer : barrier\offset=268 : barrier\size=4
   barrier\srcAccessMask=#VK_ACCESS_SHADER_WRITE_BIT : barrier\dstAccessMask=#VK_ACCESS_HOST_READ_BIT
   barrier\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : barrier\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
+  CompilerIf Defined(STATIC_STORE_PROOF, #PB_Constant)
+    result=verifyStaticStores(queue,layout,set,cmd,fence,mapped,@infos[0],@writes[0])
+    If result<>0 : ProcedureReturn result : EndIf
+  CompilerEndIf
   For pass=0 To 5
     gx=2 : gy=3 : gz=5
     If pass=4 : gx=1 : gy=2 : gz=3 : EndIf

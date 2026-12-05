@@ -7,6 +7,27 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## GPU-generated indirect arguments on Pi 4
+
+The shared SPIR-V compute adapter accepts entry points with no interface
+variables. For straight-line integer storage writes it follows typed function
+arguments, local variables, vector components, integer addition and
+multiplication. It preserves the order and offsets of sparse and repeated
+writes. Function calls use a bounded explicit stack and reject recursion.
+This path supports one writable storage block at set zero, binding zero.
+Shader adaptation retains offset/value pairs. At submission the Pi checks
+the descriptor range and places GPU addresses and values in private uniforms.
+The V3D texture and memory unit executes the stores.
+
+All nine GPU-generated indirect-dispatch cases in Vulkan CTS 1.0.2.6 passed
+on the physical Pi 4 in captures 97 through 100. Nineteen indirect commands
+and nine producer dispatches completed 27 hardware jobs, including one empty
+verifier command. Capture 101 verified nested helpers, sparse and repeated
+writes, fourteen output and guard words, five rejected shader mutations and
+one undersized descriptor. Together with the upload-buffer cases below, both
+groups of the upstream indirect-dispatch suite have passed on this board.
+[Physical runs and retained upstream case logs](evidence/pi4-generated-dispatch-20261204/README.md).
+
 ## Buffer lifetime, host mappings and indirect compute on Pi 4
 
 On December 4, 2026, the physical Pi 4 passed all 267 selected buffer cases,
@@ -38,7 +59,7 @@ after that producer completes. Non-derivative pipelines ignore the base index.
 Five upstream `gen_in_compute` cases failed at shader module creation in
 capture 92. Their generator passes constants to a helper which writes X, Y
 and Z into a storage array. The front end rejected its five-word OpEntryPoint
-at SPIR-V word 16. It currently requires a built-in interface operand, although
+at SPIR-V word 16. That version required a built-in interface operand, although
 this generator uses none. The separate verifier pipeline was created. No
 generator dispatch reached the GPU. The QPA retains both shaders for each case.
 
