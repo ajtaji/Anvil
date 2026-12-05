@@ -24,6 +24,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+CompilerEndIf
 
 #VIP_MAGIC = $49505456
 #VIP_TAIL = $56545049
@@ -712,6 +715,13 @@ CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
   gp\pDepthStencilState=@depthState : rs\depthBiasEnable=1
   PokeL(@rs\depthBiasConstantFactor,$45800000) : PokeL(@rs\depthBiasSlopeFactor,$BF000000)
 CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+  Define biasState.l=#VK_DYNAMIC_STATE_DEPTH_BIAS, dynBias.VkPipelineDynamicStateCreateInfo
+  dynBias\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynBias\dynamicStateCount=1 : dynBias\pDynamicStates=@biasState : gp\pDynamicState=@dynBias
+  ; Poison ignored static values, including the unsupported nonzero clamp.
+  PokeL(@rs\depthBiasConstantFactor,$C5800000) : PokeL(@rs\depthBiasClamp,$3F800000)
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
 
@@ -822,7 +832,18 @@ CompilerElse
     CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
       vkCmdDraw(vipCmd, 3, 2, #VIP_FIRST_VERTEX, 0)
     CompilerElse
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+      Define biasAddress.i=vkGetDeviceProcAddr(vipDev,"vkCmdSetDepthBias")
+      If biasAddress=0 Or biasAddress<>vkGetInstanceProcAddr(vipInst,"vkCmdSetDepthBias") Or vkGetInstanceProcAddr(0,"vkCmdSetDepthBias")<>0
+        ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,#ANVIL_VK_ERR_HANDLE)
+      EndIf
+      vipCallNativeDepthBias(vipCmd,biasAddress,$45800000,$80000000,$BF000000)
+CompilerEndIf
       vkCmdDraw(vipCmd, 3, 2, 0, 0)
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+      ; A setter after the draw must not change the recorded factors.
+      vkCmdSetDepthBias(vipCmd,-8192.0,0.0,0.75)
+CompilerEndIf
       CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
         constants[1]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
         constants[1]=0 : vkCmdDraw(vipCmd,3,2,0,0)

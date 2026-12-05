@@ -21,7 +21,7 @@ MARKER = "; @PRODUCTION_DYNAMIC_STATE_VALIDATOR@"
 def fixture(array_type: str, expect_success: bool) -> str:
     expected = "#VK_SUCCESS" if expect_success else "#ANVIL_VK_ERR_UNSUPPORTED"
     output_checks = (
-        "  If viewport <> 1 Or scissor <> 1 Or lineWidth <> 1 Or blend <> 1 : ProcedureReturn 2 : EndIf\n"
+        "  If viewport <> 1 Or scissor <> 1 Or lineWidth <> 1 Or blend <> 1 Or bias <> 1 : ProcedureReturn 2 : EndIf\n"
         if expect_success else ""
     )
     return f'''{CORE_TYPES}
@@ -35,17 +35,18 @@ EndProcedure
 {MARKER}
 
 Procedure.i Main()
-  Dim dynStates.{array_type}[4]
+  Dim dynStates.{array_type}[5]
   Define ds.VkPipelineDynamicStateCreateInfo
-  Define viewport.i, scissor.i, lineWidth.i, blend.i, rc.i
+  Define viewport.i, scissor.i, lineWidth.i, blend.i, bias.i, rc.i
   dynStates[0] = #VK_DYNAMIC_STATE_VIEWPORT
   dynStates[1] = #VK_DYNAMIC_STATE_SCISSOR
   dynStates[2] = #VK_DYNAMIC_STATE_LINE_WIDTH
   dynStates[3] = #VK_DYNAMIC_STATE_BLEND_CONSTANTS
+  dynStates[4] = #VK_DYNAMIC_STATE_DEPTH_BIAS
   ds\\sType = #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
-  ds\\dynamicStateCount = 4
+  ds\\dynamicStateCount = 5
   ds\\pDynamicStates = @dynStates[0]
-  rc = avkPipeDynamicState(@ds, @viewport, @scissor, @lineWidth, @blend)
+  rc = avkPipeDynamicState(@ds, @viewport, @scissor, @lineWidth, @blend, @bias)
   If rc <> {expected} : ProcedureReturn 1 : EndIf
 {output_checks}  ProcedureReturn 0
 EndProcedure

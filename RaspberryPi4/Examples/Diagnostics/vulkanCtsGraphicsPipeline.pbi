@@ -40,7 +40,7 @@ Structure CqGraphicsWire Align #PB_Structure_AlignC
   dynamic_states.l[2]
   depth.l[22]
   tess.l[2]
-  extra_dynamic_states.l[2]
+  extra_dynamic_states.l[7]
 EndStructure
 
 #CQ_GRAPHICS_VIEWPORT = 1
@@ -52,7 +52,7 @@ EndStructure
 Global cqGraphics.CqGraphicsWire, cqGraphicsNext.i, cqGraphicsTotal.i
 
 Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
-  Protected Dim dynamicStates.l[4]
+  Protected Dim dynamicStates.l[9]
   Protected ci.VkGraphicsPipelineCreateInfo
   Protected Dim stages.VkPipelineShaderStageCreateInfo[2]
   Protected vi.VkPipelineVertexInputStateCreateInfo, ia.VkPipelineInputAssemblyStateCreateInfo
@@ -62,7 +62,7 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   Protected tess.VkPipelineTessellationStateCreateInfo
   Protected i.i
   PokeI(*out, #VK_NULL_HANDLE)
-  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 4 Or (*w\attachment_count & $FFFFFFFF) > 1 Or (*w\present & ~$3F)
+  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 9 Or (*w\attachment_count & $FFFFFFFF) > 1 Or (*w\present & ~$3F)
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   ci\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -132,7 +132,7 @@ Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   Protected total.i = PeekL(req+12) & $FFFFFFFF, pos.i = PeekL(req+16) & $FFFFFFFF
   Protected bytes.i = PeekL(req+20) & $FFFFFFFF, i.i, rc.i
   Protected originalBytes.i=OffsetOf(CqGraphicsWire\extra_dynamic_states), expectedBytes.i
-  If (total<>originalBytes And total<>originalBytes+4 And total<>originalBytes+8) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
+  If (total<originalBytes Or total>originalBytes+28 Or (total & 3)) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
   If cqDevice = 0 Or device <> cqDevice Or pos <> cqGraphicsNext Or pos >= total
     ProcedureReturn -1
   EndIf
@@ -142,7 +142,7 @@ Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   PokeL(reply+8,#VK_SUCCESS) : PokeL(reply+12,0)
   If cqGraphicsNext < total : ProcedureReturn 16 : EndIf
   cqGraphicsNext = 0 : cqGraphicsTotal=0
-  If (cqGraphics\dynamic_count & $FFFFFFFF)>4 : ProcedureReturn -1 : EndIf
+  If (cqGraphics\dynamic_count & $FFFFFFFF)>9 : ProcedureReturn -1 : EndIf
   expectedBytes=originalBytes
   If cqGraphics\dynamic_count>2 : expectedBytes=originalBytes+(cqGraphics\dynamic_count-2)*4 : EndIf
   If total<>expectedBytes : ProcedureReturn -1 : EndIf

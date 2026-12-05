@@ -154,6 +154,20 @@ Global avkV3dCsdTimeoutUs.i = 0
 Global avkV3dCsdLeaseOwner.i = 0
 #AVK_V3D_CSD_MAX_WORKGROUPS = 65535
 
+CompilerIf Defined(AVK_DEPTH_BIAS_COMMAND_LINKED, #PB_Constant)
+; The Vulkan C ABI passes the three floats in s0-s2. Forge passes scalar
+; parameters in integer registers. Preserve their bit patterns, including -0.
+Procedure avkPi4NativeSetDepthBias(commandBuffer.i)
+  ASM
+    fmov w1, s0
+    fmov w2, s1
+    fmov w3, s2
+    bl avkrecorddepthbiasbits
+  EndASM
+EndProcedure
+avkNativeDepthBiasAddress=@avkPi4NativeSetDepthBias
+CompilerEndIf
+
 ; Declare the offscreen window this backend may suballocate as Vulkan
 ; device memory. It must already be inside the span NeonSurfaceMapSpan
 ; covered before NeonInit built the V3D page table, because the GPU

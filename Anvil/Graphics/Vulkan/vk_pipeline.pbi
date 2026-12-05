@@ -233,6 +233,7 @@ Global Dim avkPipeViewY.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewH.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDiscard.a[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeDynamicBias.a[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDynamicBlend.a[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDynamicLineWidth.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDynamicViewport.a[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -2352,13 +2353,13 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
 EndProcedure
 
 ; Validate the registry dynamic-state array before publishing supported state flags.
-Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicViewport, *dynamicScissor, *dynamicLineWidth, *dynamicBlend)
+Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicViewport, *dynamicScissor, *dynamicLineWidth, *dynamicBlend, *dynamicBias)
   Define k.i
   Define state.i
   Define viewport.i
-  Define scissor.i, lineWidth.i, blend.i
-  If *dynamicViewport = 0 Or *dynamicScissor = 0 Or *dynamicLineWidth = 0 Or *dynamicBlend = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  PokeI(*dynamicViewport, 0) : PokeI(*dynamicScissor, 0) : PokeI(*dynamicLineWidth, 0) : PokeI(*dynamicBlend,0)
+  Define scissor.i, lineWidth.i, blend.i, bias.i
+  If *dynamicViewport = 0 Or *dynamicScissor = 0 Or *dynamicLineWidth = 0 Or *dynamicBlend = 0 Or *dynamicBias = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  PokeI(*dynamicViewport, 0) : PokeI(*dynamicScissor, 0) : PokeI(*dynamicLineWidth, 0) : PokeI(*dynamicBlend,0) : PokeI(*dynamicBias,0)
   If *ds = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   If (*ds\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineDynamicStateCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
@@ -2367,7 +2368,7 @@ Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicVi
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a dynamic-state pNext chain or nonzero flags (Anvil code -20005, unsupported dynamic state create info); no extension or flags are implemented here.")
   EndIf
   If *ds\dynamicStateCount=0 : ProcedureReturn #VK_SUCCESS : EndIf
-  If (*ds\dynamicStateCount & $FFFFFFFF) > 4 Or *ds\pDynamicStates = 0
+  If (*ds\dynamicStateCount & $FFFFFFFF) > 5 Or *ds\pDynamicStates = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The dynamic-state array exceeds the supported count or is missing.")
   EndIf
   k = 0
@@ -2382,6 +2383,9 @@ Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicVi
     ElseIf state = #VK_DYNAMIC_STATE_LINE_WIDTH
       If lineWidth : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Duplicate dynamic line width.") : EndIf
       lineWidth = 1
+    ElseIf state=#VK_DYNAMIC_STATE_DEPTH_BIAS
+      If bias : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Duplicate dynamic depth bias.") : EndIf
+      bias=1
     ElseIf state=#VK_DYNAMIC_STATE_BLEND_CONSTANTS
       If blend : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Duplicate dynamic blend constants.") : EndIf
       blend=1
@@ -2390,7 +2394,7 @@ Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo, *dynamicVi
     EndIf
     k = k + 1
   Wend
-  PokeI(*dynamicViewport, viewport) : PokeI(*dynamicScissor, scissor) : PokeI(*dynamicLineWidth, lineWidth) : PokeI(*dynamicBlend,blend)
+  PokeI(*dynamicViewport, viewport) : PokeI(*dynamicScissor, scissor) : PokeI(*dynamicLineWidth, lineWidth) : PokeI(*dynamicBlend,blend) : PokeI(*dynamicBias,bias)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2472,7 +2476,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Define mem.i
   Define sampleMask.i
   Define blendMode.i, disabledColor.i, depthCompare.i, depthWrite.i, *raster.VkPipelineRasterizationStateCreateInfo
-  Define dynamicViewport.i, dynamicLineWidth.i, dynamicBlend.i, discard.i
+  Define dynamicViewport.i, dynamicLineWidth.i, dynamicBlend.i, dynamicBias.i, discard.i
   Define dynamicScissor.i
   Define *st.VkPipelineShaderStageCreateInfo
   Define *ia.VkPipelineInputAssemblyStateCreateInfo
@@ -2495,9 +2499,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   *raster=*ci\pRasterizationState : discard=Bool(*raster\rasterizerDiscardEnable)
   If discard=0
-    rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor, @dynamicLineWidth, @dynamicBlend)
+    rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor, @dynamicLineWidth, @dynamicBlend, @dynamicBias)
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-    If *raster\depthBiasEnable And (PeekL(@*raster\depthBiasClamp) & $7FFFFFFF)
+    If dynamicBias=0 And *raster\depthBiasEnable And (PeekL(@*raster\depthBiasClamp) & $7FFFFFFF)
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The device does not support a nonzero depth bias clamp.")
     EndIf
   EndIf
@@ -2660,6 +2664,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeRestart[s] = Bool(*ia\primitiveRestartEnable)
   avkPipeTopology[s] = *ia\topology & $FFFFFFFF
   avkPipeDiscard[s] = discard
+  avkPipeDynamicBias[s]=dynamicBias
   avkPipeDynamicBlend[s] = dynamicBlend
   avkPipeDynamicLineWidth[s] = dynamicLineWidth
   avkPipeDynamicViewport[s] = dynamicViewport
@@ -2684,7 +2689,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
   EndIf
   avkPipeDepthBias[s]=Bool(discard=0 And *raster\depthBiasEnable)
-  If avkPipeDepthBias[s]
+  If avkPipeDepthBias[s] And dynamicBias=0
     avkPipeBiasConstant[s]=PeekL(@*raster\depthBiasConstantFactor)
     avkPipeBiasSlope[s]=PeekL(@*raster\depthBiasSlopeFactor)
   EndIf
@@ -2874,6 +2879,7 @@ Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   avkPipeKind[s] = 0 : avkPipeComputeIr[s]\valid = 0
   avkPipeRestart[s] = 0 : avkPipeTopology[s] = 0
   avkPipeDiscard[s] = 0
+  avkPipeDynamicBias[s]=0
   avkPipeDynamicBlend[s] = 0
   avkPipeDynamicLineWidth[s] = 0
   avkPipeDynamicViewport[s] = 0
@@ -3019,6 +3025,17 @@ EndProcedure
 Procedure.i AnvilVkPipelineDynamicViewport(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeDynamicViewport[pipe]
+EndProcedure
+
+Procedure avkResolveDrawDepthBias(*draw.AnvilVkBackendDraw,pipe.i,slot.i)
+  *draw\depthBiasEnable=avkPipeDepthBias[pipe]
+  If avkPipeDynamicBias[pipe]
+    *draw\depthBiasConstantBits=avkRecordedDraw[slot]\biasConstantBits
+    *draw\depthBiasSlopeBits=avkRecordedDraw[slot]\biasSlopeBits
+  Else
+    *draw\depthBiasConstantBits=avkPipeBiasConstant[pipe]
+    *draw\depthBiasSlopeBits=avkPipeBiasSlope[pipe]
+  EndIf
 EndProcedure
 
 Procedure avkResolveDrawBlend(*draw.AnvilVkBackendDraw,pipe.i,slot.i)
@@ -3444,6 +3461,7 @@ Procedure AnvilVkCmdBindPipeline(commandBuffer.i, bindPoint.i, pipeline.i)
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindPipeline was given a pipeline that belongs to a different VkDevice from the command buffer's pool (Anvil code -20003, wrong parent); every object in one command buffer must share one device.")
     ProcedureReturn
   EndIf
+  If avkPipeDiscard[p]=0 And avkPipeDynamicBias[p]=0 : avkCbBiasSet[c]=0 : EndIf
   If avkPipeDiscard[p]=0 And avkPipeSignature[p]\format<>#VK_FORMAT_UNDEFINED And avkPipeDynamicBlend[p]=0 : avkCbBlendSet[c]=0 : EndIf
   If avkPipeDiscard[p]=0 And avkPipeDynamicLineWidth[p]=0 : avkCbLineWidthSet[c]=0 : EndIf
   avkCbPipe[c] = pipeline
@@ -3734,6 +3752,9 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw's vertex range exceeds uint32 (Anvil code -20001, invalid vertex range).")
     ProcedureReturn
   EndIf
+  If avkPipeDepthBias[p] And avkPipeDynamicBias[p] And avkCbBiasSet[c]=0
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Set dynamic depth bias before drawing.") : ProcedureReturn
+  EndIf
   If avkPipeDynamicBlend[p] And avkPipeBlendMode[p]=#ANVIL_VK_BLEND_EQUATION And avkPipeBlendEquation[p]\usesConstants And avkCbBlendSet[c]=0
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"A dynamic blend factor requires vkCmdSetBlendConstants before drawing.")
     ProcedureReturn
@@ -4005,6 +4026,9 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     EndIf
     k = k + 1
   Wend
+  If avkPipeDepthBias[p] And avkPipeDynamicBias[p] And avkCbBiasSet[c]=0
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Set dynamic depth bias before drawing.") : ProcedureReturn
+  EndIf
   If avkPipeDynamicBlend[p] And avkPipeBlendMode[p]=#ANVIL_VK_BLEND_EQUATION And avkPipeBlendEquation[p]\usesConstants And avkCbBlendSet[c]=0
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"A dynamic blend factor requires vkCmdSetBlendConstants before drawing.")
     ProcedureReturn
@@ -4389,8 +4413,7 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\sampleMask = avkPipeSampleMask[p]
   avkDrawRecord\cullMode = avkPipeCullMode[p] : avkDrawRecord\frontFace = avkPipeFrontFace[p]
     avkDrawRecord\depthCompare = avkPipeDepthCompare[p] : avkDrawRecord\depthWrite = avkPipeDepthWrite[p]
-    avkDrawRecord\depthBiasEnable=avkPipeDepthBias[p]
-    avkDrawRecord\depthBiasConstantBits=avkPipeBiasConstant[p] : avkDrawRecord\depthBiasSlopeBits=avkPipeBiasSlope[p]
+    avkResolveDrawDepthBias(@avkDrawRecord,p,avkCbDrawHead[c])
     avkResolveDrawBlend(@avkDrawRecord,p,avkCbDrawHead[c])
     avkDrawRecord\disabledColorComponents=avkPipeDisabledColor[p]
   avkDrawRecord\viewportX = avkRecordedDraw[avkCbDrawHead[c]]\viewportX
@@ -4799,8 +4822,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\sampleMask = avkPipeSampleMask[p]
     avkFlightDraw[draw]\cullMode = avkPipeCullMode[p] : avkFlightDraw[draw]\frontFace = avkPipeFrontFace[p]
     avkFlightDraw[draw]\depthCompare = avkPipeDepthCompare[p] : avkFlightDraw[draw]\depthWrite = avkPipeDepthWrite[p]
-    avkFlightDraw[draw]\depthBiasEnable=avkPipeDepthBias[p]
-    avkFlightDraw[draw]\depthBiasConstantBits=avkPipeBiasConstant[p] : avkFlightDraw[draw]\depthBiasSlopeBits=avkPipeBiasSlope[p]
+    avkResolveDrawDepthBias(@avkFlightDraw[draw],p,slot)
     avkResolveDrawBlend(@avkFlightDraw[draw],p,slot)
     avkFlightDraw[draw]\disabledColorComponents=avkPipeDisabledColor[p]
     avkFlightDraw[draw]\viewportX = avkRecordedDraw[slot]\viewportX

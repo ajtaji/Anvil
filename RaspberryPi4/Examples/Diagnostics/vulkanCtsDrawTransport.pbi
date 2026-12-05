@@ -106,6 +106,11 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       If n<>6 Or PeekI(data+8)<>1 : ProcedureReturn -1 : EndIf
       For i=0 To 3 : PokeL(@scissor+i*4,PeekL(data+16+i*8)) : Next
       vkCmdSetScissor(token,PeekL(data) & $FFFFFFFF,1,@scissor)
+    Case 109 ; vkCmdSetDepthBias
+      Define constantFactor.f, clamp.f, slope.f
+      If n<>3 : ProcedureReturn -1 : EndIf
+      PokeL(@constantFactor,PeekL(data)) : PokeL(@clamp,PeekL(data+8)) : PokeL(@slope,PeekL(data+16))
+      vkCmdSetDepthBias(token,constantFactor,clamp,slope)
     Case 108 ; vkCmdSetBlendConstants
       If n<>4 : ProcedureReturn -1 : EndIf
       For i=0 To 3 : rgba[i]=PeekL(data+i*8) : Next

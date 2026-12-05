@@ -20,7 +20,7 @@ struct graphics_wire {
     VkPipelineColorBlendAttachmentState attachment;
     float blend_constants[4];
     uint32_t dynamic_flags, dynamic_count, dynamic_states[2], depth[22], tess[2];
-    uint32_t extra_dynamic_states[2];
+    uint32_t extra_dynamic_states[7];
 };
 
 #define GRAPHICS_SPAN(type, first, last, bytes) \
@@ -119,7 +119,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         return VK_ERROR_FEATURE_NOT_PRESENT;
     if (dyn) {
         if (dyn->sType != VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO || dyn->pNext ||
-            dyn->dynamicStateCount > 4 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
+            dyn->dynamicStateCount > 9 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
             return VK_ERROR_FEATURE_NOT_PRESENT;
         w.present |= GRAPHICS_DYNAMIC;
         w.dynamic_flags = dyn->flags;

@@ -1915,6 +1915,21 @@ Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
   avkRecordComputeDispatch(commandBuffer,0,0,0,buffer,offset)
 EndProcedure
 
+#AVK_DEPTH_BIAS_COMMAND_LINKED = 1
+Global avkNativeDepthBiasAddress.i
+
+Procedure avkRecordDepthBiasBits(commandBuffer.i,constantBits.i,clampBits.i,slopeBits.i)
+  Define c.i=avkCmdSlot(commandBuffer)
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetDepthBias requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Depth bias requires a recording command buffer.") : ProcedureReturn : EndIf
+  If clampBits & $7FFFFFFF : avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The device does not support a nonzero depth bias clamp.") : ProcedureReturn : EndIf
+  avkCbBiasConstant[c]=constantBits : avkCbBiasSlope[c]=slopeBits : avkCbBiasSet[c]=1
+EndProcedure
+
+Procedure vkCmdSetDepthBias(commandBuffer.i,depthBiasConstantFactor.f,depthBiasClamp.f,depthBiasSlopeFactor.f)
+  avkRecordDepthBiasBits(commandBuffer,PeekL(@depthBiasConstantFactor),PeekL(@depthBiasClamp),PeekL(@depthBiasSlopeFactor))
+EndProcedure
+
 Procedure vkCmdSetBlendConstants(commandBuffer.i,*blendConstants)
   Define c.i=avkCmdSlot(commandBuffer)
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetBlendConstants requires a live command buffer.") : ProcedureReturn : EndIf

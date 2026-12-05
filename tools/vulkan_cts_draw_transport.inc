@@ -169,6 +169,15 @@ VKAPI_ATTR void VKAPI_CALL vkCmdSetScissor(VkCommandBuffer cmd, uint32_t first, 
                  (uint32_t)scissors->offset.y, scissors->extent.width, scissors->extent.height));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdSetDepthBias(VkCommandBuffer cmd, float constant, float clamp, float slope)
+{
+    uint32_t bits[3];
+    memcpy(&bits[0], &constant, sizeof(constant));
+    memcpy(&bits[1], &clamp, sizeof(clamp));
+    memcpy(&bits[2], &slope, sizeof(slope));
+    compute_call(SET_DEPTH_BIAS, TOKEN(cmd), NULL, 0, WORDS(bits[0], bits[1], bits[2]));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdSetBlendConstants(VkCommandBuffer cmd, const float blendConstants[4])
 {
     uint32_t bits[4];
@@ -207,6 +216,6 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffe
     RESOLVE(vkDestroyRenderPass); RESOLVE(vkCreateFramebuffer); RESOLVE(vkDestroyFramebuffer); \
     RESOLVE(vkCmdClearColorImage); RESOLVE(vkCmdBeginRenderPass); RESOLVE(vkCmdEndRenderPass); \
     RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
-    RESOLVE(vkCmdSetBlendConstants); RESOLVE(vkCmdSetLineWidth); RESOLVE(vkCmdSetViewport); RESOLVE(vkCmdSetScissor); \
+    RESOLVE(vkCmdSetDepthBias); RESOLVE(vkCmdSetBlendConstants); RESOLVE(vkCmdSetLineWidth); RESOLVE(vkCmdSetViewport); RESOLVE(vkCmdSetScissor); \
     RESOLVE(vkCmdDraw); RESOLVE(vkCmdDrawIndexed); \
     RESOLVE(vkCmdDrawIndirect); RESOLVE(vkCmdDrawIndexedIndirect);

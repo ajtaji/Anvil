@@ -79,6 +79,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   firstInstance.i
   indirectBuffer.i
   indirectOffset.i
+  biasConstantBits.l
+  biasSlopeBits.l
   blendConstants01.q
   blendConstants23.q
 EndStructure
@@ -226,6 +228,9 @@ Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
 ; Dynamic viewport is command-buffer state just like dynamic scissor. Only an
 ; origin-zero, positive whole-pixel viewport with depth 0..1 is accepted.
+Global Dim avkCbBiasSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbBiasConstant.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbBiasSlope.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbBlendSet.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbBlendConstants01.q[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbBlendConstants23.q[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -345,6 +350,8 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   ; A reused slot therefore cannot expose bytes from its earlier owner.
   avkRecordedDraw[s]\next = 0
   avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_DRAW
+  avkRecordedDraw[s]\biasConstantBits=avkCbBiasConstant[c]
+  avkRecordedDraw[s]\biasSlopeBits=avkCbBiasSlope[c]
   avkRecordedDraw[s]\blendConstants01=avkCbBlendConstants01[c]
   avkRecordedDraw[s]\blendConstants23=avkCbBlendConstants23[c]
   avkRecordedDraw[s]\pipeline = avkCbPipe[c]
@@ -1753,6 +1760,7 @@ Procedure.i avkCbClear(c.i)
   avkCbDescPushBytes[c] = 0
   avkCbPushMask[c] = 0
   avkCbScissorSet[c] = 0
+  avkCbBiasSet[c] = 0
   avkCbBlendSet[c] = 0
   avkCbLineWidthSet[c] = 0
   avkCbViewportSet[c] = 0
