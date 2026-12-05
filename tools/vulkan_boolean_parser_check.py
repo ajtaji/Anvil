@@ -10,6 +10,8 @@ EXPECTED += [0,0,20,21,0,-23205,-20005,-20005,-20001]*4
 
 EXPECTED += [0, 0, 0, 0, 22, 250, 4, 17, 20, 15, 0, 0, 15, 20] + [-20005]*7 + [0]
 
+EXPECTED += [0, 1, 0, 0, -20001, -20005]
+
 def check(report):
     assert len(report)==16384
     assert struct.unpack_from('<3q',report)==(0x42535031,len(EXPECTED),0)

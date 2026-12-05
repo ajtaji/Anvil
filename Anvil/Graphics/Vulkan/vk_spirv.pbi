@@ -600,7 +600,7 @@ Procedure.i avkSpvRefuseOpcode(op.i)
     ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an integer arithmetic or conversion opcode - OpIAdd, OpISub, OpIMul, OpConvertFToU, OpConvertFToS, OpConvertSToF or OpConvertUToF (Anvil code -20005, unsupported instruction); the only integers this slice understands are the literal indices of an access chain and a composite extract.")
   EndIf
   If op = #SpvOpBranch Or op = #SpvOpBranchConditional Or op = #SpvOpSelectionMerge Or op = #SpvOpLoopMerge Or op = #SpvOpKill Or op = #SpvOpUnreachable
-    ProcedureReturn avkSpvRefuse(op, "The graphics front end supports a terminal conditional whose two arms store to the same output and jump to a shared return block (Anvil code -20005, unsupported control flow).")
+    ProcedureReturn avkSpvRefuse(op, "The graphics front end supports OpBranchConditional when both arms store to the same output and use OpBranch to reach a shared return block (Anvil code -20005, unsupported control flow).")
   EndIf
   If op = #SpvOpFunctionCall Or op = #SpvOpFunctionParameter
     ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpFunctionCall or OpFunctionParameter (Anvil code -20005, unsupported instruction); an accepted module holds exactly one function, the entry point, and it takes no parameters. Inline every helper before compiling to SPIR-V.")
@@ -1565,9 +1565,12 @@ EndProcedure
 Procedure.i avkSpvAddInput(id.i)
   Define n.i
   Define comps.i
-  n = spvPlanAttrCount
-  If n >= #ANVIL_SPV_MAX_ATTRS
-    ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end refused a shader with more than four Location inputs (Anvil code -20005, too many inputs); this slice binds four vertex attributes, which is what the emitted attribute records and the VPM input layout carry.")
+  n = spvDecLocation[id]
+  If n < 0 Or n >= #ANVIL_SPV_MAX_ATTRS
+    ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end supports input locations zero through three (Anvil code -20005, input location outside the attribute table).")
+  EndIf
+  If spvPlanAttrVar[n]<>0
+    ProcedureReturn avkSpvMalformed("Two shader inputs have the same Location (Anvil code -20001, duplicate input location).")
   EndIf
   comps = avkSpvComponents(spvValueType[id])
   If comps < 1 Or comps > 4
@@ -1579,7 +1582,7 @@ Procedure.i avkSpvAddInput(id.i)
   spvPlanAttrLoc[n] = spvDecLocation[id]
   spvPlanAttrComp[n] = comps
   spvPlanAttrVar[n] = id
-  spvPlanAttrCount = n + 1
+  spvPlanAttrCount = spvPlanAttrCount + 1
   ProcedureReturn #ANVIL_VK_OK
 EndProcedure
 
@@ -2126,7 +2129,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
   EndIf
 
   ; Every Input variable becomes an attribute or an incoming varying, in
-  ; declaration order, and the locations must then be 0..n-1. A sparse
+  ; Location order, and the locations must then be 0..n-1. A sparse
   ; set is refused rather than packed: packing would silently move an
   ; attribute the caller bound by location.
   id = 1
@@ -2148,7 +2151,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
   at = 0
   While at < spvPlanAttrCount
     If spvPlanAttrLoc[at] <> at
-      ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end refused a shader whose input locations are not 0, 1, 2 in order (Anvil code -20005, unsupported interface layout); this slice maps location n to vertex attribute n and to varying n, so a gap or a reordering would bind the wrong data.")
+      ProcedureReturn avkSpvRefuse(#SpvOpVariable, "The current shader input layout requires consecutive locations starting at zero (Anvil code -20005, sparse interface layout).")
     EndIf
     at = at + 1
   Wend

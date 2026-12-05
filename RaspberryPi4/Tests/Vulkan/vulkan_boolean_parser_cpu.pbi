@@ -118,6 +118,24 @@ Procedure BPOutputBranch()
   BPCheck(AnvilVkSpirvRecordsValid(),0)
 EndProcedure
 
+Procedure BPInputLocations()
+  Protected bytes.i=vtpBuildVsB(),at.i=5,first.i,last.i
+  While at<bytes/4
+    If (vtpVsB[at] & $FFFF)=#SpvOpDecorate And vtpVsB[at+2]=#SpvDecorationLocation
+      If vtpVsB[at+1]=15 : first=at+3 : EndIf
+      If vtpVsB[at+1]=16 : last=at+3 : EndIf
+    EndIf
+    at=at+((vtpVsB[at] & $FFFFFFFF)>>16)
+  Wend
+  vtpVsB[first]=1 : vtpVsB[last]=0
+  BPCheck(avkSpvWalk(@vtpVsB[0],bytes,0),0)
+  BPCheck(AnvilVkSpirvPositionAttr(),1)
+  BPCheck(avkSpvWalk(@vtpVsB[0],bytes,1),0)
+  BPCheck(AnvilVkSpirvIrAdapt(@bpStore),0)
+  vtpVsB[first]=0 : BPCheck(avkSpvWalk(@vtpVsB[0],bytes,1),-20001)
+  vtpVsB[first]=4 : BPCheck(avkSpvWalk(@vtpVsB[0],bytes,1),-20005)
+EndProcedure
+
 Procedure.i Main(services.i)
   Protected i.i,lanes.i,bytes.i,rc.i,saved.i
   Protected *n.AvkIrNode
@@ -189,6 +207,7 @@ Procedure.i Main(services.i)
     bpWords[bpLess]=(4<<16)|170 : BPCheck(avkSpvWalk(@bpWords[0],bytes,1),-20001)
   Next
   BPOutputBranch()
+  BPInputLocations()
   BPDone:
   PokeI($E1C00008,bpChecks) : PokeI($E1C00010,bpFailed)
   ProcedureReturn bpFailed
