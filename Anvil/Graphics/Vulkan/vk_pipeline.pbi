@@ -1514,7 +1514,7 @@ Procedure.i avkLayHasBinding(lay.i, binding.i, descriptorType.i)
   If lay < 1 Or lay > #ANVIL_VK_MAX_LAYOUTS Or avkLayLive[lay] = 0 : ProcedureReturn 0 : EndIf
   If binding < 0 Or binding >= avkLayBindingCount[lay] : ProcedureReturn 0 : EndIf
   If avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + binding] <> descriptorType : ProcedureReturn 0 : EndIf
-  If avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + binding] <> #VK_SHADER_STAGE_FRAGMENT_BIT : ProcedureReturn 0 : EndIf
+  If (avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + binding] & #VK_SHADER_STAGE_FRAGMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn 1
 EndProcedure
 

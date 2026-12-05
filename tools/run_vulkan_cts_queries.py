@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "command-allocation", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "command-allocation", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -144,6 +144,10 @@ def main():
             group = f"dEQP-VK.api.copy_and_blit.core.image_to_image.all_formats.depth_stencil.{fmt}_{fmt}."
             cases.extend(group + src + "_" + dst for src in ("optimal", "general") for dst in ("optimal", "general"))
             cases.append(f"dEQP-VK.api.image_clearing.core.clear_depth_stencil_image.single_layer.{fmt}")
+    elif args.suite == "descriptor-layouts":
+        cases = ["dEQP-VK.api.object_management.single." + name for name in (
+            "descriptor_set_layout_empty", "descriptor_set_layout_single", "pipeline_layout_empty",
+            "pipeline_layout_single", "descriptor_pool", "descriptor_pool_free_descriptor_set", "descriptor_set")]
     elif args.suite == "command-allocation":
         cases = [f"dEQP-VK.api.command_buffers.allocate_{count}_{level}"
                  for level in ("primary", "secondary") for count in ("single", "many")]

@@ -24,6 +24,39 @@ Procedure Vkt(ok.i)
   If ok = 0 : vktFails = vktFails + 1 : EndIf
 EndProcedure
 
+Procedure VktEmptyDescriptorLayout(device.i)
+  Define info.VkDescriptorSetLayoutCreateInfo,poolInfo.VkDescriptorPoolCreateInfo,size.VkDescriptorPoolSize
+  Define alloc.VkDescriptorSetAllocateInfo,pipeInfo.VkPipelineLayoutCreateInfo
+  Define layout.i,pipelineLayout.i,pool.i,set.i
+  info\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
+  Vkt(vkCreateDescriptorSetLayout(device,@info,0,@layout)=#VK_SUCCESS)
+  pipeInfo\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+  pipeInfo\setLayoutCount=1 : pipeInfo\pSetLayouts=@layout
+  Vkt(vkCreatePipelineLayout(device,@pipeInfo,0,@pipelineLayout)=#VK_SUCCESS)
+  poolInfo\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
+  size\type=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : size\descriptorCount=1
+  poolInfo\maxSets=1 : poolInfo\poolSizeCount=1 : poolInfo\pPoolSizes=@size
+  poolInfo\flags=#VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT
+  Vkt(vkCreateDescriptorPool(device,@poolInfo,0,@pool)=#VK_SUCCESS)
+  alloc\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : alloc\descriptorPool=pool
+  alloc\descriptorSetCount=1 : alloc\pSetLayouts=@layout
+  Vkt(vkAllocateDescriptorSets(device,@alloc,@set)=#VK_SUCCESS)
+  vkDestroyDescriptorSetLayout(device,layout,0)
+  Vkt(vkFreeDescriptorSets(device,pool,1,@set)=#VK_SUCCESS)
+  vkDestroyDescriptorPool(device,pool,0)
+  vkDestroyPipelineLayout(device,pipelineLayout,0)
+  Define binding.VkDescriptorSetLayoutBinding
+  binding\descriptorType=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : binding\descriptorCount=1
+  binding\stageFlags=#VK_SHADER_STAGE_VERTEX_BIT | #VK_SHADER_STAGE_FRAGMENT_BIT
+  info\bindingCount=1 : info\pBindings=@binding
+  Vkt(vkCreateDescriptorSetLayout(device,@info,0,@layout)=#VK_SUCCESS)
+  Vkt(vkCreatePipelineLayout(device,@pipeInfo,0,@pipelineLayout)=#VK_SUCCESS)
+  vkDestroyDescriptorSetLayout(device,layout,0)
+  vkDestroyPipelineLayout(device,pipelineLayout,0)
+  binding\stageFlags=$40000000 : layout=1
+  Vkt(vkCreateDescriptorSetLayout(device,@info,0,@layout)=#ANVIL_VK_ERR_UNSUPPORTED And layout=0)
+EndProcedure
+
 Procedure VktSecondaryLifetimes(device.i,pool.i,queue.i)
   Define alloc.VkCommandBufferAllocateInfo,beginInfo.VkCommandBufferBeginInfo,inherit.VkCommandBufferInheritanceInfo,submit.VkSubmitInfo
   Define Dim parents.i[2]
@@ -608,6 +641,7 @@ Procedure.i Main()
   Vkt(vkEndCommandBuffer(cmd) = #VK_SUCCESS)
   Vkt(AnvilVkCommandBufferState(cmd) = #ANVIL_VK_CB_EXECUTABLE)
 
+  VktEmptyDescriptorLayout(dev)
   VktSecondaryLifetimes(dev,pool,queue)
   VktSecondaryEventStream(dev,pool,queue)
 

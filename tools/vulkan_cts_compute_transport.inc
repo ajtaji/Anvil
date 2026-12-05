@@ -42,13 +42,30 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorSetLayout(VkDevice device, cons
         const VkAllocationCallbacks *allocator, VkDescriptorSetLayout *out)
 {
     require(info && info->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO && !info->pNext &&
-            !allocator && out && info->bindingCount == 1 && info->pBindings, "unsupported descriptor set layout");
-    const VkDescriptorSetLayoutBinding *b = info->pBindings;
-    if (b->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && b->pImmutableSamplers && b->descriptorCount == 1)
-        return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8, WORDS(info->flags, b->binding,
-                            b->descriptorType, b->descriptorCount, b->stageFlags, TOKEN(b->pImmutableSamplers[0])));
-    return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8,
-                        WORDS(info->flags, b->binding, b->descriptorType, b->descriptorCount, b->stageFlags));
+            !allocator && out && (!info->bindingCount || info->pBindings), "unsupported descriptor set layout");
+    uint64_t operands[28] = { info->flags, info->bindingCount };
+    require(info->bindingCount <= (28 - 2) / 5, "descriptor layout exceeds wire capacity");
+    for (uint32_t i = 0; i < info->bindingCount; ++i) {
+        const VkDescriptorSetLayoutBinding *b = &info->pBindings[i];
+        uint64_t *fields = operands + 2 + i * 5;
+        fields[0] = b->binding;
+        fields[1] = b->descriptorType;
+        fields[2] = b->descriptorCount;
+        fields[3] = b->stageFlags;
+        if ((b->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+             b->descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER) && b->pImmutableSamplers) {
+            require(b->descriptorCount == 1, "immutable sampler array exceeds wire capacity");
+            fields[4] = TOKEN(b->pImmutableSamplers[0]);
+        }
+    }
+    if (info->bindingCount == 1 && (!operands[6] || operands[3] == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)) {
+        /* The installed endpoint accepts this original single-binding frame. */
+        operands[1] = info->flags;
+        return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8, operands + 1,
+                            (operands[6] ? 6 : 5) * sizeof(*operands));
+    }
+    return compute_call(CREATE_SET_LAYOUT, TOKEN(device), out, 8, operands,
+                        (2 + info->bindingCount * 5) * sizeof(*operands));
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *info,
@@ -79,9 +96,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorPool(VkDevice device, const VkD
         const VkAllocationCallbacks *allocator, VkDescriptorPool *out)
 {
     require(info && info->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO && !info->pNext &&
-            !allocator && out && info->poolSizeCount == 1 && info->pPoolSizes, "unsupported descriptor pool");
-    return compute_call(CREATE_DESC_POOL, TOKEN(device), out, 8, WORDS(info->flags, info->maxSets,
-                        info->pPoolSizes->type, info->pPoolSizes->descriptorCount));
+            !allocator && out && (!info->poolSizeCount || info->pPoolSizes), "unsupported descriptor pool");
+    uint64_t operands[28] = { info->flags, info->maxSets };
+    require(info->poolSizeCount <= (28 - 2) / 2, "descriptor pool exceeds wire capacity");
+    for (uint32_t i = 0; i < info->poolSizeCount; ++i) {
+        operands[2 + i * 2] = info->pPoolSizes[i].type;
+        operands[3 + i * 2] = info->pPoolSizes[i].descriptorCount;
+    }
+    return compute_call(CREATE_DESC_POOL, TOKEN(device), out, 8, operands,
+                        (2 + info->poolSizeCount * 2) * sizeof(*operands));
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *info,
@@ -104,15 +127,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice device, VkDescript
     return compute_call(RESET_DESC_POOL, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), flags));
 }
 
-VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice device, uint32_t n, const VkWriteDescriptorSet *w,
-        uint32_t copies, const VkCopyDescriptorSet *copy)
+static void write_descriptor(VkDevice device, const VkWriteDescriptorSet *w)
 {
-    if (!n && copies == 1 && copy && copy->sType == VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET && !copy->pNext) {
-        compute_call(COPY_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(copy->srcSet), copy->srcBinding,
-                     copy->srcArrayElement, TOKEN(copy->dstSet), copy->dstBinding, copy->dstArrayElement, copy->descriptorCount));
-        return;
-    }
-    require(n == 1 && w && !copies && w->sType == VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET && !w->pNext &&
+    require(w->sType == VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET && !w->pNext &&
             w->descriptorCount == 1, "unsupported descriptor update");
     if (w->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
         require(w->pImageInfo != NULL, "missing combined image sampler info");
@@ -131,6 +148,20 @@ VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice device, uint32_t n, c
             w->pBufferInfo, "unsupported descriptor type");
     compute_call(WRITE_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(w->dstSet), w->dstBinding, w->dstArrayElement,
                  w->descriptorType, TOKEN(w->pBufferInfo->buffer), w->pBufferInfo->offset, w->pBufferInfo->range));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice device, uint32_t n, const VkWriteDescriptorSet *writes,
+        uint32_t copies, const VkCopyDescriptorSet *copy)
+{
+    require((!n || writes) && (!copies || copy), "missing descriptor updates");
+    for (uint32_t i = 0; i < n; ++i)
+        write_descriptor(device, &writes[i]);
+    for (uint32_t i = 0; i < copies; ++i) {
+        const VkCopyDescriptorSet *c = &copy[i];
+        require(c->sType == VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET && !c->pNext, "unsupported descriptor copy");
+        compute_call(COPY_SET, TOKEN(device), NULL, 0, WORDS(TOKEN(c->srcSet), c->srcBinding,
+                     c->srcArrayElement, TOKEN(c->dstSet), c->dstBinding, c->dstArrayElement, c->descriptorCount));
+    }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo *info,

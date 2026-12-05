@@ -1134,7 +1134,7 @@ def grade(cpu, rc) -> Grader:
     g.need("the descriptor draw records cleanly", slot(114), 0)
 
     # --- the rules the mutants found nothing checking ---
-    g.need("a set layout binding at a stage that cannot read it is refused",
+    g.need("a set layout binding with an unknown stage bit is refused",
            slot(128), ERR_UNSUPPORTED)
     g.need("a second set layout of a different shape was created", slot(137), 0)
     g.need("a pipeline layout for it was created", slot(138), 0)
@@ -1574,7 +1574,7 @@ def grade(cpu, rc) -> Grader:
     g.need("mirrored shortage spends no sampled descriptors", slot(578), 0)
     g.need("following sampler-only allocation succeeds", slot(579), 0)
     g.need("successful sampler-only allocation spends exactly one", slot(580), 1)
-    g.need("incompatible descriptor stage is refused at source creation", slot(581), ERR_UNSUPPORTED)
+    g.need("unknown descriptor stage bit is refused at source creation", slot(581), ERR_UNSUPPORTED)
     g.need("stage refusal publishes no source layout", slot(582), 0)
     for kind, rc_slot, out_slot, live_slot in (
             ("descriptor-set-layout", 611, 612, 613),

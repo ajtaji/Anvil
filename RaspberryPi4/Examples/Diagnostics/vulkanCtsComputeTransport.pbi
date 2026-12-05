@@ -10,9 +10,11 @@ Global cqShaderBytes.i
 Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected data.i=req+40, out.i=reply+16, n.i=PeekL(req+12) & $FFFFFFFF
   Protected bytes.i, rc.i, obj.i, i.i, part.i, total.i, c.i, done.i
-  Protected shader.VkShaderModuleCreateInfo, binding.VkDescriptorSetLayoutBinding
+  Protected shader.VkShaderModuleCreateInfo
+  Protected Dim bindings.VkDescriptorSetLayoutBinding[5]
   Protected dsl.VkDescriptorSetLayoutCreateInfo, layout.VkPipelineLayoutCreateInfo
-  Protected pipe.VkComputePipelineCreateInfo, size.VkDescriptorPoolSize, pool.VkDescriptorPoolCreateInfo
+  Protected pipe.VkComputePipelineCreateInfo, pool.VkDescriptorPoolCreateInfo
+  Protected Dim poolSizes.VkDescriptorPoolSize[13]
   Protected imageInfo.VkDescriptorImageInfo
   Protected copy.VkCopyDescriptorSet
   Protected ai.VkDescriptorSetAllocateInfo, write.VkWriteDescriptorSet, info.VkDescriptorBufferInfo
@@ -58,9 +60,15 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       If n<3 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
     Case 58 : total=3
-    Case 39,51 : total=4
+    Case 39
+      If n<2 Or n>28 Or (n & 1) : ProcedureReturn -1 : EndIf
+      total=n
+    Case 51 : total=4
     Case 33
-      If n<>5 And n<>6 : ProcedureReturn -1 : EndIf
+      If n<>5 And n<>6
+        If n<2 Or n>27 : ProcedureReturn -1 : EndIf
+        If PeekI(data+8)<>(n-2)/5 Or (n-2)%5 : ProcedureReturn -1 : EndIf
+      EndIf
       total=n
     Case 43,94 : total=7
     Case 37 : total=8
@@ -86,12 +94,26 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 32 : vkDestroyShaderModule(token,PeekI(data),0)
     Case 33
       dsl\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : dsl\flags=PeekL(data)
-      dsl\bindingCount=1 : dsl\pBindings=@binding
-      binding\binding=PeekL(data+8) : binding\descriptorType=PeekL(data+16)
-      binding\descriptorCount=PeekL(data+24) : binding\stageFlags=PeekL(data+32)
-      If n=6
-        If binding\descriptorType<>#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER Or binding\descriptorCount<>1 : ProcedureReturn -1 : EndIf
-        binding\pImmutableSamplers=data+40
+      dsl\pBindings=@bindings[0]
+      If n=5 Or n=6
+        dsl\bindingCount=1
+        bindings[0]\binding=PeekL(data+8) : bindings[0]\descriptorType=PeekL(data+16)
+        bindings[0]\descriptorCount=PeekL(data+24) : bindings[0]\stageFlags=PeekL(data+32)
+        If n=6
+          If bindings[0]\descriptorType<>#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER Or bindings[0]\descriptorCount<>1 : ProcedureReturn -1 : EndIf
+          bindings[0]\pImmutableSamplers=data+40
+        EndIf
+      Else
+        dsl\bindingCount=PeekL(data+8)
+        For i=0 To dsl\bindingCount-1
+          Define fields.i=data+16+i*40
+          bindings[i]\binding=PeekL(fields) : bindings[i]\descriptorType=PeekL(fields+8)
+          bindings[i]\descriptorCount=PeekL(fields+16) : bindings[i]\stageFlags=PeekL(fields+24)
+          If PeekI(fields+32)
+            If bindings[i]\descriptorCount<>1 : ProcedureReturn -1 : EndIf
+            bindings[i]\pImmutableSamplers=fields+32
+          EndIf
+        Next
       EndIf
       rc=vkCreateDescriptorSetLayout(token,@dsl,0,@obj) : bytes=8
     Case 34 : vkDestroyDescriptorSetLayout(token,PeekI(data),0)
@@ -110,7 +132,10 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 38 : vkDestroyPipeline(token,PeekI(data),0)
     Case 39
       pool\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pool\flags=PeekL(data) : pool\maxSets=PeekL(data+8)
-      pool\poolSizeCount=1 : pool\pPoolSizes=@size : size\type=PeekL(data+16) : size\descriptorCount=PeekL(data+24)
+      pool\poolSizeCount=(n-2)/2 : pool\pPoolSizes=@poolSizes[0]
+      For i=0 To pool\poolSizeCount-1
+        poolSizes[i]\type=PeekL(data+16+i*16) : poolSizes[i]\descriptorCount=PeekL(data+24+i*16)
+      Next
       rc=vkCreateDescriptorPool(token,@pool,0,@obj) : bytes=8
     Case 40 : vkDestroyDescriptorPool(token,PeekI(data),0)
     Case 41

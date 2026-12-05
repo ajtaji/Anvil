@@ -186,8 +186,8 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given creation flags (Anvil code -20005, unsupported flags); push descriptors and update-after-bind both need machinery this implementation does not have, and no flag is accepted.")
   EndIf
   n = *ci\bindingCount & $FFFFFFFF
-  If n < 1 Or n > #ANVIL_VK_MAX_SET_BINDINGS Or *ci\pBindings = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given no bindings or more than two (Anvil code -20005, unsupported set layout); one set holds at most two fragment-stage uniform/image or compute-stage storage-buffer bindings.")
+  If n > #ANVIL_VK_MAX_SET_BINDINGS Or (n And *ci\pBindings = 0)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout requires a binding array for a nonempty layout and supports at most two bindings.")
   EndIf
   seen = 0
   k = 0
@@ -207,12 +207,10 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     If (*bind\descriptorCount & $FFFFFFFF) <> 1
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given a descriptorCount other than one (Anvil code -20005, unsupported descriptor array); an array of descriptors is indexed in the shader, and the SPIR-V front end refuses arrays and non-constant indices. A count of zero would declare a binding nothing can be written to.")
     EndIf
-    If avkIsTexelDescriptor(*bind\descriptorType)
-      If *bind\stageFlags <> #VK_SHADER_STAGE_ALL And (*bind\stageFlags & (~(#VK_SHADER_STAGE_ALL_GRAPHICS | #VK_SHADER_STAGE_COMPUTE_BIT))) <> 0
-        ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
-      EndIf
-    ElseIf ((*bind\descriptorType & $FFFFFFFF) = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_COMPUTE_BIT) Or ((*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_FRAGMENT_BIT)
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout requires COMPUTE_BIT alone for storage buffers and FRAGMENT_BIT alone for uniform buffers or combined image samplers (Anvil code -20005, unsupported descriptor stage).")
+    ; Visibility describes the layout. Pipelines check the stage and type
+    ; of descriptors actually accessed by their shaders.
+    If *bind\stageFlags <> #VK_SHADER_STAGE_ALL And (*bind\stageFlags & (~(#VK_SHADER_STAGE_ALL_GRAPHICS | #VK_SHADER_STAGE_COMPUTE_BIT))) <> 0
+      ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
     EndIf
     If *bind\descriptorType = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And *bind\pImmutableSamplers <> 0
       If avkDescSamplerDevice(PeekI(*bind\pImmutableSamplers)) <> d
