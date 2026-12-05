@@ -1115,7 +1115,7 @@ EndProcedure
 Procedure avkBlitImageResolve(s.i,image.i,*out.AnvilVkBlitImage)
   *out\base=AnvilVkImageAddress(image) : *out\bytes=avkImgSize[s]
   *out\width=avkImgW[s] : *out\height=avkImgH[s] : *out\pitch=avkImgPitch[s]
-  *out\tiling=avkImgTiling[s] : *out\format=avkImgFormat[s]
+  *out\tiling=avkImgTiling[s] : *out\format=avkImageStorageFormat(avkImgFormat[s])
 EndProcedure
 
 Procedure.i avkBlitBoxValid(*sub.VkImageSubresourceLayers,*start.VkOffset3D,*stop.VkOffset3D,s.i)
@@ -2339,7 +2339,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
     blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
     alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
-    If avkImgFormat[s]=#VK_FORMAT_R8G8B8A8_UNORM
+    If avkImageStorageFormat(avkImgFormat[s]) = #VK_FORMAT_R8G8B8A8_UNORM
       avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red
     Else
       avkOpColor[o]=(alpha<<24) | (red<<16) | (green<<8) | blue

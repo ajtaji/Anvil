@@ -1055,7 +1055,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   *out\width = avkImgW[img]
   *out\height = avkImgH[img]
   *out\pitch = avkImgPitch[img]
-  *out\format = avkImgFormat[img]
+  *out\format = avkImageStorageFormat(avkImgFormat[img])
   *out\layout = avkImgLayout[img]
   avkDescSamplerState(sampler,*out)
   If *out\format=#VK_FORMAT_R32_SFLOAT And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf

@@ -178,6 +178,9 @@ Procedure.i checkBlits()
     If pass>=2 : src\tiling=#VK_IMAGE_TILING_LINEAR : dst\tiling=#VK_IMAGE_TILING_OPTIMAL : EndIf
     dst\format=#VK_FORMAT_B8G8R8A8_UNORM : If pass>=2 : dst\format=#VK_FORMAT_R8G8B8A8_UNORM : EndIf
     src\format=#VK_FORMAT_R8G8B8A8_UNORM : If pass>=2 : src\format=#VK_FORMAT_B8G8R8A8_UNORM : EndIf
+    ; Exercise the packed alias as a sampled source and as the CSD destination.
+    If pass=1 : src\format=#VK_FORMAT_A8B8G8R8_UNORM_PACK32 : EndIf
+    If pass=3 : dst\format=#VK_FORMAT_A8B8G8R8_UNORM_PACK32 : EndIf
     rc=blitImage(device,@src,@si,@sm) : If rc<>0 : ProcedureReturn rc : EndIf
     rc=blitImage(device,@dst,@di,@dm) : If rc<>0 : ProcedureReturn rc : EndIf
     filter=pass & 1

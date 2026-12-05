@@ -73,11 +73,21 @@ def main():
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
                     help="select a group of upstream indirect dispatch cases for a bounded board run")
     ap.add_argument("--clear-kind", choices=("image", "attachment", "partial_attachment"), default="image")
-    ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm"), default="r8g8b8a8_unorm")
+    ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32"), default="r8g8b8a8_unorm")
     ap.add_argument("--clear-tiling", choices=("optimal", "linear"), default="optimal")
     ap.add_argument("--blit-shape", choices=("whole", "mirror_x", "mirror_y", "mirror_xy", "mirror_subregions", "without_scaling_partial", "scaling_whole1", "scaling_whole2", "scaling_and_offset"), default="whole")
     ap.add_argument("--blit-case", choices=("nearest", "linear", "r32_sfloat_nearest", "r32_sfloat_linear", "b8g8r8a8_unorm_nearest", "b8g8r8a8_unorm_linear"), default="nearest")
+    ap.add_argument("--blit-formats", nargs=2, metavar=("SRC", "DST"),
+                    choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32"),
+                    help="run one 19-region upstream all_formats color blit")
+    ap.add_argument("--blit-layouts", nargs=2, metavar=("SRC", "DST"), choices=("optimal", "general"),
+                    help="layouts for --blit-formats (both default to optimal)")
     args = ap.parse_args()
+    if args.blit_layouts and not args.blit_formats:
+        ap.error("--blit-layouts requires --blit-formats")
+    if args.blit_formats and (args.suite != "blits" or args.blit_shape != "whole" or
+                              args.blit_case not in ("nearest", "linear")):
+        ap.error("--blit-formats requires --suite blits with a nearest or linear filter and no shape override")
     if args.indirect_group and not args.suite.startswith("indirect"):
         ap.error("--indirect-group requires an indirect suite")
     if args.buffer_shard is not None and args.suite != "buffers":
@@ -126,7 +136,13 @@ def main():
             group = "partial_clear_color_attachment" if args.clear_kind == "partial_attachment" else "clear_color_attachment"
         cases = [f"dEQP-VK.api.image_clearing.core.{group}.single_layer.{args.clear_format}"]
     elif args.suite == "blits":
-        cases = [f"dEQP-VK.api.copy_and_blit.core.blit_image.simple_tests.{args.blit_shape}.{args.blit_case}"]
+        prefix = "dEQP-VK.api.copy_and_blit.core.blit_image"
+        if args.blit_formats:
+            src_format, dst_format = args.blit_formats
+            layouts = "_".join(args.blit_layouts or ("optimal", "optimal"))
+            cases = [f"{prefix}.all_formats.color.{src_format}.{dst_format}.{layouts}_{args.blit_case}"]
+        else:
+            cases = [f"{prefix}.simple_tests.{args.blit_shape}.{args.blit_case}"]
     elif args.suite.startswith("indirect"):
         groups = {"short": ("single_invocation", "multiple_groups", "multiple_groups_multiple_invocations",
                             "small_offset", "empty_command"),
@@ -206,6 +222,8 @@ def main():
         calls = re.search(r"^Anvil image calls: (\d+) uploads, (\d+) blits, (\d+) blit regions, (\d+) readbacks$",
                           console_text, re.MULTILINE)
         regions = 4 if args.blit_shape == "mirror_subregions" else 1
+        if args.blit_formats:
+            regions = 19
         expected = (2, 1, regions, 1)
         if not calls or tuple(map(int, calls.groups())) != expected:
             raise ValueError(f"passing blit case did not execute the upstream image calls {expected}")

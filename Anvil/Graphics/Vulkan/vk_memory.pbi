@@ -326,6 +326,14 @@ Procedure.i AnvilVkMemorySize(memory.i)
   ProcedureReturn avkMemSize[s]
 EndProcedure
 
+; PACK32 stores R in bits 0..7 and A in bits 24..31. On Anvil's
+; little-endian targets it uses the same image storage and operations as RGBA8.
+; Keep the original VkFormat on the image for view and render pass matching.
+Procedure.i avkImageStorageFormat(format.i)
+  If format = #VK_FORMAT_A8B8G8R8_UNORM_PACK32 : ProcedureReturn #VK_FORMAT_R8G8B8A8_UNORM : EndIf
+  ProcedureReturn format
+EndProcedure
+
 ; One owner for the creation combination shared by vkCreateImage and
 ; vkGetPhysicalDeviceImageFormatProperties.  The public create path keeps its
 ; more specific diagnostic sentences, then must still pass this closed answer;
@@ -333,7 +341,7 @@ EndProcedure
 Procedure.i avkImageBlitFeatures(format.i)
   Define caps.i=avkBackendCaps()
   If (caps & #ANVIL_VK_CAP_IMAGE_BLIT)=0 : ProcedureReturn 0 : EndIf
-  Select format
+  Select avkImageStorageFormat(format)
     Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_B8G8R8A8_UNORM
       ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
     Case #VK_FORMAT_R32_SFLOAT
@@ -349,7 +357,7 @@ EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
   If format = #VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
-  ProcedureReturn Bool(format = #VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT) <> 0)
+  ProcedureReturn Bool(avkImageStorageFormat(format) = #VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT) <> 0)
 EndProcedure
 
 ; Rendering uses the logical extent. GPU addressing for an optimal image
@@ -362,7 +370,7 @@ EndProcedure
 Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
   *target\memoryFormat = avkImgBackendLayout[img]
   *target\paddedHeight = avkImgPaddedH[img]
-  *target\swapRedBlue = Bool(avkImgFormat[img] = #VK_FORMAT_R8G8B8A8_UNORM)
+  *target\swapRedBlue = Bool(avkImageStorageFormat(avkImgFormat[img]) = #VK_FORMAT_R8G8B8A8_UNORM)
 EndProcedure
 
 Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, flags.i)
@@ -567,7 +575,7 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given an initialLayout that the specification does not permit (Anvil code -20001, invalid argument); VkImageCreateInfo.initialLayout must be VK_IMAGE_LAYOUT_UNDEFINED or VK_IMAGE_LAYOUT_PREINITIALIZED.")
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  rc = avkBackendImagePlan(width, height, format, tiling, usage, @plan)
+  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), tiling, usage, @plan)
   If rc <> #VK_SUCCESS Or plan\bytes < 1 Or plan\alignment < 1
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage could not obtain a complete physical layout plan for this format, tiling, usage and extent (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); no image was created. The backend must own the byte size and alignment before the allocation can be queried.")
   EndIf

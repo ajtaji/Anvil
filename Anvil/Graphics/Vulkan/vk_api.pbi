@@ -253,7 +253,7 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) <> 0 And avkBackendSampledMaxDimension2D(tiling) < limit
     limit = avkBackendSampledMaxDimension2D(tiling)
   EndIf
-  If avkBackendImagePlan(limit, limit, format, tiling, usage, @plan) <> #VK_SUCCESS
+  If avkBackendImagePlan(limit, limit, avkImageStorageFormat(format), tiling, usage, @plan) <> #VK_SUCCESS
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   bytes = plan\bytes

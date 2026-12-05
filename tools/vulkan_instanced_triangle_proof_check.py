@@ -18,7 +18,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
-          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False) -> tuple[int, int]:
+          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -47,6 +47,10 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         if w[57:62] != (76, 10, 97, 90, 83):
             raise ValueError(f"unexpected binary16 attribute layout: {w[57:63]}")
         pixels = (0xFFBF2040, 0xFFBF2040, 0xFF309F60, 0xFF309F60, CLEAR, CLEAR, CLEAR, CLEAR)
+    if tiled_packed:
+        if w[59:62] != (51, 51, 51):
+            raise ValueError("expected packed format for the image, view and attachment")
+        tiled_rgba = True
     if tiled_rgba:
         pixels = (0xFF0000FF,) * 2 + (GREEN,) * 2 + (0xFFBF8040,) * 4
         if (w[44], w[45]) != (128 * 128, 0):
@@ -97,18 +101,19 @@ def main() -> int:
     parser.add_argument("--component-defaults", action="store_true", help="verify missing and surplus components in the physical draw")
     parser.add_argument("--norm8", choices=("rgba", "red", "packed"), help="check byte fetch, conversion and odd-stride draws")
     parser.add_argument("--half-float", action="store_true", help="verify four binary16 vertex formats and RGB alpha fill")
+    parser.add_argument("--tiled-packed", action="store_true", help="check packed RGBA8 format identity, tiled draw, LOAD and clears")
     parser.add_argument("--tiled-rgba", action="store_true", help="check optimal RGBA8 storage and a preserving second pass")
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')
     parser.add_argument('--conditional-output', action='store_true', help='check the true and false fragment branch colors')
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed)
     if args.conditional_output:
         print(f'PASS: conditional fragment stores produced red and blue instances, {elapsed} us')
         return 0
     if args.integer_compare:
         print(f'PASS: integer comparison produced magenta and blue instances, {elapsed} us')
         return 0
-    if args.tiled_rgba:
+    if args.tiled_rgba or args.tiled_packed:
         print(f"PASS: optimal RGBA8 draw, LOAD and ordered clears across 16,384 texels, {elapsed} us")
         return 0
     if args.half_float:

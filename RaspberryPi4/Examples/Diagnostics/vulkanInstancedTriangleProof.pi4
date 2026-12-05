@@ -33,7 +33,9 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VIP_H = 128
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   #VIP_CLEAR = $FFBF8040
-  #VIP_TARGET_FORMAT = #VK_FORMAT_R8G8B8A8_UNORM
+  CompilerIf Not Defined(VIP_TARGET_FORMAT, #PB_Constant)
+    #VIP_TARGET_FORMAT = #VK_FORMAT_R8G8B8A8_UNORM
+  CompilerEndIf
   #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
   #VIP_TARGET_PITCH = 0
 CompilerElse
@@ -844,6 +846,7 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   Next
   vipPut(55,#VIP_W*#VIP_H) : vipPut(56,bad)
   vipPut(57,V3dBinJobs()-bin0) : vipPut(58,V3dRenderJobs()-render0)
+  vipPut(59, imgci\format) : vipPut(60, ivci\format) : vipPut(61, att\format)
   If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
   If vipWord(57)<>5 Or vipWord(58)<>5 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,5) : EndIf
   If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,5) : EndIf
