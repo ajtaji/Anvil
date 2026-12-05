@@ -1,6 +1,6 @@
 ; Returning Pi 4 diagnostic for the production Vulkan physical-device query.
 ; Select `screen dma` before running: this payload owns the V3D page table.
-; The 64-byte report at $06800000 is read back after the payload returns.
+; Reports are read back at $06800000 after return. The default report is 64 bytes.
 
 #PMF_CHIP = 2711
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
@@ -40,6 +40,34 @@ Procedure.i vppCaptureCoreFormats(phys.i)
     PokeL(row + 12, fp\bufferFeatures)
   Next
   PokeL(#VPP_REPORT + 16 + 185 * 16, $46454E44)
+  ProcedureReturn 0
+EndProcedure
+CompilerEndIf
+
+CompilerIf Defined(VPP_DEVICE_CAPS, #PB_Constant)
+Procedure.i vppCaptureDeviceCaps(phys.i)
+  Define pos.i, count.l, i.i
+  ; These public Vulkan 1.0 structures contain no pointers. Keep the exact
+  ; LP64 bytes so the pinned CTS can apply its own layout and limit types.
+  PokeL(#VPP_REPORT, $56444331)
+  PokeL(#VPP_REPORT + 8, SizeOf(VkPhysicalDeviceProperties))
+  PokeL(#VPP_REPORT + 12, SizeOf(VkPhysicalDeviceFeatures))
+  PokeL(#VPP_REPORT + 16, SizeOf(VkQueueFamilyProperties))
+  vkGetPhysicalDeviceQueueFamilyProperties(phys, @count, 0)
+  PokeL(#VPP_REPORT + 20, count)
+  If count <> 1 : ProcedureReturn 20 : EndIf
+  pos = #VPP_REPORT + 32
+  For i = 0 To SizeOf(VkPhysicalDeviceProperties) + SizeOf(VkPhysicalDeviceFeatures) + SizeOf(VkQueueFamilyProperties) - 1
+    PokeA(pos + i, $CD)
+  Next
+  vkGetPhysicalDeviceProperties(phys, pos)
+  pos = pos + SizeOf(VkPhysicalDeviceProperties)
+  vkGetPhysicalDeviceFeatures(phys, pos)
+  pos = pos + SizeOf(VkPhysicalDeviceFeatures)
+  vkGetPhysicalDeviceQueueFamilyProperties(phys, @count, pos)
+  PokeL(#VPP_REPORT + 24, count)
+  PokeL(pos + SizeOf(VkQueueFamilyProperties), $43454E44)
+  If count <> 1 : ProcedureReturn 21 : EndIf
   ProcedureReturn 0
 EndProcedure
 CompilerEndIf
@@ -89,6 +117,8 @@ Procedure.i Main()
 
 CompilerIf Defined(VPP_CORE_FORMATS, #PB_Constant)
   status = vppCaptureCoreFormats(phys)
+CompilerElseIf Defined(VPP_DEVICE_CAPS, #PB_Constant)
+  status = vppCaptureDeviceCaps(phys)
 CompilerElse
   vkGetPhysicalDeviceProperties(phys, @props)
   PokeL(#VPP_REPORT + 8, props\apiVersion)

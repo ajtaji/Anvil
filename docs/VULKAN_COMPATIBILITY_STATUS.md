@@ -607,6 +607,16 @@ To reproduce, run `tools/vulkan_core_format_inventory_check.py` with the [board 
 
 On Pi 4, R8, R8G8 and R8G8B8A8 vertices support both UNORM and SNORM conversion by the V3D fetcher. The [RGBA draw](evidence/pi4-normalized-vertex-20261204/rgba.bin) and the [single-channel draw](evidence/pi4-normalized-vertex-20261204/red.bin) use 5-byte vertex and 11-byte instance strides with unaligned byte offsets. Their checkers use `--norm8 rgba` and `--norm8 red`. The updated [format readback](evidence/pi4-normalized-vertex-20261204/formats.bin) reports 10 of the 45 required vertex-buffer flags. The other format features keep the overall count at 55 formats missing a mandatory bit. After installing build 518, [capture 21](evidence/pi4-normalized-vertex-20261204/rgba-build518.bin) repeated the signed RGBA RAM draw on the physical board. All eight pixel samples and guards matched.
 
+Capture 22 on build 518 returned the complete physical-device properties, core features and queue family. The family has one graphics/transfer queue (flags 0x5). The pinned CTS requires a graphics/compute queue to initialize its default device. All 55 feature values are false, including the required robustBufferAccess. Applying the upstream validateFeatureLimits function to the captured structures produced 69 failed checks. These include a uniform-buffer range of 16 bytes (minimum 16,384), a push-constant size of 16 bytes (minimum 128) and zero compute workgroup invocations (minimum 128). [Raw capture](evidence/pi4-device-caps-20261204/device-caps.bin) and [upstream limit diagnostics](evidence/pi4-device-caps-20261204/limits.qpa).
+
+To repeat this host-side readback analysis with a built Vulkan CTS 1.0.2.6 checkout at commit `6b3bca439862e986409ffd76e857ada0cc7c9080`, append the following target to its `external/vulkancts/modules/vulkan/CMakeLists.txt`. Configure with `-DANVIL_LIMITS_DRIVER=/absolute/path/to/Anvil/tools/vulkan_cts_limits.cpp`, build `anvil-cts-limits` and run it with the capture and a new output QPA path. Exit 1 indicates missing requirements and exit 2 rejects a malformed capture. Full CTS device execution is still open.
+
+```cmake
+add_executable(anvil-cts-limits "${ANVIL_LIMITS_DRIVER}")
+target_include_directories(anvil-cts-limits PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/api" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(anvil-cts-limits deqp-vk-common)
+```
+
 The fixed-function state a pipeline may declare: one to four vertex input
 bindings numbered 0..n-1, each at vertex or instance rate with a stride
 that is positive and aligned for its component widths, and each read by at least one attribute -

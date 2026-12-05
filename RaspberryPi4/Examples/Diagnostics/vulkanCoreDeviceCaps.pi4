@@ -1,0 +1,3 @@
+; Read back the queue, features and limits for the pinned Vulkan CTS.
+#VPP_DEVICE_CAPS = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanPropertiesProof.pi4"
