@@ -212,7 +212,9 @@ Procedure.i avkR32Integer(format.i)
 EndProcedure
 Procedure.i V3dRenderBegin(w.i,h.i,format.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
 Procedure.i V3dRenderTarget(base.i,bytes.i,format.i,stride.i,swap.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
-Procedure.i V3dRenderDepth16(base.i,bytes.i,pitch.i,load.i,store.i,clear.l) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+#V3D_OFMT_D16 = 42
+#V3D_OFMT_D24S8 = 43
+Procedure.i V3dRenderDepthStencil(base.i,bytes.i,pitch.i,format.i,load.i,store.i,clear.l,stencil.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
 Procedure.i avkUnormFromF32Bits(bits.i,maximum.i) : gateClError=#V3D_ERR_CL_ARGS : ProcedureReturn 0 : EndProcedure
 Procedure avkqWriteTextureSampler(tex.i,sampler.i,*sampled.AnvilVkBackendSampledImage) : gateClError=#V3D_ERR_CL_ARGS : EndProcedure
 Procedure avkqPoke32(addr.i,value.i) : PokeL(addr,value) : EndProcedure

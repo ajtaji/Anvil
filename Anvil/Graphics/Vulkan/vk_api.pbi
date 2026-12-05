@@ -200,6 +200,10 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
+  If avkPackedDepthFormat(format) And avkImageFormatAvailable(format)
+    *pFormatProperties\optimalTilingFeatures=#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    ProcedureReturn
+  EndIf
   If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
     *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
     *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
@@ -1702,7 +1706,8 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.")
     EndIf
   Next
-  If (*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF) <> avkImageAspect(*pCreateInfo\format)
+  Define aspects.i=*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF
+  If aspects=0 Or (aspects & (~avkImageAspect(*pCreateInfo\format)))
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect inconsistent with the view format (Anvil code -20001).")
   EndIf
   If (*pCreateInfo\subresourceRange\baseMipLevel & $FFFFFFFF) <> 0 Or (*pCreateInfo\subresourceRange\baseArrayLayer & $FFFFFFFF) <> 0

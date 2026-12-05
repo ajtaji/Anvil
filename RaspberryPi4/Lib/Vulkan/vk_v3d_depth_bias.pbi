@@ -16,7 +16,10 @@ EndProcedure
 
 Procedure.i avkV3dDepthBiasWord(*d.AnvilVkBackendDraw)
   Define units.i=*d\depthBiasConstantBits & $FFFFFFFF
-  If *d\targetLayout\depth : units=avkV3dD16BiasUnits(units) : EndIf
+  Define *target.AnvilVkBackendDepthTarget=*d\targetLayout\depth
+  If *target
+    If avkPackedDepthFormat(*target\format)=0 : units=avkV3dD16BiasUnits(units) : EndIf
+  EndIf
   ; Both fields are f187, the high 16 bits of a binary32 value.
   ProcedureReturn (units & $FFFF0000) | ((*d\depthBiasSlopeBits>>16) & $FFFF)
 EndProcedure

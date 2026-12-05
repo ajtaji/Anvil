@@ -263,6 +263,7 @@ EndProcedure
 #ANVIL_VK_CAP_COLOR_WRITE_MASK = $40000000000
 #ANVIL_VK_CAP_BLEND_EQUATION = $80000000000
 #ANVIL_VK_CAP_DEPTH_BIAS = $100000000000
+#ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT = $200000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -493,6 +494,10 @@ EndStructure
 #ANVIL_VK_RENDER_OP_CLEAR_RECT = 1
 #ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT = 2
 
+Procedure.i avkPackedDepthFormat(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_D24_UNORM_S8_UINT Or format=#VK_FORMAT_X8_D24_UNORM_PACK32)
+EndProcedure
+
 Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
   base.i
   bytes.i
@@ -501,6 +506,10 @@ Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
   store.i
   depthOnly.i
   clearBits.l
+  format.l
+  stencilClear.l
+  stencilLoad.l
+  stencilStore.l
 EndStructure
 
 Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
@@ -581,6 +590,8 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   depthBiasEnable.i
   depthBiasConstantBits.l
   depthBiasSlopeBits.l
+  clearRectAspects.l
+  clearRectStencil.l
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`

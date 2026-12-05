@@ -24,9 +24,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
-CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
-CompilerEndIf
 
 #VIP_MAGIC = $49505456
 #VIP_TAIL = $56545049
@@ -766,6 +764,9 @@ CompilerEndIf
   rpbi\clearValueCount = 1 : rpbi\pClearValues = @vipClear[0]
 CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   For i=0 To 3 : vipDiscardClears[i]=vipClear[i] : Next
+CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
+  vipDiscardClears[5]=$A5
+CompilerEndIf
   vipDiscardClears[4]=$3E800000 : rpbi\clearValueCount=2 : rpbi\pClearValues=@vipDiscardClears[0]
 CompilerEndIf
   bi\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
@@ -857,6 +858,9 @@ CompilerEndIf
       CompilerEndIf
     CompilerEndIf
   CompilerEndIf
+CompilerEndIf
+CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
+  vipPackedDepthRects()
 CompilerEndIf
   vkCmdEndRenderPass(vipCmd)
   rc = vkEndCommandBuffer(vipCmd)

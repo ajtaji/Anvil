@@ -400,7 +400,7 @@ EndProcedure
 
 ; Append one already-validated in-pass colour rectangle. It owns no pipeline
 ; or descriptor state; its kind and five values are the entire clear snapshot.
-Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearValue.i)
+Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearValue.i, aspects.i, stencil.i)
   Define s.i, nextFree.i, k.i
   If c < 1 Or c > #ANVIL_VK_MAX_COMMAND_BUFFERS Or x < 0 Or y < 0 Or w < 1 Or h < 1
     ProcedureReturn -1
@@ -436,6 +436,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearVal
     k = k + 1
   Wend
   avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF
+  avkRecordedDraw[s]\pushWord[1] = aspects : avkRecordedDraw[s]\pushWord[2] = stencil & 255
   avkRecordedDrawFreeHead = nextFree
   avkRecordedDrawFreeCount = avkRecordedDrawFreeCount - 1
   If avkCbDrawCount[c] = 0
@@ -1862,7 +1863,7 @@ Procedure.i avkUnormFromF32Bits(bits.i, maximum.i)
   If exp = 0 : ProcedureReturn 0 : EndIf                    ; zero or subnormal
   If exp >= 127 : ProcedureReturn maximum : EndIf               ; 1.0 or greater
   shift = 150 - exp                                         ; 24 .. 149
-  If shift > 40 : ProcedureReturn 0 : EndIf                 ; below half a step
+  If shift > 48 : ProcedureReturn 0 : EndIf                 ; below half a UNORM24 step
   n = ($800000 | man) * maximum
   r = (n + (1 << (shift - 1))) >> shift
   If r > maximum : r = maximum : EndIf
