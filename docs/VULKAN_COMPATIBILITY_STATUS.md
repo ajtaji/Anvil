@@ -7,6 +7,12 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Transient attachments and memory commitment
+
+Pi 4 memory type 1 is device-local lazy memory on the same heap as type 0. An allocation has zero committed bytes until the first successful transient image bind. That bind commits the entire allocation. A failed bind can be retried and a subsequent bind to another offset reuses the backing. Buffers and ordinary images select only the ordinary memory type. A transient attachment can also use ordinary memory.
+
+The signed AArch64 endpoint passed the CTS 1.1.3.0 allocation-only memory commitment case. The rendering case reached fragment shader creation and stopped at the SampledBuffer capability. All 40 memory mapping cases passed. A separate test checked heap exhaustion, bind retry, multiple image bindings, adjacent bytes and full heap reuse. The transient draw diagnostic reached the V3D render submission in emulation with 65,536 committed bytes. Run the CTS runner with --suite memory-commitment and the instanced triangle report checker with --transient after a physical run of vulkanTransientTargetProof.pi4.
+
 ## Occlusion queries
 
 The Pi 4 candidate records begin and end commands on primary and secondary command buffers. Draws select the V3D 4.2 sample counter, and query results become available after rendering completes. The physical diagnostic checks an empty query and a visible draw using counters 15 and 16. Use the instanced triangle report checker with --occlusion and the CTS runner with --suite occlusion. Precise and inherited query features remain disabled.

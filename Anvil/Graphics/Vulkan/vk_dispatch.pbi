@@ -178,6 +178,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkGetPhysicalDeviceQueueFamilyProperties") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceQueueFamilyProperties, domain) : EndIf
   If avkDispatchName(*pName, "vkGetPipelineCacheData") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetPipelineCacheData, domain) : EndIf
   If avkDispatchName(*pName, "vkGetPhysicalDeviceSparseImageFormatProperties") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceSparseImageFormatProperties, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceMemoryCommitment") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceMemoryCommitment, domain) : EndIf
   If avkDispatchName(*pName, "vkMapMemory") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkMapMemory, domain) : EndIf
   If avkDispatchName(*pName, "vkMergePipelineCaches") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkMergePipelineCaches, domain) : EndIf
   If avkDispatchName(*pName, "vkQueueSubmit") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkQueueSubmit, domain) : EndIf

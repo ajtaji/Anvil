@@ -170,6 +170,9 @@ Procedure.i cqDispatch()
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       vkGetDeviceQueue(token,a,b,@obj) : cqQueue = obj
       PokeI(out,obj) : bytes = 8
+    Case 140
+      If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
+      vkGetDeviceMemoryCommitment(token,PeekI(req+40),out) : bytes=8
     Case 16,17
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       If op = 16

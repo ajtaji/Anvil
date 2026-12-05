@@ -276,7 +276,7 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) <> 0 And avkBackendSampledMaxDimension2D(tiling) < limit
     limit = avkBackendSampledMaxDimension2D(tiling)
   EndIf
-  If avkBackendImagePlan(limit, limit, avkImageStorageFormat(format), tiling, usage, @plan) <> #VK_SUCCESS
+  If avkBackendImagePlan(limit, limit, avkImageStorageFormat(format), tiling, usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan) <> #VK_SUCCESS
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   bytes = plan\bytes
@@ -459,6 +459,17 @@ Procedure vkFreeMemory(device.i, memory.i, *pAllocator)
   AnvilVkMemoryFree(device, memory)
 EndProcedure
 
+Procedure vkGetDeviceMemoryCommitment(device.i,memory.i,*pCommittedMemoryInBytes)
+  Define d.i=avkDevSlot(device), m.i=avkMemSlot(memory)
+  If *pCommittedMemoryInBytes=0 Or d=0 Or m=0 Or avkMemDev[m]<>d
+    avkFault(#ANVIL_VK_ERR_ARGS,"Memory commitment requires a live allocation owned by this device and an output pointer.") : ProcedureReturn
+  EndIf
+  If (avkBackendMemoryTypeFlags(avkMemType[m]) & #VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)=0
+    avkFault(#ANVIL_VK_ERR_ARGS,"Memory commitment requires a lazily allocated memory type.") : ProcedureReturn
+  EndIf
+  If avkMemOffset[m]<0 : PokeI(*pCommittedMemoryInBytes,0) : Else : PokeI(*pCommittedMemoryInBytes,avkMemSize[m]) : EndIf
+EndProcedure
+
 Procedure.i vkMapMemory(device.i, memory.i, offset.i, size.i, flags.i, *ppData)
   ProcedureReturn AnvilVkMemoryMap(device, memory, offset, size, flags, *ppData)
 EndProcedure
@@ -562,7 +573,7 @@ Procedure vkGetImageMemoryRequirements(device.i, image.i, *pMemoryRequirements.V
   EndIf
   *pMemoryRequirements\size = AnvilVkImageSize(image)
   *pMemoryRequirements\alignment = AnvilVkImageAlignment(image)
-  *pMemoryRequirements\memoryTypeBits = avkImageMemoryTypeBits()
+  *pMemoryRequirements\memoryTypeBits = avkResourceMemoryTypeBits(avkImgUsage[avkImgSlot(image)])
 EndProcedure
 
 ; vkCreateImage refuses sparse creation flags, so every live image has zero
@@ -1593,7 +1604,7 @@ Procedure vkGetBufferMemoryRequirements(device.i, buffer.i, *pMemoryRequirements
   EndIf
   *pMemoryRequirements\size = AnvilVkBufferSize(buffer)
   *pMemoryRequirements\alignment = AnvilVkBufferAlignment(buffer)
-  *pMemoryRequirements\memoryTypeBits = avkImageMemoryTypeBits()
+  *pMemoryRequirements\memoryTypeBits = avkResourceMemoryTypeBits(0)
 EndProcedure
 
 Procedure.i vkBindBufferMemory(device.i, buffer.i, memory.i, memoryOffset.i)

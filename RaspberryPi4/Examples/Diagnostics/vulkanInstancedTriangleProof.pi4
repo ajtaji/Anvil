@@ -398,7 +398,11 @@ CompilerEndIf
   imgci\extent\width = #VIP_W : imgci\extent\height = #VIP_H : imgci\extent\depth = 1
   imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VK_SAMPLE_COUNT_1_BIT
   imgci\tiling = #VIP_TARGET_TILING
+CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+  imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
+CompilerElse
   imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   imgci\usage = imgci\usage | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
 CompilerEndIf
@@ -408,18 +412,24 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   vkGetImageMemoryRequirements(vipDev, vipImage, @req)
   mai\sType = #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : mai\allocationSize = req\size
+CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+  rc=vipBindTransientTarget(phys,vipDev,vipImage,req\size,req\memoryTypeBits,@vipImageMem)
+CompilerElse
   rc = vkAllocateMemory(vipDev, @mai, 0, @vipImageMem)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   rc = vkBindImageMemory(vipDev, vipImage, vipImageMem, 0)
+CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   imgAddr = AnvilVkImageAddress(vipImage) : pitch = AnvilVkImageRowPitch(vipImage)
   vipPut(5, imgAddr) : vipPut(10, pitch)
   If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, req\size)
   EndIf
+CompilerIf Not Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
   rc = vkMapMemory(vipDev, vipImageMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
   If rc <> #VK_SUCCESS Or mapped <> imgAddr : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   vipFill(mapped, req\size, $A5A5A5A5) : vkUnmapMemory(vipDev, vipImageMem)
+CompilerEndIf
   ivci\sType = #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
   ivci\image = vipImage : ivci\viewType = #VK_IMAGE_VIEW_TYPE_2D
   ivci\format = #VIP_TARGET_FORMAT
@@ -432,7 +442,11 @@ CompilerEndIf
   att\stencilLoadOp = #VK_ATTACHMENT_LOAD_OP_DONT_CARE
   att\stencilStoreOp = #VK_ATTACHMENT_STORE_OP_DONT_CARE
   att\initialLayout = #VK_IMAGE_LAYOUT_UNDEFINED
+CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+  att\finalLayout = #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+CompilerElse
   att\finalLayout = #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+CompilerEndIf
   aref\attachment = 0 : aref\layout = #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
   sub\pipelineBindPoint = #VK_PIPELINE_BIND_POINT_GRAPHICS
   sub\colorAttachmentCount = 1 : sub\pColorAttachments = @aref

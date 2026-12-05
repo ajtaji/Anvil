@@ -645,6 +645,7 @@ Procedure.i AnvilVkBufferBindMemory(device.i, buffer.i, memory.i, memoryOffset.i
   If (avkMemSize[m] - memoryOffset) < avkBufSize[s]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkBindBufferMemory was asked to place a buffer past the end of its allocation (Anvil code -20001, allocation too small); VkMemoryRequirements.size bytes must fit between memoryOffset and the end of the VkDeviceMemory.")
   EndIf
+  If (avkResourceMemoryTypeBits(0) & (1<<avkMemType[m]))=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The allocation has an incompatible buffer memory type.") : EndIf
   avkBufMemSlot[s] = m
   avkBufMemOffset[s] = memoryOffset
   avkBufBound[s] = 1

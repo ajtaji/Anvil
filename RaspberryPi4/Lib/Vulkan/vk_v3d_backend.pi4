@@ -245,10 +245,11 @@ EndProcedure
 ; the mandatory maintenance at the host/device synchronization edges is
 ; what supplies the observable coherent behavior.
 Procedure.i avkBackendMemoryTypeCount()
-  ProcedureReturn 1
+  ProcedureReturn 2
 EndProcedure
 
 Procedure.i avkBackendMemoryTypeFlags(index.i)
+  If index=1 : ProcedureReturn #VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | #VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT : EndIf
   If index <> 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn #VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | #VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | #VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
 EndProcedure

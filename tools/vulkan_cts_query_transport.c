@@ -38,7 +38,7 @@ enum operation {
     SET_DEPTH_BOUNDS, SET_STENCIL_COMPARE_MASK, SET_STENCIL_WRITE_MASK, SET_STENCIL_REFERENCE,
     GET_FENCE_STATUS, QUEUE_WAIT_IDLE, DEVICE_WAIT_IDLE, CREATE_EVENT, DESTROY_EVENT, GET_EVENT_STATUS, SET_EVENT, RESET_EVENT,
     CMD_SET_EVENT, CMD_RESET_EVENT, CMD_WAIT_EVENTS, QUEUE_COMMAND_BATCH, RESET_COMMAND_BUFFER, RESET_COMMAND_POOL, CREATE_SEMAPHORE, DESTROY_SEMAPHORE, QUEUE_SUBMIT_INFOS, EXECUTE_SECONDARIES,
-    CREATE_QUERY_POOL, DESTROY_QUERY_POOL, RESET_QUERIES, WRITE_TIMESTAMP, GET_QUERY_RESULTS, COPY_QUERY_RESULTS, BEGIN_QUERY, END_QUERY
+    CREATE_QUERY_POOL, DESTROY_QUERY_POOL, RESET_QUERIES, WRITE_TIMESTAMP, GET_QUERY_RESULTS, COPY_QUERY_RESULTS, BEGIN_QUERY, END_QUERY, MEMORY_COMMITMENT
 };
 
 struct request {
@@ -68,7 +68,7 @@ static int has_image_progress, masked_mapping_available;
 enum { MASKED_MAPPING_TAG = 0x4d415031, MAPPING_MASK_BYTES = 24 };
 static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
-static uint32_t cache_creates, cache_destroys;
+static uint32_t cache_creates, cache_destroys, commitment_queries;
 static uint32_t graphics_requests, graphics_successes;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
 static uint32_t fills, updates, buffer_copies, buffer_regions, board_writes[6];
@@ -89,6 +89,8 @@ __attribute__((destructor)) static void close_transport(void)
                 buffer_creates, buffer_destroys, buffer_requirements, buffer_binds);
         fprintf(stderr, "Anvil compute calls: %u shader modules, %u pipelines, %u indirect commands, %u submits, %u fence waits\n",
                 shaders, pipelines, indirect_commands, submits, fence_waits);
+        if (commitment_queries)
+            fprintf(stderr, "Anvil memory commitment calls: %u\n", commitment_queries);
         if (cache_creates || cache_destroys)
             fprintf(stderr, "Anvil pipeline cache calls: %u creates, %u destroys\n", cache_creates, cache_destroys);
         if (graphics_requests)
@@ -338,6 +340,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryA
                           .a = info->memoryTypeIndex};
     memcpy(req.data, &info->allocationSize, sizeof(info->allocationSize));
     return exchange(req, out, sizeof(*out), NULL);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetDeviceMemoryCommitment(VkDevice device, VkDeviceMemory memory, VkDeviceSize *out)
+{
+    struct request req = {.operation = MEMORY_COMMITMENT, .handle = (uintptr_t)device};
+    memcpy(req.data, &memory, sizeof(memory));
+    if (exchange(req, out, sizeof(*out), NULL) == VK_SUCCESS)
+        ++commitment_queries;
 }
 
 /* The CTS runs in another address space. A mapped allocation is mirrored in
@@ -635,6 +645,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
+    RESOLVE(vkGetDeviceMemoryCommitment);
     RESOLVE(vkFreeMemory);
     RESOLVE(vkMapMemory);
     RESOLVE(vkUnmapMemory);
@@ -683,6 +694,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
+    RESOLVE(vkGetDeviceMemoryCommitment);
     RESOLVE(vkFreeMemory);
     RESOLVE(vkMapMemory);
     RESOLVE(vkUnmapMemory);
