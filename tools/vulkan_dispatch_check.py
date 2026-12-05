@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Registry, source, and emitted-code gate for vk_dispatch.pbi.
 
-This gate keeps dispatch exposure separate from declaration discovery.  Its
-allowlist was reviewed command by command against Vulkan compatibility docs,
-public validation bodies, and the existing emitted resource/pipeline gates.
+Compare the dispatch table to every core command in the pinned registry.
+The sparse-binding entry has a defined rejection on the non-sparse queue.
+Use --source-only for registry and source checks before bench execution.
 """
 
 from __future__ import annotations
@@ -28,40 +28,6 @@ MAGIC = 0x564B4450
 OUT = 0x06000000
 ROWS = 0x06000100
 
-WITHHELD = frozenset()
-ALLOWLIST = frozenset("""vkAllocateCommandBuffers vkAllocateDescriptorSets
-vkAllocateMemory vkBeginCommandBuffer vkBindBufferMemory vkBindImageMemory
-vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdBindPipeline
-vkCmdBindIndexBuffer vkCmdBindVertexBuffers vkCmdClearColorImage vkCmdCopyBuffer vkCmdCopyBufferToImage
-vkCmdClearAttachments vkCmdClearDepthStencilImage vkCmdSetBlendConstants vkCmdSetDepthBias vkCmdSetLineWidth
-vkCmdSetEvent vkCmdResetEvent vkCmdWaitEvents
-vkCmdSetDepthBounds vkCmdSetStencilCompareMask vkCmdSetStencilWriteMask vkCmdSetStencilReference
-vkCmdCopyImage vkCmdCopyImageToBuffer
-vkCmdBlitImage vkCmdDispatch vkCmdDispatchIndirect vkCmdDraw vkCmdDrawIndexed
-vkCmdDrawIndirect vkCmdDrawIndexedIndirect vkCmdEndRenderPass vkCmdFillBuffer
-vkCmdPipelineBarrier vkCmdPushConstants vkCmdSetScissor vkCmdSetViewport vkCreateBuffer vkCreateBufferView vkCreateCommandPool vkCreateComputePipelines
-vkCreateDescriptorPool vkCreateDescriptorSetLayout vkCreateDevice vkCreateFence
-vkCreateEvent vkCreateFramebuffer vkCreateGraphicsPipelines vkCreateImage vkCreateImageView
-vkCreateInstance vkCreatePipelineCache vkCreatePipelineLayout vkCreateRenderPass vkCreateSampler
-vkCreateSemaphore vkCreateShaderModule vkDestroyBuffer vkDestroyBufferView vkDestroyCommandPool
-vkDestroyDescriptorPool vkDestroyDescriptorSetLayout vkDestroyDevice vkDestroyEvent
-vkDestroyFence vkDestroyFramebuffer vkDestroyImage vkDestroyImageView
-vkDestroyInstance vkDestroyPipeline vkDestroyPipelineCache vkDestroyPipelineLayout
-vkDestroyRenderPass vkDestroySampler vkDestroySemaphore vkDestroyShaderModule vkDeviceWaitIdle
-vkEndCommandBuffer vkEnumerateDeviceExtensionProperties vkEnumerateDeviceLayerProperties
-vkEnumerateInstanceExtensionProperties vkEnumerateInstanceLayerProperties
-vkEnumeratePhysicalDevices vkFreeCommandBuffers vkFreeDescriptorSets vkFreeMemory vkFlushMappedMemoryRanges
-vkGetBufferMemoryRequirements vkGetDeviceQueue vkGetFenceStatus vkGetEventStatus
-vkGetImageMemoryRequirements vkGetImageSparseMemoryRequirements vkGetImageSubresourceLayout vkInvalidateMappedMemoryRanges vkGetPhysicalDeviceFeatures
-vkGetPhysicalDeviceFormatProperties vkGetPhysicalDeviceImageFormatProperties
-vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceProperties vkGetPhysicalDeviceQueueFamilyProperties
-vkGetPipelineCacheData
-vkGetPhysicalDeviceSparseImageFormatProperties
-vkGetRenderAreaGranularity
-vkMapMemory vkMergePipelineCaches vkQueueSubmit vkQueueWaitIdle vkResetCommandBuffer vkResetCommandPool
-vkResetDescriptorPool vkResetFences vkResetEvent vkSetEvent vkUnmapMemory vkUpdateDescriptorSets
-vkWaitForFences vkCmdUpdateBuffer""".split())
-RESOLVERS = frozenset(("vkGetInstanceProcAddr", "vkGetDeviceProcAddr"))
 DOMAIN_TOKEN = {"global": "#AVK_DISPATCH_GLOBAL", "instance": "#AVK_DISPATCH_INSTANCE",
                 "device": "#AVK_DISPATCH_DEVICE", "gipa": "#AVK_DISPATCH_INSTANCE",
                 "gdpa": "#AVK_DISPATCH_DEVICE"}
@@ -92,7 +58,7 @@ def table(source: str) -> dict[str, tuple[str, str]]:
 
 
 def validate(rows: dict[str, tuple[str, str]], commands) -> int:
-    wanted = ALLOWLIST | RESOLVERS
+    wanted = set(commands)
     if set(rows) != wanted:
         raise AssertionError("dispatch keys differ: missing=%r extra=%r" %
                              (sorted(wanted - set(rows)), sorted(set(rows) - wanted)))
@@ -106,13 +72,10 @@ def validate(rows: dict[str, tuple[str, str]], commands) -> int:
             raise AssertionError(name + " is not a pinned core-1.0 registry command")
         if domain != DOMAIN_TOKEN[command.dispatch]:
             raise AssertionError(f"{name} has {domain}, registry requires {command.dispatch}")
-        if name in ALLOWLIST and command.status != "declared_callable":
-            raise AssertionError(f"{name} is allowlisted but declaration is {command.status}")
+        expected = "deterministic_unsupported" if name == "vkQueueBindSparse" else "declared_callable"
+        if command.status != expected:
+            raise AssertionError(f"{name} declaration is {command.status}, expected {expected}")
         checks += 4
-    for name in WITHHELD:
-        if name in rows:
-            raise AssertionError("withheld declaration was exposed: " + name)
-        checks += 1
     return checks
 
 
@@ -150,7 +113,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--registry", required=True, type=pathlib.Path)
     parser.add_argument("--compiler")
     parser.add_argument("--interp")
-    parser.add_argument("--mutate", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mutate", action="store_true")
+    mode.add_argument("--source-only", action="store_true", help="check the registry and table without running the emitted gate")
     args = parser.parse_args(argv); args.compiler = _pmfpath.Path(resolve_compiler(args.compiler)) if args.compiler else args.compiler
     try:
         data, transport = pinned_registry_bytes(args.registry)
@@ -187,13 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         # domain, case drift, and a removed audited command.
         mutants = []
         missing = dict(rows); missing.pop("vkQueueSubmit"); mutants.append(("removed audited row", missing))
-        extra = dict(rows); extra["vkCreateQueryPool"] = ("#AVK_DISPATCH_DEVICE", "vkCreateQueryPool"); mutants.append(("missing command exposed", extra))
+        extra = dict(rows); extra["vkUnregisteredCommand"] = ("#AVK_DISPATCH_DEVICE", "vkQueueSubmit"); mutants.append(("unregistered name exposed", extra))
         target = dict(rows); target["vkDeviceWaitIdle"] = ("#AVK_DISPATCH_DEVICE", "vkQueueSubmit"); mutants.append(("wrong pointer", target))
         domain = dict(rows); domain["vkCreateDevice"] = ("#AVK_DISPATCH_DEVICE", "vkCreateDevice"); mutants.append(("wrong domain", domain))
         case = dict(rows); case["vkdevicewaitidle"] = case.pop("vkDeviceWaitIdle"); mutants.append(("case-folded key", case))
-        for withheld in WITHHELD:
-            leaked = dict(rows); leaked[withheld] = ("#AVK_DISPATCH_DEVICE", withheld)
-            mutants.append(("withheld exposure " + withheld, leaked))
         for label, mutant in mutants:
             try:
                 validate(mutant, commands)
@@ -201,6 +163,10 @@ def main(argv: list[str] | None = None) -> int:
                 checks += 1
             else:
                 raise AssertionError(label + " mutant survived")
+
+        if args.source_only:
+            print(f"PASS: {checks} registry, source and negative checks for {len(rows)} core command addresses")
+            return 0
 
         harness = load_resource_check()
         compiler = locate(args.compiler, [ROOT / "PureMetalForge.exe",

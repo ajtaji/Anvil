@@ -5,8 +5,8 @@
 ;
 ; Include seam: vk_api.pbi first, then this file.  This is deliberately a
 ; hand-reviewed semantic allowlist.  A public Procedure declaration is NOT
-; enough to enter this table.  Names absent here resolve to null, including
-; commands which merely exist to report a deterministic unsupported result.
+; enough to enter this table. Core command lookup is independent of optional
+; device features, including sparse binding. Unknown names resolve to null.
 ;
 ; Vulkan 1.0 lookup domains used here:
 ;   GIPA(NULL)     - audited global commands only
@@ -183,6 +183,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkGetDeviceMemoryCommitment") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceMemoryCommitment, domain) : EndIf
   If avkDispatchName(*pName, "vkMapMemory") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkMapMemory, domain) : EndIf
   If avkDispatchName(*pName, "vkMergePipelineCaches") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkMergePipelineCaches, domain) : EndIf
+  If avkDispatchName(*pName, "vkQueueBindSparse") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkQueueBindSparse, domain) : EndIf
   If avkDispatchName(*pName, "vkQueueSubmit") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkQueueSubmit, domain) : EndIf
   If avkDispatchName(*pName, "vkQueueWaitIdle") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkQueueWaitIdle, domain) : EndIf
   If avkDispatchName(*pName, "vkResetCommandBuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkResetCommandBuffer, domain) : EndIf

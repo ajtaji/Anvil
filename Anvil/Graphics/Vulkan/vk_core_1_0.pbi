@@ -106,6 +106,7 @@
 #VK_STRUCTURE_TYPE_SUBMIT_INFO = 4
 #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO = 5
 #VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE = 6
+#VK_STRUCTURE_TYPE_BIND_SPARSE_INFO = 7
 #VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8
 #VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO = 9
 #VK_STRUCTURE_TYPE_EVENT_CREATE_INFO = 10
@@ -589,6 +590,21 @@ Structure VkCommandBufferBeginInfo Align #PB_Structure_AlignC
   *pNext
   flags.l
   *pInheritanceInfo
+EndStructure
+
+Structure VkBindSparseInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  waitSemaphoreCount.l
+  *pWaitSemaphores
+  bufferBindCount.l
+  *pBufferBinds
+  imageOpaqueBindCount.l
+  *pImageOpaqueBinds
+  imageBindCount.l
+  *pImageBinds
+  signalSemaphoreCount.l
+  *pSignalSemaphores
 EndStructure
 
 Structure VkSubmitInfo Align #PB_Structure_AlignC

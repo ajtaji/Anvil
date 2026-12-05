@@ -431,6 +431,16 @@ EndProcedure
 
 ; This bounded implementation owns one queue per device. Once the queue's
 ; generation and parent have been checked, device-idle is queue-idle.
+; ANVIL_VK_DETERMINISTIC_UNSUPPORTED
+Procedure.i vkQueueBindSparse(queue.i, bindInfoCount.i, *pBindInfo.VkBindSparseInfo, fence.i)
+  If avkQueueSlot(queue)=0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"vkQueueBindSparse requires a live device queue.")
+  EndIf
+  ; The reported queue families have no SPARSE_BINDING bit. Even a zero-bind
+  ; call requires that capability. Leave queue and synchronization state intact.
+  ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The queue family does not support sparse memory binding.")
+EndProcedure
+
 Procedure.i vkQueueWaitIdle(queue.i)
   Define q.i
   Define d.i
