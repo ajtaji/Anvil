@@ -14,7 +14,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 #VID_W = 16
 #VID_H = 16
 #VID_STRIDE = 16
-#VID_REPORT_WORDS = 56
+#VID_REPORT_WORDS = 64
 
 Global Dim vidReport.i[#VID_REPORT_WORDS]
 Global Dim vidClear.l[4]
@@ -34,6 +34,8 @@ Procedure.i vidSeedPipeline(device.i, renderPass.i)
   avkPipeGen[slot] = avkNextGen(avkPipeGen[slot])
   avkPipeLive[slot] = 1 : avkPipeDev[slot] = avkDevSlot(device)
   avkPipeRp[slot] = avkRpSlot(renderPass) : avkPipeBindCount[slot] = 1
+  avkRenderPassSignatureCopy(@avkPipeSignature[slot], @avkRpSignature[avkRpSlot(renderPass)])
+  avkPipeTopology[slot] = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
   avkPipeBindStride[slot * #ANVIL_VK_MAX_BINDINGS] = #VID_STRIDE
   avkPipeSetCount[slot] = 0 : avkPipeBindingCount[slot] = 0
   avkPipeUsesPush[slot] = 0 : avkPipeUsesUniform[slot] = 0 : avkPipeUsesSample[slot] = 0
@@ -62,7 +64,7 @@ Procedure.i Main()
   Define fbci.VkFramebufferCreateInfo, bufci.VkBufferCreateInfo
   Define rpbi.VkRenderPassBeginInfo, fci.VkFenceCreateInfo, si.VkSubmitInfo
 
-  vidPut(0, #VID_MAGIC)
+  vidPut(0, #VID_MAGIC) : vidPut(1, 0) : vidPut(2, 0)
   AnvilVkTestBackendHeap(#VID_HEAP, #VID_HEAP_BYTES)
   ici\sType = #VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
   If vkCreateInstance(@ici, 0, @inst) <> #VK_SUCCESS : ProcedureReturn vidStop(10) : EndIf
@@ -137,6 +139,7 @@ Procedure.i Main()
   vkCmdDrawIndexed(cmd, 3, 1, 1, 0, 0) : vkCmdEndRenderPass(cmd)
   vidPut(3, vkEndCommandBuffer(cmd))
   AnvilVkTestBackendHold(1) : vidPut(4, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[4] <> #VK_SUCCESS : ProcedureReturn vidStop(104) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(5, Bool(*list\drawCount = 1 And *draw\indexBase = AnvilVkBufferAddress(index16) + 2 And *draw\indexBytes = 14))
   vidPut(6, Bool(*draw\indexType = #VK_INDEX_TYPE_UINT16 And *draw\firstVertex = 1 And *draw\vertexCount = 3 And *draw\maxVertex = 2))
@@ -155,6 +158,7 @@ Procedure.i Main()
   vkCmdBindIndexBuffer(cmd, index32, 4, #VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(cmd, 3, 1, 1, 0, 0)
   vkCmdEndRenderPass(cmd) : vidPut(11, vkEndCommandBuffer(cmd)) : vkResetFences(dev, 1, @fenceArray)
   AnvilVkTestBackendHold(1) : vidPut(12, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[12] <> #VK_SUCCESS : ProcedureReturn vidStop(112) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(13, Bool(*draw\indexBase = AnvilVkBufferAddress(index32) + 4 And *draw\indexBytes = 28 And *draw\indexType = #VK_INDEX_TYPE_UINT32))
   vidPut(14, Bool(*draw\firstVertex = 1 And *draw\vertexCount = 3 And *draw\maxVertex = 2))
@@ -219,6 +223,7 @@ Procedure.i Main()
   vidPut(36, Bool(avkFlightDrawCount = 0 And avkFlightLedgerCommitted = 0 And AnvilVkSubmissionOutstanding() = 0))
   PokeL(AnvilVkBufferAddress(index32) + 20, 2)
   AnvilVkTestBackendHold(1) : vidPut(37, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[37] <> #VK_SUCCESS : ProcedureReturn vidStop(137) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(38, Bool(*list\drawCount = 1 And *draw\vertexCount = 6 And *draw\maxVertex = 2))
   AnvilVkTestBackendHold(0) : vidPut(39, vkWaitForFences(dev, 1, @fenceArray, 1, 1000000000))
@@ -232,6 +237,7 @@ Procedure.i Main()
   vkCmdBindIndexBuffer(cmd, index16, 2, #VK_INDEX_TYPE_UINT16) : vkCmdDrawIndexed(cmd, 6, 1, 1, 0, 0)
   vkCmdEndRenderPass(cmd) : vidPut(40, vkEndCommandBuffer(cmd)) : vkResetFences(dev, 1, @fenceArray)
   AnvilVkTestBackendHold(1) : vidPut(41, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[41] <> #VK_SUCCESS : ProcedureReturn vidStop(141) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(42, Bool(*list\drawCount = 1 And *draw\vertexCount = 6 And *draw\firstVertex = 1 And *draw\maxVertex = 2))
   AnvilVkTestBackendHold(0) : vidPut(43, vkWaitForFences(dev, 1, @fenceArray, 1, 1000000000))
@@ -249,6 +255,7 @@ Procedure.i Main()
   vkCmdBindIndexBuffer(cmd, index32, 0, #VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(cmd, 1002, 1, 0, 0, 0)
   vkCmdEndRenderPass(cmd) : vidPut(44, vkEndCommandBuffer(cmd)) : vkResetFences(dev, 1, @fenceArray)
   AnvilVkTestBackendHold(1) : vidPut(45, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[45] <> #VK_SUCCESS : ProcedureReturn vidStop(145) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(46, Bool(*list\drawCount = 1 And *draw\vertexCount = 1002 And *draw\maxVertex = 2))
   AnvilVkTestBackendHold(0) : vidPut(47, vkWaitForFences(dev, 1, @fenceArray, 1, 1000000000))
@@ -263,6 +270,7 @@ Procedure.i Main()
   vkCmdBindIndexBuffer(cmd, index32, 4, #VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(cmd, 3, 1, 0, 0, 0)
   vkCmdEndRenderPass(cmd) : vidPut(48, vkEndCommandBuffer(cmd)) : vkResetFences(dev, 1, @fenceArray)
   AnvilVkTestBackendHold(1) : vidPut(49, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[49] <> #VK_SUCCESS : ProcedureReturn vidStop(149) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(50, Bool(*list\drawCount = 1 And *draw\indexBase = AnvilVkBufferAddress(index32) + 4 And *draw\maxVertex = 2))
   AnvilVkTestBackendHold(0) : vidPut(51, vkWaitForFences(dev, 1, @fenceArray, 1, 1000000000))
@@ -276,8 +284,37 @@ Procedure.i Main()
   vkCmdBindIndexBuffer(cmd, index16, 2, #VK_INDEX_TYPE_UINT16) : vkCmdDrawIndexed(cmd, 3, 1, 0, 0, 0)
   vkCmdEndRenderPass(cmd) : vidPut(52, vkEndCommandBuffer(cmd)) : vkResetFences(dev, 1, @fenceArray)
   AnvilVkTestBackendHold(1) : vidPut(53, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[53] <> #VK_SUCCESS : ProcedureReturn vidStop(153) : EndIf
   *list = AnvilVkLastDrawList() : *draw = *list\draws
   vidPut(54, Bool(*list\drawCount = 1 And *draw\indexBase = AnvilVkBufferAddress(index16) + 2 And *draw\maxVertex = 2))
   AnvilVkTestBackendHold(0) : vidPut(55, vkWaitForFences(dev, 1, @fenceArray, 1, 1000000000))
+  ; A -2 base makes a raw index of one invalid. Preflight must see each
+  ; index, even when the maximum is valid. Retry after changing the bytes.
+  PokeW(AnvilVkBufferAddress(index16) + 2, 4)
+  PokeW(AnvilVkBufferAddress(index16) + 4, 1)
+  PokeW(AnvilVkBufferAddress(index16) + 6, 3)
+  vkResetCommandBuffer(cmd, 0) : vkBeginCommandBuffer(cmd, @bi) : vkCmdBeginRenderPass(cmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+  vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, pipe) : vkCmdBindVertexBuffers(cmd, 0, 1, @vertexHandle, @vertexOffset)
+  vkCmdBindIndexBuffer(cmd, index16, 2, #VK_INDEX_TYPE_UINT16) : vkCmdDrawIndexed(cmd, 3, 1, 0, -2, 0)
+  vkCmdEndRenderPass(cmd) : vidPut(56, vkEndCommandBuffer(cmd)) : vkResetFences(dev, 1, @fenceArray)
+  beforeCalls = AnvilVkTestBackendCalls()
+  vidPut(57, vkQueueSubmit(queue, 1, @si, fence))
+  vidPut(58, AnvilVkTestBackendCalls() - beforeCalls)
+  PokeW(AnvilVkBufferAddress(index16) + 4, 2)
+  AnvilVkTestBackendHold(1) : vidPut(59, vkQueueSubmit(queue, 1, @si, fence))
+  If vidReport[59] <> #VK_SUCCESS : ProcedureReturn vidStop(159) : EndIf
+  *list = AnvilVkLastDrawList() : *draw = *list\draws
+  vidPut(60, Bool(*draw\baseVertex = -2 And *draw\maxVertex = 2))
+  AnvilVkTestBackendHold(0) : vidPut(61, vkWaitForFences(dev, 1, @fenceArray, 1, 1000000000))
+
+  ; No uint32 wraparound from a positive bias may pass a small binding.
+  PokeL(AnvilVkBufferAddress(index32) + 4, $FFFFFFFF)
+  vkResetCommandBuffer(cmd, 0) : vkBeginCommandBuffer(cmd, @bi) : vkCmdBeginRenderPass(cmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+  vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, pipe) : vkCmdBindVertexBuffers(cmd, 0, 1, @vertexHandle, @vertexOffset)
+  vkCmdBindIndexBuffer(cmd, index32, 4, #VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(cmd, 3, 1, 0, 1, 0)
+  vkCmdEndRenderPass(cmd) : vkEndCommandBuffer(cmd) : vkResetFences(dev, 1, @fenceArray)
+  beforeCalls = AnvilVkTestBackendCalls()
+  vidPut(62, vkQueueSubmit(queue, 1, @si, fence))
+  vidPut(63, AnvilVkTestBackendCalls() - beforeCalls)
   ProcedureReturn @vidReport[0]
 EndProcedure

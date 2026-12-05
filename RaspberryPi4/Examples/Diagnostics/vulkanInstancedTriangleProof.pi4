@@ -35,7 +35,13 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VIP_RED = $FFFF0000
 #VIP_GREEN = $FF00FF00
 #VIP_GUARD = $A55A3CC3
-#VIP_VERTEX_BYTES = 48
+CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+  #VIP_VERTEX_BYTES = 176
+  #VIP_DRAW_COUNT = 2
+CompilerElse
+  #VIP_VERTEX_BYTES = 48
+  #VIP_DRAW_COUNT = 1
+CompilerEndIf
 #VIP_INSTANCE_BYTES = 80
 #VIP_PRE_SUBMIT_US = 7000000
 #VIP_POST_FENCE_US = 11000000
@@ -107,6 +113,21 @@ Procedure.i vipInstancedPackets(base.i, bytes.i)
   vipPut(37, first)
   ProcedureReturn count
 EndProcedure
+
+CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+; Each indexed primitive must immediately follow its own signed base packet.
+Procedure.i vipBasePackets(base.i, bytes.i, bias.i, instance.i, mode.i, offset.i)
+  Define i.i, matches.i
+  For i = 0 To bytes - 19
+    If (PeekA(base + i) & $FF) = #V3D_PKT_BASE_VERTEX_INSTANCE And vipLe32(base + i + 1) = (bias & $FFFFFFFF) And vipLe32(base + i + 5) = instance
+      If (PeekA(base + i + 9) & $FF) = #V3D_PKT_INDEXED_PRIM_LIST And (PeekA(base + i + 10) & $FF) = mode And vipLe32(base + i + 11) = 3 And vipLe32(base + i + 15) = offset
+        matches = matches + 1
+      EndIf
+    EndIf
+  Next
+  ProcedureReturn matches
+EndProcedure
+CompilerEndIf
 
 ; The deadman must reset the board if submission/wait/idle is ambiguous.
 Procedure.i vipUnsafe(status.i, detail.i)
@@ -255,6 +276,9 @@ Procedure.i Main()
   vipPut(2, 3)
   bufci\sType = #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
   bufci\usage = #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+  bufci\usage = bufci\usage | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+CompilerEndIf
   bufci\sharingMode = #VK_SHARING_MODE_EXCLUSIVE
   bufci\size = #VIP_VERTEX_BYTES
   rc = vkCreateBuffer(vipDev, @bufci, 0, @vipVertex)
@@ -276,6 +300,13 @@ Procedure.i Main()
   PokeL(mapped + 24, $3F800000) : PokeL(mapped + 28, $3F800000)
   PokeL(mapped + 32, 0) : PokeL(mapped + 36, $3F000000)
   PokeL(mapped + 40, $3F800000) : PokeL(mapped + 44, $3F800000)
+CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+  ; Red fetches vertices 0..2 with UINT32 indices and bias -16.
+  ; Green fetches a second copy at 6..8 with UINT16 indices and bias +5.
+  For i = 0 To 44 Step 4 : PokeL(mapped + 96 + i, PeekL(mapped + i)) : Next
+  PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
+  PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
+CompilerEndIf
   vkUnmapMemory(vipDev, vipVertexMem)
   bufci\size = #VIP_INSTANCE_BYTES
   rc = vkCreateBuffer(vipDev, @bufci, 0, @vipInstance)
@@ -382,7 +413,14 @@ Procedure.i Main()
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
+CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+  vkCmdBindIndexBuffer(vipCmd, vipVertex, 160, #VK_INDEX_TYPE_UINT32)
+  vkCmdDrawIndexed(vipCmd, 3, 1, 1, -16, 0)
+  vkCmdBindIndexBuffer(vipCmd, vipVertex, 144, #VK_INDEX_TYPE_UINT16)
+  vkCmdDrawIndexed(vipCmd, 3, 1, 1, 5, 1)
+CompilerElse
   vkCmdDraw(vipCmd, 3, 2, 0, 0)
+CompilerEndIf
   vkCmdEndRenderPass(vipCmd)
   rc = vkEndCommandBuffer(vipCmd)
   vipPut(40, AnvilVkCommandBufferFailureText(vipCmd))
@@ -415,7 +453,13 @@ Procedure.i Main()
   vipPut(39, avkBackendDraws() - draw0)
   vipPut(11, AnvilVkV3dLastShaderRecord())
   bcl = V3dBclStartAddr() : bclBytes = V3dBclBytes()
+CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+  vipPut(44, vipBasePackets(bcl, bclBytes, -16, 0, $84, 4))
+  vipPut(45, vipBasePackets(bcl, bclBytes, 5, 1, $44, 2))
+  vipPut(36, Bool(vipWord(44) = 1 And vipWord(45) = 1))
+CompilerElse
   vipPut(36, vipInstancedPackets(bcl, bclBytes))
+CompilerEndIf
   If Micros() - vipStart > #VIP_POST_FENCE_US
     ProcedureReturn vipFinish(#VIP_ERR_TIME, Micros() - vipStart)
   EndIf
@@ -455,7 +499,7 @@ Procedure.i Main()
   Next
   vipPut(26, bad)
   If bad <> 0 : ProcedureReturn vipFinish(#VIP_ERR_GUARD, bad) : EndIf
-  If vipWord(29) <> bin0 + 1 Or vipWord(31) <> render0 + 1 Or vipWord(39) <> 1
+  If vipWord(29) <> bin0 + 1 Or vipWord(31) <> render0 + 1 Or vipWord(39) <> #VIP_DRAW_COUNT
     ProcedureReturn vipFinish(#VIP_ERR_JOBS, vipWord(39))
   EndIf
   If vipWord(33) <> mmu0 Or vipWord(35) <> oom0

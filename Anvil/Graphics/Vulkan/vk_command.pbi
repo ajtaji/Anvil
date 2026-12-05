@@ -61,7 +61,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   vertexCount.i
   indexBuffer.i
   indexOffset.i
-  indexType.i
+  indexType.l
+  baseVertex.l
   pushBytes.i
   viewportX.i
   viewportY.i
@@ -277,6 +278,7 @@ Procedure avkRecordedDrawPoolInit()
     avkRecordedDraw[s]\indexBuffer = 0
     avkRecordedDraw[s]\indexOffset = 0
     avkRecordedDraw[s]\indexType = 0
+    avkRecordedDraw[s]\baseVertex = 0
     avkRecordedDraw[s]\pushBytes = 0
     k = 0
     While k < 4
@@ -296,7 +298,7 @@ EndProcedure
 ; non-empty draw. Returns its positive slot, zero for a zero-vertex or
 ; zero-instance no-op, or -1 when the aggregate pool refuses the draw. No pool or
 ; command-buffer field changes on either non-success path.
-Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i, viewportY.i, viewportW.i, viewportH.i, scissorX.i, scissorY.i, scissorW.i, scissorH.i, indexBuffer.i, indexOffset.i, indexType.i, instanceCount.i, firstInstance.i)
+Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i, viewportY.i, viewportW.i, viewportH.i, scissorX.i, scissorY.i, scissorW.i, scissorH.i, indexBuffer.i, indexOffset.i, indexType.i, instanceCount.i, firstInstance.i, baseVertex.i)
   Define s.i
   Define nextFree.i
   Define k.i
@@ -330,6 +332,7 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\indexBuffer = indexBuffer
   avkRecordedDraw[s]\indexOffset = indexOffset
   avkRecordedDraw[s]\indexType = indexType
+  avkRecordedDraw[s]\baseVertex = baseVertex
   avkRecordedDraw[s]\pushBytes = 0
   If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
     avkRecordedDraw[s]\pushBytes = #ANVIL_VK_PUSH_BYTES
@@ -385,7 +388,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, x.i, y.i, w.i, h.i, bgra.i)
   avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
   avkRecordedDraw[s]\pipeline = 0 : avkRecordedDraw[s]\descriptorSet = 0
   avkRecordedDraw[s]\firstVertex = 0 : avkRecordedDraw[s]\vertexCount = 0
-  avkRecordedDraw[s]\instanceCount = 0 : avkRecordedDraw[s]\firstInstance = 0
+  avkRecordedDraw[s]\instanceCount = 0 : avkRecordedDraw[s]\firstInstance = 0 : avkRecordedDraw[s]\baseVertex = 0
   avkRecordedDraw[s]\indexBuffer = 0 : avkRecordedDraw[s]\indexOffset = 0 : avkRecordedDraw[s]\indexType = 0
   avkRecordedDraw[s]\pushBytes = 0
   avkRecordedDraw[s]\viewportX = x : avkRecordedDraw[s]\viewportY = y

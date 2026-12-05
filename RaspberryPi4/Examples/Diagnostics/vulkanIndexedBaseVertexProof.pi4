@@ -1,0 +1,4 @@
+; Pi 4 signed-base-vertex proof. The 256-byte report includes exact pixel
+; probes and one matching base/index packet pair per draw in slots 44 and 45.
+#VIP_INDEXED_BASE = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

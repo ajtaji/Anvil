@@ -3303,7 +3303,7 @@ Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstV
       ProcedureReturn
     EndIf
   EndIf
-  If avkRecordedDrawAppend(c, firstVertex, vertexCount, vx, vy, vw, vh, sx, sy, sw, sh, 0, 0, 0, instanceCount, firstInstance) < 1
+  If avkRecordedDrawAppend(c, firstVertex, vertexCount, vx, vy, vw, vh, sx, sy, sw, sh, 0, 0, 0, instanceCount, firstInstance, 0) < 1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdDraw exhausted the shared recorded-draw pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); no partial draw was linked. Reset or free command buffers that own older draws before recording more.")
     ProcedureReturn
   EndIf
@@ -3356,8 +3356,7 @@ Procedure AnvilVkCmdBindIndexBuffer(commandBuffer.i, buffer.i, offset.i, indexTy
   avkCbIndexType[c] = indexType
 EndProcedure
 
-; Core indexed drawing accepts instance count and base instance, but still
-; requires zero vertexOffset and an accepted triangle topology. Index bytes
+; Indexed draws record the signed base vertex alongside the base instance. Index bytes
 ; remain application memory: submission preflight re-resolves and scans the
 ; live uint16/uint32 range before any fence, retain counter or backend job
 ; changes state.
@@ -3423,10 +3422,6 @@ Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, 
   EndIf
   If instanceCount > $FFFFFFFF Or firstInstance > $FFFFFFFF Or (instanceCount - 1) > ($FFFFFFFF - firstInstance)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed's instance range exceeds uint32 (Anvil code -20001, invalid instance range).")
-    ProcedureReturn
-  EndIf
-  If vertexOffset <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDrawIndexed was given a nonzero vertexOffset (Anvil code -20005, base vertex not implemented); this tranche accepts indices relative to vertex zero.")
     ProcedureReturn
   EndIf
   If firstIndex < 0 Or firstIndex > $FFFFFFFF Or indexCount > $FFFFFFFF Or (indexCount - 1) > ($FFFFFFFF - firstIndex)
@@ -3519,7 +3514,7 @@ Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, 
       ProcedureReturn
     EndIf
   EndIf
-  If avkRecordedDrawAppend(c, firstIndex, indexCount, vx, vy, vw, vh, sx, sy, sw, sh, avkCbIndexBuf[c], avkCbIndexOffset[c], avkCbIndexType[c], instanceCount, firstInstance) < 1
+  If avkRecordedDrawAppend(c, firstIndex, indexCount, vx, vy, vw, vh, sx, sy, sw, sh, avkCbIndexBuf[c], avkCbIndexOffset[c], avkCbIndexType[c], instanceCount, firstInstance, vertexOffset) < 1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdDrawIndexed exhausted the shared recorded-draw pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); no partial draw was linked.")
   EndIf
 EndProcedure
@@ -4076,7 +4071,7 @@ Procedure.i avkDrawListPreflight(c.i)
       avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
       avkFlightDraw[draw]\bindingCount = 0 : avkFlightDraw[draw]\bindings = 0
-      avkFlightDraw[draw]\instanceCount = 0 : avkFlightDraw[draw]\firstInstance = 0
+      avkFlightDraw[draw]\instanceCount = 0 : avkFlightDraw[draw]\firstInstance = 0 : avkFlightDraw[draw]\baseVertex = 0
       avkFlightDraw[draw]\sampleMask = 0 : avkFlightDraw[draw]\sampledImage = 0
       avkFlightDraw[draw]\clearRectX = avkRecordedDraw[slot]\viewportX
       avkFlightDraw[draw]\clearRectY = avkRecordedDraw[slot]\viewportY
@@ -4139,6 +4134,7 @@ Procedure.i avkDrawListPreflight(c.i)
     avkFlightDraw[draw]\firstVertex = avkRecordedDraw[slot]\firstVertex
     avkFlightDraw[draw]\instanceCount = avkRecordedDraw[slot]\instanceCount
     avkFlightDraw[draw]\firstInstance = avkRecordedDraw[slot]\firstInstance
+    avkFlightDraw[draw]\baseVertex = avkRecordedDraw[slot]\baseVertex
     avkFlightDraw[draw]\indexBase = 0
     avkFlightDraw[draw]\indexBytes = 0
     avkFlightDraw[draw]\indexType = 0
@@ -4190,7 +4186,22 @@ Procedure.i avkDrawListPreflight(c.i)
       indexRemaining = avkRecordedDraw[slot]\vertexCount
       ; The selected span was checked above. Read two indices per load and
       ; keep the type branch outside the loop; the odd tail reads one element.
-      If indexBytes = 2
+      If avkRecordedDraw[slot]\baseVertex <> 0
+        While indexRemaining > 0
+          If indexBytes = 2
+            indexValue = PeekU(indexCursor) & $FFFF
+          Else
+            indexValue = PeekL(indexCursor) & $FFFFFFFF
+          EndIf
+          indexValue = indexValue + avkRecordedDraw[slot]\baseVertex
+          If indexValue < 0 Or indexValue > $FFFFFFFF
+            ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an indexed vertex outside the supported vertex range after applying the signed base vertex.")
+          EndIf
+          If indexValue > maxVertex : maxVertex = indexValue : EndIf
+          indexCursor = indexCursor + indexBytes
+          indexRemaining = indexRemaining - 1
+        Wend
+      ElseIf indexBytes = 2
         If (indexCursor & 3) = 0
           While indexRemaining >= 2
             indexPair = PeekL(indexCursor) & $FFFFFFFF

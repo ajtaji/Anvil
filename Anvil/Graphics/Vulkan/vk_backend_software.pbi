@@ -454,10 +454,10 @@ Procedure.i avkSwIndex(*d.AnvilVkBackendDraw, ordinal.i)
   If *d\indexBase = 0 : ProcedureReturn *d\firstVertex + ordinal : EndIf
   If *d\indexType = #VK_INDEX_TYPE_UINT16
     at = *d\indexBase + (*d\firstVertex + ordinal) * 2
-    ProcedureReturn PeekU(at) & $FFFF
+    ProcedureReturn (PeekU(at) & $FFFF) + *d\baseVertex
   EndIf
   at = *d\indexBase + (*d\firstVertex + ordinal) * 4
-  ProcedureReturn PeekL(at) & $FFFFFFFF
+  ProcedureReturn (PeekL(at) & $FFFFFFFF) + *d\baseVertex
 EndProcedure
 
 Structure AvkSwVertex

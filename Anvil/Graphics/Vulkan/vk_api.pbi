@@ -1771,7 +1771,7 @@ Procedure vkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex
   AnvilVkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance)
 EndProcedure
 
-Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.i, firstInstance.i)
+Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.l, firstInstance.i)
   AnvilVkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)
 EndProcedure
 

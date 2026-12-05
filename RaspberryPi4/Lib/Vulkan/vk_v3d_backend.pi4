@@ -1350,7 +1350,7 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   If *d\indexBase = 0
-    If *d\indexBytes <> 0 Or *d\indexType <> 0 Or (*d\vertexCount - 1) > ($FFFFFFFF - *d\firstVertex) Or *d\maxVertex <> (*d\firstVertex + *d\vertexCount - 1)
+    If *d\indexBytes <> 0 Or *d\indexType <> 0 Or *d\baseVertex <> 0 Or (*d\vertexCount - 1) > ($FFFFFFFF - *d\firstVertex) Or *d\maxVertex <> (*d\firstVertex + *d\vertexCount - 1)
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
   Else
@@ -1543,7 +1543,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
       If vary <> AnvilVkV3dVaryingComponents(pipe) : bytes = bytes + 5 : vary = AnvilVkV3dVaryingComponents(pipe) : EndIf
       bytes = bytes + 15
       If *d\instanceCount > 1 : bytes = bytes + 4 : EndIf
-      If *d\firstInstance > 0 : bytes = bytes + 9 : EndIf
+      If *d\firstInstance > 0 Or *d\baseVertex <> 0 : bytes = bytes + 9 : EndIf
       If *d\indexBase <> 0 : bytes = bytes + 9 : EndIf
     EndIf
     draw = draw + 1
@@ -2180,8 +2180,8 @@ Procedure.i avkBackendSubmitDraw(*payload)
         V3dClGlShaderState(drawBase + #AVKQ_DRAW_OFF_SHREC, AnvilVkV3dRecordCount(pipe))
         If *d\indexBase <> 0
           V3dClIndexBufferSetup(*d\indexBase, *d\indexBytes)
-          If *d\firstInstance > 0
-            V3dClBaseVertexBaseInstance(0, *d\firstInstance)
+          If *d\firstInstance > 0 Or *d\baseVertex <> 0
+            V3dClBaseVertexBaseInstance(*d\baseVertex, *d\firstInstance)
           EndIf
           If *d\indexType = #VK_INDEX_TYPE_UINT16
             If *d\instanceCount > 1

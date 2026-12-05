@@ -444,12 +444,13 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   firstVertex.i
   ; Zero indexBase is a non-indexed draw. Otherwise it names the first byte
   ; of the bound index-buffer range, indexBytes bounds that range, firstVertex
-  ; is firstIndex, and maxVertex is the largest uint16/uint32 index observed
+  ; is firstIndex, and maxVertex is the largest effective vertex after baseVertex
   ; during whole-list preflight. The backend independently checks that value
   ; before using it to bound vertex fetch.
   indexBase.i
   indexBytes.i
-  indexType.i
+  indexType.l
+  baseVertex.l
   maxVertex.i
   sampleMask.i        ; bit zero is the one rasterisation sample's coverage
   blendMode.i         ; #ANVIL_VK_BLEND_*, already validated and normalized
