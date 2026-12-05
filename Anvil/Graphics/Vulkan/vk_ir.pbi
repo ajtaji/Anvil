@@ -57,6 +57,7 @@ Structure AvkComputeIr Align #PB_Structure_AlignC
   localZ.i
   inputStride.i
   outputStride.i
+  coherentInput.i
   inputIndexScale.i
   outputIndexScale.i
   inputBinding.i

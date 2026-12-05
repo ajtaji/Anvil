@@ -3021,7 +3021,7 @@ Procedure avkRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i, groups
     ProcedureReturn
   EndIf
   If indirectBuffer = 0 And avkCbRpActive[c] = 0 And (groupsX = 0 Or groupsY = 0 Or groupsZ = 0) : ProcedureReturn : EndIf
-  If avkCbComputeRecorded[c] <> 0 Or (avkCmdOps[c] <> 0 And avkDispatchBarrierCovers(c,indirectBuffer,indirectOffset) = 0) Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
+  If avkCbComputeRecorded[c] <> 0 Or avkOnlyComputeBufferBarriers(c) = 0 Or avkCbDrawCount[c] <> 0 Or avkCbRpActive[c] <> 0 Or avkCbRpDone[c] <> 0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "compute dispatch recording supports one isolated dispatch per command buffer.")
     ProcedureReturn
   EndIf

@@ -7,6 +7,38 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Compute storage visibility
+
+For the supported storage-buffer projection shaders, Anvil checks loads and
+stores against their descriptor bindings and accepts the default read/write
+declarations. The SPIR-V adapter honors explicit access restrictions and
+accepts coherent storage variables and block members. The Pi issues
+per-lane loads for coherent input. Each supported dispatch uses disjoint
+input and output ranges, waits for V3D completion and cleans the GPU cache.
+
+One dispatch can now have buffer barriers before and after it. Compute
+writes may feed later compute reads, indirect commands, vertex reads or
+host reads. A call accepts up to eight buffer barriers. Submission checks
+the recorded buffer generations before starting GPU work and retains the
+buffers until completion.
+
+Captures 72 and 73 used scalar and seven-word shaders. A producer dispatched
+208 invocations. A consumer read 16 records starting 16 bytes into its
+output and wrote a separate buffer. The unqualified version used direct
+dispatch and the coherent version used indirect dispatch. Each pair advanced
+the V3D completion counter twice. The fenced results and adjacent guards
+matched. Replacing a buffer named by a trailing host barrier failed submission
+before launching a job or signalling its fence. Contradictory read/write
+qualifiers were rejected.
+[Scalar report](evidence/pi4-compute-storage-20261204/scalar.bin)
+and [seven-word report](evidence/pi4-compute-storage-20261204/wide.bin).
+
+In capture 71 the unchanged upstream indirect-dispatch verification shader
+passed the coherent member decoration and stopped at `OpTypeBool`, word 142.
+The module returned -20005. The shader still requires boolean vectors,
+conditional execution and atomic addition before it can run.
+[Shader creation report](evidence/pi4-compute-storage-20261204/cts-verifier.bin).
+
 ## Installed Pi 4 build 521
 
 Build 521 includes the sampler addressing, indirect compute dispatch and

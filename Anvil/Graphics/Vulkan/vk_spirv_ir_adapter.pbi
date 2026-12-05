@@ -36,6 +36,8 @@ Structure AvkComputeSlot Align #PB_Structure_AlignC
   nonWritable.i
   nonReadable.i
   decorated.i
+  coherent.i
+  coherentMembers.i
   memberDecorationMask.i
   named.i
   memberNameMask.i
@@ -303,6 +305,9 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
             *slot\bufferBlock=1
+          Case #SpvDecorationCoherent
+            If wc <> 3 Or *slot\coherent : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+            *slot\coherent=1
           Case #SpvDecorationNonWritable
             If (wc <> 3) | (*slot\nonWritable)
          ProcedureReturn #ANVIL_COMPUTE_ERR
@@ -340,6 +345,9 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
           avkCMOffset((a)*4+b)=d
+        ElseIf c = #SpvDecorationCoherent
+          If wc <> 4 Or (avkComputeSlot(a)\coherentMembers & (1 << b)) <> 0 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+          avkComputeSlot(a)\coherentMembers=avkComputeSlot(a)\coherentMembers | (1 << b)
         ElseIf (c = #SpvDecorationNonWritable) | (c = #SpvDecorationNonReadable)
           If (wc <> 4) | (b <> 0)
          ProcedureReturn #ANVIL_COMPUTE_ERR
@@ -693,6 +701,8 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
   EndIf
   ; Resolve descriptor variables independently of physical IDs.
   For id=1 To bound-1
+    If avkComputeSlot(id)\coherent And id <> inputVar And id <> outputVar : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    If avkComputeSlot(id)\coherentMembers And id <> inputType And id <> inputRecord And id <> outputType : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
     If avkComputeSlot(id)\decorated
       If (avkComputeSlot(id)\typeKind=0) & (avkComputeSlot(id)\valueKind=0)
         ProcedureReturn #ANVIL_COMPUTE_ERR
@@ -755,7 +765,9 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
       EndIf
     EndIf
   Next
-  If (inputVar=0) | (outputVar=0) | ((avkComputeSlot(inputVar)\nonWritable=0) & (avkComputeSlot(inputType)\nonWritable=0)) | ((avkComputeSlot(outputVar)\nonReadable=0) & (avkComputeSlot(outputType)\nonReadable=0))
+  ; Loads and stores above prove access direction independently of optional
+  ; qualifiers. A decoration that forbids the actual access is incompatible.
+  If (inputVar=0) | (outputVar=0) | avkComputeSlot(inputVar)\nonReadable | avkComputeSlot(inputType)\nonReadable | avkComputeSlot(inputRecord)\nonReadable | avkComputeSlot(outputVar)\nonWritable | avkComputeSlot(outputType)\nonWritable
     ProcedureReturn #ANVIL_COMPUTE_ERR
   EndIf
   If (avkComputeSlot(inputType)\typeKind <> #AVK_CTYPE_STRUCT) | (avkComputeSlot(inputType)\count <> 1) | (avkComputeSlot(inputType)\bufferBlock=0) | (avkCMOffset((inputType)*4+0) <> 0)
@@ -779,6 +791,10 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
       ProcedureReturn #ANVIL_COMPUTE_ERR
     EndIf
   Next
+  ; Each invocation has disjoint output and cannot read another invocation's
+  ; writes in this graph. Inter-dispatch visibility is provided by queue
+  ; completion, the V3D cache clean and the dependency before the consumer.
+  *out\coherentInput=Bool(avkComputeSlot(inputVar)\coherent Or avkComputeSlot(inputType)\coherentMembers Or avkComputeSlot(inputRecord)\coherentMembers)
   *out\valid=1
         *out\inputStride=48
         *out\outputStride=4

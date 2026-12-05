@@ -245,6 +245,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #SpvDecorationBinding = 33
 #SpvDecorationDescriptorSet = 34
 #SpvDecorationOffset = 35
+#SpvDecorationCoherent = 23
 #SpvDecorationNonWritable = 24
 #SpvDecorationNonReadable = 25
 

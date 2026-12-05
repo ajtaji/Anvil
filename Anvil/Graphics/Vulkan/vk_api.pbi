@@ -797,8 +797,11 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
   EndIf
   If (srcStageMask & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0 Or (dstStageMask & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) <> 0
     If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
-      If srcStageMask = #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT And (dstStageMask = #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT Or dstStageMask = #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT) And memoryBarrierCount = 0 And bufferMemoryBarrierCount = 1 And imageMemoryBarrierCount = 0 And *pBufferMemoryBarriers <> 0
-        AnvilVkCmdRecordComputeOutputBarrier(commandBuffer, srcStageMask, dstStageMask, *pBufferMemoryBarriers)
+      If srcStageMask = #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT And (dstStageMask = #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT Or dstStageMask = #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT Or dstStageMask = #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT Or dstStageMask = #VK_PIPELINE_STAGE_HOST_BIT) And memoryBarrierCount = 0 And bufferMemoryBarrierCount >= 1 And bufferMemoryBarrierCount <= 8 And imageMemoryBarrierCount = 0 And *pBufferMemoryBarriers <> 0
+        For i=0 To bufferMemoryBarrierCount-1
+          *bufferBarrier=*pBufferMemoryBarriers+i*SizeOf(VkBufferMemoryBarrier)
+          If AnvilVkCmdRecordComputeOutputBarrier(commandBuffer,srcStageMask,dstStageMask,*bufferBarrier) <> #VK_SUCCESS : ProcedureReturn : EndIf
+        Next
       ElseIf memoryBarrierCount <> 0 Or bufferMemoryBarrierCount <> 0 Or imageMemoryBarrierCount <> 0
         avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "This compute memory barrier is not implemented.")
       EndIf

@@ -2528,7 +2528,7 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
   PokeL(uniformAddr + 12, groupOperand)
   loadVec4 = #AVK_V3D_COMPUTE_LOAD_VEC4
   ; Use the per-lane mask on partial batches for all storage buffer reads.
-  If (*ir\localX % 16) <> 0 : loadVec4 = loadVec4 | $80 : EndIf
+  If (*ir\localX % 16) <> 0 Or *ir\coherentInput : loadVec4 = loadVec4 | $80 : EndIf
   PokeL(uniformAddr + 16, 16)
   PokeL(uniformAddr + 20, loadVec4)
   PokeL(uniformAddr + 24, loadVec4)
