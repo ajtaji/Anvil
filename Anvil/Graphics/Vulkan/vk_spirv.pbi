@@ -190,6 +190,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #SpvOpMatrixTimesMatrix = 146
 #SpvOpDot = 148
 #SpvOpLoopMerge = 246
+#SpvOpAll = 155
+#SpvOpIEqual = 170
+#SpvOpAtomicIAdd = 234
 #SpvOpSelectionMerge = 247
 #SpvOpLabel = 248
 #SpvOpBranch = 249
@@ -252,6 +255,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; Built-ins (3.21).
 #SpvBuiltInPosition = 0
 #SpvBuiltInGlobalInvocationId = 28
+#SpvBuiltInNumWorkgroups = 24
 #SpvBuiltInWorkgroupSize = 25
 #SpvBuiltInPointSize = 1
 #SpvBuiltInClipDistance = 3

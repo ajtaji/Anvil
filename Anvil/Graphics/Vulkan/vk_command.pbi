@@ -166,6 +166,8 @@ Global Dim avkCbComputeRecordPipe.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeRecordSet.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeIndirect.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeIndirectOffset.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbComputeGroupsY.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbComputeGroupsZ.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeGroupsX.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeInputBase.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputeInputBuffer.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -502,7 +504,7 @@ Structure AnvilVkComputeFlightPlan Align #PB_Structure_AlignC
   groupsX.i
   items.i
 EndStructure
-Declare.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i, *out.AnvilVkComputeFlightPlan)
+Declare.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i, groupsY.i, groupsZ.i, *out.AnvilVkComputeFlightPlan)
 Declare.i avkComputeFlightIr(pipelineSlot.i)
 Declare avkComputeFlightRetain(*plan.AnvilVkComputeFlightPlan, indirectBuffer.i)
 Declare avkComputeFlightRelease()
@@ -1643,6 +1645,7 @@ Procedure.i avkCbClear(c.i)
   avkCbComputeRecorded[c] = 0
   avkCbComputeIndirect[c] = 0 : avkCbComputeIndirectOffset[c] = 0
   avkCbComputeRecordPipe[c] = 0 : avkCbComputeRecordSet[c] = 0
+  avkCbComputeGroupsY[c] = 0 : avkCbComputeGroupsZ[c] = 0
   avkCbComputeGroupsX[c] = 0 : avkCbComputeItems[c] = 0
   avkCbComputeInputBase[c] = 0 : avkCbComputeInputBytes[c] = 0
   avkCbComputeInputBuffer[c] = 0
@@ -2453,7 +2456,8 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   If avkCbComputeRecordPipe[commandSlot] = 0 Or avkCbComputeRecordSet[commandSlot] = 0 Or avkOnlyComputeBufferBarriers(commandSlot) = 0 Or avkCbDrawCount[commandSlot] <> 0 Or avkCbRpDone[commandSlot] <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "compute submission needs exactly one isolated recorded dispatch.")
   EndIf
-  Define indirect.i = avkCbComputeIndirect[commandSlot], groupsX.i = avkCbComputeGroupsX[commandSlot], groupsY.i, groupsZ.i
+  Define indirect.i = avkCbComputeIndirect[commandSlot], groupsX.i = avkCbComputeGroupsX[commandSlot]
+  Define groupsY.i = avkCbComputeGroupsY[commandSlot], groupsZ.i = avkCbComputeGroupsZ[commandSlot]
   Define argsBase.i, *args.VkDispatchIndirectCommand, barrierOp.i = avkCbOpHead[commandSlot]
   While barrierOp <> 0
     If avkBufferBarrierResolve(avkOpBuffer[barrierOp],deviceSlot,avkOpBufferOffset[barrierOp],avkOpSourceBytes[barrierOp],0) = 0
@@ -2468,9 +2472,8 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
     *args = argsBase
     groupsX = *args\x & $FFFFFFFF : groupsY = *args\y & $FFFFFFFF : groupsZ = *args\z & $FFFFFFFF
     If groupsY = 0 Or groupsZ = 0 : groupsX = 0 : EndIf
-    If groupsX <> 0 And (groupsY <> 1 Or groupsZ <> 1) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This compute backend accepts one workgroup in Y and Z.") : EndIf
   EndIf
-  rc = avkComputeFlightPreflight(deviceSlot, avkCbComputeRecordPipe[commandSlot], avkCbComputeRecordSet[commandSlot], groupsX, @plan)
+  rc = avkComputeFlightPreflight(deviceSlot, avkCbComputeRecordPipe[commandSlot], avkCbComputeRecordSet[commandSlot], groupsX, groupsY, groupsZ, @plan)
   If rc <> #VK_SUCCESS : ProcedureReturn avkFault(rc, "Compute submission found an invalid group count, pipeline, descriptor or storage range.") : EndIf
   If groupsX = 0
     rc = avkQueueFinishEmpty(deviceSlot,fence,semaphoreReservation)
@@ -2541,6 +2544,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   work\inputBase = plan\inputBase : work\inputBytes = plan\inputBytes
   work\outputBase = plan\outputBase : work\outputBytes = plan\outputBytes
   work\outputWrittenBytes = plan\outputWrittenBytes : work\groupsX = plan\groupsX
+  work\groupsY=groupsY : work\groupsZ=groupsZ
   work\timeoutUs = 250000
   rc = avkBackendSubmitCompute(@work, @result)
   If rc = #ANVIL_VK_JOB_DONE And result\complete <> 0

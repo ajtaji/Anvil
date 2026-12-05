@@ -57,6 +57,11 @@ Structure AvkComputeIr Align #PB_Structure_AlignC
   localZ.i
   inputStride.i
   outputStride.i
+  conditionalAtomic.i
+  comparisonOffset.i
+  atomicOffset.i
+  atomicAddend.i
+  atomicOnMismatch.i
   coherentInput.i
   inputIndexScale.i
   outputIndexScale.i
@@ -65,6 +70,15 @@ Structure AvkComputeIr Align #PB_Structure_AlignC
   storeCount.i
   stores.AvkComputeStore[#ANVIL_COMPUTE_MAX_STORES]
 EndStructure
+Procedure.i avkComputeValidAtomic(*ir.AvkComputeIr)
+  If *ir=0 : ProcedureReturn 0 : EndIf
+  If *ir\valid<>1 Or *ir\conditionalAtomic<>1 Or *ir\storeCount<>0 Or *ir\inputBinding<>0 Or *ir\outputBinding<>0 : ProcedureReturn 0 : EndIf
+  If *ir\localX<1 Or *ir\localX>255 Or *ir\localY<1 Or *ir\localY>255 Or *ir\localZ<1 Or *ir\localZ>255 : ProcedureReturn 0 : EndIf
+  If *ir\localX * *ir\localY * *ir\localZ > 255 Or *ir\comparisonOffset<0 Or *ir\comparisonOffset>4096 Or (*ir\comparisonOffset & 15)<>0 : ProcedureReturn 0 : EndIf
+  If *ir\atomicOffset<0 Or *ir\atomicOffset>4096 Or (*ir\atomicOffset & 3)<>0 Or (*ir\atomicOnMismatch & ~1)<>0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(*ir\atomicOffset+4 <= *ir\comparisonOffset Or *ir\atomicOffset >= *ir\comparisonOffset+12)
+EndProcedure
+
 Procedure.i avkComputeValidStorageTransform(*ir.AvkComputeIr)
   If *ir = 0 : ProcedureReturn 0 : EndIf
   If *ir\valid <> 1 Or *ir\localX < 1 Or *ir\localX > #ANVIL_COMPUTE_MAX_LOCAL_X Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1

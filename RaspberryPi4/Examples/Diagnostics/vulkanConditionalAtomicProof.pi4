@@ -1,0 +1,222 @@
+; Storage-buffer atomic verifier from VK-GL-CTS 6b3bca439862, vktComputeIndirectComputeDispatchTests.cpp.
+; The embedded shader words are the glslang Vulkan 1.0 build of its 1x1x1 case.
+EnableFloatingPoint
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+#REPORT = $06800000
+#VERIFIER_SHADER_WORDS = 226
+Global device.i
+Global graphicsReady.i
+
+Procedure.i verifyAtomic()
+  Protected inst.i, phys.i, queue.i, count.l = 1, priority.l = $3F800000
+  Protected ici.VkInstanceCreateInfo, qci.VkDeviceQueueCreateInfo, dci.VkDeviceCreateInfo
+  Protected family.VkQueueFamilyProperties
+  Protected shader.i, layout.i, setLayout.i, pipeline.i, pool.i, set.i
+  Protected memory.i, buffer.i, mapped.i, cmdPool.i, cmd.i, fence.i, i.i, word.l
+  Protected sm.VkShaderModuleCreateInfo, cp.VkComputePipelineCreateInfo
+  Protected Dim bindings.VkDescriptorSetLayoutBinding[1]
+  Protected dsl.VkDescriptorSetLayoutCreateInfo, pl.VkPipelineLayoutCreateInfo
+  Protected buf.VkBufferCreateInfo, alloc.VkMemoryAllocateInfo, poolSize.VkDescriptorPoolSize
+  Protected pci.VkDescriptorPoolCreateInfo, ai.VkDescriptorSetAllocateInfo
+  Protected Dim infos.VkDescriptorBufferInfo[1]
+  Protected Dim writes.VkWriteDescriptorSet[1]
+  Protected poolInfo.VkCommandPoolCreateInfo, cbAlloc.VkCommandBufferAllocateInfo
+  Protected beginInfo.VkCommandBufferBeginInfo, submit.VkSubmitInfo, fc.VkFenceCreateInfo
+  Protected barrier.VkBufferMemoryBarrier
+  Protected pass.i, expected.l, before.i, gx.i, gy.i, gz.i
+  Protected Dim shaderWords.l[#VERIFIER_SHADER_WORDS]
+  If NeonArena($0A000000, $01000000) <> #NEON_OK : ProcedureReturn 1 : EndIf
+  If NeonSurface($06000000, 800, 1280, 3200) <> #NEON_OK : ProcedureReturn 2 : EndIf
+  NeonSurfaceMapSpan(4096000 + $00400000)
+  If NeonInit() <> #NEON_OK : ProcedureReturn 3 : EndIf
+  graphicsReady = 1
+  If AnvilVkV3dWindow($063E8000, $00400000) <> #VK_SUCCESS : ProcedureReturn 4 : EndIf
+  ici\sType = #VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+  If vkCreateInstance(@ici, 0, @inst) <> 0 : ProcedureReturn 5 : EndIf
+  If vkEnumeratePhysicalDevices(inst, @count, @phys) <> 0 : ProcedureReturn 6 : EndIf
+  vkGetPhysicalDeviceQueueFamilyProperties(phys, @count, @family)
+  PokeL(#REPORT+8, family\queueFlags)
+  If (family\queueFlags & #VK_QUEUE_COMPUTE_BIT) = 0 : ProcedureReturn 7 : EndIf
+  qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
+  qci\pQueuePriorities = @priority
+  dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1 : dci\pQueueCreateInfos = @qci
+  If vkCreateDevice(phys, @dci, 0, @device) <> 0 : ProcedureReturn 8 : EndIf
+  vkGetDeviceQueue(device, 0, 0, @queue)
+  If vkGetDeviceProcAddr(device, "vkCreateComputePipelines") <> @vkCreateComputePipelines Or vkGetDeviceProcAddr(device, "vkCmdDispatch") <> @vkCmdDispatch : ProcedureReturn 9 : EndIf
+  If vkGetInstanceProcAddr(inst,"vkCmdDispatchIndirect") <> @vkCmdDispatchIndirect Or vkGetDeviceProcAddr(device,"vkCmdDispatchIndirect") <> @vkCmdDispatchIndirect : ProcedureReturn 29 : EndIf
+  Restore verifierShader
+  For i = 0 To #VERIFIER_SHADER_WORDS-1
+    Read.l word
+    shaderWords[i] = word
+  Next
+  sm\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode = @shaderWords[0] : sm\codeSize = #VERIFIER_SHADER_WORDS*4
+  Protected result.i
+  result = vkCreateShaderModule(device,@sm,0,@shader)
+  PokeL(#REPORT+12,result) : PokeL(#REPORT+16,avkComputeLastOpcode) : PokeL(#REPORT+20,avkComputeLastPos)
+  PokeL(#REPORT+24,#VERIFIER_SHADER_WORDS) : PokeQ(#REPORT+32,shader)
+  If result <> #VK_SUCCESS : ProcedureReturn 10 : EndIf
+  bindings[0]\descriptorCount = 1 : bindings[0]\stageFlags = #VK_SHADER_STAGE_COMPUTE_BIT
+  bindings[0]\descriptorType = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+  dsl\sType = #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : dsl\bindingCount = 1 : dsl\pBindings = @bindings[0]
+  If vkCreateDescriptorSetLayout(device, @dsl, 0, @setLayout) <> 0 : ProcedureReturn 11 : EndIf
+  pl\sType = #VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : pl\setLayoutCount = 1 : pl\pSetLayouts = @setLayout
+  If vkCreatePipelineLayout(device, @pl, 0, @layout) <> 0 : ProcedureReturn 12 : EndIf
+  cp\sType = #VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO : cp\layout = layout : cp\basePipelineIndex = -1
+  cp\stage\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : cp\stage\stage = #VK_SHADER_STAGE_COMPUTE_BIT
+  cp\stage\module = shader : cp\stage\pName = "main"
+  If vkCreateComputePipelines(device, 0, 1, @cp, 0, @pipeline) <> 0 : ProcedureReturn 13 : EndIf
+  vkDestroyShaderModule(device, shader, 0)
+  buf\sType = #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO : buf\size = 8192 : buf\usage = #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
+  If vkCreateBuffer(device, @buf, 0, @buffer) <> 0 : ProcedureReturn 14 : EndIf
+  alloc\sType = #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : alloc\allocationSize = 8192
+  If vkAllocateMemory(device, @alloc, 0, @memory) <> 0 : ProcedureReturn 15 : EndIf
+  If vkBindBufferMemory(device, buffer, memory, 0) <> 0 : ProcedureReturn 16 : EndIf
+  If vkMapMemory(device, memory, 0, 8192, 0, @mapped) <> 0 : ProcedureReturn 17 : EndIf
+  For i = 0 To 2047 : PokeL(mapped + 4*i, $3E000000+i) : Next
+  poolSize\type = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : poolSize\descriptorCount = 4
+  pci\sType = #VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pci\maxSets = 2 : pci\poolSizeCount = 1 : pci\pPoolSizes = @poolSize
+  If vkCreateDescriptorPool(device, @pci, 0, @pool) <> 0 : ProcedureReturn 18 : EndIf
+  ai\sType = #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : ai\descriptorPool = pool : ai\descriptorSetCount = 1 : ai\pSetLayouts = @setLayout
+  If vkAllocateDescriptorSets(device, @ai, @set) <> 0 : ProcedureReturn 19 : EndIf
+  infos[0]\buffer = buffer : infos[0]\offset = 256 : infos[0]\range = 16
+  writes[0]\sType = #VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : writes[0]\dstSet = set
+  writes[0]\descriptorCount = 1 : writes[0]\descriptorType = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : writes[0]\pBufferInfo = @infos[0]
+  vkUpdateDescriptorSets(device, 1, @writes[0], 0, 0)
+  poolInfo\sType = #VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : poolInfo\flags = #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+  If vkCreateCommandPool(device, @poolInfo, 0, @cmdPool) <> 0 : ProcedureReturn 20 : EndIf
+  cbAlloc\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cbAlloc\commandPool = cmdPool : cbAlloc\commandBufferCount = 1
+  If vkAllocateCommandBuffers(device, @cbAlloc, @cmd) <> 0 : ProcedureReturn 21 : EndIf
+  beginInfo\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  fc\sType = #VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+  If vkCreateFence(device,@fc,0,@fence) <> 0 : ProcedureReturn 24 : EndIf
+  submit\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  barrier\sType = #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER : barrier\buffer=buffer : barrier\offset=268 : barrier\size=4
+  barrier\srcAccessMask=#VK_ACCESS_SHADER_WRITE_BIT : barrier\dstAccessMask=#VK_ACCESS_HOST_READ_BIT
+  barrier\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : barrier\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
+  For pass=0 To 5
+    gx=2 : gy=3 : gz=5
+    If pass=4 : gx=1 : gy=2 : gz=3 : EndIf
+    If pass=5 : gz=0 : EndIf
+    PokeL(mapped+256,gx) : PokeL(mapped+260,gy) : PokeL(mapped+264,gz)
+    PokeL(mapped+512,gx) : PokeL(mapped+516,gy) : PokeL(mapped+520,gz)
+    If pass>=1 And pass<=3 : PokeL(mapped+252+4*pass,17) : EndIf
+    PokeL(mapped+268,19)
+    If pass<=1
+      If pass=1 And vkResetCommandBuffer(cmd,0) <> 0 : ProcedureReturn 21 : EndIf
+      If vkBeginCommandBuffer(cmd,@beginInfo) <> 0 : ProcedureReturn 22 : EndIf
+      vkCmdBindPipeline(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
+      vkCmdBindDescriptorSets(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,@set,0,0)
+      If pass=0 : vkCmdDispatch(cmd,gx,gy,gz) : Else : vkCmdDispatchIndirect(cmd,buffer,512) : EndIf
+      vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_HOST_BIT,0,0,0,1,@barrier,0,0)
+      If vkEndCommandBuffer(cmd) <> 0 : ProcedureReturn 23 : EndIf
+    EndIf
+    If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 25 : EndIf
+    before=V3dCsdDoneAfter()
+    result=vkQueueSubmit(queue,1,@submit,fence)
+    PokeL(#REPORT+40,result)
+    If result <> 0 : ProcedureReturn 26 : EndIf
+    If vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 27 : EndIf
+    PokeL(#REPORT+64+pass*4,PeekL(mapped+268))
+    PokeL(#REPORT+88+pass*4,(V3dCsdDoneAfter()-before) & $FF)
+    expected=19
+    If pass=0 Or pass=4 : expected=expected+gx*gy*gz : EndIf
+    If PeekL(mapped+268) <> expected : ProcedureReturn 30+pass : EndIf
+    If PeekL(mapped+252) <> $3E00003F Or PeekL(mapped+272) <> $3E000044 : ProcedureReturn 36 : EndIf
+    If gz<>0 And PeekL(#REPORT+88+pass*4) <> 1 : ProcedureReturn 37 : EndIf
+    If gz=0 And PeekL(#REPORT+88+pass*4) <> 0 : ProcedureReturn 38 : EndIf
+    PokeL(#REPORT+44,pass+1)
+  Next
+  ; Reject a short range at resubmission before a QPU job or fence signal.
+  PokeL(mapped+520,1)
+  infos[0]\range=12 : vkUpdateDescriptorSets(device,1,@writes[0],0,0)
+  before=V3dCsdDoneAfter()
+  If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 39 : EndIf
+  If vkQueueSubmit(queue,1,@submit,fence)=0 Or before<>V3dCsdDoneAfter() Or vkGetFenceStatus(device,fence)<>#VK_NOT_READY : ProcedureReturn 40 : EndIf
+  PokeL(#REPORT+48,1)
+  ; Each mutation changes one operand in the validated module.
+  Protected pos.i, op.i, operand.i, saved.l, refused.i
+  pos=5
+  While pos<#VERIFIER_SHADER_WORDS
+    op=shaderWords[pos] & $FFFF : operand=0
+    If op=#SpvOpTypeBool : operand=pos+1 : EndIf
+    If op=#SpvOpBranchConditional : operand=pos+2 : EndIf
+    If op=#SpvOpAtomicIAdd : operand=pos+4 : EndIf
+    If operand
+      saved=shaderWords[operand]
+      Select op
+        Case #SpvOpTypeBool : shaderWords[operand]=shaderWords[3]
+        Case #SpvOpBranchConditional : shaderWords[operand]=shaderWords[pos+3]
+        Case #SpvOpAtomicIAdd : shaderWords[operand]=shaderWords[pos+5]
+      EndSelect
+      shader=0
+      If vkCreateShaderModule(device,@sm,0,@shader)=#VK_SUCCESS Or shader<>0 : ProcedureReturn 41 : EndIf
+      shaderWords[operand]=saved : refused=refused+1
+    EndIf
+    pos=pos+((shaderWords[pos] >> 16) & $FFFF)
+  Wend
+  PokeL(#REPORT+52,refused)
+  If refused<>3 : ProcedureReturn 42 : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Protected i.i, rc.i
+  For i=0 To 112 Step 4 : PokeL(#REPORT+i, 0) : Next
+  PokeL(#REPORT, $43535031)
+  rc = verifyAtomic()
+  PokeL(#REPORT+4, rc)
+  If device <> 0
+    If vkDeviceWaitIdle(device) <> #VK_SUCCESS
+      While 1 : delay(100) : Wend
+    EndIf
+  EndIf
+  If graphicsReady <> 0 : NeonShutdown() : EndIf
+  PokeL(#REPORT+60, $4353454E)
+  ProcedureReturn #REPORT
+EndProcedure
+
+DataSection
+verifierShader:
+  Data.l $07230203, $00010000, $0008000B, $00000020, $00000000, $00020011, $00000001, $0006000B
+  Data.l $00000001, $4C534C47, $6474732E, $3035342E, $00000000, $0003000E, $00000000, $00000001
+  Data.l $0006000F, $00000005, $00000004, $6E69616D, $00000000, $00000011, $00060010, $00000004
+  Data.l $00000011, $00000001, $00000001, $00000001, $00030003, $00000001, $00000136, $00040005
+  Data.l $00000004, $6E69616D, $00000000, $00040005, $00000008, $75736552, $0000746C, $00080006
+  Data.l $00000008, $00000000, $65707865, $64657463, $756F7247, $756F4370, $0000746E, $00060006
+  Data.l $00000008, $00000001, $506D756E, $65737361, $00000064, $00040005, $0000000A, $75736572
+  Data.l $0000746C, $00070005, $00000011, $4E5F6C67, $6F576D75, $72476B72, $7370756F, $00000000
+  Data.l $00030047, $00000008, $00000003, $00050048, $00000008, $00000000, $00000023, $00000000
+  Data.l $00040048, $00000008, $00000001, $00000017, $00050048, $00000008, $00000001, $00000023
+  Data.l $0000000C, $00040047, $0000000A, $00000021, $00000000, $00040047, $0000000A, $00000022
+  Data.l $00000000, $00040047, $00000011, $0000000B, $00000018, $00040047, $0000001F, $0000000B
+  Data.l $00000019, $00020013, $00000002, $00030021, $00000003, $00000002, $00040015, $00000006
+  Data.l $00000020, $00000000, $00040017, $00000007, $00000006, $00000003, $0004001E, $00000008
+  Data.l $00000007, $00000006, $00040020, $00000009, $00000002, $00000008, $0004003B, $00000009
+  Data.l $0000000A, $00000002, $00040015, $0000000B, $00000020, $00000001, $0004002B, $0000000B
+  Data.l $0000000C, $00000000, $00040020, $0000000D, $00000002, $00000007, $00040020, $00000010
+  Data.l $00000001, $00000007, $0004003B, $00000010, $00000011, $00000001, $00020014, $00000013
+  Data.l $00040017, $00000014, $00000013, $00000003, $0004002B, $0000000B, $00000019, $00000001
+  Data.l $00040020, $0000001A, $00000002, $00000006, $0004002B, $00000006, $0000001C, $00000001
+  Data.l $0004002B, $00000006, $0000001D, $00000000, $0006002C, $00000007, $0000001F, $0000001C
+  Data.l $0000001C, $0000001C, $00050036, $00000002, $00000004, $00000000, $00000003, $000200F8
+  Data.l $00000005, $00050041, $0000000D, $0000000E, $0000000A, $0000000C, $0004003D, $00000007
+  Data.l $0000000F, $0000000E, $0004003D, $00000007, $00000012, $00000011, $000500AA, $00000014
+  Data.l $00000015, $0000000F, $00000012, $0004009B, $00000013, $00000016, $00000015, $000300F7
+  Data.l $00000018, $00000000, $000400FA, $00000016, $00000017, $00000018, $000200F8, $00000017
+  Data.l $00050041, $0000001A, $0000001B, $0000000A, $00000019, $000700EA, $00000006, $0000001E
+  Data.l $0000001B, $0000001C, $0000001D, $0000001C, $000200F9, $00000018, $000200F8, $00000018
+  Data.l $000100FD, $00010038
+EndDataSection

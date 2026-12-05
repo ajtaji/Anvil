@@ -608,6 +608,8 @@ Structure AnvilVkBackendComputeJob Align #PB_Structure_AlignC
   outputBytes.i
   outputWrittenBytes.i
   groupsX.i
+  groupsY.i
+  groupsZ.i
   timeoutUs.i
 EndStructure
 

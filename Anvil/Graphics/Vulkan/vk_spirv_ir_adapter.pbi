@@ -17,11 +17,16 @@
 #AVK_CTYPE_RUNTIME = 7
 #AVK_CTYPE_POINTER = 8
 #AVK_CTYPE_FUNCTION = 9
+#AVK_CTYPE_BOOL = 10
 #AVK_CVALUE_POINTER = 1
 #AVK_CVALUE_INT = 2
 #AVK_CVALUE_FLOAT = 3
 #AVK_CVALUE_COMPOSITE = 4
 #AVK_CVALUE_META = 5
+#AVK_CVALUE_COUNT_VECTOR = 6
+#AVK_CVALUE_BUFFER_VECTOR = 7
+#AVK_CVALUE_EQUAL_VECTOR = 8
+#AVK_CVALUE_ALL_EQUAL = 9
 
 Structure AvkComputeSlot Align #PB_Structure_AlignC
   typeKind.i
@@ -89,6 +94,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
   Protected bound.i, words.i, pos.i, wc.i, op.i, dispatchOp.i, a.i, b.i, c.i, d.i
   Protected id.i, ty.i, elem.i, idx.i, member.i, current.i, base.i
   Protected scale.i, off.i, k.i, value.i, source.i, target.i, outputStep.i
+  Protected mergeLabel.i, bodyLabel.i, nextLabel.i, blockId.i, atomicSeen.i, needConditional.i
   Protected entryId.i, functionId.i, localSeen.i, entrySeen.i, modelSeen.i
   Protected capabilitySeen.i, functionSeen.i, labelSeen.i, returnSeen.i
   Protected functionEndSeen.i, inputVar.i, outputVar.i, builtinVar.i
@@ -152,7 +158,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
          EndIf
     ; Reject physical IDs before any table lookup. Bitwise condition operators
     ; below are eager, so a compound test alone is not an OOB guard.
-    If (op=#SpvOpExtInstImport) | (op=#SpvOpDecorate) | (op=#SpvOpMemberDecorate) | (op=#SpvOpName) | (op=#SpvOpMemberName) | (op=#SpvOpTypeVoid) | (op=#SpvOpTypeInt) | (op=#SpvOpTypeFloat) | (op=#SpvOpTypeVector) | (op=#SpvOpTypeStruct) | (op=#SpvOpTypeRuntimeArray) | (op=#SpvOpTypePointer) | (op=#SpvOpTypeFunction) | (op=#SpvOpLabel) | (op=#SpvOpExecutionMode)
+    If (op=#SpvOpExtInstImport) | (op=#SpvOpDecorate) | (op=#SpvOpMemberDecorate) | (op=#SpvOpName) | (op=#SpvOpMemberName) | (op=#SpvOpTypeVoid) | (op=#SpvOpTypeBool) | (op=#SpvOpTypeInt) | (op=#SpvOpTypeFloat) | (op=#SpvOpTypeVector) | (op=#SpvOpTypeStruct) | (op=#SpvOpTypeRuntimeArray) | (op=#SpvOpTypePointer) | (op=#SpvOpTypeFunction) | (op=#SpvOpLabel) | (op=#SpvOpExecutionMode)
       If Not avkComputeId(a,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
     EndIf
     If (op=#SpvOpEntryPoint) | (op=#SpvOpConstant) | (op=#SpvOpConstantComposite) | (op=#SpvOpVariable) | (op=#SpvOpFunction) | (op=#SpvOpAccessChain) | (op=#SpvOpLoad) | (op=#SpvOpCompositeExtract) | (op=#SpvOpIAdd) | (op=#SpvOpIMul) | (op=#SpvOpStore)
@@ -185,8 +191,14 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         If Not avkComputeId(avkComputeWord(*code,pos+k),bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
       Next
     EndIf
+    If nextLabel<>0 And op<>#SpvOpLabel : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    If needConditional And op<>#SpvOpBranchConditional : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    If op=#SpvOpIEqual Or op=#SpvOpAll Or op=#SpvOpAtomicIAdd
+      If wc<4 Or Not avkComputeId(a,bound) Or Not avkComputeId(b,bound) Or Not avkComputeId(c,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+      If Not labelSeen Or returnSeen Or avkComputeSlot(b)\valueKind Or avkComputeSlot(b)\typeKind : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    EndIf
     dispatchOp=op
-    If (op=#SpvOpTypeInt) | (op=#SpvOpTypeFloat) | (op=#SpvOpTypeVector) | (op=#SpvOpTypeStruct) | (op=#SpvOpTypeRuntimeArray) | (op=#SpvOpTypePointer) | (op=#SpvOpTypeFunction)
+    If (op=#SpvOpTypeBool) | (op=#SpvOpTypeInt) | (op=#SpvOpTypeFloat) | (op=#SpvOpTypeVector) | (op=#SpvOpTypeStruct) | (op=#SpvOpTypeRuntimeArray) | (op=#SpvOpTypePointer) | (op=#SpvOpTypeFunction)
       dispatchOp=#SpvOpTypeVoid
     EndIf
     If op=#SpvOpIMul
@@ -236,12 +248,14 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         entryId = b
         entrySeen = 1
       Case #SpvOpExecutionMode
-        If (wc <> 6) | (a <> entryId) | (b <> #SpvExecutionModeLocalSize) | (localSeen) | (c < 1) | (c > #ANVIL_COMPUTE_MAX_LOCAL_X) | (d <> 1) | (avkComputeWord(*code,pos+5) <> 1)
+        If wc <> 6 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        If (a <> entryId) | (b <> #SpvExecutionModeLocalSize) | (localSeen) | (c < 1) | (c > #ANVIL_COMPUTE_MAX_LOCAL_X) | (d < 1) | (d > 255) | (avkComputeWord(*code,pos+5) < 1) | (avkComputeWord(*code,pos+5) > 255)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
         *out\localX=c
         *out\localY=d
-        *out\localZ=1
+        *out\localZ=avkComputeWord(*code,pos+5)
+        If c*d* *out\localZ > 255 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
         localSeen=1
       Case #SpvOpSource
         If (functionSeen) | (wc < 3)
@@ -372,6 +386,9 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
             *slot\typeKind=#AVK_CTYPE_VOID
+          Case #SpvOpTypeBool
+            If wc<>2 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+            *slot\typeKind=#AVK_CTYPE_BOOL
           Case #SpvOpTypeInt
             If (wc <> 4) | (b <> 32) | (c > 1)
          ProcedureReturn #ANVIL_COMPUTE_ERR
@@ -390,7 +407,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
             If (wc <> 4) | (Not avkComputeId(b,bound)) | (c < 2) | (c > 4)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
-             If (avkComputeSlot(b)\typeKind <> #AVK_CTYPE_FLOAT) & (avkComputeSlot(b)\typeKind <> #AVK_CTYPE_UINT)
+             If (avkComputeSlot(b)\typeKind <> #AVK_CTYPE_FLOAT) & (avkComputeSlot(b)\typeKind <> #AVK_CTYPE_UINT) & (avkComputeSlot(b)\typeKind <> #AVK_CTYPE_BOOL)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
             *slot\typeKind=#AVK_CTYPE_VECTOR
@@ -473,7 +490,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
           EndIf
         Next
         If avkComputeSlot(b)\builtin=#SpvBuiltInWorkgroupSize
-          If (avkComputeSlot(c)\offset <> *out\localX) | (avkComputeSlot(d)\offset <> 1) | (avkComputeSlot(avkComputeWord(*code,pos+5))\offset <> 1)
+          If (avkComputeSlot(c)\offset <> *out\localX) | (avkComputeSlot(d)\offset <> *out\localY) | (avkComputeSlot(avkComputeWord(*code,pos+5))\offset <> *out\localZ)
             ProcedureReturn #ANVIL_COMPUTE_ERR
           EndIf
         ElseIf avkComputeSlot(b)\builtin >= 0
@@ -525,11 +542,11 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         functionType=d
         functionSeen=1
       Case #SpvOpLabel
-        If (wc <> 2) | (Not functionSeen) | (labelSeen) | (Not avkComputeId(a,bound)) | (avkComputeSlot(a)\valueKind <> 0) | (avkComputeSlot(a)\typeKind <> 0)
+        If (wc <> 2) | (Not functionSeen) | (returnSeen) | (labelSeen<>0 And nextLabel<>a) | (Not avkComputeId(a,bound)) | (avkComputeSlot(a)\valueKind <> 0) | (avkComputeSlot(a)\typeKind <> 0)
          ProcedureReturn #ANVIL_COMPUTE_ERR
          EndIf
         avkComputeSlot(a)\valueKind=#AVK_CVALUE_META
-        labelSeen=1
+        labelSeen=1 : blockId=a : nextLabel=0
       Case #SpvOpAccessChain
         If (wc < 5) | (Not labelSeen) | (returnSeen) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (Not avkComputeId(c,bound)) | (avkComputeSlot(b)\valueKind) | (avkComputeSlot(b)\typeKind) | (avkComputeSlot(a)\typeKind <> #AVK_CTYPE_POINTER) | (avkComputeSlot(c)\valueKind <> #AVK_CVALUE_POINTER)
           ProcedureReturn #ANVIL_COMPUTE_ERR
@@ -586,7 +603,16 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         If (wc <> 4) | (Not labelSeen) | (returnSeen) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (Not avkComputeId(c,bound)) | (avkComputeSlot(b)\valueKind) | (avkComputeSlot(b)\typeKind) | (avkComputeSlot(c)\valueKind <> #AVK_CVALUE_POINTER) | (avkComputeSlot(avkComputeSlot(c)\valueType)\elem <> a)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
-        If (avkComputeSlot(c)\base=builtinVar) & (avkComputeSlot(a)\typeKind=#AVK_CTYPE_UINT) & (avkComputeSlot(c)\offset=0) & (avkComputeSlot(c)\scale=0)
+        If avkComputeSlot(a)\typeKind=#AVK_CTYPE_VECTOR And avkComputeSlot(a)\count=3 And avkComputeSlot(avkComputeSlot(a)\elem)\typeKind=#AVK_CTYPE_UINT And avkComputeSlot(c)\scale=0
+          If c=builtinVar And avkComputeSlot(c)\builtin=#SpvBuiltInNumWorkgroups
+            avkComputeSlot(b)\valueKind=#AVK_CVALUE_COUNT_VECTOR
+          ElseIf avkComputeSlot(c)\base=inputVar
+            avkComputeSlot(b)\valueKind=#AVK_CVALUE_BUFFER_VECTOR
+            avkComputeSlot(b)\offset=avkComputeSlot(c)\offset
+          Else
+            ProcedureReturn #ANVIL_COMPUTE_ERR
+          EndIf
+        ElseIf (avkComputeSlot(c)\base=builtinVar) & (avkComputeSlot(builtinVar)\builtin=#SpvBuiltInGlobalInvocationId) & (avkComputeSlot(a)\typeKind=#AVK_CTYPE_UINT) & (avkComputeSlot(c)\offset=0) & (avkComputeSlot(c)\scale=0)
           avkComputeSlot(b)\valueKind=#AVK_CVALUE_INT
         avkComputeSlot(b)\scale=1
         avkComputeSlot(b)\offset=0
@@ -604,6 +630,42 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
         avkComputeSlot(b)\valueType=a
+      Case #SpvOpIEqual
+        If wc<>5 Or Not avkComputeId(d,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        If avkComputeSlot(a)\typeKind<>#AVK_CTYPE_VECTOR Or avkComputeSlot(a)\count<>3 Or avkComputeSlot(avkComputeSlot(a)\elem)\typeKind<>#AVK_CTYPE_BOOL Or avkComputeSlot(c)\valueType<>avkComputeSlot(d)\valueType : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        source=c : target=d
+        If avkComputeSlot(c)\valueKind=#AVK_CVALUE_COUNT_VECTOR : source=d : target=c : EndIf
+        If avkComputeSlot(source)\valueKind<>#AVK_CVALUE_BUFFER_VECTOR Or avkComputeSlot(target)\valueKind<>#AVK_CVALUE_COUNT_VECTOR : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        avkComputeSlot(b)\valueType=a : avkComputeSlot(b)\valueKind=#AVK_CVALUE_EQUAL_VECTOR
+        avkComputeSlot(b)\offset=avkComputeSlot(source)\offset
+      Case #SpvOpAll
+        If wc<>4 Or avkComputeSlot(a)\typeKind<>#AVK_CTYPE_BOOL Or avkComputeSlot(c)\valueKind<>#AVK_CVALUE_EQUAL_VECTOR Or avkComputeSlot(avkComputeSlot(c)\valueType)\elem<>a : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        avkComputeSlot(b)\valueType=a : avkComputeSlot(b)\valueKind=#AVK_CVALUE_ALL_EQUAL
+        avkComputeSlot(b)\offset=avkComputeSlot(c)\offset
+      Case #SpvOpSelectionMerge
+        If wc<>3 Or Not labelSeen Or returnSeen Or mergeLabel<>0 Or b<>0 Or Not avkComputeId(a,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        mergeLabel=a : needConditional=1
+      Case #SpvOpBranchConditional
+        If wc<>4 Or Not needConditional Or Not avkComputeId(a,bound) Or Not avkComputeId(b,bound) Or Not avkComputeId(c,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        If avkComputeSlot(a)\valueKind<>#AVK_CVALUE_ALL_EQUAL Or b=c Or (b<>mergeLabel And c<>mergeLabel) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        bodyLabel=b
+        If b=mergeLabel : bodyLabel=c : *out\atomicOnMismatch=1 : EndIf
+        *out\comparisonOffset=avkComputeSlot(a)\offset
+        nextLabel=bodyLabel : needConditional=0
+      Case #SpvOpAtomicIAdd
+        If wc<>7 Or bodyLabel=0 Or blockId<>bodyLabel Or atomicSeen Or avkComputeSlot(a)\typeKind<>#AVK_CTYPE_UINT : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        For k=4 To 6
+          id=avkComputeWord(*code,pos+k)
+          If Not avkComputeId(id,bound) : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+          If avkComputeSlot(id)\valueKind<>#AVK_CVALUE_INT Or avkComputeSlot(id)\scale<>0 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        Next
+        If avkComputeSlot(d)\offset<>1 Or avkComputeSlot(avkComputeWord(*code,pos+5))\offset<>0 Or avkComputeSlot(id)\valueType<>a : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        If avkComputeSlot(c)\valueKind<>#AVK_CVALUE_POINTER Or avkComputeSlot(c)\base<>inputVar Or avkComputeSlot(c)\scale<>0 Or avkComputeSlot(avkComputeSlot(c)\valueType)\elem<>a : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        *out\atomicOffset=avkComputeSlot(c)\offset : *out\atomicAddend=avkComputeSlot(id)\offset
+        avkComputeSlot(b)\valueKind=#AVK_CVALUE_META : avkComputeSlot(b)\valueType=a : atomicSeen=1
+      Case #SpvOpBranch
+        If wc<>2 Or Not atomicSeen Or blockId<>bodyLabel Or a<>mergeLabel : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+        nextLabel=mergeLabel
       Case #SpvOpCompositeExtract
         If (wc <> 5) | (Not labelSeen) | (returnSeen) | (Not avkComputeId(a,bound)) | (Not avkComputeId(b,bound)) | (Not avkComputeId(c,bound)) | (avkComputeSlot(b)\valueKind) | (avkComputeSlot(b)\typeKind) | (avkComputeSlot(c)\valueKind <> #AVK_CVALUE_COMPOSITE) | (avkComputeSlot(c)\sourceKind <> #ANVIL_COMPUTE_SOURCE_INPUT)
           ProcedureReturn #ANVIL_COMPUTE_ERR
@@ -696,7 +758,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
     EndSelect
     pos=pos+wc
   Wend
-  If (Not capabilitySeen) | (Not modelSeen) | (Not entrySeen) | (Not localSeen) | (Not functionEndSeen) | (storeCount < 1) | (outputStep <> storeCount * 4) | (builtinVar=0)
+  If (Not capabilitySeen) | (Not modelSeen) | (Not entrySeen) | (Not localSeen) | (Not functionEndSeen) | ((Not atomicSeen) And (storeCount < 1)) | (outputStep <> storeCount * 4) | (builtinVar=0)
     ProcedureReturn #ANVIL_COMPUTE_ERR
   EndIf
   ; Resolve descriptor variables independently of physical IDs.
@@ -745,7 +807,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
     If (avkComputeSlot(id)\valueKind=#AVK_CVALUE_POINTER) & (avkComputeSlot(id)\base=id)
       ty=avkComputeSlot(avkComputeSlot(id)\valueType)\elem
       If id=builtinVar
-        If (avkComputeSlot(id)\builtin <> #SpvBuiltInGlobalInvocationId) | (avkComputeSlot(avkComputeSlot(id)\valueType)\storage <> #SpvStorageClassInput) | (avkComputeSlot(ty)\typeKind <> #AVK_CTYPE_VECTOR) | (avkComputeSlot(ty)\count <> 3) | (avkComputeSlot(avkComputeSlot(ty)\elem)\typeKind <> #AVK_CTYPE_UINT)
+        If ((avkComputeSlot(id)\builtin <> #SpvBuiltInGlobalInvocationId) And (avkComputeSlot(id)\builtin <> #SpvBuiltInNumWorkgroups)) | (avkComputeSlot(avkComputeSlot(id)\valueType)\storage <> #SpvStorageClassInput) | (avkComputeSlot(ty)\typeKind <> #AVK_CTYPE_VECTOR) | (avkComputeSlot(ty)\count <> 3) | (avkComputeSlot(avkComputeSlot(ty)\elem)\typeKind <> #AVK_CTYPE_UINT)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
       ElseIf (avkComputeSlot(id)\binding=0) & (avkComputeSlot(id)\descriptorSet=0)
@@ -765,6 +827,14 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
       EndIf
     EndIf
   Next
+  If mergeLabel<>0 Or atomicSeen
+    If Not atomicSeen Or blockId<>mergeLabel Or storeCount<>0 Or inputVar=0 Or outputVar<>0 Or avkComputeSlot(inputType)\bufferBlock=0 Or avkComputeSlot(builtinVar)\builtin<>#SpvBuiltInNumWorkgroups : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    If avkComputeSlot(inputType)\nonReadable Or avkComputeSlot(inputType)\nonWritable Or avkComputeSlot(inputVar)\nonReadable Or avkComputeSlot(inputVar)\nonWritable : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    *out\conditionalAtomic=1 : *out\valid=1
+    If avkComputeValidAtomic(*out)=0 : *out\valid=0 : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
+    ProcedureReturn 0
+  EndIf
+  If *out\localY<>1 Or *out\localZ<>1 Or avkComputeSlot(builtinVar)\builtin<>#SpvBuiltInGlobalInvocationId : ProcedureReturn #ANVIL_COMPUTE_ERR : EndIf
   ; Loads and stores above prove access direction independently of optional
   ; qualifiers. A decoration that forbids the actual access is incompatible.
   If (inputVar=0) | (outputVar=0) | avkComputeSlot(inputVar)\nonReadable | avkComputeSlot(inputType)\nonReadable | avkComputeSlot(inputRecord)\nonReadable | avkComputeSlot(outputVar)\nonWritable | avkComputeSlot(outputType)\nonWritable

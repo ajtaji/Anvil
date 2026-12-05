@@ -809,6 +809,19 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   *out\outputWrittenBytes = 0 : *out\groupsX = 0 : *out\items = 0
   d = avkDevSlot(device)
   If d = 0 Or *ir = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkComputeValidAtomic(*ir)
+    If groupsX<1 Or groupsX>65535 Or groupsY<1 Or groupsY>65535 Or groupsZ<1 Or groupsZ>65535 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If groupsX*groupsY*groupsZ>65535 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If AnvilVkDescriptorSetDeviceSlot(set)<>d Or AnvilVkDescriptorSetSchemaCount(set)<>1 Or AnvilVkDescriptorSetSchemaType(set,0)<>#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or (AnvilVkDescriptorSetSchemaStages(set,0) & #VK_SHADER_STAGE_COMPUTE_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    inputBuffer=AnvilVkDescriptorSetStorageBuffer(set,0)
+    inputOffset=AnvilVkDescriptorSetStorageOffset(set,0) : inputRange=AnvilVkDescriptorSetStorageRange(set,0)
+    If inputRange < *ir\comparisonOffset+12 Or inputRange < *ir\atomicOffset+4 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If avkTransferBufferResolve(inputBuffer,d,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,inputOffset,inputRange,@inputBase)=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    *out\inputBase=inputBase+*ir\comparisonOffset : *out\inputBytes=12
+    *out\outputBase=inputBase+*ir\atomicOffset : *out\outputBytes=4 : *out\outputWrittenBytes=4
+    *out\groupsX=groupsX : *out\items=groupsX*groupsY*groupsZ* *ir\localX* *ir\localY* *ir\localZ
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   If avkComputeValidStorageTransform(*ir) = 0
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
@@ -827,7 +840,7 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   outputNeed = items * *ir\storeCount * 4
   If AnvilVkDescriptorSetDeviceSlot(set) <> d Or AnvilVkDescriptorSetSchemaCount(set) <> 2 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   For k = 0 To 1
-    If AnvilVkDescriptorSetSchemaType(set, k) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or AnvilVkDescriptorSetSchemaStages(set, k) <> #VK_SHADER_STAGE_COMPUTE_BIT
+    If AnvilVkDescriptorSetSchemaType(set, k) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or (AnvilVkDescriptorSetSchemaStages(set, k) & #VK_SHADER_STAGE_COMPUTE_BIT) = 0
       ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
     EndIf
   Next
@@ -863,7 +876,7 @@ EndProcedure
 
 ; Re-resolve the recorded compute handles and descriptors at the submission
 ; boundary. The queue captures these slots before committing a flight.
-Procedure.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i, *out.AnvilVkComputeFlightPlan)
+Procedure.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i, groupsY.i, groupsZ.i, *out.AnvilVkComputeFlightPlan)
   Define p.i, ds.i, inputBuf.i, outputBuf.i, rc.i
   Define plan.AnvilVkComputeBindingPlan
   If *out = 0 Or deviceSlot < 1 Or deviceSlot > #ANVIL_VK_MAX_DEVICES : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -875,16 +888,16 @@ Procedure.i avkComputeFlightPreflight(deviceSlot.i, pipeline.i, set.i, groupsX.i
   EndIf
   ; An empty indirect dispatch still references the recorded pipeline and set.
   If groupsX = 0 : ProcedureReturn #VK_SUCCESS : EndIf
-  rc = AnvilVkComputeBindingPreflight(avkToken(#ANVIL_VK_TYPE_DEVICE, deviceSlot, avkDevGen[deviceSlot]), @avkPipeComputeIr[p], set, groupsX, 1, 1, @plan)
+  rc = AnvilVkComputeBindingPreflight(avkToken(#ANVIL_VK_TYPE_DEVICE, deviceSlot, avkDevGen[deviceSlot]), @avkPipeComputeIr[p], set, groupsX, groupsY, groupsZ, @plan)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   inputBuf = avkBufSlot(AnvilVkDescriptorSetStorageBuffer(set, 0))
-  outputBuf = avkBufSlot(AnvilVkDescriptorSetStorageBuffer(set, 1))
+  outputBuf = avkBufSlot(AnvilVkDescriptorSetStorageBuffer(set, avkPipeComputeIr[p]\outputBinding))
   If inputBuf = 0 Or outputBuf = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkBufMemSlot[inputBuf] = 0 Or avkBufMemSlot[outputBuf] = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   *out\pipelineSlot = p : *out\setSlot = ds
   *out\inputBufferSlot = inputBuf : *out\outputBufferSlot = outputBuf
   *out\inputBuffer = AnvilVkDescriptorSetStorageBuffer(set, 0)
-  *out\outputBuffer = AnvilVkDescriptorSetStorageBuffer(set, 1)
+  *out\outputBuffer = AnvilVkDescriptorSetStorageBuffer(set, avkPipeComputeIr[p]\outputBinding)
   *out\inputMemorySlot = avkBufMemSlot[inputBuf] : *out\outputMemorySlot = avkBufMemSlot[outputBuf]
   *out\inputBase = plan\inputBase : *out\inputBytes = plan\inputBytes
   *out\outputBase = plan\outputBase : *out\outputBytes = plan\outputBytes
@@ -2511,12 +2524,12 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
   lay = avkLaySlot(*ci\layout)
   If lay = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkLayDev[lay] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] <> 2 Or avkLayPushBytes[lay] <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines requires set zero with exactly two storage buffers and no push constants.")
+  If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] <> *ir\outputBinding+1 Or avkLayPushBytes[lay] <> 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Compute pipeline layout must cover the shader storage bindings in set zero.")
   EndIf
-  For k = 0 To 1
-    If avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> #VK_SHADER_STAGE_COMPUTE_BIT
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines requires compute-stage storage buffers at bindings zero and one.")
+  For k = 0 To *ir\outputBinding
+    If avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or (avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] & #VK_SHADER_STAGE_COMPUTE_BIT) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines requires compute-stage storage buffers at each accessed binding.")
     EndIf
   Next
   If avkBackendComputeCanLower(*ir) = 0
@@ -2531,10 +2544,10 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
     k = k + 1
   Wend
   avkPipeDev[s] = d : avkPipeKind[s] = 1
-  avkPipeSetCount[s] = 1 : avkPipeBindingCount[s] = 2 : avkPipePushBytes[s] = 0
-  For k = 0 To 1
+  avkPipeSetCount[s] = 1 : avkPipeBindingCount[s] = avkLayBindingCount[lay] : avkPipePushBytes[s] = 0
+  For k = 0 To *ir\outputBinding
     avkPipeBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-    avkPipeBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = #VK_SHADER_STAGE_COMPUTE_BIT
+    avkPipeBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
   Next
   avkPipeCodeMem[s] = 0 : avkPipeCodeBase[s] = 0 : avkPipeCodeBytes[s] = 0
   avkPipeGen[s] = avkNextGen(avkPipeGen[s])
@@ -2969,13 +2982,13 @@ Procedure AnvilVkCmdBindComputeDescriptorSet(commandBuffer.i, layout.i, set.i)
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "compute pipeline layout belongs to another device.")
     ProcedureReturn
   EndIf
-  If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] <> 2 Or avkLayPushBytes[lay] <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "compute descriptor bind requires the exact two-storage set-zero layout.")
+  If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] < 1 Or avkLayBindingCount[lay] > 2 Or avkLayPushBytes[lay] <> 0
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "compute descriptor bind requires the storage bindings in set zero.")
     ProcedureReturn
   EndIf
-  For k = 0 To 1
-    If avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> #VK_SHADER_STAGE_COMPUTE_BIT
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "compute descriptor bind requires compute-stage storage bindings zero and one.")
+  For k = 0 To avkLayBindingCount[lay]-1
+    If avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or (avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k] & #VK_SHADER_STAGE_COMPUTE_BIT) = 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "compute descriptor bind requires compute-stage storage bindings.")
       ProcedureReturn
     EndIf
   Next
@@ -3044,11 +3057,12 @@ Procedure avkRecordComputeDispatch(commandBuffer.i, groupsX.i, groupsY.i, groups
   EndIf
   avkCbComputeRecordPipe[c] = avkCbComputePipe[c]
   avkCbComputeRecordSet[c] = avkCbComputeSet[c]
+  avkCbComputeGroupsY[c] = groupsY : avkCbComputeGroupsZ[c] = groupsZ
   avkCbComputeGroupsX[c] = plan\groupsX : avkCbComputeItems[c] = plan\items
   avkCbComputeInputBase[c] = plan\inputBase : avkCbComputeInputBytes[c] = plan\inputBytes
   avkCbComputeInputBuffer[c] = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], 0)
   avkCbComputeOutputBase[c] = plan\outputBase : avkCbComputeOutputBytes[c] = plan\outputBytes
-  avkCbComputeOutputBuffer[c] = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], 1)
+  avkCbComputeOutputBuffer[c] = AnvilVkDescriptorSetStorageBuffer(avkCbComputeSet[c], avkPipeComputeIr[p]\outputBinding)
   avkCbComputeOutputWrittenBytes[c] = plan\outputWrittenBytes
   avkCbComputeRecorded[c] = 1
 EndProcedure

@@ -7,6 +7,51 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Conditional compute atomics on Pi 4
+
+The V3D compute pipeline runs the pinned CTS indirect-dispatch verifier. Its
+shader loads an expected workgroup count from a storage buffer, compares all
+three components with `NumWorkgroups`, and conditionally increments a coherent
+32-bit counter. The lowering uses the typed SPIR-V operands for the storage
+offsets, comparison, branch targets and addend. The TMU executes the atomic
+operation for each active invocation.
+
+The following fenced results came from signed RAM payloads on build 521.
+Each counter started at 19. The mismatch column gives the results of three
+separate submissions changing only X, Y or Z. All six submissions verified
+the neighboring guards. The first dispatch was direct. The following five
+reused one indirect command buffer.
+
+| Capture | Local size | 2 × 3 × 5 | X / Y / Z mismatch | 1 × 2 × 3 | Zero Z |
+| --- | --- | ---: | --- | ---: | ---: |
+| [79](evidence/pi4-conditional-atomic-20261204/local-111.bin) | 1 × 1 × 1 | 49 | 19 / 19 / 19 | 25 | 19 |
+| [75](evidence/pi4-conditional-atomic-20261204/local-231.bin) | 2 × 3 × 1 | 199 | 19 / 19 / 19 | 55 | 19 |
+| [76](evidence/pi4-conditional-atomic-20261204/local-312.bin) | 3 × 1 × 2 | 199 | 19 / 19 / 19 | 55 | 19 |
+| [77](evidence/pi4-conditional-atomic-20261204/reversed.bin) | 2 × 3 × 1, add 3 on mismatch | 19 | 559 / 559 / 559 | 19 | 19 |
+
+Capture 77 reversed the comparison operands, put the counter at byte 0 and
+the vector at byte 16, and exchanged the branch destinations. All four
+modules passed Vulkan 1.0 SPIR-V validation. The binary of the independent
+variant is [retained here](evidence/pi4-conditional-atomic-20261204/reversed.spv).
+Each nonempty dispatch advanced the hardware completion counter once. Empty
+dispatches signalled their fences with no GPU job. Capture 79 also rejected
+a shortened descriptor range before launch and three invalid or unsupported
+shader operands. Capture 78 repeated the twenty local-size dispatches and
+the coherent GPU-to-GPU tests with the seven-word projection shader.
+[Projection report](evidence/pi4-conditional-atomic-20261204/projection.bin).
+
+This proves the verifier shader and these command sequences on the physical
+GPU. The upstream indirect-dispatch case group still needs full host-to-board
+execution. The query transport covers device queries, allocations and samplers.
+Multiple dispatches in one command buffer and the separate argument-generation
+shader are open. Y and Z device limits still describe the narrower projection
+path. Core command coverage is 108 of 137.
+
+Capture 80 reran 190 upstream device and format cases. All outcomes matched
+capture 68, with 137 passes and 53 failures. Both ends counted 209 requests,
+including 189 format queries. [CTS log](evidence/pi4-conditional-atomic-20261204/results.qpa.gz)
+and [board counters](evidence/pi4-conditional-atomic-20261204/queries.bin).
+
 ## Compute storage visibility
 
 For the supported storage-buffer projection shaders, Anvil checks loads and
@@ -35,8 +80,7 @@ and [seven-word report](evidence/pi4-compute-storage-20261204/wide.bin).
 
 In capture 71 the unchanged upstream indirect-dispatch verification shader
 passed the coherent member decoration and stopped at `OpTypeBool`, word 142.
-The module returned -20005. The shader still requires boolean vectors,
-conditional execution and atomic addition before it can run.
+The module returned -20005. Capture 79 above subsequently ran this module.
 [Shader creation report](evidence/pi4-compute-storage-20261204/cts-verifier.bin).
 
 ## Installed Pi 4 build 521
