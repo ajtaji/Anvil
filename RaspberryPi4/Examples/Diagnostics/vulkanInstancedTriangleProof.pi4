@@ -11,7 +11,7 @@ XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
 XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
-CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant) Or Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   #DSP_DMA_LINKED = 1
 CompilerElse
   #DSP_DMA_LINKED = 0
@@ -264,6 +264,9 @@ Procedure.i vipFinish(status.i, detail.i)
     vipPut(42, idle)
     If idle <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT, idle) : EndIf
   EndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  If vipQueryPool : vkDestroyQueryPool(vipDev,vipQueryPool,0) : EndIf
+CompilerEndIf
   If vipFence <> 0 : vkDestroyFence(vipDev, vipFence, 0) : EndIf
 CompilerIf Defined(VIP_LINES, #PB_Constant)
   If vipLineList : vkDestroyPipeline(vipDev,vipLineList,0) : EndIf
@@ -344,7 +347,7 @@ CompilerEndIf
   NeonSurfaceMapSpan(#VIP_SURFACE_BYTES + #VIP_WINDOW_BYTES)
   If NeonInit() <> #NEON_OK : ProcedureReturn vipFinish(#VIP_ERR_SETUP, Neon_Error()) : EndIf
   vipNeon = 1
-CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant) Or Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
   If DmaSetScratch((@vipDiscardScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds(#VIP_SURFACE,#VIP_SURFACE_BYTES)=0 Or DmaInit()=0
     ProcedureReturn vipFinish(#VIP_ERR_SETUP,-1)
   EndIf
@@ -837,7 +840,18 @@ CompilerEndIf
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
   vipOffsets[0] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES
 CompilerEndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  Define queryInfo.VkQueryPoolCreateInfo
+  queryInfo\sType=#VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO : queryInfo\queryType=#VK_QUERY_TYPE_OCCLUSION : queryInfo\queryCount=17
+  rc=vkCreateQueryPool(vipDev,@queryInfo,0,@vipQueryPool)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  vkCmdResetQueryPool(vipCmd,vipQueryPool,0,17)
+CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  vkCmdBeginQuery(vipCmd,vipQueryPool,15,0) : vkCmdEndQuery(vipCmd,vipQueryPool,15)
+  vkCmdBeginQuery(vipCmd,vipQueryPool,16,0)
+CompilerEndIf
 CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   constants[0]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
   constants[0]=0
@@ -930,6 +944,9 @@ CompilerEndIf
 CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
   vipPackedDepthRects()
 CompilerEndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  vkCmdEndQuery(vipCmd,vipQueryPool,16)
+CompilerEndIf
   vkCmdEndRenderPass(vipCmd)
   rc = vkEndCommandBuffer(vipCmd)
   vipPut(40, AnvilVkCommandBufferFailureText(vipCmd))
@@ -974,6 +991,13 @@ CompilerEndIf
   fenceHandle = vipFence
   rc = vkWaitForFences(vipDev, 1, @fenceHandle, 1, 2000000000)
   If rc <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT, rc) : EndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  Dim queryRows.i[4]
+  rc=vkGetQueryPoolResults(vipDev,vipQueryPool,15,2,32,@queryRows[0],16,#VK_QUERY_RESULT_64_BIT | #VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_WAIT,rc) : EndIf
+  vipPut(44,queryRows[0]) : vipPut(45,queryRows[2])
+  If queryRows[0]<>0 Or queryRows[1]=0 Or queryRows[2]=0 Or queryRows[3]=0 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,queryRows[2]) : EndIf
+CompilerEndIf
   vipPut(2, 7)
   vipPut(29, V3dBinJobs()) : vipPut(31, V3dRenderJobs())
   vipPut(33, V3dMmuFaultsNow()) : vipPut(35, V3dBinOomCount())

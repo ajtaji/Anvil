@@ -24,7 +24,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected eventInfo.VkEventCreateInfo
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If (op>=48 And op<=53) Or op=58 Or op=126 Or op=131 Or op=134 Or op=135 Or op=137 Or (op>=122 And op<=124)
+  If (op>=48 And op<=53) Or op=58 Or op=126 Or op=131 Or op=134 Or op=135 Or (op>=137 And op<=139) Or (op>=122 And op<=124)
     c=avkCommandHandle(token)
     If c=0 Or avkPoolDev[avkHandlePool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
   ElseIf op=56 Or op=115 Or op=125 Or op=130
@@ -36,7 +36,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
     Case 32,34,36,38,40,45,49,54,55,114 To 121,126,128,129 : total=1
-    Case 31,41,42,44,50,52,93,122,123,127 : total=2
+    Case 31,41,42,44,50,52,93,122,123,127,139 : total=2
     Case 47
       If n<2 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
@@ -62,7 +62,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 132,136 : total=4
     Case 133 : total=1
     Case 137 : total=7
-    Case 58,134,135 : total=3
+    Case 58,134,135,138 : total=3
     Case 39
       If n<2 Or n>28 Or (n & 1) : ProcedureReturn -1 : EndIf
       total=n
@@ -212,6 +212,8 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       For i=0 To bytes-1 Step 8 : PokeI(out+i,0) : Next
       rc=vkGetQueryPoolResults(token,PeekI(data),PeekL(data+8),queryCount,bytes,out,rowBytes,queryFlags)
       If bytes=8 : obj=PeekI(out) : EndIf
+    Case 138 : vkCmdBeginQuery(token,PeekI(data),PeekL(data+8),PeekL(data+16))
+    Case 139 : vkCmdEndQuery(token,PeekI(data),PeekL(data+8))
     Case 137 : vkCmdCopyQueryPoolResults(token,PeekI(data),PeekL(data+8),PeekL(data+16),PeekI(data+24),PeekI(data+32),PeekI(data+40),PeekL(data+48))
     Case 131 : vkCmdExecuteCommands(token,n,data)
     Case 49 : rc=vkEndCommandBuffer(token)

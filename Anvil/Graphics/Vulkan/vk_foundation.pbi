@@ -273,6 +273,7 @@ EndProcedure
 #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER = $800000000000
 #ANVIL_VK_CAP_TIMESTAMP = $1000000000000
 #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET = $2000000000000
+#ANVIL_VK_CAP_OCCLUSION = $4000000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -627,6 +628,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   clearRectAspects.l
   clearRectStencil.l
   stencil.AnvilVkStencilState
+  occlusionCounter.i   ; GPU address, or zero when sample counting is disabled
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`

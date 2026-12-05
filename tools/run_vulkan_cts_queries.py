@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -149,6 +149,10 @@ def main():
         cases = ["dEQP-VK.api.object_management.single." + name for name in (
             "descriptor_set_layout_empty", "descriptor_set_layout_single", "pipeline_layout_empty",
             "pipeline_layout_single", "descriptor_pool", "descriptor_pool_free_descriptor_set", "descriptor_set")]
+    elif args.suite == "occlusion":
+        cases = [f"dEQP-VK.api.object_management.{group}.query_pool" for group in
+                 ("single", "multiple_unique_resources", "multiple_shared_resources")]
+        cases.append("dEQP-VK.query_pool.occlusion_query.basic_conservative")
     elif args.suite == "timestamp-misc":
         cases = ["dEQP-VK.pipeline.timestamp.misc_tests." + name for name in (
             "timestamp_only", "two_cmd_buffers_primary", "two_cmd_buffers_secondary")]
@@ -214,7 +218,7 @@ def main():
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
     env = dict(os.environ, ANVIL_CTS_BOARD=str(args.board),
                LD_LIBRARY_PATH=os.pathsep.join(filter(None, (str(lib.parent), os.environ.get("LD_LIBRARY_PATH")))))
-    if args.suite == "clears":
+    if args.suite in ("clears", "occlusion"):
         env["ANVIL_CTS_FRAME_COMPLETIONS"] = "1"
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
@@ -279,6 +283,11 @@ def main():
                          r"11 submits, 11 fence waits$", console_text, re.MULTILINE):
             raise ValueError("buffer transfer qualification requires eleven submitted and fenced command buffers")
         print(calls.group(0))
+    if args.suite == "occlusion" and counts["Pass"] == len(cases):
+        frames = re.search(r"^Anvil V3D frame completions: (\d+) bin, (\d+) render$", console_text, re.MULTILINE)
+        if not frames or min(map(int, frames.groups())) == 0:
+            raise ValueError("the occlusion draw requires completed binning and rendering")
+        print(frames.group(0))
     if args.suite == "clears" and counts["Pass"]:
         frames = re.search(r"^Anvil V3D frame completions: (\d+) bin, (\d+) render$", console_text, re.MULTILINE)
         jobs = 2 if args.clear_kind == "image" else 1

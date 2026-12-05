@@ -178,6 +178,12 @@ EndProcedure
 
 Procedure.i V3dCfgBitsWord(a.i,b.i,c.i,d.i) : ProcedureReturn 3 | (d << 12) : EndProcedure
 Procedure V3dClClipperXyScaling(a.i,b.i) : gateViewportScale = gateViewportScale + 1 : gateScaleX = a : gateScaleY = b : EndProcedure
+Global queryChanges.i
+Global Dim gateCounters.i[4]
+Procedure V3dClOcclusionQueryCounter(addr.i)
+  If queryChanges<4 : gateCounters[queryChanges]=addr : EndIf
+  queryChanges=queryChanges+1
+EndProcedure
 Procedure V3dClClipWindow(a.i,b.i,c.i,d.i)
   gateClip=gateClip+1 : gateClipX=a : gateClipY=b : gateClipW=c : gateClipH=d
 EndProcedure
@@ -318,6 +324,7 @@ Global atlas.AnvilVkBackendSampledImage
 
 Procedure Put(k.i,v.i) : PokeI(#OUT + k*8,v) : EndProcedure
 Procedure ResetObs()
+  queryChanges=0
   gateAlloc=0 : gateFree=0 : gateRebind=0 : gateBegin=0 : gateEnd=0
   gateCache=0 : gateSlotCache=0 : gateVertexCache=0
   gateCacheBatchOpen=0 : gateCacheBatchRanges=0 : gateCacheBatchBarriers=0
@@ -332,6 +339,7 @@ EndProcedure
 Procedure Fill(n.i, mask.i)
   Define i.i
   While i<n
+    draws[i]\occlusionCounter=0
     binds[i]\base=$02200000 : binds[i]\stride=16
     draws[i]\pipeline=1 : draws[i]\targetBase=$02000000 : draws[i]\targetBytes=$10000
     draws[i]\width=64 : draws[i]\height=64 : draws[i]\pitch=256 : draws[i]\clearBgra=$FF112233
@@ -532,5 +540,15 @@ Procedure.i Main()
   Put(159,rc) : Put(160,gateBegin) : Put(161,gateAlloc)
   gateTopology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
   gateDynamicViewport=0
+  Fill(4,1)
+  draws[0]\occlusionCounter=$0220103C : draws[1]\occlusionCounter=$0220103C
+  draws[2]\occlusionCounter=$02201400
+  Define queriedBytes.i=avkV3dListPacketBytes(@list)
+  ResetObs() : rc=avkBackendSubmitDraw(@list)
+  Put(162,rc) : Put(163,queryChanges) : Put(164,gateCounters[0]) : Put(165,gateCounters[1]) : Put(166,gateCounters[2])
+  Fill(4,1) : Put(167,queriedBytes-avkV3dListPacketBytes(@list))
+  draws[0]\occlusionCounter=$02201040
+  ResetObs() : rc=avkBackendSubmitDraw(@list)
+  Put(168,rc) : Put(169,gateBegin) : Put(170,gateAlloc)
   ProcedureReturn #OUT
 EndProcedure

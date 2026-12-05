@@ -55,7 +55,7 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
     avkOpBufferPitch[dst]=avkOpBufferPitch[src]
     avkOpRows[dst]=avkOpRows[src]
     Select kind
-      Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES
+      Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES,#ANVIL_VK_OP_BEGIN_QUERY,#ANVIL_VK_OP_END_QUERY
         avkCopyRecordedData(@avkQueryOp[dst],@avkQueryOp[src],SizeOf(AnvilVkQueryCommand))
       Case #ANVIL_VK_OP_DISPATCH
         avkCopyRecordedData(@avkDispatch[dst],@avkDispatch[src],SizeOf(AnvilVkRecordedCompute))
@@ -88,6 +88,10 @@ Procedure avkExecuteSecondaries(commandBuffer.i,count.i,*buffers)
   If parent=0 : ProcedureReturn : EndIf
   If avkCmdState[parent]<>#ANVIL_VK_CB_RECORDING Or avkCmdLevel[parent]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY
     avkCbFail(parent,#ANVIL_VK_ERR_STATE,"vkCmdExecuteCommands requires a recording primary command buffer.")
+    ProcedureReturn
+  EndIf
+  If avkCbQueryPool[parent]
+    avkCbFail(parent,#VK_ERROR_FEATURE_NOT_PRESENT,"This device does not support inherited occlusion queries.")
     ProcedureReturn
   EndIf
   If avkCbRpActive[parent] And avkCbSecondaryContents[parent]=0

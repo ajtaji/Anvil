@@ -7,6 +7,12 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Occlusion queries
+
+The Pi 4 candidate records begin and end commands on primary and secondary command buffers. Draws select the V3D 4.2 sample counter, and query results become available after rendering completes. The physical diagnostic checks an empty query and a visible draw using counters 15 and 16. Use the instanced triangle report checker with --occlusion and the CTS runner with --suite occlusion. Precise and inherited query features remain disabled.
+
+Three upstream CTS 1.1.3.0 occlusion pool creation cases passed against the AArch64 endpoint on the laptop. The basic conservative draw case reached shader module creation and stopped at the gl_PointSize store. Desktop lavapipe measured 0 and 784 samples using the diagnostic's shaders and vertex data. The candidate emitted packet 92 for the visible draw. Physical counter measurements are pending.
+
 ## Buffer views and texel descriptors
 
 The shared driver creates generation-checked views of bound buffers and accepts uniform and storage texel descriptors. The view limit is 65,536 texels with four-byte offset alignment. Both pinned CTS releases passed the six RGBA8 object-management cases against the AArch64 endpoint on the laptop. Shader reads and writes through these descriptors and physical qualification remain open. The three CTS 1.1.3.0 buffer-view access cases create their R32_UINT color attachment and buffer view. All three stop at fragment shader module creation because the shader uses the SampledBuffer capability for a uniform texel fetch indexed by gl_FragCoord.x.

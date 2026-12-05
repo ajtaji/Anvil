@@ -256,6 +256,16 @@ VKAPI_ATTR void VKAPI_CALL vkCmdResetQueryPool(VkCommandBuffer cmd, VkQueryPool 
     compute_call(RESET_QUERIES, TOKEN(cmd), NULL, 0, WORDS(TOKEN(pool), first, count));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdBeginQuery(VkCommandBuffer cmd, VkQueryPool pool, uint32_t query, VkQueryControlFlags flags)
+{
+    compute_call(BEGIN_QUERY, TOKEN(cmd), NULL, 0, WORDS(TOKEN(pool), query, flags));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdEndQuery(VkCommandBuffer cmd, VkQueryPool pool, uint32_t query)
+{
+    compute_call(END_QUERY, TOKEN(cmd), NULL, 0, WORDS(TOKEN(pool), query));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdWriteTimestamp(VkCommandBuffer cmd, VkPipelineStageFlagBits stage, VkQueryPool pool, uint32_t query)
 {
     compute_call(WRITE_TIMESTAMP, TOKEN(cmd), NULL, 0, WORDS(stage, TOKEN(pool), query));
@@ -294,7 +304,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice device, VkQueryPoo
             uint8_t *dst = (uint8_t *)data + (pos + i) * stride;
             uint64_t available = 0;
             memcpy(&available, src + width, width);
-            if (available)
+            if (available || (flags & VK_QUERY_RESULT_PARTIAL_BIT))
                 memcpy(dst, src, width);
             if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
                 memcpy(dst + width, src + width, width);
@@ -642,6 +652,8 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkCreateQueryPool); \
     RESOLVE(vkDestroyQueryPool); \
     RESOLVE(vkCmdResetQueryPool); \
+    RESOLVE(vkCmdBeginQuery); \
+    RESOLVE(vkCmdEndQuery); \
     RESOLVE(vkCmdWriteTimestamp); \
     RESOLVE(vkCmdCopyQueryPoolResults); \
     RESOLVE(vkGetQueryPoolResults); \

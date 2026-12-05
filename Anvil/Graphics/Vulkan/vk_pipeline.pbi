@@ -1615,8 +1615,9 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass requires CLEAR or backend-supported LOAD; no render pass was created.")
     EndIf
   EndIf
-  If (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_STORE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a colour attachment whose storeOp is not VK_ATTACHMENT_STORE_OP_STORE (Anvil code -20005, unsupported store operation); a render pass that does not store its colour would produce nothing a reader could check.")
+  ; The backend may store the attachment when its final contents are unspecified.
+  If (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_STORE And (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_DONT_CARE
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The colour attachment requires a Vulkan 1.0 store operation.")
   EndIf
   If (*att\loadOp & $FFFFFFFF) = #VK_ATTACHMENT_LOAD_OP_LOAD
     If (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
@@ -3271,8 +3272,8 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
   If avkCbFbHandle[child] And avkCbFbHandle[child]<>avkCbFbHandle[parent] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   src=avkCbOpHead[child]
   While src
-    If avkOpKind[src]<>#ANVIL_VK_OP_TIMESTAMP : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    dst=avkOpAppend(parent,#ANVIL_VK_OP_TIMESTAMP)
+    If avkOpKind[src]<>#ANVIL_VK_OP_TIMESTAMP And avkOpKind[src]<>#ANVIL_VK_OP_BEGIN_QUERY And avkOpKind[src]<>#ANVIL_VK_OP_END_QUERY : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    dst=avkOpAppend(parent,avkOpKind[src])
     If dst=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
     avkCopyRecordedData(@avkQueryOp[dst],@avkQueryOp[src],SizeOf(AnvilVkQueryCommand))
     src=avkOpNext[src]
@@ -4250,13 +4251,17 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdEndRenderPass was called outside a render pass (Anvil code -20004, no render pass is open); every vkCmdEndRenderPass matches one vkCmdBeginRenderPass.")
     ProcedureReturn
   EndIf
+  If avkCbQueryInPass[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"End the occlusion query before ending this render pass.")
+    ProcedureReturn
+  EndIf
   Define kind.i=#ANVIL_VK_OP_RENDER_CLEAR
   If avkCbDrawCount[c] : kind=#ANVIL_VK_OP_DRAW_PASS : EndIf
   If avkOpAppend(c,kind)=0
     avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the render pass.")
     ProcedureReturn
   EndIf
-  avkPlacePassTimestamps(c)
+  avkPlacePassQueryResults(c)
   avkCbRpActive[c] = 0
   avkCbRpDone[c] = 1
 EndProcedure
@@ -4842,6 +4847,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightIndexBuf[draw] = 0 : avkFlightIndexMem[draw] = 0
       avkFlightSampleImage[draw] = 0 : avkFlightSampleMem[draw] = 0
       avkFlightSampler[draw] = 0 : avkFlightSampleView[draw] = 0
+      avkFlightDraw[draw]\occlusionCounter = 0
       avkFlightDraw[draw]\kind = avkRecordedDraw[slot]\kind
       avkFlightDraw[draw]\pipeline = 0
       avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]
@@ -4937,6 +4943,12 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightSampler[draw] = 0
     avkFlightSampleView[draw] = 0
 
+    avkFlightDraw[draw]\occlusionCounter=0
+    If avkRecordedDraw[slot]\queryPool
+      Define querySlot.i=avkQuerySlot(avkRecordedDraw[slot]\queryPool,avkFbDev[fb])
+      If avkQueryRange(querySlot,avkRecordedDraw[slot]\queryIndex,1)=0 Or avkQueryType[querySlot]<>#VK_QUERY_TYPE_OCCLUSION : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+      avkFlightDraw[draw]\occlusionCounter=avkQueryCounterAddress(querySlot,avkRecordedDraw[slot]\queryIndex)
+    EndIf
     avkFlightDraw[draw]\kind = #ANVIL_VK_RENDER_OP_DRAW
     avkFlightDraw[draw]\pipeline = p
     avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]

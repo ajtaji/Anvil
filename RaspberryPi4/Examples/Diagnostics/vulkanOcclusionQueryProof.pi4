@@ -1,0 +1,12 @@
+; Empty and visible occlusion queries on opposite sides of a V3D counter group.
+#VIP_OCCLUSION_QUERY = 1
+EnableFloatingPoint
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/dma.pi4"
+XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
+Global Dim vipDiscardScratch.a[#DMA_SCRATCH_BYTES+256]
+Global vipQueryPool.i
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

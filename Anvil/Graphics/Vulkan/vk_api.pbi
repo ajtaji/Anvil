@@ -1163,16 +1163,27 @@ Procedure.i vkCreateQueryPool(device.i,*pCreateInfo.VkQueryPoolCreateInfo,*pAllo
   rc=avkNoPNext(*pCreateInfo\pNext) : If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   count=*pCreateInfo\queryCount & $FFFFFFFF
   If *pCreateInfo\sType<>#VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO Or *pCreateInfo\flags Or count=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If *pCreateInfo\queryType<>#VK_QUERY_TYPE_TIMESTAMP Or (avkBackendCaps() & #ANVIL_VK_CAP_TIMESTAMP)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  Define allocation.i=count*16, caps.i=avkBackendCaps()
+  Select *pCreateInfo\queryType
+    Case #VK_QUERY_TYPE_TIMESTAMP
+      If (caps & #ANVIL_VK_CAP_TIMESTAMP)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    Case #VK_QUERY_TYPE_OCCLUSION
+      If (caps & #ANVIL_VK_CAP_OCCLUSION)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      allocation=allocation+1023+((count+15)/16)*1024
+    Default
+      ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+  EndSelect
   For s=1 To #ANVIL_VK_MAX_QUERY_POOLS
     If avkQueryOwner[s]=0 : Break : EndIf
   Next
   If s>#ANVIL_VK_MAX_QUERY_POOLS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   rc=avkHeapBind() : If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
-  mem=avkInternalAlloc(count*16)
+  mem=avkInternalAlloc(allocation)
   If mem=0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
   base=avkInternalBase(mem)
-  For i=0 To count-1 : PokeI(base+i*16+8,0) : Next
+  avkQueryType[s]=*pCreateInfo\queryType
+  If avkQueryType[s]=#VK_QUERY_TYPE_OCCLUSION : avkQueryCounters[s]=(base+count*16+1023) & (~1023) : EndIf
+  For i=0 To count-1 : PokeI(base+i*16,0) : PokeI(base+i*16+8,0) : Next
   avkQueryMemory[s]=mem : avkQueryOwner[s]=d : avkQueryCount[s]=count
   avkQueryGeneration[s]=avkNextGen(avkQueryGeneration[s])
   PokeI(*pQueryPool,avkToken(#ANVIL_VK_TYPE_QUERY_POOL,s,avkQueryGeneration[s]))
@@ -1187,10 +1198,19 @@ Procedure vkDestroyQueryPool(device.i,queryPool.i,*pAllocator)
     avkFault(#ANVIL_VK_ERR_STATE,"Cannot destroy an invalid or pending query pool.") : ProcedureReturn
   EndIf
   avkInternalFree(avkQueryMemory[s]) : avkQueryMemory[s]=0 : avkQueryOwner[s]=0 : avkQueryCount[s]=0
+  avkQueryCounters[s]=0 : avkQueryType[s]=0
 EndProcedure
 
 Procedure vkCmdResetQueryPool(commandBuffer.i,queryPool.i,firstQuery.i,queryCount.i)
   avkRecordQuery(commandBuffer,#ANVIL_VK_OP_RESET_QUERIES,queryPool,firstQuery,queryCount,0,0,0,0)
+EndProcedure
+
+Procedure vkCmdBeginQuery(commandBuffer.i,queryPool.i,query.i,flags.i)
+  avkRecordQuery(commandBuffer,#ANVIL_VK_OP_BEGIN_QUERY,queryPool,query,1,0,0,0,flags)
+EndProcedure
+
+Procedure vkCmdEndQuery(commandBuffer.i,queryPool.i,query.i)
+  avkRecordQuery(commandBuffer,#ANVIL_VK_OP_END_QUERY,queryPool,query,1,0,0,0,0)
 EndProcedure
 
 Procedure vkCmdWriteTimestamp(commandBuffer.i,pipelineStage.i,queryPool.i,query.i)
@@ -1210,7 +1230,7 @@ EndProcedure
 
 Procedure.i vkGetQueryPoolResults(device.i,queryPool.i,firstQuery.i,queryCount.i,dataSize.i,*pData,stride.i,flags.i)
   Define s.i=avkQuerySlot(queryPool,avkDevSlot(device)), width.i=avkQueryWidth(flags)
-  Define span.i=avkQuerySpan(queryCount,stride,flags), row.i, dst.i=*pData, i.i, available.i, result.i=#VK_SUCCESS
+  Define span.i=avkQuerySpan(s,queryCount,stride,flags), row.i, dst.i=*pData, i.i, available.i, result.i=#VK_SUCCESS
   If queryCount=0 And avkQueryRange(s,firstQuery,0) : ProcedureReturn #VK_SUCCESS : EndIf
   If avkQueryRange(s,firstQuery,queryCount)=0 Or span=0 Or dataSize<span Or *pData=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
@@ -1221,7 +1241,7 @@ Procedure.i vkGetQueryPoolResults(device.i,queryPool.i,firstQuery.i,queryCount.i
       If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
       available=PeekI(row+8)
     Wend
-    If available
+    If available Or (flags & #VK_QUERY_RESULT_PARTIAL_BIT)
       If width=8 : PokeI(dst,PeekI(row)) : Else : PokeL(dst,PeekL(row)) : EndIf
     Else
       result=#VK_NOT_READY

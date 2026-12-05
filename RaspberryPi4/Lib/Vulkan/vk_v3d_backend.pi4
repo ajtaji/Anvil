@@ -206,7 +206,7 @@ Procedure.i avkBackendCaps()
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
     If DmaReady() <> 0 And DmaQuarantined() = 0
-      caps = caps | #ANVIL_VK_CAP_TIMESTAMP | #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER | #ANVIL_VK_CAP_D16_TRANSFER | #ANVIL_VK_CAP_BUFFER_TRANSFER | #ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_RECT_COPY | #ANVIL_VK_CAP_LINEAR_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_TAIL_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_READBACK | #ANVIL_VK_CAP_TILED_TO_LINEAR_MICRO_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_4X4_COPY | #ANVIL_VK_CAP_TILED_EDGE_TAIL_COPY
+      caps = caps | #ANVIL_VK_CAP_OCCLUSION | #ANVIL_VK_CAP_TIMESTAMP | #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER | #ANVIL_VK_CAP_D16_TRANSFER | #ANVIL_VK_CAP_BUFFER_TRANSFER | #ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_RECT_COPY | #ANVIL_VK_CAP_LINEAR_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_TAIL_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_READBACK | #ANVIL_VK_CAP_TILED_TO_LINEAR_MICRO_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_4X4_COPY | #ANVIL_VK_CAP_TILED_EDGE_TAIL_COPY
     EndIf
   CompilerEndIf
   ProcedureReturn caps
@@ -1462,6 +1462,9 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   Define sc.AvkV3dNormalizedScissor
 
   If *d = 0 Or *first = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *d\occlusionCounter
+    If *d\kind<>#ANVIL_VK_RENDER_OP_DRAW Or (*d\occlusionCounter & $3C3) Or avkV3dWindowBytes<4 Or *d\occlusionCounter<avkV3dWindowBase Or *d\occlusionCounter-avkV3dWindowBase>avkV3dWindowBytes-4 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  EndIf
   If *d\targetLayout\depth <> *first\targetLayout\depth Or *d\targetLayout\memoryFormat <> *first\targetLayout\memoryFormat Or *d\targetLayout\paddedHeight <> *first\targetLayout\paddedHeight Or *d\targetLayout\swapRedBlue <> *first\targetLayout\swapRedBlue Or *d\targetLayout\integerFormat <> *first\targetLayout\integerFormat
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
@@ -1662,6 +1665,7 @@ EndProcedure
 ; Exact BCL bytes added after Neon's prologue. Masked draws add none and do
 ; not perturb transition state because they emit no fixed-function packets.
 Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
+  Define currentCounter.i
   Define draw.i
   Define bytes.i
   Define pipe.i
@@ -1682,6 +1686,10 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   clipH = PeekI(*list\draws + OffsetOf(AnvilVkBackendDraw\height))
   While draw < *list\drawCount
     *d = *list\draws + (draw * SizeOf(AnvilVkBackendDraw))
+    If *d\occlusionCounter<>currentCounter
+      bytes=bytes+5
+      currentCounter=*d\occlusionCounter
+    EndIf
     If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
       bytes = bytes + 128
       config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0 : biasWord=-1
@@ -2152,7 +2160,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   Define viewport.AvkV3dViewportState
   Define packetBytes.i
   Define lastRecord.i = avkV3dLastRecord
-  Define liveDraws.i
+  Define liveDraws.i, currentCounter.i
   Define preparedDraws.i
   Define viewportTransitions.i
   Define scissorTransitions.i
@@ -2331,6 +2339,10 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     draw = 0
     While draw < *list\drawCount
       *d = *list\draws + (draw * SizeOf(AnvilVkBackendDraw))
+      If *d\occlusionCounter<>currentCounter
+        V3dClOcclusionQueryCounter(*d\occlusionCounter)
+        currentCounter=*d\occlusionCounter
+      EndIf
       If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
         rc = avkV3dEmitClearRect(*d)
         If rc <> #NEON_OK : Break : EndIf

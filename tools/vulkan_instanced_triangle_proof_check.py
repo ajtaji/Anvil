@@ -20,7 +20,7 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
           half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False, integer_target: str | None = None,
           rasterizer_discard: bool = False, color_write_masks: bool = False, blend_equations: bool = False,
-          dynamic_blend: bool = False, depth_bias: bool = False, stencil: bool = False) -> tuple[int, int]:
+          dynamic_blend: bool = False, depth_bias: bool = False, stencil: bool = False, occlusion: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -32,6 +32,8 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         )
     if (depth_bias or stencil) and w[46]:
         raise ValueError(f"unexpected depth/stencil pixel or guard failures: {w[46]}")
+    if occlusion and (w[44] != 0 or w[45] == 0):
+        raise ValueError(f"unexpected empty and visible occlusion results {w[44:46]}")
     pixels = PIXELS
     if dynamic_blend:
         pixels = (0x40FF00BF,) * 2 + (0x4000FFBF,) * 2 + (0x404080BF,) * 4
@@ -143,8 +145,9 @@ def main() -> int:
     parser.add_argument("--dynamic-blend", action="store_true", help="check three distinct sets of blend constants within one pipeline")
     parser.add_argument("--stencil", action="store_true", help="check per-face state, draw counts and packed stencil readback")
     parser.add_argument("--depth-bias", action="store_true", help="check the color coverage, polygon offset and attachment guards")
+    parser.add_argument("--occlusion", action="store_true", help="check empty and visible occlusion counter values")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard, args.color_write_masks, args.blend_equations, args.dynamic_blend, args.depth_bias, args.stencil)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard, args.color_write_masks, args.blend_equations, args.dynamic_blend, args.depth_bias, args.stencil, args.occlusion)
     if args.stencil:
         print(f"PASS: three draws, both stencil faces and 784 covered texels, {elapsed} us")
         return 0

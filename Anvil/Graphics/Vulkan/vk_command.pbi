@@ -80,6 +80,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   firstInstance.i
   indirectBuffer.i
   indirectOffset.i
+  queryPool.i
+  queryIndex.i
   stencil.AnvilVkDynamicStencil
   biasConstantBits.l
   biasSlopeBits.l
@@ -110,6 +112,11 @@ EndStructure
 #ANVIL_VK_OP_RESET_QUERIES = 20
 #ANVIL_VK_OP_TIMESTAMP = 21
 #ANVIL_VK_OP_COPY_QUERIES = 22
+#ANVIL_VK_OP_BEGIN_QUERY = 23
+#ANVIL_VK_OP_END_QUERY = 24
+Global Dim avkCbQueryPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbQueryIndex.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbQueryInPass.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 
 Structure AnvilVkQueryCommand
   pool.i
@@ -402,6 +409,7 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\baseVertex = baseVertex
   avkRecordedDraw[s]\indirectBuffer = indirectBuffer
   avkRecordedDraw[s]\indirectOffset = indirectOffset
+  avkRecordedDraw[s]\queryPool = avkCbQueryPool[c] : avkRecordedDraw[s]\queryIndex = avkCbQueryIndex[c]
   avkRecordedDraw[s]\pushBytes = 0
   If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
     avkRecordedDraw[s]\pushBytes = #ANVIL_VK_PUSH_BYTES
@@ -1843,6 +1851,7 @@ Procedure.i avkCbClear(c.i)
   avkCmdOps[c] = 0
   avkCmdState[c] = #ANVIL_VK_CB_INITIAL
   avkCbComputeRecorded[c] = 0
+  avkCbQueryPool[c]=0 : avkCbQueryIndex[c]=0 : avkCbQueryInPass[c]=0
   avkCbSecondaryContents[c] = 0
   avkCbRpActive[c] = 0
   avkCbRpDone[c] = 0
@@ -1985,7 +1994,7 @@ Procedure.i avkOnlyComputeOps(c.i)
   Define o.i = avkCbOpHead[c]
   While o <> 0
     Select avkOpKind[o]
-      Case #ANVIL_VK_OP_TIMESTAMP, #ANVIL_VK_OP_RESET_QUERIES, #ANVIL_VK_OP_COPY_QUERIES, #ANVIL_VK_OP_DISPATCH, #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET, #ANVIL_VK_OP_EVENT_WAIT, #ANVIL_VK_OP_BUFFER_BARRIER, #ANVIL_VK_OP_MEMORY_BARRIER
+      Case #ANVIL_VK_OP_BEGIN_QUERY, #ANVIL_VK_OP_END_QUERY, #ANVIL_VK_OP_TIMESTAMP, #ANVIL_VK_OP_RESET_QUERIES, #ANVIL_VK_OP_COPY_QUERIES, #ANVIL_VK_OP_DISPATCH, #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET, #ANVIL_VK_OP_EVENT_WAIT, #ANVIL_VK_OP_BUFFER_BARRIER, #ANVIL_VK_OP_MEMORY_BARRIER
         ; Each supported dispatch completes its reads and writes before the cursor advances.
       Default
         ProcedureReturn 0
@@ -2009,6 +2018,7 @@ Procedure.i AnvilVkCommandBufferEnd(commandBuffer.i)
     ProcedureReturn avkCbFailCode[c]
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  If avkCbQueryPool[c] : avkCbFail(c,#ANVIL_VK_ERR_STATE,"End the active query before ending the command buffer.") : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_SECONDARY And (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)
     avkCbRpActive[c]=0
   EndIf
@@ -2734,7 +2744,7 @@ Procedure.i avkFlightAdvance()
       Case #ANVIL_VK_OP_DISPATCH
         job = avkFlightDispatch(avkPoolDev[avkCmdPool[avkFlightCb]], op)
         If job < 0 : ProcedureReturn job : EndIf
-      Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES
+      Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES,#ANVIL_VK_OP_BEGIN_QUERY,#ANVIL_VK_OP_END_QUERY
         job=avkExecuteQuery(op,avkPoolDev[avkCmdPool[avkFlightCb]])
         If job=#VK_NOT_READY
           avkFlightWaitingForEvents=1 : ProcedureReturn #VK_SUCCESS
