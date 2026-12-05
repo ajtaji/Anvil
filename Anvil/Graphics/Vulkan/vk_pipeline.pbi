@@ -3266,7 +3266,14 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
   If rp=0 Or active=0 Or fb=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkRenderPassSignatureEqual(@avkRpSignature[rp],@avkRpSignature[active])=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkCbFbHandle[child] And avkCbFbHandle[child]<>avkCbFbHandle[parent] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If avkCbOpHead[child] : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  src=avkCbOpHead[child]
+  While src
+    If avkOpKind[src]<>#ANVIL_VK_OP_TIMESTAMP : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    dst=avkOpAppend(parent,#ANVIL_VK_OP_TIMESTAMP)
+    If dst=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+    avkCopyRecordedData(@avkQueryOp[dst],@avkQueryOp[src],SizeOf(AnvilVkQueryCommand))
+    src=avkOpNext[src]
+  Wend
   src=avkCbDrawHead[child]
   While src
     kind=avkRecordedDraw[src]\kind
@@ -4242,6 +4249,7 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
     avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the render pass.")
     ProcedureReturn
   EndIf
+  avkPlacePassTimestamps(c)
   avkCbRpActive[c] = 0
   avkCbRpDone[c] = 1
 EndProcedure

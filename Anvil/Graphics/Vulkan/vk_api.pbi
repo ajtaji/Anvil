@@ -315,6 +315,7 @@ Procedure vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.i, *pQueueFami
   EndIf
   *pQueueFamilyProperties\queueCount = 1
   *pQueueFamilyProperties\timestampValidBits = 0
+  If avkBackendCaps() & #ANVIL_VK_CAP_TIMESTAMP : *pQueueFamilyProperties\timestampValidBits = 48 : EndIf
   *pQueueFamilyProperties\minImageTransferGranularity\width = 1
   *pQueueFamilyProperties\minImageTransferGranularity\height = 1
   *pQueueFamilyProperties\minImageTransferGranularity\depth = 1
@@ -1031,6 +1032,10 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
   *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
   *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_DEVICE_MEMORY_LIMIT
+  If avkBackendCaps() & #ANVIL_VK_CAP_TIMESTAMP
+    *pProperties\limits\timestampComputeAndGraphics = #VK_TRUE
+    PokeL(@*pProperties\limits\timestampPeriod,$447A0000) ; 1000 ns per timer tick
+  EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0 : *pProperties\limits\maxDrawIndirectCount = 1 : EndIf
   *pProperties\limits\maxSamplerAllocationCount = #ANVIL_VK_DEVICE_SAMPLER_LIMIT
   *pProperties\limits\bufferImageGranularity = avkBackendImageAlignment()
@@ -1142,6 +1147,85 @@ Procedure vkDestroySemaphore(device.i, semaphore.i, *pAllocator)
   If rc <> #VK_SUCCESS And rc <> #ANVIL_VK_ERR_STATE
     avkFault(rc, "vkDestroySemaphore was given a stale semaphore or a VkDevice that does not own it; nothing was destroyed. Check the parent device and for a double destroy.")
   EndIf
+EndProcedure
+
+Procedure.i vkCreateQueryPool(device.i,*pCreateInfo.VkQueryPoolCreateInfo,*pAllocator,*pQueryPool)
+  Define d.i=avkDevSlot(device), s.i, mem.i, base.i, i.i, count.i, rc.i
+  If *pQueryPool=0 Or *pCreateInfo=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If d=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  rc=avkNoAllocator(*pAllocator,13) : If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+  rc=avkNoPNext(*pCreateInfo\pNext) : If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+  count=*pCreateInfo\queryCount & $FFFFFFFF
+  If *pCreateInfo\sType<>#VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO Or *pCreateInfo\flags Or count=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *pCreateInfo\queryType<>#VK_QUERY_TYPE_TIMESTAMP Or (avkBackendCaps() & #ANVIL_VK_CAP_TIMESTAMP)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  For s=1 To #ANVIL_VK_MAX_QUERY_POOLS
+    If avkQueryOwner[s]=0 : Break : EndIf
+  Next
+  If s>#ANVIL_VK_MAX_QUERY_POOLS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  rc=avkHeapBind() : If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+  mem=avkInternalAlloc(count*16)
+  If mem=0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+  base=avkInternalBase(mem)
+  For i=0 To count-1 : PokeI(base+i*16+8,0) : Next
+  avkQueryMemory[s]=mem : avkQueryOwner[s]=d : avkQueryCount[s]=count
+  avkQueryGeneration[s]=avkNextGen(avkQueryGeneration[s])
+  PokeI(*pQueryPool,avkToken(#ANVIL_VK_TYPE_QUERY_POOL,s,avkQueryGeneration[s]))
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure vkDestroyQueryPool(device.i,queryPool.i,*pAllocator)
+  Define s.i=avkQuerySlot(queryPool,avkDevSlot(device))
+  If queryPool=0 : ProcedureReturn : EndIf
+  If avkNoAllocator(*pAllocator,13)<>#VK_SUCCESS : ProcedureReturn : EndIf
+  If s=0 Or avkQueryPending[s]
+    avkFault(#ANVIL_VK_ERR_STATE,"Cannot destroy an invalid or pending query pool.") : ProcedureReturn
+  EndIf
+  avkInternalFree(avkQueryMemory[s]) : avkQueryMemory[s]=0 : avkQueryOwner[s]=0 : avkQueryCount[s]=0
+EndProcedure
+
+Procedure vkCmdResetQueryPool(commandBuffer.i,queryPool.i,firstQuery.i,queryCount.i)
+  avkRecordQuery(commandBuffer,#ANVIL_VK_OP_RESET_QUERIES,queryPool,firstQuery,queryCount,0,0,0,0)
+EndProcedure
+
+Procedure vkCmdWriteTimestamp(commandBuffer.i,pipelineStage.i,queryPool.i,query.i)
+  Define c.i=avkCmdSlot(commandBuffer)
+  Define supported.i=#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+  supported=supported | #VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+  If pipelineStage=0 Or (pipelineStage & (pipelineStage-1)) Or (pipelineStage & (~supported))
+    If c : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Timestamp needs one supported queue pipeline stage.") : EndIf
+    ProcedureReturn
+  EndIf
+  avkRecordQuery(commandBuffer,#ANVIL_VK_OP_TIMESTAMP,queryPool,query,1,0,0,0,0)
+EndProcedure
+
+Procedure vkCmdCopyQueryPoolResults(commandBuffer.i,queryPool.i,firstQuery.i,queryCount.i,dstBuffer.i,dstOffset.i,stride.i,flags.i)
+  avkRecordQuery(commandBuffer,#ANVIL_VK_OP_COPY_QUERIES,queryPool,firstQuery,queryCount,dstBuffer,dstOffset,stride,flags)
+EndProcedure
+
+Procedure.i vkGetQueryPoolResults(device.i,queryPool.i,firstQuery.i,queryCount.i,dataSize.i,*pData,stride.i,flags.i)
+  Define s.i=avkQuerySlot(queryPool,avkDevSlot(device)), width.i=avkQueryWidth(flags)
+  Define span.i=avkQuerySpan(queryCount,stride,flags), row.i, dst.i=*pData, i.i, available.i, result.i=#VK_SUCCESS
+  If queryCount=0 And avkQueryRange(s,firstQuery,0) : ProcedureReturn #VK_SUCCESS : EndIf
+  If avkQueryRange(s,firstQuery,queryCount)=0 Or span=0 Or dataSize<span Or *pData=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  row=avkInternalBase(avkQueryMemory[s])+16*firstQuery
+  For i=0 To queryCount-1
+    available=PeekI(row+8)
+    While available=0 And (flags & #VK_QUERY_RESULT_WAIT_BIT)
+      If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+      available=PeekI(row+8)
+    Wend
+    If available
+      If width=8 : PokeI(dst,PeekI(row)) : Else : PokeL(dst,PeekL(row)) : EndIf
+    Else
+      result=#VK_NOT_READY
+    EndIf
+    If flags & #VK_QUERY_RESULT_WITH_AVAILABILITY_BIT
+      If width=8 : PokeI(dst+width,available) : Else : PokeL(dst+width,available) : EndIf
+    EndIf
+    row=row+16 : dst=dst+stride
+  Next
+  ProcedureReturn result
 EndProcedure
 
 Procedure.i vkCreateEvent(device.i, *pCreateInfo.VkEventCreateInfo, *pAllocator, *pEvent)

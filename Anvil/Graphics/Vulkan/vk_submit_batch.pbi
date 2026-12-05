@@ -39,7 +39,7 @@ EndProcedure
 
 Procedure avkBatchMemberRefs(c.i, delta.i)
   Define i.i, img.i, mem.i, fb.i, rp.i, draw.i, op.i
-  avkFlightEventRefs(c,avkPoolDev[avkCmdPool[c]],delta)
+  avkFlightSyncRefs(c,avkPoolDev[avkCmdPool[c]],delta)
   If delta>0 : avkCopyBufferRetain(c) : Else : avkCopyBufferRelease(c) : EndIf
   For i=0 To avkCbRefCount[c]-1
     img=avkRefSlot[avkRefIndex(c,i)] : mem=avkImgMemSlot[img]
@@ -274,7 +274,7 @@ Procedure.i avkQueueAppend(queue.i,count.i,*commands,fence.i,opCount.i,*ops.Anvi
         ProcedureReturn #ANVIL_VK_ERR_STATE
       EndIf
     EndIf
-    If avkFlightEventRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    If avkFlightSyncRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     For j=0 To avkCbRefCount[c]-1
       s=avkImgSlot(avkRefImage[avkRefIndex(c,j)])
       If s=0 Or s<>avkRefSlot[avkRefIndex(c,j)] Or avkImgBound[s]=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf

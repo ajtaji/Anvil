@@ -24,7 +24,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected eventInfo.VkEventCreateInfo
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If (op>=48 And op<=53) Or op=58 Or op=126 Or op=131 Or (op>=122 And op<=124)
+  If (op>=48 And op<=53) Or op=58 Or op=126 Or op=131 Or op=134 Or op=135 Or op=137 Or (op>=122 And op<=124)
     c=avkCommandHandle(token)
     If c=0 Or avkPoolDev[avkHandlePool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
   ElseIf op=56 Or op=115 Or op=125 Or op=130
@@ -59,7 +59,10 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 57
       If n<3 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
-    Case 58 : total=3
+    Case 132,136 : total=4
+    Case 133 : total=1
+    Case 137 : total=7
+    Case 58,134,135 : total=3
     Case 39
       If n<2 Or n>28 Or (n & 1) : ProcedureReturn -1 : EndIf
       total=n
@@ -193,6 +196,23 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
         begin\pInheritanceInfo=@inherit
       EndIf
       rc=vkBeginCommandBuffer(token,@begin)
+    Case 132
+      Define queryInfo.VkQueryPoolCreateInfo
+      queryInfo\sType=#VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO : queryInfo\flags=PeekL(data)
+      queryInfo\queryType=PeekL(data+8) : queryInfo\queryCount=PeekL(data+16) : queryInfo\pipelineStatistics=PeekL(data+24)
+      rc=vkCreateQueryPool(token,@queryInfo,0,@obj) : bytes=8
+    Case 133 : vkDestroyQueryPool(token,PeekI(data),0)
+    Case 134 : vkCmdResetQueryPool(token,PeekI(data),PeekL(data+8),PeekL(data+16))
+    Case 135 : vkCmdWriteTimestamp(token,PeekL(data),PeekI(data+8),PeekL(data+16))
+    Case 136
+      Define queryCount.i=PeekI(data+16),queryFlags.i=PeekI(data+24) | #VK_QUERY_RESULT_WITH_AVAILABILITY_BIT
+      Define rowBytes.i=2*avkQueryWidth(queryFlags)
+      If queryCount<0 Or queryCount>(#CQ_REPLY_MAX-16)/rowBytes : ProcedureReturn -1 : EndIf
+      bytes=rowBytes*queryCount
+      For i=0 To bytes-1 Step 8 : PokeI(out+i,0) : Next
+      rc=vkGetQueryPoolResults(token,PeekI(data),PeekL(data+8),queryCount,bytes,out,rowBytes,queryFlags)
+      If bytes=8 : obj=PeekI(out) : EndIf
+    Case 137 : vkCmdCopyQueryPoolResults(token,PeekI(data),PeekL(data+8),PeekL(data+16),PeekI(data+24),PeekI(data+32),PeekI(data+40),PeekL(data+48))
     Case 131 : vkCmdExecuteCommands(token,n,data)
     Case 49 : rc=vkEndCommandBuffer(token)
     Case 50 : vkCmdBindPipeline(token,PeekL(data),PeekI(data+8))

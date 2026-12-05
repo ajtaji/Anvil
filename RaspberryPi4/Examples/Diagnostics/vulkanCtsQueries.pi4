@@ -298,7 +298,7 @@ Procedure.i cqDispatch()
       Else
         rc=vkInvalidateMappedMemoryRanges(token,a,@ranges[0])
       EndIf
-    Case 30 To 58,93,94,114 To 131
+    Case 30 To 58,93,94,114 To 137
       ProcedureReturn cqComputeRequest(op,token,req,reply)
     Case 59 To 69,85,86,90,102 To 104
       ProcedureReturn cqImageRequest(op,token,req,reply)

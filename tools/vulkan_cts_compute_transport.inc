@@ -236,6 +236,74 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const V
     return compute_call(BEGIN_CMD, TOKEN(cmd), NULL, 0, WORDS(info->flags));
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkQueryPool *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO && !info->pNext && !allocator && out,
+            "unsupported query pool create info");
+    return compute_call(CREATE_QUERY_POOL, TOKEN(device), out, sizeof(*out),
+                        WORDS(info->flags, info->queryType, info->queryCount, info->pipelineStatistics));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice device, VkQueryPool pool, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "unsupported query pool allocator");
+    compute_call(DESTROY_QUERY_POOL, TOKEN(device), NULL, 0, WORDS(TOKEN(pool)));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdResetQueryPool(VkCommandBuffer cmd, VkQueryPool pool, uint32_t first, uint32_t count)
+{
+    compute_call(RESET_QUERIES, TOKEN(cmd), NULL, 0, WORDS(TOKEN(pool), first, count));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdWriteTimestamp(VkCommandBuffer cmd, VkPipelineStageFlagBits stage, VkQueryPool pool, uint32_t query)
+{
+    compute_call(WRITE_TIMESTAMP, TOKEN(cmd), NULL, 0, WORDS(stage, TOKEN(pool), query));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdCopyQueryPoolResults(VkCommandBuffer cmd, VkQueryPool pool, uint32_t first,
+        uint32_t count, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize stride, VkQueryResultFlags flags)
+{
+    compute_call(COPY_QUERY_RESULTS, TOKEN(cmd), NULL, 0, WORDS(TOKEN(pool), first, count, TOKEN(buffer), offset, stride, flags));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice device, VkQueryPool pool, uint32_t first,
+        uint32_t count, size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags)
+{
+    const size_t width = flags & VK_QUERY_RESULT_64_BIT ? 8 : 4;
+    const size_t row = flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT ? 2 * width : width;
+    if (!count)
+        return compute_call(GET_QUERY_RESULTS, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), first, count, flags));
+    require(data && size >= row && (count == 1 || (stride && stride <= (size - row) / (count - 1))),
+            "invalid query results destination");
+    VkResult result = VK_SUCCESS;
+    /* Stage dense rows with availability; preserve caller padding and unavailable values. */
+    for (uint32_t pos = 0; pos < count;) {
+        uint8_t rows[1024];
+        uint32_t chunk = count - pos;
+        if (chunk > sizeof(rows) / (2 * width))
+            chunk = sizeof(rows) / (2 * width);
+        VkResult rc = compute_call(GET_QUERY_RESULTS, TOKEN(device), rows, chunk * 2 * width,
+                                   WORDS(TOKEN(pool), first + pos, chunk, flags));
+        if (rc != VK_SUCCESS && rc != VK_NOT_READY)
+            return rc;
+        if (rc == VK_NOT_READY)
+            result = rc;
+        for (uint32_t i = 0; i < chunk; ++i) {
+            const uint8_t *src = rows + i * 2 * width;
+            uint8_t *dst = (uint8_t *)data + (pos + i) * stride;
+            uint64_t available = 0;
+            memcpy(&available, src + width, width);
+            if (available)
+                memcpy(dst, src, width);
+            if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
+                memcpy(dst + width, src + width, width);
+        }
+        pos += chunk;
+    }
+    return result;
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(VkCommandBuffer cmd, uint32_t count, const VkCommandBuffer *buffers)
 {
     require(count && buffers, "missing secondary command buffers");
@@ -571,6 +639,12 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkCreateCommandPool); \
     RESOLVE(vkAllocateCommandBuffers); \
     RESOLVE(vkFreeCommandBuffers); \
+    RESOLVE(vkCreateQueryPool); \
+    RESOLVE(vkDestroyQueryPool); \
+    RESOLVE(vkCmdResetQueryPool); \
+    RESOLVE(vkCmdWriteTimestamp); \
+    RESOLVE(vkCmdCopyQueryPoolResults); \
+    RESOLVE(vkGetQueryPoolResults); \
     RESOLVE(vkCmdExecuteCommands); \
     RESOLVE(vkBeginCommandBuffer); \
     RESOLVE(vkEndCommandBuffer); RESOLVE(vkResetCommandBuffer); RESOLVE(vkResetCommandPool); \

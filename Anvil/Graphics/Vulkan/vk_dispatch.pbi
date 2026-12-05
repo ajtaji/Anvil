@@ -110,6 +110,12 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCreateDescriptorPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateDescriptorPool, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateDescriptorSetLayout") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateDescriptorSetLayout, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateDevice") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkCreateDevice, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreateQueryPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateQueryPool, domain) : EndIf
+  If avkDispatchName(*pName, "vkDestroyQueryPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyQueryPool, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetQueryPoolResults") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetQueryPoolResults, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdResetQueryPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdResetQueryPool, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdWriteTimestamp") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdWriteTimestamp, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdCopyQueryPoolResults") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyQueryPoolResults, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateEvent") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateEvent, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateFence") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateFence, domain) : EndIf
   If avkDispatchName(*pName, "vkCreateFramebuffer") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateFramebuffer, domain) : EndIf

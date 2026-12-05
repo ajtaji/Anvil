@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -149,6 +149,9 @@ def main():
         cases = ["dEQP-VK.api.object_management.single." + name for name in (
             "descriptor_set_layout_empty", "descriptor_set_layout_single", "pipeline_layout_empty",
             "pipeline_layout_single", "descriptor_pool", "descriptor_pool_free_descriptor_set", "descriptor_set")]
+    elif args.suite == "timestamp-misc":
+        cases = ["dEQP-VK.pipeline.timestamp.misc_tests." + name for name in (
+            "timestamp_only", "two_cmd_buffers_primary", "two_cmd_buffers_secondary")]
     elif args.suite == "queue-submissions":
         cases = ["dEQP-VK.api.command_buffers." + name for name in (
             "submit_twice_primary", "submit_twice_secondary", "record_simul_use_primary",

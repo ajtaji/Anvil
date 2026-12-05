@@ -55,6 +55,8 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
     avkOpBufferPitch[dst]=avkOpBufferPitch[src]
     avkOpRows[dst]=avkOpRows[src]
     Select kind
+      Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES
+        avkCopyRecordedData(@avkQueryOp[dst],@avkQueryOp[src],SizeOf(AnvilVkQueryCommand))
       Case #ANVIL_VK_OP_DISPATCH
         avkCopyRecordedData(@avkDispatch[dst],@avkDispatch[src],SizeOf(AnvilVkRecordedCompute))
         avkCbComputeRecorded[parent]=1

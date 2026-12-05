@@ -107,6 +107,21 @@ EndStructure
 #ANVIL_VK_OP_EVENT_RESET = 17
 #ANVIL_VK_OP_EVENT_WAIT = 18
 #ANVIL_VK_OP_DRAW_PASS = 19
+#ANVIL_VK_OP_RESET_QUERIES = 20
+#ANVIL_VK_OP_TIMESTAMP = 21
+#ANVIL_VK_OP_COPY_QUERIES = 22
+
+Structure AnvilVkQueryCommand
+  pool.i
+  first.i
+  count.i
+  buffer.i
+  offset.i
+  stride.i
+  flags.i
+  inPass.i
+EndStructure
+Global Dim avkQueryOp.AnvilVkQueryCommand[#ANVIL_VK_MAX_OPS+1]
 ; A sequence of adjacent event writes at one stage shares its handle table.
 ; The byte stream retains the order and value of every write.
 #ANVIL_VK_EVENT_WRITES_PER_OP = 1024
@@ -1970,7 +1985,7 @@ Procedure.i avkOnlyComputeOps(c.i)
   Define o.i = avkCbOpHead[c]
   While o <> 0
     Select avkOpKind[o]
-      Case #ANVIL_VK_OP_DISPATCH, #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET, #ANVIL_VK_OP_EVENT_WAIT, #ANVIL_VK_OP_BUFFER_BARRIER, #ANVIL_VK_OP_MEMORY_BARRIER
+      Case #ANVIL_VK_OP_TIMESTAMP, #ANVIL_VK_OP_RESET_QUERIES, #ANVIL_VK_OP_COPY_QUERIES, #ANVIL_VK_OP_DISPATCH, #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET, #ANVIL_VK_OP_EVENT_WAIT, #ANVIL_VK_OP_BUFFER_BARRIER, #ANVIL_VK_OP_MEMORY_BARRIER
         ; Each supported dispatch completes its reads and writes before the cursor advances.
       Default
         ProcedureReturn 0
@@ -2521,11 +2536,16 @@ Procedure avkIndirectDrawReferences(c.i, delta.i)
   Wend
 EndProcedure
 
-; Resolve full handles again before admission and retain each event through
-; completion, including a wait that returns control to the host.
-Procedure.i avkFlightEventRefs(c.i,d.i,delta.i)
+XIncludeFile "Anvil/Graphics/Vulkan/vk_query.pbi"
+
+; Resolve full handles before admission and retain synchronization resources through completion.
+
+Procedure.i avkFlightSyncRefs(c.i,d.i,delta.i)
   Define op.i=avkCbOpHead[c], i.i, slot.i
   While op
+    If avkIsQueryOp(avkOpKind[op])
+      If avkQueryRefs(op,d,delta)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    EndIf
     If avkOpKind[op]>=#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<=#ANVIL_VK_OP_EVENT_WAIT
       For i=0 To avkOpEventCount[op]-1
         slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i])
@@ -2541,7 +2561,7 @@ EndProcedure
 Procedure avkFlightRetain(c.i)
   Define k.i
   Define s.i
-  avkFlightEventRefs(c,avkPoolDev[avkCmdPool[c]],1)
+  avkFlightSyncRefs(c,avkPoolDev[avkCmdPool[c]],1)
   avkIndirectDrawReferences(c, 1)
   k = 0
   While k < avkCbRefCount[c]
@@ -2555,7 +2575,7 @@ EndProcedure
 Procedure avkFlightReleaseRefs(c.i)
   Define k.i
   Define s.i
-  avkFlightEventRefs(c,avkPoolDev[avkCmdPool[c]],-1)
+  avkFlightSyncRefs(c,avkPoolDev[avkCmdPool[c]],-1)
   avkIndirectDrawReferences(c, -1)
   avkDrawListRelease(c)
   avkRenderClearRelease()
@@ -2716,6 +2736,13 @@ Procedure.i avkFlightAdvance()
       Case #ANVIL_VK_OP_DISPATCH
         job = avkFlightDispatch(avkPoolDev[avkCmdPool[avkFlightCb]], op)
         If job < 0 : ProcedureReturn job : EndIf
+      Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES
+        job=avkExecuteQuery(op,avkPoolDev[avkCmdPool[avkFlightCb]])
+        If job=#VK_NOT_READY
+          avkFlightWaitingForEvents=1 : ProcedureReturn #VK_SUCCESS
+        EndIf
+        If job<>#VK_SUCCESS : avkFlightComplete(0) : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+        job=#ANVIL_VK_JOB_DONE
       Case #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET
         Define action.i
         For i=0 To avkOpEventWrites[op]-1
@@ -2883,7 +2910,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
       rc=avkPrepareCompute(deviceSlot,op,defer,@avkPreparedDispatch[op])
       If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"Compute submission found an invalid pipeline, group count, descriptor or range.") : EndIf
       If defer Or avkPreparedDispatch[op]\groupsX<>0 : anyWork=1 : EndIf
-    ElseIf avkOpKind[op]>=#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<=#ANVIL_VK_OP_EVENT_WAIT
+    ElseIf (avkOpKind[op]>=#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<=#ANVIL_VK_OP_EVENT_WAIT) Or avkIsQueryOp(avkOpKind[op])
       hasEvents=1
     EndIf
     op=avkOpNext[op]
@@ -2946,7 +2973,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   avkFlightSemaphoreReservation = semaphoreReservation
   avkFlightGpuLeaseHeld = lease : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0
   avkFlightComputeScratch = scratch
-  avkFlightEventRefs(commandSlot,deviceSlot,1)
+  avkFlightSyncRefs(commandSlot,deviceSlot,1)
   avkComputeFlightRefs(commandSlot,1)
   avkCopyBufferRetain(commandSlot)
   avkCmdState[commandSlot] = #ANVIL_VK_CB_PENDING
@@ -3051,7 +3078,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If avkCmdState[c] <> #ANVIL_VK_CB_EXECUTABLE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that is not in the executable state (Anvil code -20004, wrong command buffer state); record it and call vkEndCommandBuffer before submitting it.")
   EndIf
-  If avkFlightEventRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"A recorded event was destroyed or replaced.") : EndIf
+  If avkFlightSyncRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"A recorded event, query pool or query result buffer is unavailable.") : EndIf
   If avkCbComputeRecorded[c] <> 0
     ProcedureReturn avkQueueSubmitRecordedCompute(d, c, fence, semaphoreReservation)
   EndIf
@@ -4022,6 +4049,7 @@ Procedure.i AnvilVkDeviceDestroy(device.i)
   If avkBackendGpuLeaseRequired() <> 0 And avkBackendGpuLeaseState() < 0
     ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "vkDestroyDevice found an external GPU lease quarantined after uncertain completion (VkResult -4, VK_ERROR_DEVICE_LOST). Check the external producer; device memory remains owned and was not torn down.")
   EndIf
+  If avkDeviceHasQueryPools(d) : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Destroy the device's live query pools first.") : EndIf
   If avkDevSamplerCount[d] <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyDevice still owns live samplers. Destroy them before destroying the device.")
   EndIf
