@@ -69,7 +69,8 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   ci\flags = *w\flags : ci\layout = *w\layout : ci\renderPass = *w\render_pass : ci\subpass = *w\subpass
   ci\basePipelineHandle = *w\base_pipeline : ci\basePipelineIndex = *w\base_index
   ci\stageCount = 2 : ci\pStages = @stages[0]
-  For i = 0 To 1
+  If *w\raster[2] And *w\modules[1]=0 : ci\stageCount=1 : EndIf
+  For i = 0 To ci\stageCount-1
     stages[i]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
     stages[i]\flags = *w\stage_flags[i] : stages[i]\stage = *w\stages[i]
     stages[i]\module = *w\modules[i] : stages[i]\pName = "main"
@@ -86,6 +87,7 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   rs\sType = #VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO
   For i = 0 To 10 : PokeL(@rs\flags + i*4, *w\raster[i]) : Next
   ci\pRasterizationState = @rs
+  If rs\rasterizerDiscardEnable : ProcedureReturn vkCreateGraphicsPipelines(device,*w\cache,1,@ci,0,*out) : EndIf
   vp\sType = #VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
   vp\flags = *w\viewport_flags : vp\viewportCount = 1 : vp\scissorCount = 1
   If *w\present & #CQ_GRAPHICS_VIEWPORT : vp\pViewports = @*w\viewport : EndIf

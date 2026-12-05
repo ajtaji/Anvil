@@ -18,7 +18,8 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
-          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False, integer_target: str | None = None) -> tuple[int, int]:
+          half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False, integer_target: str | None = None,
+          rasterizer_discard: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -29,6 +30,10 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
             f"payload failed: status={w[1]} phase={w[2]} detail=0x{w[3]:08X} native=0x{w[4]:08X}"
         )
     pixels = PIXELS
+    if rasterizer_discard:
+        pixels = (CLEAR,) * 8
+        if w[46] != 0 or w[47] != 1:
+            raise ValueError("discard draw failed its D16 readback or facing configuration check")
     if integer_target:
         fmt = {"uint": 98, "sint": 99, "fragcoord": 98}[integer_target]
         if w[59:62] != (fmt, fmt, fmt):
@@ -91,7 +96,9 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         raise ValueError("expected one full instanced packet and one backend draw")
     if w[10] != (0 if tiled_rgba else 128 * 4) or w[8] < 48 or w[9] < 80:
         raise ValueError("unexpected image pitch or vertex/instance allocation")
-    if any(w[i] == 0 for i in (5, 6, 7, 11, 12, 13)):
+    if (w[13] == 0) != rasterizer_discard:
+        raise ValueError("unexpected application fragment shader size for this diagnostic")
+    if any(w[i] == 0 for i in (5, 6, 7, 11, 12)):
         raise ValueError("missing image, vertex, instance, or shader resource")
     if w[38] == 0 or w[38] > 15_000_000:
         raise ValueError("payload elapsed time outside its deadman window")
@@ -112,8 +119,12 @@ def main() -> int:
     parser.add_argument('--integer-target', choices=('uint', 'sint', 'fragcoord'), help='verify 32-bit integer fragment and clear words')
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')
     parser.add_argument('--conditional-output', action='store_true', help='check the true and false fragment branch colors')
+    parser.add_argument("--rasterizer-discard", action="store_true", help="check a vertex-only instanced draw with color and D16 readback")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard)
+    if args.rasterizer_discard:
+        print(f"PASS: vertex-only instanced draw preserved every color and depth clear value, {elapsed} us")
+        return 0
     if args.conditional_output:
         print(f'PASS: conditional fragment stores produced red and blue instances, {elapsed} us')
         return 0

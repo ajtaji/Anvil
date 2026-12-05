@@ -11,7 +11,11 @@ XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
 XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
-#DSP_DMA_LINKED = 0
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  #DSP_DMA_LINKED = 1
+CompilerElse
+  #DSP_DMA_LINKED = 0
+CompilerEndIf
 XIncludeFile "RaspberryPi4/Lib/display.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
@@ -230,6 +234,8 @@ Global Dim vipOriginal.l[#VIP_W * #VIP_H]
 Global vipLoadPass.i
 CompilerEndIf
 
+XIncludeFile "vulkanDiscardDepth.pbi"
+
 Procedure.i vipFinish(status.i, detail.i)
   Define idle.i = #VK_SUCCESS
   vipPut(1, status) : vipPut(3, detail)
@@ -251,6 +257,9 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   If vipLoadPass <> 0 : vkDestroyRenderPass(vipDev,vipLoadPass,0) : EndIf
 CompilerEndIf
   If vipPass <> 0 : vkDestroyRenderPass(vipDev, vipPass, 0) : EndIf
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  vipDiscardDestroyDepth()
+CompilerEndIf
   If vipView <> 0 : vkDestroyImageView(vipDev, vipView, 0) : EndIf
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   If vipArgs <> 0 : vkDestroyBuffer(vipDev,vipArgs,0) : EndIf
@@ -305,6 +314,11 @@ CompilerEndIf
   NeonSurfaceMapSpan(#VIP_SURFACE_BYTES + #VIP_WINDOW_BYTES)
   If NeonInit() <> #NEON_OK : ProcedureReturn vipFinish(#VIP_ERR_SETUP, Neon_Error()) : EndIf
   vipNeon = 1
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  If DmaSetScratch((@vipDiscardScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds(#VIP_SURFACE,#VIP_SURFACE_BYTES)=0 Or DmaInit()=0
+    ProcedureReturn vipFinish(#VIP_ERR_SETUP,-1)
+  EndIf
+CompilerEndIf
   rc = AnvilVkV3dWindow(#VIP_WINDOW, #VIP_WINDOW_BYTES)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   ici\sType = #VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
@@ -392,10 +406,18 @@ CompilerEndIf
   rpci\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
   rpci\attachmentCount = 1 : rpci\pAttachments = @att
   rpci\subpassCount = 1 : rpci\pSubpasses = @sub
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  rc=vipDiscardAddDepth(@rpci,@sub,@att)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+CompilerEndIf
   rc = vkCreateRenderPass(vipDev, @rpci, 0, @vipPass)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   fbci\sType = #VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO
   fbci\renderPass = vipPass : fbci\attachmentCount = 1 : fbci\pAttachments = @vipView
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  vipDiscardViews[0]=vipView : vipDiscardViews[1]=vipDiscardView
+  fbci\attachmentCount=2 : fbci\pAttachments=@vipDiscardViews[0]
+CompilerEndIf
   fbci\width = #VIP_W : fbci\height = #VIP_H : fbci\layers = 1
   rc = vkCreateFramebuffer(vipDev, @fbci, 0, @vipFb)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
@@ -542,7 +564,9 @@ CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
 CompilerElse
   vsBytes = vtpBuildVsBScaled()
 CompilerEndIf
-CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  fsBytes = 0
+CompilerElseIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
   CompilerIf Defined(VIP_FRAG_COORD, #PB_Constant)
     fsBytes = vtpBuildFragCoordFs()
   CompilerElse
@@ -562,9 +586,11 @@ CompilerEndIf
   smci\pCode = @vtpVsBScaled[0] : smci\codeSize = vsBytes
   rc = vkCreateShaderModule(vipDev, @smci, 0, @vipVs)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SHADER, rc) : EndIf
-  smci\pCode = @vtpFsB[0] : smci\codeSize = fsBytes
-  rc = vkCreateShaderModule(vipDev, @smci, 0, @vipFs)
-  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SHADER, rc) : EndIf
+  If fsBytes
+    smci\pCode = @vtpFsB[0] : smci\codeSize = fsBytes
+    rc = vkCreateShaderModule(vipDev, @smci, 0, @vipFs)
+    If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SHADER, rc) : EndIf
+  EndIf
   plci\sType = #VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
   rc = vkCreatePipelineLayout(vipDev, @plci, 0, @vipLayout)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
@@ -649,6 +675,10 @@ CompilerIf Defined(VIP_LINES, #PB_Constant)
   dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@lineState : gp\pDynamicState=@dynamic
   PokeL(@rs\lineWidth,0)
 CompilerEndIf
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  rs\rasterizerDiscardEnable=#VK_TRUE : gp\stageCount=1
+  gp\pViewportState=0 : gp\pColorBlendState=0 : gp\pMultisampleState=0 : gp\pDepthStencilState=0
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
 
@@ -679,6 +709,10 @@ CompilerEndIf
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb
   rpbi\renderArea\extent\width = #VIP_W : rpbi\renderArea\extent\height = #VIP_H
   rpbi\clearValueCount = 1 : rpbi\pClearValues = @vipClear[0]
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  For i=0 To 3 : vipDiscardClears[i]=vipClear[i] : Next
+  vipDiscardClears[4]=$3E800000 : rpbi\clearValueCount=2 : rpbi\pClearValues=@vipDiscardClears[0]
+CompilerEndIf
   bi\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   bi\flags = 0
@@ -818,10 +852,23 @@ CompilerElse
   vipPut(23, vipPixel(imgAddr, pitch, 64, 4))
 CompilerEndIf
   bad = 0
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  vipPut(47,0)
+  For i=0 To bclBytes-4
+    If vipLe32(bcl+i)=(#V3D_PKT_CFG_BITS | (V3dCfgBitsWord(0,0,1,#AVK_V3D_CFG_DEPTH_ALWAYS)<<8)) : vipPut(47,vipWord(47)+1) : EndIf
+  Next
+  If vipWord(47)<>1 : bad=bad+1 : EndIf
+  vipPut(46,vipDiscardCheckDepth())
+  If vipWord(46) : bad=bad+1 : EndIf
+  For i=0 To #VIP_W*#VIP_H-1
+    If vipPixel(imgAddr,pitch,i % #VIP_W,i / #VIP_W)<>#VIP_CLEAR : bad=bad+1 : EndIf
+  Next
+CompilerElse
   If vipWord(16) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(17) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(18) <> #VIP_GREEN : bad = bad + 1 : EndIf
   If vipWord(19) <> #VIP_GREEN : bad = bad + 1 : EndIf
+CompilerEndIf
   For i = 20 To 23
     If vipWord(i) <> #VIP_CLEAR : bad = bad + 1 : EndIf
   Next

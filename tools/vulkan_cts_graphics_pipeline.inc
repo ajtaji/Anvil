@@ -32,6 +32,34 @@ GRAPHICS_SPAN(VkPipelineDepthStencilStateCreateInfo, flags, maxDepthBounds, 88);
 GRAPHICS_SPAN(VkPipelineTessellationStateCreateInfo, flags, patchControlPoints, 8);
 #undef GRAPHICS_SPAN
 
+static VkResult graphics_send(VkDevice device, const struct graphics_wire *w, VkPipeline *out)
+{
+    /* Keep the original wire length for pipelines with up to two dynamic states. */
+    size_t wire_bytes = offsetof(struct graphics_wire, third_dynamic_state);
+    if (w->dynamic_count == 3)
+        wire_bytes += sizeof(w->third_dynamic_state);
+    for (size_t pos = 0; pos < wire_bytes;) {
+        struct request req = {.operation = CREATE_GRAPHICS_PIPE, .handle = TOKEN(device),
+                              .a = wire_bytes, .b = (uint32_t)pos};
+        size_t bytes = wire_bytes - pos;
+        if (bytes > sizeof(req.data))
+            bytes = sizeof(req.data);
+        req.c = (uint32_t)bytes;
+        memcpy(req.data, (const uint8_t *)w + pos, bytes);
+        pos += bytes;
+        int last = pos == wire_bytes;
+        VkResult result = exchange(req, last ? out : NULL, last ? sizeof(*out) : 0, NULL);
+        if (last) {
+            ++graphics_requests;
+            if (result == VK_SUCCESS)
+                ++graphics_successes;
+        }
+        if (result != VK_SUCCESS)
+            return result;
+    }
+    return VK_SUCCESS;
+}
+
 static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         const VkGraphicsPipelineCreateInfo *ci, VkPipeline *out)
 {
@@ -44,21 +72,16 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
     const VkPipelineDynamicStateCreateInfo *dyn = ci->pDynamicState;
     struct graphics_wire w = {0};
     int dynamic_viewport = 0, dynamic_scissor = 0;
-    if (ci->sType != VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO || ci->pNext ||
-        ci->stageCount != 2 || !ci->pStages ||
+    if (ci->sType != VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO || ci->pNext || !ci->pStages ||
         !vi || vi->sType != VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO || vi->pNext ||
         !ia || ia->sType != VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO || ia->pNext ||
-        !vp || vp->sType != VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO || vp->pNext ||
-        !rs || rs->sType != VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO || rs->pNext ||
-        !ms || ms->sType != VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO || ms->pNext ||
-        !cb || cb->sType != VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO || cb->pNext)
+        !rs || rs->sType != VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO || rs->pNext)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    if (ci->stageCount != 2 && !(rs->rasterizerDiscardEnable && ci->stageCount == 1))
         return VK_ERROR_FEATURE_NOT_PRESENT;
     if (vi->vertexBindingDescriptionCount > 4 || vi->vertexAttributeDescriptionCount > 4 ||
         (vi->vertexBindingDescriptionCount && !vi->pVertexBindingDescriptions) ||
-        (vi->vertexAttributeDescriptionCount && !vi->pVertexAttributeDescriptions) ||
-        vp->viewportCount != 1 || vp->scissorCount != 1 ||
-        cb->attachmentCount > 1 || (cb->attachmentCount && !cb->pAttachments) ||
-        ms->rasterizationSamples > VK_SAMPLE_COUNT_64_BIT)
+        (vi->vertexAttributeDescriptionCount && !vi->pVertexAttributeDescriptions))
         return VK_ERROR_FEATURE_NOT_PRESENT;
 
     w.cache = TOKEN(cache);
@@ -68,7 +91,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
     w.flags = ci->flags;
     w.subpass = ci->subpass;
     w.base_index = (uint32_t)ci->basePipelineIndex;
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < ci->stageCount; ++i) {
         const VkPipelineShaderStageCreateInfo *s = &ci->pStages[i];
         if (s->sType != VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO || s->pNext ||
             s->pSpecializationInfo || !s->pName || strcmp(s->pName, "main"))
@@ -86,6 +109,14 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         memcpy(w.attributes, vi->pVertexAttributeDescriptions, w.attribute_count * sizeof(w.attributes[0]));
     memcpy(w.assembly, &ia->flags, sizeof(w.assembly));
     memcpy(w.raster, &rs->flags, sizeof(w.raster));
+    if (rs->rasterizerDiscardEnable)
+        return graphics_send(device, &w, out);
+    if (!vp || vp->sType != VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO || vp->pNext ||
+        !ms || ms->sType != VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO || ms->pNext ||
+        !cb || cb->sType != VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO || cb->pNext ||
+        vp->viewportCount != 1 || vp->scissorCount != 1 || cb->attachmentCount > 1 ||
+        (cb->attachmentCount && !cb->pAttachments) || ms->rasterizationSamples > VK_SAMPLE_COUNT_64_BIT)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
     if (dyn) {
         if (dyn->sType != VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO || dyn->pNext ||
             dyn->dynamicStateCount > 3 || (dyn->dynamicStateCount && !dyn->pDynamicStates))
@@ -143,30 +174,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         memcpy(w.tess, &ci->pTessellationState->flags, sizeof(w.tess));
     }
 
-    /* Keep the original wire length for pipelines with up to two dynamic states. */
-    size_t wire_bytes = offsetof(struct graphics_wire, third_dynamic_state);
-    if (w.dynamic_count == 3)
-        wire_bytes += sizeof(w.third_dynamic_state);
-    for (size_t pos = 0; pos < wire_bytes;) {
-        struct request req = {.operation = CREATE_GRAPHICS_PIPE, .handle = TOKEN(device),
-                              .a = wire_bytes, .b = (uint32_t)pos};
-        size_t bytes = wire_bytes - pos;
-        if (bytes > sizeof(req.data))
-            bytes = sizeof(req.data);
-        req.c = (uint32_t)bytes;
-        memcpy(req.data, (const uint8_t *)&w + pos, bytes);
-        pos += bytes;
-        int last = pos == wire_bytes;
-        VkResult result = exchange(req, last ? out : NULL, last ? sizeof(*out) : 0, NULL);
-        if (last) {
-            ++graphics_requests;
-            if (result == VK_SUCCESS)
-                ++graphics_successes;
-        }
-        if (result != VK_SUCCESS)
-            return result;
-    }
-    return VK_SUCCESS;
+    return graphics_send(device, &w, out);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache,

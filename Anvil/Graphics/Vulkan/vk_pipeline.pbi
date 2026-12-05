@@ -232,6 +232,7 @@ Global Dim avkPipeViewX.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewY.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewH.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeDiscard.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDynamicLineWidth.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDynamicViewport.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDynamicScissor.a[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -2068,9 +2069,11 @@ Procedure.i avkPipeCheckRasterization(*rs.VkPipelineRasterizationStateCreateInfo
   If (*rs\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineRasterizationStateCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
   EndIf
-  If (*rs\depthClampEnable & $FFFFFFFF) <> #VK_FALSE Or (*rs\rasterizerDiscardEnable & $FFFFFFFF) <> #VK_FALSE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for depth clamp or rasteriser discard (Anvil code -20005, unsupported state); neither is emitted into the control list, so enabling one would change nothing and the picture would not match what was asked for.")
+  If *rs\rasterizerDiscardEnable
+    If (avkBackendCaps() & #ANVIL_VK_CAP_RASTERIZER_DISCARD)=0 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The backend cannot discard rasterization.") : EndIf
+    ProcedureReturn #VK_SUCCESS
   EndIf
+  If *rs\depthClampEnable : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"Depth clamping is unsupported.") : EndIf
   If (*rs\polygonMode & $FFFFFFFF) <> #VK_POLYGON_MODE_FILL
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for a polygon mode other than VK_POLYGON_MODE_FILL (Anvil code -20005, unsupported state); wireframe and point rendering need a different primitive list format than the one this slice writes.")
   EndIf
@@ -2433,7 +2436,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Define mem.i
   Define sampleMask.i
   Define blendMode.i, depthCompare.i, depthWrite.i, *raster.VkPipelineRasterizationStateCreateInfo
-  Define dynamicViewport.i, dynamicLineWidth.i
+  Define dynamicViewport.i, dynamicLineWidth.i, discard.i
   Define dynamicScissor.i
   Define *st.VkPipelineShaderStageCreateInfo
   Define *ia.VkPipelineInputAssemblyStateCreateInfo
@@ -2452,10 +2455,13 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If *ci\pNext <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a VkGraphicsPipelineCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no pipeline was created.")
   EndIf
-  ; This path verifies vertex and fragment stages and a color-only subpass.
-  ; Tessellation and depth/stencil state are ignored for that combination.
-  rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor, @dynamicLineWidth)
-  If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  rc=avkPipeCheckRasterization(*ci\pRasterizationState)
+  If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+  *raster=*ci\pRasterizationState : discard=Bool(*raster\rasterizerDiscardEnable)
+  If discard=0
+    rc = avkPipeDynamicState(*ci\pDynamicState, @dynamicViewport, @dynamicScissor, @dynamicLineWidth)
+    If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  EndIf
   If *ci\basePipelineHandle <> #VK_NULL_HANDLE Or (*ci\basePipelineIndex & $FFFFFFFF) <> $FFFFFFFF
     If (*ci\basePipelineIndex & $FFFFFFFF) <> 0 Or *ci\basePipelineHandle <> #VK_NULL_HANDLE
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked to derive a pipeline from another (Anvil code -20005, pipeline derivatives not implemented); create each pipeline independently.")
@@ -2477,13 +2483,13 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   EndIf
 
   ; The two stages, in either order.
-  If (*ci\stageCount & $FFFFFFFF) <> 2 Or *ci\pStages = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given other than exactly two shader stages (Anvil code -20005, unsupported pipeline); a graphics pipeline here is one vertex shader and one fragment shader.")
+  If (avkU32(@*ci\stageCount)<>2 And (discard=0 Or avkU32(@*ci\stageCount)<>1)) Or *ci\pStages=0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The graphics pipeline requires a vertex stage and permits omission of its fragment stage when rasterizer discard is enabled.")
   EndIf
   vs = 0
   fs = 0
   k = 0
-  While k < 2
+  While k < avkU32(@*ci\stageCount)
     *st = *ci\pStages + (k * SizeOf(VkPipelineShaderStageCreateInfo))
     If (*st\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineShaderStageCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
@@ -2513,81 +2519,85 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     EndIf
     k = k + 1
   Wend
-  If vs = 0 Or fs = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given two stages that are not one vertex and one fragment (Anvil code -20001, unsupported stage set); a graphics pipeline here has exactly one of each.")
+  If vs = 0 Or (discard=0 And fs=0)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The graphics pipeline requires one vertex stage and a fragment stage whenever rasterization is enabled.")
   EndIf
 
   rc = avkPipeCheckInputAssembly(*ci\pInputAssemblyState)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  rc = avkPipeCheckRasterization(*ci\pRasterizationState)
-  If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  *ia=*ci\pInputAssemblyState : *raster=*ci\pRasterizationState
-  If avkLineTopology(*ia\topology) And dynamicLineWidth=0
-    If avkU32(@*raster\lineWidth)<>$3F800000 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Line pipelines require width 1.0 when wideLines is disabled.") : EndIf
-  EndIf
-  rc = avkPipeCheckMultisample(*ci\pMultisampleState, @sampleMask)
-  If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite)
-  If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
-  rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
-  If avkRpColorIndex[rp]>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode) : EndIf
-  If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  *ia=*ci\pInputAssemblyState
+  If discard
+    ; Rasterization, multisampling, fragment output and depth/stencil state are ignored.
+    ; Retain a live sample for the vertex work through draw submission.
+    fs=0 : sampleMask=1 : blendMode=#ANVIL_VK_BLEND_DISABLED
+  Else
+    If avkLineTopology(*ia\topology) And dynamicLineWidth=0
+      If avkU32(@*raster\lineWidth)<>$3F800000 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Line pipelines require width 1.0 when wideLines is disabled.") : EndIf
+    EndIf
+    rc = avkPipeCheckMultisample(*ci\pMultisampleState, @sampleMask)
+    If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+    rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite)
+    If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
+    rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
+    If avkRpColorIndex[rp]>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode) : EndIf
+    If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
-  If avkShIntegerFormat[fs] <> 0 Or avkR32Integer(avkRpFormat[rp])
-    If avkShIntegerFormat[fs] <> avkRpFormat[rp] Or blendMode <> #ANVIL_VK_BLEND_DISABLED
-      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
+    If avkShIntegerFormat[fs] <> 0 Or avkR32Integer(avkRpFormat[rp])
+      If avkShIntegerFormat[fs] <> avkRpFormat[rp] Or blendMode <> #ANVIL_VK_BLEND_DISABLED
+        ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
+      EndIf
     EndIf
-  EndIf
 
-  ; The stage interface. Every varying the vertex shader writes must be
-  ; the input the fragment shader reads, at the same location and the
-  ; same width; the specification calls this interface matching and it is
-  ; the one check that can only be made with both modules in view.
-  If avkShOutCount[vs] <> avkShInCount[fs]
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex shader and a fragment shader whose interfaces do not match in the number of varyings (Anvil code -20001, interface mismatch); every Location output of the vertex stage must be a Location input of the fragment stage.")
-  EndIf
-  k = 0
-  While k < avkShOutCount[vs]
-    If avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k] <> avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k]
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a varying whose width differs between the vertex and the fragment stage (Anvil code -20001, interface mismatch); a vec4 written by the vertex shader must be a vec4 read by the fragment shader.")
+    ; The stage interface. Every varying the vertex shader writes must be
+    ; the input the fragment shader reads, at the same location and the
+    ; same width; the specification calls this interface matching and it is
+    ; the one check that can only be made with both modules in view.
+    If avkShOutCount[vs] <> avkShInCount[fs]
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex shader and a fragment shader whose interfaces do not match in the number of varyings (Anvil code -20001, interface mismatch); every Location output of the vertex stage must be a Location input of the fragment stage.")
     EndIf
-    k = k + 1
-  Wend
-  If avkShPush[fs] <> 0 And avkLayPushBytes[lay] <> #ANVIL_VK_PUSH_BYTES
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that reads the push-constant block through a pipeline layout that declares no push constant range (Anvil code -20001, layout mismatch); declare a sixteen-byte fragment-stage range at offset zero.")
-  EndIf
-  If avkShUsesVarying[fs] <> 0 And avkShOutCount[vs] < 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that interpolates a varying its vertex shader never writes (Anvil code -20001, interface mismatch); the vertex stage must write the Location the fragment stage reads.")
-  EndIf
-  ; THE DESCRIPTOR INTERFACE. A fragment shader that reads a uniform
-  ; block named a set and a binding in its own SPIR-V; the pipeline
-  ; layout has to declare a descriptor set layout that actually has a
-  ; uniform buffer there, in the fragment stage. This is the one place
-  ; the module and the layout are both in view, and a mismatch caught
-  ; anywhere later is a draw reading an address nothing wrote.
-  If avkShUniform[fs] <> 0
-    If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that reads a uniform block through a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); create a VkDescriptorSetLayout with a VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER binding at the fragment stage and name it in VkPipelineLayoutCreateInfo.")
+    k = 0
+    While k < avkShOutCount[vs]
+      If avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k] <> avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k]
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a varying whose width differs between the vertex and the fragment stage (Anvil code -20001, interface mismatch); a vec4 written by the vertex shader must be a vec4 read by the fragment shader.")
+      EndIf
+      k = k + 1
+    Wend
+    If avkShPush[fs] <> 0 And avkLayPushBytes[lay] <> #ANVIL_VK_PUSH_BYTES
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that reads the push-constant block through a pipeline layout that declares no push constant range (Anvil code -20001, layout mismatch); declare a sixteen-byte fragment-stage range at offset zero.")
     EndIf
-    If avkShUniformSet[fs] <> 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose uniform block is at a descriptor set other than zero (Anvil code -20001, layout mismatch); one set is bound here and its index is zero.")
+    If avkShUsesVarying[fs] <> 0 And avkShOutCount[vs] < 1
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that interpolates a varying its vertex shader never writes (Anvil code -20001, interface mismatch); the vertex stage must write the Location the fragment stage reads.")
     EndIf
-    If avkLayHasBinding(lay, avkShUniformBinding[fs], #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose uniform block names a binding its pipeline layout's descriptor set layout does not declare as a fragment-stage uniform buffer (Anvil code -20001, layout mismatch); the Binding decoration in the SPIR-V and the binding number in VkDescriptorSetLayoutBinding are the same number and they must agree.")
+    ; THE DESCRIPTOR INTERFACE. A fragment shader that reads a uniform
+    ; block named a set and a binding in its own SPIR-V; the pipeline
+    ; layout has to declare a descriptor set layout that actually has a
+    ; uniform buffer there, in the fragment stage. This is the one place
+    ; the module and the layout are both in view, and a mismatch caught
+    ; anywhere later is a draw reading an address nothing wrote.
+    If avkShUniform[fs] <> 0
+      If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that reads a uniform block through a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); create a VkDescriptorSetLayout with a VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER binding at the fragment stage and name it in VkPipelineLayoutCreateInfo.")
+      EndIf
+      If avkShUniformSet[fs] <> 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose uniform block is at a descriptor set other than zero (Anvil code -20001, layout mismatch); one set is bound here and its index is zero.")
+      EndIf
+      If avkLayHasBinding(lay, avkShUniformBinding[fs], #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose uniform block names a binding its pipeline layout's descriptor set layout does not declare as a fragment-stage uniform buffer (Anvil code -20001, layout mismatch); the Binding decoration in the SPIR-V and the binding number in VkDescriptorSetLayoutBinding are the same number and they must agree.")
+      EndIf
     EndIf
-  EndIf
-  If avkShSample[fs] <> 0
-    If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that samples an image through a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); create a VkDescriptorSetLayout with a VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER binding at the fragment stage and name it in VkPipelineLayoutCreateInfo.")
+    If avkShSample[fs] <> 0
+      If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that samples an image through a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); create a VkDescriptorSetLayout with a VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER binding at the fragment stage and name it in VkPipelineLayoutCreateInfo.")
+      EndIf
+      If avkShSampleSet[fs] <> 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image is at a descriptor set other than zero (Anvil code -20001, layout mismatch); one set is bound here and its index is zero.")
+      EndIf
+      If avkLayHasBinding(lay, avkShSampleBinding[fs], #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image names a binding its pipeline layout does not declare as a fragment-stage combined image sampler (Anvil code -20001, layout mismatch); the Binding decoration in SPIR-V and the descriptor-set-layout binding must agree.")
+      EndIf
     EndIf
-    If avkShSampleSet[fs] <> 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image is at a descriptor set other than zero (Anvil code -20001, layout mismatch); one set is bound here and its index is zero.")
-    EndIf
-    If avkLayHasBinding(lay, avkShSampleBinding[fs], #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image names a binding its pipeline layout does not declare as a fragment-stage combined image sampler (Anvil code -20001, layout mismatch); the Binding decoration in SPIR-V and the descriptor-set-layout binding must agree.")
-    EndIf
-  EndIf
 
+  EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_PIPELINES And avkPipeLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
@@ -2610,6 +2620,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkRenderPassSignatureCopy(@avkPipeSignature[s], @avkRpSignature[rp])
   avkPipeRestart[s] = Bool(*ia\primitiveRestartEnable)
   avkPipeTopology[s] = *ia\topology & $FFFFFFFF
+  avkPipeDiscard[s] = discard
   avkPipeDynamicLineWidth[s] = dynamicLineWidth
   avkPipeDynamicViewport[s] = dynamicViewport
   avkPipeDynamicScissor[s] = dynamicScissor
@@ -2628,6 +2639,10 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeCullMode[s]=*raster\cullMode : avkPipeFrontFace[s]=*raster\frontFace
   ; Vulkan applies face culling to polygons. Line segments have no face.
   If avkLineTopology(*ia\topology) : avkPipeCullMode[s]=#VK_CULL_MODE_NONE : EndIf
+  If discard
+    avkPipeCullMode[s]=#VK_CULL_MODE_FRONT_AND_BACK : avkPipeFrontFace[s]=#VK_FRONT_FACE_COUNTER_CLOCKWISE
+    avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
+  EndIf
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeBlendMode[s] = blendMode
   base = s * #ANVIL_SPV_MAX_VARYINGS
@@ -2662,8 +2677,13 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Wend
   rc = avkPipeVertexInput(s, vs, *ci\pVertexInputState)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  rc = avkPipeViewport(s, *ci\pViewportState, dynamicViewport, dynamicScissor)
-  If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  If discard
+    avkPipeViewX[s]=0 : avkPipeViewY[s]=0 : avkPipeViewW[s]=1 : avkPipeViewH[s]=1
+    avkPipeScissorX[s]=0 : avkPipeScissorY[s]=0 : avkPipeScissorW[s]=1 : avkPipeScissorH[s]=1
+  Else
+    rc = avkPipeViewport(s, *ci\pViewportState, dynamicViewport, dynamicScissor)
+    If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  EndIf
   If avkPipePosAttr[s] < 0 Or avkPipePosAttr[s] >= avkPipeAttrCount[s]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex shader whose position attribute is not one of the pipeline's vertex attributes (Anvil code -20001, interface mismatch); the attribute gl_Position is built from must be described in the vertex input state.")
   EndIf
@@ -2684,7 +2704,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeCodeMem[s] = mem
   avkPipeCodeBase[s] = avkHeapBase + avkMemOffset[mem]
   avkPipeCodeBytes[s] = need
-  If avkShIr[vs]\valid = 0 Or avkShIrGen[vs] <> avkShGen[vs] Or avkShIr[fs]\valid = 0 Or avkShIrGen[fs] <> avkShGen[fs]
+  If avkShIr[vs]\valid = 0 Or avkShIrGen[vs] <> avkShGen[vs] Or (discard=0 And (avkShIr[fs]\valid=0 Or avkShIrGen[fs]<>avkShGen[fs]))
     avkInternalFree(mem)
     avkPipeCodeMem[s] = 0
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "vkCreateGraphicsPipelines found that a vertex or fragment module's verified typed IR lifetime ended before backend lowering (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no pipeline was published.")
@@ -2694,7 +2714,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   build\base = avkPipeCodeBase[s]
   build\bytes = need
   build\vertexIr = @avkShIr[vs]\module
-  build\fragmentIr = @avkShIr[fs]\module
+  build\discardRaster=discard
+  If discard=0 : build\fragmentIr = @avkShIr[fs]\module : EndIf
   rc = avkBackendPipelineBuild(@build)
   If rc <> #VK_SUCCESS
     avkInternalFree(mem)
@@ -2805,6 +2826,7 @@ Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   avkPipeLive[s] = 0
   avkPipeKind[s] = 0 : avkPipeComputeIr[s]\valid = 0
   avkPipeRestart[s] = 0 : avkPipeTopology[s] = 0
+  avkPipeDiscard[s] = 0
   avkPipeDynamicLineWidth[s] = 0
   avkPipeDynamicViewport[s] = 0
   avkPipeDynamicScissor[s] = 0
@@ -3361,7 +3383,7 @@ Procedure AnvilVkCmdBindPipeline(commandBuffer.i, bindPoint.i, pipeline.i)
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindPipeline was given a pipeline that belongs to a different VkDevice from the command buffer's pool (Anvil code -20003, wrong parent); every object in one command buffer must share one device.")
     ProcedureReturn
   EndIf
-  If avkPipeDynamicLineWidth[p]=0 : avkCbLineWidthSet[c]=0 : EndIf
+  If avkPipeDiscard[p]=0 And avkPipeDynamicLineWidth[p]=0 : avkCbLineWidthSet[c]=0 : EndIf
   avkCbPipe[c] = pipeline
 EndProcedure
 

@@ -3,7 +3,9 @@
 ; MMIO, no board, and every cache range and BCL packet remains observable.
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 
 #ANVIL_VK_MAX_PIPELINES = 4
@@ -274,6 +276,8 @@ Procedure.i AnvilVkV3dViewportHalfWidthFine(p.i) : ProcedureReturn $2000 + p : E
 Procedure.i AnvilVkV3dViewportHalfHeightFine(p.i) : ProcedureReturn $2000 + p : EndProcedure
 Procedure.i AnvilVkV3dCodeBase(p.i) : ProcedureReturn gatePipeBase[p] : EndProcedure
 Procedure.i AnvilVkV3dRecordCount(p.i) : ProcedureReturn 1 : EndProcedure
+Procedure.i AnvilVkPipelineVaryingCount(p.i) : ProcedureReturn Bool(avkqVaryComps[p]>0) : EndProcedure
+Procedure.i AnvilVkPipelineVaryingComponents(p.i,k.i) : ProcedureReturn avkqVaryComps[p] : EndProcedure
 Procedure.i AnvilVkV3dVaryingComponents(p.i) : ProcedureReturn avkqVaryComps[p] : EndProcedure
 Procedure.i AnvilVkV3dPipelineBytes() : ProcedureReturn #AVKQ_BYTES : EndProcedure
 Procedure.i AnvilVkV3dCompile(*b.AnvilVkBackendPipelineBuildInfo) : ProcedureReturn #VK_SUCCESS : EndProcedure
