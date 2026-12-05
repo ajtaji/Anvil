@@ -2965,6 +2965,7 @@ EndProcedure
 ;    avkBackendSubmitBufferFill(destination.i, bytes.i, data.i)
 ;    avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
 ;    avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
+;    avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
 ;    avkBackendPoll()
 ;    avkBackendLastNativeError()
 ;    avkBackendTicksUs()
