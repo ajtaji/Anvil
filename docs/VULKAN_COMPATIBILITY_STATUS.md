@@ -7,6 +7,24 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 520
+
+Build 520 includes the half-float vertex formats, 4,096 memory allocations
+per device and 4,000 samplers per device. The signed 6,922,768-byte image
+matched both the running monitor and the boot file after reboot. The memory
+map reserves 2EFF1000 through 2EFFFFFF for the firmware device tree.
+[Boot and map transcript](evidence/pi4-build520-20261204/boot.txt)
+
+Capture 52 repeated the 190 upstream device-query cases. The board reported
+4,000 for maxSamplerAllocationCount. All case outcomes matched the previous
+run, with 137 passes and 53 failures. The endpoint counted 209 requests and
+189 format queries. [Full CTS log](evidence/pi4-build520-20261204/queries.qpa.gz)
+and [physical call counts](evidence/pi4-build520-20261204/query-counts.bin).
+
+Capture 53 reproduced the three interior texels, three clear exterior
+pixels and fault-free V3D completion after reboot.
+[Physical draw report](evidence/pi4-build520-20261204/draw.bin)
+
 ## Sampler capacity and one-level texture sampling
 
 Each logical device supports 4,000 live samplers. Capture 50 filled one
