@@ -176,7 +176,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1097,6 +1097,17 @@ Procedure.i avkV3dDrawConfig(*draw.AnvilVkBackendDraw)
   ProcedureReturn word
 EndProcedure
 
+; The fragment programs pack the tile buffer as BGRA. The render target's
+; R/B swap is applied later during tile load/store. R32 has one logical lane.
+Procedure.i avkV3dColorWriteMask(*draw.AnvilVkBackendDraw)
+  Define m.i=*draw\disabledColorComponents
+  If avkR32Integer(*draw\targetLayout\integerFormat)
+    If m & #VK_COLOR_COMPONENT_R_BIT : ProcedureReturn 15 : EndIf
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn (m & 10) | ((m & 1)<<2) | ((m & 4)>>2)
+EndProcedure
+
 Global avkV3dDraws.i = 0
 Global avkV3dLastRecord.i = 0
 Global avkV3dLastRecordBytes.i = 0
@@ -1586,6 +1597,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define bytes.i
   Define pipe.i
   Define config.i = -1
+  Define writeMask.i, nextMask.i
   Define blend.i = -1
   Define vary.i = -1
   Define viewport.AvkV3dViewportState
@@ -1602,7 +1614,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
     *d = *list\draws + (draw * SizeOf(AnvilVkBackendDraw))
     If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
       bytes = bytes + 128
-      config = -1 : blend = -1 : vary = -1 : viewport\valid = 0
+      config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0
       clipX = -1 : clipY = -1 : clipW = -1 : clipH = -1
       draw = draw + 1
       Continue
@@ -1617,6 +1629,8 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
       If avkV3dViewportTransition(*d, @viewport) <> 0
         bytes = bytes + 18
       EndIf
+      nextMask=avkV3dColorWriteMask(*d)
+      If nextMask<>writeMask : bytes=bytes+5 : writeMask=nextMask : EndIf
       If config <> avkV3dDrawConfig(*d)
         config = avkV3dDrawConfig(*d)
         bytes = bytes + 4
@@ -1863,6 +1877,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; both carriers, while source-over must reassert the master bit, RT0 mask
     ; and the exact colour/alpha equation. Nothing here interprets a Vulkan
     ; enum; the portable layer already normalized the supported equation.
+    If *d\disabledColorComponents : V3dClColorWriteMasks(avkV3dColorWriteMask(*d)) : EndIf
     V3dClCfgBits(avkV3dDrawConfig(*d))
     If *d\blendMode = #ANVIL_VK_BLEND_SRC_OVER
       V3dClBlendEnables(1)
@@ -2058,6 +2073,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   Define oldFormat.i
   Define oldRotation.i
   Define config.i = -1
+  Define writeMask.i, nextMask.i
   Define blend.i = -1
   Define vary.i = -1
   Define viewport.AvkV3dViewportState
@@ -2246,7 +2262,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         rc = avkV3dEmitClearRect(*d)
         If rc <> #NEON_OK : Break : EndIf
         clipX = -1 : clipY = -1 : clipW = -1 : clipH = -1
-        config = -1 : blend = -1 : vary = -1 : viewport\valid = 0
+        config = -1 : blend = -1 : vary = -1 : viewport\valid = 0 : writeMask = 0
         draw = draw + 1
         Continue
       EndIf
@@ -2267,6 +2283,8 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           V3dClViewportOffset(avkV3dDrawViewportOffsetXFine(*d), 0, avkV3dDrawViewportOffsetYFine(*d), 0)
           viewportTransitions = viewportTransitions + 1
         EndIf
+        nextMask=avkV3dColorWriteMask(*d)
+        If nextMask<>writeMask : V3dClColorWriteMasks(nextMask) : writeMask=nextMask : EndIf
         If config <> avkV3dDrawConfig(*d)
           config = avkV3dDrawConfig(*d)
           V3dClCfgBits(config)

@@ -245,6 +245,7 @@ Global Dim avkPipeDepthCompare.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDepthWrite.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeCullMode.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeFrontFace.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeDisabledColor.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBlendMode.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -2126,10 +2127,10 @@ EndProcedure
 ; Khronos Vulkan framebuffer blending specifies independent RGB/alpha factors:
 ; https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending
 ; Equations implemented independently; no third-party implementation code used.
-Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *outMode)
+Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *outMode, *disabled)
   Define *a.VkPipelineColorBlendAttachmentState
-  Define mode.i,cap.i
-  If *outMode = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  Define mode.i,cap.i,writeMask.i
+  If *outMode=0 Or *disabled=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*outMode, #ANVIL_VK_BLEND_DISABLED)
   If *cb = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given no pColorBlendState (Anvil code -20001, missing state); a pipeline with a colour attachment must declare it.")
@@ -2144,8 +2145,11 @@ Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *out
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a colour blend state that does not describe exactly one attachment (Anvil code -20001, attachment count mismatch); the render pass has one colour attachment, so the blend state must have one too.")
   EndIf
   *a = *cb\pAttachments
-  If (*a\colorWriteMask & $FFFFFFFF) <> (#VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked to mask out a colour channel (Anvil code -20005, unsupported write mask); every channel is written here, and a partial mask would leave the untouched channels holding the clear value rather than the caller's.")
+  writeMask=avkU32(@*a\colorWriteMask)
+  If writeMask>15 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The color write mask contains undefined component bits.") : EndIf
+  PokeI(*disabled,15 ! writeMask)
+  If writeMask<>15 And (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_WRITE_MASK)=0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The backend requires all four color writes to be enabled.")
   EndIf
   If (*a\blendEnable & $FFFFFFFF) = #VK_FALSE
     ProcedureReturn #VK_SUCCESS
@@ -2435,7 +2439,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   Define need.i
   Define mem.i
   Define sampleMask.i
-  Define blendMode.i, depthCompare.i, depthWrite.i, *raster.VkPipelineRasterizationStateCreateInfo
+  Define blendMode.i, disabledColor.i, depthCompare.i, depthWrite.i, *raster.VkPipelineRasterizationStateCreateInfo
   Define dynamicViewport.i, dynamicLineWidth.i, discard.i
   Define dynamicScissor.i
   Define *st.VkPipelineShaderStageCreateInfo
@@ -2539,7 +2543,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite)
     If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
     rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
-    If avkRpColorIndex[rp]>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode) : EndIf
+    If avkRpColorIndex[rp]>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor) : EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
     If avkShIntegerFormat[fs] <> 0 Or avkR32Integer(avkRpFormat[rp])
@@ -2644,6 +2648,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
   EndIf
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
+  avkPipeDisabledColor[s] = disabledColor
   avkPipeBlendMode[s] = blendMode
   base = s * #ANVIL_SPV_MAX_VARYINGS
   k = 0
@@ -4320,6 +4325,7 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\cullMode = avkPipeCullMode[p] : avkDrawRecord\frontFace = avkPipeFrontFace[p]
     avkDrawRecord\depthCompare = avkPipeDepthCompare[p] : avkDrawRecord\depthWrite = avkPipeDepthWrite[p]
     avkDrawRecord\blendMode = avkPipeBlendMode[p]
+    avkDrawRecord\disabledColorComponents=avkPipeDisabledColor[p]
   avkDrawRecord\viewportX = avkRecordedDraw[avkCbDrawHead[c]]\viewportX
   avkDrawRecord\viewportY = avkRecordedDraw[avkCbDrawHead[c]]\viewportY
   avkDrawRecord\viewportW = avkRecordedDraw[avkCbDrawHead[c]]\viewportW
@@ -4727,6 +4733,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\cullMode = avkPipeCullMode[p] : avkFlightDraw[draw]\frontFace = avkPipeFrontFace[p]
     avkFlightDraw[draw]\depthCompare = avkPipeDepthCompare[p] : avkFlightDraw[draw]\depthWrite = avkPipeDepthWrite[p]
     avkFlightDraw[draw]\blendMode = avkPipeBlendMode[p]
+    avkFlightDraw[draw]\disabledColorComponents=avkPipeDisabledColor[p]
     avkFlightDraw[draw]\viewportX = avkRecordedDraw[slot]\viewportX
     avkFlightDraw[draw]\viewportY = avkRecordedDraw[slot]\viewportY
     avkFlightDraw[draw]\viewportW = avkRecordedDraw[slot]\viewportW

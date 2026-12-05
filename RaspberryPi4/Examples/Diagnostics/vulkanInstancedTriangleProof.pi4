@@ -46,7 +46,11 @@ CompilerElse
   CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
     #VIP_CLEAR = $813579AB
   CompilerElse
-    #VIP_CLEAR = $FF000000
+    CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+      #VIP_CLEAR = $404080BF
+    CompilerElse
+      #VIP_CLEAR = $FF000000
+    CompilerEndIf
     #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
   CompilerEndIf
   #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
@@ -100,7 +104,11 @@ CompilerElse
   CompilerElse
     #VIP_VERTEX_BYTES = 48
   CompilerEndIf
-  #VIP_DRAW_COUNT = 1
+  CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+    #VIP_DRAW_COUNT = 3
+  CompilerElse
+    #VIP_DRAW_COUNT = 1
+  CompilerEndIf
 CompilerEndIf
 #VIP_INSTANCE_BYTES = 80
 #VIP_PRE_SUBMIT_US = 7000000
@@ -140,6 +148,9 @@ Global vipView.i, vipPass.i, vipFb.i, vipVertex.i, vipVertexMem.i
 Global vipInstance.i, vipInstanceMem.i, vipVs.i, vipFs.i, vipLayout.i
 CompilerIf Defined(VIP_LINES, #PB_Constant)
 Global vipLineList.i
+CompilerEndIf
+CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+Global vipAlphaPipe.i, vipMaskedPipe.i
 CompilerEndIf
 Global vipPipe.i, vipFence.i, vipNeon.i, vipSubmitted.i, vipStart.i
 
@@ -247,6 +258,10 @@ Procedure.i vipFinish(status.i, detail.i)
   If vipFence <> 0 : vkDestroyFence(vipDev, vipFence, 0) : EndIf
 CompilerIf Defined(VIP_LINES, #PB_Constant)
   If vipLineList : vkDestroyPipeline(vipDev,vipLineList,0) : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+  If vipAlphaPipe : vkDestroyPipeline(vipDev,vipAlphaPipe,0) : EndIf
+  If vipMaskedPipe : vkDestroyPipeline(vipDev,vipMaskedPipe,0) : EndIf
 CompilerEndIf
   If vipPipe <> 0 : vkDestroyPipeline(vipDev, vipPipe, 0) : EndIf
   If vipLayout <> 0 : vkDestroyPipelineLayout(vipDev, vipLayout, 0) : EndIf
@@ -679,8 +694,20 @@ CompilerIf Defined(VIP_DISCARD, #PB_Constant)
   rs\rasterizerDiscardEnable=#VK_TRUE : gp\stageCount=1
   gp\pViewportState=0 : gp\pColorBlendState=0 : gp\pMultisampleState=0 : gp\pDepthStencilState=0
 CompilerEndIf
+CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+  cba\colorWriteMask=#VK_COLOR_COMPONENT_R_BIT
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
+
+CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+  cba\colorWriteMask=#VK_COLOR_COMPONENT_A_BIT : sc\offset\x=64 : sc\extent\width=64
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipAlphaPipe)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+  cba\colorWriteMask=0 : sc\offset\x=0 : sc\extent\width=#VIP_W
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipMaskedPipe)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+CompilerEndIf
 
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   bufci\usage = #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : bufci\size = 64
@@ -702,6 +729,9 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   vipClear[0] = $3E800000 : vipClear[1] = $3F000000 : vipClear[2] = $3F400000
 CompilerEndIf
   vipClear[3] = $3F800000
+CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+  vipClear[0]=$3E800000 : vipClear[1]=$3F000000 : vipClear[2]=$3F400000 : vipClear[3]=$3E800000
+CompilerEndIf
 CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
   vipClear[0] = #VIP_CLEAR
 CompilerEndIf
@@ -764,6 +794,12 @@ CompilerElse
       vkCmdDraw(vipCmd, 3, 2, #VIP_FIRST_VERTEX, 0)
     CompilerElse
       vkCmdDraw(vipCmd, 3, 2, 0, 0)
+      CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+        vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipAlphaPipe)
+        vkCmdDraw(vipCmd,3,2,0,0)
+        vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipMaskedPipe)
+        vkCmdDraw(vipCmd,3,2,0,0)
+      CompilerEndIf
     CompilerEndIf
   CompilerEndIf
 CompilerEndIf
@@ -913,7 +949,11 @@ CompilerEndIf
   If vipWord(33) <> mmu0 Or vipWord(35) <> oom0
     ProcedureReturn vipFinish(#VIP_ERR_FAULT, vipWord(33))
   EndIf
+CompilerIf Defined(VIP_COLOR_MASKS, #PB_Constant)
+  If vipWord(36)<>3 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
+CompilerElse
   If vipWord(36) <> 1 : ProcedureReturn vipFinish(#VIP_ERR_PACKET, vipWord(36)) : EndIf
+CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   ; Save the raw UIF words from the first pass, then LOAD and modify a
   ; pair of rectangles. Check every texel, including those outside both.

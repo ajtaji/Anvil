@@ -19,7 +19,7 @@ PIXELS = (RED, RED, GREEN, GREEN, CLEAR, CLEAR, CLEAR, CLEAR)
 def check(data: bytes, indexed_base: bool = False, formats: bool = False,
           scalar_input: bool = False, component_defaults: bool = False, norm8: str | None = None,
           half_float: bool = False, tiled_rgba: bool = False, integer_compare: bool = False, conditional_output: bool = False, tiled_packed: bool = False, integer_target: str | None = None,
-          rasterizer_discard: bool = False) -> tuple[int, int]:
+          rasterizer_discard: bool = False, color_write_masks: bool = False) -> tuple[int, int]:
     if len(data) != 256:
         raise ValueError(f"report is {len(data)} bytes; expected 256")
     w = struct.unpack("<64I", data)
@@ -30,6 +30,8 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
             f"payload failed: status={w[1]} phase={w[2]} detail=0x{w[3]:08X} native=0x{w[4]:08X}"
         )
     pixels = PIXELS
+    if color_write_masks:
+        pixels = (0x40FF80BF,) * 2 + (0xFF0080BF,) * 2 + (0x404080BF,) * 4
     if rasterizer_discard:
         pixels = (CLEAR,) * 8
         if w[46] != 0 or w[47] != 1:
@@ -92,6 +94,9 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
     if indexed_base:
         if (w[36], w[39], w[44], w[45]) != (1, 2, 1, 1) or w[8] < 176:
             raise ValueError("expected both signed base/index packet pairs and two backend draws")
+    elif color_write_masks:
+        if (w[36], w[39]) != (3, 3) or w[37] == 0xFFFFFFFF:
+            raise ValueError("expected three instanced draw packets")
     elif w[36] != 1 or w[37] == 0xFFFFFFFF or w[39] != 1:
         raise ValueError("expected one full instanced packet and one backend draw")
     if w[10] != (0 if tiled_rgba else 128 * 4) or w[8] < 48 or w[9] < 80:
@@ -120,8 +125,12 @@ def main() -> int:
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')
     parser.add_argument('--conditional-output', action='store_true', help='check the true and false fragment branch colors')
     parser.add_argument("--rasterizer-discard", action="store_true", help="check a vertex-only instanced draw with color and D16 readback")
+    parser.add_argument("--color-write-masks", action="store_true", help="check red-only, alpha-only and fully masked instanced draws")
     args = parser.parse_args()
-    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard)
+    elapsed, packet_offset = check(args.report.read_bytes(), args.indexed_base, args.formats, args.scalar_input, args.component_defaults, args.norm8, args.half_float, args.tiled_rgba, args.integer_compare, args.conditional_output, args.tiled_packed, args.integer_target, args.rasterizer_discard, args.color_write_masks)
+    if args.color_write_masks:
+        print(f"PASS: color and alpha masks preserved disabled components across three draws, {elapsed} us")
+        return 0
     if args.rasterizer_discard:
         print(f"PASS: vertex-only instanced draw preserved every color and depth clear value, {elapsed} us")
         return 0
