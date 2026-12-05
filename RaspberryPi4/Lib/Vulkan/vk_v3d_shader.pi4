@@ -176,6 +176,7 @@ Global Dim avkqVsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqCsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqReadsCentreW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsRegisterCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsPushFirst.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -272,7 +273,7 @@ Procedure avkqIrBuildLive(*m.AvkIrModule, rootId.i)
 EndProcedure
 
 Procedure avkqClearFragmentMetadata(pipe.i)
-  avkqFsRegisterCount[pipe] = 0
+  avkqFsRegisterCount[pipe] = 0 : avkqReadsCentreW[pipe] = 0
   avkqFsUniformWords[pipe] = 0
   avkqFsPushFirst[pipe] = -1
   avkqFsPushR[pipe] = -1 : avkqFsPushG[pipe] = -1
@@ -1137,6 +1138,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler could not lower the verified fragment typed IR into an exact V3D 4.2 program (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. AnvilVkIrV3d42Error(), SourceId(), SourceOpcode() and Stage() identify the unsupported semantic operation or layout.")
   EndIf
   avkqFsRegisterCount[pipe] = result\registerCount
+  avkqReadsCentreW[pipe] = result\readsCentreW
   avkqFsUniformWords[pipe] = result\uniformWords
   avkqFsPushFirst[pipe] = result\pushFirstWord
   avkqFsPushR[pipe] = result\pushRWord : avkqFsPushG[pipe] = result\pushGWord
@@ -1727,6 +1729,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   ; line varyings, and the number of varying COMPONENTS the fragment
   ; shader reads.
   V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
+  If avkqReadsCentreW[pipe] : V3dShaderRecordEnableCentreW() : EndIf
   V3dShaderRecordVpm(avkqSharedOutSeg(avkqInSlots[pipe], 6 + varyComps, varyComps), 0, 1, 1, avkqSharedOutSeg(avkqInSlots[pipe], 4 + varyComps, varyComps), 0, 1, 1)
   V3dShaderRecordDefaults(pipelineBase + #AVKQ_OFF_DEFAULTS)
   ; The fragment program switches threads before its tile-buffer writes,

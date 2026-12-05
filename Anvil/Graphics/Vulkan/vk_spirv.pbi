@@ -332,6 +332,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_SPV_V_SMOOTHSTEP = 17
 #ANVIL_SPV_V_LOGICAL = 18
 #ANVIL_SPV_V_S_TO_F = 19
+#ANVIL_SPV_V_FLOAT_TO_INT = 20
 
 ; A normalized record is produced by the validating declaration engine, not
 ; by a downstream re-parser. IDs and literals are kept in their semantic
@@ -1209,6 +1210,10 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an OpLoad of a variable that is neither an Input nor the bounded UniformConstant combined sampler (Anvil code -20005, unsupported load); outputs cannot be read back and block members are loaded through an access chain.")
       EndIf
       If spvValueSrc[b] = #ANVIL_SPV_V_CHAIN
+        If irMode <> 0 And spvDecBuiltIn[spvValueA[b]] = #SpvBuiltInFragCoord
+          spvValueSrc[id] = #ANVIL_SPV_V_INPUT : spvValueA[id] = spvValueA[b]
+          ProcedureReturn #ANVIL_VK_OK
+        EndIf
         If spvValueA[b] = spvPushVar And spvPushVar <> 0
           spvValueSrc[id] = #ANVIL_SPV_V_PUSH
           spvValueA[id] = spvValueB[b]
@@ -1340,6 +1345,25 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       spvValueSrc[id]=#ANVIL_SPV_V_FADD
       spvValueA[id]=b
       spvValueB[id]=k
+      ProcedureReturn #ANVIL_VK_OK
+
+    Case #SpvOpConvertFToS, #SpvOpConvertFToU
+      If irMode = 0 Or spvStage <> #SpvExecutionModelFragment : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      If count <> 4 : ProcedureReturn avkSpvMalformed("A float-to-integer conversion requires a result type, result ID and one operand.") : EndIf
+      a = avkSpvWord(*words, at + 1) : id = avkSpvWord(*words, at + 2) : b = avkSpvWord(*words, at + 3)
+      If avkSpvIdOk(a) = 0 Or avkSpvIdOk(id) = 0 Or avkSpvIdOk(b) = 0 : ProcedureReturn avkSpvMalformed("A float-to-integer conversion names an ID outside the module bound.") : EndIf
+      If spvKind[id] <> #ANVIL_SPV_K_NONE Or (spvKind[b] <> #ANVIL_SPV_K_VALUE And spvKind[b] <> #ANVIL_SPV_K_CONST)
+        ProcedureReturn avkSpvMalformed("A float-to-integer conversion must define a new ID and read a previously defined value.")
+      EndIf
+      n = avkSpvNumericLanes(a, #ANVIL_SPV_T_INT)
+      If n < 1 Or avkSpvNumericLanes(spvValueType[b], #ANVIL_SPV_T_FLOAT) <> n
+        ProcedureReturn avkSpvRefuse(op, "A float32-to-integer conversion requires matching scalar or vector dimensions and a 32-bit integer result.")
+      EndIf
+      k = a
+      If n > 1 : k = spvTypeComp[a] : EndIf
+      If op = #SpvOpConvertFToU And spvTypeSigned[k] <> 0 : ProcedureReturn avkSpvMalformed("OpConvertFToU requires unsigned result components.") : EndIf
+      spvKind[id] = #ANVIL_SPV_K_VALUE : spvValueType[id] = a
+      spvValueSrc[id] = #ANVIL_SPV_V_FLOAT_TO_INT : spvValueA[id] = b
       ProcedureReturn #ANVIL_VK_OK
 
     Case #SpvOpConvertSToF
@@ -2047,7 +2071,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
   Define inFunction.i
   Define inBlock.i
   Define blockReturned.i
-  Define vertexIndexId.i
+  Define vertexIndexId.i, fragCoordId.i
   Define functionEnded.i
 
   spvRecordsValid = 0
@@ -2105,7 +2129,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
       If op = #SpvOpLabel And (inFunction = 0 Or inBlock <> 0)
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V IR walk refused a label outside the entry function or after its sole block began (Anvil code -20005, unsupported block order); exactly one entry block is representable.")
       EndIf
-      If (op = #SpvOpLoad Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or avkSpvLogicalOp(op) Or op = #SpvOpReturn) And (inBlock = 0 Or blockReturned <> 0)
+      If (op = #SpvOpLoad Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or op = #SpvOpConvertFToS Or op = #SpvOpConvertFToU Or avkSpvLogicalOp(op) Or op = #SpvOpReturn) And (inBlock = 0 Or blockReturned <> 0)
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V IR walk refused an SSA operation outside the sole entry block or after its terminator (Anvil code -20005, unsupported instruction order); ordered operands must be defined in the block before use and OpReturn must end it.")
       EndIf
       If op = #SpvOpFunctionEnd And (inFunction = 0 Or inBlock = 0 Or blockReturned = 0)
@@ -2169,6 +2193,11 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
             ProcedureReturn avkSpvMalformed("VertexIndex requires one scalar 32-bit integer input without a Location (Anvil code -20001, malformed vertex interface).")
           EndIf
           vertexIndexId = id
+        ElseIf irMode <> 0 And spvStage = #SpvExecutionModelFragment And spvDecBuiltIn[id] = #SpvBuiltInFragCoord
+          If fragCoordId <> 0 Or spvDecLocation[id] >= 0 Or avkSpvNumericLanes(spvValueType[id], #ANVIL_SPV_T_FLOAT) <> 4
+            ProcedureReturn avkSpvMalformed("FragCoord requires one four-component float32 input without a Location.")
+          EndIf
+          fragCoordId = id
         Else
           If spvDecBuiltIn[id] <> -1
             ProcedureReturn avkSpvRefuse(#SpvOpVariable, "The shader declares a built-in input unavailable to this stage or lowering path (Anvil code -20005, unsupported built-in). The typed vertex path supplies VertexIndex for signed scalar position conversions.")
@@ -2414,7 +2443,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
   If op = #SpvOpDecorate Or op = #SpvOpMemberDecorate : section = #ANVIL_SPV_REC_DECORATION : EndIf
   If op = #SpvOpFunction : section = #ANVIL_SPV_REC_FUNCTION : EndIf
   If op = #SpvOpLabel : section = #ANVIL_SPV_REC_BLOCK : EndIf
-  If op = #SpvOpLoad Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or avkSpvLogicalOp(op) Or op = #SpvOpReturn : section = #ANVIL_SPV_REC_NODE : EndIf
+  If op = #SpvOpLoad Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or op = #SpvOpConvertFToS Or op = #SpvOpConvertFToU Or avkSpvLogicalOp(op) Or op = #SpvOpReturn : section = #ANVIL_SPV_REC_NODE : EndIf
   If op = #SpvOpFunctionEnd : section = #ANVIL_SPV_REC_END : EndIf
   *r = avkSpvRecordStart(at, count, op, section)
   If *r = 0
@@ -2532,7 +2561,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
       *r\idCount=1 : *r\id0=avkSpvWord(*words,at+1)
     Case #SpvOpLabel
       *r\sourceId=avkSpvWord(*words,at+1)
-    Case #SpvOpLoad, #SpvOpConvertSToF
+    Case #SpvOpLoad, #SpvOpConvertSToF, #SpvOpConvertFToS, #SpvOpConvertFToU
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=1:*r\id0=avkSpvWord(*words,at+3)
     Case #SpvOpStore
       *r\idCount=2:*r\id0=avkSpvWord(*words,at+1):*r\id1=avkSpvWord(*words,at+2)

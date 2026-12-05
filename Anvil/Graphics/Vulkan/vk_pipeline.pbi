@@ -1228,7 +1228,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
     variableId = 0 : member = -1
     If avkShIrPointerSelection(*m, *n\operand0, @variableId, @member) <> 0
       *v = avkIrFindVariable(*m, variableId)
-      If *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_INPUT
+      If *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_INPUT And avkShIrDecoration(*m, variableId, #ANVIL_IR_DEC_LOCATION) >= 0
         avkShColourSrc[slot] = #ANVIL_SPV_COLOUR_VARYING
         avkShColourIdx[slot] = avkShIrInputIndex(*m, variableId)
       ElseIf *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT

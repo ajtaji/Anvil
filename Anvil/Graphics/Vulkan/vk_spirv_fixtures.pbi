@@ -479,15 +479,17 @@ EndProcedure
 ;      layout(location = 0) out vec4 outColour;
 ;      void main() { outColour = vColour; }
 ; ----------------------------------------------------------------------
-Procedure vtpFsBTypedHeader(bound.i, integerSignedness.i)
+Procedure vtpFsBTypedHeader(bound.i, integerSignedness.i, fragCoord.i)
   vtpBuf = @vtpFsB[0]
   vtpHeader(bound)
   vtpIns(#VTP_OpCapability, 1) : vtpW(#VTP_CapShader)
   vtpIns(#VTP_OpMemoryModel, 2) : vtpW(#VTP_AddrLogical) : vtpW(#VTP_MemGLSL450)
-  vtpIns(#VTP_OpEntryPoint, 6) : vtpW(#VTP_EmFragment) : vtpW(9) : vtpW(#VTP_NAME0) : vtpW(#VTP_NAME1) : vtpW(7) : vtpW(8)
+  vtpIns(#VTP_OpEntryPoint, 6 + fragCoord) : vtpW(#VTP_EmFragment) : vtpW(9) : vtpW(#VTP_NAME0) : vtpW(#VTP_NAME1) : vtpW(7) : vtpW(8)
+  If fragCoord : vtpW(20) : EndIf
   vtpIns(#VTP_OpExecutionMode, 2) : vtpW(9) : vtpW(#VTP_ModeOriginUpperLeft)
   vtpIns(#VTP_OpDecorate, 3) : vtpW(7) : vtpW(#VTP_DecLocation) : vtpW(0)
   vtpIns(#VTP_OpDecorate, 3) : vtpW(8) : vtpW(#VTP_DecLocation) : vtpW(0)
+  If fragCoord : vtpIns(#VTP_OpDecorate, 3) : vtpW(20) : vtpW(#VTP_DecBuiltIn) : vtpW(#SpvBuiltInFragCoord) : EndIf
   vtpIns(#VTP_OpTypeVoid, 1) : vtpW(1)
   vtpIns(#VTP_OpTypeFunction, 2) : vtpW(2) : vtpW(1)
   vtpIns(#VTP_OpTypeFloat, 2) : vtpW(3) : vtpW(32)
@@ -501,14 +503,40 @@ Procedure vtpFsBTypedHeader(bound.i, integerSignedness.i)
   EndIf
   vtpIns(#VTP_OpVariable, 3) : vtpW(5) : vtpW(7) : vtpW(#VTP_ScInput)
   vtpIns(#VTP_OpVariable, 3) : vtpW(6) : vtpW(8) : vtpW(#VTP_ScOutput)
+  If fragCoord : vtpIns(#VTP_OpVariable, 3) : vtpW(5) : vtpW(20) : vtpW(#VTP_ScInput) : EndIf
 EndProcedure
 
 Procedure vtpFsBHeader(bound.i)
-  vtpFsBTypedHeader(bound,-1)
+  vtpFsBTypedHeader(bound,-1,0)
+EndProcedure
+
+Procedure.i vtpBuildFragCoordFs()
+  ; The interpolated red component selects signed or unsigned conversion.
+  ; Read X through the same component-pointer form used by buffer-view CTS.
+  vtpFsBTypedHeader(30, 0, 1)
+  vtpIns(#VTP_OpTypeBool,1) : vtpW(13)
+  vtpIns(#VTP_OpTypePointer,3) : vtpW(14) : vtpW(#VTP_ScInput) : vtpW(3)
+  vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(15) : vtpW(0)
+  vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(16) : vtpW(0)
+  vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(17) : vtpW($43000000)
+  vtpIns(#VTP_OpFunction,4) : vtpW(1) : vtpW(9) : vtpW(0) : vtpW(2)
+  vtpIns(#VTP_OpLabel,1) : vtpW(10)
+  vtpIns(#VTP_OpLoad,3) : vtpW(4) : vtpW(11) : vtpW(7)
+  vtpIns(#VTP_OpCompositeExtract,4) : vtpW(3) : vtpW(18) : vtpW(11) : vtpW(0)
+  vtpIns(#VTP_OpFOrdGreaterThan,4) : vtpW(13) : vtpW(19) : vtpW(18) : vtpW(16)
+  vtpIns(#SpvOpAccessChain,4) : vtpW(14) : vtpW(21) : vtpW(20) : vtpW(15)
+  vtpIns(#VTP_OpLoad,3) : vtpW(3) : vtpW(22) : vtpW(21)
+  vtpIns(#SpvOpFSub,4) : vtpW(3) : vtpW(23) : vtpW(22) : vtpW(17)
+  vtpIns(#SpvOpConvertFToS,3) : vtpW(12) : vtpW(24) : vtpW(23)
+  vtpIns(#SpvOpConvertFToU,3) : vtpW(12) : vtpW(25) : vtpW(22)
+  vtpIns(#VTP_OpSelect,5) : vtpW(12) : vtpW(26) : vtpW(19) : vtpW(24) : vtpW(25)
+  vtpIns(#VTP_OpStore,2) : vtpW(8) : vtpW(26)
+  vtpIns(#VTP_OpReturn,0) : vtpIns(#VTP_OpFunctionEnd,0)
+  ProcedureReturn vtpN*4
 EndProcedure
 
 Procedure.i vtpBuildIntegerTargetFs(signedness.i)
-  vtpFsBTypedHeader(21,signedness)
+  vtpFsBTypedHeader(21,signedness,0)
   vtpIns(#VTP_OpTypeBool,1) : vtpW(13)
   vtpIns(#VTP_OpConstant,3) : vtpW(3) : vtpW(14) : vtpW(0)
   vtpIns(#VTP_OpConstant,3) : vtpW(12) : vtpW(15) : vtpW($FEDCBA98)

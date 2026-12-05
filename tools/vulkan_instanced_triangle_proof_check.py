@@ -30,10 +30,11 @@ def check(data: bytes, indexed_base: bool = False, formats: bool = False,
         )
     pixels = PIXELS
     if integer_target:
-        fmt = {"uint": 98, "sint": 99}[integer_target]
+        fmt = {"uint": 98, "sint": 99, "fragcoord": 98}[integer_target]
         if w[59:62] != (fmt, fmt, fmt):
             raise ValueError(f"incorrect integer image, view or attachment format: {w[59:62]}")
-        pixels = (0xFEDCBA98,) * 2 + (0x1234ABCD,) * 2 + (0x813579AB,) * 4
+        first, second = (0xFFFFFFA1, 96) if integer_target == "fragcoord" else (0xFEDCBA98, 0x1234ABCD)
+        pixels = (first,) * 2 + (second,) * 2 + (0x813579AB,) * 4
     if conditional_output:
         pixels = (RED,) * 2 + (0xFF0000FF,) * 2 + (CLEAR,) * 4
     if integer_compare:
@@ -108,7 +109,7 @@ def main() -> int:
     parser.add_argument("--half-float", action="store_true", help="verify four binary16 vertex formats and RGB alpha fill")
     parser.add_argument("--tiled-packed", action="store_true", help="check packed RGBA8 format identity, tiled draw, LOAD and clears")
     parser.add_argument("--tiled-rgba", action="store_true", help="check optimal RGBA8 storage and a preserving second pass")
-    parser.add_argument('--integer-target', choices=('uint', 'sint'), help='verify 32-bit integer fragment and clear words')
+    parser.add_argument('--integer-target', choices=('uint', 'sint', 'fragcoord'), help='verify 32-bit integer fragment and clear words')
     parser.add_argument('--integer-compare', action='store_true', help='check both outcomes of integer equality and inequality in fragment colors')
     parser.add_argument('--conditional-output', action='store_true', help='check the true and false fragment branch colors')
     args = parser.parse_args()

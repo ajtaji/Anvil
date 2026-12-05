@@ -75,6 +75,7 @@ Structure AvkIrV3d42Result Align #PB_Structure_AlignC
   samplerStateWord.i
   tlbConfigWord.i
   registerCount.i          ; RF high-water mark, including fixed TMU registers
+  readsCentreW.i
 EndStructure
 
 ; Canonical vertex semantics, independent of SPIR-V declaration, Store and
@@ -173,6 +174,9 @@ Global avk42StoreNode.i = -1
 Global avk42StoreVariable.i = 0
 Global avk42StoreMember.i = -1
 Global avk42HasSample.i = 0
+; Keep live fragment payloads above the fixed TMU registers rf0..13.
+#AVK42_FRAG_Z = 14
+#AVK42_FRAG_RECIP_W = 15
 Global avk42DirectValue.i = 0
 Global avk42DirectKind.i = 0
 
@@ -193,7 +197,7 @@ EndProcedure
 
 Procedure avk42ClearResult(*r.AvkIrV3d42Result)
   If *r = 0 : ProcedureReturn 0 : EndIf
-  *r\registerCount = 0
+  *r\registerCount = 0 : *r\readsCentreW = 0
   *r\codeBytes = 0 : *r\uniformWords = 0 : *r\pushFirstWord = -1
   *r\pushRWord = -1 : *r\pushGWord = -1 : *r\pushBWord = -1 : *r\pushAWord = -1
   *r\uniformAddressWord = -1 : *r\uniformConfigWord = -1
@@ -596,6 +600,24 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
     avk42Count[*n\sourceId] = 0
     ProcedureReturn 0
   EndIf
+  If *v\storageClass = #ANVIL_IR_STORAGE_INPUT And avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_BUILTIN) = #ANVIL_IR_BUILTIN_FRAG_COORD
+    first = avk42Alloc(comps, *n\sourceId, *n\sourceOpcode)
+    If first < 0 : ProcedureReturn first : EndIf
+    For k = 0 To comps - 1
+      pos = k
+      If member >= 0 : pos = member : EndIf
+      Select pos
+        Case 0 : rc = V3dQpuAdd0(#V3DQ_A_FXCD, first + k, 0)
+        Case 1 : rc = V3dQpuAdd0(#V3DQ_A_FYCD, first + k, 0)
+        Case 2 : rc = V3dQpuAdd2(#V3DQ_A_OR, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, #AVK42_FRAG_Z, 0)
+        Case 3 : rc = V3dQpuAdd2(#V3DQ_A_OR, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, #AVK42_FRAG_RECIP_W, 0)
+        Default : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5)
+      EndSelect
+      If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
+    Next
+    avk42SetRegs(*n\sourceId, comps, first, first + 1, first + 2, first + 3)
+    ProcedureReturn 0
+  EndIf
   If *v\storageClass = #ANVIL_IR_STORAGE_INPUT
     *io = avk42FindIo(*t\inputs, *t\inputCount, variableId, member)
     If *io = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
@@ -930,6 +952,27 @@ Procedure.i avk42EmitDistance(*m.AvkIrModule,*n.AvkIrNode)
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i avk42EmitFloatToInt(*m.AvkIrModule, *n.AvkIrNode)
+  Protected input.i = *n\operand0
+  Protected lanes.i = avkIrNumericLanes(*m, *n\resultType, #ANVIL_IR_TYPE_INT)
+  Protected operation.i = #V3DQ_A_FTOIZ
+  Protected first.i, k.i, rc.i
+  If *n\kind = #ANVIL_IR_OP_F_TO_U : operation = #V3DQ_A_FTOUZ : EndIf
+  If avk42Count[input] = 0
+    rc = avk42EmitConstant(*m, input)
+    If rc <> 0 : ProcedureReturn rc : EndIf
+  EndIf
+  If lanes < 1 Or lanes <> avk42Count[input] : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, input, *n\sourceOpcode, 5) : EndIf
+  first = avk42Alloc(lanes, *n\sourceId, *n\sourceOpcode)
+  If first < 0 : ProcedureReturn first : EndIf
+  For k = 0 To lanes - 1
+    rc = V3dQpuAdd1(operation, first + k, 0, #V3DQ_MUX_A, avk42Reg[(input * 4) + k])
+    If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
+  Next
+  avk42SetRegs(*n\sourceId, lanes, first, first + 1, first + 2, first + 3)
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avk42EmitSin(*m.AvkIrModule,*n.AvkIrNode)
   Protected input.i=*n\operand0,lanes.i=avkIrFloatLanes(*m,*n\resultType)
   Protected first.i,temp.i,k.i,rc.i
@@ -1050,6 +1093,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   Define pushLoads.i = 0
   Define uniformLoads.i = 0
   Define liveSamples.i = 0
+  Define readsDepth.i
   avk42NextReg = 0 : avk42UniformCount = 0 : avk42StoreNode = -1 : avk42HasSample = 0
   avk42Reuse=Bool(*t\role=#ANVIL_IR_V3D42_ROLE_FRAGMENT) : avk42FixedRegs=0
   For i=0 To #ANVIL_IR_V3D42_MAX_REG : avk42Occupied[i]=0 : Next
@@ -1076,6 +1120,10 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
         dynamicVariable = 0 : dynamicMember = -1
         If avk42PointerSelection(*m, *n\operand0, @dynamicVariable, @dynamicMember) <> 0
           *directVar = avkIrFindVariable(*m, dynamicVariable)
+          If avk42Decoration(*m, dynamicVariable, -1, #ANVIL_IR_DEC_BUILTIN) = #ANVIL_IR_BUILTIN_FRAG_COORD
+            If dynamicMember < 0 Or dynamicMember = 2 : readsDepth = 1 : EndIf
+            If dynamicMember < 0 Or dynamicMember = 3 : *r\readsCentreW = 1 : EndIf
+          EndIf
           If *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT : pushLoads = pushLoads + 1 : EndIf
           If *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_UNIFORM : uniformLoads = uniformLoads + 1 : EndIf
         EndIf
@@ -1102,18 +1150,28 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   EndIf
   If avk42Reuse<>0
     If *t\inputs<>0 And avk42NextReg<8 : avk42NextReg=8 : EndIf
+    If readsDepth : avk42NextReg = #AVK42_FRAG_Z + 1 : EndIf
+    If *r\readsCentreW : avk42NextReg = #AVK42_FRAG_RECIP_W + 1 : EndIf
     avk42FixedRegs=avk42NextReg
     For i=0 To avk42FixedRegs-1 : avk42Occupied[i]=1 : Next
   EndIf
   rc = V3dQpuProgramBeginSeg(@avk42CodeScratch[0], #ANVIL_IR_V3D42_CODE_BYTES, Bool(*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX))
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, 0, 4) : EndIf
+  ; V3D 4.2 supplies Z in rf2 and pixel-centre W in rf0 at fragment entry.
+  ; Preserve them before any varying, uniform or TMU result reuses the payload.
+  If readsDepth : rc = V3dQpuAdd2(#V3DQ_A_OR, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, 2, 0) : EndIf
+  If *r\readsCentreW And rc = 0
+    rc = V3dQpuAdd1(#V3DQ_A_RECIP, #AVK42_FRAG_RECIP_W, 0, #V3DQ_MUX_A, 0)
+    If rc = 0 : rc = V3dQpuNop() : EndIf
+  EndIf
+  If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_LOAD, 4) : EndIf
   If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42DirectValue <> 0
     *direct = avkIrFindNode(*m, avk42DirectValue)
     If *direct <> 0 And *direct\kind = #ANVIL_IR_OP_LOAD
       variableId = 0 : member = -1
       If avk42PointerSelection(*m, *direct\operand0, @variableId, @member) <> 0
         *directVar = avkIrFindVariable(*m, variableId)
-        If *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_INPUT And avk42HasSample = 0
+        If *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_INPUT And avk42HasSample = 0 And avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_LOCATION) >= 0
           avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_VARYING
         ElseIf *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT
           avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_PUSH
@@ -1152,6 +1210,8 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
       rc = avk42EmitArithmetic(*m, *n)
     ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT Or *n\kind=#ANVIL_IR_OP_BRANCH_SELECT
       rc=avk42EmitLogical(*m,*n)
+    ElseIf *n\kind = #ANVIL_IR_OP_F_TO_S Or *n\kind = #ANVIL_IR_OP_F_TO_U
+      rc = avk42EmitFloatToInt(*m, *n)
     ElseIf *n\kind = #ANVIL_IR_OP_SMOOTHSTEP
       rc=avk42EmitSmoothStep(*m,*n)
     ElseIf *n\kind = #ANVIL_IR_OP_DISTANCE
@@ -1277,6 +1337,7 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   avk42PendingResult\codeBytes = codeBytes
   avk42PendingResult\uniformWords = avk42UniformCount
   *r\registerCount = avk42PendingResult\registerCount
+  *r\readsCentreW = avk42PendingResult\readsCentreW
   *r\codeBytes = avk42PendingResult\codeBytes
   *r\uniformWords = avk42PendingResult\uniformWords
   *r\pushFirstWord = avk42PendingResult\pushFirstWord

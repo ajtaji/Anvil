@@ -501,7 +501,11 @@ CompilerElse
   vsBytes = vtpBuildVsBScaled()
 CompilerEndIf
 CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
-  fsBytes = vtpBuildIntegerTargetFs(#VIP_INTEGER_TARGET)
+  CompilerIf Defined(VIP_FRAG_COORD, #PB_Constant)
+    fsBytes = vtpBuildFragCoordFs()
+  CompilerElse
+    fsBytes = vtpBuildIntegerTargetFs(#VIP_INTEGER_TARGET)
+  CompilerEndIf
 CompilerElseIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
   fsBytes = vtpEmitFsB(1)
 CompilerElse

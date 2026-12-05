@@ -6785,6 +6785,12 @@ Procedure V3dShaderRecordFlagsWithIds(enableClipping.i, fsZWrites.i, turnOffEarl
   v3d_ShrecPut32(0, v)
 EndProcedure
 
+Procedure V3dShaderRecordEnableCentreW()
+  If v3d_shrecOk = 0 : ProcedureReturn : EndIf
+  ; Bit 12 of the V3D 4.2 GL Shader State Record requests pixel-centre W.
+  PokeA(v3d_shrecAddr + 1, PeekA(v3d_shrecAddr + 1) | $10)
+EndProcedure
+
 Procedure V3dShaderRecordFlags(enableClipping.i, fsZWrites.i, turnOffEarlyZ.i, scoreboardWaitFirstThrsw.i, disableImplicitPointLine.i, numVaryingsFs.i)
   V3dShaderRecordFlagsWithIds(enableClipping, fsZWrites, turnOffEarlyZ, scoreboardWaitFirstThrsw, disableImplicitPointLine, numVaryingsFs, 0, 0)
 EndProcedure

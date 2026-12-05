@@ -1,0 +1,7 @@
+; The red triangle writes trunc(x - 128). The green triangle writes trunc(x).
+#VIP_FRAG_COORD = 1
+#VIP_INTEGER_TARGET = 0
+#VIP_TARGET_FORMAT = 98 ; VK_FORMAT_R32_UINT
+#VIP_FIRST_PIXEL = $FFFFFFA1
+#VIP_SECOND_PIXEL = 96
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

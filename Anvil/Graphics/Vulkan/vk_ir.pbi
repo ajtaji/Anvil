@@ -143,6 +143,7 @@ EndProcedure
 #ANVIL_IR_DEC_FP_FAST_MATH_MODE = 12
 
 #ANVIL_IR_BUILTIN_POSITION = 0
+#ANVIL_IR_BUILTIN_FRAG_COORD = 15
 #ANVIL_IR_BUILTIN_VERTEX_INDEX = 42
 
 #ANVIL_IR_OP_LOAD             = 1
@@ -169,6 +170,10 @@ EndProcedure
 #ANVIL_IR_OP_BRANCH_SELECT     = 22 ; scalar control predicate selects the whole value
 
 #ANVIL_IR_OP_S_TO_F = 23
+#ANVIL_IR_OP_F_TO_S = 24
+#ANVIL_IR_OP_F_TO_U = 25
+#ANVIL_IR_SPV_CONVERT_F_TO_S = 110
+#ANVIL_IR_SPV_CONVERT_F_TO_U = 109
 #ANVIL_IR_SPV_CONVERT_S_TO_F = 111
 
 ; Source opcode values from the Khronos grammar, retained in every record.
@@ -504,6 +509,8 @@ Procedure.i avkIrExpectedNodeOpcode(kind.i)
   If kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : ProcedureReturn #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD : EndIf
   If kind = #ANVIL_IR_OP_STORE : ProcedureReturn #ANVIL_IR_SPV_STORE : EndIf
   If kind = #ANVIL_IR_OP_RETURN : ProcedureReturn #ANVIL_IR_SPV_RETURN : EndIf
+  If kind = #ANVIL_IR_OP_F_TO_S : ProcedureReturn #ANVIL_IR_SPV_CONVERT_F_TO_S : EndIf
+  If kind = #ANVIL_IR_OP_F_TO_U : ProcedureReturn #ANVIL_IR_SPV_CONVERT_F_TO_U : EndIf
   If kind = #ANVIL_IR_OP_S_TO_F : ProcedureReturn #ANVIL_IR_SPV_CONVERT_S_TO_F : EndIf
   If kind = #ANVIL_IR_OP_FADD : ProcedureReturn #ANVIL_IR_SPV_FADD : EndIf
   If kind = #ANVIL_IR_OP_FSUB : ProcedureReturn #ANVIL_IR_SPV_FSUB : EndIf
@@ -911,7 +918,7 @@ EndProcedure
 Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
   Protected i.i
   Protected j.i
-  Protected vertexIndexId.i
+  Protected vertexIndexId.i, fragCoordId.i
   Protected *d.AvkIrDecoration
   Protected *prior.AvkIrDecoration
   Protected *t.AvkIrType
@@ -959,6 +966,13 @@ Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
           ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *d\sourceId, *d\sourceOpcode, i)
         EndIf
         vertexIndexId = *d\sourceId
+      ElseIf *d\value = #ANVIL_IR_BUILTIN_FRAG_COORD
+        If *m\stage <> #ANVIL_IR_STAGE_FRAGMENT Or fragCoordId <> 0 Or *d\member >= 0 Or *v = 0 Or *v\storageClass <> #ANVIL_IR_STORAGE_INPUT
+          ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
+        EndIf
+        *t = avkIrFindType(*m, *v\pointerType)
+        If avkIrFloatLanes(*m, *t\pointeeType) <> 4 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *d\sourceId, *d\sourceOpcode, i) : EndIf
+        fragCoordId = *d\sourceId
       EndIf
       If *v = 0 And *d\member < 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
       If *v <> 0 And *v\storageClass <> #ANVIL_IR_STORAGE_INPUT And *v\storageClass <> #ANVIL_IR_STORAGE_OUTPUT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
@@ -1040,7 +1054,7 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
         *baseNode = avkIrFindNode(*m, *n\operand0)
         If *baseNode = 0 Or *baseNode\kind <> #ANVIL_IR_OP_ACCESS_CHAIN : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_STORAGE, *n\operand0, *n\sourceOpcode, i) : EndIf
         *v = avkIrFindVariable(*m, *baseNode\operand0)
-        If *v = 0 Or (*v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM And *v\storageClass <> #ANVIL_IR_STORAGE_PUSH_CONSTANT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_STORAGE, *baseNode\operand0, *n\sourceOpcode, i) : EndIf
+        If *v = 0 Or (*v\storageClass <> #ANVIL_IR_STORAGE_INPUT And *v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM And *v\storageClass <> #ANVIL_IR_STORAGE_PUSH_CONSTANT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_STORAGE, *baseNode\operand0, *n\sourceOpcode, i) : EndIf
       EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_ACCESS_CHAIN
       If *n\sourceId = 0 Or *n\operandCount <> 2 Or *n\literalCount <> 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i) : EndIf
@@ -1050,13 +1064,21 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
       *t = avkIrFindType(*m, *v\pointerType)
       If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_POINTER : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *v\sourceId, *n\sourceOpcode, i) : EndIf
       *u = avkIrFindType(*m, *t\pointeeType)
-      If *u = 0 Or *u\kind <> #ANVIL_IR_TYPE_STRUCT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *v\sourceId, *n\sourceOpcode, i) : EndIf
+      If *u = 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *v\sourceId, *n\sourceOpcode, i) : EndIf
       *t = avkIrFindType(*m, *c\typeId)
       If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_INT Or *t\width <> 32 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *c\sourceId, *n\sourceOpcode, i) : EndIf
       index = *c\word0
-      If index < 0 Or index >= *u\memberCount : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_BOUNDS, *c\sourceId, *n\sourceOpcode, i) : EndIf
+      If *u\kind = #ANVIL_IR_TYPE_VECTOR And *v\storageClass = #ANVIL_IR_STORAGE_INPUT
+        If index < 0 Or index >= *u\componentCount : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_BOUNDS, *c\sourceId, *n\sourceOpcode, i) : EndIf
+        valueType = *u\componentType
+      ElseIf *u\kind = #ANVIL_IR_TYPE_STRUCT
+        If index < 0 Or index >= *u\memberCount : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_BOUNDS, *c\sourceId, *n\sourceOpcode, i) : EndIf
+        valueType = avkIrMemberType(*u, index)
+      Else
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *v\sourceId, *n\sourceOpcode, i)
+      EndIf
       *t = avkIrFindType(*m, *n\resultType)
-      If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_POINTER Or *t\storageClass <> *v\storageClass Or *t\pointeeType <> avkIrMemberType(*u, index)
+      If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_POINTER Or *t\storageClass <> *v\storageClass Or *t\pointeeType <> valueType
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
       EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_COMPOSITE_EXTRACT
@@ -1074,6 +1096,16 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
         If avkIrValueType(*m, avkIrOperand(*n, k)) <> *t\componentType : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, avkIrOperand(*n, k), *n\sourceOpcode, i) : EndIf
         k = k + 1
       Wend
+    ElseIf *n\kind = #ANVIL_IR_OP_F_TO_S Or *n\kind = #ANVIL_IR_OP_F_TO_U
+      lanes = avkIrNumericLanes(*m, *n\resultType, #ANVIL_IR_TYPE_INT)
+      If *n\sourceId = 0 Or *n\operandCount <> 1 Or *n\literalCount <> 0 Or lanes = 0 Or avkIrFloatLanes(*m, avkIrValueType(*m, *n\operand0)) <> lanes
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
+      EndIf
+      If *n\kind = #ANVIL_IR_OP_F_TO_U
+        *t = avkIrFindType(*m, *n\resultType)
+        If lanes > 1 : *t = avkIrFindType(*m, *t\componentType) : EndIf
+        If *t\signedness <> 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i) : EndIf
+      EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_S_TO_F
       *t = avkIrFindType(*m, avkIrValueType(*m, *n\operand0))
       If *n\sourceId = 0 Or *n\operandCount <> 1 Or *n\literalCount <> 0 Or avkIrFloatLanes(*m, *n\resultType) <> 1
