@@ -131,6 +131,7 @@ Global Dim avkRpFormat.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 ; one subpass, without input/depth/resolve/dependencies. Preserve every
 ; remaining compatibility-significant field; load/store and layouts differ.
 Structure AvkRenderPassSignature
+  samples.i
   depthFormat.i
   depthFlags.i
   format.i
@@ -1549,6 +1550,7 @@ EndProcedure
 ;  RENDER PASS
 ; ======================================================================
 Procedure avkRenderPassSignatureCopy(*dst.AvkRenderPassSignature, *src.AvkRenderPassSignature)
+  *dst\samples = *src\samples
   *dst\depthFormat = *src\depthFormat
   *dst\depthFlags = *src\depthFlags
   *dst\format = *src\format
@@ -1557,7 +1559,7 @@ Procedure avkRenderPassSignatureCopy(*dst.AvkRenderPassSignature, *src.AvkRender
 EndProcedure
 
 Procedure.i avkRenderPassSignatureEqual(*a.AvkRenderPassSignature, *b.AvkRenderPassSignature)
-  ProcedureReturn Bool(*a\depthFormat = *b\depthFormat And *a\depthFlags = *b\depthFlags And *a\format = *b\format And *a\attachmentFlags = *b\attachmentFlags And *a\subpassFlags = *b\subpassFlags)
+  ProcedureReturn Bool(*a\samples = *b\samples And *a\depthFormat = *b\depthFormat And *a\depthFlags = *b\depthFlags And *a\format = *b\format And *a\attachmentFlags = *b\attachmentFlags And *a\subpassFlags = *b\subpassFlags)
 EndProcedure
 
 Procedure.i avkDepthAttachmentLayout(layout.i)
@@ -1608,8 +1610,10 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
   If avkColorAttachmentFormat(*att\format & $FFFFFFFF) = 0
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected backend cannot render into this attachment format.")
   EndIf
-  If (*att\samples & $FFFFFFFF) <> #VK_SAMPLE_COUNT_1_BIT
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a multisampled colour attachment (Anvil code -20005, multisampling not implemented); the render target this backend configures has one sample per pixel and there is no resolve path.")
+  If *att\samples<>#VK_SAMPLE_COUNT_1_BIT
+    If *depth Or *att\samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(*att\format,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) & #VK_SAMPLE_COUNT_4_BIT)=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The attachment sample count is unavailable for this render pass.")
+    EndIf
   EndIf
   If (*att\loadOp & $FFFFFFFF) <> #VK_ATTACHMENT_LOAD_OP_CLEAR
     If (*att\loadOp & $FFFFFFFF) <> #VK_ATTACHMENT_LOAD_OP_LOAD Or (avkBackendCaps() & #ANVIL_VK_CAP_ATTACHMENT_LOAD) = 0
@@ -1661,6 +1665,7 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
     EndIf
   EndIf
   avkRpFormat[s] = *att\format & $FFFFFFFF
+  avkRpSignature[s]\samples = *att\samples
   avkRpSignature[s]\format = avkRpFormat[s]
   avkRpSignature[s]\attachmentFlags = *att\flags & $FFFFFFFF
   avkRpSignature[s]\subpassFlags = *sub\flags & $FFFFFFFF
@@ -1736,7 +1741,7 @@ Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
     sub\pDepthStencilAttachment=@depthRef
   EndIf
   *att\flags=avkRpSignature[s]\attachmentFlags
-  *att\format=avkRpFormat[s] : *att\samples=#VK_SAMPLE_COUNT_1_BIT
+  *att\format=avkRpFormat[s] : *att\samples=avkRpSignature[s]\samples
   *att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : *att\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
   *att\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : *att\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
   *att\initialLayout=avkRpFinalLayout[s] : *att\finalLayout=avkRpFinalLayout[s]
@@ -1857,6 +1862,7 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   If img = 0 Or img <> avkIvImgSlot[iv]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkCreateFramebuffer was given an image view whose image has since been destroyed or replaced (Anvil code -20004, stale image-view dependency); create a new view from the current live image first.")
   EndIf
+  If avkImgSamples[img]<>avkRpSignature[rp]\samples : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image sample count differs from the render pass.") : EndIf
   If avkImgFormat[img] <> avkRpFormat[rp]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image format does not match the render pass attachment.")
   EndIf
@@ -2127,22 +2133,23 @@ Procedure.i avkPipeDepthState(*state.VkPipelineDepthStencilStateCreateInfo, form
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i avkPipeCheckMultisample(*ms.VkPipelineMultisampleStateCreateInfo, *outMask)
+Procedure.i avkPipeCheckMultisample(*ms.VkPipelineMultisampleStateCreateInfo, samples.i, *outMask)
   If *ms = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given no pMultisampleState (Anvil code -20001, missing state); a graphics pipeline must declare it.")
   EndIf
   If (*ms\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineMultisampleStateCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
   EndIf
-  If (*ms\rasterizationSamples & $FFFFFFFF) <> #VK_SAMPLE_COUNT_1_BIT
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for more than one rasterisation sample (Anvil code -20005, multisampling not implemented); the tile configuration this backend writes is single sampled and there is no resolve.")
+  If *ms\rasterizationSamples<>samples
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Pipeline rasterizationSamples must match its subpass attachments.")
   EndIf
   If (*ms\sampleShadingEnable & $FFFFFFFF) <> #VK_FALSE Or (*ms\alphaToCoverageEnable & $FFFFFFFF) <> #VK_FALSE Or (*ms\alphaToOneEnable & $FFFFFFFF) <> #VK_FALSE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for sample shading, alpha to coverage or alpha to one (Anvil code -20005, unsupported state); none of the three is emitted, so enabling one would change nothing at all.")
   EndIf
-  PokeI(*outMask, 1)
+  Define active.i=(1<<samples)-1
+  PokeI(*outMask, active)
   If *ms\pSampleMask <> 0
-    PokeI(*outMask, PeekL(*ms\pSampleMask) & 1)
+    PokeI(*outMask, PeekL(*ms\pSampleMask) & active)
   EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -2575,7 +2582,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     If avkLineTopology(*ia\topology) And dynamicLineWidth=0
       If avkU32(@*raster\lineWidth)<>$3F800000 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Line pipelines require width 1.0 when wideLines is disabled.") : EndIf
     EndIf
-    rc = avkPipeCheckMultisample(*ci\pMultisampleState, @sampleMask)
+    rc = avkPipeCheckMultisample(*ci\pMultisampleState, avkRpSignature[rp]\samples, @sampleMask)
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
     rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite,@stencil)
     If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf

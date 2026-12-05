@@ -1015,7 +1015,7 @@ def image_format_mutations() -> list[tuple[str, bool, str]]:
          "  *pImageFormatProperties\\maxArrayLayers = 1\n",
          "  *pImageFormatProperties\\maxArrayLayers = 2\n"),
         ("the query advertises sample counts the creator refuses", API,
-         "  *pImageFormatProperties\\sampleCounts = #VK_SAMPLE_COUNT_1_BIT\n",
+         "  *pImageFormatProperties\\sampleCounts = avkImageSampleCounts(format, tiling, usage)\n",
          "  *pImageFormatProperties\\sampleCounts = #VK_SAMPLE_COUNT_2_BIT\n"),
         ("the query ignores the requested image type", API,
          "  rc = AnvilVkImageFormatSupport(format, imageType, tiling, usage, flags)\n",

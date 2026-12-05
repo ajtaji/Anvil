@@ -36,6 +36,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 #VIP_ARENA_BYTES = $01000000
 #VIP_W = 128
 #VIP_H = 128
+CompilerIf Not Defined(VIP_SAMPLES,#PB_Constant)
+  #VIP_SAMPLES = #VK_SAMPLE_COUNT_1_BIT
+CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   #VIP_CLEAR = $FFBF8040
   CompilerIf Not Defined(VIP_TARGET_FORMAT, #PB_Constant)
@@ -58,8 +61,13 @@ CompilerElse
     CompilerEndIf
     #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
   CompilerEndIf
-  #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
-  #VIP_TARGET_PITCH = #VIP_W * 4
+  CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+    #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
+    #VIP_TARGET_PITCH = 0
+  CompilerElse
+    #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
+    #VIP_TARGET_PITCH = #VIP_W * 4
+  CompilerEndIf
 CompilerEndIf
 CompilerIf Defined(VIP_FIRST_PIXEL, #PB_Constant)
   #VIP_RED = #VIP_FIRST_PIXEL
@@ -197,6 +205,20 @@ Procedure vipFill(base.i, bytes.i, word.i)
 EndProcedure
 
 Procedure.i vipPixel(base.i, pitch.i, x.i, y.i)
+  CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+    ; A two-bit pipeline mask must update exactly two samples at each
+    ; interior point. Every other sample must retain the background.
+    Protected s.i,word.i,color.i=#VIP_CLEAR,covered.i
+    For s=0 To 3
+      word=PeekL(base+AnvilVkV3dTextureUifOffset(2*x+(s & 1),2*y+(s>>1),2*#VIP_H)) & $FFFFFFFF
+      If word<>#VIP_CLEAR
+        If covered And color<>word : ProcedureReturn -1 : EndIf
+        color=word : covered=covered+1
+      EndIf
+    Next
+    If covered<>0 And covered<>2 : ProcedureReturn -1 : EndIf
+    ProcedureReturn color
+  CompilerEndIf
   CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
     ProcedureReturn PeekL(base + AnvilVkV3dTextureUifOffset(x,y,#VIP_H)) & $FFFFFFFF
   CompilerElse
@@ -396,7 +418,7 @@ CompilerEndIf
   imgci\sType = #VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
   imgci\imageType = #VK_IMAGE_TYPE_2D : imgci\format = #VIP_TARGET_FORMAT
   imgci\extent\width = #VIP_W : imgci\extent\height = #VIP_H : imgci\extent\depth = 1
-  imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VK_SAMPLE_COUNT_1_BIT
+  imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VIP_SAMPLES
   imgci\tiling = #VIP_TARGET_TILING
 CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
   imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
@@ -422,7 +444,7 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   imgAddr = AnvilVkImageAddress(vipImage) : pitch = AnvilVkImageRowPitch(vipImage)
   vipPut(5, imgAddr) : vipPut(10, pitch)
-  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4
+  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4 * #VIP_SAMPLES
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, req\size)
   EndIf
 CompilerIf Not Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
@@ -437,7 +459,7 @@ CompilerEndIf
   ivci\subresourceRange\levelCount = 1 : ivci\subresourceRange\layerCount = 1
   rc = vkCreateImageView(vipDev, @ivci, 0, @vipView)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
-  att\format = #VIP_TARGET_FORMAT : att\samples = #VK_SAMPLE_COUNT_1_BIT
+  att\format = #VIP_TARGET_FORMAT : att\samples = #VIP_SAMPLES
   att\loadOp = #VK_ATTACHMENT_LOAD_OP_CLEAR : att\storeOp = #VK_ATTACHMENT_STORE_OP_STORE
   att\stencilLoadOp = #VK_ATTACHMENT_LOAD_OP_DONT_CARE
   att\stencilStoreOp = #VK_ATTACHMENT_STORE_OP_DONT_CARE
@@ -705,7 +727,11 @@ CompilerEndIf
   rs\frontFace = #VK_FRONT_FACE_COUNTER_CLOCKWISE
   PokeL(@rs\lineWidth, $3F800000)
   ms\sType = #VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
-  ms\rasterizationSamples = #VK_SAMPLE_COUNT_1_BIT
+  ms\rasterizationSamples = #VIP_SAMPLES
+CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+  Define msaaMask.l=5
+  ms\pSampleMask=@msaaMask
+CompilerEndIf
   cba\blendEnable = #VK_FALSE
   cba\colorWriteMask = #VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT
 CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)

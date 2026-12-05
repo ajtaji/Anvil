@@ -138,6 +138,7 @@
 #VK_SHARING_MODE_CONCURRENT = 1
 #VK_SAMPLE_COUNT_1_BIT = $00000001
 #VK_SAMPLE_COUNT_2_BIT = $00000002
+#VK_SAMPLE_COUNT_4_BIT = $00000004
 #VK_IMAGE_USAGE_TRANSFER_SRC_BIT = $00000001
 #VK_IMAGE_USAGE_TRANSFER_DST_BIT = $00000002
 #VK_IMAGE_USAGE_SAMPLED_BIT = $00000004
@@ -711,6 +712,14 @@ Structure VkImageBlit Align #PB_Structure_AlignC
   srcOffsets.VkOffset3D[2]
   dstSubresource.VkImageSubresourceLayers
   dstOffsets.VkOffset3D[2]
+EndStructure
+
+Structure VkImageResolve Align #PB_Structure_AlignC
+  srcSubresource.VkImageSubresourceLayers
+  srcOffset.VkOffset3D
+  dstSubresource.VkImageSubresourceLayers
+  dstOffset.VkOffset3D
+  extent.VkExtent3D
 EndStructure
 
 Structure VkImageCopy Align #PB_Structure_AlignC

@@ -10,6 +10,7 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   Protected stride.i=SizeOf(VkBufferImageCopy), n.i, i.i, regions.i=@cqRegionWords[0]
   Protected attachment.VkClearAttachment
   If op=104 : stride=SizeOf(VkImageSubresourceRange) : EndIf
+  If op=141 : stride=SizeOf(VkImageResolve) : EndIf
   If op=102 : stride=SizeOf(VkImageCopy) : EndIf
   If op=90 : stride=SizeOf(VkBufferCopy) : EndIf
   If op=67 : stride=SizeOf(VkImageBlit) : EndIf
@@ -29,6 +30,8 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   cqRegionNext=first+n
   If cqRegionNext=count
     Select op
+      Case 141
+        vkCmdResolveImage(cmd,src,sl,dst,dl,count,regions)
       Case 104
         vkCmdClearDepthStencilImage(cmd,src,dl,@dst,count,regions)
       Case 102
@@ -65,7 +68,7 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
     If token=0 Or token<>cqPhysical Or a<>5 : ProcedureReturn -1 : EndIf
     rc=vkGetPhysicalDeviceImageFormatProperties(token,PeekL(data),PeekL(data+8),PeekL(data+16),PeekL(data+24),PeekL(data+32),out)
     bytes=SizeOf(VkImageFormatProperties)
-  ElseIf (op>=64 And op<=67) Or op=86 Or op=90 Or op=102 Or op=104
+  ElseIf (op>=64 And op<=67) Or op=86 Or op=90 Or op=102 Or op=104 Or op=141
     slot=avkCmdSlot(token)
     If cqDevice=0 Or slot=0 Or avkPoolDev[avkCmdPool[slot]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
     If op=64

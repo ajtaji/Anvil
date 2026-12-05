@@ -75,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "resolves", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -198,6 +198,13 @@ def main():
                 ap.error("the upstream attachment clear cases use optimal tiling")
             group = "partial_clear_color_attachment" if args.clear_kind == "partial_attachment" else "clear_color_attachment"
         cases = [f"dEQP-VK.api.image_clearing.core.{group}.single_layer.{args.clear_format}"]
+    elif args.suite == "resolves":
+        prefix = "dEQP-VK.api.copy_and_blit.core.resolve_image."
+        cases = [prefix + name + ".4_bit" for name in
+                 ("whole", "partial", "with_regions", "whole_copy_before_resolving",
+                  "whole_array_image", "whole_array_image_one_region")]
+        cases += [f"{prefix}diff_image_size.{side}_{extent}_4_bit"
+                  for side in ("src", "dst") for extent in ("266_256_1", "256_512_1", "256_256_11")]
     elif args.suite == "blits":
         prefix = "dEQP-VK.api.copy_and_blit.core.blit_image"
         if args.blit_formats:
@@ -221,7 +228,7 @@ def main():
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
     env = dict(os.environ, ANVIL_CTS_BOARD=str(args.board),
                LD_LIBRARY_PATH=os.pathsep.join(filter(None, (str(lib.parent), os.environ.get("LD_LIBRARY_PATH")))))
-    if args.suite in ("clears", "occlusion", "memory-commitment"):
+    if args.suite in ("clears", "occlusion", "memory-commitment", "resolves"):
         env["ANVIL_CTS_FRAME_COMPLETIONS"] = "1"
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
@@ -291,7 +298,7 @@ def main():
         if not checks:
             raise ValueError("the commitment suite requires a live query on lazy device memory")
         print(checks.group(0))
-    if args.suite in ("occlusion", "memory-commitment") and counts["Pass"] == len(cases):
+    if args.suite in ("occlusion", "memory-commitment", "resolves") and counts["Pass"] == len(cases):
         frames = re.search(r"^Anvil V3D frame completions: (\d+) bin, (\d+) render$", console_text, re.MULTILINE)
         if not frames or min(map(int, frames.groups())) == 0:
             raise ValueError("the render pass requires completed binning and rendering")
@@ -307,6 +314,11 @@ def main():
             raise ValueError("the image clear requires a separate submitted readback")
         print(frames.group(0))
         print(board.group(0))
+    if args.suite == "resolves" and counts["Pass"] == len(cases):
+        totals = re.search(r"^Anvil image resolves: (\d+) commands, (\d+) regions$", console_text, re.MULTILINE)
+        if not totals or int(totals[1]) < len(cases) or int(totals[2]) < int(totals[1]):
+            raise ValueError("the resolve suite requires submitted resolve regions in every case")
+        print(totals.group(0))
     if args.suite == "blits" and counts["Pass"]:
         calls = re.search(r"^Anvil image calls: (\d+) uploads, (\d+) blits, (\d+) blit regions, (\d+) readbacks$",
                           console_text, re.MULTILINE)

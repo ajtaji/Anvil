@@ -54,6 +54,20 @@ Procedure.i Main()
   Define mp.VkPhysicalDeviceMemoryProperties
   Define plan.V3dRenderPlan
   Define gran.VkExtent2D
+  Define ms.VkPipelineMultisampleStateCreateInfo, mask.l, active.i
+  Define sig.AvkRenderPassSignature, other.AvkRenderPassSignature
+  Vkb(SizeOf(VkImageResolve)=68 And OffsetOf(VkImageResolve\extent)=56)
+  ms\sType=#VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples=#VK_SAMPLE_COUNT_4_BIT
+  Vkb(avkPipeCheckMultisample(@ms,4,@active)=#VK_SUCCESS And active=15)
+  mask=$FFFF0005 : ms\pSampleMask=@mask
+  Vkb(avkPipeCheckMultisample(@ms,4,@active)=#VK_SUCCESS And active=5)
+  Vkb(avkPipeCheckMultisample(@ms,1,@active)<>#VK_SUCCESS)
+  ms\rasterizationSamples=#VK_SAMPLE_COUNT_1_BIT
+  Vkb(avkPipeCheckMultisample(@ms,1,@active)=#VK_SUCCESS And active=1)
+  sig\samples=4 : avkRenderPassSignatureCopy(@other,@sig)
+  Vkb(avkRenderPassSignatureEqual(@sig,@other)<>0)
+  other\samples=1 : Vkb(avkRenderPassSignatureEqual(@sig,@other)=0)
+
 
   ; The geometry planner is pure: it answers exact packet and pool geometry
   ; without initialising V3D or changing the live render globals.

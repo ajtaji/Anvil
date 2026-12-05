@@ -31,7 +31,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 ; can provoke, and so a hundred idle command buffers cost nothing.
 #ANVIL_VK_MAX_OPS = 32
 #ANVIL_VK_MAX_UPDATE_BYTES = 65536
-#ANVIL_VK_MAX_CB_REFS = 2
+#ANVIL_VK_MAX_CB_REFS = #ANVIL_VK_MAX_IMAGES
 
 ; One shared pool holds every non-empty vkCmdDraw snapshot recorded by every
 ; command buffer. Native Neon has 4096 flat plus 2048 textured draw records.
@@ -896,6 +896,9 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     ProcedureReturn
   EndIf
   s = avkImgSlot(dstImage)
+  If s And avkImgSamples[s]<>#VK_SAMPLE_COUNT_1_BIT
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Buffer-image copies require a single-sample image.") : ProcedureReturn
+  EndIf
   If s = 0
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdCopyBufferToImage was given a destination VkImage handle that is not live (Anvil code -20002, stale or foreign handle); the command buffer is invalid.")
     ProcedureReturn
@@ -1197,6 +1200,7 @@ EndProcedure
 ; The stream is preflighted before submission writes any image byte.
 Procedure avkBlitImageResolve(s.i,image.i,*out.AnvilVkBlitImage)
   *out\base=AnvilVkImageAddress(image) : *out\bytes=avkImgSize[s]
+  *out\samples=avkImgSamples[s]
   *out\width=avkImgW[s] : *out\height=avkImgH[s] : *out\pitch=avkImgPitch[s]
   *out\tiling=avkImgTiling[s] : *out\format=avkImageStorageFormat(avkImgFormat[s])
 EndProcedure
@@ -1208,7 +1212,7 @@ Procedure.i avkBlitBoxValid(*sub.VkImageSubresourceLayers,*start.VkOffset3D,*sto
   ProcedureReturn Bool(*start\y>=0 And *start\y<=avkImgH[s] And *stop\y>=0 And *stop\y<=avkImgH[s])
 EndProcedure
 
-Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,count.i,*regions.VkImageBlit,filter.i)
+Procedure avkRecordImageBlit(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,count.i,*regions.VkImageBlit,filter.i,sampleTransfer.i)
   Protected c.i=avkCmdSlot(commandBuffer),src.i,dst.i,i.i,k.i,o.i,freeOps.i,srcRef.i,dstRef.i
   Protected *r.VkImageBlit
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdBlitImage requires a live command buffer.") : ProcedureReturn : EndIf
@@ -1224,6 +1228,9 @@ Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
   If src=0 Or dst=0 Or avkImgDev[src]<>avkPoolDev[avkCmdPool[c]] Or avkImgDev[dst]<>avkImgDev[src] Or avkImgBound[src]=0 Or avkImgBound[dst]=0
     avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"The blit needs bound images on the recording device.") : ProcedureReturn
+  EndIf
+  If sampleTransfer=0 And (avkImgSamples[src]<>#VK_SAMPLE_COUNT_1_BIT Or avkImgSamples[dst]<>#VK_SAMPLE_COUNT_1_BIT)
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdBlitImage requires single-sample images.") : ProcedureReturn
   EndIf
   If (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 Or (srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) Or (dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The blit images need transfer usage and matching transfer or GENERAL layouts.") : ProcedureReturn
@@ -1255,6 +1262,51 @@ Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,
   Next
 EndProcedure
 
+Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,count.i,*regions.VkImageBlit,filter.i)
+  avkRecordImageBlit(commandBuffer,srcImage,srcLayout,dstImage,dstLayout,count,*regions,filter,0)
+EndProcedure
+
+; VkImageResolve and VkImageCopy have the same core subresources, offsets and extent.
+; Record a bounded region array in logical pixels. The backend owns the sample layout.
+Procedure avkRecordSampleTransfer(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,count.i,*regions.VkImageResolve,resolve.i)
+  Protected c.i=avkCmdSlot(commandBuffer),src.i=avkImgSlot(srcImage),dst.i=avkImgSlot(dstImage)
+  Protected i.i,k.i,filter.i=#VK_FILTER_NEAREST,*r.VkImageResolve
+  Protected Dim boxes.VkImageBlit[#ANVIL_VK_MAX_OPS]
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"A multisample transfer requires a live command buffer.") : ProcedureReturn : EndIf
+  If src=0 Or dst=0 Or *regions=0 Or count<1 Or count>#ANVIL_VK_MAX_OPS
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A multisample transfer needs live images and a bounded region array.") : ProcedureReturn
+  EndIf
+  If avkImgSamples[src]<>#VK_SAMPLE_COUNT_4_BIT
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The multisample transfer requires a four-sample source.") : ProcedureReturn
+  EndIf
+  If resolve
+    If avkImgSamples[dst]<>#VK_SAMPLE_COUNT_1_BIT Or avkImgFormat[src]<>avkImgFormat[dst]
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdResolveImage requires a single-sample destination with the source format.") : ProcedureReturn
+    EndIf
+    filter=#VK_FILTER_LINEAR
+  ElseIf avkImgSamples[src]<>avkImgSamples[dst]
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdCopyImage requires matching sample counts.") : ProcedureReturn
+  EndIf
+  For i=0 To count-1
+    *r=*regions+i*SizeOf(VkImageResolve)
+    If *r\extent\width<1 Or *r\extent\height<1 Or *r\extent\depth<>1 Or *r\srcOffset\z<>0 Or *r\dstOffset\z<>0
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid two-dimensional multisample transfer extent.") : ProcedureReturn
+    EndIf
+    If *r\srcOffset\x<0 Or *r\srcOffset\y<0 Or *r\dstOffset\x<0 Or *r\dstOffset\y<0 Or *r\srcOffset\x>avkImgW[src]-*r\extent\width Or *r\srcOffset\y>avkImgH[src]-*r\extent\height Or *r\dstOffset\x>avkImgW[dst]-*r\extent\width Or *r\dstOffset\y>avkImgH[dst]-*r\extent\height
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A multisample transfer region exceeds its image.") : ProcedureReturn
+    EndIf
+    For k=0 To SizeOf(VkImageSubresourceLayers)-4 Step 4
+      PokeL(@boxes[i]\srcSubresource+k,PeekL(@*r\srcSubresource+k))
+      PokeL(@boxes[i]\dstSubresource+k,PeekL(@*r\dstSubresource+k))
+    Next
+    boxes[i]\srcOffsets[0]\x=*r\srcOffset\x : boxes[i]\srcOffsets[0]\y=*r\srcOffset\y : boxes[i]\srcOffsets[0]\z=0
+    boxes[i]\dstOffsets[0]\x=*r\dstOffset\x : boxes[i]\dstOffsets[0]\y=*r\dstOffset\y : boxes[i]\dstOffsets[0]\z=0
+    boxes[i]\srcOffsets[1]\x=*r\srcOffset\x+*r\extent\width : boxes[i]\srcOffsets[1]\y=*r\srcOffset\y+*r\extent\height : boxes[i]\srcOffsets[1]\z=1
+    boxes[i]\dstOffsets[1]\x=*r\dstOffset\x+*r\extent\width : boxes[i]\dstOffsets[1]\y=*r\dstOffset\y+*r\extent\height : boxes[i]\dstOffsets[1]\z=1
+  Next
+  avkRecordImageBlit(commandBuffer,srcImage,srcLayout,dstImage,dstLayout,count,@boxes[0],filter,1)
+EndProcedure
+
 Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage.i, dstLayout.i, regionCount.i, *regions.VkImageCopy)
   Define c.i, d.i, src.i, dst.i, srcRef.i, dstRef.i, o.i, i.i, j.i, freeOps.i, group.i
   Define rowBytes.i, rows.i, srcOffset.i, dstOffset.i
@@ -1276,6 +1328,9 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
+  If src And dst And (avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT Or avkImgSamples[dst]=#VK_SAMPLE_COUNT_4_BIT)
+    avkRecordSampleTransfer(commandBuffer,srcImage,srcLayout,dstImage,dstLayout,regionCount,*regions,0) : ProcedureReturn
+  EndIf
   If avkPackedDepthFormat(avkImgFormat[src]) Or avkPackedDepthFormat(avkImgFormat[dst])
     avkPackedRecordCopy(c,#ANVIL_VK_PACKED_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
   EndIf
@@ -1634,6 +1689,9 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     ProcedureReturn
   EndIf
   src = avkImgSlot(srcImage)
+  If src And avkImgSamples[src]<>#VK_SAMPLE_COUNT_1_BIT
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Buffer-image copies require a single-sample image.") : ProcedureReturn
+  EndIf
   If src = 0
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdCopyImageToBuffer requires a live source image (Anvil code -20002); nothing was recorded.")
     ProcedureReturn
@@ -2360,7 +2418,7 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   EndIf
   k = avkCbRef(c, image, s)
   If k < 0
-    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); this slice retains two images per command buffer, so split the work across command buffers.")
+    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer has exhausted its image reference storage.")
     ProcedureReturn
   EndIf
   If oldLayout <> #VK_IMAGE_LAYOUT_UNDEFINED
@@ -2456,7 +2514,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
   EndIf
   k = avkCbRef(c, image, s)
   If k < 0
-    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); this slice retains two images per command buffer, so split the work across command buffers.")
+    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer has exhausted its image reference storage.")
     ProcedureReturn
   EndIf
   If avkRefClaim(c, k, imageLayout) = 0
@@ -3327,7 +3385,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
-  If blits And (clears Or avkCbDrawCount[c] Or avkCbRpDone[c]) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This backend executes blits in transfer command buffers.") : EndIf
+  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This backend executes blits in transfer command buffers.") : EndIf
   If copies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
@@ -3836,7 +3894,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "another GPU owner holds the shared lease; queue work was not submitted.")
     EndIf
   EndIf
-  If blits
+  If blitBytes>0
     blitScratch=avkBatchScratch
     If blitScratch=0 : blitScratch=avkInternalAlloc(blitBytes) : EndIf
     If blitScratch=0

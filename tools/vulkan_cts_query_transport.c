@@ -38,7 +38,7 @@ enum operation {
     SET_DEPTH_BOUNDS, SET_STENCIL_COMPARE_MASK, SET_STENCIL_WRITE_MASK, SET_STENCIL_REFERENCE,
     GET_FENCE_STATUS, QUEUE_WAIT_IDLE, DEVICE_WAIT_IDLE, CREATE_EVENT, DESTROY_EVENT, GET_EVENT_STATUS, SET_EVENT, RESET_EVENT,
     CMD_SET_EVENT, CMD_RESET_EVENT, CMD_WAIT_EVENTS, QUEUE_COMMAND_BATCH, RESET_COMMAND_BUFFER, RESET_COMMAND_POOL, CREATE_SEMAPHORE, DESTROY_SEMAPHORE, QUEUE_SUBMIT_INFOS, EXECUTE_SECONDARIES,
-    CREATE_QUERY_POOL, DESTROY_QUERY_POOL, RESET_QUERIES, WRITE_TIMESTAMP, GET_QUERY_RESULTS, COPY_QUERY_RESULTS, BEGIN_QUERY, END_QUERY, MEMORY_COMMITMENT
+    CREATE_QUERY_POOL, DESTROY_QUERY_POOL, RESET_QUERIES, WRITE_TIMESTAMP, GET_QUERY_RESULTS, COPY_QUERY_RESULTS, BEGIN_QUERY, END_QUERY, MEMORY_COMMITMENT, RESOLVE_COLOR_IMAGE
 };
 
 struct request {
@@ -71,6 +71,7 @@ static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
 static uint32_t cache_creates, cache_destroys, commitment_queries;
 static uint32_t graphics_requests, graphics_successes;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
+static uint32_t recorded_resolves, recorded_resolve_regions;
 static uint32_t fills, updates, buffer_copies, buffer_regions, board_writes[6];
 static uint32_t buffer_view_creates, buffer_view_destroys;
 static uint32_t buffer_creates, buffer_destroys, buffer_requirements, buffer_binds;
@@ -96,6 +97,8 @@ __attribute__((destructor)) static void close_transport(void)
         if (graphics_requests)
             fprintf(stderr, "Anvil graphics pipeline creation: %u submitted, %u successful\n",
                     graphics_requests, graphics_successes);
+        if (recorded_resolves)
+            fprintf(stderr, "Anvil image resolves: %u commands, %u regions\n", recorded_resolves, recorded_resolve_regions);
         if (recorded_blits || recorded_uploads || recorded_readbacks)
             fprintf(stderr, "Anvil image calls: %u uploads, %u blits, %u blit regions, %u readbacks\n",
                     recorded_uploads, recorded_blits, recorded_blit_regions, recorded_readbacks);

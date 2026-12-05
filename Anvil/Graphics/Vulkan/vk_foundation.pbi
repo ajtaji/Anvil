@@ -274,6 +274,9 @@ EndProcedure
 #ANVIL_VK_CAP_TIMESTAMP = $1000000000000
 #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET = $2000000000000
 #ANVIL_VK_CAP_OCCLUSION = $4000000000000
+#ANVIL_VK_CAP_COLOR_RESOLVE_4X = $8000000000000
+; Internal image planner option above the 32-bit VkImageUsageFlags range.
+#ANVIL_VK_IMAGE_PLAN_4_SAMPLES = $100000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -382,6 +385,7 @@ Structure AnvilVkBlitImage Align #PB_Structure_AlignC
   pitch.i
   tiling.i
   format.i
+  samples.i
 EndStructure
 
 Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
@@ -544,7 +548,8 @@ EndStructure
 
 Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   paddedHeight.l       ; texels, as returned by the image planner
-  memoryFormat.w       ; backend-owned, zero for linear storage
+  memoryFormat.a       ; backend-owned, zero for linear storage
+  samples.a            ; zero or one for ordinary single-sample targets
   swapRedBlue.a        ; swap attachment load and store channels
   integerFormat.a      ; zero for normalized color, otherwise the integer VkFormat
   *depth.AnvilVkBackendDepthTarget

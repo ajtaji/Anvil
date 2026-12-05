@@ -66,6 +66,9 @@ static void transfer_regions(enum operation op, VkCommandBuffer cmd, uintptr_t s
     if (op == COPY_BUFFER) {
         ++buffer_copies;
         buffer_regions += count;
+    } else if (op == RESOLVE_COLOR_IMAGE) {
+        ++recorded_resolves;
+        recorded_resolve_regions += count;
     } else if (op == BLIT_IMAGE) {
         ++recorded_blits;
         recorded_blit_regions += count;
@@ -114,6 +117,14 @@ VKAPI_ATTR void VKAPI_CALL vkCmdClearDepthStencilImage(VkCommandBuffer cmd, VkIm
     transfer_regions(CLEAR_DEPTH_IMAGE, cmd, TOKEN(image), clear_bits, 0, layout, 0, count, ranges, sizeof(*ranges));
 }
 
+_Static_assert(sizeof(VkImageResolve) == 68, "wire image resolve region ABI");
+
+VKAPI_ATTR void VKAPI_CALL vkCmdResolveImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
+        VkImage dst, VkImageLayout dst_layout, uint32_t count, const VkImageResolve *regions)
+{
+    transfer_regions(RESOLVE_COLOR_IMAGE, cmd, TOKEN(src), TOKEN(dst), src_layout, dst_layout, 0, count, regions, sizeof(*regions));
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdBlitImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
         VkImage dst, VkImageLayout dst_layout, uint32_t count, const VkImageBlit *regions, VkFilter filter)
 {
@@ -131,4 +142,4 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyBuffer(VkCommandBuffer cmd, VkBuffer src, Vk
 #define RESOLVE_IMAGE_FUNCTIONS \
     RESOLVE(vkCreateImage); RESOLVE(vkDestroyImage); RESOLVE(vkGetImageMemoryRequirements); \
     RESOLVE(vkCmdCopyBuffer); RESOLVE(vkBindImageMemory); RESOLVE(vkCmdCopyBufferToImage); RESOLVE(vkCmdCopyImageToBuffer); \
-    RESOLVE(vkCmdClearDepthStencilImage); RESOLVE(vkCmdCopyImage); RESOLVE(vkGetImageSubresourceLayout); RESOLVE(vkCmdBlitImage); RESOLVE(vkResetFences);
+    RESOLVE(vkCmdClearDepthStencilImage); RESOLVE(vkCmdCopyImage); RESOLVE(vkCmdResolveImage); RESOLVE(vkGetImageSubresourceLayout); RESOLVE(vkCmdBlitImage); RESOLVE(vkResetFences);

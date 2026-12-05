@@ -286,7 +286,11 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\maxExtent\depth = 1
   *pImageFormatProperties\maxMipLevels = 1
   *pImageFormatProperties\maxArrayLayers = 1
-  *pImageFormatProperties\sampleCounts = #VK_SAMPLE_COUNT_1_BIT
+  *pImageFormatProperties\sampleCounts = avkImageSampleCounts(format, tiling, usage)
+  If *pImageFormatProperties\sampleCounts & #VK_SAMPLE_COUNT_4_BIT
+    If avkBackendImagePlan(limit,limit,avkImageStorageFormat(format),tiling,(usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES,@plan)<>#VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    bytes=plan\bytes
+  EndIf
   *pImageFormatProperties\maxResourceSize = bytes
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -554,13 +558,10 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   If *pCreateInfo\mipLevels <> 1 Or *pCreateInfo\arrayLayers <> 1
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for more than one mip level or array layer (Anvil code -20005, unsupported image shape); this implementation creates single-level, single-layer images only, because there is no mip generation and no layered rendering.")
   EndIf
-  If *pCreateInfo\samples <> #VK_SAMPLE_COUNT_1_BIT
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for a multisampled image (Anvil code -20005, unsupported sample count); only VK_SAMPLE_COUNT_1_BIT is implemented, and the device reports no other sample counts in its limits. Create the image with VK_SAMPLE_COUNT_1_BIT.")
-  EndIf
   If *pCreateInfo\sharingMode <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); this device has one queue family, so an image can only ever be exclusive to it.")
   EndIf
-  ProcedureReturn AnvilVkImageCreate(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage)
+  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples)
 EndProcedure
 
 Procedure vkGetImageMemoryRequirements(device.i, image.i, *pMemoryRequirements.VkMemoryRequirements)
@@ -894,7 +895,7 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
     ProcedureReturn
   EndIf
   If imageMemoryBarrierCount > #ANVIL_VK_MAX_CB_REFS Or (imageMemoryBarrierCount > 0 And *pImageMemoryBarriers = 0)
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier requires a non-null image barrier array of at most two entries (Anvil code -20005, bounded image barrier array); split larger arrays across calls.")
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier requires a non-null image barrier array within the image reference capacity (Anvil code -20005, bounded image barrier array); split larger arrays across calls.")
     ProcedureReturn
   EndIf
   If memoryBarrierCount > 0 Or bufferMemoryBarrierCount > 0
@@ -1085,6 +1086,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxFramebufferHeight = dimension
   *pProperties\limits\maxFramebufferLayers = 1
   *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
+  If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X : *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT : EndIf
   *pProperties\limits\maxColorAttachments = 1
   *pProperties\limits\sampledImageColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
   *pProperties\limits\minMemoryMapAlignment = 1
@@ -1798,6 +1800,10 @@ Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
     ProcedureReturn
   EndIf
   AnvilVkRenderPassDestroy(device, renderPass)
+EndProcedure
+
+Procedure vkCmdResolveImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageResolve)
+  avkRecordSampleTransfer(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,1)
 EndProcedure
 
 Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageBlit,filter.i)

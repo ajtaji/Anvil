@@ -35,6 +35,7 @@ Procedure.i blitImage(device.i,*desc.AnvilVkBlitImage,*image,*memory)
   ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=#VK_IMAGE_TYPE_2D
   ci\extent\width=*desc\width : ci\extent\height=*desc\height : ci\extent\depth=1
   ci\mipLevels=1 : ci\arrayLayers=1 : ci\samples=#VK_SAMPLE_COUNT_1_BIT
+  If *desc\samples : ci\samples=*desc\samples : EndIf
   ci\format=*desc\format : ci\tiling=*desc\tiling
   ci\usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
   If vkCreateImage(device,@ci,0,*image)<>0 : ProcedureReturn 30 : EndIf
@@ -141,6 +142,122 @@ Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i resolveWord(x.i,y.i,sampleDelta.i)
+  Protected r.i=(x+3*y)%224,g.i=(2*x+y)%224,b.i=(x+5*y)%224,a.i=(2*x+7*y)%224
+  ProcedureReturn (r+sampleDelta) | ((g+sampleDelta)<<8) | ((b+sampleDelta)<<16) | ((a+sampleDelta)<<24)
+EndProcedure
+
+Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
+  Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,props.VkImageFormatProperties
+  Protected Dim r.VkImageResolve[2]
+  Protected bi.VkCommandBufferBeginInfo, submit.VkSubmitInfo,bar.VkImageMemoryBarrier
+  Protected temp.AnvilVkBlitImage,ti.i,tm.i,readImage.i,srcLayout.i
+  Protected Dim clear.l[4]
+  Protected si.i,di.i,sm.i,dm.i,pass.i,n.i,x.i,y.i,i.i,k.i,rc.i,offset.i,expected.i,seen.i
+  If vkGetDeviceProcAddr(device,"vkCmdResolveImage")<>@vkCmdResolveImage : ProcedureReturn 60 : EndIf
+  If vkGetPhysicalDeviceImageFormatProperties(phys,#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_TYPE_2D,#VK_IMAGE_TILING_OPTIMAL,3,0,@props)<>0 Or props\sampleCounts<>5 : ProcedureReturn 61 : EndIf
+  If vkGetPhysicalDeviceImageFormatProperties(phys,#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_TYPE_2D,#VK_IMAGE_TILING_LINEAR,3,0,@props)<>0 Or props\sampleCounts<>1 : ProcedureReturn 62 : EndIf
+  bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  src\width=65 : src\height=35 : src\tiling=#VK_IMAGE_TILING_OPTIMAL : src\samples=#VK_SAMPLE_COUNT_4_BIT
+  dst\width=65 : dst\height=35
+  For k=0 To 1
+    r[k]\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : r[k]\srcSubresource\layerCount=1
+    r[k]\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : r[k]\dstSubresource\layerCount=1
+    r[k]\extent\depth=1
+  Next
+  For pass=0 To 5
+    src\format=#VK_FORMAT_R8G8B8A8_UNORM
+    If pass & 1 : src\format=#VK_FORMAT_B8G8R8A8_UNORM : EndIf
+    dst\format=src\format : dst\tiling=pass & 1
+    rc=blitImage(device,@src,@si,@sm) : If rc : ProcedureReturn rc : EndIf
+    rc=blitImage(device,@dst,@di,@dm) : If rc : ProcedureReturn rc : EndIf
+    If src\bytes<>160*72*4 : ProcedureReturn 63 : EndIf
+    For y=0 To 34
+      For x=0 To 64
+        For i=0 To 3
+          offset=AnvilVkV3dTextureUifOffset(2*x+(i & 1),2*y+(i>>1),72)
+          PokeL(src\base+offset,resolveWord(x,y,4*i))
+        Next
+      Next
+    Next
+    For i=-4 To dst\bytes Step 4 : PokeL(dst\base+i,$56565656) : Next
+    If vkBeginCommandBuffer(cmd,@bi)<>0 : ProcedureReturn 64 : EndIf
+    If pass=5
+      blitLayout(cmd,si,#VK_IMAGE_LAYOUT_GENERAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+    Else
+      blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT)
+    EndIf
+    blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+    readImage=si : srcLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+    n=1 : r[0]\srcOffset\x=0 : r[0]\srcOffset\y=0 : r[0]\dstOffset\x=0 : r[0]\dstOffset\y=0
+    r[0]\extent\width=65 : r[0]\extent\height=35
+    If pass=2 Or pass=3
+      n=2 : r[0]\extent\width=13 : r[0]\extent\height=9
+      r[0]\srcOffset\x=39 : r[0]\srcOffset\y=12 : r[0]\dstOffset\x=4 : r[0]\dstOffset\y=3
+      r[1]\extent\width=5 : r[1]\extent\height=6
+      r[1]\srcOffset\x=0 : r[1]\srcOffset\y=29 : r[1]\dstOffset\x=60 : r[1]\dstOffset\y=28
+    EndIf
+    If pass=4 Or pass=5
+      bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\oldLayout=#VK_IMAGE_LAYOUT_GENERAL : bar\newLayout=#VK_IMAGE_LAYOUT_GENERAL
+      bar\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
+      bar\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT : bar\dstAccessMask=#VK_ACCESS_TRANSFER_READ_BIT
+      bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=1
+      If pass=4
+        temp\samples=4 : temp\tiling=#VK_IMAGE_TILING_OPTIMAL : temp\format=src\format
+        temp\width=65 : temp\height=35
+        rc=blitImage(device,@temp,@ti,@tm) : If rc : ProcedureReturn rc : EndIf
+        blitLayout(cmd,ti,#VK_IMAGE_LAYOUT_GENERAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+        vkCmdCopyImage(cmd,si,srcLayout,ti,#VK_IMAGE_LAYOUT_GENERAL,1,@r[0])
+        readImage=ti
+      Else
+        clear[0]=$3F800000 : clear[1]=0 : clear[2]=0 : clear[3]=$3F800000
+        vkCmdClearColorImage(cmd,si,#VK_IMAGE_LAYOUT_GENERAL,@clear[0],1,@bar\subresourceRange)
+      EndIf
+      bar\image=readImage : srcLayout=#VK_IMAGE_LAYOUT_GENERAL
+      vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@bar)
+    EndIf
+    vkCmdResolveImage(cmd,readImage,srcLayout,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,n,@r[0])
+    rc=vkEndCommandBuffer(cmd) : If rc : ProcedureReturn 65 : EndIf
+    rc=vkQueueSubmit(queue,1,@submit,fence) : PokeL(#REPORT+128,rc) : If rc : ProcedureReturn 66 : EndIf
+    If vkWaitForFences(device,1,@fence,1,-1)<>0 : ProcedureReturn 67 : EndIf
+    For y=0 To 34
+      For x=0 To 64
+        offset=y*dst\pitch+4*x
+        If dst\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=AnvilVkV3dTextureUifOffset(x,y,40) : EndIf
+        expected=$56565656
+        If pass=5
+          expected=$FFFF0000
+        ElseIf pass<2 Or pass=4
+          expected=resolveWord(x,y,6)
+        ElseIf x>=4 And x<17 And y>=3 And y<12
+          expected=resolveWord(x+35,y+9,6)
+        ElseIf x>=60 And y>=28 And y<34
+          expected=resolveWord(x-60,y+1,6)
+        EndIf
+        If (PeekL(dst\base+offset) & $FFFFFFFF)<>expected : ProcedureReturn 68 : EndIf
+        seen=seen+1
+      Next
+    Next
+    If PeekL(dst\base-4)<>$56565656 Or PeekL(dst\base+dst\bytes)<>$56565656 : ProcedureReturn 69 : EndIf
+    PokeL(#REPORT+116,pass+1) : PokeL(#REPORT+120,seen)
+    If vkResetCommandBuffer(cmd,0)<>0 Or vkResetFences(device,1,@fence)<>0 : ProcedureReturn 70 : EndIf
+    If pass=4
+      For y=0 To 69
+        For x=0 To 129
+          offset=AnvilVkV3dTextureUifOffset(x,y,72)
+          If PeekL(src\base+offset)<>PeekL(temp\base+offset) : ProcedureReturn 71 : EndIf
+        Next
+      Next
+      vkUnmapMemory(device,tm) : vkDestroyImage(device,ti,0) : vkFreeMemory(device,tm,0)
+    EndIf
+    vkUnmapMemory(device,dm) : vkUnmapMemory(device,sm)
+    vkDestroyImage(device,di,0) : vkDestroyImage(device,si,0)
+    vkFreeMemory(device,dm,0) : vkFreeMemory(device,sm,0)
+  Next
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i checkBlits()
   Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,box.VkImageBlit
   Protected pass.i,x.i,y.i,i.i,k.i,offset.i,word.i,rc.i,filter.i,before.i,channel.i,expected.i,delta.i,errors.i
@@ -168,6 +285,7 @@ Procedure.i checkBlits()
   beginInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : fc\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
   If vkCreateFence(device,@fc,0,@fence)<>0 : ProcedureReturn 15 : EndIf
   submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  rc=checkResolves(phys,device,queue,cmd,fence) : If rc : ProcedureReturn rc : EndIf
   src\width=16 : src\height=12 : dst\width=35 : dst\height=19
   box\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\srcSubresource\layerCount=1
   box\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\dstSubresource\layerCount=1
@@ -261,7 +379,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected i.i
-  For i=0 To 112 Step 4 : PokeL(#REPORT+i,0) : Next
+  For i=0 To 128 Step 4 : PokeL(#REPORT+i,0) : Next
   PokeL(#REPORT,$314C4256) : PokeL(#REPORT+4,checkBlits())
   ProcedureReturn #REPORT
 EndProcedure

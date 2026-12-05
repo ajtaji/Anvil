@@ -90,6 +90,7 @@ Global avkHeapHasHoles.i
 Global Dim avkImgLive.a[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgGen.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgDev.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgSamples.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgW.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgH.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgFormat.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -414,6 +415,8 @@ Procedure.i avkTargetPitch(img.i)
 EndProcedure
 
 Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
+  *target\samples = 0
+  If avkImgSamples[img]>#VK_SAMPLE_COUNT_1_BIT : *target\samples=avkImgSamples[img] : EndIf
   *target\depth = 0 : *target\integerFormat = 0
   If avkIntegerColorClass(avkImgFormat[img]) : *target\integerFormat = avkImgFormat[img] : EndIf
   *target\memoryFormat = avkImgBackendLayout[img]
@@ -590,7 +593,19 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  IMAGES.
 ; ----------------------------------------------------------------------
-Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
+Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
+  If tiling=#VK_IMAGE_TILING_OPTIMAL And usage And (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))=0
+    If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
+      format=avkImageStorageFormat(format)
+      If format=#VK_FORMAT_R8G8B8A8_UNORM Or format=#VK_FORMAT_B8G8R8A8_UNORM
+        ProcedureReturn #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT
+      EndIf
+    EndIf
+  EndIf
+  ProcedureReturn #VK_SAMPLE_COUNT_1_BIT
+EndProcedure
+
+Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i)
   Define d.i
   Define s.i
   Define plan.AnvilVkBackendImagePlan
@@ -633,7 +648,14 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given an initialLayout that the specification does not permit (Anvil code -20001, invalid argument); VkImageCreateInfo.initialLayout must be VK_IMAGE_LAYOUT_UNDEFINED or VK_IMAGE_LAYOUT_PREINITIALIZED.")
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), tiling, usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan)
+  Define planUsage.i=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
+  If samples<>#VK_SAMPLE_COUNT_1_BIT
+    If samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(format,tiling,usage) & samples)=0
+      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The requested sample count is unavailable for this format, tiling and usage.")
+    EndIf
+    planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES
+  EndIf
+  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), tiling, planUsage, @plan)
   If rc <> #VK_SUCCESS Or plan\bytes < 1 Or plan\alignment < 1
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage could not obtain a complete physical layout plan for this format, tiling, usage and extent (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); no image was created. The backend must own the byte size and alignment before the allocation can be queried.")
   EndIf
@@ -649,6 +671,7 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
   avkImgGen[s] = avkNextGen(avkImgGen[s])
   avkImgLive[s] = 1
   avkImgDev[s] = d
+  avkImgSamples[s] = samples
   avkImgW[s] = width
   avkImgH[s] = height
   avkImgFormat[s] = format
@@ -669,6 +692,10 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
   avkImgInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_IMAGE, s, avkImgGen[s]))
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
+  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT)
 EndProcedure
 
 Procedure.i AnvilVkImageSize(image.i)
