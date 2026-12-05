@@ -424,7 +424,7 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
   If imageType <> #VK_IMAGE_TYPE_2D : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkPackedDepthFormat(format)
-    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or usage<>#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If avkPackedDepthUsage(tiling,usage)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     ProcedureReturn #VK_SUCCESS
   EndIf
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And format<>#VK_FORMAT_D16_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf

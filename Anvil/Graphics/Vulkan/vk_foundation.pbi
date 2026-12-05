@@ -264,6 +264,7 @@ EndProcedure
 #ANVIL_VK_CAP_BLEND_EQUATION = $80000000000
 #ANVIL_VK_CAP_DEPTH_BIAS = $100000000000
 #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT = $200000000000
+#ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER = $400000000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -383,6 +384,25 @@ Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
   scratchBytes.i
 EndStructure
 
+#ANVIL_VK_PACKED_UPLOAD = 1
+#ANVIL_VK_PACKED_READBACK = 2
+#ANVIL_VK_PACKED_IMAGE_COPY = 3
+#ANVIL_VK_PACKED_CLEAR = 4
+
+; Pitches are bytes. Buffer texels use the Vulkan aspect-compatible format.
+Structure AnvilVkBackendPackedCopy Align #PB_Structure_AlignC
+  kind.i
+  aspects.i
+  width.i
+  height.i
+  sourceBase.i
+  sourcePitch.i
+  destinationBase.i
+  destinationPitch.i
+  depth24.i
+  stencil.i
+EndStructure
+
 Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
   *blit.AnvilVkBackendBlit
   windowBase.i
@@ -398,6 +418,7 @@ Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
   paddedWidth.i
   paddedHeight.i
   timeoutUs.i
+  *packed.AnvilVkBackendPackedCopy
 EndStructure
 
 ; A complete level-zero optimal-image copy, with both resources resolved to
@@ -977,6 +998,12 @@ EndProcedure
 
 ; 1 when the linked backend executes a graphics pipeline. A backend that
 ; only clears answers 0 here and vkCreateGraphicsPipelines refuses.
+Procedure.i avkPackedDepthUsage(tiling.i,usage.i)
+  Define flags.i=#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+  If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER : flags=flags | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT : EndIf
+  ProcedureReturn Bool(tiling=#VK_IMAGE_TILING_OPTIMAL And usage<>0 And (usage & (~flags))=0)
+EndProcedure
+
 Procedure.i AnvilVkBackendCanDraw()
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0
     ProcedureReturn 1

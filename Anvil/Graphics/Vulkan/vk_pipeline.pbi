@@ -730,7 +730,7 @@ Procedure avkCopyBufferRetain(c.i)
   Define b.i
   o = avkCbOpHead[c]
   While o <> 0
-    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
+    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
       b = avkBufSlot(avkOpBuffer[o])
       If b <> 0
         avkBufInFlight[b] = avkBufInFlight[b] + 1
@@ -753,7 +753,7 @@ Procedure avkCopyBufferRelease(c.i)
   Define b.i
   o = avkCbOpHead[c]
   While o <> 0
-    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
+    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
       b = avkBufSlot(avkOpBuffer[o])
       If b <> 0
         If avkBufInFlight[b] > 0 : avkBufInFlight[b] = avkBufInFlight[b] - 1 : EndIf
@@ -4585,6 +4585,19 @@ Procedure.i avkRenderClearSubmit()
   Define img.i
   If avkRenderClearRetained = 0
     ProcedureReturn -1
+  EndIf
+  If avkRpColorIndex[avkRenderClearRp]<0 And avkPackedDepthFormat(avkRpSignature[avkRenderClearRp]\depthFormat) And (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)
+    ; The private RT0 is unobservable. Only write stored aspects that did not load.
+    Define *targetDepth.AnvilVkBackendDepthTarget=@avkCbDepthTarget[avkRenderClearPreparedCb]
+    Define packed.AnvilVkBackendPackedCopy, copy.AnvilVkBackendImageCopy
+    If *targetDepth\store And *targetDepth\load=0 : packed\aspects=#VK_IMAGE_ASPECT_DEPTH_BIT : EndIf
+    If *targetDepth\stencilStore And *targetDepth\stencilLoad=0 : packed\aspects=packed\aspects | #VK_IMAGE_ASPECT_STENCIL_BIT : EndIf
+    If packed\aspects=0 : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
+    If *targetDepth\format=#VK_FORMAT_X8_D24_UNORM_PACK32 : packed\aspects=packed\aspects | #VK_IMAGE_ASPECT_STENCIL_BIT : EndIf
+    packed\kind=#ANVIL_VK_PACKED_CLEAR : packed\destinationBase=*targetDepth\base : packed\destinationPitch=*targetDepth\pitch
+    packed\width=avkFbW[avkRenderClearFb] : packed\height=avkFbH[avkRenderClearFb]
+    packed\depth24=avkUnormFromF32Bits(avkU32(@*targetDepth\clearBits),$FFFFFF) : packed\stencil=*targetDepth\stencilClear
+    copy\packed=@packed : ProcedureReturn avkBackendSubmitImageCopy(@copy)
   EndIf
   If avkRpColorIndex[avkRenderClearRp]<0 And avkPackedDepthFormat(avkRpSignature[avkRenderClearRp]\depthFormat)=0
     ; An empty depth-only pass needs no rasterization. LOAD preserves its

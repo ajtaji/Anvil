@@ -202,6 +202,9 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   EndIf
   If avkPackedDepthFormat(format) And avkImageFormatAvailable(format)
     *pFormatProperties\optimalTilingFeatures=#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER
+      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    EndIf
     ProcedureReturn
   EndIf
   If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)

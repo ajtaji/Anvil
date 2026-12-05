@@ -195,7 +195,7 @@ Procedure.i avkBackendCaps()
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
     If DmaReady() <> 0 And DmaQuarantined() = 0
-      caps = caps | #ANVIL_VK_CAP_D16_TRANSFER | #ANVIL_VK_CAP_BUFFER_TRANSFER | #ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_RECT_COPY | #ANVIL_VK_CAP_LINEAR_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_TAIL_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_READBACK | #ANVIL_VK_CAP_TILED_TO_LINEAR_MICRO_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_4X4_COPY | #ANVIL_VK_CAP_TILED_EDGE_TAIL_COPY
+      caps = caps | #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER | #ANVIL_VK_CAP_D16_TRANSFER | #ANVIL_VK_CAP_BUFFER_TRANSFER | #ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_RECT_COPY | #ANVIL_VK_CAP_LINEAR_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_RECT_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_TAIL_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_COPY | #ANVIL_VK_CAP_TILED_MICRO_READBACK | #ANVIL_VK_CAP_TILED_TO_LINEAR_MICRO_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_COPY | #ANVIL_VK_CAP_BUFFER_TO_TILED_GRID_4X4_COPY | #ANVIL_VK_CAP_TILED_EDGE_TAIL_COPY
     EndIf
   CompilerEndIf
   ProcedureReturn caps
@@ -322,7 +322,7 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   EndIf
   *plan\alignment = avkBackendImageAlignment()
   If avkPackedDepthFormat(format)
-    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or usage<>#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If avkPackedDepthUsage(tiling,usage)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     *plan\rowPitch=(width*4+15) & (~15) : *plan\bytes=*plan\rowPitch*height
     *plan\paddedWidth=*plan\rowPitch/4 : *plan\paddedHeight=height
     ProcedureReturn #VK_SUCCESS
@@ -358,11 +358,14 @@ EndProcedure
 Declare.i avkV3dBlitValidate(*blit.AnvilVkBackendBlit)
 Declare.i avkV3dBlitSubmit(*blit.AnvilVkBackendBlit)
 
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_packed_transfer.pbi"
+
 Procedure.i avkBackendImageCopyValidate(*copy.AnvilVkBackendImageCopy)
   Define t.AvkV3dTextureTransfer
   Define p.AvkV3dTexturePlan
   Define rc.i
   If *copy = 0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If *copy\packed : ProcedureReturn avkV3dPackedValidate(*copy\packed) : EndIf
   If *copy\blit : ProcedureReturn avkV3dBlitValidate(*copy\blit) : EndIf
   If *copy\destinationLayout <> #ANVIL_V3D_TEXTURE_MEM_UIF_NO_XOR
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS
@@ -391,6 +394,7 @@ Procedure.i avkBackendSubmitImageCopy(*copy.AnvilVkBackendImageCopy)
   avkV3dNative = 0
   If *copy = 0 : avkV3dNative = #ANVIL_V3D_TEXTURE_ERR_ARGS : ProcedureReturn -1 : EndIf
   If *copy<>0
+    If *copy\packed : ProcedureReturn avkV3dPackedSubmit(*copy\packed) : EndIf
     If *copy\blit : ProcedureReturn avkV3dBlitSubmit(*copy\blit) : EndIf
   EndIf
   rc = avkBackendImageCopyValidate(*copy)

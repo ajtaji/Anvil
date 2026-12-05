@@ -100,6 +100,8 @@ EndStructure
 #ANVIL_VK_OP_BLIT_IMAGE = 12
 #ANVIL_VK_OP_RENDER_CLEAR = 13
 #ANVIL_VK_OP_CLEAR_DEPTH = 14
+#ANVIL_VK_OP_PACKED_COPY = 15
+Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
 ; It reuses the existing buffer-barrier op so normal in-flight retention applies.
@@ -779,6 +781,8 @@ EndProcedure
 ; and immutable region values here;
 ; the queue resolves and validates the live resources again before retaining
 ; them, as Vulkan lifetime belongs to submission rather than recording.
+XIncludeFile "Anvil/Graphics/Vulkan/vk_packed_depth_transfer.pbi"
+
 Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstImageLayout.i, regionCount.i, *regions.VkBufferImageCopy)
   Define c.i
   Define d.i
@@ -813,6 +817,10 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *regions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires one to thirty-two non-null regions (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
+  EndIf
+  s=avkImgSlot(dstImage)
+  If avkPackedDepthFormat(avkImgFormat[s])
+    avkPackedRecordCopy(c,#ANVIL_VK_PACKED_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
   o = avkCbOpHead[c]
   While o <> 0
@@ -1210,6 +1218,10 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires one to thirty-two VkImageCopy regions and a non-null array (Anvil code -20001); no copy was recorded.")
     ProcedureReturn
   EndIf
+  src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
+  If avkPackedDepthFormat(avkImgFormat[src]) Or avkPackedDepthFormat(avkImgFormat[dst])
+    avkPackedRecordCopy(c,#ANVIL_VK_PACKED_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
+  EndIf
   freeOps = 0
   For o = 1 To #ANVIL_VK_MAX_OPS
     If avkOpLive[o] = 0 : freeOps = freeOps + 1 : EndIf
@@ -1551,6 +1563,10 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *regions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires one to thirty-two non-null regions (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
+  EndIf
+  src=avkImgSlot(srcImage)
+  If avkPackedDepthFormat(avkImgFormat[src])
+    avkPackedRecordCopy(c,#ANVIL_VK_PACKED_READBACK,srcImage,srcLayout,0,0,dstBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
   freeOps = 0
   For o = 1 To #ANVIL_VK_MAX_OPS
@@ -2377,7 +2393,7 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
 EndProcedure
 
 Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
-  Define c.i=avkCmdSlot(commandBuffer), img.i=avkImgSlot(image), i.i, ref.i, op.i, depth.i
+  Define c.i=avkCmdSlot(commandBuffer), img.i=avkImgSlot(image), i.i, ref.i, op.i, depth.i, aspects.i
   Define *range.VkImageSubresourceRange
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdClearDepthStencilImage requires a live command buffer.") : ProcedureReturn : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCbRpActive[c]
@@ -2386,16 +2402,17 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
   If img=0 Or avkImgDev[img]<>avkPoolDev[avkCmdPool[c]] Or avkImgBound[img]=0
     avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdClearDepthStencilImage requires a bound image on the command buffer's device.") : ProcedureReturn
   EndIf
-  If avkImgFormat[img]<>#VK_FORMAT_D16_UNORM Or (avkImgUsage[img] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0
-    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a D16 transfer destination.") : ProcedureReturn
+  If (avkImageAspect(avkImgFormat[img]) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 Or (avkImgUsage[img] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a depth/stencil transfer destination.") : ProcedureReturn
   EndIf
   If (imageLayout<>#VK_IMAGE_LAYOUT_GENERAL And imageLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) Or *value=0 Or *ranges=0 Or count<1
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a writable layout, a clear value and subresource ranges.") : ProcedureReturn
   EndIf
   For i=0 To count-1
     *range=*ranges+i*SizeOf(VkImageSubresourceRange)
-    If *range\aspectMask<>#VK_IMAGE_ASPECT_DEPTH_BIT Or *range\baseMipLevel<>0 Or *range\baseArrayLayer<>0 Or ((*range\levelCount & $FFFFFFFF)<>#VK_REMAINING_MIP_LEVELS And *range\levelCount<>1) Or ((*range\layerCount & $FFFFFFFF)<>#VK_REMAINING_ARRAY_LAYERS And *range\layerCount<>1)
-      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires the depth aspect of mip zero and layer zero.") : ProcedureReturn
+    aspects=aspects | *range\aspectMask
+    If *range\aspectMask=0 Or (*range\aspectMask & (~avkImageAspect(avkImgFormat[img]))) Or *range\baseMipLevel<>0 Or *range\baseArrayLayer<>0 Or ((*range\levelCount & $FFFFFFFF)<>#VK_REMAINING_MIP_LEVELS And *range\levelCount<>1) Or ((*range\layerCount & $FFFFFFFF)<>#VK_REMAINING_ARRAY_LAYERS And *range\layerCount<>1)
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires valid aspects of mip zero and layer zero.") : ProcedureReturn
     EndIf
   Next
   ref=avkCbRef(c,image,img)
@@ -2403,9 +2420,16 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
   If avkRefClaim(c,ref,imageLayout)=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"The depth clear layout disagrees with earlier commands.") : ProcedureReturn : EndIf
   op=avkOpAppend(c,#ANVIL_VK_OP_CLEAR_DEPTH)
   If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth clear command storage is exhausted.") : ProcedureReturn : EndIf
-  depth=avkUnormFromF32Bits(avkU32(*value),65535)
   avkOpRef[op]=ref : avkOpOldLayout[op]=imageLayout : avkOpNewLayout[op]=imageLayout
-  avkOpColor[op]=depth | (depth<<16)
+  If avkPackedDepthFormat(avkImgFormat[img])
+    ; X8 has no stencil aspect to preserve, so a whole-word fill is valid.
+    If avkImgFormat[img]=#VK_FORMAT_X8_D24_UNORM_PACK32 : aspects=aspects | #VK_IMAGE_ASPECT_STENCIL_BIT : EndIf
+    avkOpPacked[op]\kind=#ANVIL_VK_PACKED_CLEAR : avkOpPacked[op]\aspects=aspects
+    avkOpPacked[op]\width=avkImgW[img] : avkOpPacked[op]\height=avkImgH[img] : avkOpPacked[op]\destinationPitch=avkImgPitch[img]
+    avkOpPacked[op]\depth24=avkUnormFromF32Bits(avkU32(*value),$FFFFFF) : avkOpPacked[op]\stencil=avkU32(*value+4) & 255
+  Else
+    depth=avkUnormFromF32Bits(avkU32(*value),65535) : avkOpColor[op]=depth | (depth<<16)
+  EndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2543,7 +2567,12 @@ Procedure.i avkFlightSubmitClears()
     Select avkOpKind[op]
       Case #ANVIL_VK_OP_CLEAR_DEPTH
         img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
+        If avkPackedDepthFormat(avkImgFormat[img])
+          Define packed.AnvilVkBackendImageCopy
+          packed\packed=@avkOpPacked[op] : job=avkBackendSubmitImageCopy(@packed)
+        Else
         job = avkBackendSubmitBufferFill(AnvilVkImageAddress(avkRefImage[avkRefIndex(avkFlightCb, avkOpRef[op])]), avkImgSize[img], avkOpColor[op])
+        EndIf
       Case #ANVIL_VK_OP_CLEAR_COLOR
         img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
         avkTargetLayout(img, @layout)
@@ -2939,7 +2968,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     If avkOpKind[o] = #ANVIL_VK_OP_CLEAR_DEPTH
       clears = clears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
-      If avkImgFormat[target] <> #VK_FORMAT_D16_UNORM Or avkImgBound[target] = 0 Or (avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) = 0
+      If avkPackedDepthFormat(avkImgFormat[target])
+        If (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+        Define packedClear.AnvilVkBackendImageCopy
+        avkOpPacked[o]\destinationBase=AnvilVkImageAddress(avkRefImage[avkRefIndex(c,avkOpRef[o])])
+        packedClear\packed=@avkOpPacked[o]
+        If avkBackendImageCopyValidate(@packedClear)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed clear destination is unavailable.") : EndIf
+      ElseIf avkImgFormat[target] <> #VK_FORMAT_D16_UNORM Or avkImgBound[target] = 0 Or (avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "The recorded D16 clear destination is unavailable.")
       EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_CLEAR_COLOR
@@ -3007,6 +3042,9 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> readbackGroup
         readbackGroups = readbackGroups + 1
       EndIf
+    ElseIf avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
+      If avkPackedResolve(c,o)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed transfer resources or ranges are unavailable.") : EndIf
+      bufferCopies=bufferCopies+1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
       If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a recorded buffer memory barrier now names a stale, unbound or wrong-device buffer or range (Anvil code -20004, stale barrier resource); no transfer was submitted.")
@@ -3698,7 +3736,15 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If imageCopies > 0 Or copies > 0 Or bufferCopies > 0 Or readbacks > 0 Or blits > 0
     o = avkCbOpHead[c]
     While o <> 0
-      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
+      If avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
+        Define packedCopy.AnvilVkBackendImageCopy
+        packedCopy\packed=@avkOpPacked[o]
+        job=avkBackendSubmitImageCopy(@packedCopy)
+        If job<>#ANVIL_VK_JOB_DONE
+          avkFlightBackendAttempted=1 : avkFlightComplete(0)
+          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Packed depth/stencil transfer failed.")
+        EndIf
+      ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
         avkOpBlit[o]\scratch=avkInternalBase(blitScratch)
         blitCopy\blit=@avkOpBlit[o]
         job=avkBackendSubmitImageCopy(@blitCopy)
