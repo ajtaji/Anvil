@@ -23,12 +23,6 @@
 ;                                     whatever the image format is
 ; No implementation source was consulted or translated.
 ;
-; WHAT IS NOT HERE, and is refused with a real code and a sentence:
-; secondary execution, blits, dispatches,
-; render passes, queries, events, timeline semaphores, memory and buffer
-; barriers, multi-range clears, partial-rectangle clears, depth and
-; stencil clears, and more than one outstanding submission.
-
 XIncludeFile "Anvil/Graphics/Vulkan/vk_sync.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 
@@ -113,6 +107,12 @@ EndStructure
 #ANVIL_VK_OP_EVENT_RESET = 17
 #ANVIL_VK_OP_EVENT_WAIT = 18
 #ANVIL_VK_OP_DRAW_PASS = 19
+; A sequence of adjacent event writes at one stage shares its handle table.
+; The byte stream retains the order and value of every write.
+#ANVIL_VK_EVENT_WRITES_PER_OP = 1024
+Global Dim avkOpEventWrites.i[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkOpEventStage.l[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkOpEventAction.a[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_EVENT_WRITES_PER_OP]
 Global Dim avkOpEventCount.a[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpEvent.i[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_MAX_EVENTS]
 Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_MAX_OPS+1]
@@ -216,6 +216,7 @@ Global Dim avkCbVtxOffset.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_
 Global Dim avkCbIndexBuf.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbIndexOffset.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbIndexType.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbSecondaryContents.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbRpActive.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbRpDone.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbFb.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -1757,31 +1758,10 @@ EndProcedure
 ; Return a command buffer to the initial state: no ops, no references, no
 ; recorded failure. Every reset path goes through this one procedure, so
 ; a new piece of per-buffer state cannot be forgotten by one of them.
-Procedure.i avkCbClear(c.i)
+Procedure avkResetRecordingBindings(c.i)
   Define k.i
-  If avkRecordedDrawRelease(c) = 0
-    avkCmdState[c] = #ANVIL_VK_CB_INVALID
-    avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the command buffer's recorded-draw chain is inconsistent (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no draw slot was returned and the command buffer was invalidated. This is an internal ownership fault, not an application recording error.")
-    ProcedureReturn 0
-  EndIf
-  avkOpsRelease(c)
-  k = 0
-  While k < #ANVIL_VK_MAX_CB_REFS
-    avkRefImage[avkRefIndex(c, k)] = 0
-    avkRefSlot[avkRefIndex(c, k)] = 0
-    avkRefEntry[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_ANY
-    avkRefCur[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_UNKNOWN
-    k = k + 1
-  Wend
-  avkCbRefCount[c] = 0
-  avkCbFailCode[c] = #ANVIL_VK_OK
-  avkCbFailText[c] = 0
-  avkCmdBeginFlags[c] = 0
-  avkCmdOps[c] = 0
-  avkCmdState[c] = #ANVIL_VK_CB_INITIAL
   avkCbPipe[c] = 0
   avkCbComputePipe[c] = 0 : avkCbComputeSet[c] = 0
-  avkCbComputeRecorded[c] = 0
   k = 0
   While k < #ANVIL_VK_MAX_BINDINGS
     avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k] = 0
@@ -1791,16 +1771,6 @@ Procedure.i avkCbClear(c.i)
   avkCbIndexBuf[c] = 0
   avkCbIndexOffset[c] = 0
   avkCbIndexType[c] = 0
-  avkCbRpActive[c] = 0
-  avkCbRpDone[c] = 0
-  avkCbFb[c] = 0
-  avkCbFbHandle[c] = 0
-  avkCbRpHandle[c] = 0
-  avkCbClearWord[c] = 0
-  avkCbLoadColor[c] = 0
-  avkCbDrawCount[c] = 0
-  avkCbDrawFirst[c] = 0
-  avkCbDrawVerts[c] = 0
   avkCbDescSet[c] = 0
   avkCbDescSetCount[c] = 0
   avkCbDescBindingCount[c] = 0
@@ -1829,6 +1799,44 @@ Procedure.i avkCbClear(c.i)
     avkCbPushWord[(c * 4) + k] = 0
     k = k + 1
   Wend
+EndProcedure
+
+Procedure.i avkCbClear(c.i)
+  Define k.i
+  If avkRecordedDrawRelease(c) = 0
+    avkCmdState[c] = #ANVIL_VK_CB_INVALID
+    avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the command buffer's recorded-draw chain is inconsistent (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no draw slot was returned and the command buffer was invalidated. This is an internal ownership fault, not an application recording error.")
+    ProcedureReturn 0
+  EndIf
+  avkSecondaryClearLinks(c)
+  avkOpsRelease(c)
+  k = 0
+  While k < #ANVIL_VK_MAX_CB_REFS
+    avkRefImage[avkRefIndex(c, k)] = 0
+    avkRefSlot[avkRefIndex(c, k)] = 0
+    avkRefEntry[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_ANY
+    avkRefCur[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_UNKNOWN
+    k = k + 1
+  Wend
+  avkCbRefCount[c] = 0
+  avkCbFailCode[c] = #ANVIL_VK_OK
+  avkCbFailText[c] = 0
+  avkCmdBeginFlags[c] = 0
+  avkCmdOps[c] = 0
+  avkCmdState[c] = #ANVIL_VK_CB_INITIAL
+  avkCbComputeRecorded[c] = 0
+  avkCbSecondaryContents[c] = 0
+  avkCbRpActive[c] = 0
+  avkCbRpDone[c] = 0
+  avkCbFb[c] = 0
+  avkCbFbHandle[c] = 0
+  avkCbRpHandle[c] = 0
+  avkCbClearWord[c] = 0
+  avkCbLoadColor[c] = 0
+  avkCbDrawCount[c] = 0
+  avkCbDrawFirst[c] = 0
+  avkCbDrawVerts[c] = 0
+  avkResetRecordingBindings(c)
   ProcedureReturn 1
 EndProcedure
 
@@ -1929,7 +1937,7 @@ Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkCmdState[c] = #ANVIL_VK_CB_PENDING
+  If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkBeginCommandBuffer was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); wait on the submission's fence with vkWaitForFences before recording into it again.")
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_INITIAL
@@ -1977,6 +1985,9 @@ Procedure.i AnvilVkCommandBufferEnd(commandBuffer.i)
     ProcedureReturn avkCbFailCode[c]
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  If avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_SECONDARY And (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)
+    avkCbRpActive[c]=0
+  EndIf
   If avkCbRpActive[c] <> 0
     avkCmdState[c] = #ANVIL_VK_CB_INVALID
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkEndCommandBuffer was called inside a render pass (Anvil code -20004, render pass still open); the specification requires every vkCmdBeginRenderPass to be matched by a vkCmdEndRenderPass before the recording ends, and a pass left open would have had its store operation skipped.")
@@ -2011,7 +2022,7 @@ Procedure.i AnvilVkCommandBufferReset(commandBuffer.i, flags.i)
   If (avkPoolFlags[p] & #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkResetCommandBuffer was called on a command buffer from a pool that was not created with VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT (Anvil code -20004, individual reset not allowed); reset the whole pool with vkResetCommandPool, or create the pool with that bit.")
   EndIf
-  If avkCmdState[c] = #ANVIL_VK_CB_PENDING
+  If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkResetCommandBuffer was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); wait on the submission's fence with vkWaitForFences first.")
   EndIf
   If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
@@ -2030,7 +2041,7 @@ Procedure.i AnvilVkCommandPoolReset(device.i, pool.i, flags.i)
   c = 1
   While c <= #ANVIL_VK_MAX_COMMAND_BUFFERS
     If avkCmdLive[c] <> 0 And avkCmdPool[c] = p
-      If avkCmdState[c] = #ANVIL_VK_CB_PENDING
+      If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkResetCommandPool was called while one of the pool's command buffers is still executing (Anvil code -20004, command buffer pending); no buffer in the pool was reset. Wait on the submission's fence, or call vkDeviceWaitIdle, first.")
       EndIf
     EndIf
@@ -2055,7 +2066,7 @@ Procedure.i AnvilVkCommandBufferFree(device.i, pool.i, commandBuffer.i)
   c = avkCmdSlot(commandBuffer)
   If d = 0 Or p = 0 Or c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkPoolDev[p] <> d Or avkCmdPool[c] <> p : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkCmdState[c] = #ANVIL_VK_CB_PENDING
+  If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkFreeCommandBuffers was called on a command buffer that is still executing (Anvil code -20004, command buffer pending); nothing was freed. Wait on the submission's fence, or call vkDeviceWaitIdle, first.")
   EndIf
   If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
@@ -2075,7 +2086,7 @@ Procedure.i AnvilVkCommandPoolDestroy(device.i, pool.i)
   c = 1
   While c <= #ANVIL_VK_MAX_COMMAND_BUFFERS
     If avkCmdLive[c] <> 0 And avkCmdPool[c] = p
-      If avkCmdState[c] = #ANVIL_VK_CB_PENDING
+      If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyCommandPool was called while one of the pool's command buffers is still executing (Anvil code -20004, command buffer pending); the pool was left alone. Wait on the submission's fence, or call vkDeviceWaitIdle, first.")
       EndIf
     EndIf
@@ -2112,6 +2123,8 @@ Procedure.i avkRefClaim(c.i, k.i, claim.i)
   If avkRefCur[idx] <> claim : ProcedureReturn 0 : EndIf
   ProcedureReturn 1
 EndProcedure
+
+XIncludeFile "Anvil/Graphics/Vulkan/vk_secondary.pbi"
 
 Procedure.i avkStagesKnown(mask.i)
   If mask = 0 : ProcedureReturn 0 : EndIf
@@ -2601,6 +2614,7 @@ Procedure avkFlightComplete(ok.i)
   Else
     avkCmdState[c] = #ANVIL_VK_CB_EXECUTABLE
   EndIf
+  If ok : avkSecondaryFinish(c) : EndIf
   If avkFlightFence <> 0 : avkFenceSignal(avkFlightFence) : EndIf
   avkFlightActive = 0
   avkFlightCb = 0
@@ -2680,8 +2694,12 @@ Procedure.i avkFlightAdvance()
         job = avkFlightDispatch(avkPoolDev[avkCmdPool[avkFlightCb]], op)
         If job < 0 : ProcedureReturn job : EndIf
       Case #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET
-        slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS])
-        avkEventSet[slot]=Bool(avkOpKind[op]=#ANVIL_VK_OP_EVENT_SET)
+        Define action.i
+        For i=0 To avkOpEventWrites[op]-1
+          action=avkOpEventAction[op*#ANVIL_VK_EVENT_WRITES_PER_OP+i]
+          slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+(action & $7F)])
+          avkEventSet[slot]=action>>7
+        Next
         job=#ANVIL_VK_JOB_DONE
       Case #ANVIL_VK_OP_EVENT_WAIT
         For i=0 To avkOpEventCount[op]-1
@@ -2853,6 +2871,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   EndIf
   If anyWork=0 And hasEvents=0
     rc = avkQueueFinishEmpty(deviceSlot,fence,semaphoreReservation)
+    If rc = #VK_SUCCESS : avkSecondaryFinish(commandSlot) : EndIf
     If rc = #VK_SUCCESS And (avkCmdBeginFlags[commandSlot] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) <> 0 : avkCmdState[commandSlot] = #ANVIL_VK_CB_INVALID : EndIf
     ProcedureReturn rc
   EndIf
@@ -3004,7 +3023,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkQueueSubmit was given a command buffer from a different VkDevice than the queue (Anvil code -20003, wrong parent); submit a command buffer to a queue of the device that allocated it.")
   EndIf
   If avkCmdLevel[c] <> #VK_COMMAND_BUFFER_LEVEL_PRIMARY
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a secondary command buffer (Anvil code -20004, wrong command buffer level); only primary command buffers may be submitted, and secondary execution is not implemented.")
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a secondary command buffer (Anvil code -20004, wrong command buffer level); only primary command buffers may be submitted, use vkCmdExecuteCommands to record secondary work into a primary.")
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_EXECUTABLE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that is not in the executable state (Anvil code -20004, wrong command buffer state); record it and call vkEndCommandBuffer before submitting it.")
@@ -3257,8 +3276,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If imageCopies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
-  If readbacks > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image-to-buffer DMA readback commands outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
+  If readbacks > 0 And (avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image-to-buffer DMA readback commands outside render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
   ; A command buffer is either a transfer or a render pass, never both.
   ; These mixed jobs have no ordered lowering; accepting only part of the

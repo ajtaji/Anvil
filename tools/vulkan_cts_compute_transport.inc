@@ -141,26 +141,66 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice device, const VkComm
     return compute_call(CREATE_CMD_POOL, TOKEN(device), out, 8, WORDS(info->flags, info->queueFamilyIndex));
 }
 
+/* Native command handles encode the slot in the low 16 bits. Remember the
+ * full token so ignored primary inheritance pointers are never followed. */
+static VkCommandBuffer secondary_buffers[33];
+
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *info,
         VkCommandBuffer *out)
 {
     require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO && !info->pNext &&
-            out && info->commandBufferCount == 1, "unsupported command buffer allocation");
-    return compute_call(ALLOC_CMD, TOKEN(device), out, 8, WORDS(TOKEN(info->commandPool), info->level));
+            out && info->commandBufferCount, "unsupported command buffer allocation");
+    uint32_t count = info->commandBufferCount;
+    if (count > 32) {
+        memset(out, 0, count * sizeof(*out));
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    VkResult rc = compute_call(ALLOC_CMD, TOKEN(device), out, count * sizeof(*out),
+                               WORDS(TOKEN(info->commandPool), info->level, count));
+    if (rc == VK_SUCCESS)
+        for (uint32_t i = 0; i < count; ++i) {
+            unsigned slot = TOKEN(out[i]) & 0xffffu;
+            require(slot > 0 && slot < 33, "invalid command buffer slot");
+            secondary_buffers[slot] = info->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY ? out[i] : VK_NULL_HANDLE;
+        }
+    return rc;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t n,
         const VkCommandBuffer *buffers)
 {
-    require(n == 1 && buffers, "unsupported command buffer free");
-    compute_call(FREE_CMD, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), TOKEN(buffers[0])));
+    require(n && buffers, "missing command buffers");
+    for (uint32_t i = 0; i < n; ++i)
+        compute_call(FREE_CMD, TOKEN(device), NULL, 0, WORDS(TOKEN(pool), TOKEN(buffers[i])));
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
 {
-    require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO && !info->pNext &&
-            !info->pInheritanceInfo, "unsupported command buffer begin info");
+    require(info && info->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO && !info->pNext,
+            "unsupported command buffer begin info");
+    unsigned slot = TOKEN(cmd) & 0xffffu;
+    if (slot < 33 && secondary_buffers[slot] == cmd && info->pInheritanceInfo) {
+        const VkCommandBufferInheritanceInfo *inherit = info->pInheritanceInfo;
+        require(inherit->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO && !inherit->pNext,
+                "unsupported command buffer inheritance");
+        return compute_call(BEGIN_CMD, TOKEN(cmd), NULL, 0, WORDS(info->flags, TOKEN(inherit->renderPass),
+                inherit->subpass, TOKEN(inherit->framebuffer), inherit->occlusionQueryEnable,
+                inherit->queryFlags, inherit->pipelineStatistics));
+    }
     return compute_call(BEGIN_CMD, TOKEN(cmd), NULL, 0, WORDS(info->flags));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(VkCommandBuffer cmd, uint32_t count, const VkCommandBuffer *buffers)
+{
+    require(count && buffers, "missing secondary command buffers");
+    for (uint32_t i = 0; i < count;) {
+        uint64_t operands[28];
+        uint32_t chunk = count - i < 28 ? count - i : 28;
+        for (uint32_t j = 0; j < chunk; ++j)
+            operands[j] = TOKEN(buffers[i + j]);
+        compute_call(EXECUTE_SECONDARIES, TOKEN(cmd), NULL, 0, operands, chunk * sizeof(*operands));
+        i += chunk;
+    }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandBuffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)
@@ -485,6 +525,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkCreateCommandPool); \
     RESOLVE(vkAllocateCommandBuffers); \
     RESOLVE(vkFreeCommandBuffers); \
+    RESOLVE(vkCmdExecuteCommands); \
     RESOLVE(vkBeginCommandBuffer); \
     RESOLVE(vkEndCommandBuffer); RESOLVE(vkResetCommandBuffer); RESOLVE(vkResetCommandPool); \
     RESOLVE(vkCmdBindPipeline); \

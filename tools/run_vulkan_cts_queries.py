@@ -19,6 +19,14 @@ import xml.etree.ElementTree as ET
 from vulkan_core_format_inventory_check import FORMAT_COUNT, REGISTRY_SHA
 
 
+SECONDARY_CASES = (
+    "allocate_single_secondary", "allocate_many_secondary", "record_single_secondary",
+    "record_many_secondary", "submit_twice_secondary", "record_one_time_submit_secondary",
+    "record_simul_use_secondary", "secondary_execute", "secondary_execute_twice", "render_pass_continue",
+    "record_simul_use_secondary_one_primary", "record_simul_use_secondary_two_primary",
+)
+
+
 def selected_cases(registry):
     raw = registry.read_bytes()
     if hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() != REGISTRY_SHA:
@@ -67,7 +75,7 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -82,7 +90,11 @@ def main():
                     help="run one 19-region upstream all_formats color blit")
     ap.add_argument("--blit-layouts", nargs=2, metavar=("SRC", "DST"), choices=("optimal", "general"),
                     help="layouts for --blit-formats (both default to optimal)")
+    ap.add_argument("--secondary-case", nargs="+", choices=SECONDARY_CASES,
+                    help="select individual cases from the secondary command buffer suite")
     args = ap.parse_args()
+    if args.secondary_case and args.suite != "secondary-commands":
+        ap.error("--secondary-case requires --suite secondary-commands")
     if args.blit_layouts and not args.blit_formats:
         ap.error("--blit-layouts requires --blit-formats")
     if args.blit_formats and (args.suite != "blits" or args.blit_shape != "whole" or
@@ -132,6 +144,8 @@ def main():
             group = f"dEQP-VK.api.copy_and_blit.core.image_to_image.all_formats.depth_stencil.{fmt}_{fmt}."
             cases.extend(group + src + "_" + dst for src in ("optimal", "general") for dst in ("optimal", "general"))
             cases.append(f"dEQP-VK.api.image_clearing.core.clear_depth_stencil_image.single_layer.{fmt}")
+    elif args.suite == "secondary-commands":
+        cases = ["dEQP-VK.api.command_buffers." + name for name in (args.secondary_case or SECONDARY_CASES)]
     elif args.suite == "semaphores":
         cases = ["dEQP-VK.synchronization.basic.semaphore." + name for name in ("one_queue", "chain")]
     elif args.suite == "fences-events":

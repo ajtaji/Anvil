@@ -3128,6 +3128,10 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdBeginRenderPass was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
     ProcedureReturn
   EndIf
+  If avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"A secondary buffer inherits its render pass from the primary.")
+    ProcedureReturn
+  EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdBeginRenderPass was called on a command buffer that is not recording (Anvil code -20004, wrong command buffer state); call vkBeginCommandBuffer first.")
     ProcedureReturn
@@ -3256,6 +3260,53 @@ Procedure.i AnvilVkPipelineTopology(pipe.i)
   ProcedureReturn avkPipeTopology[pipe]
 EndProcedure
 
+Procedure.i avkAppendInheritedDraws(parent.i,child.i)
+  Define rp.i=avkRpSlot(avkCbRpHandle[child]),active.i=avkRpSlot(avkCbRpHandle[parent]),fb.i=avkFbSlot(avkCbFbHandle[parent])
+  Define src.i,dst.i,nextFree.i,kind.i,whole.i,aspects.i,pipe.i
+  If rp=0 Or active=0 Or fb=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkRenderPassSignatureEqual(@avkRpSignature[rp],@avkRpSignature[active])=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkCbFbHandle[child] And avkCbFbHandle[child]<>avkCbFbHandle[parent] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkCbOpHead[child] : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  src=avkCbDrawHead[child]
+  While src
+    kind=avkRecordedDraw[src]\kind
+    whole=0
+    If kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT Or kind=#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT
+      If avkRecordedDraw[src]\viewportX>avkFbW[fb]-avkRecordedDraw[src]\viewportW Or avkRecordedDraw[src]\viewportY>avkFbH[fb]-avkRecordedDraw[src]\viewportH
+        ProcedureReturn #ANVIL_VK_ERR_ARGS
+      EndIf
+      whole=Bool(avkCbDrawCount[parent]=0 And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
+    EndIf
+    If kind=#ANVIL_VK_RENDER_OP_DRAW
+      pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
+      If pipe=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+      If avkPipeDynamicViewport[pipe] And (avkRecordedDraw[src]\viewportX>avkFbW[fb]-avkRecordedDraw[src]\viewportW Or avkRecordedDraw[src]\viewportY>avkFbH[fb]-avkRecordedDraw[src]\viewportH)
+        ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+      EndIf
+    EndIf
+    If whole
+      If kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
+        avkCbLoadColor[parent]=0 : avkCbClearWord[parent]=avkRecordedDraw[src]\pushWord[0]
+      Else
+        aspects=avkRecordedDraw[src]\pushWord[1]
+        If aspects & #VK_IMAGE_ASPECT_DEPTH_BIT : avkCbDepthTarget[parent]\load=0 : avkCbDepthTarget[parent]\clearBits=avkRecordedDraw[src]\pushWord[0] : EndIf
+        If aspects & #VK_IMAGE_ASPECT_STENCIL_BIT : avkCbDepthTarget[parent]\stencilLoad=0 : avkCbDepthTarget[parent]\stencilClear=avkRecordedDraw[src]\pushWord[2] : EndIf
+      EndIf
+    Else
+      dst=avkRecordedDrawFreeHead
+      If dst<1 Or dst>#ANVIL_VK_MAX_RECORDED_DRAWS Or avkRecordedDrawFreeCount<1 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+      nextFree=avkRecordedDraw[dst]\next
+      avkCopyRecordedData(@avkRecordedDraw[dst],@avkRecordedDraw[src],SizeOf(AnvilVkRecordedDraw))
+      avkRecordedDraw[dst]\next=0
+      avkRecordedDrawFreeHead=nextFree : avkRecordedDrawFreeCount=avkRecordedDrawFreeCount-1
+      If avkCbDrawCount[parent]=0 : avkCbDrawHead[parent]=dst : Else : avkRecordedDraw[avkCbDrawTail[parent]]\next=dst : EndIf
+      avkCbDrawTail[parent]=dst : avkCbDrawCount[parent]=avkCbDrawCount[parent]+1
+    EndIf
+    src=avkRecordedDraw[src]\next
+  Wend
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 ; A whole-target clear before any ordered draw replaces the render-pass load
 ; clear. Other rectangles enter the same ordered render stream as draws.
 Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachment, *rect.VkClearRect)
@@ -3273,20 +3324,24 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     ProcedureReturn
   EndIf
   fb = avkCbFb[c]
-  If fb=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"No framebuffer is active.") : ProcedureReturn : EndIf
+  Define inherited.i=Bool(avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_SECONDARY)
+  Define rp.i=avkRpSlot(avkCbRpHandle[c])
+  If rp=0 Or (fb=0 And inherited=0) Or avkCbSecondaryContents[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"An inline attachment clear requires a compatible active render pass.") : ProcedureReturn
+  EndIf
   If *rect\baseArrayLayer <> 0 Or *rect\layerCount <> 1
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires layer zero of the one-layer framebuffer (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
-  If *rect\rect\offset\x < 0 Or *rect\rect\offset\y < 0 Or *rect\rect\extent\width < 1 Or *rect\rect\extent\height < 1 Or *rect\rect\offset\x > avkFbW[fb] - *rect\rect\extent\width Or *rect\rect\offset\y > avkFbH[fb] - *rect\rect\extent\height
+  If *rect\rect\offset\x < 0 Or *rect\rect\offset\y < 0 Or *rect\rect\extent\width < 1 Or *rect\rect\extent\height < 1 Or (fb And (*rect\rect\offset\x > avkFbW[fb] - *rect\rect\extent\width Or *rect\rect\offset\y > avkFbH[fb] - *rect\rect\extent\height))
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearAttachments requires a positive rectangle entirely inside the render area (Anvil code -20001); no clear was recorded.")
     ProcedureReturn
   EndIf
   Define aspects.i=avkU32(@*attachment\aspectMask)
   If aspects & (#VK_IMAGE_ASPECT_DEPTH_BIT | #VK_IMAGE_ASPECT_STENCIL_BIT)
-    If aspects & (~avkImageAspect(avkFbSignature[fb]\depthFormat)) : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The attachment lacks a requested clear aspect.") : ProcedureReturn : EndIf
-    If avkFbDepthView[fb]=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"No depth attachment in this subpass.") : ProcedureReturn : EndIf
-    If avkCbDrawCount[c]=0 And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
+    If aspects & (~avkImageAspect(avkRpSignature[rp]\depthFormat)) : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The attachment lacks a requested clear aspect.") : ProcedureReturn : EndIf
+    If avkRpSignature[rp]\depthFormat=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"No depth attachment in this subpass.") : ProcedureReturn : EndIf
+    If inherited=0 And avkCbDrawCount[c]=0 And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
       If aspects & #VK_IMAGE_ASPECT_DEPTH_BIT
         avkCbDepthTarget[c]\load=0 : avkCbDepthTarget[c]\clearBits=avkU32(@*attachment\clearValue[0])
       EndIf
@@ -3298,10 +3353,10 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     EndIf
     ProcedureReturn
   EndIf
-  If *attachment\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment<>0 Or avkFbSignature[fb]\format=0
+  If *attachment\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment<>0 Or avkRpSignature[rp]\format=0
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The clear must name a color or depth attachment of this subpass.") : ProcedureReturn
   EndIf
-  If avkR32Integer(avkImgFormat[avkIvImgSlot[avkFbView[fb]]])
+  If avkR32Integer(avkRpSignature[rp]\format)
     bgra = avkU32(*attachment + 8)
   Else
     red = avkUnorm8FromF32Bits(avkU32(*attachment + 8))
@@ -3310,7 +3365,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     alpha = avkUnorm8FromF32Bits(avkU32(*attachment + 20))
     bgra = (alpha << 24) | (red << 16) | (green << 8) | blue
   EndIf
-  If avkCbDrawCount[c] = 0 And *rect\rect\offset\x = 0 And *rect\rect\offset\y = 0 And *rect\rect\extent\width = avkFbW[fb] And *rect\rect\extent\height = avkFbH[fb]
+  If inherited=0 And avkCbDrawCount[c] = 0 And *rect\rect\offset\x = 0 And *rect\rect\offset\y = 0 And *rect\rect\extent\width = avkFbW[fb] And *rect\rect\extent\height = avkFbH[fb]
     avkCbClearWord[c] = bgra
     avkCbLoadColor[c] = 0
     ProcedureReturn
@@ -3775,12 +3830,13 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     k = k + 1
   Wend
   fb = avkFbSlot(avkCbFbHandle[c])
-  If fb = 0 Or fb <> avkCbFb[c]
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called after its framebuffer was destroyed or replaced (Anvil code -20004, stale framebuffer reference); begin a new render pass against a current live framebuffer.")
+  Define passSlot.i=avkRpSlot(avkCbRpHandle[c])
+  If passSlot=0 Or fb<>avkCbFb[c] Or (fb=0 And avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_PRIMARY) Or avkCbSecondaryContents[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"The draw requires a compatible inline subpass and live framebuffer binding.")
     ProcedureReturn
   EndIf
-  If avkRenderPassSignatureEqual(@avkPipeSignature[p], @avkFbSignature[fb]) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with a pipeline created for a different render pass from the one that is begun (Anvil code -20001, incompatible render pass); a pipeline may only be used inside a render pass compatible with the one it was created against.")
+  If avkRenderPassSignatureEqual(@avkPipeSignature[p],@avkRpSignature[passSlot])=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The graphics pipeline is incompatible with the active render pass.")
     ProcedureReturn
   EndIf
   If instanceCount > $FFFFFFFF Or firstInstance > $FFFFFFFF Or (instanceCount - 1) > ($FFFFFFFF - firstInstance)
@@ -3809,7 +3865,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     EndIf
     vx = avkCbViewportX[c] : vy = avkCbViewportY[c]
     vw = avkCbViewportW[c] : vh = avkCbViewportH[c]
-    If vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy)
+    If fb And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDraw used a dynamic viewport outside the active framebuffer (Anvil code -20005, unsupported viewport); use a nonnegative whole-pixel rectangle contained by the framebuffer.")
       ProcedureReturn
     EndIf
@@ -4006,12 +4062,13 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     k = k + 1
   Wend
   fb = avkFbSlot(avkCbFbHandle[c])
-  If fb = 0 Or fb <> avkCbFb[c]
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed was called after its framebuffer was destroyed or replaced (Anvil code -20004, stale framebuffer reference); begin a new render pass.")
+  Define passSlot.i=avkRpSlot(avkCbRpHandle[c])
+  If passSlot=0 Or fb<>avkCbFb[c] Or (fb=0 And avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_PRIMARY) Or avkCbSecondaryContents[c]
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"The draw requires a compatible inline subpass and live framebuffer binding.")
     ProcedureReturn
   EndIf
-  If avkRenderPassSignatureEqual(@avkPipeSignature[p], @avkFbSignature[fb]) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed used a pipeline incompatible with the active render pass (Anvil code -20001, incompatible render pass); bind a compatible pipeline.")
+  If avkRenderPassSignatureEqual(@avkPipeSignature[p],@avkRpSignature[passSlot])=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The graphics pipeline is incompatible with the active render pass.")
     ProcedureReturn
   EndIf
   If instanceCount > $FFFFFFFF Or firstInstance > $FFFFFFFF Or (instanceCount - 1) > ($FFFFFFFF - firstInstance)
@@ -4084,7 +4141,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     EndIf
     vx = avkCbViewportX[c] : vy = avkCbViewportY[c]
     vw = avkCbViewportW[c] : vh = avkCbViewportH[c]
-    If vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy)
+    If fb And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDrawIndexed used a dynamic viewport outside the active framebuffer (Anvil code -20005, unsupported viewport); use a nonnegative whole-pixel rectangle contained by the framebuffer.")
       ProcedureReturn
     EndIf
@@ -4165,6 +4222,10 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdEndRenderPass was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
+    ProcedureReturn
+  EndIf
+  If avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Only the primary can end the render pass.")
     ProcedureReturn
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING

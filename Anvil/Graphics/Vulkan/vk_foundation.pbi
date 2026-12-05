@@ -1341,9 +1341,79 @@ Procedure.i AnvilVkCommandBufferAllocate(device.i, pool.i, level.i, *out)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+; A recorded primary keeps a link to every secondary whose commands it contains.
+Global Dim avkSecondaryLink.a[(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)*(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)]
+Global Dim avkSecondaryParents.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkSecondaryChildren.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+
+Procedure.i avkSecondaryIndex(parent.i,child.i)
+  ProcedureReturn parent*(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)+child
+EndProcedure
+
+Procedure.i avkEffectiveCommandState(c.i)
+  Define parent.i
+  If avkSecondaryParents[c] And avkCmdState[c]=#ANVIL_VK_CB_EXECUTABLE
+    For parent=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+      If avkSecondaryLink[avkSecondaryIndex(parent,c)] And avkCmdState[parent]=#ANVIL_VK_CB_PENDING
+        ProcedureReturn #ANVIL_VK_CB_PENDING
+      EndIf
+    Next
+  EndIf
+  ProcedureReturn avkCmdState[c]
+EndProcedure
+
+Procedure avkSecondaryUnlink(parent.i,child.i)
+  avkSecondaryLink[avkSecondaryIndex(parent,child)]=0
+  avkSecondaryChildren[parent]=avkSecondaryChildren[parent]-1
+  avkSecondaryParents[child]=avkSecondaryParents[child]-1
+EndProcedure
+
+Procedure avkSecondaryInvalidateParents(child.i)
+  Define parent.i
+  If avkSecondaryParents[child]=0 : ProcedureReturn : EndIf
+  For parent=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkSecondaryLink[avkSecondaryIndex(parent,child)]
+      avkCmdState[parent]=#ANVIL_VK_CB_INVALID
+      avkSecondaryUnlink(parent,child)
+    EndIf
+  Next
+EndProcedure
+
+Procedure avkSecondaryClearLinks(c.i)
+  Define child.i
+  avkSecondaryInvalidateParents(c)
+  If avkSecondaryChildren[c]=0 : ProcedureReturn : EndIf
+  For child=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkSecondaryLink[avkSecondaryIndex(c,child)] : avkSecondaryUnlink(c,child) : EndIf
+  Next
+EndProcedure
+
+Procedure avkSecondaryFinish(c.i)
+  Define child.i
+  If avkSecondaryChildren[c]=0 : ProcedureReturn : EndIf
+  For child=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkSecondaryLink[avkSecondaryIndex(c,child)] And (avkCmdBeginFlags[child] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
+      avkCmdState[child]=#ANVIL_VK_CB_INVALID
+      avkSecondaryInvalidateParents(child)
+    EndIf
+  Next
+EndProcedure
+
+Procedure.i avkSecondaryChildrenReusable(c.i)
+  Define child.i
+  If avkSecondaryChildren[c]
+    For child=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+      If avkSecondaryLink[avkSecondaryIndex(c,child)] And ((avkCmdBeginFlags[child] & #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)=0 Or (avkCmdBeginFlags[child] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))
+        ProcedureReturn 0
+      EndIf
+    Next
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i AnvilVkCommandBufferState(commandBuffer.i)
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  ProcedureReturn avkCmdState[c]
+  ProcedureReturn avkEffectiveCommandState(c)
 EndProcedure

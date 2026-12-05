@@ -92,6 +92,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkCmdSetDepthBias") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthBias, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetEvent") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetEvent, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdResetEvent") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdResetEvent, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdExecuteCommands") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdExecuteCommands, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdWaitEvents") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdWaitEvents, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetDepthBounds") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthBounds, domain) : EndIf
   If avkDispatchName(*pName, "vkCmdSetStencilCompareMask") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetStencilCompareMask, domain) : EndIf

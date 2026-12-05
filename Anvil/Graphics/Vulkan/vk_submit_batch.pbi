@@ -156,7 +156,7 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
     avkBatchCheckIndex=i : avkBatchCommands[i]=PeekI(*commands+i*8)
     c=avkCmdSlot(avkBatchCommands[i])
     If c=0 : rc=#ANVIL_VK_ERR_HANDLE : Break : EndIf
-    If seen[c] And ((avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)=0 Or (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))
+    If seen[c] And (avkSecondaryChildrenReusable(c)=0 Or (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)=0 Or (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))
       rc=#ANVIL_VK_ERR_STATE : Break
     EndIf
     seen[c]=1

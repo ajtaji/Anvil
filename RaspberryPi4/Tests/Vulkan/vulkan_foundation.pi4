@@ -24,6 +24,102 @@ Procedure Vkt(ok.i)
   If ok = 0 : vktFails = vktFails + 1 : EndIf
 EndProcedure
 
+Procedure VktSecondaryLifetimes(device.i,pool.i,queue.i)
+  Define alloc.VkCommandBufferAllocateInfo,beginInfo.VkCommandBufferBeginInfo,inherit.VkCommandBufferInheritanceInfo,submit.VkSubmitInfo
+  Define Dim parents.i[2]
+  Define child.i,old.i,i.i
+  alloc\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : alloc\commandPool=pool
+  alloc\commandBufferCount=2 : alloc\level=#VK_COMMAND_BUFFER_LEVEL_PRIMARY
+  Vkt(vkAllocateCommandBuffers(device,@alloc,@parents[0])=#VK_SUCCESS)
+  alloc\commandBufferCount=1 : alloc\level=#VK_COMMAND_BUFFER_LEVEL_SECONDARY
+  Vkt(vkAllocateCommandBuffers(device,@alloc,@child)=#VK_SUCCESS)
+  beginInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  inherit\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+  Vkt(vkBeginCommandBuffer(child,@beginInfo)=#ANVIL_VK_ERR_ARGS)
+  beginInfo\pInheritanceInfo=@inherit
+  Vkt(vkBeginCommandBuffer(child,@beginInfo)=#VK_SUCCESS)
+  Vkt(vkEndCommandBuffer(child)=#VK_SUCCESS)
+  For i=0 To 1
+    Vkt(vkBeginCommandBuffer(parents[i],@beginInfo)=#VK_SUCCESS)
+    vkCmdExecuteCommands(parents[i],1,@child)
+    Vkt(vkEndCommandBuffer(parents[i])=#VK_SUCCESS)
+  Next
+  Vkt(AnvilVkCommandBufferState(parents[0])=#ANVIL_VK_CB_INVALID)
+  Vkt(AnvilVkCommandBufferState(parents[1])=#ANVIL_VK_CB_EXECUTABLE)
+  Vkt(vkResetCommandBuffer(child,0)=#VK_SUCCESS)
+  Vkt(AnvilVkCommandBufferState(parents[1])=#ANVIL_VK_CB_INVALID)
+  beginInfo\flags=#VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+  Vkt(vkBeginCommandBuffer(child,@beginInfo)=#VK_SUCCESS)
+  Vkt(vkEndCommandBuffer(child)=#VK_SUCCESS)
+  beginInfo\flags=0
+  Vkt(vkBeginCommandBuffer(parents[0],@beginInfo)=#VK_SUCCESS)
+  vkCmdExecuteCommands(parents[0],1,@child)
+  Vkt(vkEndCommandBuffer(parents[0])=#VK_SUCCESS)
+  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@child
+  Vkt(vkQueueSubmit(queue,1,@submit,0)=#ANVIL_VK_ERR_STATE)
+  submit\pCommandBuffers=@parents[0]
+  Vkt(vkQueueSubmit(queue,1,@submit,0)=#VK_SUCCESS)
+  Vkt(AnvilVkCommandBufferState(child)=#ANVIL_VK_CB_INVALID)
+  Vkt(AnvilVkCommandBufferState(parents[0])=#ANVIL_VK_CB_INVALID)
+  beginInfo\flags=#VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT
+  Vkt(vkBeginCommandBuffer(child,@beginInfo)=#VK_SUCCESS)
+  Vkt(vkEndCommandBuffer(child)=#VK_SUCCESS)
+  For i=0 To 1
+    Vkt(vkBeginCommandBuffer(parents[i],@beginInfo)=#VK_SUCCESS)
+    vkCmdExecuteCommands(parents[i],1,@child)
+    Vkt(vkEndCommandBuffer(parents[i])=#VK_SUCCESS)
+  Next
+  old=child
+  vkFreeCommandBuffers(device,pool,1,@child)
+  Vkt(vkAllocateCommandBuffers(device,@alloc,@child)=#VK_SUCCESS)
+  Vkt(old<>child And avkTokenSlot(old)=avkTokenSlot(child))
+  Vkt(AnvilVkCommandBufferState(parents[0])=#ANVIL_VK_CB_INVALID)
+  Vkt(AnvilVkCommandBufferState(parents[1])=#ANVIL_VK_CB_INVALID)
+  vkFreeCommandBuffers(device,pool,1,@child)
+  vkFreeCommandBuffers(device,pool,2,@parents[0])
+EndProcedure
+
+Procedure VktSecondaryEventStream(device.i,pool.i,queue.i)
+  Define Dim events.i[4]
+  Define Dim expected.a[4]
+  Define ei.VkEventCreateInfo,bi.VkCommandBufferBeginInfo,inherit.VkCommandBufferInheritanceInfo
+  Define alloc.VkCommandBufferAllocateInfo,si.VkSubmitInfo,fi.VkFenceCreateInfo
+  Define child.i,parent.i,gate.i,fence.i,i.i,k.i,phase.i,state.i
+  ei\sType=#VK_STRUCTURE_TYPE_EVENT_CREATE_INFO
+  For k=0 To 3 : Vkt(vkCreateEvent(device,@ei,0,@events[k])=#VK_SUCCESS) : Next
+  Vkt(vkCreateEvent(device,@ei,0,@gate)=#VK_SUCCESS)
+  alloc\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : alloc\commandPool=pool : alloc\commandBufferCount=1
+  alloc\level=#VK_COMMAND_BUFFER_LEVEL_SECONDARY : Vkt(vkAllocateCommandBuffers(device,@alloc,@child)=#VK_SUCCESS)
+  alloc\level=#VK_COMMAND_BUFFER_LEVEL_PRIMARY : Vkt(vkAllocateCommandBuffers(device,@alloc,@parent)=#VK_SUCCESS)
+  bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : inherit\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+  bi\pInheritanceInfo=@inherit : Vkt(vkBeginCommandBuffer(child,@bi)=#VK_SUCCESS)
+  For phase=0 To 1
+    For i=0 To 1030
+      k=i % 4
+      state=((i/5)+phase) & 1
+      If state : vkCmdSetEvent(child,events[k],#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) : Else : vkCmdResetEvent(child,events[k],#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) : EndIf
+      If phase=0 : expected[k]=state : EndIf
+    Next
+    If phase=0 : vkCmdWaitEvents(child,1,@gate,#VK_PIPELINE_STAGE_HOST_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,0,0,0,0) : EndIf
+  Next
+  Vkt(vkEndCommandBuffer(child)=#VK_SUCCESS)
+  bi\pInheritanceInfo=0 : Vkt(vkBeginCommandBuffer(parent,@bi)=#VK_SUCCESS)
+  vkCmdExecuteCommands(parent,1,@child)
+  Vkt(vkEndCommandBuffer(parent)=#VK_SUCCESS)
+  fi\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO : Vkt(vkCreateFence(device,@fi,0,@fence)=#VK_SUCCESS)
+  si\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : si\commandBufferCount=1 : si\pCommandBuffers=@parent
+  Vkt(vkQueueSubmit(queue,1,@si,fence)=#VK_SUCCESS)
+  Vkt(vkGetFenceStatus(device,fence)=#VK_NOT_READY)
+  Vkt(AnvilVkCommandBufferState(child)=#ANVIL_VK_CB_PENDING)
+  For k=0 To 3 : Vkt(Bool(vkGetEventStatus(device,events[k])=#VK_EVENT_SET)=expected[k]) : Next
+  Vkt(vkSetEvent(device,gate)=#VK_SUCCESS)
+  Vkt(vkGetFenceStatus(device,fence)=#VK_SUCCESS)
+  For k=0 To 3 : Vkt(Bool(vkGetEventStatus(device,events[k])=#VK_EVENT_RESET)=expected[k]) : Next
+  vkDestroyFence(device,fence,0) : vkFreeCommandBuffers(device,pool,1,@parent) : vkFreeCommandBuffers(device,pool,1,@child)
+  For k=0 To 3 : vkDestroyEvent(device,events[k],0) : Next
+  vkDestroyEvent(device,gate,0)
+EndProcedure
+
 Procedure.i Main()
   Define inst.i
   Define phys.i
@@ -210,9 +306,11 @@ Procedure.i Main()
   ici\enabledLayerCount = 1
   Vkt(vkCreateInstance(@ici, 0, @inst) = #VK_ERROR_LAYER_NOT_PRESENT)
   ici\enabledLayerCount = 0
+  Define missingExtension.i="VK_ANVIL_missing_extension"
+  ici\ppEnabledExtensionNames=@missingExtension
   ici\enabledExtensionCount = 1
   Vkt(vkCreateInstance(@ici, 0, @inst) = #VK_ERROR_EXTENSION_NOT_PRESENT)
-  ici\enabledExtensionCount = 0
+  ici\enabledExtensionCount = 0 : ici\ppEnabledExtensionNames=0
   Vkt(AnvilVkFaultText() <> 0)
 
   Vkt(vkCreateInstance(@ici, 0, @inst) = #VK_SUCCESS)
@@ -284,7 +382,7 @@ Procedure.i Main()
   Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_1D, #VK_IMAGE_TILING_LINEAR, #VK_IMAGE_USAGE_TRANSFER_DST_BIT, 0, @imageProps) = #VK_ERROR_FORMAT_NOT_SUPPORTED)
   Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_2D, #VK_IMAGE_TILING_OPTIMAL, #VK_IMAGE_USAGE_TRANSFER_DST_BIT, 0, @imageProps) = #VK_SUCCESS)
   Vkt(imageProps\maxExtent\width = 257 And imageProps\maxExtent\height = 257 And imageProps\maxResourceSize = 304128)
-  Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_2D, #VK_IMAGE_TILING_OPTIMAL, #VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, @imageProps) = #VK_ERROR_FORMAT_NOT_SUPPORTED)
+  Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_2D, #VK_IMAGE_TILING_OPTIMAL, #VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, @imageProps) = #VK_SUCCESS)
   Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_2D, #VK_IMAGE_TILING_LINEAR, #VK_IMAGE_USAGE_SAMPLED_BIT, 0, @imageProps) = #VK_SUCCESS)
   Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_2D, #VK_IMAGE_TILING_LINEAR, #VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1, @imageProps) = #VK_ERROR_FORMAT_NOT_SUPPORTED)
   Vkt(vkGetPhysicalDeviceImageFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, #VK_IMAGE_TYPE_2D, #VK_IMAGE_TILING_LINEAR, 0, 0, @imageProps) = #VK_ERROR_FORMAT_NOT_SUPPORTED)
@@ -482,7 +580,9 @@ Procedure.i Main()
 
   bi\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
   bi\pInheritanceInfo = @bi
-  Vkt(vkBeginCommandBuffer(cmd, @bi) = #ANVIL_VK_ERR_UNSUPPORTED)
+  Vkt(vkBeginCommandBuffer(cmd, @bi) = #VK_SUCCESS)
+  Vkt(vkEndCommandBuffer(cmd) = #VK_SUCCESS)
+  Vkt(vkResetCommandBuffer(cmd,0) = #VK_SUCCESS)
   bi\pInheritanceInfo = 0
   bi\flags = $80
   Vkt(vkBeginCommandBuffer(cmd, @bi) = #ANVIL_VK_ERR_ARGS)
@@ -493,9 +593,14 @@ Procedure.i Main()
   Vkt(vkEndCommandBuffer(cmd) = #VK_SUCCESS)
   Vkt(AnvilVkCommandBufferState(cmd) = #ANVIL_VK_CB_EXECUTABLE)
 
-  ; Parent destruction cascades and every stale handle stays dead.
+  VktSecondaryLifetimes(dev,pool,queue)
+  VktSecondaryEventStream(dev,pool,queue)
+
+  ; A live device holds the instance. Retire it before checking stale handles.
   Vkt(vkResetCommandBuffer(cmd, 0) = #VK_SUCCESS)
   Vkt(AnvilVkCommandBufferState(cmd) = #ANVIL_VK_CB_INITIAL)
+  Vkt(AnvilVkInstanceDestroy(inst) = #ANVIL_VK_ERR_STATE)
+  Vkt(AnvilVkDeviceDestroy(dev) = #VK_SUCCESS)
   Vkt(AnvilVkInstanceDestroy(inst) = #VK_SUCCESS)
   Vkt(vkGetEventStatus(dev, event) = #ANVIL_VK_ERR_HANDLE)
   Vkt(AnvilVkCommandBufferState(cmd) = #ANVIL_VK_ERR_HANDLE)

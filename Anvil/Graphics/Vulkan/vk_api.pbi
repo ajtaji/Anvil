@@ -716,7 +716,7 @@ Procedure vkFreeCommandBuffers(device.i, commandPool.i, commandBufferCount.i, *p
         avkFault(#ANVIL_VK_ERR_HANDLE, "vkFreeCommandBuffers found a stale or foreign buffer in its array (Anvil code -20002, invalid handle); nothing was freed.")
         ProcedureReturn
       EndIf
-      If avkCmdState[c] = #ANVIL_VK_CB_PENDING
+      If avkEffectiveCommandState(c) = #ANVIL_VK_CB_PENDING
         avkFault(#ANVIL_VK_ERR_STATE, "vkFreeCommandBuffers found a pending buffer in its array (Anvil code -20004, pending command buffer); nothing was freed.")
         ProcedureReturn
       EndIf
@@ -753,10 +753,31 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
   EndIf
   rc = avkNoPNext(*pBeginInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  If *pBeginInfo\pInheritanceInfo <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkBeginCommandBuffer was given inheritance information (Anvil code -20005, secondary command buffers are not executable); there is no render pass and no vkCmdExecuteCommands, so a secondary buffer cannot inherit anything.")
+  Define c.i=avkCmdSlot(commandBuffer),*inherit.VkCommandBufferInheritanceInfo
+  If c=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkCmdLevel[c]=#VK_COMMAND_BUFFER_LEVEL_SECONDARY
+    *inherit=*pBeginInfo\pInheritanceInfo
+    If *inherit=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *inherit\sType<>#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *inherit\pNext Or *inherit\occlusionQueryEnable Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If *pBeginInfo\flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
+      Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkCmdPool[c]]
+      If rp=0 Or avkRpDev[rp]<>d Or *inherit\subpass<>0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      If *inherit\framebuffer And (fb=0 Or avkFbDev[fb]<>d Or avkRenderPassSignatureEqual(@avkFbSignature[fb],@avkRpSignature[rp])=0)
+        ProcedureReturn #ANVIL_VK_ERR_ARGS
+      EndIf
+      rc=AnvilVkCommandBufferBegin(commandBuffer,*pBeginInfo\flags)
+      If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+      avkCbRpActive[c]=1 : avkCbRpHandle[c]=*inherit\renderPass
+      avkCbFb[c]=fb : avkCbFbHandle[c]=*inherit\framebuffer
+      ProcedureReturn #VK_SUCCESS
+    EndIf
   EndIf
   ProcedureReturn AnvilVkCommandBufferBegin(commandBuffer, *pBeginInfo\flags)
+EndProcedure
+
+Procedure vkCmdExecuteCommands(commandBuffer.i,commandBufferCount.i,*pCommandBuffers)
+  avkExecuteSecondaries(commandBuffer,commandBufferCount & $FFFFFFFF,*pCommandBuffers)
 EndProcedure
 
 Procedure.i vkEndCommandBuffer(commandBuffer.i)
@@ -1214,6 +1235,29 @@ Procedure.i avkRecordEvent(commandBuffer.i,kind.i,stageMask.i,count.i,*events)
       handles[unique]=handle : unique=unique+1 : seen=seen | (1<<slot)
     EndIf
   Next
+  If kind<>#ANVIL_VK_OP_EVENT_WAIT
+    op=avkCbOpTail[c]
+    If op=0 Or (avkOpKind[op]<>#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<>#ANVIL_VK_OP_EVENT_RESET) Or avkOpEventStage[op]<>stageMask Or avkOpEventWrites[op]=#ANVIL_VK_EVENT_WRITES_PER_OP
+      op=avkOpAppend(c,kind)
+      If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the event writes.") : ProcedureReturn 0 : EndIf
+      avkOpEventCount[op]=0 : avkOpEventWrites[op]=0 : avkOpEventStage[op]=stageMask
+    EndIf
+    For i=0 To avkOpEventCount[op]-1
+      If avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i]=handle : Break : EndIf
+    Next
+    If i=avkOpEventCount[op]
+      If i=#ANVIL_VK_MAX_EVENTS
+        op=avkOpAppend(c,kind)
+        If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain another event handle.") : ProcedureReturn 0 : EndIf
+        avkOpEventWrites[op]=0 : avkOpEventStage[op]=stageMask : i=0
+      EndIf
+      avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i]=handle
+      avkOpEventCount[op]=i+1
+    EndIf
+    avkOpEventAction[op*#ANVIL_VK_EVENT_WRITES_PER_OP+avkOpEventWrites[op]]=i | (Bool(kind=#ANVIL_VK_OP_EVENT_SET)<<7)
+    avkOpEventWrites[op]=avkOpEventWrites[op]+1
+    ProcedureReturn 1
+  EndIf
   op=avkOpAppend(c,kind)
   If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the event operation.") : ProcedureReturn 0 : EndIf
   avkOpEventCount[op]=unique
@@ -1900,11 +1944,14 @@ Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBe
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBeginRenderPass was given a VkRenderPassBeginInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If contents <> #VK_SUBPASS_CONTENTS_INLINE
-    avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBeginRenderPass was asked for VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS (Anvil code -20005, secondary execution not implemented); record the draw inline in the primary command buffer.")
+  Define c.i=avkCmdSlot(commandBuffer)
+  If c=0 : ProcedureReturn : EndIf
+  If contents<>#VK_SUBPASS_CONTENTS_INLINE And contents<>#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown subpass contents.")
     ProcedureReturn
   EndIf
   AnvilVkCmdBeginRenderPass(commandBuffer, *pRenderPassBegin\renderPass, *pRenderPassBegin\framebuffer, @*pRenderPassBegin\renderArea, *pRenderPassBegin\clearValueCount & $FFFFFFFF, *pRenderPassBegin\pClearValues)
+  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING : avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS) : EndIf
 EndProcedure
 
 Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)

@@ -22,7 +22,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected eventInfo.VkEventCreateInfo
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If (op>=48 And op<=53) Or op=58 Or op=126 Or (op>=122 And op<=124)
+  If (op>=48 And op<=53) Or op=58 Or op=126 Or op=131 Or (op>=122 And op<=124)
     c=avkCmdSlot(token)
     If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
   ElseIf op=56 Or op=115 Or op=125 Or op=130
@@ -33,8 +33,17 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; Every compute message after the shader chunks carries a fixed count of
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
-    Case 32,34,36,38,40,45,48,49,54,55,114 To 121,126,128,129 : total=1
-    Case 31,41,42,44,46,47,50,52,93,122,123,127 : total=2
+    Case 32,34,36,38,40,45,49,54,55,114 To 121,126,128,129 : total=1
+    Case 31,41,42,44,47,50,52,93,122,123,127 : total=2
+    Case 46
+      If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
+      total=n
+    Case 48
+      If n<>1 And n<>7 : ProcedureReturn -1 : EndIf
+      total=n
+    Case 131
+      If n<1 Or n>28 : ProcedureReturn -1 : EndIf
+      total=n
     Case 35
       If n<1 Or n>2 : ProcedureReturn -1 : EndIf
       total=n
@@ -137,11 +146,26 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 46
       cmdAlloc\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cmdAlloc\commandPool=PeekI(data)
       cmdAlloc\level=PeekL(data+8) : cmdAlloc\commandBufferCount=1
-      rc=vkAllocateCommandBuffers(token,@cmdAlloc,@obj) : bytes=8
+      If n=3
+        Define requested.i=PeekI(data+16)
+        If requested<1 Or requested>#ANVIL_VK_MAX_COMMAND_BUFFERS : ProcedureReturn -1 : EndIf
+        cmdAlloc\commandBufferCount=requested
+      EndIf
+      bytes=cmdAlloc\commandBufferCount*8
+      rc=vkAllocateCommandBuffers(token,@cmdAlloc,out)
+      If bytes=8 : obj=PeekI(out) : EndIf
     Case 47 : vkFreeCommandBuffers(token,PeekI(data),1,data+8)
     Case 48
       begin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : begin\flags=PeekL(data)
+      If n=7
+        Define inherit.VkCommandBufferInheritanceInfo
+        inherit\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+        inherit\renderPass=PeekI(data+8) : inherit\subpass=PeekL(data+16) : inherit\framebuffer=PeekI(data+24)
+        inherit\occlusionQueryEnable=PeekL(data+32) : inherit\queryFlags=PeekL(data+40) : inherit\pipelineStatistics=PeekL(data+48)
+        begin\pInheritanceInfo=@inherit
+      EndIf
       rc=vkBeginCommandBuffer(token,@begin)
+    Case 131 : vkCmdExecuteCommands(token,n,data)
     Case 49 : rc=vkEndCommandBuffer(token)
     Case 50 : vkCmdBindPipeline(token,PeekL(data),PeekI(data+8))
     Case 51 : vkCmdBindDescriptorSets(token,PeekL(data),PeekI(data+8),PeekL(data+16),1,data+24,0,0)
