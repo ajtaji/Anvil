@@ -101,6 +101,8 @@ Structure AvkIrV3d42VertexPlan Align #PB_Structure_AlignC
   positionScaleLoadId.i
   positionScaled.i
   positionGeneral.i
+  positionWholeVec4.i
+  positionDepthOne.i
   positionXValueId.i
   positionYValueId.i
   varyingCount.i
@@ -1622,12 +1624,16 @@ Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
           ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 2)
         EndIf
         sourceLoad = 0 : sourceVariable = 0 : scaleLoad = 0 : scaleVariable = 0
-        If avk42VertexPositionValue(*m, *n\operand1, outputType, @sourceLoad, @sourceVariable, @scaleLoad, @scaleVariable) = 0
+        sourceLoad=avk42VertexWholeInputLoad(*m,*n\operand1,4,@sourceVariable)
+        If sourceLoad
+          *p\positionWholeVec4=1
+        ElseIf avk42VertexPositionValue(*m, *n\operand1, outputType, @sourceLoad, @sourceVariable, @scaleLoad, @scaleVariable) = 0
           *construct = avkIrFindNode(*m, *n\operand1)
           If *construct = 0 Or *construct\kind <> #ANVIL_IR_OP_COMPOSITE_CONSTRUCT Or *construct\operandCount <> 4 Or *construct\resultType <> outputType
             ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\operand1, *n\sourceOpcode, 2)
           EndIf
-          If avk42VertexScalarBits(*m, *construct\operand2, $00000000) = 0 Or avk42VertexScalarBits(*m, *construct\operand3, $3F800000) = 0
+          *p\positionDepthOne=avk42VertexScalarBits(*m,*construct\operand2,$3F800000)
+          If (*p\positionDepthOne=0 And avk42VertexScalarBits(*m,*construct\operand2,0)=0) Or avk42VertexScalarBits(*m,*construct\operand3,$3F800000)=0
             ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\operand1, *n\sourceOpcode, 2)
           EndIf
           If avk42VertexPositionGraph(*m, *construct\operand0, *construct\operand1, @sourceVariable, @*p\readsVertexId) = 0
@@ -1740,7 +1746,7 @@ Procedure.i avk42VertexValidateInputs(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *
   If *found = 0
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *p\positionInputVariableId, #ANVIL_IR_SPV_LOAD, 3)
   EndIf
-  If (*p\positionGeneral = 0 And *found\components <> 2) Or (*p\positionGeneral <> 0 And (*found\components < 1 Or *found\components > 4))
+  If (*p\positionWholeVec4 And *found\components<>4) Or (*p\positionWholeVec4=0 And *p\positionGeneral=0 And *found\components<>2) Or (*found\components<1 Or *found\components>4)
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *p\positionInputVariableId, #ANVIL_IR_SPV_LOAD, 3)
   EndIf
   If *p\positionScaled
@@ -1782,7 +1788,7 @@ EndProcedure
 
 Procedure.i avk42VertexFourWay(inputSlots.i, readsVertexId.i)
   ; A system ID adds a VPM word. Wide input vectors need RF32 and above.
-  ProcedureReturn Bool(readsVertexId = 0 Or inputSlots <= 12)
+  ProcedureReturn Bool(inputSlots <= 14 And (readsVertexId = 0 Or inputSlots <= 12))
 EndProcedure
 
 Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, *p.AvkIrV3d42VertexPlan, b.i, temp.i, kcount.i, inputSlots.i, *xOut, *yOut)
@@ -1893,6 +1899,13 @@ Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, 
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i avk42VertexFmul(dst.i,a.i,b.i)
+  V3dQpuReset()
+  V3dQpuMul(#V3DQ_M_FMUL,dst,0,#V3DQ_MUX_A,#V3DQ_MUX_B)
+  V3dQpuRaddr(a,b)
+  ProcedureReturn V3dQpuEmit()
+EndProcedure
+
 Procedure.i avk42EmitVertexProgram(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.AvkIrV3d42VertexPairTarget, inputSlots.i, halfW.i, halfH.i, coordinate.i)
   Protected r.i
   Protected k.i
@@ -1903,6 +1916,7 @@ Procedure.i avk42EmitVertexProgram(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.A
   Protected temp.i
   Protected positionX.i
   Protected positionY.i
+  Protected positionZ.i,positionW.i,screenZ.i,reciprocalW.i
   Protected slot.i
   Protected code.i
   Protected *pos.AvkIrV3d42Io
@@ -1944,11 +1958,21 @@ Procedure.i avk42EmitVertexProgram(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.A
     If r = 0 : r = V3dQpuNop() : EndIf
     positionX = temp + 2 : positionY = temp + 3
   EndIf
-  If r = 0
-    V3dQpuReset() : V3dQpuMul(#V3DQ_M_FMUL, temp, 0, #V3DQ_MUX_A, #V3DQ_MUX_B) : V3dQpuRaddr(positionX, kcount + 2) : r = V3dQpuEmit()
+  positionZ=kcount+*p\positionDepthOne : positionW=kcount+1
+  screenZ=positionZ : reciprocalW=positionW
+  If *p\positionWholeVec4
+    ; CS exports homogeneous XYZW for clipping. VS exports z/w and 1/w.
+    ; Reuse the zero and one uniform registers after loading the raw inputs.
+    temp=kcount+2 : positionZ=positionX+2 : positionW=positionX+3
+    screenZ=kcount : reciprocalW=kcount+1
+    If r=0 : r=V3dQpuAdd1(#V3DQ_A_RECIP,reciprocalW,0,#V3DQ_MUX_A,positionW) : EndIf
   EndIf
-  If r = 0
-    V3dQpuReset() : V3dQpuMul(#V3DQ_M_FMUL, temp + 1, 0, #V3DQ_MUX_A, #V3DQ_MUX_B) : V3dQpuRaddr(positionY, kcount + 3) : r = V3dQpuEmit()
+  If r=0 : r=avk42VertexFmul(temp,positionX,kcount+2) : EndIf
+  If r=0 : r=avk42VertexFmul(temp+1,positionY,kcount+3) : EndIf
+  If *p\positionWholeVec4
+    If r=0 : r=avk42VertexFmul(temp,temp,reciprocalW) : EndIf
+    If r=0 : r=avk42VertexFmul(temp+1,temp+1,reciprocalW) : EndIf
+    If coordinate=0 And r=0 : r=avk42VertexFmul(screenZ,positionZ,reciprocalW) : EndIf
   EndIf
   If r = 0 : r = V3dQpuNop() : EndIf
   If r = 0 : r = V3dQpuAdd1(#V3DQ_A_FTOIN, temp, 0, #V3DQ_MUX_A, temp) : EndIf
@@ -1956,16 +1980,16 @@ Procedure.i avk42EmitVertexProgram(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.A
   If coordinate <> 0
     If r = 0 : r = avk42EmitStvpm(0, positionX) : EndIf
     If r = 0 : r = avk42EmitStvpm(1, positionY) : EndIf
-    If r = 0 : r = avk42EmitStvpm(2, kcount) : EndIf
-    If r = 0 : r = avk42EmitStvpm(3, kcount + 1) : EndIf
+    If r = 0 : r = avk42EmitStvpm(2, positionZ) : EndIf
+    If r = 0 : r = avk42EmitStvpm(3, positionW) : EndIf
     If r = 0 : r = avk42EmitStvpm(4, temp) : EndIf
     If r = 0 : r = avk42EmitStvpm(5, temp + 1) : EndIf
     slot = 6
   Else
     If r = 0 : r = avk42EmitStvpm(0, temp) : EndIf
     If r = 0 : r = avk42EmitStvpm(1, temp + 1) : EndIf
-    If r = 0 : r = avk42EmitStvpm(2, kcount) : EndIf
-    If r = 0 : r = avk42EmitStvpm(3, kcount + 1) : EndIf
+    If r = 0 : r = avk42EmitStvpm(2, screenZ) : EndIf
+    If r = 0 : r = avk42EmitStvpm(3, reciprocalW) : EndIf
     slot = 4
   EndIf
   k = 0

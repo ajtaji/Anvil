@@ -1793,9 +1793,8 @@ Procedure.i avkSpvBuildVertexPlan()
   If avkSpvIdOk(c0) = 0 Or avkSpvIdOk(c1) = 0 Or avkSpvIdOk(c2) = 0 Or avkSpvIdOk(c3) = 0
     ProcedureReturn avkSpvMalformed("a SPIR-V vertex module built gl_Position from an undeclared id (Anvil code -20001, malformed module); every operand of OpCompositeConstruct must be a value the module defines.")
   EndIf
-  ; z and w are the constants this pipeline can render.
-  If spvKind[c2] <> #ANVIL_SPV_K_CONST Or spvConstWord[c2] <> 0
-    ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V front end refused a vertex shader whose gl_Position.z is not the constant 0.0 (Anvil code -20005, unsupported position); there is no depth buffer and no depth test in this render pass, so a depth other than zero would be written nowhere and silently ignored.")
+  If spvKind[c2] <> #ANVIL_SPV_K_CONST Or (spvConstWord[c2] <> 0 And spvConstWord[c2] <> $3F800000)
+    ProcedureReturn avkSpvRefuse(#SpvOpStore,"A constructed vertex position requires a supported float depth of zero or one.")
   EndIf
   If spvKind[c3] <> #ANVIL_SPV_K_CONST Or spvConstWord[c3] <> $3F800000
     ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V front end refused a vertex shader whose gl_Position.w is not the constant 1.0 (Anvil code -20005, unsupported position); this slice emits no perspective divide, so a w other than one would change the picture in a way the emitted shader would not carry out.")

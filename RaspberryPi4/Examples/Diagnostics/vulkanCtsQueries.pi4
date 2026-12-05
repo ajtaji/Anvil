@@ -32,6 +32,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 XIncludeFile "Anvil/Network/udp_payload.pbi"
 #CQ_MAGIC = $31514356
 #CQ_PORT = 55184
+CompilerIf Not Defined(CQ_MAX_SESSION_US,#PB_Constant)
+  #CQ_MAX_SESSION_US = 180000000
+CompilerEndIf
 #CQ_REPORT = $06800000
 ; The CTS array-image cases need more than 4 MiB. This disjoint arena sits
 ; inside payload window 0, above the report and below the payload stack corridor.
@@ -330,7 +333,7 @@ Procedure.i cqServe()
   sock = UdpPayloadOpen(4,0,#CQ_PORT)
   If sock < 1 : ProcedureReturn 11 : EndIf
   start = cqClock() : active = start
-  While cqClock()-active < 8000000 And cqClock()-start < 180000000
+  While cqClock()-active < 8000000 And cqClock()-start < #CQ_MAX_SESSION_US
     cqPet()
     rc = UdpPayloadService()
     If rc < 0 : UdpPayloadClose(sock) : ProcedureReturn 12 : EndIf

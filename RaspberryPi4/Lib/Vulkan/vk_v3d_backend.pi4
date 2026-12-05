@@ -1731,7 +1731,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         clipX = sc\x : clipY = sc\y : clipW = sc\w : clipH = sc\h
       EndIf
       If avkV3dViewportTransition(*d, @viewport) <> 0
-        bytes = bytes + 18
+        bytes = bytes + 27
       EndIf
       If *d\stencil\enabled : bytes=bytes+12 : EndIf
       If *d\depthBiasEnable
@@ -1980,6 +1980,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; centre. For an odd extent the low eight bits are $80; reusing Neon's
     ; floor-centred value would shift every primitive by half a pixel.
     V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
+    V3dClClipperZMinMax(0,$3F800000)
     V3dClViewportOffset(avkV3dDrawViewportHalfWidthFine(*d), 0, avkV3dDrawViewportHalfHeightFine(*d), 0)
     ; NeonFrameBegin establishes its own source-over state. Replace it with
     ; the CLOSED Vulkan pipeline state every draw carries: disabled must clear
@@ -2397,6 +2398,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         EndIf
         If avkV3dViewportTransition(*d, @viewport) <> 0
           V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
+          V3dClClipperZMinMax(0,$3F800000)
           V3dClViewportOffset(avkV3dDrawViewportOffsetXFine(*d), 0, avkV3dDrawViewportOffsetYFine(*d), 0)
           viewportTransitions = viewportTransitions + 1
         EndIf

@@ -73,6 +73,8 @@ def main():
     ap.add_argument("--deqp", type=Path, required=True)
     ap.add_argument("--transport", type=Path, required=True, help="path to transport libvulkan.so.1")
     ap.add_argument("--registry", type=Path, required=True)
+    ap.add_argument("--resolve-case", action="append", metavar="NAME",
+                    help="select a resolve case by its suffix, e.g. whole.4_bit (repeatable)")
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "resolves", "clears", "renderpass-loads"), default="queries")
@@ -95,6 +97,8 @@ def main():
     ap.add_argument("--secondary-case", nargs="+", choices=SECONDARY_CASES,
                     help="select individual cases from the secondary command buffer suite")
     args = ap.parse_args()
+    if args.resolve_case and args.suite != "resolves":
+        ap.error("--resolve-case requires --suite resolves")
     if args.secondary_case and args.suite != "secondary-commands":
         ap.error("--secondary-case requires --suite secondary-commands")
     if args.blit_layouts and not args.blit_formats:
@@ -214,6 +218,11 @@ def main():
                   "whole_array_image", "whole_array_image_one_region")]
         cases += [f"{prefix}diff_image_size.{side}_{extent}_4_bit"
                   for side in ("src", "dst") for extent in ("266_256_1", "256_512_1", "256_256_11")]
+        if args.resolve_case:
+            selected = [prefix + suffix for suffix in args.resolve_case]
+            if set(selected) - set(cases) or len(selected) != len(set(selected)):
+                ap.error("unknown or repeated --resolve-case")
+            cases = selected
     elif args.suite == "blits":
         prefix = "dEQP-VK.api.copy_and_blit.core.blit_image"
         if args.blit_formats:
@@ -242,7 +251,7 @@ def main():
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
                                f"--deqp-log-filename={log}"], env=env, cwd=deqp.parent,
-                              stdout=console, stderr=subprocess.STDOUT, timeout=1800 if args.suite == "semaphores" else 300)
+                              stdout=console, stderr=subprocess.STDOUT, timeout=1800 if args.suite in ("semaphores", "resolves") else 300)
     if proc.returncode != 0:
         raise ValueError(f"CTS process exited {proc.returncode}, see {out / 'run.log'}")
     console_text = (out / "run.log").read_text(encoding="utf-8")
