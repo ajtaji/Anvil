@@ -1743,6 +1743,9 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
       ElseIf encoding = #ANVIL_VK_VERTEX_FLOAT32
         V3dAttrRecord(n, attrBase + c * 4, stride, attrMax, 1, 1)
         If divisor <> 0 : V3dAttrRecordType(n, 1, #V3D_ATTR_FLOAT, 0, 0, 0, divisor) : EndIf
+      ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16
+        V3dAttrRecord(n, attrBase + c * 2, stride, attrMax, 1, 1)
+        V3dAttrRecordType(n, 1, #V3D_ATTR_SHORT, Bool(encoding = #ANVIL_VK_VERTEX_SNORM16), 1, 0, divisor)
       Else
         V3dAttrRecord(n, attrBase + c, stride, attrMax, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_BYTE, Bool(encoding = #ANVIL_VK_VERTEX_SNORM8), 1, 0, divisor)

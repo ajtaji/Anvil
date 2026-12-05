@@ -209,7 +209,7 @@ Global Dim avkPipeRp.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindStride.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
-Global Dim avkPipeBindNeedsWord.a[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
+Global Dim avkPipeBindAlignment.a[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
 Global Dim avkPipeBindRate.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
 Global Dim avkPipeAttrBinding.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_ATTRS]
 Global Dim avkPipeAttrCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1725,6 +1725,10 @@ Procedure.i avkVertexEncoding(fmt.i)
       ProcedureReturn #ANVIL_VK_VERTEX_UNORM8
     Case #VK_FORMAT_R8_SNORM, #VK_FORMAT_R8G8_SNORM, #VK_FORMAT_R8G8B8A8_SNORM
       ProcedureReturn #ANVIL_VK_VERTEX_SNORM8
+    Case #VK_FORMAT_R16_UNORM, #VK_FORMAT_R16G16_UNORM, #VK_FORMAT_R16G16B16A16_UNORM
+      ProcedureReturn #ANVIL_VK_VERTEX_UNORM16
+    Case #VK_FORMAT_R16_SNORM, #VK_FORMAT_R16G16_SNORM, #VK_FORMAT_R16G16B16A16_SNORM
+      ProcedureReturn #ANVIL_VK_VERTEX_SNORM16
   EndSelect
   ProcedureReturn #ANVIL_VK_VERTEX_FLOAT32
 EndProcedure
@@ -1735,6 +1739,13 @@ Procedure.i avkFormatComponents(fmt.i)
       Case #VK_FORMAT_R8_UNORM, #VK_FORMAT_R8_SNORM : ProcedureReturn 1
       Case #VK_FORMAT_R8G8_UNORM, #VK_FORMAT_R8G8_SNORM : ProcedureReturn 2
       Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_R8G8B8A8_SNORM : ProcedureReturn 4
+    EndSelect
+  EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_NORM16) <> 0
+    Select fmt
+      Case #VK_FORMAT_R16_UNORM, #VK_FORMAT_R16_SNORM : ProcedureReturn 1
+      Case #VK_FORMAT_R16G16_UNORM, #VK_FORMAT_R16G16_SNORM : ProcedureReturn 2
+      Case #VK_FORMAT_R16G16B16A16_UNORM, #VK_FORMAT_R16G16B16A16_SNORM : ProcedureReturn 4
     EndSelect
   EndIf
   If fmt = #VK_FORMAT_R32_SFLOAT : ProcedureReturn 1 : EndIf
@@ -1900,7 +1911,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
   k = 0
   While k < #ANVIL_VK_MAX_BINDINGS
     avkPipeBindStride[bbase + k] = 0
-    avkPipeBindNeedsWord[bbase + k] = 0
+    avkPipeBindAlignment[bbase + k] = 1
     avkPipeBindRate[bbase + k] = #VK_VERTEX_INPUT_RATE_VERTEX
     k = k + 1
   Wend
@@ -1967,10 +1978,14 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     componentBytes = 1
     If encoding = #ANVIL_VK_VERTEX_FLOAT32
       componentBytes = 4
-      avkPipeBindNeedsWord[bbase + bidx] = 1
-      If (j % 4) <> 0 Or (avkPipeBindStride[bbase + bidx] % 4) <> 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines requires a word-aligned offset and stride for a binary32 vertex attribute.")
-      EndIf
+    ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16
+      componentBytes = 2
+    EndIf
+    If componentBytes > avkPipeBindAlignment[bbase + bidx]
+      avkPipeBindAlignment[bbase + bidx] = componentBytes
+    EndIf
+    If (j % componentBytes) <> 0 Or (avkPipeBindStride[bbase + bidx] % componentBytes) <> 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The vertex attribute offset and stride must be aligned to its component width.")
     EndIf
     avkPipeAttrEncoding[base + loc] = encoding
     If (j + comps * componentBytes) > avkPipeBindStride[bbase + bidx]
@@ -3064,7 +3079,7 @@ Procedure AnvilVkCmdBindVertexBuffer(commandBuffer.i, binding.i, buffer.i, offse
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given a buffer that was not created with VK_BUFFER_USAGE_VERTEX_BUFFER_BIT (Anvil code -20001, missing usage); a buffer the vertex fetcher reads must name that usage in VkBufferCreateInfo.")
     ProcedureReturn
   EndIf
-  If offset < 0 Or offset >= avkBufSize[b] Or ((offset % 4) <> 0 And (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_NORM8) = 0)
+  If offset < 0 Or offset >= avkBufSize[b] Or ((offset % 4) <> 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16)) = 0)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given an offset that is negative, past the end of the buffer or unsupported by the backend (Anvil code -20001, invalid bind offset).")
     ProcedureReturn
   EndIf
@@ -3294,8 +3309,8 @@ Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstV
   k = 0
   While k < avkPipeBindCount[p]
     b = avkBufSlot(avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k])
-    If avkPipeBindNeedsWord[(p * #ANVIL_VK_MAX_BINDINGS) + k] And (avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k] % 4) <> 0
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "A vertex binding used by a binary32 attribute has an unaligned buffer offset.")
+    If (avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k] % avkPipeBindAlignment[(p * #ANVIL_VK_MAX_BINDINGS) + k]) <> 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The vertex binding offset is unaligned for its attribute component width.")
       ProcedureReturn
     EndIf
     stride = avkPipeBindStride[(p * #ANVIL_VK_MAX_BINDINGS) + k]
@@ -3505,8 +3520,8 @@ Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, 
   k = 0
   While k < avkPipeBindCount[p]
     b = avkBufSlot(avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k])
-    If avkPipeBindNeedsWord[(p * #ANVIL_VK_MAX_BINDINGS) + k] And (avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k] % 4) <> 0
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "A vertex binding used by a binary32 attribute has an unaligned buffer offset.")
+    If (avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k] % avkPipeBindAlignment[(p * #ANVIL_VK_MAX_BINDINGS) + k]) <> 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The vertex binding offset is unaligned for its attribute component width.")
       ProcedureReturn
     EndIf
     stride = avkPipeBindStride[(p * #ANVIL_VK_MAX_BINDINGS) + k]

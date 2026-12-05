@@ -7,6 +7,22 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 normalized 16-bit vertex inputs
+
+The Pi 4 fetches signed and unsigned normalized 16-bit R, RG and RGBA
+attributes through V3D for both vertex-rate and instance-rate inputs.
+The shared pipeline accounts for the two-byte components when checking
+stride, attribute range and binding alignment. Physical captures 32 and 33
+verified the two instanced draws, eight pixels per test, buffer guards and
+V3D completion. Capture 35 repeated the existing 8-bit RGBA draw.
+
+With these changes, **137 of 190 upstream query cases passed and 53 failed**.
+All six newly supported format cases changed from fail to pass. Every other
+outcome matched the baseline below. The host and Pi each counted 209 requests
+and 189 format queries. The [session log](evidence/pi4-norm16-vertex-20261204/results.qpa.gz)
+and [physical traces](evidence/pi4-norm16-vertex-20261204) record this run in
+RAM on monitor build 518.
+
 ## Physical Vulkan CTS device queries
 
 On December 4, 2026 the upstream Vulkan CTS 1.0.2.6 runner executed 190 cases

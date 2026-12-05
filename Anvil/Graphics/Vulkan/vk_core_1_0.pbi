@@ -28,10 +28,7 @@
 #VK_UUID_SIZE = 16
 #VK_MAX_PHYSICAL_DEVICE_NAME_SIZE = 256
 
-; VkFormat -- only the two 8-bit-per-channel colour formats this slice names.
-; B8G8R8A8_UNORM is the one it implements; R8G8B8A8_UNORM is declared so a
-; caller asking for it is refused against a real registry value rather than
-; against an unknown number.
+; VkFormat values used by image and vertex input paths.
 #VK_FORMAT_UNDEFINED = 0
 #VK_FORMAT_R8_UNORM = 9
 #VK_FORMAT_R8_SNORM = 10
@@ -40,6 +37,12 @@
 #VK_FORMAT_R8G8B8A8_UNORM = 37
 #VK_FORMAT_R8G8B8A8_SNORM = 38
 #VK_FORMAT_B8G8R8A8_UNORM = 44
+#VK_FORMAT_R16_UNORM = 70
+#VK_FORMAT_R16_SNORM = 71
+#VK_FORMAT_R16G16_UNORM = 77
+#VK_FORMAT_R16G16_SNORM = 78
+#VK_FORMAT_R16G16B16A16_UNORM = 91
+#VK_FORMAT_R16G16B16A16_SNORM = 92
 
 ; VkFormatFeatureFlagBits -- the core-1.0 format capabilities this
 ; implementation reports. Transfer-source/destination feature bits were
