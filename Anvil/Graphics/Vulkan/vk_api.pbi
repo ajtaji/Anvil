@@ -219,10 +219,9 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanBlendSourceOver() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
     EndIf
-    If (avkBackendCaps() & #ANVIL_VK_CAP_IMAGE_BLIT)<>0
-      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
-      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
-    EndIf
+    Define blitFeatures.i=avkImageBlitFeatures(format)
+    *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | blitFeatures
+    *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | blitFeatures
   EndIf
 EndProcedure
 

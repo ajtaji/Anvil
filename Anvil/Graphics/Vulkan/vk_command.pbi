@@ -1138,6 +1138,9 @@ Procedure AnvilVkCmdBlitImage(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,
   If (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 Or (srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) Or (dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The blit images need transfer usage and matching transfer or GENERAL layouts.") : ProcedureReturn
   EndIf
+  If filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
+    avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The source image format does not support linear blit filtering.") : ProcedureReturn
+  EndIf
   For o=1 To #ANVIL_VK_MAX_OPS : If avkOpLive[o]=0 : freeOps=freeOps+1 : EndIf : Next
   If count>freeOps : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The blit region array exceeds the remaining operation pool.") : ProcedureReturn : EndIf
   For i=0 To count-1
@@ -2316,17 +2319,22 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool ran out of recorded-command storage (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer is now invalid. Reset command buffers that are no longer needed, or record fewer commands per buffer.")
     ProcedureReturn
   EndIf
-  red = avkUnorm8FromF32Bits(avkU32(*pColor))
-  green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
-  blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
-  alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
-  ; VK_FORMAT_B8G8R8A8_UNORM stores B, G, R, A in ascending byte order.
-  ; On this little-endian part that is the word (A<<24)|(R<<16)|(G<<8)|B.
   avkOpRef[o] = k
   avkOpOldLayout[o] = imageLayout
   avkOpNewLayout[o] = imageLayout
-  avkOpColor[o] = (alpha << 24) | (red << 16) | (green << 8) | blue
-  If avkImgFormat[s]=#VK_FORMAT_R8G8B8A8_UNORM : avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red : EndIf
+  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT
+    avkOpColor[o]=avkU32(*pColor)
+  Else
+    red = avkUnorm8FromF32Bits(avkU32(*pColor))
+    green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
+    blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
+    alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
+    If avkImgFormat[s]=#VK_FORMAT_R8G8B8A8_UNORM
+      avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red
+    Else
+      avkOpColor[o]=(alpha<<24) | (red<<16) | (green<<8) | blue
+    EndIf
+  EndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------

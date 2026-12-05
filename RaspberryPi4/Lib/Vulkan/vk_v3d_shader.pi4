@@ -1504,7 +1504,10 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   ; returns B,G,R,A to the shader and reverses red and blue.
   k = (4 << 4) | (4 << 12) | (3 << 15) | (2 << 18) | (5 << 21)
   If *sampled\format = #VK_FORMAT_R8G8B8A8_UNORM
-    k = (4 << 4) | (2 << 12) | (3 << 15) | (4 << 18) | (5 << 21)
+    k = (#V3D_TEXFMT_RGBA8 << 4) | (2 << 12) | (3 << 15) | (4 << 18) | (5 << 21)
+  ElseIf *sampled\format = #VK_FORMAT_R32_SFLOAT
+    ; R32F uses X, zero, zero, one. The shader requests 32-bit TMU results.
+    k = (#V3D_TEXFMT_R32F << 4) | (2 << 12) | (1 << 21)
   EndIf
   If *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
     ; V3D 4.2 Texture Shader State: Extended is bit 107 (word 3,

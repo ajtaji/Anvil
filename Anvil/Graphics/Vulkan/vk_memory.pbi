@@ -330,16 +330,28 @@ EndProcedure
 ; vkGetPhysicalDeviceImageFormatProperties.  The public create path keeps its
 ; more specific diagnostic sentences, then must still pass this closed answer;
 ; the query cannot drift into advertising a combination creation refuses.
+Procedure.i avkImageBlitFeatures(format.i)
+  Define caps.i=avkBackendCaps()
+  If (caps & #ANVIL_VK_CAP_IMAGE_BLIT)=0 : ProcedureReturn 0 : EndIf
+  Select format
+    Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_B8G8R8A8_UNORM
+      ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+    Case #VK_FORMAT_R32_SFLOAT
+      If caps & #ANVIL_VK_CAP_BLIT_R32_SFLOAT : ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkImageFormatAvailable(format.i)
   If format=#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
-  ProcedureReturn Bool(format=#VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_IMAGE_BLIT)<>0)
+  ProcedureReturn Bool(avkImageBlitFeatures(format)<>0)
 EndProcedure
 
 Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, flags.i)
   If flags <> 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If imageType <> #VK_IMAGE_TYPE_2D : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If format=#VK_FORMAT_R8G8B8A8_UNORM And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If format<>#VK_FORMAT_B8G8R8A8_UNORM And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED

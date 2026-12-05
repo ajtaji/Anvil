@@ -3,7 +3,7 @@
 ; separable axis tables. No image data is copied or filtered by the CPU.
 XIncludeFile "Anvil/Graphics/float_bits.pbi"
 
-Procedure.i avkV3dBlitProgram(code.i,capacity.i,fmt.i)
+Procedure.i avkV3dBlitProgram(code.i,capacity.i,srcFormat.i,dstFormat.i)
   Protected rc.i, k.i, shift.i
   rc=V3dQpuProgramBegin(code,capacity)
   If rc<>#V3DQ_OK : ProcedureReturn rc : EndIf
@@ -35,20 +35,29 @@ Procedure.i avkV3dBlitProgram(code.i,capacity.i,fmt.i)
   rc=rc | V3dQpuMov(#V3DQ_WADDR_TMUS,1,#V3DQ_MUX_A,8)
   rc=rc | V3dQpuNopSig(#V3DQ_SIG_THRSW,0,0)
   rc=rc | V3dQpuNop() : rc=rc | V3dQpuNop()
-  For k=0 To 3
-    rc=rc | V3dQpuNopSig(#V3DQ_SIG_LDTMU,k,0)
-  Next
-  For k=0 To 3
-    V3dQpuReset()
-    V3dQpuMul(#V3DQ_M_FMUL,k,0,#V3DQ_MUX_A,#V3DQ_MUX_B)
-    V3dQpuRaddr(k,22) : rc=rc | V3dQpuEmit()
-    rc=rc | V3dQpuAdd1(#V3DQ_A_FTOIN,k,0,#V3DQ_MUX_A,k)
-    shift=k*8
-    If fmt=#VK_FORMAT_B8G8R8A8_UNORM And (k=0 Or k=2) : shift=(2-k)*8 : EndIf
-    If shift>=16 : shift=shift-32 : EndIf
-    If shift<>0 : rc=rc | V3dQpuAddImm(#V3DQ_A_SHL,k,0,#V3DQ_MUX_A,k,shift) : EndIf
-    If k>0 : rc=rc | V3dQpuAdd2(#V3DQ_A_OR,0,0,#V3DQ_MUX_A,#V3DQ_MUX_B,0,k) : EndIf
-  Next
+  If dstFormat=#VK_FORMAT_R32_SFLOAT
+    ; The selected red channel is already a 32-bit float in the TMU FIFO.
+    rc=rc | V3dQpuNopSig(#V3DQ_SIG_LDTMU,0,0)
+  Else
+    For k=0 To 3
+      rc=rc | V3dQpuNopSig(#V3DQ_SIG_LDTMU,k,0)
+    Next
+    For k=0 To 3
+      If srcFormat=#VK_FORMAT_R32_SFLOAT
+        rc=rc | V3dQpuAddImm(#V3DQ_A_FMAX,k,0,#V3DQ_MUX_A,k,0)
+        rc=rc | V3dQpuAddImm(#V3DQ_A_FMIN,k,0,#V3DQ_MUX_A,k,$3F800000)
+      EndIf
+      V3dQpuReset()
+      V3dQpuMul(#V3DQ_M_FMUL,k,0,#V3DQ_MUX_A,#V3DQ_MUX_B)
+      V3dQpuRaddr(k,22) : rc=rc | V3dQpuEmit()
+      rc=rc | V3dQpuAdd1(#V3DQ_A_FTOIN,k,0,#V3DQ_MUX_A,k)
+      shift=k*8
+      If dstFormat=#VK_FORMAT_B8G8R8A8_UNORM And (k=0 Or k=2) : shift=(2-k)*8 : EndIf
+      If shift>=16 : shift=shift-32 : EndIf
+      If shift<>0 : rc=rc | V3dQpuAddImm(#V3DQ_A_SHL,k,0,#V3DQ_MUX_A,k,shift) : EndIf
+      If k>0 : rc=rc | V3dQpuAdd2(#V3DQ_A_OR,0,0,#V3DQ_MUX_A,#V3DQ_MUX_B,0,k) : EndIf
+    Next
+  EndIf
   ; lastX - laneX is negative only outside the actual destination region.
   V3dQpuReset() : V3dQpuAdd(#V3DQ_A_SUB,#V3DQ_WADDR_NOP,1,#V3DQ_MUX_A,#V3DQ_MUX_B)
   V3dQpuRaddr(18,24) : V3dQpuFlags(0,0,#V3DQ_PF_PUSHN,0,0,0) : rc=rc | V3dQpuEmit()
@@ -65,7 +74,7 @@ Procedure.i avkV3dBlitImageValid(*image.AnvilVkBlitImage)
   If *image=0 : ProcedureReturn 0 : EndIf
   w=*image\width : h=*image\height
   If w<1 Or w>4096 Or h<1 Or h>4096 Or (*image\base & 3) : ProcedureReturn 0 : EndIf
-  If *image\format<>#VK_FORMAT_B8G8R8A8_UNORM And *image\format<>#VK_FORMAT_R8G8B8A8_UNORM : ProcedureReturn 0 : EndIf
+  If *image\format<>#VK_FORMAT_B8G8R8A8_UNORM And *image\format<>#VK_FORMAT_R8G8B8A8_UNORM And *image\format<>#VK_FORMAT_R32_SFLOAT : ProcedureReturn 0 : EndIf
   If *image\tiling=#VK_IMAGE_TILING_OPTIMAL
     If (*image\base & 4095) : ProcedureReturn 0 : EndIf
     need=((w+31) & ~31)*((h+7) & ~7)*4
@@ -111,6 +120,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   Protected i.i,x0.i,x1.i,y0.i,y1.i,sx0.i,sx1.i,sy0.i,sy1.i,needed.i,rc.i,rows.i,firstRow.i
   If *result=0 Or *box=0 Or avkV3dGpuLease<>#ANVIL_VK_GPU_LEASE_QUEUE : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If avkV3dBlitImageValid(*src)=0 Or avkV3dBlitImageValid(*dst)=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
+  If *src\format=#VK_FORMAT_R32_SFLOAT And filter=#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If filter<>#VK_FILTER_NEAREST And filter<>#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   needed=avkV3dBlitScratchBytes(*src,*dst)
   If (scratch & 4095) Or scratchBytes<needed Or avkV3dCsdInside(scratch,scratchBytes)=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
@@ -124,7 +134,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   width=x1-x0 : If width<0 : width=0-width : EndIf
   height=y1-y0 : If height<0 : height=0-height : EndIf
   If width=0 Or height=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
-  rc=avkV3dBlitProgram(scratch,2048,*dst\format)
+  rc=avkV3dBlitProgram(scratch,2048,*src\format,*dst\format)
   If rc<>#V3DQ_OK : ProcedureReturn rc : EndIf
   csd\codeBytes=V3dQpuProgramBytes()
   xTable=scratch+4096 : yTable=xTable+16*width
@@ -151,7 +161,9 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   avkqPoke32(uniforms+12,xTable) : avkqPoke32(uniforms+16,yTable) : avkqPoke32(uniforms+20,*dst\base)
   avkqPoke32(uniforms+24,$437F0000)
   avkqPoke32(uniforms+32,$FFFFFFFC) : avkqPoke32(uniforms+36,$FFFFFFFC)
-  avkqPoke32(uniforms+40,texture | $F) : avkqPoke32(uniforms+44,sampler | 1)
+  Protected returnMask.i=$F
+  If *dst\format=#VK_FORMAT_R32_SFLOAT : returnMask=1 : EndIf
+  avkqPoke32(uniforms+40,texture | returnMask) : avkqPoke32(uniforms+44,sampler | 1)
   V3dCacheRange(texture,96) : V3dCacheRange(xTable,16*(width+height))
   csd\codeBase=scratch : csd\uniformBase=uniforms : csd\uniformBytes=48
   csd\inputBase=sampled\base : csd\inputBytes=sampled\bytes
@@ -171,6 +183,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
 EndProcedure
 
 Procedure.i avkV3dBlitValidate(*blit.AnvilVkBackendBlit)
+  If *blit\source\format=#VK_FORMAT_R32_SFLOAT And *blit\filter=#VK_FILTER_LINEAR : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If avkV3dBlitImageValid(@*blit\source)=0 Or avkV3dBlitImageValid(@*blit\destination)=0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If avkV3dCsdOverlap(*blit\source\base,*blit\source\bytes,*blit\destination\base,*blit\destination\bytes) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_OVERLAP : EndIf
   If *blit\source\tiling=#VK_IMAGE_TILING_LINEAR And (*blit\source\base & 63) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
