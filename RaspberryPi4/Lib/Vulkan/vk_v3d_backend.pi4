@@ -2416,12 +2416,14 @@ EndProcedure
 ; Each invocation reads a 48-byte record and emits consecutive float words. Up to one distinct literal is carried by uniform 2.
 ; Refuse other IR before the first code byte or uniform word is changed.
 Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i, uniformAddr.i, uniformCapacity.i, inputBase.i, inputBytes.i, outputBase.i, outputBytes.i, *out.AnvilVkV3dComputeCode)
-  Protected r.i, k.i, sourceRf.i, constantBits.i
+  Protected r.i, k.i, sourceRf.i, constantBits.i, localBits.i, groupOperand.i, loadVec4.i
   If *out = 0 : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
   *out\codeBytes = 0 : *out\uniformBytes = 0
   If AnvilVkV3dComputeCanLower(*ir) = 0 Or codeAddr <= 0 Or (codeAddr % 8) <> 0 Or codeCapacity < #AVK_V3D_COMPUTE_CODE_BYTES Or uniformAddr <= 0 Or (uniformAddr % 4) <> 0 Or uniformCapacity < #AVK_V3D_COMPUTE_UNIFORM_BYTES
     ProcedureReturn #AVK_V3D_COMPUTE_ERR
   EndIf
+  ; Variable-size groups add one QPU instruction to the 16-lane program.
+  If *ir\localX <> 16 And codeCapacity < #AVK_V3D_COMPUTE_CODE_BYTES + 8 : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
   If codeAddr > $100000000 - #AVK_V3D_COMPUTE_CODE_BYTES Or uniformAddr > $100000000 - #AVK_V3D_COMPUTE_UNIFORM_BYTES
     ProcedureReturn #AVK_V3D_COMPUTE_ERR
   EndIf
@@ -2454,12 +2456,31 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   r = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, 7, 0)
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAdd0(#V3DQ_A_EIDX, 10, 0)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAdd2(#V3DQ_A_AND, 6, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 0, 6)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  r = V3dQpuAddImm(#V3DQ_A_SHL, 6, 0, #V3DQ_MUX_A, 6, 4)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  If *ir\localX = 16
+    r = V3dQpuAdd0(#V3DQ_A_EIDX, 10, 0)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r = V3dQpuAdd2(#V3DQ_A_AND, 6, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 0, 6)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r = V3dQpuAddImm(#V3DQ_A_SHL, 6, 0, #V3DQ_MUX_A, 6, 4)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  Else
+    ; CSD supplies group X in rf0[15:0] and the local invocation in rf2.
+    ; A shift uses the low five bits of its signed small immediate.
+    localBits = 6
+    If *ir\localX > 64 : localBits = 7 : EndIf
+    If *ir\localX > 128 : localBits = 8 : EndIf
+    r = V3dQpuAddImm(#V3DQ_A_SHR, 10, 0, #V3DQ_MUX_A, 2, -localBits)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r = V3dQpuAddImm(#V3DQ_A_SHL, 11, 0, #V3DQ_MUX_A, 0, -16)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    r = V3dQpuAddImm(#V3DQ_A_SHR, 11, 0, #V3DQ_MUX_A, 11, -16)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    V3dQpuReset()
+    V3dQpuMul(#V3DQ_M_UMUL24, 6, 0, #V3DQ_MUX_A, #V3DQ_MUX_B)
+    V3dQpuRaddr(11, 6)
+    r = V3dQpuEmit()
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  EndIf
   r = V3dQpuAdd2(#V3DQ_A_ADD, 10, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 10, 6)
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   r = V3dQpuAddImm(#V3DQ_A_SHL, 11, 0, #V3DQ_MUX_A, 10, 5)
@@ -2502,11 +2523,16 @@ Procedure.i AnvilVkV3dComputeLower(*ir.AvkComputeIr, codeAddr.i, codeCapacity.i,
   PokeL(uniformAddr + 0, inputBase)
   PokeL(uniformAddr + 4, outputBase)
   PokeL(uniformAddr + 8, constantBits)
-  PokeL(uniformAddr + 12, $0000FFFF)
+  groupOperand = *ir\localX
+  If *ir\localX = 16 : groupOperand = $0000FFFF : EndIf
+  PokeL(uniformAddr + 12, groupOperand)
+  loadVec4 = #AVK_V3D_COMPUTE_LOAD_VEC4
+  ; Use the per-lane mask on partial batches for all storage buffer reads.
+  If (*ir\localX % 16) <> 0 : loadVec4 = loadVec4 | $80 : EndIf
   PokeL(uniformAddr + 16, 16)
-  PokeL(uniformAddr + 20, #AVK_V3D_COMPUTE_LOAD_VEC4)
-  PokeL(uniformAddr + 24, #AVK_V3D_COMPUTE_LOAD_VEC4)
-  PokeL(uniformAddr + 28, #AVK_V3D_COMPUTE_LOAD_VEC4)
+  PokeL(uniformAddr + 20, loadVec4)
+  PokeL(uniformAddr + 24, loadVec4)
+  PokeL(uniformAddr + 28, loadVec4)
   *out\codeBytes = V3dQpuProgramBytes()
   *out\uniformBytes = #AVK_V3D_COMPUTE_UNIFORM_BYTES
   ProcedureReturn #V3DQ_OK
@@ -2538,10 +2564,10 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If *job\ir = 0 Or *job\scratchBytes <> #AVK_V3D_COMPUTE_SCRATCH_BYTES Or (*job\scratchBase % 4096) <> 0 Or *job\groupsX < 1 Or *job\groupsX > #AVK_V3D_CSD_MAX_WORKGROUPS Or *job\timeoutUs < 1
     ProcedureReturn -1
   EndIf
-  inputNeed = *job\groupsX * 16 * 48
   *ir = *job\ir
   If AnvilVkV3dComputeCanLower(*ir) = 0 : ProcedureReturn -1 : EndIf
-  outputNeed = *job\groupsX * 16 * *ir\storeCount * 4
+  inputNeed = *job\groupsX * *ir\localX * 48
+  outputNeed = *job\groupsX * *ir\localX * *ir\storeCount * 4
   If *job\inputBytes < inputNeed Or *job\outputBytes < outputNeed Or *job\outputWrittenBytes <> outputNeed
     ProcedureReturn -1
   EndIf
@@ -2560,7 +2586,7 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   csd\outputBase = *job\outputBase : csd\outputBytes = *job\outputBytes
   csd\outputWrittenBytes = *job\outputWrittenBytes
   csd\groupsX = *job\groupsX : csd\groupsY = 1 : csd\groupsZ = 1
-  csd\workgroupSize = 16 : csd\workgroupsPerSupergroup = 1
+  csd\workgroupSize = *ir\localX : csd\workgroupsPerSupergroup = 1
   csd\timeoutUs = *job\timeoutUs
   rc = AnvilVkV3dCsdConfigure(@csd, @csdResult)
   If rc <> #V3D_OK : *result\native = rc : ProcedureReturn -1 : EndIf

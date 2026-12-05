@@ -49,6 +49,7 @@ Structure AvkComputeStore Align #PB_Structure_AlignC
   inputByte.i
   constantBits.i
 EndStructure
+#ANVIL_COMPUTE_MAX_LOCAL_X = 255
 Structure AvkComputeIr Align #PB_Structure_AlignC
   valid.i
   localX.i
@@ -65,7 +66,7 @@ Structure AvkComputeIr Align #PB_Structure_AlignC
 EndStructure
 Procedure.i avkComputeValidStorageTransform(*ir.AvkComputeIr)
   If *ir = 0 : ProcedureReturn 0 : EndIf
-  If *ir\valid <> 1 Or *ir\localX <> 16 Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1
+  If *ir\valid <> 1 Or *ir\localX < 1 Or *ir\localX > #ANVIL_COMPUTE_MAX_LOCAL_X Or *ir\localY <> 1 Or *ir\localZ <> 1 Or *ir\inputStride <> 48 Or *ir\outputStride <> 4 Or *ir\inputIndexScale <> 1 Or *ir\inputBinding <> 0 Or *ir\outputBinding <> 1
     ProcedureReturn 0
   EndIf
   ProcedureReturn Bool(*ir\storeCount >= 1 And *ir\storeCount <= #ANVIL_COMPUTE_MAX_STORES And *ir\outputIndexScale = *ir\storeCount)

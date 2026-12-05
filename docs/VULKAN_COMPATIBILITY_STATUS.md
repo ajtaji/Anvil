@@ -7,6 +7,33 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Compute workgroup size on Pi 4
+
+The Pi 4 accepts 1 to 255 invocations along X for its storage-buffer
+projection shaders. Y and Z local sizes remain one. Pipeline creation,
+descriptor bounds and V3D submission use the local size in the shader.
+For groups spanning several SIMD batches the QPU reads the local invocation
+index from the CSD payload. Partial batches use per-lane storage reads.
+
+In captures 66 and 67 the scalar and seven-word shaders each ran direct and indirect
+dispatches with two workgroups at X sizes 1, 7, 16, 17, 64, 65, 127, 128,
+129 and 255. Each submission checked the complete output and adjacent
+guards, waited for its fence and observed the hardware completion counter.
+Both probes also rejected zero, 256 and an inconsistent WorkgroupSize constant.
+[Scalar report](evidence/pi4-compute-local-size-20261204/scalar.bin)
+and [seven-word report](evidence/pi4-compute-local-size-20261204/wide.bin).
+
+In capture 64 the pinned upstream indirect verifier progressed past
+`LocalSize 1 1 1` to the coherent storage member decoration at word 72.
+Module creation still returned -20005. In capture 65 the upstream
+device-properties test no longer reported failures for
+`maxComputeWorkGroupSize[0]` or `maxComputeWorkGroupInvocations`.
+The same 53 of 190 device and format cases still failed. The board and host
+each recorded 209 requests and 189 format queries.
+[Shader report](evidence/pi4-compute-local-size-20261204/cts-verifier.bin),
+[board counters](evidence/pi4-compute-local-size-20261204/query-counters.bin)
+and [upstream QPA](evidence/pi4-compute-local-size-20261204/results.qpa.gz).
+
 ## Indirect compute dispatch
 
 `vkCmdDispatchIndirect` records a buffer handle and a byte offset. Anvil
@@ -249,7 +276,7 @@ limits before a conformance claim is possible.
 
 The pinned registry contains 137 core commands. Anvil declares and exports 108, including `vkCreateComputePipelines`, `vkCmdDispatch` and `vkCmdDispatchIndirect`. The remaining 29 lack declarations. The registry inventory passed 295 mutation and lookup checks. Physical capture 27 passed all 253 dispatch lookup and API assertions on the state-test backend. [Dispatch readback](evidence/pi4-public-compute-20261204/dispatch.bin).
 
-The Pi 4 V3D backend supports an initial class of public compute pipelines. A 16×1×1 local group can read a 48-byte storage record per invocation and write a contiguous sequence of 1–36 float words using selected input components and a constant. Captures 24 and 26 used three workgroups. They wrote 336 and 48 output words respectively. Each test checked all 2,048 words of the allocation, waited for its fence and recorded one CSD completion. The seven-word layout exercised a non-power-of-two output stride and a partial final batch of TMU writes. A zero-group dispatch preceded the active dispatch. [Seven-word report](evidence/pi4-public-compute-20261204/wide.bin) and [scalar report](evidence/pi4-public-compute-20261204/scalar.bin).
+The Pi 4 V3D backend supports an initial class of public compute pipelines. A one-dimensional local group of up to 255 invocations can read a 48-byte storage record per invocation and write a contiguous sequence of 1–36 float words using selected input components and a constant. Captures 24 and 26 used three workgroups. They wrote 336 and 48 output words respectively. Each test checked all 2,048 words of the allocation, waited for its fence and recorded one CSD completion. The seven-word layout exercised a non-power-of-two output stride and a partial final batch of TMU writes. A zero-group dispatch preceded the active dispatch. [Seven-word report](evidence/pi4-public-compute-20261204/wide.bin) and [scalar report](evidence/pi4-public-compute-20261204/scalar.bin).
 
 Capture 25 queried the production code in RAM on monitor build 518. The queue reports graphics, compute and transfer (flags 7). It meets the pinned CTS default queue selection condition. The upstream host readback validator still reports 68 failed limit checks, including the 128-invocation minimum, and robustBufferAccess is false. Current execution supports one active dispatch per command buffer, X workgroups only, two storage bindings and the shader dataflow described above. General compute programs and full device CTS execution remain open. [Device readback](evidence/pi4-public-compute-20261204/device-caps.bin) and [limit diagnostics](evidence/pi4-public-compute-20261204/limits.qpa).
 

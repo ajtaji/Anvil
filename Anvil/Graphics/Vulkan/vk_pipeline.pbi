@@ -822,7 +822,7 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
     EndIf
   Next
   If groupsX < 1 Or groupsX > 65535 Or groupsY <> 1 Or groupsZ <> 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  items = groupsX * 16
+  items = groupsX * *ir\localX
   inputNeed = items * 48
   outputNeed = items * *ir\storeCount * 4
   If AnvilVkDescriptorSetDeviceSlot(set) <> d Or AnvilVkDescriptorSetSchemaCount(set) <> 2 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf

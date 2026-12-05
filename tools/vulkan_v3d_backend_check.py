@@ -467,9 +467,9 @@ def source_contract(text: str) -> list[str]:
          ("uniformCapacity < #AVK_V3D_COMPUTE_UNIFORM_BYTES", "avkV3dCsdInside(uniformAddr, uniformCapacity) = 0",
           "uniformAddr > $100000000 - #AVK_V3D_COMPUTE_UNIFORM_BYTES"),
          tuple("  PokeL(uniformAddr + %d, %s)\n" % (offset, value) for offset, value in
-               ((0, "inputBase"), (4, "outputBase"), (8, "constantBits"), (12, "$0000FFFF"),
-                (16, "16"), (20, "#AVK_V3D_COMPUTE_LOAD_VEC4"), (24, "#AVK_V3D_COMPUTE_LOAD_VEC4"),
-                (28, "#AVK_V3D_COMPUTE_LOAD_VEC4")))),
+               ((0, "inputBase"), (4, "outputBase"), (8, "constantBits"), (12, "groupOperand"),
+                (16, "16"), (20, "loadVec4"), (24, "loadVec4"),
+                (28, "loadVec4")))),
     )
     for name, guards, writes in metadata:
         start = render_text.find("Procedure.i " + name + "(")

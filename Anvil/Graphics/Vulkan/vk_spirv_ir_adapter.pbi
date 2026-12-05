@@ -234,7 +234,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
         entryId = b
         entrySeen = 1
       Case #SpvOpExecutionMode
-        If (wc <> 6) | (a <> entryId) | (b <> #SpvExecutionModeLocalSize) | (localSeen) | (c <> 16) | (d <> 1) | (avkComputeWord(*code,pos+5) <> 1)
+        If (wc <> 6) | (a <> entryId) | (b <> #SpvExecutionModeLocalSize) | (localSeen) | (c < 1) | (c > #ANVIL_COMPUTE_MAX_LOCAL_X) | (d <> 1) | (avkComputeWord(*code,pos+5) <> 1)
           ProcedureReturn #ANVIL_COMPUTE_ERR
         EndIf
         *out\localX=c
@@ -465,7 +465,7 @@ Procedure.i AnvilVkSpirvComputeAdapt(*code, bytes.i, *out.AvkComputeIr)
           EndIf
         Next
         If avkComputeSlot(b)\builtin=#SpvBuiltInWorkgroupSize
-          If (avkComputeSlot(c)\offset <> 16) | (avkComputeSlot(d)\offset <> 1) | (avkComputeSlot(avkComputeWord(*code,pos+5))\offset <> 1)
+          If (avkComputeSlot(c)\offset <> *out\localX) | (avkComputeSlot(d)\offset <> 1) | (avkComputeSlot(avkComputeWord(*code,pos+5))\offset <> 1)
             ProcedureReturn #ANVIL_COMPUTE_ERR
           EndIf
         ElseIf avkComputeSlot(b)\builtin >= 0

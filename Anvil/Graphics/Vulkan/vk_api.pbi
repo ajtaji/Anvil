@@ -993,10 +993,10 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\maxComputeWorkGroupCount[0] = 65535
     *pProperties\limits\maxComputeWorkGroupCount[1] = 1
     *pProperties\limits\maxComputeWorkGroupCount[2] = 1
-    *pProperties\limits\maxComputeWorkGroupSize[0] = 16
+    *pProperties\limits\maxComputeWorkGroupSize[0] = #ANVIL_COMPUTE_MAX_LOCAL_X
     *pProperties\limits\maxComputeWorkGroupSize[1] = 1
     *pProperties\limits\maxComputeWorkGroupSize[2] = 1
-    *pProperties\limits\maxComputeWorkGroupInvocations = 16
+    *pProperties\limits\maxComputeWorkGroupInvocations = #ANVIL_COMPUTE_MAX_LOCAL_X
   EndIf
   *pProperties\limits\maxViewports = 1
   *pProperties\limits\maxViewportDimensions[0] = dimension

@@ -29,12 +29,118 @@ CompilerEndIf
 Global device.i
 Global graphicsReady.i
 
+Procedure.l projectExpectedWord(i.i)
+  Protected recordWord.i = (i / #PROJECT_WIDTH) * 12
+  Select i % #PROJECT_WIDTH
+    Case 0 : ProcedureReturn $3E000000 + recordWord + 10
+    Case 1 : ProcedureReturn $3E000000 + recordWord + 4
+    Case 2 : ProcedureReturn $3F200000
+    Case 3 : ProcedureReturn $3E000000 + recordWord + 3
+    Case 4 : ProcedureReturn $3E000000 + recordWord + 5
+    Case 5 : ProcedureReturn $3E000000 + recordWord + 8
+    Case 6 : ProcedureReturn $3E000000 + recordWord
+  EndSelect
+EndProcedure
+
+Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, set.i, cmd.i, queue.i, fence.i)
+  Protected i.i, n.i, sizeX.i, items.i, pass.i, method.i, completed.i, expected.l
+  Protected modeWord.i, constantWord.i, opcode.i, wc.i, before.i
+  Protected shader.i, pipeline.i, buffer.i, memory.i, mapped.i
+  Protected sm.VkShaderModuleCreateInfo, buf.VkBufferCreateInfo, alloc.VkMemoryAllocateInfo
+  Protected Dim infos.VkDescriptorBufferInfo[2]
+  Protected Dim writes.VkWriteDescriptorSet[2]
+  Protected beginInfo.VkCommandBufferBeginInfo, submit.VkSubmitInfo
+  Protected Dim sizes.l[10]
+  sizes[0]=1 : sizes[1]=7 : sizes[2]=16 : sizes[3]=17 : sizes[4]=64
+  sizes[5]=65 : sizes[6]=127 : sizes[7]=128 : sizes[8]=129 : sizes[9]=255
+  ; The two embedded shaders each have one uint literal 16, used only as
+  ; the X constituent of gl_WorkGroupSize. Vary it and LocalSize together.
+  i=5
+  While i < #PROJECT_SHADER_WORDS
+    wc = (PeekL(*words+i*4) >> 16) & $FFFF : opcode = PeekL(*words+i*4) & $FFFF
+    If wc < 1 Or wc > #PROJECT_SHADER_WORDS-i : ProcedureReturn 60 : EndIf
+    If opcode = #SpvOpExecutionMode And wc = 6 And PeekL(*words+(i+2)*4) = #SpvExecutionModeLocalSize
+      modeWord = i+3
+    EndIf
+    If opcode = #SpvOpConstant And wc = 4 And PeekL(*words+(i+3)*4) = 16
+      If constantWord : ProcedureReturn 61 : EndIf
+      constantWord = i+3
+    EndIf
+    i=i+wc
+  Wend
+  If modeWord = 0 Or constantWord = 0 : ProcedureReturn 62 : EndIf
+  buf\sType=#VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO : buf\size=65536
+  buf\usage=#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
+  alloc\sType=#VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : alloc\allocationSize=65536
+  If vkCreateBuffer(device,@buf,0,@buffer) <> 0 Or vkAllocateMemory(device,@alloc,0,@memory) <> 0 : ProcedureReturn 63 : EndIf
+  If vkBindBufferMemory(device,buffer,memory,0) <> 0 Or vkMapMemory(device,memory,0,65536,0,@mapped) <> 0 : ProcedureReturn 64 : EndIf
+  For i=0 To 8191 : PokeL(mapped+i*4,$3E000000+i) : Next
+  For i=0 To 1
+    infos[i]\buffer=buffer : infos[i]\offset=i*32768
+    writes[i]\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : writes[i]\dstSet=set : writes[i]\dstBinding=i
+    writes[i]\descriptorCount=1 : writes[i]\descriptorType=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : writes[i]\pBufferInfo=@infos[i]
+  Next
+  sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=*words : sm\codeSize=#PROJECT_SHADER_WORDS*4
+  beginInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  PokeL(mapped+65524,2) : PokeL(mapped+65528,1) : PokeL(mapped+65532,1)
+  For pass=0 To 9
+    sizeX=sizes[pass] : items=sizeX*2
+    PokeL(*words+modeWord*4,sizeX) : PokeL(*words+constantWord*4,sizeX)
+    If vkCreateShaderModule(device,@sm,0,@shader) <> 0 : ProcedureReturn 65 : EndIf
+    *cp\stage\module=shader
+    If vkCreateComputePipelines(device,0,1,*cp,0,@pipeline) <> 0 : ProcedureReturn 66 : EndIf
+    vkDestroyShaderModule(device,shader,0)
+    infos[0]\range=items*48 : infos[1]\range=items*#PROJECT_WIDTH*4
+    vkUpdateDescriptorSets(device,2,@writes[0],0,0)
+    For method=0 To 1
+      ; Check the complete active span and guards on both sides, including
+      ; the inactive lanes of both workgroups for nonmultiples of 16.
+      n=items*#PROJECT_WIDTH
+      For i=-1 To n+16*#PROJECT_WIDTH : PokeL(mapped+32768+i*4,$DEADBEEF) : Next
+      If vkResetCommandBuffer(cmd,0) <> 0 Or vkBeginCommandBuffer(cmd,@beginInfo) <> 0 : ProcedureReturn 67 : EndIf
+      vkCmdBindPipeline(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
+      vkCmdBindDescriptorSets(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,*cp\layout,0,1,@set,0,0)
+      If method=0 : vkCmdDispatch(cmd,2,1,1) : Else : vkCmdDispatchIndirect(cmd,buffer,65524) : EndIf
+      If vkEndCommandBuffer(cmd) <> 0 Or vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 68 : EndIf
+      before=V3dCsdDoneAfter()
+      If vkQueueSubmit(queue,1,@submit,fence) <> 0 Or vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 69 : EndIf
+      If before=V3dCsdDoneAfter() : ProcedureReturn 70 : EndIf
+      For i=-1 To n+16*#PROJECT_WIDTH
+        expected=$DEADBEEF
+        If i>=0 And i<n
+          expected=projectExpectedWord(i)
+        EndIf
+        If PeekL(mapped+32768+i*4) <> expected
+          PokeL(#REPORT+28,i) : PokeL(#REPORT+32,PeekL(mapped+32768+i*4)) : PokeL(#REPORT+36,expected)
+          ProcedureReturn 71
+        EndIf
+      Next
+      completed=completed+1 : PokeL(#REPORT+116,completed)
+    Next
+    PokeL(#REPORT+120+pass*4,sizeX)
+    vkDestroyPipeline(device,pipeline,0)
+  Next
+  For pass=0 To 2
+    sizeX=0
+    If pass=1 : sizeX=256 : EndIf
+    If pass=2 : sizeX=1 : EndIf
+    PokeL(*words+modeWord*4,sizeX) : PokeL(*words+constantWord*4,sizeX)
+    If pass=2 : PokeL(*words+constantWord*4,16) : EndIf
+    shader=0
+    If vkCreateShaderModule(device,@sm,0,@shader) = 0 Or shader <> 0 : ProcedureReturn 72 : EndIf
+    PokeL(#REPORT+160,pass+1)
+  Next
+  vkUnmapMemory(device,memory) : vkDestroyBuffer(device,buffer,0) : vkFreeMemory(device,memory,0)
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i project()
   Protected inst.i, phys.i, queue.i, count.l = 1, priority.l = $3F800000
   Protected ici.VkInstanceCreateInfo, qci.VkDeviceQueueCreateInfo, dci.VkDeviceCreateInfo
   Protected family.VkQueueFamilyProperties
   Protected shader.i, layout.i, setLayout.i, pipeline.i, pool.i, set.i
-  Protected memory.i, buffer.i, mapped.i, cmdPool.i, cmd.i, fence.i, i.i, word.l, recordWord.i
+  Protected memory.i, buffer.i, mapped.i, cmdPool.i, cmd.i, fence.i, i.i, word.l
   Protected sm.VkShaderModuleCreateInfo, cp.VkComputePipelineCreateInfo
   Protected Dim bindings.VkDescriptorSetLayoutBinding[2]
   Protected dsl.VkDescriptorSetLayoutCreateInfo, pl.VkPipelineLayoutCreateInfo
@@ -131,16 +237,7 @@ Procedure.i project()
   For i = 0 To 2047
     word = $3E000000+i
     If i >= 1024 And i < 1024 + #PROJECT_ITEMS * #PROJECT_WIDTH
-      recordWord = ((i - 1024) / #PROJECT_WIDTH) * 12
-      Select (i - 1024) % #PROJECT_WIDTH
-        Case 0 : word = $3E000000 + recordWord + 10
-        Case 1 : word = $3E000000 + recordWord + 4
-        Case 2 : word = $3F200000
-        Case 3 : word = $3E000000 + recordWord + 3
-        Case 4 : word = $3E000000 + recordWord + 5
-        Case 5 : word = $3E000000 + recordWord + 8
-        Case 6 : word = $3E000000 + recordWord
-      EndSelect
+      word = projectExpectedWord(i - 1024)
     EndIf
     If PeekL(mapped + 4*i) <> word
       PokeL(#REPORT+28, i) : PokeL(#REPORT+32, PeekL(mapped+4*i)) : PokeL(#REPORT+36, word)
@@ -256,12 +353,12 @@ Procedure.i project()
   vkDestroyBuffer(device,argBuffer,0)
   vkDestroySemaphore(device,readySem,0)
   vkUnmapMemory(device, memory)
-  ProcedureReturn 0
+  ProcedureReturn projectLocalSizes(@shaderWords[0],@cp,set,invalidCmd,queue,fence)
 EndProcedure
 
 Procedure.i Main()
   Protected i.i, rc.i
-  For i=0 To 112 Step 4 : PokeL(#REPORT+i, 0) : Next
+  For i=0 To 160 Step 4 : PokeL(#REPORT+i, 0) : Next
   PokeL(#REPORT, $43535031)
   rc = project()
   PokeL(#REPORT+4, rc)
