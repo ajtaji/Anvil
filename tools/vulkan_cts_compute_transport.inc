@@ -230,25 +230,114 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreat
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence)
 {
-    require(count == 1 && info && info->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO && !info->pNext &&
-            !info->waitSemaphoreCount && !info->signalSemaphoreCount && info->commandBufferCount == 1 &&
-            info->pCommandBuffers, "unsupported queue submit");
+    require(count == 0 || (count == 1 && info && info->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO &&
+            !info->pNext && !info->waitSemaphoreCount && !info->signalSemaphoreCount &&
+            info->commandBufferCount <= 1 && (!info->commandBufferCount || info->pCommandBuffers)),
+            "unsupported queue submit");
     for (struct mapping *m = active_maps; m; m = m->next)
         copy_mapping(m, 0, m->size, 1);
+    if (!count || !info->commandBufferCount)
+        return compute_call(QUEUE_SUBMIT, TOKEN(queue), NULL, 0, WORDS(0, TOKEN(fence), count));
     return compute_call(QUEUE_SUBMIT, TOKEN(queue), NULL, 0, WORDS(TOKEN(info->pCommandBuffers[0]), TOKEN(fence)));
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences,
-        VkBool32 all, uint64_t timeout)
+static VkResult sync_completed_mappings(VkResult rc)
 {
-    require(count == 1 && fences, "unsupported fence wait");
-    VkResult rc = compute_call(WAIT_FENCE, TOKEN(device), NULL, 0, WORDS(TOKEN(fences[0]), all, timeout));
     if (rc == VK_SUCCESS)
         for (struct mapping *m = active_maps; m; m = m->next) {
             copy_mapping(m, 0, m->size, 1);
             copy_mapping(m, 0, m->size, 0);
         }
     return rc;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences,
+        VkBool32 all, uint64_t timeout)
+{
+    uint64_t args[28];
+    require(count && count <= 26 && fences, "unsupported fence wait");
+    args[0] = TOKEN(fences[0]);
+    args[1] = all;
+    args[2] = timeout;
+    for (uint32_t i = 1; i < count; ++i)
+        args[2+i] = TOKEN(fences[i]);
+    VkResult rc = compute_call(WAIT_FENCE, TOKEN(device), NULL, 0, args, (count+2)*sizeof(args[0]));
+    return sync_completed_mappings(rc);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent(VkCommandBuffer cmd, VkEvent event, VkPipelineStageFlags stages)
+{
+    compute_call(CMD_SET_EVENT, TOKEN(cmd), NULL, 0, WORDS(TOKEN(event), stages));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdResetEvent(VkCommandBuffer cmd, VkEvent event, VkPipelineStageFlags stages)
+{
+    compute_call(CMD_RESET_EVENT, TOKEN(cmd), NULL, 0, WORDS(TOKEN(event), stages));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdWaitEvents(VkCommandBuffer cmd, uint32_t count, const VkEvent *events,
+        VkPipelineStageFlags src, VkPipelineStageFlags dst, uint32_t nm, const VkMemoryBarrier *memory,
+        uint32_t nb, const VkBufferMemoryBarrier *buffers, uint32_t ni, const VkImageMemoryBarrier *images)
+{
+    struct request req = {.operation=CMD_WAIT_EVENTS, .handle=TOKEN(cmd), .a=count, .b=src, .c=dst};
+    const size_t event_bytes=count*sizeof(*events), mem_bytes=nm*sizeof(*memory), buf_bytes=nb*sizeof(*buffers);
+    require(count && events && event_bytes + mem_bytes + buf_bytes + ni*sizeof(*images) <= sizeof(req.data) &&
+            (!nm || memory) && (!nb || buffers) && (!ni || images), "unsupported event wait array");
+    for (uint32_t i=0; i<nm; ++i) require(!memory[i].pNext, "event memory barrier chain");
+    for (uint32_t i=0; i<nb; ++i) require(!buffers[i].pNext, "event buffer barrier chain");
+    for (uint32_t i=0; i<ni; ++i) require(!images[i].pNext, "event image barrier chain");
+    req.d=nm | (nb<<8) | (ni<<16);
+    memcpy(req.data,events,event_bytes);
+    if (nm) memcpy(req.data+event_bytes,memory,mem_bytes);
+    if (nb) memcpy(req.data+event_bytes+mem_bytes,buffers,buf_bytes);
+    if (ni) memcpy(req.data+event_bytes+mem_bytes+buf_bytes,images,ni*sizeof(*images));
+    exchange(req,NULL,0,NULL);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    return sync_completed_mappings(compute_call(GET_FENCE_STATUS, TOKEN(device), NULL, 0, WORDS(TOKEN(fence))));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue)
+{
+    return sync_completed_mappings(compute_call(QUEUE_WAIT_IDLE, TOKEN(queue), NULL, 0, WORDS(0)));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice device)
+{
+    return sync_completed_mappings(compute_call(DEVICE_WAIT_IDLE, TOKEN(device), NULL, 0, WORDS(0)));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateEvent(VkDevice device, const VkEventCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkEvent *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_EVENT_CREATE_INFO && !info->pNext && !allocator && out,
+            "unsupported event create info");
+    return compute_call(CREATE_EVENT, TOKEN(device), out, sizeof(*out), WORDS(info->flags));
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyEvent(VkDevice device, VkEvent event, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom event allocator unsupported");
+    compute_call(DESTROY_EVENT, TOKEN(device), NULL, 0, WORDS(TOKEN(event)));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetEventStatus(VkDevice device, VkEvent event)
+{
+    return compute_call(GET_EVENT_STATUS, TOKEN(device), NULL, 0, WORDS(TOKEN(event)));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkSetEvent(VkDevice device, VkEvent event)
+{
+    for (struct mapping *m = active_maps; m; m = m->next)
+        copy_mapping(m, 0, m->size, 1);
+    return compute_call(SET_EVENT, TOKEN(device), NULL, 0, WORDS(TOKEN(event)));
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkResetEvent(VkDevice device, VkEvent event)
+{
+    return compute_call(RESET_EVENT, TOKEN(device), NULL, 0, WORDS(TOKEN(event)));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyShaderModule(VkDevice device, VkShaderModule object, const VkAllocationCallbacks *allocator)
@@ -343,6 +432,9 @@ VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cmd, VkBuffer dst, 
     RESOLVE(vkCmdPipelineBarrier); \
     RESOLVE(vkCreateFence); \
     RESOLVE(vkQueueSubmit); \
+    RESOLVE(vkCmdSetEvent); RESOLVE(vkCmdResetEvent); RESOLVE(vkCmdWaitEvents); \
+    RESOLVE(vkGetFenceStatus); RESOLVE(vkQueueWaitIdle); RESOLVE(vkDeviceWaitIdle); \
+    RESOLVE(vkCreateEvent); RESOLVE(vkDestroyEvent); RESOLVE(vkGetEventStatus); RESOLVE(vkSetEvent); RESOLVE(vkResetEvent); \
     RESOLVE(vkWaitForFences); \
     RESOLVE(vkDestroyShaderModule); \
     RESOLVE(vkDestroyDescriptorSetLayout); \

@@ -4188,11 +4188,11 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdEndRenderPass was called outside a render pass (Anvil code -20004, no render pass is open); every vkCmdEndRenderPass matches one vkCmdBeginRenderPass.")
     ProcedureReturn
   EndIf
-  If avkCbDrawCount[c] = 0
-    If avkOpAppend(c, #ANVIL_VK_OP_RENDER_CLEAR) = 0
-      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "The command pool cannot retain the render-pass attachment operation.")
-      ProcedureReturn
-    EndIf
+  Define kind.i=#ANVIL_VK_OP_RENDER_CLEAR
+  If avkCbDrawCount[c] : kind=#ANVIL_VK_OP_DRAW_PASS : EndIf
+  If avkOpAppend(c,kind)=0
+    avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the render pass.")
+    ProcedureReturn
   EndIf
   avkCbRpActive[c] = 0
   avkCbRpDone[c] = 1

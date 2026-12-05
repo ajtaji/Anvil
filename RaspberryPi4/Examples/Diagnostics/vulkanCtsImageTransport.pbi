@@ -106,8 +106,8 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
         sub\aspectMask=PeekL(data+8) : sub\mipLevel=PeekL(data+16) : sub\arrayLayer=PeekL(data+24)
         vkGetImageSubresourceLayout(token,PeekI(data),@sub,out) : bytes=SizeOf(VkSubresourceLayout)
       Case 68
-        If a<>1 : ProcedureReturn -1 : EndIf
-        rc=vkResetFences(token,1,data)
+        If a<1 Or a>28 : ProcedureReturn -1 : EndIf
+        rc=vkResetFences(token,a,data)
       Case 85
         If a<>0 : ProcedureReturn -1 : EndIf
         PokeL(out,V3dCoreRead(#V3D_CLE_BFC) & $FF)

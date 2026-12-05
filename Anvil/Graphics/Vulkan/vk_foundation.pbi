@@ -54,6 +54,8 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
 ; A distinct, explicit backend guarantee: no work was launched and no
 ; completion is outstanding. A negative legacy result alone is uncertain.
 #ANVIL_VK_JOB_REFUSED = -2
+; Backends with a running monotonic clock can honor nanosecond wait deadlines.
+Global avkBackendTimedWaits.i
 Global avkBackendRefusalCode.i
 
 Procedure.i avkBackendRefuseBeforeLaunch(code.i)
@@ -798,6 +800,7 @@ Global Dim avkCmdOps.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkEventLive.a[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkEventGen.i[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkEventDev.i[#ANVIL_VK_MAX_EVENTS + 1]
+Global Dim avkEventInFlight.i[#ANVIL_VK_MAX_EVENTS+1]
 Global Dim avkEventSet.a[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkCacheLive.a[#ANVIL_VK_MAX_PIPELINE_CACHES + 1]
 Global Dim avkCacheGen.i[#ANVIL_VK_MAX_PIPELINE_CACHES + 1]
@@ -1270,6 +1273,7 @@ Procedure.i AnvilVkEventDestroy(device.i, event.i)
   d = avkDevSlot(device)
   s = avkEventSlot(event)
   If d = 0 Or s = 0 Or avkEventDev[s] <> d : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkEventInFlight[s] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   avkEventLive[s] = 0
   avkEventSet[s] = 0
   ProcedureReturn #VK_SUCCESS

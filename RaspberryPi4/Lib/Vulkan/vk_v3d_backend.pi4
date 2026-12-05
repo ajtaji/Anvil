@@ -146,6 +146,8 @@ Structure AnvilVkV3dCsdResult Align #PB_Structure_AlignC
   doneAfter.i
 EndStructure
 
+avkBackendTimedWaits=1
+
 Global avkV3dCsdConfigured.i = 0
 Global avkV3dCsdOutputBase.i = 0
 Global avkV3dCsdOutputWrittenBytes.i = 0

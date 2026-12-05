@@ -13,12 +13,14 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   Protected copy.VkCopyDescriptorSet
   Protected ai.VkDescriptorSetAllocateInfo, write.VkWriteDescriptorSet, info.VkDescriptorBufferInfo
   Protected cmdPool.VkCommandPoolCreateInfo, cmdAlloc.VkCommandBufferAllocateInfo, begin.VkCommandBufferBeginInfo
+  Protected Dim fences.i[26]
+  Protected eventInfo.VkEventCreateInfo
   Protected barrier.VkBufferMemoryBarrier, fence.VkFenceCreateInfo, submit.VkSubmitInfo
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If (op>=48 And op<=53) Or op=58
+  If (op>=48 And op<=53) Or op=58 Or (op>=122 And op<=124)
     c=avkCmdSlot(token)
     If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
-  ElseIf op=56
+  ElseIf op=56 Or op=115
     If token=0 Or token<>cqQueue : ProcedureReturn -1 : EndIf
   ElseIf token<>cqDevice
     ProcedureReturn -1
@@ -26,12 +28,19 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; Every compute message after the shader chunks carries a fixed count of
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
-    Case 32,34,36,38,40,45,48,49,54,55 : total=1
-    Case 31,41,42,44,46,47,50,52,56,93 : total=2
+    Case 32,34,36,38,40,45,48,49,54,55,114 To 121 : total=1
+    Case 31,41,42,44,46,47,50,52,93,122,123 : total=2
     Case 35
       If n<1 Or n>2 : ProcedureReturn -1 : EndIf
       total=n
-    Case 57,58 : total=3
+    Case 56
+      If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
+      total=n
+    Case 124 : total=n
+    Case 57
+      If n<3 Or n>28 : ProcedureReturn -1 : EndIf
+      total=n
+    Case 58 : total=3
     Case 39,51 : total=4
     Case 33
       If n<>5 And n<>6 : ProcedureReturn -1 : EndIf
@@ -146,10 +155,37 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 56
       submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=data
       done=V3dCsdDoneAfter()
-      rc=vkQueueSubmit(token,1,@submit,PeekI(data+8))
+      If n=3
+        If PeekI(data)<>0 Or (PeekI(data+16)<>0 And PeekI(data+16)<>1) : ProcedureReturn -1 : EndIf
+        submit\commandBufferCount=0 : submit\pCommandBuffers=0
+        rc=vkQueueSubmit(token,PeekI(data+16),@submit,PeekI(data+8))
+      Else
+        rc=vkQueueSubmit(token,1,@submit,PeekI(data+8))
+      EndIf
       PokeL(#CQ_REPORT+100,PeekL(#CQ_REPORT+100)+1)
       PokeL(#CQ_REPORT+104,PeekL(#CQ_REPORT+104)+((V3dCsdDoneAfter()-done) & $FF))
-    Case 57 : rc=vkWaitForFences(token,1,data,PeekL(data+8),PeekQ(data+16))
+    Case 57
+      fences[0]=PeekI(data)
+      For i=1 To n-3 : fences[i]=PeekI(data+(i+2)*8) : Next
+      rc=vkWaitForFences(token,n-2,@fences[0],PeekL(data+8),PeekQ(data+16))
+    Case 114 : rc=vkGetFenceStatus(token,PeekI(data))
+    Case 115 : rc=vkQueueWaitIdle(token)
+    Case 116 : rc=vkDeviceWaitIdle(token)
+    Case 117
+      eventInfo\sType=#VK_STRUCTURE_TYPE_EVENT_CREATE_INFO : eventInfo\flags=PeekL(data)
+      rc=vkCreateEvent(token,@eventInfo,0,@obj) : bytes=8
+    Case 118 : vkDestroyEvent(token,PeekI(data),0)
+    Case 119 : rc=vkGetEventStatus(token,PeekI(data))
+    Case 120 : rc=vkSetEvent(token,PeekI(data))
+    Case 121 : rc=vkResetEvent(token,PeekI(data))
+    Case 122 : vkCmdSetEvent(token,PeekI(data),PeekL(data+8))
+    Case 123 : vkCmdResetEvent(token,PeekI(data),PeekL(data+8))
+    Case 124
+      Define counts.i=PeekL(req+24) & $FFFFFFFF
+      Define nm.i=counts & 255, nb.i=(counts>>8) & 255, ni.i=(counts>>16) & 255
+      Define memories.i=data+n*8,buffers.i=memories+nm*SizeOf(VkMemoryBarrier),images.i=buffers+nb*SizeOf(VkBufferMemoryBarrier)
+      If n<1 Or n>28 Or (counts>>24) Or images+ni*SizeOf(VkImageMemoryBarrier)>req+#CQ_REQUEST_BYTES : ProcedureReturn -1 : EndIf
+      vkCmdWaitEvents(token,n,data,PeekL(req+16),PeekL(req+20),nm,memories,nb,buffers,ni,images)
     Case 58 : vkCmdDispatch(token,PeekL(data),PeekL(data+8),PeekL(data+16))
     Default : ProcedureReturn -1
   EndSelect

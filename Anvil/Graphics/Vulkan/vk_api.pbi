@@ -1175,20 +1175,63 @@ Procedure vkDestroyEvent(device.i, event.i, *pAllocator)
   EndIf
   rc = AnvilVkEventDestroy(device, event)
   If rc <> #VK_SUCCESS
-    avkFault(rc, "vkDestroyEvent was given a stale, foreign or wrong-device VkEvent (Anvil code -20002, invalid handle); nothing was destroyed.")
+    avkFault(rc,"vkDestroyEvent requires a live event on this device with no pending commands.")
   EndIf
 EndProcedure
 
 Procedure.i vkGetEventStatus(device.i, event.i)
+  If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   ProcedureReturn AnvilVkEventState(device, event, 0)
 EndProcedure
 
 Procedure.i vkSetEvent(device.i, event.i)
-  ProcedureReturn AnvilVkEventState(device, event, 1)
+  Define rc.i=AnvilVkEventState(device,event,1)
+  If rc=#VK_SUCCESS And avkFlightWaitingForEvents
+    If avkFlightPoll()<0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure.i vkResetEvent(device.i, event.i)
   ProcedureReturn AnvilVkEventState(device, event, 2)
+EndProcedure
+
+Procedure.i avkRecordEvent(commandBuffer.i,kind.i,stageMask.i,count.i,*events)
+  Define c.i=avkCmdSlot(commandBuffer),i.i,slot.i,op.i,unique.i,seen.i,handle.i
+  Define Dim handles.i[#ANVIL_VK_MAX_EVENTS]
+  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"An event command requires a live command buffer.") : ProcedureReturn 0 : EndIf
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Event commands require a recording command buffer.") : ProcedureReturn 0 : EndIf
+  If avkCbRpActive[c] : avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"Waiting or changing an event within a render pass is unavailable.") : ProcedureReturn 0 : EndIf
+  If avkStagesKnown(stageMask)=0 Or (kind<>#ANVIL_VK_OP_EVENT_WAIT And (stageMask & #VK_PIPELINE_STAGE_HOST_BIT))
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid pipeline stages for the event command.") : ProcedureReturn 0
+  EndIf
+  If count<1 Or *events=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"An event command requires at least one event.") : ProcedureReturn 0 : EndIf
+  For i=0 To count-1
+    handle=PeekI(*events+i*8) : slot=avkEventSlot(handle)
+    If slot=0 Or avkEventDev[slot]<>avkPoolDev[avkCmdPool[c]] : avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"Invalid event or event owner.") : ProcedureReturn 0 : EndIf
+    If (seen & (1<<slot))=0
+      handles[unique]=handle : unique=unique+1 : seen=seen | (1<<slot)
+    EndIf
+  Next
+  op=avkOpAppend(c,kind)
+  If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the event operation.") : ProcedureReturn 0 : EndIf
+  avkOpEventCount[op]=unique
+  For i=0 To unique-1 : avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i]=handles[i] : Next
+  ProcedureReturn 1
+EndProcedure
+
+Procedure vkCmdSetEvent(commandBuffer.i,event.i,stageMask.i)
+  avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_SET,stageMask & $FFFFFFFF,1,@event)
+EndProcedure
+
+Procedure vkCmdResetEvent(commandBuffer.i,event.i,stageMask.i)
+  avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_RESET,stageMask & $FFFFFFFF,1,@event)
+EndProcedure
+
+Procedure vkCmdWaitEvents(commandBuffer.i,eventCount.i,*pEvents,srcStageMask.i,dstStageMask.i,memoryBarrierCount.i,*pMemoryBarriers,bufferMemoryBarrierCount.i,*pBufferMemoryBarriers,imageMemoryBarrierCount.i,*pImageMemoryBarriers.VkImageMemoryBarrier)
+  If avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_WAIT,srcStageMask & $FFFFFFFF,eventCount & $FFFFFFFF,*pEvents)
+    vkCmdPipelineBarrier(commandBuffer,srcStageMask,dstStageMask,0,memoryBarrierCount,*pMemoryBarriers,bufferMemoryBarrierCount,*pBufferMemoryBarriers,imageMemoryBarrierCount,*pImageMemoryBarriers)
+  EndIf
 EndProcedure
 
 Procedure.i vkCreateFence(device.i, *pCreateInfo.VkFenceCreateInfo, *pAllocator, *pFence)

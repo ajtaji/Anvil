@@ -35,8 +35,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image,
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(VkDevice device, uint32_t count, const VkFence *fences)
 {
-    require(count == 1 && fences, "unsupported fence array");
-    return compute_call(RESET_FENCES, TOKEN(device), NULL, 0, WORDS(TOKEN(fences[0])));
+    uint64_t handles[28];
+    require(count && count <= 28 && fences, "unsupported fence array");
+    for (uint32_t i = 0; i < count; ++i)
+        handles[i] = TOKEN(fences[i]);
+    return compute_call(RESET_FENCES, TOKEN(device), NULL, 0, handles, count*sizeof(handles[0]));
 }
 
 _Static_assert(sizeof(VkImageBlit) == 80 && sizeof(VkBufferImageCopy) == 56, "wire region ABI");

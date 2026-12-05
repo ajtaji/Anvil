@@ -294,8 +294,8 @@ MUTANTS = (
     (
         "an unsignalled UINT64_MAX wait falls through to a bounded timeout",
         "vk_command.pbi",
-        "    If timeoutNs = -1\n      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, \"vkWaitForFences was given UINT64_MAX",
-        "    If timeoutNs = -2\n      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, \"vkWaitForFences was given UINT64_MAX",
+        "    If timeoutNs = -1 And avkBackendTimedWaits=0\n      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, \"vkWaitForFences was given UINT64_MAX",
+        "    If timeoutNs = -2 And avkBackendTimedWaits=0\n      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, \"vkWaitForFences was given UINT64_MAX",
     ),
     (
         "an already-signalled UINT64_MAX wait is refused",
