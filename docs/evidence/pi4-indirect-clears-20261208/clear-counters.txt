@@ -1,0 +1,47 @@
+dEQP-VK.api.image_clearing.core.clear_color_attachment.single_layer.b8g8r8a8_unorm
+Anvil live query totals: 803 requests, 1 format queries
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.clear_color_image.2d.linear.single_layer.b8g8r8a8_unorm
+Anvil live query totals: 804 requests, 1 format queries
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.clear_color_image.2d.optimal.single_layer.b8g8r8a8_unorm
+Anvil live query totals: 804 requests, 1 format queries
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.partial_clear_color_attachment.single_layer.b8g8r8a8_unorm
+Anvil live query totals: 803 requests, 1 format queries
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.clear_color_attachment.single_layer.r8g8b8a8_unorm
+Anvil live query totals: 803 requests, 1 format queries
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.clear_color_image.2d.linear.single_layer.r8g8b8a8_unorm
+Anvil live query totals: 804 requests, 1 format queries
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.clear_color_image.2d.optimal.single_layer.r8g8b8a8_unorm
+Anvil live query totals: 804 requests, 1 format queries
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed
+
+dEQP-VK.api.image_clearing.core.partial_clear_color_attachment.single_layer.r8g8b8a8_unorm
+Anvil live query totals: 803 requests, 1 format queries
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed

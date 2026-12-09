@@ -7,6 +7,26 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 indirect draws and ordered color clears
+
+On December 8, monitor build 523 ran the late-bound indirect and indexed
+indirect draw diagnostics. Both returned the expected red and green pixels,
+untouched guards, and V3D draw packets. The indexed variant checked both
+signed base-vertex cases. An optimal-tiled RGBA8 render and LOAD followed
+by ordered clears matched all 16,384 texels.
+
+Eight upstream Vulkan CTS 1.1.3.0 cases passed on this build. For both
+RGBA8 and BGRA8, they covered a color image clear in linear and optimal
+tiling, a full attachment clear and a partial attachment clear. Each
+case submitted a separate readback. The image clears each completed two
+binning and two rendering jobs. The attachment clears each completed
+one of each. [Case names and hardware counters](evidence/pi4-indirect-clears-20261208/clear-counters.txt)
+and [readbacks and upstream logs](evidence/pi4-indirect-clears-20261208).
+
+All 40 upstream memory-mapping cases also passed on the physical endpoint.
+They exercised 44 mappings, 61 write requests, 32 flushes and 16 invalidations.
+[Mapping QPA](evidence/pi4-indirect-clears-20261208/mappings.qpa.gz).
+
 ## Pi 4 image blits
 
 On December 8, monitor build 523 ran two signed diagnostics from RAM. The
