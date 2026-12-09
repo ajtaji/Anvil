@@ -1,0 +1,11 @@
+Anvil CTS transport: timed out at request 79260, operation 56
+Anvil live query totals: 79260 requests, 0 format queries
+Anvil allocation calls: 63 allocations, 60 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 36 creates, 35 destroys, 36 requirements, 36 binds
+Anvil compute calls: 24 shader modules, 0 pipelines, 0 indirect commands, 51 submits, 50 fence waits
+Anvil graphics pipeline creation: 12 submitted, 12 successful
+Anvil image resolves: 12 commands, 19 regions
+Anvil image calls: 12 uploads, 0 blits, 0 blit regions, 12 readbacks
+Anvil V3D frame completions: 0 bin, 0 render
+Anvil mapping calls: 36 maps, 35 unmaps, 19712 reads, 58150 writes, 36 flushes, 11 invalidations

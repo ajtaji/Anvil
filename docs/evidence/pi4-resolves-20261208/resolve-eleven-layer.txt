@@ -1,0 +1,14 @@
+Anvil live query totals: 30497 requests, 0 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 4 submits, 4 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image resolves: 1 commands, 1 regions
+Anvil image calls: 1 uploads, 0 blits, 0 blit regions, 1 readbacks
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 1 uploads, 0 blits, 0 regions, 1 readbacks, 4 submits, 0 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 13257 reads, 17098 writes, 3 flushes, 1 invalidations
+  Passed:        1/1 (100.0%)
+  Failed:        0/1 (0.0%)
+  Not supported: 0/1 (0.0%)

@@ -1,0 +1,11 @@
+Checked 1536 pixels for unequal positive W, negative clip Z and guard layers.
+Anvil live query totals: 105 requests, 0 format queries
+Anvil allocation calls: 3 allocations, 3 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 3 submits, 3 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 0 uploads, 0 blits, 0 blit regions, 1 readbacks
+Anvil V3D frame completions: 9 bin, 9 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 3 submits, 0 CSD completions
+Anvil mapping calls: 2 maps, 2 unmaps, 17 reads, 1 writes, 0 flushes, 1 invalidations

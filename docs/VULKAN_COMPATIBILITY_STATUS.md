@@ -7,6 +7,24 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## December 8 physical resolve and attachment-load results
+
+On a Pi 4 running monitor build 523, upstream Vulkan CTS 1.1.3.0 passed all
+12 cases in the four-sample color resolve selection across two runs. The
+initial run recorded eleven passes and then timed out on the host during
+the 11-layer destination case. Its final hardware counters are incomplete.
+The isolated 11-layer rerun passed with 30,497 requests, one resolved
+region, a pixel readback, four fenced submissions and two completed
+binning and rendering jobs each. The host allowed 20 seconds for the
+synchronous submission to return. [Initial QPA](evidence/pi4-resolves-20261208/resolve-first-eleven.qpa.gz)
+and [isolated rerun QPA](evidence/pi4-resolves-20261208/resolve-eleven-layer.qpa.gz).
+
+The same board passed 27 upstream attachment-load cases, with 27 readbacks
+and 54 completions from each hardware queue. The unequal-W and negative
+clip-Z differential checked 1,536 pixels across six layers and observed
+nine completed binning and rendering jobs each. [Attachment-load QPA](evidence/pi4-resolves-20261208/attachment-loads.qpa.gz)
+and [clip differential counters](evidence/pi4-resolves-20261208/clip-w.txt).
+
 ## Transient attachments and memory commitment
 
 Pi 4 memory type 1 is device-local lazy memory on the same heap as type 0. An allocation has zero committed bytes until the first successful transient image bind. That bind commits the entire allocation. A failed bind can be retried and a subsequent bind to another offset reuses the backing. Buffers and ordinary images select only the ordinary memory type. A transient attachment can also use ordinary memory.
