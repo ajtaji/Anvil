@@ -160,6 +160,10 @@ static VkResult exchange(struct request req, void *out, size_t item_size, uint32
     /* The first request can precede the operator's signed payload launch.
      * Repeating an acknowledged sequence never repeats the board API call. */
     int attempts = sequence == 1 ? 400 : 20;
+    /* Queue submission may perform a large layered transfer before replying.
+     * The physical endpoint replays the reply for the same sequence number. */
+    if (req.operation == QUEUE_SUBMIT || req.operation == QUEUE_SUBMIT_INFOS)
+        attempts = 100;
     for (int i = 0; i < attempts; ++i) {
         ssize_t sent = send(sock, &req, sizeof(req), 0);
         if (sent < 0 && errno != ECONNREFUSED && errno != EINTR)
