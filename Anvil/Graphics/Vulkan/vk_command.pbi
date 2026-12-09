@@ -2206,7 +2206,7 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   ; An image layout transition can have an empty destination access scope.
   ; Each memory dependency in an array has its own access masks, even when
   ; the command's stage masks also include stages used by sibling barriers.
-  If (dstAccessMask & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_TRANSFER_BIT)=0
+  If (dstAccessMask & (#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT)) And (dstStageMask & (#VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))=0
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Transfer access in an image barrier requires the transfer stage.") : ProcedureReturn
   EndIf
   If (dstAccessMask & (#VK_ACCESS_HOST_READ_BIT | #VK_ACCESS_HOST_WRITE_BIT)) And (dstStageMask & #VK_PIPELINE_STAGE_HOST_BIT)=0

@@ -47,12 +47,12 @@ Procedure.i blitImage(device.i,*desc.AnvilVkBlitImage,*image,*memory)
   ProcedureReturn 0
 EndProcedure
 
-Procedure blitLayout(cmd.i,image.i,layout.i,access.i)
+Procedure blitLayout(cmd.i,image.i,layout.i,access.i,dstStage.i)
   Protected bar.VkImageMemoryBarrier
   bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\image=image : bar\newLayout=layout
   bar\dstAccessMask=access : bar\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
   bar\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : bar\subresourceRange\levelCount=1 : bar\subresourceRange\layerCount=1
-  vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@bar)
+  vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,dstStage,0,0,0,0,0,1,@bar)
 EndProcedure
 
 Procedure.i floatBlitOffset(*image.AnvilVkBlitImage,x.i)
@@ -63,6 +63,7 @@ EndProcedure
 Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
   Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,box.VkImageBlit,begin.VkCommandBufferBeginInfo,submit.VkSubmitInfo
   Protected si.i,di.i,sm.i,dm.i,pass.i,x.i,filter.i,before.i,rc.i,word.i,expected.i,sample.i,checks.i
+  Protected lower.i,upper.i
   Protected Dim value.l[8], Dim unorm.l[8]
   value[0]=$C0000000 : value[1]=$BF000000 : value[2]=0 : value[3]=$3E800000
   value[4]=$3F000000 : value[5]=$3F400000 : value[6]=$3F800000 : value[7]=$40000000
@@ -102,8 +103,8 @@ Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
       PokeL(#REPORT+108,1)
     EndIf
     If vkBeginCommandBuffer(cmd,@begin)<>0 : ProcedureReturn 45 : EndIf
-    blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT)
-    blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+    blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT)
+    blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
     vkCmdBlitImage(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@box,filter)
     rc=vkEndCommandBuffer(cmd) : If rc=0 : rc=vkQueueSubmit(queue,1,@submit,fence) : EndIf
     If rc=0 : rc=vkWaitForFences(device,1,@fence,1,-1) : EndIf
@@ -126,8 +127,13 @@ Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
           Case 4 : expected=$FF000000 | (unorm[sample]<<16)
         EndSelect
       EndIf
+      lower=expected & $FFFFFFFF : upper=lower
+      If pass=1 And expected=$3F000000
+        ; The two adjacent UNORM16 samples around one half are 32767/65535 and 32768/65535.
+        lower=$3EFFFF00 : upper=$3F000080
+      EndIf
       word=PeekL(dst\base+floatBlitOffset(@dst,x)) & $FFFFFFFF
-      If word<>(expected & $FFFFFFFF)
+      If word<lower Or word>upper
         PokeL(#REPORT+96,x) : PokeL(#REPORT+100,word) : PokeL(#REPORT+104,expected) : ProcedureReturn 48
       EndIf
       checks=checks+1
@@ -195,8 +201,8 @@ Procedure.i checkBlits()
     For i=-4 To dst\bytes Step 4 : PokeL(dst\base+i,$56565656) : Next
     before=V3dCsdDoneAfter()
     If vkBeginCommandBuffer(cmd,@beginInfo)<>0 : ProcedureReturn 16 : EndIf
-    blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT)
-    blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT)
+    blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT)
+    blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
     vkCmdBlitImage(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@box,filter)
     rc=vkEndCommandBuffer(cmd) : PokeL(#REPORT+12,rc) : If rc<>0 : ProcedureReturn 17 : EndIf
     rc=vkQueueSubmit(queue,1,@submit,fence)
