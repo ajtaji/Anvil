@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 525
+
+The board booted the signed image from the card and reproduced its
+SHA-256 in running memory. The map still shows the firmware tree and
+staging address. The static and conditional atomic storage checks and
+all nine upstream render-pass draws passed again after reboot.
+[Build, memory map and hardware reports](evidence/pi4-build525-20261209/)
+
 ## Color image clear ranges
 
 The public clear command accepts overlapping and disjoint ranges for the
