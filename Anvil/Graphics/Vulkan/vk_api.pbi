@@ -255,7 +255,7 @@ EndProcedure
 Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i, imageType.i, tiling.i, usage.i, flags.i, *pImageFormatProperties.VkImageFormatProperties)
   Define rc.i
   Define limit.i
-  Define bytes.i
+  Define bytes.i, height.i
   Define plan.AnvilVkBackendImagePlan
   If *pImageFormatProperties = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkPhysSlot(physicalDevice) = 0
@@ -276,17 +276,22 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) <> 0 And avkBackendSampledMaxDimension2D(tiling) < limit
     limit = avkBackendSampledMaxDimension2D(tiling)
   EndIf
-  If avkBackendImagePlan(limit, limit, avkImageStorageFormat(format), tiling, usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan) <> #VK_SUCCESS
+  height = limit
+  If imageType = #VK_IMAGE_TYPE_1D : height = 1 : EndIf
+  If avkBackendImagePlan(limit, height, avkImageStorageFormat(format), avkImagePlanTiling(imageType,tiling), usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan) <> #VK_SUCCESS
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   bytes = plan\bytes
   If limit < 1 Or bytes < 1 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   *pImageFormatProperties\maxExtent\width = limit
-  *pImageFormatProperties\maxExtent\height = limit
+  *pImageFormatProperties\maxExtent\height = height
   *pImageFormatProperties\maxExtent\depth = 1
   *pImageFormatProperties\maxMipLevels = 1
   *pImageFormatProperties\maxArrayLayers = avkImageLayerLimit(format,usage)
-  *pImageFormatProperties\sampleCounts = avkImageSampleCounts(format, tiling, usage)
+  *pImageFormatProperties\sampleCounts = #VK_SAMPLE_COUNT_1_BIT
+  If imageType = #VK_IMAGE_TYPE_2D
+    *pImageFormatProperties\sampleCounts = avkImageSampleCounts(format, tiling, usage)
+  EndIf
   If *pImageFormatProperties\sampleCounts & #VK_SAMPLE_COUNT_4_BIT
     If avkBackendImagePlan(limit,limit,avkImageStorageFormat(format),tiling,(usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES,@plan)<>#VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     bytes=plan\bytes
@@ -564,11 +569,11 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   If *pCreateInfo\flags <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was given VkImageCreateFlags (Anvil code -20005, unsupported image creation flags); sparse binding, aliasing, cube-compatible and mutable-format images are all unimplemented, so flags must be zero.")
   EndIf
-  If *pCreateInfo\imageType <> #VK_IMAGE_TYPE_2D
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for an image type other than VK_IMAGE_TYPE_2D (Anvil code -20005, unsupported image type); only two-dimensional images exist in this implementation.")
+  If *pCreateInfo\imageType <> #VK_IMAGE_TYPE_1D And *pCreateInfo\imageType <> #VK_IMAGE_TYPE_2D
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Unsupported image dimensionality.")
   EndIf
-  If *pCreateInfo\extent\depth <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given a two-dimensional image whose extent depth is not one (Anvil code -20001, invalid extent); VK_IMAGE_TYPE_2D requires extent.depth to be exactly 1.")
+  If *pCreateInfo\extent\depth <> 1 Or (*pCreateInfo\imageType = #VK_IMAGE_TYPE_1D And *pCreateInfo\extent\height <> 1)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Unused image extent dimensions must equal one.")
   EndIf
   If *pCreateInfo\mipLevels <> 1
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Only single-mip images are implemented.")
@@ -576,7 +581,7 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   If *pCreateInfo\sharingMode <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); this device has one queue family, so an image can only ever be exclusive to it.")
   EndIf
-  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers)
+  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers,*pCreateInfo\imageType)
 EndProcedure
 
 Procedure vkGetImageMemoryRequirements(device.i, image.i, *pMemoryRequirements.VkMemoryRequirements)
@@ -1030,6 +1035,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     i = i + 1
   Wend
   dimension = avkBackendMaxImageDimension2D()
+  If AnvilVkImageFormatSupport(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_TYPE_1D,#VK_IMAGE_TILING_LINEAR,#VK_IMAGE_USAGE_TRANSFER_DST_BIT,0) = #VK_SUCCESS
+    *pProperties\limits\maxImageDimension1D = dimension
+  EndIf
   *pProperties\limits\maxImageDimension2D = dimension
   *pProperties\limits\maxImageArrayLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_TRANSFER_DST_BIT)
   *pProperties\limits\maxTexelBufferElements = #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS
@@ -1155,7 +1163,7 @@ Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*
       total=total+1
     Next
   Next
-  If avkImgTiling[s]=#VK_IMAGE_TILING_LINEAR
+  If avkImageStorageTiling(s)=#VK_IMAGE_TILING_LINEAR
     If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,total,@slices[0]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,total,@slices[0]) : EndIf
   Else
     For i=0 To total-1

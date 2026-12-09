@@ -1,0 +1,4 @@
+Anvil live query totals: 84 requests, 1 format queries
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions
+1 CTS cases: 1 passed, 0 failed

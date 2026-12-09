@@ -1,0 +1,9 @@
+Anvil live query totals: 111 requests, 0 format queries
+Anvil allocation calls: 3 allocations, 3 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 1 creates, 1 destroys, 1 requirements, 1 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 5 submits, 4 fence waits
+Anvil image calls: 1 uploads, 0 blits, 0 blit regions, 2 readbacks
+Anvil board image totals: 1 uploads, 0 blits, 0 regions, 2 readbacks, 5 submits, 0 CSD completions
+Anvil mapping calls: 2 maps, 2 unmaps, 12 reads, 23 writes, 1 flushes, 1 invalidations
+1D optimal BGRA8 upload/readback matched 16 texels and 496 padding words, including the layer-stride guard.

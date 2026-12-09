@@ -7,6 +7,33 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 one-dimensional images
+
+The Pi supports single-mip, single-sample RGBA8 and BGRA8 1D images and
+array views for color attachments. Both advertised tilings use raster
+storage for a single row. The standard linear subresource-layout query
+continues to require an image created with linear tiling. Queries reject
+unimplemented sampled and storage image usages.
+
+On December 8, an upstream RGBA8 linear clear and a BGRA8 optimal clear
+each completed two binning and two rendering jobs. Separate four-layer
+transfer tests verified the 16 copied texels and 496 guard words for each
+tiling using padded staging-buffer rows and a nonzero offset.
+[Physical images, counters and transfer results](evidence/pi4-1d-images-20261208).
+
+## Pi 4 render-pass draws
+
+On December 8, physical monitor build 523 passed nine CTS 1.1.3.0 draw
+cases across RGBA8, BGRA8 and packed RGBA8 with LOAD, CLEAR and DONT_CARE.
+All nine pipelines linked. The GPU completed 18 binning and 18 rendering
+jobs and returned nine fenced pixel readbacks. The fragment shader uses
+integer parity of FragCoord, short-circuit Boolean expressions and a
+per-component color selection. The vertex shader writes a two-component
+attribute with homogeneous Z and W equal to one. The initial DONT_CARE
+case failed during fragment module creation. [Initial QPA](evidence/pi4-fragment-draw-20261208/before.qpa.gz),
+[physical nine-case QPA](evidence/pi4-fragment-draw-20261208/nine-draws.qpa.gz)
+and [hardware counters](evidence/pi4-fragment-draw-20261208/nine-draws.txt).
+
 ## Pi 4 indirect draws and ordered color clears
 
 On December 8, monitor build 523 ran the late-bound indirect and indexed
