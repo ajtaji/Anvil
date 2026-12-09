@@ -7,7 +7,9 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   Protected data.i=req+40, count.i=PeekL(req+12) & $FFFFFFFF, first.i=PeekL(req+28) & $FFFFFFFF
   Protected src.i=PeekI(data), dst.i=PeekI(data+8), sl.i=PeekL(req+16), dl.i=PeekL(req+20), filter.i=PeekL(req+24)
   Protected stride.i=SizeOf(VkBufferImageCopy), n.i, i.i, regions.i=@cqRegionWords[0]
+  Protected attachment.VkClearAttachment
   If op=67 : stride=SizeOf(VkImageBlit) : EndIf
+  If op=86 : stride=SizeOf(VkClearRect) : EndIf
   If count<1 Or count>#ANVIL_VK_MAX_OPS Or first>=count Or first<>cqRegionNext : ProcedureReturn -1 : EndIf
   If first=0
     cqRegionOp=op : cqRegionCommand=cmd : cqRegionCount=count
@@ -23,6 +25,10 @@ Procedure.i cqImageRegions(op.i,cmd.i,req.i)
   cqRegionNext=first+n
   If cqRegionNext=count
     Select op
+      Case 86
+        attachment\aspectMask=sl : attachment\colorAttachment=dl
+        PokeQ(@attachment\clearValue[0],src) : PokeQ(@attachment\clearValue[2],dst)
+        vkCmdClearAttachments(cmd,1,@attachment,count,regions)
       Case 65
         vkCmdCopyBufferToImage(cmd,src,dst,dl,count,regions)
         PokeL(#CQ_REPORT+120,PeekL(#CQ_REPORT+120)+1)
@@ -47,7 +53,7 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
     If token=0 Or token<>cqPhysical Or a<>5 : ProcedureReturn -1 : EndIf
     rc=vkGetPhysicalDeviceImageFormatProperties(token,PeekL(data),PeekL(data+8),PeekL(data+16),PeekL(data+24),PeekL(data+32),out)
     bytes=SizeOf(VkImageFormatProperties)
-  ElseIf op>=64 And op<=67
+  ElseIf (op>=64 And op<=67) Or op=86
     slot=avkCmdSlot(token)
     If cqDevice=0 Or slot=0 Or avkPoolDev[avkCmdPool[slot]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
     If op=64
@@ -86,6 +92,11 @@ Procedure.i cqImageRequest(op.i,token.i,req.i,reply.i)
       Case 68
         If a<>1 : ProcedureReturn -1 : EndIf
         rc=vkResetFences(token,1,data)
+      Case 85
+        If a<>0 : ProcedureReturn -1 : EndIf
+        PokeL(out,V3dCoreRead(#V3D_CLE_BFC) & $FF)
+        PokeL(out+4,V3dCoreRead(#V3D_CLE_RFC) & $FF)
+        bytes=8
       Case 69
         If a<>0 : ProcedureReturn -1 : EndIf
         PokeL(out,PeekL(#CQ_REPORT+120)) : PokeL(out+4,PeekL(#CQ_REPORT+116))

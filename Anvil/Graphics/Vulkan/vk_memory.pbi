@@ -347,11 +347,29 @@ Procedure.i avkImageFormatAvailable(format.i)
   ProcedureReturn Bool(avkImageBlitFeatures(format)<>0)
 EndProcedure
 
+Procedure.i avkColorAttachmentFormat(format.i)
+  If format = #VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(format = #VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT) <> 0)
+EndProcedure
+
+; Rendering uses the logical extent. GPU addressing for an optimal image
+; also needs the memory format and padded height from its storage plan.
+Procedure.i avkTargetPitch(img.i)
+  If avkImgTiling[img] = #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn avkImgW[img] * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
+  ProcedureReturn avkImgPitch[img]
+EndProcedure
+
+Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
+  *target\memoryFormat = avkImgBackendLayout[img]
+  *target\paddedHeight = avkImgPaddedH[img]
+  *target\swapRedBlue = Bool(avkImgFormat[img] = #VK_FORMAT_R8G8B8A8_UNORM)
+EndProcedure
+
 Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, flags.i)
   If flags <> 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If imageType <> #VK_IMAGE_TYPE_2D : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If format<>#VK_FORMAT_B8G8R8A8_UNORM And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If avkColorAttachmentFormat(format)=0 And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED

@@ -1,0 +1,3 @@
+; Late-bound indirect arguments on the Pi 4, using the instanced draw pixel and packet checks.
+#VIP_INDIRECT_DRAWS = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

@@ -25,7 +25,10 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
   ; 64-bit scalar operands. Reject mismatches before dispatching a Vulkan call.
   Select op
     Case 32,34,36,38,40,45,48,49,54,55 : total=1
-    Case 31,35,41,42,44,46,47,50,52,56 : total=2
+    Case 31,41,42,44,46,47,50,52,56 : total=2
+    Case 35
+      If n<1 Or n>2 : ProcedureReturn -1 : EndIf
+      total=n
     Case 57,58 : total=3
     Case 39,51 : total=4
     Case 33 : total=5
@@ -60,7 +63,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 34 : vkDestroyDescriptorSetLayout(token,PeekI(data),0)
     Case 35
       layout\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : layout\flags=PeekL(data)
-      layout\setLayoutCount=1 : layout\pSetLayouts=data+8
+      If n=2 : layout\setLayoutCount=1 : layout\pSetLayouts=data+8 : EndIf
       rc=vkCreatePipelineLayout(token,@layout,0,@obj) : bytes=8
     Case 36 : vkDestroyPipelineLayout(token,PeekI(data),0)
     Case 37

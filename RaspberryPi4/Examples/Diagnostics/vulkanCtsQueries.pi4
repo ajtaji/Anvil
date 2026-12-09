@@ -41,6 +41,7 @@ Global Dim cqOut.q[138]
 Global cqInstance.i, cqPhysical.i, cqDevice.i, cqQueue.i
 XIncludeFile "vulkanCtsComputeTransport.pbi"
 XIncludeFile "vulkanCtsImageTransport.pbi"
+XIncludeFile "vulkanCtsDrawTransport.pbi"
 
 Procedure.i cqReadProperties(op.i, token.i, out.i)
   Select op
@@ -153,7 +154,7 @@ Procedure.i cqDispatch()
       dev\pQueueCreateInfos = @queue
       If b = 1 : dev\pEnabledFeatures = req+40 : EndIf
       rc = vkCreateDevice(token,@dev,0,@obj)
-      If rc = 0 : cqDevice = obj : EndIf
+      If rc = 0 : cqDevice = obj : n = $4D415031 : EndIf ; MAP1 advertises masked mapping writes.
       PokeI(out,obj) : bytes = 8
     Case 14
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
@@ -217,7 +218,7 @@ Procedure.i cqDispatch()
       Else
         vkUnmapMemory(token,obj)
       EndIf
-    Case 26,27
+    Case 26,27,70
       ; The wire carries only an allocation token and an allocation-relative
       ; offset. Resolve it again for each new request. The session replays the cached reply on a retry.
       If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
@@ -232,6 +233,13 @@ Procedure.i cqDispatch()
         If a>#CQ_REPLY_MAX-16 : ProcedureReturn -1 : EndIf
         For i=0 To a-1 : PokeA(out+i,PeekA(address+i)) : Next
         bytes=a
+      ElseIf op=70
+        ; 24 mask bytes precede up to 184 payload bytes. Clear bits preserve device writes.
+        If a>#CQ_REQUEST_BYTES-80 : ProcedureReturn -1 : EndIf
+        For i=0 To a-1
+          If PeekA(req+56+i/8) & (1 << (i % 8)) : PokeA(address+i,PeekA(req+80+i)) : EndIf
+        Next
+        PokeL(#CQ_REPORT+76,PeekL(#CQ_REPORT+76)+1)
       Else
         If a>#CQ_REQUEST_BYTES-56 : ProcedureReturn -1 : EndIf
         For i=0 To a-1 : PokeA(address+i,PeekA(req+56+i)) : Next
@@ -250,8 +258,10 @@ Procedure.i cqDispatch()
       EndIf
     Case 30 To 58
       ProcedureReturn cqComputeRequest(op,token,req,reply)
-    Case 59 To 69
+    Case 59 To 69,85,86
       ProcedureReturn cqImageRequest(op,token,req,reply)
+    Case 71 To 84
+      ProcedureReturn cqDrawRequest(op,token,req,reply)
     Default
       ProcedureReturn -1
   EndSelect

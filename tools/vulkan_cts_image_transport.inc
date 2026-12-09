@@ -65,7 +65,7 @@ static void image_regions(enum operation op, VkCommandBuffer cmd, uintptr_t src,
         recorded_blit_regions += count;
     } else if (op == COPY_TO_IMAGE) {
         ++recorded_uploads;
-    } else {
+    } else if (op == COPY_FROM_IMAGE) {
         ++recorded_readbacks;
     }
 }

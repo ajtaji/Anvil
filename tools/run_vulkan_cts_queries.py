@@ -67,11 +67,14 @@ def main():
     ap.add_argument("--registry", type=Path, required=True)
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "mappings", "indirect", "indirect-generated", "blits"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "samplers", "buffers", "mappings", "indirect", "indirect-generated", "blits", "clears"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
                     help="select a group of upstream indirect dispatch cases for a bounded board run")
+    ap.add_argument("--clear-kind", choices=("image", "attachment", "partial_attachment"), default="image")
+    ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm"), default="r8g8b8a8_unorm")
+    ap.add_argument("--clear-tiling", choices=("optimal", "linear"), default="optimal")
     ap.add_argument("--blit-shape", choices=("whole", "mirror_x", "mirror_y", "mirror_xy", "mirror_subregions", "without_scaling_partial", "scaling_whole1", "scaling_whole2", "scaling_and_offset"), default="whole")
     ap.add_argument("--blit-case", choices=("nearest", "linear", "r32_sfloat_nearest", "r32_sfloat_linear", "b8g8r8a8_unorm_nearest", "b8g8r8a8_unorm_linear"), default="nearest")
     args = ap.parse_args()
@@ -109,6 +112,14 @@ def main():
                  for operation in ("simple", "remap", "flush", "subflush", "subflush_separate",
                                    "subflush_overlapping", "invalidate", "subinvalidate",
                                    "subinvalidate_separate", "subinvalidate_overlapping")]
+    elif args.suite == "clears":
+        if args.clear_kind == "image":
+            group = f"clear_color_image.2d.{args.clear_tiling}"
+        else:
+            if args.clear_tiling != "optimal":
+                ap.error("the upstream attachment clear cases use optimal tiling")
+            group = "partial_clear_color_attachment" if args.clear_kind == "partial_attachment" else "clear_color_attachment"
+        cases = [f"dEQP-VK.api.image_clearing.core.{group}.single_layer.{args.clear_format}"]
     elif args.suite == "blits":
         cases = [f"dEQP-VK.api.copy_and_blit.core.blit_image.simple_tests.{args.blit_shape}.{args.blit_case}"]
     elif args.suite.startswith("indirect"):
@@ -126,6 +137,8 @@ def main():
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
     env = dict(os.environ, ANVIL_CTS_BOARD=str(args.board),
                LD_LIBRARY_PATH=os.pathsep.join(filter(None, (str(lib.parent), os.environ.get("LD_LIBRARY_PATH")))))
+    if args.suite == "clears":
+        env["ANVIL_CTS_FRAME_COMPLETIONS"] = "1"
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
                                f"--deqp-log-filename={log}"], env=env, cwd=deqp.parent,
@@ -161,6 +174,17 @@ def main():
             raise ValueError("missing live mapping calls")
         print(calls.group(0))
     counts = summarize(log, cases, allow_unsupported=args.suite == "blits")
+    if args.suite == "clears" and counts["Pass"]:
+        frames = re.search(r"^Anvil V3D frame completions: (\d+) bin, (\d+) render$", console_text, re.MULTILINE)
+        jobs = 2 if args.clear_kind == "image" else 1
+        if not frames or tuple(map(int, frames.groups())) != (jobs, jobs):
+            raise ValueError(f"this clear case requires {jobs} completed bin and render jobs")
+        board = re.search(r"^Anvil board image totals: 0 uploads, 0 blits, 0 regions, 1 readbacks, 2 submits, 0 CSD completions$",
+                          console_text, re.MULTILINE)
+        if not board:
+            raise ValueError("the image clear requires a separate submitted readback")
+        print(frames.group(0))
+        print(board.group(0))
     if args.suite == "blits" and counts["Pass"]:
         calls = re.search(r"^Anvil image calls: (\d+) uploads, (\d+) blits, (\d+) blit regions, (\d+) readbacks$",
                           console_text, re.MULTILINE)

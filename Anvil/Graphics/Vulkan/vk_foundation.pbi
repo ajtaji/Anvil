@@ -251,6 +251,7 @@ EndProcedure
 #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES = $40000000
 #ANVIL_VK_CAP_IMAGE_BLIT = $100000000
 #ANVIL_VK_CAP_BLIT_R32_SFLOAT = $200000000
+#ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT = $400000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -472,6 +473,12 @@ EndStructure
 #ANVIL_VK_RENDER_OP_DRAW = 0
 #ANVIL_VK_RENDER_OP_CLEAR_RECT = 1
 
+Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
+  paddedHeight.l       ; texels, as returned by the image planner
+  memoryFormat.w       ; backend-owned, zero for linear storage
+  swapRedBlue.w        ; swap attachment load and store channels
+EndStructure
+
 Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   kind.i              ; #ANVIL_VK_RENDER_OP_*
   pipeline.i          ; the backend's own pipeline slot
@@ -530,6 +537,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   clearRectBgra.i
   instanceCount.i      ; positive for a draw; zero for a clear entry
   firstInstance.i      ; Vulkan's firstInstance, before the instance divisor
+  targetLayout.AnvilVkBackendTargetLayout
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`
@@ -610,6 +618,7 @@ Declare.i avkBackendSubmitBufferCopyRows(source.i, sourcePitch.i, destination.i,
 Declare.i avkBackendSubmitBufferFill(destination.i, bytes.i, data.i)
 Declare.i avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
 Declare.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
+Declare.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
 Declare.i avkBackendPoll()
 Declare.i avkBackendLastNativeError()
 Declare.i avkBackendTicksUs()

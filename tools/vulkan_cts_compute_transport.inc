@@ -53,8 +53,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice device, const VkP
         const VkAllocationCallbacks *allocator, VkPipelineLayout *out)
 {
     require(info && info->sType == VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO && !info->pNext &&
-            !allocator && out && info->setLayoutCount == 1 && info->pSetLayouts &&
+            !allocator && out && info->setLayoutCount <= 1 && (!info->setLayoutCount || info->pSetLayouts) &&
             !info->pushConstantRangeCount, "unsupported pipeline layout");
+    if (!info->setLayoutCount)
+        return compute_call(CREATE_PIPE_LAYOUT, TOKEN(device), out, 8, WORDS(info->flags));
     return compute_call(CREATE_PIPE_LAYOUT, TOKEN(device), out, 8, WORDS(info->flags, TOKEN(info->pSetLayouts[0])));
 }
 

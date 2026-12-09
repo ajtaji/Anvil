@@ -207,7 +207,7 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
       *pFormatProperties\optimalTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
-    If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanDraw() <> 0
+    If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
       If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
         *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
@@ -216,7 +216,7 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
         EndIf
       EndIf
     EndIf
-    If format=#VK_FORMAT_B8G8R8A8_UNORM And AnvilVkBackendCanBlendSourceOver() <> 0
+    If avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
     EndIf
     Define blitFeatures.i=avkImageBlitFeatures(format)
@@ -979,6 +979,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
   *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
   *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_DEVICE_MEMORY_LIMIT
+  If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0 : *pProperties\limits\maxDrawIndirectCount = 1 : EndIf
   *pProperties\limits\maxSamplerAllocationCount = #ANVIL_VK_DEVICE_SAMPLER_LIMIT
   *pProperties\limits\bufferImageGranularity = avkBackendImageAlignment()
   *pProperties\limits\maxBoundDescriptorSets = 1
@@ -1562,17 +1563,20 @@ EndProcedure
 ; The portable recorder folds an early whole clear into the load operation or
 ; appends an ordered rectangle clear when the backend advertises that path.
 Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachments.VkClearAttachment, rectCount.i, *pRects.VkClearRect)
-  Define c.i
+  Define c.i, i.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearAttachments was given a stale VkCommandBuffer (Anvil code -20002, invalid handle); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If attachmentCount <> 1 Or *pAttachments = 0 Or rectCount <> 1 Or *pRects = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires exactly one colour attachment and one rectangle (Anvil code -20005, unsupported array); no clear was recorded.")
+  If attachmentCount <> 1 Or *pAttachments = 0 Or rectCount < 1 Or rectCount > $FFFFFFFF Or *pRects = 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires one colour attachment and a nonempty rectangle array.")
     ProcedureReturn
   EndIf
-  AnvilVkCmdClearAttachments(commandBuffer, *pAttachments, *pRects)
+  For i=0 To rectCount-1
+    AnvilVkCmdClearAttachments(commandBuffer, *pAttachments, *pRects + i*SizeOf(VkClearRect))
+    If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn : EndIf
+  Next
 EndProcedure
 
 ; The granularity is a performance hint for the render-pass configuration.
@@ -1608,9 +1612,13 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a VkImageViewCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no view was created.")
   EndIf
-  If (*pCreateInfo\components\r & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY Or (*pCreateInfo\components\g & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY Or (*pCreateInfo\components\b & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY Or (*pCreateInfo\components\a & $FFFFFFFF) <> #VK_COMPONENT_SWIZZLE_IDENTITY
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a component swizzle (Anvil code -20005, unsupported swizzle); the tile store writes the shader's components in the attachment's own order, so a swizzle would be declared and not carried out.")
-  EndIf
+  Define channel.i, swizzle.i
+  For channel = 0 To 3
+    swizzle = PeekL(@*pCreateInfo\components + channel*4) & $FFFFFFFF
+    If swizzle <> #VK_COMPONENT_SWIZZLE_IDENTITY And swizzle <> #VK_COMPONENT_SWIZZLE_R + channel
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.")
+    EndIf
+  Next
   If (*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF) <> #VK_IMAGE_ASPECT_COLOR_BIT
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect other than colour (Anvil code -20001, wrong aspect); a colour view names VK_IMAGE_ASPECT_COLOR_BIT and nothing else.")
   EndIf
@@ -1865,6 +1873,14 @@ EndProcedure
 
 Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.l, firstInstance.i)
   AnvilVkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)
+EndProcedure
+
+Procedure vkCmdDrawIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
+  avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,0)
+EndProcedure
+
+Procedure vkCmdDrawIndexedIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
+  avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,1)
 EndProcedure
 
 Procedure vkCmdEndRenderPass(commandBuffer.i)

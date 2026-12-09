@@ -1,0 +1,4 @@
+; Render and reload an optimal RGBA8 attachment, including an ordered partial clear.
+#VIP_TILED_RGBA = 1
+#VIP_INDIRECT_DRAWS = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

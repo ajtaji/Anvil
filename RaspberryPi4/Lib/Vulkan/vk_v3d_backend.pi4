@@ -176,7 +176,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -313,7 +313,8 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
     ProcedureReturn #VK_SUCCESS
   EndIf
   If tiling <> #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If usage = 0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT))) <> 0
+  If format = #VK_FORMAT_R32_SFLOAT And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) <> 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If usage = 0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   rc = AnvilVkV3dTexturePlanBuild(width, height, width * 4, @vp)
@@ -400,7 +401,31 @@ EndProcedure
 ; Run the clear. The engine's previous target is saved and restored even
 ; when the frame fails, because leaving the console pointed at a Vulkan
 ; image would be a far worse failure than the one that caused it.
+Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVkBackendTargetLayout)
+  Define strideOrHeight.i = pitch
+  Define plan.AvkV3dTexturePlan
+  Define rc.i
+  If *target\swapRedBlue < 0 Or *target\swapRedBlue > 1 : ProcedureReturn #NEON_ERR_ARGS : EndIf
+  If *target\memoryFormat <> #V3D_MEMFMT_RASTER
+    If *target\memoryFormat <> #V3D_MEMFMT_UIF_NO_XOR : ProcedureReturn #NEON_ERR_ARGS : EndIf
+    If AnvilVkV3dTexturePlanBuild(w,h,pitch,@plan) <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn #NEON_ERR_ARGS : EndIf
+    If *target\paddedHeight <> plan\paddedHeight Or bytes < plan\destinationBytes Or (base & 255) <> 0 : ProcedureReturn #NEON_ERR_ARGS : EndIf
+    strideOrHeight = plan\paddedHeight / #ANVIL_V3D_TEXTURE_UIF_BLOCK_H
+  EndIf
+  rc = NeonHardwareRebindSurface(base,w,h,pitch,bytes,#V3D_OFMT_RGBA8,0)
+  If rc <> #NEON_OK : ProcedureReturn rc : EndIf
+  If *target\memoryFormat = #V3D_MEMFMT_RASTER And *target\swapRedBlue = 0 : ProcedureReturn #NEON_OK : EndIf
+  ; Replace the default raster target before frame begin builds the render list.
+  If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue) <> #V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  ProcedureReturn #NEON_OK
+EndProcedure
+
 Procedure.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
+  Define target.AnvilVkBackendTargetLayout
+  ProcedureReturn avkBackendSubmitTargetClear(base,bytes,w,h,pitch,bgra,loadColor,@target)
+EndProcedure
+
+Procedure.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
   Define rc.i
   Define restoreRc.i
   Define oldBase.i
@@ -427,7 +452,7 @@ Procedure.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, lo
   oldFormat = Neon_SurfaceFormat()
   oldRotation = Neon_SurfaceRotation()
 
-  rc = NeonHardwareRebindSurface(base, w, h, pitch, bytes, #V3D_OFMT_RGBA8, 0)
+  rc = avkV3dBindTarget(base,bytes,w,h,pitch,*target)
   If rc = #NEON_OK
     rc = NeonHardwareFrameBeginLoad(bgra, loadColor)
   EndIf
@@ -1327,6 +1352,9 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   Define sc.AvkV3dNormalizedScissor
 
   If *d = 0 Or *first = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *d\targetLayout\memoryFormat <> *first\targetLayout\memoryFormat Or *d\targetLayout\paddedHeight <> *first\targetLayout\paddedHeight Or *d\targetLayout\swapRedBlue <> *first\targetLayout\swapRedBlue
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
   If *d\targetBase <> *first\targetBase Or *d\targetBytes <> *first\targetBytes Or *d\width <> *first\width Or *d\height <> *first\height Or *d\pitch <> *first\pitch Or *d\clearBgra <> *first\clearBgra Or *d\loadColor <> *first\loadColor Or (*d\loadColor <> 0 And *d\loadColor <> 1)
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
@@ -1777,7 +1805,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
   oldFormat = Neon_SurfaceFormat()
   oldRotation = Neon_SurfaceRotation()
 
-  rc = NeonHardwareRebindSurface(*d\targetBase, *d\width, *d\height, *d\pitch, *d\targetBytes, #V3D_OFMT_RGBA8, 0)
+  rc = avkV3dBindTarget(*d\targetBase,*d\targetBytes,*d\width,*d\height,*d\pitch,@*d\targetLayout)
   If rc = #NEON_OK
     rc = NeonHardwareFrameBeginLoad(*d\clearBgra, *d\loadColor)
   EndIf
@@ -2133,7 +2161,7 @@ Procedure.i avkBackendSubmitDraw(*payload)
   oldFormat = Neon_SurfaceFormat()
   oldRotation = Neon_SurfaceRotation()
 
-  rc = NeonHardwareRebindSurface(*first\targetBase, *first\width, *first\height, *first\pitch, *first\targetBytes, #V3D_OFMT_RGBA8, 0)
+  rc = avkV3dBindTarget(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch,@*first\targetLayout)
   If rc = #NEON_OK
     rc = NeonHardwareFrameBeginLoad(*first\clearBgra, *first\loadColor)
     If rc = #NEON_OK : began = 1 : EndIf

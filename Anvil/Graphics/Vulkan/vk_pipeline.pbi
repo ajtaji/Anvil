@@ -1511,8 +1511,8 @@ Procedure.i AnvilVkRenderPassCreate(device.i, *att.VkAttachmentDescription, *sub
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If (*att\format & $FFFFFFFF) <> #VK_FORMAT_B8G8R8A8_UNORM
-    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateRenderPass was given a colour attachment in a format this implementation does not render (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); the only attachment format Anvil implements is VK_FORMAT_B8G8R8A8_UNORM, which is the format the display scans.")
+  If avkColorAttachmentFormat(*att\format & $FFFFFFFF) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected backend cannot render into this attachment format.")
   EndIf
   If (*att\samples & $FFFFFFFF) <> #VK_SAMPLE_COUNT_1_BIT
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a multisampled colour attachment (Anvil code -20005, multisampling not implemented); the render target this backend configures has one sample per pixel and there is no resolve path.")
@@ -1691,6 +1691,9 @@ Procedure.i AnvilVkFramebufferCreate(device.i, renderPass.i, view.i, width.i, he
   img = avkImgSlot(avkIvImage[iv])
   If img = 0 Or img <> avkIvImgSlot[iv]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkCreateFramebuffer was given an image view whose image has since been destroyed or replaced (Anvil code -20004, stale image-view dependency); create a new view from the current live image first.")
+  EndIf
+  If avkImgFormat[img] <> avkRpFormat[rp]
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image format does not match the render pass attachment.")
   EndIf
   If width <> avkImgW[img] Or height <> avkImgH[img]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateFramebuffer was given a width or height that is not the attachment image's own extent (Anvil code -20001, framebuffer does not match its attachment); a smaller framebuffer over a larger image would render into part of it, and this backend renders the whole render target at one geometry.")
@@ -3303,7 +3306,7 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
   Wend
 EndProcedure
 
-Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
+Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i, indirectBuffer.i, indirectOffset.i)
   Define c.i
   Define p.i
   Define fb.i
@@ -3340,7 +3343,7 @@ Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstV
   ; A zero-vertex draw generates no work. In particular, it must not use
   ; the backend seam's one real-draw slot and make a following non-empty
   ; draw look like an unsupported second draw.
-  If vertexCount = 0 Or instanceCount = 0
+  If indirectBuffer = 0 And (vertexCount = 0 Or instanceCount = 0)
     ProcedureReturn
   EndIf
   p = avkPipeSlot(avkCbPipe[c])
@@ -3468,10 +3471,14 @@ Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstV
       ProcedureReturn
     EndIf
   EndIf
-  If avkRecordedDrawAppend(c, firstVertex, vertexCount, vx, vy, vw, vh, sx, sy, sw, sh, 0, 0, 0, instanceCount, firstInstance, 0) < 1
+  If avkRecordedDrawAppend(c, firstVertex, vertexCount, vx, vy, vw, vh, sx, sy, sw, sh, 0, 0, 0, instanceCount, firstInstance, 0, indirectBuffer, indirectOffset) < 1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdDraw exhausted the shared recorded-draw pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); no partial draw was linked. Reset or free command buffers that own older draws before recording more.")
     ProcedureReturn
   EndIf
+EndProcedure
+
+Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
+  avkRecordDraw(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance, 0, 0)
 EndProcedure
 
 Procedure AnvilVkCmdBindIndexBuffer(commandBuffer.i, buffer.i, offset.i, indexType.i)
@@ -3525,7 +3532,7 @@ EndProcedure
 ; remain application memory: submission preflight re-resolves and scans the
 ; live uint16/uint32 range before any fence, retain counter or backend job
 ; changes state.
-Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.i, firstInstance.i)
+Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.i, firstInstance.i, indirectBuffer.i, indirectOffset.i)
   Define c.i
   Define p.i
   Define fb.i
@@ -3560,7 +3567,7 @@ Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed was given a negative unsigned count or firstInstance (Anvil code -20001, invalid argument).")
     ProcedureReturn
   EndIf
-  If indexCount = 0 Or instanceCount = 0
+  If indirectBuffer = 0 And (indexCount = 0 Or instanceCount = 0)
     ProcedureReturn
   EndIf
   p = avkPipeSlot(avkCbPipe[c])
@@ -3683,8 +3690,40 @@ Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, 
       ProcedureReturn
     EndIf
   EndIf
-  If avkRecordedDrawAppend(c, firstIndex, indexCount, vx, vy, vw, vh, sx, sy, sw, sh, avkCbIndexBuf[c], avkCbIndexOffset[c], avkCbIndexType[c], instanceCount, firstInstance, vertexOffset) < 1
+  If avkRecordedDrawAppend(c, firstIndex, indexCount, vx, vy, vw, vh, sx, sy, sw, sh, avkCbIndexBuf[c], avkCbIndexOffset[c], avkCbIndexType[c], instanceCount, firstInstance, vertexOffset, indirectBuffer, indirectOffset) < 1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdDrawIndexed exhausted the shared recorded-draw pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); no partial draw was linked.")
+  EndIf
+EndProcedure
+
+Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.i, firstInstance.i)
+  avkRecordDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance, 0, 0)
+EndProcedure
+
+Procedure avkRecordIndirectDraw(commandBuffer.i, buffer.i, offset.i, drawCount.i, indexed.i)
+  Define c.i = avkCmdSlot(commandBuffer)
+  Define bytes.i = SizeOf(VkDrawIndirectCommand)
+  If c = 0 : avkFault(#ANVIL_VK_ERR_HANDLE, "Indirect draw requires a live command buffer.") : ProcedureReturn : EndIf
+  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING Or avkCbRpActive[c] = 0
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Indirect draws require a recording command buffer inside a render pass.") : ProcedureReturn
+  EndIf
+  If drawCount < 0 Or drawCount > 1
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"Indirect draw count exceeds maxDrawIndirectCount.") : ProcedureReturn
+  EndIf
+  If indexed : bytes = SizeOf(VkDrawIndexedIndirectCommand) : EndIf
+  If drawCount = 0
+    Define b.i = avkBufSlot(buffer)
+    If b = 0 Or avkBufDev[b] <> avkPoolDev[avkCmdPool[c]] Or avkBufBound[b] = 0 Or (avkBufUsage[b] & #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) = 0 Or (offset & 3) <> 0
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Indirect draw requires a bound INDIRECT_BUFFER and a four-byte-aligned offset.")
+    EndIf
+    ProcedureReturn
+  EndIf
+  If (offset & 3) <> 0 Or avkTransferBufferResolve(buffer,avkPoolDev[avkCmdPool[c]],#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,offset,bytes,0) = 0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Indirect draw parameters exceed the bound INDIRECT_BUFFER or its offset is unaligned.") : ProcedureReturn
+  EndIf
+  If indexed
+    avkRecordDrawIndexed(commandBuffer,0,0,0,0,0,buffer,offset)
+  Else
+    avkRecordDraw(commandBuffer,0,0,0,0,buffer,offset)
   EndIf
 EndProcedure
 
@@ -3702,6 +3741,12 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
   If avkCbRpActive[c] = 0
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdEndRenderPass was called outside a render pass (Anvil code -20004, no render pass is open); every vkCmdEndRenderPass matches one vkCmdBeginRenderPass.")
     ProcedureReturn
+  EndIf
+  If avkCbDrawCount[c] = 0
+    If avkOpAppend(c, #ANVIL_VK_OP_RENDER_CLEAR) = 0
+      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "The command pool cannot retain the render-pass attachment operation.")
+      ProcedureReturn
+    EndIf
   EndIf
   avkCbRpActive[c] = 0
   avkCbRpDone[c] = 1
@@ -3949,7 +3994,8 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\targetBytes = avkImgSize[img]
   avkDrawRecord\width = avkImgW[img]
   avkDrawRecord\height = avkImgH[img]
-  avkDrawRecord\pitch = avkImgPitch[img]
+  avkDrawRecord\pitch = avkTargetPitch(img)
+  avkTargetLayout(img,@avkDrawRecord\targetLayout)
   avkDrawRecord\clearBgra = avkCbClearWord[c]
   avkDrawRecord\loadColor = avkCbLoadColor[c]
   avkDrawRecord\bindingCount = avkPipeBindCount[p]
@@ -4050,7 +4096,7 @@ Procedure.i avkRenderClearPreflight(c.i)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a clear-only render pass with a stale or unbound colour image (Anvil code -20004, stale attachment); nothing was submitted.")
   EndIf
   base = AnvilVkImageAddress(image)
-  rc = avkBackendClearSupported(base, avkImgSize[img], avkImgW[img], avkImgH[img], avkImgPitch[img])
+  rc = avkBackendClearSupported(base, avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img))
   If rc <> #VK_SUCCESS
     ProcedureReturn avkFault(rc, "vkQueueSubmit found that the graphics backend cannot clear this render-pass attachment (backend refusal); nothing was submitted.")
   EndIf
@@ -4097,7 +4143,9 @@ Procedure.i avkRenderClearSubmit()
     ProcedureReturn -1
   EndIf
   img = avkRenderClearImage
-  ProcedureReturn avkBackendSubmitClear(avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img], avkImgSize[img], avkImgW[img], avkImgH[img], avkImgPitch[img], avkRenderClearWord, avkRenderClearLoadColor)
+  Define target.AnvilVkBackendTargetLayout
+  avkTargetLayout(img,@target)
+  ProcedureReturn avkBackendSubmitTargetClear(avkHeapBase + avkMemOffset[avkImgMemSlot[img]] + avkImgMemOffset[img], avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkRenderClearWord, avkRenderClearLoadColor,@target)
 EndProcedure
 
 Procedure.i avkFlightVertexIndex(draw.i, binding.i)
@@ -4128,8 +4176,11 @@ EndProcedure
 ; anything. This procedure only writes private staging. Every public lifetime
 ; counter, fence, semaphore, command state and backend job remains untouched
 ; until every generation-tagged handle in the list has resolved successfully.
-Procedure.i avkDrawListPreflight(c.i)
+Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
   Define sampleRefs.AnvilVkSampledImageReferences
+  Define visited.i, argumentBytes.i, argumentAddress.i
+  Define *args.VkDrawIndirectCommand
+  Define *indexedArgs.VkDrawIndexedIndirectCommand
   Define count.i
   Define draw.i
   Define slot.i
@@ -4169,6 +4220,7 @@ Procedure.i avkDrawListPreflight(c.i)
   Define view.i
   Define rc.i
 
+  PokeI(*resolvedCount,0)
   avkFlightDrawCount = 0
   avkFlightLedgerCommitted = 0
   avkFlightDrawPreparedCb = 0
@@ -4176,9 +4228,6 @@ Procedure.i avkDrawListPreflight(c.i)
   count = avkCbDrawCount[c]
   If count < 1 Or count > #ANVIL_VK_MAX_RECORDED_DRAWS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid recorded-draw count (Anvil code -20004, corrupt draw list); nothing was submitted.")
-  EndIf
-  If count > 1 And (avkBackendCaps() & #ANVIL_VK_CAP_DRAW_LIST) = 0
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit contains more than one draw but the active graphics backend does not advertise an atomic draw-list transaction (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. The backend must consume one closed list with one frame begin and end.")
   EndIf
   fb = avkFbSlot(avkCbFbHandle[c])
   If fb = 0 Or fb <> avkCbFb[c]
@@ -4201,12 +4250,14 @@ Procedure.i avkDrawListPreflight(c.i)
 
   slot = avkCbDrawHead[c]
   draw = 0
-  While draw < count
+  visited = 0
+  While visited < count
+    visited = visited + 1
     If slot < 1 Or slot > #ANVIL_VK_MAX_RECORDED_DRAWS
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded-draw link outside the bounded pool (Anvil code -20004, corrupt draw list); nothing was submitted.")
     EndIf
     nextSlot = avkRecordedDraw[slot]\next
-    If draw = count - 1
+    If visited = count
       If slot <> avkCbDrawTail[c] Or nextSlot <> 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded-draw tail or terminal link inconsistent with its count (Anvil code -20004, corrupt draw list); nothing was submitted.")
       EndIf
@@ -4236,7 +4287,8 @@ Procedure.i avkDrawListPreflight(c.i)
       avkFlightDraw[draw]\targetBase = avkHeapBase + avkMemOffset[mem] + avkImgMemOffset[img]
       avkFlightDraw[draw]\targetBytes = avkImgSize[img]
       avkFlightDraw[draw]\width = avkImgW[img] : avkFlightDraw[draw]\height = avkImgH[img]
-      avkFlightDraw[draw]\pitch = avkImgPitch[img]
+      avkFlightDraw[draw]\pitch = avkTargetPitch(img)
+      avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
       avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
       avkFlightDraw[draw]\bindingCount = 0 : avkFlightDraw[draw]\bindings = 0
@@ -4252,6 +4304,38 @@ Procedure.i avkDrawListPreflight(c.i)
     EndIf
     If avkRecordedDraw[slot]\kind <> #ANVIL_VK_RENDER_OP_DRAW
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an unknown ordered render operation (Anvil code -20004); nothing was submitted.")
+    EndIf
+
+    If avkRecordedDraw[slot]\indirectBuffer <> 0
+      argumentBytes = SizeOf(VkDrawIndirectCommand)
+      If avkRecordedDraw[slot]\indexBuffer <> 0 : argumentBytes = SizeOf(VkDrawIndexedIndirectCommand) : EndIf
+      If avkTransferBufferResolve(avkRecordedDraw[slot]\indirectBuffer,avkFbDev[fb],#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,avkRecordedDraw[slot]\indirectOffset,argumentBytes,@argumentAddress) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The indirect draw buffer or its recorded range is no longer valid.")
+      EndIf
+      *args = argumentAddress
+      avkFlightDraw[draw]\vertexCount = *args\vertexCount & $FFFFFFFF
+      avkFlightDraw[draw]\instanceCount = *args\instanceCount & $FFFFFFFF
+      If avkFlightDraw[draw]\vertexCount = 0 Or avkFlightDraw[draw]\instanceCount = 0
+        slot = nextSlot : Continue
+      EndIf
+      avkFlightDraw[draw]\firstVertex = *args\firstVertex & $FFFFFFFF
+      If avkRecordedDraw[slot]\indexBuffer <> 0
+        *indexedArgs = argumentAddress
+        avkFlightDraw[draw]\baseVertex = *indexedArgs\vertexOffset
+        avkFlightDraw[draw]\firstInstance = *indexedArgs\firstInstance & $FFFFFFFF
+      Else
+        avkFlightDraw[draw]\baseVertex = 0
+        avkFlightDraw[draw]\firstInstance = *args\firstInstance & $FFFFFFFF
+      EndIf
+      If avkFlightDraw[draw]\firstInstance <> 0
+        ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"Nonzero firstInstance requires drawIndirectFirstInstance.")
+      EndIf
+    Else
+      avkFlightDraw[draw]\vertexCount = avkRecordedDraw[slot]\vertexCount
+      avkFlightDraw[draw]\firstVertex = avkRecordedDraw[slot]\firstVertex
+      avkFlightDraw[draw]\instanceCount = avkRecordedDraw[slot]\instanceCount
+      avkFlightDraw[draw]\firstInstance = avkRecordedDraw[slot]\firstInstance
+      avkFlightDraw[draw]\baseVertex = avkRecordedDraw[slot]\baseVertex
     EndIf
 
     p = avkPipeSlot(avkRecordedDraw[slot]\pipeline)
@@ -4293,17 +4377,13 @@ Procedure.i avkDrawListPreflight(c.i)
     avkFlightDraw[draw]\targetBytes = avkImgSize[img]
     avkFlightDraw[draw]\width = avkImgW[img]
     avkFlightDraw[draw]\height = avkImgH[img]
-    avkFlightDraw[draw]\pitch = avkImgPitch[img]
+    avkFlightDraw[draw]\pitch = avkTargetPitch(img)
+    avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
     avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]
     avkFlightDraw[draw]\bindingCount = avkPipeBindCount[p]
     baseIdx = draw * #ANVIL_VK_MAX_BINDINGS
     avkFlightDraw[draw]\bindings = @avkFlightBinding[baseIdx]
-    avkFlightDraw[draw]\vertexCount = avkRecordedDraw[slot]\vertexCount
-    avkFlightDraw[draw]\firstVertex = avkRecordedDraw[slot]\firstVertex
-    avkFlightDraw[draw]\instanceCount = avkRecordedDraw[slot]\instanceCount
-    avkFlightDraw[draw]\firstInstance = avkRecordedDraw[slot]\firstInstance
-    avkFlightDraw[draw]\baseVertex = avkRecordedDraw[slot]\baseVertex
     avkFlightDraw[draw]\indexBase = 0
     avkFlightDraw[draw]\indexBytes = 0
     avkFlightDraw[draw]\indexType = 0
@@ -4345,24 +4425,24 @@ Procedure.i avkDrawListPreflight(c.i)
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded index bind offset misaligned or outside its live buffer (Anvil code -20004, stale index range); nothing was submitted.")
       EndIf
       available = avkBufSize[b] - avkRecordedDraw[slot]\indexOffset
-      If avkRecordedDraw[slot]\firstVertex > (available / indexBytes) Or avkRecordedDraw[slot]\vertexCount > ((available / indexBytes) - avkRecordedDraw[slot]\firstVertex)
+      If avkFlightDraw[draw]\firstVertex > (available / indexBytes) Or avkFlightDraw[draw]\vertexCount > ((available / indexBytes) - avkFlightDraw[draw]\firstVertex)
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded index range outside its live buffer (Anvil code -20004, stale index range); nothing was submitted.")
       EndIf
       indexMem = avkBufMemSlot[b]
       indexAddress = avkHeapBase + avkMemOffset[indexMem] + avkBufMemOffset[b] + avkRecordedDraw[slot]\indexOffset
       maxVertex = 0
-      indexCursor = indexAddress + (avkRecordedDraw[slot]\firstVertex * indexBytes)
-      indexRemaining = avkRecordedDraw[slot]\vertexCount
+      indexCursor = indexAddress + (avkFlightDraw[draw]\firstVertex * indexBytes)
+      indexRemaining = avkFlightDraw[draw]\vertexCount
       ; The selected span was checked above. Read two indices per load and
       ; keep the type branch outside the loop; the odd tail reads one element.
-      If avkRecordedDraw[slot]\baseVertex <> 0
+      If avkFlightDraw[draw]\baseVertex <> 0
         While indexRemaining > 0
           If indexBytes = 2
             indexValue = PeekU(indexCursor) & $FFFF
           Else
             indexValue = PeekL(indexCursor) & $FFFFFFFF
           EndIf
-          indexValue = indexValue + avkRecordedDraw[slot]\baseVertex
+          indexValue = indexValue + avkFlightDraw[draw]\baseVertex
           If indexValue < 0 Or indexValue > $FFFFFFFF
             ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an indexed vertex outside the supported vertex range after applying the signed base vertex.")
           EndIf
@@ -4431,10 +4511,10 @@ Procedure.i avkDrawListPreflight(c.i)
       avkFlightDraw[draw]\indexType = avkRecordedDraw[slot]\indexType
       avkFlightDraw[draw]\maxVertex = maxVertex
     Else
-      If (avkRecordedDraw[slot]\vertexCount - 1) > ($FFFFFFFF - avkRecordedDraw[slot]\firstVertex)
+      If (avkFlightDraw[draw]\vertexCount - 1) > ($FFFFFFFF - avkFlightDraw[draw]\firstVertex)
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded non-indexed vertex range that overflows uint32 (Anvil code -20004, corrupt vertex range); nothing was submitted.")
       EndIf
-      maxVertex = avkRecordedDraw[slot]\firstVertex + avkRecordedDraw[slot]\vertexCount - 1
+      maxVertex = avkFlightDraw[draw]\firstVertex + avkFlightDraw[draw]\vertexCount - 1
       avkFlightDraw[draw]\maxVertex = maxVertex
     EndIf
 
@@ -4452,7 +4532,7 @@ Procedure.i avkDrawListPreflight(c.i)
       available = avkBufSize[b] - avkRecordedDraw[slot]\vertexOffset[k]
       maxInput = maxVertex
       If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
-        maxInput = avkRecordedDraw[slot]\firstInstance + avkRecordedDraw[slot]\instanceCount - 1
+        maxInput = avkFlightDraw[draw]\firstInstance + avkFlightDraw[draw]\instanceCount - 1
       EndIf
       If available < stride Or maxInput > ((available / stride) - 1)
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded vertex range outside its live buffer (Anvil code -20004, stale vertex range); nothing was submitted.")
@@ -4518,12 +4598,17 @@ Procedure.i avkDrawListPreflight(c.i)
     draw = draw + 1
   Wend
 
+  If draw = 0 : ProcedureReturn avkRenderClearPreflight(c) : EndIf
+  If draw > 1 And (avkBackendCaps() & #ANVIL_VK_CAP_DRAW_LIST) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit contains more than one draw but the active graphics backend does not advertise an atomic draw-list transaction (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. The backend must consume one closed list with one frame begin and end.")
+  EndIf
   rc = avkBackendDrawSupported(avkFlightDraw[0]\targetBase, avkFlightDraw[0]\targetBytes, avkFlightDraw[0]\width, avkFlightDraw[0]\height, avkFlightDraw[0]\pitch)
   If rc <> #VK_SUCCESS
     ProcedureReturn avkFault(rc, "the graphics backend cannot render the closed draw list into this attachment (VkResult or Anvil code in AnvilVkFaultCode(); nothing was submitted).")
   EndIf
-  avkFlightDrawCount = count
-  avkFlightDrawList\drawCount = count
+  PokeI(*resolvedCount,draw)
+  avkFlightDrawCount = draw
+  avkFlightDrawList\drawCount = draw
   avkFlightDrawList\draws = @avkFlightDraw[0]
   avkFlightDrawPreparedCb = c
   ProcedureReturn #ANVIL_VK_OK

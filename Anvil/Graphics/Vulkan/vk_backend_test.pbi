@@ -711,6 +711,11 @@ Procedure.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, lo
   ProcedureReturn #ANVIL_VK_JOB_DONE
 EndProcedure
 
+Procedure.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
+  If *target\memoryFormat <> 0 Or *target\swapRedBlue <> 0 : ProcedureReturn -1 : EndIf
+  ProcedureReturn avkBackendSubmitClear(base,bytes,w,h,pitch,bgra,loadColor)
+EndProcedure
+
 Procedure.i avkBackendSubmitBufferCopy(source.i, destination.i, bytes.i)
   Define i.i
   If source = 0 Or destination = 0 Or bytes < 1 : ProcedureReturn -1 : EndIf

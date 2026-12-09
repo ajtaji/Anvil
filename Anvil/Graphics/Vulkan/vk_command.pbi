@@ -77,6 +77,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   pushWord.l[4]
   instanceCount.i
   firstInstance.i
+  indirectBuffer.i
+  indirectOffset.i
 EndStructure
 
 #ANVIL_VK_OP_NONE = 0
@@ -92,6 +94,7 @@ EndStructure
 #ANVIL_VK_OP_COPY_IMAGE_BUFFER = 10
 #ANVIL_VK_OP_DISPATCH = 11
 #ANVIL_VK_OP_BLIT_IMAGE = 12
+#ANVIL_VK_OP_RENDER_CLEAR = 13
 Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
 ; It reuses the existing buffer-barrier op so normal in-flight retention applies.
@@ -243,7 +246,7 @@ Global avkRecordedDrawFreeHead.i = 0
 Global avkRecordedDrawFreeCount.i = 0
 Global avkRecordedDrawPoolReady.i = 0
 
-Declare.i avkDrawListPreflight(c.i)
+Declare.i avkDrawListPreflight(c.i, *resolvedCount)
 Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
@@ -309,14 +312,14 @@ EndProcedure
 ; non-empty draw. Returns its positive slot, zero for a zero-vertex or
 ; zero-instance no-op, or -1 when the aggregate pool refuses the draw. No pool or
 ; command-buffer field changes on either non-success path.
-Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i, viewportY.i, viewportW.i, viewportH.i, scissorX.i, scissorY.i, scissorW.i, scissorH.i, indexBuffer.i, indexOffset.i, indexType.i, instanceCount.i, firstInstance.i, baseVertex.i)
+Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i, viewportY.i, viewportW.i, viewportH.i, scissorX.i, scissorY.i, scissorW.i, scissorH.i, indexBuffer.i, indexOffset.i, indexType.i, instanceCount.i, firstInstance.i, baseVertex.i, indirectBuffer.i, indirectOffset.i)
   Define s.i
   Define nextFree.i
   Define k.i
   If c < 1 Or c > #ANVIL_VK_MAX_COMMAND_BUFFERS Or vertexCount < 0 Or firstVertex < 0 Or instanceCount < 0 Or firstInstance < 0
     ProcedureReturn -1
   EndIf
-  If vertexCount = 0 Or instanceCount = 0 : ProcedureReturn 0 : EndIf
+  If indirectBuffer = 0 And (vertexCount = 0 Or instanceCount = 0) : ProcedureReturn 0 : EndIf
   avkRecordedDrawPoolInit()
   If avkCbDrawCount[c] < 0 Or avkCbDrawCount[c] >= #ANVIL_VK_MAX_RECORDED_DRAWS
     ProcedureReturn -1
@@ -344,6 +347,8 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\indexOffset = indexOffset
   avkRecordedDraw[s]\indexType = indexType
   avkRecordedDraw[s]\baseVertex = baseVertex
+  avkRecordedDraw[s]\indirectBuffer = indirectBuffer
+  avkRecordedDraw[s]\indirectOffset = indirectOffset
   avkRecordedDraw[s]\pushBytes = 0
   If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
     avkRecordedDraw[s]\pushBytes = #ANVIL_VK_PUSH_BYTES
@@ -397,6 +402,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, x.i, y.i, w.i, h.i, bgra.i)
   nextFree = avkRecordedDraw[s]\next
   avkRecordedDraw[s]\next = 0
   avkRecordedDraw[s]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT
+  avkRecordedDraw[s]\indirectBuffer = 0 : avkRecordedDraw[s]\indirectOffset = 0
   avkRecordedDraw[s]\pipeline = 0 : avkRecordedDraw[s]\descriptorSet = 0
   avkRecordedDraw[s]\firstVertex = 0 : avkRecordedDraw[s]\vertexCount = 0
   avkRecordedDraw[s]\instanceCount = 0 : avkRecordedDraw[s]\firstInstance = 0 : avkRecordedDraw[s]\baseVertex = 0
@@ -474,6 +480,7 @@ EndProcedure
 
 ; The single outstanding submission.
 Global avkFlightActive.i = 0
+Global avkFlightNextClearOp.i
 Global avkFlightCb.i = 0
 Global avkFlightFence.i = 0
 Global avkFlightSemaphoreReservation.i = 0
@@ -2031,7 +2038,7 @@ EndProcedure
 
 Procedure.i avkStagesKnown(mask.i)
   If mask = 0 : ProcedureReturn 0 : EndIf
-  If (mask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT))) <> 0
+  If (mask & (~(#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT))) <> 0
     ProcedureReturn 0
   EndIf
   ProcedureReturn 1
@@ -2176,7 +2183,7 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     ProcedureReturn
   EndIf
   If avkStagesKnown(srcStageMask) = 0 Or avkStagesKnown(dstStageMask) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a pipeline stage this implementation does not have (Anvil code -20005, unsupported stage); the stages Anvil tracks are TOP_OF_PIPE, VERTEX_INPUT, VERTEX_SHADER, FRAGMENT_SHADER, COLOR_ATTACHMENT_OUTPUT, TRANSFER, BOTTOM_OF_PIPE, HOST and ALL_COMMANDS.")
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a pipeline stage this implementation does not have (Anvil code -20005, unsupported stage); both scopes must name stages supported by this queue.")
     ProcedureReturn
   EndIf
   If avkAccessKnown(srcAccessMask) = 0 Or avkAccessKnown(dstAccessMask) = 0
@@ -2266,8 +2273,8 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearColorImage was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdClearColorImage was called on a command buffer that is not recording (Anvil code -20004, wrong command buffer state); call vkBeginCommandBuffer first.")
+  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING Or avkCbRpActive[c] <> 0
+    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdClearColorImage requires a recording command buffer outside a render pass.")
     ProcedureReturn
   EndIf
   s = avkImgSlot(image)
@@ -2301,7 +2308,10 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
   EndIf
   ; The backend has to be able to run it. Asking now, at record time,
   ; means an unsupported clear never reaches a queue at all.
-  If avkBackendClearSupported(AnvilVkImageAddress(image), avkImgSize[s], avkImgW[s], avkImgH[s], avkImgPitch[s]) <> #VK_SUCCESS
+  If avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) = 0
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The selected backend cannot clear tiled images.") : ProcedureReturn
+  EndIf
+  If avkBackendClearSupported(AnvilVkImageAddress(image), avkImgSize[s], avkImgW[s], avkImgH[s], avkTargetPitch(s)) <> #VK_SUCCESS
     avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "the graphics backend cannot clear an image of this size (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); the command buffer is now invalid. Create the image with an extent and row pitch supported by the selected backend.")
     ProcedureReturn
   EndIf
@@ -2340,9 +2350,23 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  SUBMISSION
 ; ----------------------------------------------------------------------
+Procedure avkIndirectDrawReferences(c.i, delta.i)
+  Define slot.i = avkCbDrawHead[c]
+  Define b.i
+  While slot <> 0
+    If avkRecordedDraw[slot]\indirectBuffer <> 0
+      b = avkBufSlot(avkRecordedDraw[slot]\indirectBuffer)
+      avkBufInFlight[b] = avkBufInFlight[b] + delta
+      avkMemInFlight[avkBufMemSlot[b]] = avkMemInFlight[avkBufMemSlot[b]] + delta
+    EndIf
+    slot = avkRecordedDraw[slot]\next
+  Wend
+EndProcedure
+
 Procedure avkFlightRetain(c.i)
   Define k.i
   Define s.i
+  avkIndirectDrawReferences(c, 1)
   k = 0
   While k < avkCbRefCount[c]
     s = avkRefSlot[avkRefIndex(c, k)]
@@ -2355,6 +2379,7 @@ EndProcedure
 Procedure avkFlightReleaseRefs(c.i)
   Define k.i
   Define s.i
+  avkIndirectDrawReferences(c, -1)
   avkDrawListRelease(c)
   avkRenderClearRelease()
   avkCopyBufferRelease(c)
@@ -2440,10 +2465,42 @@ Procedure avkFlightComplete(ok.i)
   If avkFlightFence <> 0 : avkFenceSignal(avkFlightFence) : EndIf
   avkFlightActive = 0
   avkFlightCb = 0
+  avkFlightNextClearOp = 0
   avkFlightFence = 0
   avkFlightSemaphoreReservation = 0
   avkFlightBackendAttempted = 0
   avkCompleteCount = avkCompleteCount + 1
+EndProcedure
+
+; All resources have been validated and retained before entering this list.
+; A pending job keeps the cursor and the fence until the backend completes.
+Procedure.i avkFlightSubmitClears()
+  Define op.i, img.i, job.i, layout.AnvilVkBackendTargetLayout
+  While avkFlightNextClearOp <> 0
+    op = avkFlightNextClearOp
+    avkFlightNextClearOp = avkOpNext[op]
+    Select avkOpKind[op]
+      Case #ANVIL_VK_OP_CLEAR_COLOR
+        img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
+        avkTargetLayout(img, @layout)
+        ; The transfer payload already has destination channel order.
+        layout\swapRedBlue = 0
+        job = avkBackendSubmitTargetClear(AnvilVkImageAddress(avkRefImage[avkRefIndex(avkFlightCb, avkOpRef[op])]), avkImgSize[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), avkOpColor[op], 0, @layout)
+      Case #ANVIL_VK_OP_RENDER_CLEAR
+        job = avkRenderClearSubmit()
+      Default
+        ; Image and memory dependencies require no separate job on this queue.
+        job = #ANVIL_VK_JOB_DONE
+    EndSelect
+    If job = #ANVIL_VK_JOB_PENDING : ProcedureReturn #VK_SUCCESS : EndIf
+    If job <> #ANVIL_VK_JOB_DONE
+      avkFlightBackendAttempted = 1
+      avkFlightComplete(0)
+      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "The graphics backend failed while executing a recorded clear.")
+    EndIf
+  Wend
+  avkFlightComplete(1)
+  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 ; Undo only an explicitly unlaunched draw admission. No image layouts,
@@ -2682,7 +2739,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define f.i
   Define o.i
   Define job.i
-  Define clears.i
+  Define clears.i, resolvedDraws.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -2728,7 +2785,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define otherRows.i
   Define bufferCopies.i
   Define privateComputeBarrier.i
-  Define colour.i
   Define target.i
   Define sourceBase.i
   Define destinationBase.i
@@ -2788,9 +2844,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     EndIf
     k = k + 1
   Wend
-  ; Exactly one clear is what this backend seam carries. A command buffer
-  ; with none is legal and does nothing; one with two is refused, because
-  ; running only the first would be a silent wrong answer.
   clears = 0
   copies = 0
   copyOp = 0
@@ -2816,14 +2869,14 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   readbackGroups = 0
   bufferCopies = 0
   privateComputeBarrier = 0
-  colour = 0
   target = 0
   o = avkCbOpHead[c]
   While o <> 0
     If avkOpKind[o] = #ANVIL_VK_OP_CLEAR_COLOR
       clears = clears + 1
-      colour = avkOpColor[o]
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
+      job = avkBackendClearSupported(AnvilVkImageAddress(avkRefImage[avkRefIndex(c, avkOpRef[o])]), avkImgSize[target], avkImgW[target], avkImgH[target], avkTargetPitch(target))
+      If job <> #VK_SUCCESS : ProcedureReturn avkFault(job, "The backend cannot clear a recorded transfer destination.") : EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE
       copies = copies + 1
       If avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_RECT_TAG Or avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_MICRO_TAG Or avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_GRID_TAG Or avkOpDstOffset[o] = #ANVIL_VK_BUFFER_TILED_GRID_4X4_TAG
@@ -2991,9 +3044,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     Wend
   EndIf
   If blits And (clears Or avkCbDrawCount[c] Or avkCbRpDone[c]) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This backend executes blits in transfer command buffers.") : EndIf
-  If clears > 1
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given a command buffer holding more than one clear (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. This slice lowers one clear per submission, so record one clear per command buffer until the backend carries a command list.")
-  EndIf
   If copies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
@@ -3016,7 +3066,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a buffer transfer or fill with a clear in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit these jobs separately.")
   EndIf
   If avkCbRpDone[c] <> 0 And avkCbDrawCount[c] = 0
-    If clears > 0 Or copies > 0 Or imageCopies > 0 Or readbacks > 0 Or bufferCopies > 0
+    If copies > 0 Or imageCopies > 0 Or readbacks > 0 Or bufferCopies > 0
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a render-pass clear with a separate transfer in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit the jobs in separate command buffers.")
     EndIf
     job = avkRenderClearPreflight(c)
@@ -3026,7 +3076,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   ; changes command/fence/resource state. A stale object is an application
   ; state error, not a device loss discovered after the flight has begun.
   If avkCbDrawCount[c] > 0
-    job = avkDrawListPreflight(c)
+    job = avkDrawListPreflight(c, @resolvedDraws)
     If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
   EndIf
   If copies > 0
@@ -3541,7 +3591,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkRenderClearRetain(c)
   avkCopyBufferRetain(c)
   avkSubmitCount = avkSubmitCount + 1
-  If avkCbDrawCount[c] > 0
+  If resolvedDraws > 0
     avkBackendRefusalCode = 0
     job = avkDrawListSubmit()
     If job = #ANVIL_VK_JOB_REFUSED And avkBackendRefusalCode < 0
@@ -3561,6 +3611,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       avkFlightComplete(1)
     EndIf
     ProcedureReturn #VK_SUCCESS
+  EndIf
+  If clears > 0
+    avkFlightNextClearOp = avkCbOpHead[c]
+    ProcedureReturn avkFlightSubmitClears()
   EndIf
   If avkCbRpDone[c] <> 0
     job = avkRenderClearSubmit()
@@ -3870,23 +3924,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     avkFlightComplete(1)
     ProcedureReturn #VK_SUCCESS
   EndIf
-  If clears = 0
-    ; Barriers alone. There is nothing for the device to do, so the
-    ; submission completes here rather than being handed to a backend
-    ; that would have to invent work to report.
-    avkFlightComplete(1)
-    ProcedureReturn #VK_SUCCESS
-  EndIf
-  job = avkBackendSubmitClear(avkHeapBase + avkMemOffset[avkImgMemSlot[target]] + avkImgMemOffset[target], avkImgSize[target], avkImgW[target], avkImgH[target], avkImgPitch[target], colour, 0)
-  If job < 0
-    avkFlightBackendAttempted = 1
-    avkFlightComplete(0)
-    avkFault(#VK_ERROR_DEVICE_LOST, "the graphics device failed while executing a clear (VkResult -4, VK_ERROR_DEVICE_LOST). Check AnvilVkBackendNativeError() before retrying; a Pi4 flight may remain quarantined until completion is proven.")
-    ProcedureReturn #VK_ERROR_DEVICE_LOST
-  EndIf
-  If job = #ANVIL_VK_JOB_DONE
-    avkFlightComplete(1)
-  EndIf
+  ; A submission containing only barriers is complete after validation.
+  avkFlightComplete(1)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -3929,6 +3968,10 @@ Procedure.i avkFlightPoll()
     ProcedureReturn -1
   EndIf
   If r = 0 : ProcedureReturn 0 : EndIf
+  If avkFlightNextClearOp <> 0
+    If avkFlightSubmitClears() <> #VK_SUCCESS : ProcedureReturn -1 : EndIf
+    ProcedureReturn Bool(avkFlightActive = 0)
+  EndIf
   avkFlightComplete(1)
   ProcedureReturn 1
 EndProcedure
