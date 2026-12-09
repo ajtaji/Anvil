@@ -150,7 +150,7 @@ def validate(candidate: str, command: str, backend: str, neon: str) -> list[str]
     if not clear or any(token not in clear for token in backend_checks):
         errors.append("current backend clear acceptance predicates changed")
 
-    command_body = procedure(command, "AnvilVkCmdClearColorImage")
+    command_body = procedure(command, "avkRecordColorClearRanges")
     if not command_body or "avkBackendClearSupported(AnvilVkImageAddress(image)" not in command_body:
         errors.append("recording does not use the current backend clear gate")
 

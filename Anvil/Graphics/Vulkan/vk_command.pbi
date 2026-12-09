@@ -2507,35 +2507,20 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   avkOpColor[o] = 0
 EndProcedure
 
-; vkCmdClearColorImage over the whole of one image. Void, as the real
-; command is. `r`, `g`, `b` and `a` are the caller's binary32 BIT
-; PATTERNS in VkClearColorValue's R, G, B, A order - not packed bytes.
-Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, *pRange.VkImageSubresourceRange)
-  Define c.i
-  Define s.i
-  Define k.i
-  Define o.i
-  Define red.i
-  Define green.i
-  Define blue.i
-  Define alpha.i
-  Define aspectMask.i
-  Define baseMip.i
-  Define levelCount.i
-  Define baseLayer.i
-  Define layerCount.i
-  If *pColor = 0 Or *pRange = 0
-    avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage was given a null clear value or a null subresource range (Anvil code -20001, invalid argument); nothing was recorded.")
+; vkCmdClearColorImage for any sequence of layer ranges in the supported mip.
+; Clear colors are binary32 bit patterns or raw integers, depending on format.
+Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
+  Define c.i = avkCmdSlot(commandBuffer), s.i, i.i, layer.i, layers.i
+  Define k.i, op.i, active.i, color.i, red.i, green.i, blue.i, alpha.i
+  Define baseLayer.i, layerCount.i, levelCount.i
+  Define *range.VkImageSubresourceRange
+  Protected Dim layerEdges.i[#ANVIL_VK_MAX_COLOR_LAYERS + 1]
+  If c = 0
+    avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearColorImage requires a live command buffer.")
     ProcedureReturn
   EndIf
-  aspectMask = *pRange\aspectMask & $FFFFFFFF
-  baseMip = *pRange\baseMipLevel & $FFFFFFFF
-  levelCount = *pRange\levelCount & $FFFFFFFF
-  baseLayer = *pRange\baseArrayLayer & $FFFFFFFF
-  layerCount = *pRange\layerCount & $FFFFFFFF
-  c = avkCmdSlot(commandBuffer)
-  If c = 0
-    avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearColorImage was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
+  If *pColor = 0 Or *pRanges = 0 Or rangeCount < 1 Or rangeCount > $FFFFFFFF
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage requires a clear value and at least one subresource range.")
     ProcedureReturn
   EndIf
   If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING Or avkCbRpActive[c] <> 0
@@ -2563,61 +2548,85 @@ Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage was told the image is in a layout it may not be cleared in (Anvil code -20001, wrong layout); outside a render pass the specification permits only VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL and VK_IMAGE_LAYOUT_GENERAL. Record a vkCmdPipelineBarrier into that layout first, and then use the layout the image is actually in.")
     ProcedureReturn
   EndIf
-  If aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[s]) <> #VK_IMAGE_ASPECT_COLOR_BIT
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage was given a subresource aspect other than colour (Anvil code -20001, wrong aspect); a colour clear names VK_IMAGE_ASPECT_COLOR_BIT and nothing else.")
+  If avkImageAspect(avkImgFormat[s]) <> #VK_IMAGE_ASPECT_COLOR_BIT
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage requires a color format.")
     ProcedureReturn
   EndIf
-  If layerCount=#VK_REMAINING_ARRAY_LAYERS : layerCount=avkImgLayers[s]-baseLayer : EndIf
-  If baseMip<>0 Or (levelCount<>1 And levelCount<>#VK_REMAINING_MIP_LEVELS) Or baseLayer>=avkImgLayers[s] Or layerCount<1 Or layerCount>avkImgLayers[s]-baseLayer
-    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The subresource range exceeds the image mip or layer count.")
-    ProcedureReturn
-  EndIf
+  ; Mark range boundaries first. Overlapping ranges name the same color, so
+  ; their union can be recorded without issuing duplicate clears.
+  layers = avkImgLayers[s]
+  For i = 0 To rangeCount - 1
+    *range = *pRanges + i * SizeOf(VkImageSubresourceRange)
+    baseLayer = *range\baseArrayLayer & $FFFFFFFF
+    layerCount = *range\layerCount & $FFFFFFFF
+    levelCount = *range\levelCount & $FFFFFFFF
+    If layerCount = #VK_REMAINING_ARRAY_LAYERS : layerCount = layers - baseLayer : EndIf
+    If *range\aspectMask <> #VK_IMAGE_ASPECT_COLOR_BIT Or *range\baseMipLevel <> 0 Or (levelCount <> 1 And levelCount <> #VK_REMAINING_MIP_LEVELS) Or baseLayer >= layers Or layerCount < 1 Or layerCount > layers - baseLayer
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The color clear subresource range exceeds the image aspect, mip or layer count.")
+      ProcedureReturn
+    EndIf
+    layerEdges[baseLayer] = layerEdges[baseLayer] + 1
+    layerEdges[baseLayer + layerCount] = layerEdges[baseLayer + layerCount] - 1
+  Next
   ; The backend has to be able to run it. Asking now, at record time,
   ; means an unsupported clear never reaches a queue at all.
   If avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) = 0
     avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The selected backend cannot clear tiled images.") : ProcedureReturn
   EndIf
-  If avkBackendClearSupported(AnvilVkImageAddress(image)+baseLayer*avkImgLayerStride[s], avkImgLayerBytes[s], avkImgW[s], avkImgH[s], avkTargetPitch(s)) <> #VK_SUCCESS
-    avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "the graphics backend cannot clear an image of this size (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); the command buffer is now invalid. Create the image with an extent and row pitch supported by the selected backend.")
-    ProcedureReturn
-  EndIf
-  Define layer.i, firstRef.i
-  For layer=baseLayer To baseLayer+layerCount-1
-    k = avkCbLayerRef(c,image,s,layer)
-    If k < 0
-      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer has exhausted its image reference storage.")
-      ProcedureReturn
-    EndIf
-    If avkRefClaim(c, k, imageLayout) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdClearColorImage claims the image is in a layout that earlier commands in this same command buffer did not leave it in (Anvil code -20004, layout mismatch); the imageLayout argument must be the layout the image is actually in at that point in the recording.")
-      ProcedureReturn
-    EndIf
-    If layer = baseLayer : firstRef = k : EndIf
-  Next
-  o = avkOpAppend(c, #ANVIL_VK_OP_CLEAR_COLOR)
-  If o = 0
-    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool ran out of recorded-command storage (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer is now invalid. Reset command buffers that are no longer needed, or record fewer commands per buffer.")
-    ProcedureReturn
-  EndIf
-  avkOpRef[o] = firstRef
-  avkOpClearLayerCount[o] = layerCount
-  avkOpOldLayout[o] = imageLayout
-  avkOpNewLayout[o] = imageLayout
   If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
-    avkOpColor[o]=avkU32(*pColor)
+    color=avkU32(*pColor)
   ElseIf avkRgba8Integer(avkImgFormat[s])
-    avkOpColor[o]=avkPackRgba8Integer(*pColor)
+    color=avkPackRgba8Integer(*pColor)
   Else
     red = avkUnorm8FromF32Bits(avkU32(*pColor))
     green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
     blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
     alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
     If avkImageStorageFormat(avkImgFormat[s]) = #VK_FORMAT_R8G8B8A8_UNORM
-      avkOpColor[o]=(alpha<<24) | (blue<<16) | (green<<8) | red
+      color=(alpha<<24) | (blue<<16) | (green<<8) | red
     Else
-      avkOpColor[o]=(alpha<<24) | (red<<16) | (green<<8) | blue
+      color=(alpha<<24) | (red<<16) | (green<<8) | blue
     EndIf
   EndIf
+  For layer = 0 To layers - 1
+    active = active + layerEdges[layer]
+    If active = 0
+      op = 0
+      Continue
+    EndIf
+    If op = 0
+      If avkBackendClearSupported(AnvilVkImageAddress(image) + layer * avkImgLayerStride[s], avkImgLayerBytes[s], avkImgW[s], avkImgH[s], avkTargetPitch(s)) <> #VK_SUCCESS
+        avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "The graphics backend cannot clear the selected image subresources.")
+        ProcedureReturn
+      EndIf
+    EndIf
+    k = avkCbLayerRef(c, image, s, layer)
+    If k < 0
+      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "The command buffer has exhausted its image reference storage.")
+      ProcedureReturn
+    EndIf
+    If avkRefClaim(c, k, imageLayout) = 0
+      avkCbFail(c, #ANVIL_VK_ERR_STATE, "The color clear layout disagrees with the current layout of a selected layer.")
+      ProcedureReturn
+    EndIf
+    If op = 0
+      op = avkOpAppend(c, #ANVIL_VK_OP_CLEAR_COLOR)
+      If op = 0
+        avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "The command pool has exhausted its recorded-command storage.")
+        ProcedureReturn
+      EndIf
+      avkOpRef[op] = k
+      avkOpClearLayerCount[op] = 0
+      avkOpOldLayout[op] = imageLayout
+      avkOpNewLayout[op] = imageLayout
+      avkOpColor[op] = color
+    EndIf
+    avkOpClearLayerCount[op] = avkOpClearLayerCount[op] + 1
+  Next
+EndProcedure
+
+Procedure AnvilVkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, *pRange.VkImageSubresourceRange)
+  avkRecordColorClearRanges(commandBuffer, image, imageLayout, *pColor, 1, *pRange)
 EndProcedure
 
 Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)

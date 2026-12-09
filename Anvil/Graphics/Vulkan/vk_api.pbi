@@ -1113,21 +1113,7 @@ Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *
 EndProcedure
 
 Procedure vkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
-  Define c.i
-  c = avkCmdSlot(commandBuffer)
-  If c = 0
-    avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdClearColorImage was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
-    ProcedureReturn
-  EndIf
-  If *pColor = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage was given a null pColor (Anvil code -20001, invalid argument); a clear needs a VkClearColorValue to clear to.")
-    ProcedureReturn
-  EndIf
-  If rangeCount <> 1 Or *pRanges = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearColorImage was given a number of subresource ranges other than one (Anvil code -20005, multi-range clears not implemented); clearing only the first range would leave the rest silently untouched, so the whole command is refused.")
-    ProcedureReturn
-  EndIf
-  AnvilVkCmdClearColorImage(commandBuffer, image, imageLayout, *pColor, *pRanges)
+  avkRecordColorClearRanges(commandBuffer, image, imageLayout, *pColor, rangeCount, *pRanges)
 EndProcedure
 
 ; Exact core Vulkan 1.0 signature. Linear BGRA8 accepts a bounded region

@@ -7,6 +7,15 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Color image clear ranges
+
+The public clear command accepts overlapping and disjoint ranges for the
+currently supported mip, including the remaining-level and remaining-layer
+constants. A physical Pi 4 run checked 31,850 texels across seven-layer
+linear RGBA8 and optimal BGRA8 images. Five layers per image cleared on
+V3D. The other layers and guard words kept their original contents.
+[Physical report](evidence/pi4-color-clear-ranges-20261209/)
+
 ## Static storage-buffer bounds
 
 SPIR-V compute stores with fixed offsets now discard individual out-of-range

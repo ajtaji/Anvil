@@ -371,6 +371,82 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
   ProcedureReturn 0
 EndProcedure
 
+; Exercise an unsorted range array with a gap, overlap and a remaining tail.
+Procedure.i checkLayerClears(device.i, queue.i, cmd.i, fence.i)
+  Protected target.AnvilVkBlitImage, plan.AvkV3dTexturePlan, layout.VkSubresourceLayout
+  Protected sub.VkImageSubresource, begin.VkCommandBufferBeginInfo, submit.VkSubmitInfo
+  Protected Dim ranges.VkImageSubresourceRange[4], Dim rgba.l[4]
+  Protected pass.i, layer.i, x.i, y.i, i.i, at.i, stride.i, expected.i
+  Protected image.i, mem.i, before.i, checks.i, completed.i
+  target\width = 65 : target\height = 35
+  begin\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  submit\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
+  submit\commandBufferCount = 1 : submit\pCommandBuffers = @cmd
+  sub\aspectMask = #VK_IMAGE_ASPECT_COLOR_BIT : sub\arrayLayer = 1
+  rgba[0] = $3F800000 : rgba[1] = $3F000000 : rgba[3] = $3F800000
+  For i = 0 To 3
+    ranges[i]\aspectMask = #VK_IMAGE_ASPECT_COLOR_BIT
+    ranges[i]\levelCount = 1
+    ranges[i]\layerCount = 1
+  Next
+  ranges[0]\baseArrayLayer = 4 : ranges[0]\layerCount = #VK_REMAINING_ARRAY_LAYERS
+  ranges[1]\baseArrayLayer = 2
+  ranges[2]\baseArrayLayer = 1 : ranges[2]\layerCount = 2
+  ranges[3]\baseArrayLayer = 6 : ranges[3]\levelCount = #VK_REMAINING_MIP_LEVELS
+  For pass = 0 To 1
+    target\format = #VK_FORMAT_R8G8B8A8_UNORM : target\tiling = #VK_IMAGE_TILING_LINEAR
+    If pass : target\format = #VK_FORMAT_B8G8R8A8_UNORM : target\tiling = #VK_IMAGE_TILING_OPTIMAL : EndIf
+    If blitArrayImage(device, @target, @image, @mem, 7) <> #VK_SUCCESS : ProcedureReturn 100 : EndIf
+    If pass
+      If AnvilVkV3dTexturePlanBuild(target\width, target\height, 4*target\width, @plan) <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn 101 : EndIf
+      stride = (target\bytes - plan\destinationBytes) / 6
+    Else
+      vkGetImageSubresourceLayout(device, image, @sub, @layout)
+      stride = layout\arrayPitch
+    EndIf
+    For i = -4 To target\bytes Step 4 : PokeL(target\base+i, $51515151) : Next
+    before = avkBackendJobs()
+    If vkBeginCommandBuffer(cmd, @begin) <> #VK_SUCCESS : ProcedureReturn 102 : EndIf
+    ranges[3]\baseArrayLayer = 7
+    vkCmdClearColorImage(cmd, image, #VK_IMAGE_LAYOUT_GENERAL, @rgba[0], 4, @ranges[0])
+    ranges[3]\baseArrayLayer = 6
+    If vkEndCommandBuffer(cmd) <> #ANVIL_VK_ERR_ARGS Or vkResetCommandBuffer(cmd, 0) <> #VK_SUCCESS : ProcedureReturn 103 : EndIf
+    If avkBackendJobs() <> before Or vkGetFenceStatus(device, fence) <> #VK_NOT_READY : ProcedureReturn 104 : EndIf
+    If vkBeginCommandBuffer(cmd, @begin) <> #VK_SUCCESS : ProcedureReturn 105 : EndIf
+    blitLayerLayout(cmd, image, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, #VK_ACCESS_TRANSFER_WRITE_BIT, 1, 2, #VK_PIPELINE_STAGE_TRANSFER_BIT)
+    blitLayerLayout(cmd, image, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, #VK_ACCESS_TRANSFER_WRITE_BIT, 4, 3, #VK_PIPELINE_STAGE_TRANSFER_BIT)
+    vkCmdClearColorImage(cmd, image, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, @rgba[0], 4, @ranges[0])
+    If vkEndCommandBuffer(cmd) <> #VK_SUCCESS Or vkQueueSubmit(queue, 1, @submit, fence) <> #VK_SUCCESS Or vkWaitForFences(device, 1, @fence, 1, 2000000000) <> #VK_SUCCESS : ProcedureReturn 106 : EndIf
+    completed = avkBackendJobs() - before
+    PokeL(#REPORT+140+4*pass, completed)
+    If completed <> 5 : ProcedureReturn 107 : EndIf
+    For layer = 0 To 6
+      expected = $51515151
+      If layer <> 0 And layer <> 3
+        expected = $FF0080FF
+        If pass : expected = $FFFF8000 : EndIf
+      EndIf
+      For y = 0 To 34
+        For x = 0 To 64
+          at = y*target\pitch+4*x
+          If pass : at = AnvilVkV3dTextureUifOffset(x, y, plan\paddedHeight) : EndIf
+          If (PeekL(target\base + layer*stride + at) & $FFFFFFFF) <> expected
+            PokeL(#REPORT+152, layer) : PokeL(#REPORT+156, at)
+            ProcedureReturn 108
+          EndIf
+          checks = checks + 1
+        Next
+      Next
+    Next
+    If PeekL(target\base-4) <> $51515151 Or PeekL(target\base+target\bytes) <> $51515151 : ProcedureReturn 109 : EndIf
+    If vkResetCommandBuffer(cmd, 0) <> #VK_SUCCESS Or vkResetFences(device, 1, @fence) <> #VK_SUCCESS : ProcedureReturn 110 : EndIf
+    vkUnmapMemory(device, mem) : vkDestroyImage(device, image, 0) : vkFreeMemory(device, mem, 0)
+    PokeL(#REPORT+136, checks)
+    PokeL(#REPORT+148, pass+1)
+  Next
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i checkBlits()
   Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,box.VkImageBlit
   Protected pass.i,x.i,y.i,i.i,k.i,offset.i,word.i,rc.i,filter.i,before.i,channel.i,expected.i,delta.i,errors.i
@@ -398,6 +474,7 @@ Procedure.i checkBlits()
   beginInfo\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : fc\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
   If vkCreateFence(device,@fc,0,@fence)<>0 : ProcedureReturn 15 : EndIf
   submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
+  rc=checkLayerClears(device,queue,cmd,fence) : If rc : ProcedureReturn rc : EndIf
   rc=checkLayerResolves(device,queue,cmd,fence) : If rc : ProcedureReturn rc : EndIf
   rc=checkResolves(phys,device,queue,cmd,fence) : If rc : ProcedureReturn rc : EndIf
   src\width=16 : src\height=12 : dst\width=35 : dst\height=19
@@ -493,7 +570,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected i.i
-  For i=0 To 132 Step 4 : PokeL(#REPORT+i,0) : Next
+  For i=0 To 156 Step 4 : PokeL(#REPORT+i,0) : Next
   PokeL(#REPORT,$314C4256) : PokeL(#REPORT+4,checkBlits())
   ProcedureReturn #REPORT
 EndProcedure
