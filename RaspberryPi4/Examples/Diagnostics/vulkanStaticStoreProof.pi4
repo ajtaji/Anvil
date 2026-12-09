@@ -6,6 +6,7 @@ XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanConditionalAtomicProof.pi4
 Procedure.i verifyStaticStores(queue.i,layout.i,set.i,cmd.i,fence.i,mapped.i,*info.VkDescriptorBufferInfo,*write.VkWriteDescriptorSet)
   Protected Dim words.l[451]
   Protected i.i,k.i,pos.i,replacement.i,saved.l,expect.l,word.l,before.i,shader.i,pipeline.i
+  Protected pass.i, rangeBytes.i, completed.i
   Protected sm.VkShaderModuleCreateInfo, cp.VkComputePipelineCreateInfo, begin.VkCommandBufferBeginInfo
   Protected submit.VkSubmitInfo, barrier.VkBufferMemoryBarrier
   Restore nestedStores
@@ -29,40 +30,56 @@ Procedure.i verifyStaticStores(queue.i,layout.i,set.i,cmd.i,fence.i,mapped.i,*in
   cp\stage\module=shader : cp\stage\pName="main"
   If vkCreateComputePipelines(device,0,1,@cp,0,@pipeline)<>0 : ProcedureReturn 66 : EndIf
   vkDestroyShaderModule(device,shader,0)
-  *info\offset=1024 : *info\range=48 : vkUpdateDescriptorSets(device,1,*write,0,0)
-  For i=-1 To 12 : PokeL(mapped+1024+4*i,$5AA5A55A) : Next
-  begin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
-  If vkBeginCommandBuffer(cmd,@begin)<>0 : ProcedureReturn 67 : EndIf
-  vkCmdBindPipeline(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
-  vkCmdBindDescriptorSets(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,@set,0,0)
-  vkCmdDispatch(cmd,1,1,1)
-  barrier\sType=#VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER : barrier\buffer=*info\buffer : barrier\offset=1024 : barrier\size=48
-  barrier\srcAccessMask=#VK_ACCESS_SHADER_WRITE_BIT : barrier\dstAccessMask=#VK_ACCESS_HOST_READ_BIT
-  barrier\srcQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED : barrier\dstQueueFamilyIndex=#VK_QUEUE_FAMILY_IGNORED
-  vkCmdPipelineBarrier(cmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_HOST_BIT,0,0,0,1,@barrier,0,0)
-  If vkEndCommandBuffer(cmd)<>0 : ProcedureReturn 68 : EndIf
-  submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@cmd
-  before=V3dCsdDoneAfter()
-  If vkQueueSubmit(queue,1,@submit,fence)<>0 Or vkWaitForFences(device,1,@fence,1,2000000000)<>0 : ProcedureReturn 69 : EndIf
-  PokeL(#REPORT+116,(V3dCsdDoneAfter()-before) & $FF)
-  If PeekL(#REPORT+116)<>1 : ProcedureReturn 70 : EndIf
-  For i=-1 To 12
-    expect=$5AA5A55A
-    Select i
-      Case 4 : expect=$87654321
-      Case 7 : expect=99
-      Case 8 : expect=37
-      Case 11 : expect=0
+  *info\offset = 1024
+  begin\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  barrier\sType = #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER
+  barrier\buffer = *info\buffer
+  barrier\offset = 1024
+  barrier\size = 48
+  barrier\srcAccessMask = #VK_ACCESS_SHADER_WRITE_BIT
+  barrier\dstAccessMask = #VK_ACCESS_HOST_READ_BIT
+  barrier\srcQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
+  barrier\dstQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
+  submit\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
+  submit\commandBufferCount = 1
+  submit\pCommandBuffers = @cmd
+  For pass = 0 To 3
+    Select pass
+      Case 0 : rangeBytes = 48
+      Case 1 : rangeBytes = 44
+      Case 2 : rangeBytes = 32
+      Case 3 : rangeBytes = 16
     EndSelect
-    If PeekL(mapped+1024+4*i)<>expect : ProcedureReturn 71 : EndIf
+    *info\range = rangeBytes
+    vkUpdateDescriptorSets(device, 1, *write, 0, 0)
+    For i = -1 To 12 : PokeL(mapped + 1024 + 4*i, $5AA5A55A) : Next
+    If vkBeginCommandBuffer(cmd, @begin) <> #VK_SUCCESS : ProcedureReturn 67 : EndIf
+    vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+    vkCmdBindDescriptorSets(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, @set, 0, 0)
+    vkCmdDispatch(cmd, 1, 1, 1)
+    vkCmdPipelineBarrier(cmd, #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, #VK_PIPELINE_STAGE_HOST_BIT, 0, 0, 0, 1, @barrier, 0, 0)
+    If vkEndCommandBuffer(cmd) <> #VK_SUCCESS : ProcedureReturn 68 : EndIf
+    before = V3dCsdDoneAfter()
+    If vkQueueSubmit(queue, 1, @submit, fence) <> #VK_SUCCESS Or vkWaitForFences(device, 1, @fence, 1, 2000000000) <> #VK_SUCCESS : ProcedureReturn 69 : EndIf
+    completed = (V3dCsdDoneAfter() - before) & $FF
+    PokeL(#REPORT+128+4*pass, completed)
+    If completed <> Bool(pass < 3) : ProcedureReturn 70 : EndIf
+    For i = -1 To 12
+      expect = $5AA5A55A
+      If 4*(i+1) <= rangeBytes
+        Select i
+          Case 4 : expect = $87654321
+          Case 7 : expect = 99
+          Case 8 : expect = 37
+          Case 11 : expect = 0
+        EndSelect
+      EndIf
+      If PeekL(mapped + 1024 + 4*i) <> expect : ProcedureReturn 71 : EndIf
+    Next
+    PokeL(#REPORT+120, 14*(pass+1))
+    If vkResetFences(device, 1, @fence) <> #VK_SUCCESS Or vkResetCommandBuffer(cmd, 0) <> #VK_SUCCESS : ProcedureReturn 72 : EndIf
+    PokeL(#REPORT+124, pass+1)
   Next
-  PokeL(#REPORT+120,14)
-  *info\range=44 : vkUpdateDescriptorSets(device,1,*write,0,0)
-  If vkResetFences(device,1,@fence)<>0 : ProcedureReturn 72 : EndIf
-  before=V3dCsdDoneAfter()
-  If vkQueueSubmit(queue,1,@submit,fence)=0 Or before<>V3dCsdDoneAfter() Or vkGetFenceStatus(device,fence)<>#VK_NOT_READY : ProcedureReturn 73 : EndIf
-  PokeL(#REPORT+124,1)
-  If vkResetCommandBuffer(cmd,0)<>0 : ProcedureReturn 74 : EndIf
   vkDestroyPipeline(device,pipeline,0)
   *info\offset=256 : *info\range=16 : vkUpdateDescriptorSets(device,1,*write,0,0)
   ProcedureReturn 0

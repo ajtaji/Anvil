@@ -2927,19 +2927,21 @@ Procedure.i avkV3dLowerConditionalAtomic(*job.AnvilVkBackendComputeJob, *ir.AvkC
   ProcedureReturn #V3DQ_OK
 EndProcedure
 
-; Emit address/value uniforms in program order. Each address has already been
-; checked against the current descriptor range. A TMU wait preserves repeated
-; writes to the same word within one invocation.
+; Emit in-range stores in program order. A TMU wait preserves repeated writes
+; to the same word within one invocation.
 Procedure.i avkV3dLowerStaticStores(*job.AnvilVkBackendComputeJob, *ir.AvkComputeIr, codeCapacity.i, *out.AnvilVkV3dComputeCode)
-  Protected k.i, r.i, uniforms.i
+  Protected k.i, r.i, uniforms.i, byteOffset.i, uniformBytes.i
   If avkComputeStaticBytes(*ir)=0 Or codeCapacity<>#AVK_V3D_COMPUTE_SCRATCH_BYTES-8* *ir\storeCount : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
   If avkV3dCsdInside(*job\scratchBase,#AVK_V3D_COMPUTE_SCRATCH_BYTES)=0 : ProcedureReturn #AVK_V3D_COMPUTE_ERR : EndIf
   uniforms=*job\scratchBase+codeCapacity
   r = V3dQpuProgramBegin(*job\scratchBase,codeCapacity)
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   For k=0 To *ir\storeCount-1
-    PokeL(uniforms+8*k,*job\outputBase+4* *ir\stores[k]\outputWord)
-    PokeL(uniforms+8*k+4,*ir\stores[k]\constantBits)
+    byteOffset = 4 * *ir\stores[k]\outputWord
+    If byteOffset > *job\outputBytes - 4 : Continue : EndIf
+    PokeL(uniforms + uniformBytes, *job\outputBase + byteOffset)
+    PokeL(uniforms + uniformBytes + 4, *ir\stores[k]\constantBits)
+    uniformBytes = uniformBytes + 8
     r=V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF,14,0)
     If r <> #V3DQ_OK : ProcedureReturn r : EndIf
     r=V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF,15,0)
@@ -2953,7 +2955,7 @@ Procedure.i avkV3dLowerStaticStores(*job.AnvilVkBackendComputeJob, *ir.AvkComput
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   r=V3dQpuProgramEnd()
   If r <> #V3DQ_OK : ProcedureReturn r : EndIf
-  *out\codeBytes=V3dQpuProgramBytes() : *out\uniformBytes=8* *ir\storeCount
+  *out\codeBytes=V3dQpuProgramBytes() : *out\uniformBytes=uniformBytes
   ProcedureReturn #V3DQ_OK
 EndProcedure
 
@@ -2988,7 +2990,8 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If *ir\conditionalAtomic
     inputNeed = 12 : outputNeed = 4
   ElseIf *ir\staticStores
-    inputNeed=0 : outputNeed=avkComputeStaticBytes(*ir)
+    inputNeed = 0
+    outputNeed = avkComputeStaticWriteBytes(*ir, *job\outputBytes)
   Else
     inputNeed = *job\groupsX * *ir\localX * 48
     outputNeed = *job\groupsX * *ir\localX * *ir\storeCount * 4
@@ -3001,6 +3004,11 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   EndIf
   If avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\inputBase, *job\inputBytes) <> 0 Or avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\outputBase, *job\outputBytes) <> 0 Or avkV3dCsdOverlap(*job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes) <> 0
     ProcedureReturn -1
+  EndIf
+  If *ir\staticStores And outputNeed = 0
+    *result\native = #V3D_OK
+    *result\complete = 1
+    ProcedureReturn #ANVIL_VK_JOB_DONE
   EndIf
   codeCapacity = #AVK_V3D_COMPUTE_SCRATCH_BYTES - #AVK_V3D_COMPUTE_UNIFORM_BYTES
   If *ir\conditionalAtomic

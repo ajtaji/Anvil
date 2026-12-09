@@ -860,9 +860,10 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
     inputOffset=AnvilVkDescriptorSetStorageOffset(set,0) : inputRange=AnvilVkDescriptorSetStorageRange(set,0)
     If avkTransferBufferResolve(inputBuffer,d,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,inputOffset,inputRange,@inputBase)=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     If *ir\staticStores
-      outputNeed=avkComputeStaticBytes(*ir)
-      If inputRange<outputNeed : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      *out\outputBase=inputBase : *out\outputBytes=outputNeed : *out\outputWrittenBytes=outputNeed
+      outputNeed = avkComputeStaticWriteBytes(*ir, inputRange)
+      *out\outputBase = inputBase
+      *out\outputBytes = inputRange
+      *out\outputWrittenBytes = outputNeed
     Else
       If inputRange < *ir\comparisonOffset+12 Or inputRange < *ir\atomicOffset+4 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       *out\inputBase=inputBase+*ir\comparisonOffset : *out\inputBytes=12

@@ -7,6 +7,15 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Static storage-buffer bounds
+
+SPIR-V compute stores with fixed offsets now discard individual out-of-range
+writes and retain the order of in-range writes. A dispatch with no in-range
+stores still completes and signals its fence. Four descriptor sizes passed
+on build 524 in the physical diagnostic, which checked 56 words including
+guards. The core feature bit remains disabled while dynamic accesses and
+other buffer paths are being qualified. [Physical report](evidence/pi4-static-storage-bounds-20261209/)
+
 ## Integrated Pi 4 verification, December 8
 
 The merged driver passed nine upstream normalized-color render-pass draws on

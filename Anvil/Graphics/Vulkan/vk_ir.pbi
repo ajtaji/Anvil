@@ -84,6 +84,19 @@ Procedure.i avkComputeStaticBytes(*ir.AvkComputeIr)
   ProcedureReturn 4*(lastWord+1)
 EndProcedure
 
+; A static store contributes to the writable span only if its entire word
+; is inside the descriptor. A zero span means the dispatch has no writes.
+Procedure.i avkComputeStaticWriteBytes(*ir.AvkComputeIr, rangeBytes.i)
+  Protected k.i, endByte.i, writtenBytes.i
+  For k = 0 To *ir\storeCount - 1
+    endByte = 4 * (*ir\stores[k]\outputWord + 1)
+    If endByte <= rangeBytes And endByte > writtenBytes
+      writtenBytes = endByte
+    EndIf
+  Next
+  ProcedureReturn writtenBytes
+EndProcedure
+
 Procedure.i avkComputeValidAtomic(*ir.AvkComputeIr)
   If *ir=0 : ProcedureReturn 0 : EndIf
   If *ir\valid<>1 Or *ir\staticStores Or *ir\conditionalAtomic<>1 Or *ir\storeCount<>0 Or *ir\inputBinding<>0 Or *ir\outputBinding<>0 : ProcedureReturn 0 : EndIf
