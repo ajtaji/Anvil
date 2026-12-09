@@ -298,6 +298,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_SPV_T_IMAGE = 8
 #ANVIL_SPV_T_SAMPLED_IMAGE = 9
 #ANVIL_SPV_T_BOOL = 10
+#ANVIL_SPV_T_ARRAY = 11
 
 ; What an id is.
 #ANVIL_SPV_K_NONE = 0
@@ -613,7 +614,7 @@ Procedure.i avkSpvRefuseOpcode(op.i)
     ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused the opcode OpVectorShuffle (Anvil code -20005, unsupported instruction); components may be taken apart with OpCompositeExtract and put back together with OpCompositeConstruct, but a shuffle is not lowered. A swizzle in the source language usually becomes one of these two instead.")
   EndIf
   If op = #SpvOpTypeArray Or op = #SpvOpTypeRuntimeArray
-    ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpTypeArray or OpTypeRuntimeArray (Anvil code -20005, unsupported instruction); there are no arrays in this slice, so gl_ClipDistance, an array of varyings and a storage-buffer array all fall outside it.")
+    ProcedureReturn avkSpvRefuse(op, "The graphics front end supports fixed float array declarations for vertex output blocks. This array type is unsupported.")
   EndIf
   If op = #SpvOpTypeBool Or op = #SpvOpConstantTrue Or op = #SpvOpConstantFalse
     ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused a boolean opcode - OpTypeBool, OpConstantTrue or OpConstantFalse (Anvil code -20005, unsupported instruction); the legacy plan path has no Boolean representation; use the typed IR path.")
@@ -938,6 +939,27 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       spvKind[id] = #ANVIL_SPV_K_TYPE
       spvTypeClass[id] = #ANVIL_SPV_T_SAMPLED_IMAGE
       spvTypeComp[id] = a
+      ProcedureReturn #ANVIL_VK_OK
+
+    Case #SpvOpTypeArray
+      ; GLSL declares clip and cull distance arrays in the vertex output block
+      ; even when the shader writes only Position.
+      If count <> 4 : ProcedureReturn avkSpvMalformed("OpTypeArray requires an element type and a length.") : EndIf
+      id = avkSpvWord(*words, at + 1)
+      a = avkSpvWord(*words, at + 2)
+      b = avkSpvWord(*words, at + 3)
+      If avkSpvIdOk(id) = 0 Or avkSpvIdOk(a) = 0 Or avkSpvIdOk(b) = 0
+        ProcedureReturn avkSpvMalformed("OpTypeArray contains an out-of-bounds id.")
+      EndIf
+      If spvTypeClass[a] <> #ANVIL_SPV_T_FLOAT : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      If spvKind[b] <> #ANVIL_SPV_K_CONST Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_INT
+        ProcedureReturn avkSpvMalformed("An array length must be an integer constant.")
+      EndIf
+      If spvConstWord[b] = 0 Or (spvTypeSigned[spvValueType[b]] And (spvConstWord[b] & $80000000))
+        ProcedureReturn avkSpvMalformed("An array length must be positive.")
+      EndIf
+      spvKind[id] = #ANVIL_SPV_K_TYPE
+      spvTypeClass[id] = #ANVIL_SPV_T_ARRAY
       ProcedureReturn #ANVIL_VK_OK
 
     Case #SpvOpTypeStruct
@@ -2434,7 +2456,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
   Define section.i
   section = #ANVIL_SPV_REC_ENVIRONMENT
   If op = #SpvOpEntryPoint : section = #ANVIL_SPV_REC_ENTRY : EndIf
-  If op = #SpvOpTypeVoid Or op = #SpvOpTypeInt Or op = #SpvOpTypeFloat Or op = #SpvOpTypeVector Or op = #SpvOpTypeImage Or op = #SpvOpTypeSampledImage Or op = #SpvOpTypeStruct Or op = #SpvOpTypePointer Or op = #SpvOpTypeFunction : section = #ANVIL_SPV_REC_TYPE : EndIf
+  If op = #SpvOpTypeVoid Or op = #SpvOpTypeInt Or op = #SpvOpTypeFloat Or op = #SpvOpTypeVector Or op = #SpvOpTypeImage Or op = #SpvOpTypeSampledImage Or op = #SpvOpTypeArray Or op = #SpvOpTypeStruct Or op = #SpvOpTypePointer Or op = #SpvOpTypeFunction : section = #ANVIL_SPV_REC_TYPE : EndIf
   If op = #SpvOpConstant Or op = #SpvOpConstantComposite : section = #ANVIL_SPV_REC_CONSTANT : EndIf
   If op=#SpvOpTypeBool : section=#ANVIL_SPV_REC_TYPE : EndIf
   If op=#SpvOpConstantTrue Or op=#SpvOpConstantFalse : section=#ANVIL_SPV_REC_CONSTANT : EndIf
@@ -2523,6 +2545,9 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
       *r\literal3=avkSpvWord(*words,at+6):*r\literal4=avkSpvWord(*words,at+7):*r\literal5=avkSpvWord(*words,at+8)
     Case #SpvOpTypeSampledImage
       *r\sourceId=avkSpvWord(*words,at+1):*r\idCount=1:*r\id0=avkSpvWord(*words,at+2)
+    Case #SpvOpTypeArray
+      *r\sourceId=avkSpvWord(*words,at+1) : *r\idCount=2
+      *r\id0=avkSpvWord(*words,at+2) : *r\id1=avkSpvWord(*words,at+3)
     Case #SpvOpTypeStruct
       *r\sourceId=avkSpvWord(*words,at+1):*r\idCount=count-2
       k=0:While k<*r\idCount

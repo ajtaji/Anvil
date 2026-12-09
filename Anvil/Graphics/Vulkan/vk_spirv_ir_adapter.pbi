@@ -1042,6 +1042,11 @@ Procedure.i avkSpvIrType(*r.AvkSpvRecord, index.i)
     *t\componentType = *r\id0
     *t\componentCount = *r\literal0
   EndIf
+  If *r\sourceOpcode = #SpvOpTypeArray
+    *t\kind = #ANVIL_IR_TYPE_ARRAY
+    *t\componentType = *r\id0
+    *t\arrayLengthId = *r\id1
+  EndIf
   If *r\sourceOpcode=#SpvOpTypeStruct
     *t\kind = #ANVIL_IR_TYPE_STRUCT
     *t\memberCount = *r\idCount

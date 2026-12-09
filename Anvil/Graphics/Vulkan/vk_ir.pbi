@@ -122,6 +122,7 @@ EndProcedure
 #ANVIL_IR_TYPE_IMAGE         = 8
 #ANVIL_IR_TYPE_SAMPLED_IMAGE = 9
 #ANVIL_IR_TYPE_BOOL          = 10
+#ANVIL_IR_TYPE_ARRAY         = 11
 
 #ANVIL_IR_STORAGE_UNIFORM_CONSTANT = 0
 #ANVIL_IR_STORAGE_INPUT            = 1
@@ -184,6 +185,7 @@ EndProcedure
 #ANVIL_IR_SPV_TYPE_VECTOR = 23
 #ANVIL_IR_SPV_TYPE_IMAGE = 25
 #ANVIL_IR_SPV_TYPE_SAMPLED_IMAGE = 27
+#ANVIL_IR_SPV_TYPE_ARRAY = 28
 #ANVIL_IR_SPV_TYPE_STRUCT = 30
 #ANVIL_IR_SPV_TYPE_POINTER = 32
 #ANVIL_IR_SPV_TYPE_FUNCTION = 33
@@ -227,6 +229,7 @@ Structure AvkIrType Align #PB_Structure_AlignC
   componentCount.i
   storageClass.i
   pointeeType.i
+  arrayLengthId.i
   returnType.i
   memberCount.i
   member0.i
@@ -486,6 +489,7 @@ Procedure.i avkIrExpectedTypeOpcode(kind.i)
   If kind = #ANVIL_IR_TYPE_INT : ProcedureReturn #ANVIL_IR_SPV_TYPE_INT : EndIf
   If kind = #ANVIL_IR_TYPE_FLOAT : ProcedureReturn #ANVIL_IR_SPV_TYPE_FLOAT : EndIf
   If kind = #ANVIL_IR_TYPE_VECTOR : ProcedureReturn #ANVIL_IR_SPV_TYPE_VECTOR : EndIf
+  If kind = #ANVIL_IR_TYPE_ARRAY : ProcedureReturn #ANVIL_IR_SPV_TYPE_ARRAY : EndIf
   If kind = #ANVIL_IR_TYPE_STRUCT : ProcedureReturn #ANVIL_IR_SPV_TYPE_STRUCT : EndIf
   If kind = #ANVIL_IR_TYPE_POINTER : ProcedureReturn #ANVIL_IR_SPV_TYPE_POINTER : EndIf
   If kind = #ANVIL_IR_TYPE_FUNCTION : ProcedureReturn #ANVIL_IR_SPV_TYPE_FUNCTION : EndIf
@@ -795,6 +799,7 @@ Procedure.i avkIrCheckUniqueIds(*m.AvkIrModule)
 EndProcedure
 
 Procedure.i avkIrCheckTypes(*m.AvkIrModule)
+  Protected *length.AvkIrConstant
   Protected i.i
   Protected k.i
   Protected id.i
@@ -822,6 +827,16 @@ Procedure.i avkIrCheckTypes(*m.AvkIrModule)
       If (*u\kind <> #ANVIL_IR_TYPE_INT And *u\kind <> #ANVIL_IR_TYPE_FLOAT And *u\kind <> #ANVIL_IR_TYPE_BOOL) Or *t\componentCount < 2 Or *t\componentCount > 4
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i)
       EndIf
+    ElseIf *t\kind = #ANVIL_IR_TYPE_ARRAY
+      *u = avkIrFindType(*m, *t\componentType)
+      If *u = 0 Or *u\kind <> #ANVIL_IR_TYPE_FLOAT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i) : EndIf
+      *length = avkIrFindConstant(*m, *t\arrayLengthId)
+      If *length = 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_UNDEFINED, *t\arrayLengthId, *t\sourceOpcode, i) : EndIf
+      *u = avkIrFindType(*m, *length\typeId)
+      If *u = 0 Or *u\kind <> #ANVIL_IR_TYPE_INT Or *length\wordCount <> 1 Or *length\word0 = 0
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i)
+      EndIf
+      If *u\signedness And (*length\word0 & $80000000) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i) : EndIf
     ElseIf *t\kind = #ANVIL_IR_TYPE_STRUCT
       If *t\memberCount < 1 Or *t\memberCount > #ANVIL_IR_MAX_MEMBERS : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i) : EndIf
       k = 0
