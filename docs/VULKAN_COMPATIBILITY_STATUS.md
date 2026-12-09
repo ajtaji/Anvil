@@ -16,6 +16,13 @@ attachment cases and three timestamp cases. The device-query suite passed
 138 of 190 cases. Its 52 failures include robust buffer access, device
 limits and format capabilities.
 
+The production monitor booted as build 524 after installation to the boot
+card. Its 7,248,864 running bytes and card readback matched SHA-256
+`79e37d2047174929def32492ca16b30fd2ca08945240d9dece8e3b5fc883897f`.
+On build 524 the signed endpoint repeated all nine draws with nine fenced
+readbacks and 18 bin and 18 render completions. The map, running digest
+and post-install QPA are in the same evidence directory.
+
 Native readbacks verified R32 and RGBA8 signed and unsigned outputs, packed
 normalized vertex attributes with odd strides, and both paths of a conditional
 fragment store. The evidence directory contains the raw native reports, their

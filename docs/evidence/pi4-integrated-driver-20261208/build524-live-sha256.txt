@@ -1,0 +1,6 @@
+sha256sum 00200000 006E9BE0
+sha256sum over 7248864 bytes, 00200000 .. 008E9BDF ...
+The sha256sum is 79e37d2047174929def32492ca16b30fd2ca08945240d9dece8e3b5fc883897f
+  sha256sum of the same bytes on any other machine gives the same digest, so a
+  match proves this range is byte-for-byte what that machine has.
+pmf>
