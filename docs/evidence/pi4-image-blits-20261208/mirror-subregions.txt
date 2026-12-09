@@ -1,0 +1,4 @@
+Anvil live query totals: 781 requests, 2 format queries
+Anvil image calls: 2 uploads, 1 blits, 4 blit regions, 1 readbacks
+Anvil board image totals: 2 uploads, 1 blits, 4 regions, 1 readbacks, 4 submits, 4 CSD completions
+1 CTS cases: 1 passed, 0 failed

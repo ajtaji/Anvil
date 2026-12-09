@@ -9,6 +9,25 @@ described as a conformant Vulkan implementation.
 
 ## Pi 4 image blits
 
+On December 8, monitor build 523 ran two signed diagnostics from RAM. The
+upstream Vulkan CTS 1.1.0.3 nearest mirror-subregions case passed with four
+regions in one blit, four GPU compute completions and a fenced readback.
+The endpoint rebuilt from 28c03deb has SHA-256
+0c33fde3115b6d86d8aa5ce6cdae388680357a9193b1c5551341bacfcdc9f552.
+[Upstream case and images](evidence/pi4-image-blits-20261208/mirror-subregions.qpa.gz)
+and [board counters](evidence/pi4-image-blits-20261208/mirror-subregions.txt).
+
+The public image blit diagnostic at 4abce106 passed 10,640 byte-format
+channel comparisons and 46 float-conversion destination checks across nine
+completed GPU jobs. It covered nearest R32_SFLOAT reads and writes, filtered
+RGBA8-to-R32 writes, BGRA ordering, image guards and rejection of linear
+filtering from R32_SFLOAT. Transfer writes were synchronized with the
+ALL_COMMANDS destination stage. For the filtered half value only, the
+reference accepts the two adjacent UNORM16 levels and the values between
+them. The signed payload SHA-256 was
+4c7d414565a3694971164b581305797a6791bde3cb1500f65a6445fcc29f84b8.
+[Physical readback, 29 little-endian 32-bit words](evidence/pi4-image-blits-20261208/float-blits.bin).
+
 The public vkCmdBlitImage command passed four physical readbacks across RGBA8 and BGRA8, nearest and linear filters, and linear and optimal tiling. V3D executed four jobs. The independent reference checked 10,640 channels and found zero mismatches. The command inventory now resolves 109 of 137 core commands. [Diagnostic, coverage and raw report](evidence/pi4-image-blits-20261204/README.md).
 
 ## Installed Pi 4 build 522
