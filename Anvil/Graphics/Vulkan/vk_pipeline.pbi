@@ -864,10 +864,16 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
       *out\outputBase = inputBase
       *out\outputBytes = inputRange
       *out\outputWrittenBytes = outputNeed
-    Else
-      If inputRange < *ir\comparisonOffset+12 Or inputRange < *ir\atomicOffset+4 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      *out\inputBase=inputBase+*ir\comparisonOffset : *out\inputBytes=12
-      *out\outputBase=inputBase+*ir\atomicOffset : *out\outputBytes=4 : *out\outputWrittenBytes=4
+    ElseIf inputRange >= *ir\atomicOffset + 4
+      ; The atomic is the only observable result. A clipped target leaves
+      ; both spans empty, allowing the queue to complete without GPU access.
+      If inputRange > *ir\comparisonOffset
+        *out\inputBase = inputBase + *ir\comparisonOffset
+        *out\inputBytes = inputRange - *ir\comparisonOffset
+        If *out\inputBytes > 12 : *out\inputBytes = 12 : EndIf
+      EndIf
+      *out\outputBase = inputBase + *ir\atomicOffset
+      *out\outputBytes = 4 : *out\outputWrittenBytes = 4
     EndIf
     *out\groupsX=groupsX : *out\items=groupsX*groupsY*groupsZ* *ir\localX* *ir\localY* *ir\localZ
     ProcedureReturn #VK_SUCCESS

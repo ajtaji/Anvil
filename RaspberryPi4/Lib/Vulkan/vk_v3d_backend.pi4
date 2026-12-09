@@ -2986,7 +2986,7 @@ EndProcedure
 ; TMU address trigger on their conjunction. One active invocation contributes
 ; one device-scope atomic add. The old value is drained from the TMU FIFO.
 Procedure.i avkV3dLowerConditionalAtomic(*job.AnvilVkBackendComputeJob, *ir.AvkComputeIr, codeCapacity.i, *out.AnvilVkV3dComputeCode)
-  Protected k.i, r.i, condition.i, uniformAddr.i
+  Protected k.i, r.i, condition.i, uniformAddr.i, uniformOffset.i = 24
   If codeCapacity <> #AVK_V3D_COMPUTE_SCRATCH_BYTES - #AVK_V3D_COMPUTE_UNIFORM_BYTES Or avkV3dCsdInside(*job\scratchBase, #AVK_V3D_COMPUTE_SCRATCH_BYTES) = 0
     ProcedureReturn #AVK_V3D_COMPUTE_ERR
   EndIf
@@ -2997,8 +2997,23 @@ Procedure.i avkV3dLowerConditionalAtomic(*job.AnvilVkBackendComputeJob, *ir.AvkC
     r = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, k, 0)
     If r <> #V3DQ_OK : ProcedureReturn r : EndIf
   Next
-  r = avkV3dComputeTmu(0, 6, 3, 0)
-  If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+  If *job\inputBytes = 12
+    r = avkV3dComputeTmu(0, 6, 3, 0)
+    If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    PokeL(uniformAddr + uniformOffset, $FFFFFFFB)
+    uniformOffset = uniformOffset + 4
+  Else
+    For k = 0 To 2
+      If 4 * (k + 1) <= *job\inputBytes
+        r = V3dQpuAddImm(#V3DQ_A_ADD, 11, 0, #V3DQ_MUX_A, 0, 4 * k)
+        If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+        r = avkV3dComputeTmuAtPort(11, 6 + k, 1, 0, #V3DQ_WADDR_TMUA)
+      Else
+        r = V3dQpuMovImm(6 + k, 0, 0)
+      EndIf
+      If r <> #V3DQ_OK : ProcedureReturn r : EndIf
+    Next
+  EndIf
   For k = 0 To 2
     r = V3dQpuAdd2(#V3DQ_A_XOR, 6+k, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, 6+k, 2+k)
     If r <> #V3DQ_OK : ProcedureReturn r : EndIf
@@ -3026,10 +3041,9 @@ Procedure.i avkV3dLowerConditionalAtomic(*job.AnvilVkBackendComputeJob, *ir.AvkC
   PokeL(uniformAddr + 12, *job\groupsY)
   PokeL(uniformAddr + 16, *job\groupsZ)
   PokeL(uniformAddr + 20, *ir\atomicAddend)
-  PokeL(uniformAddr + 24, $FFFFFFFB)
-  PokeL(uniformAddr + 28, $FFFFFF87)
+  PokeL(uniformAddr + uniformOffset, $FFFFFF87)
   *out\codeBytes = V3dQpuProgramBytes()
-  *out\uniformBytes = #AVK_V3D_COMPUTE_UNIFORM_BYTES
+  *out\uniformBytes = uniformOffset + 4
   ProcedureReturn #V3DQ_OK
 EndProcedure
 
@@ -3095,7 +3109,14 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   *ir = *job\ir
   If AnvilVkV3dComputeCanLower(*ir) = 0 : ProcedureReturn -1 : EndIf
   If *ir\conditionalAtomic
-    inputNeed = 12 : outputNeed = 4
+    If *job\outputBytes = 0 And *job\outputWrittenBytes = 0 And *job\inputBytes = 0
+      *result\native = #V3D_OK
+      *result\complete = 1
+      ProcedureReturn #ANVIL_VK_JOB_DONE
+    EndIf
+    inputNeed = *job\inputBytes : outputNeed = 4
+    If inputNeed < 0 Or inputNeed > 12 Or (inputNeed & 3) : ProcedureReturn -1 : EndIf
+    csd\writeOnly = Bool(inputNeed = 0)
   ElseIf *ir\staticStores
     inputNeed = 0
     outputNeed = avkComputeStaticWriteBytes(*ir, *job\outputBytes)
@@ -3110,7 +3131,7 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If *job\inputBytes < inputNeed Or *job\outputBytes < outputNeed Or *job\outputWrittenBytes <> outputNeed
     ProcedureReturn -1
   EndIf
-  If avkV3dCsdInside(*job\scratchBase, *job\scratchBytes) = 0 Or (avkV3dCsdInside(*job\inputBase, *job\inputBytes) = 0 And (*ir\staticStores = 0 Or *job\inputBase <> 0 Or *job\inputBytes <> 0)) Or avkV3dCsdInside(*job\outputBase, *job\outputBytes) = 0
+  If avkV3dCsdInside(*job\scratchBase, *job\scratchBytes) = 0 Or (avkV3dCsdInside(*job\inputBase, *job\inputBytes) = 0 And ((*ir\staticStores = 0 And csd\writeOnly = 0) Or *job\inputBase <> 0 Or *job\inputBytes <> 0)) Or avkV3dCsdInside(*job\outputBase, *job\outputBytes) = 0
     ProcedureReturn -1
   EndIf
   If avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\inputBase, *job\inputBytes) <> 0 Or avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\outputBase, *job\outputBytes) <> 0 Or avkV3dCsdOverlap(*job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes) <> 0

@@ -24,6 +24,55 @@ CompilerIf Defined(STATIC_STORE_PROOF, #PB_Constant)
   Declare.i verifyStaticStores(queue.i,layout.i,set.i,cmd.i,fence.i,mapped.i,*info.VkDescriptorBufferInfo,*write.VkWriteDescriptorSet)
 CompilerEndIf
 
+; A separately compiled std430 shader puts the coherent atomic counter at
+; offset zero and uvec3 expectedGroupCount at offset 16. It adds three when
+; any of the components differ from NumWorkGroups. Local size is (2, 3, 1).
+Procedure.i verifyAtomicReadBounds(queue.i, layout.i, set.i, cmd.i, fence.i, mapped.i, *info.VkDescriptorBufferInfo, *write.VkWriteDescriptorSet)
+  Protected Dim words.l[234]
+  Protected sm.VkShaderModuleCreateInfo, cp.VkComputePipelineCreateInfo
+  Protected begin.VkCommandBufferBeginInfo, submit.VkSubmitInfo
+  Protected pass.i, i.i, shader.i, pipeline.i, expected.i, before.i, word.l
+  Restore atomicReversed
+  For i = 0 To 233 : Read.l word : words[i] = word : Next
+  sm\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
+  sm\pCode = @words[0] : sm\codeSize = 234*4
+  If vkCreateShaderModule(device, @sm, 0, @shader) <> #VK_SUCCESS : ProcedureReturn 80 : EndIf
+  cp\sType = #VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO : cp\layout = layout
+  cp\stage\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  cp\stage\stage = #VK_SHADER_STAGE_COMPUTE_BIT
+  cp\stage\module = shader : cp\stage\pName = "main"
+  If vkCreateComputePipelines(device, 0, 1, @cp, 0, @pipeline) <> #VK_SUCCESS : ProcedureReturn 81 : EndIf
+  vkDestroyShaderModule(device, shader, 0)
+  begin\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+  submit\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
+  submit\commandBufferCount = 1 : submit\pCommandBuffers = @cmd
+  *info\offset = 1024
+  For pass = 0 To 3
+    *info\range = 28 - 4*pass
+    vkUpdateDescriptorSets(device, 1, *write, 0, 0)
+    For i = -1 To 8 : PokeL(mapped+1024+4*i, $4EA94EA9) : Next
+    PokeL(mapped+1024, 19)
+    PokeL(mapped+1040, 2) : PokeL(mapped+1044, 3) : PokeL(mapped+1048, 5)
+    If vkResetCommandBuffer(cmd, 0) <> #VK_SUCCESS Or vkBeginCommandBuffer(cmd, @begin) <> #VK_SUCCESS : ProcedureReturn 82 : EndIf
+    vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+    vkCmdBindDescriptorSets(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, @set, 0, 0)
+    vkCmdDispatch(cmd, 2, 3, 5)
+    If vkEndCommandBuffer(cmd) <> #VK_SUCCESS Or vkResetFences(device, 1, @fence) <> #VK_SUCCESS : ProcedureReturn 83 : EndIf
+    before = V3dCsdDoneAfter()
+    If vkQueueSubmit(queue, 1, @submit, fence) <> #VK_SUCCESS Or vkWaitForFences(device, 1, @fence, 1, 2000000000) <> #VK_SUCCESS : ProcedureReturn 84 : EndIf
+    expected = 559
+    If pass = 0 : expected = 19 : EndIf
+    PokeL(#REPORT+144+4*pass, PeekL(mapped+1024))
+    If PeekL(mapped+1024) <> expected Or ((V3dCsdDoneAfter() - before) & $FF) <> 1 : ProcedureReturn 85 : EndIf
+    If PeekL(mapped+1020) <> $4EA94EA9 Or PeekL(mapped+1028) <> $4EA94EA9 Or PeekL(mapped+1052) <> $4EA94EA9 : ProcedureReturn 86 : EndIf
+    If PeekL(mapped+1040) <> 2 Or PeekL(mapped+1044) <> 3 Or PeekL(mapped+1048) <> 5 : ProcedureReturn 86 : EndIf
+    PokeL(#REPORT+160, pass+1)
+  Next
+  If vkResetCommandBuffer(cmd, 0) <> #VK_SUCCESS : ProcedureReturn 87 : EndIf
+  vkDestroyPipeline(device, pipeline, 0)
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i verifyAtomic()
   Protected inst.i, phys.i, queue.i, count.l = 1, priority.l = $3F800000
   Protected ici.VkInstanceCreateInfo, qci.VkDeviceQueueCreateInfo, dci.VkDeviceCreateInfo
@@ -147,13 +196,32 @@ Procedure.i verifyAtomic()
     If gz=0 And PeekL(#REPORT+88+pass*4) <> 0 : ProcedureReturn 38 : EndIf
     PokeL(#REPORT+44,pass+1)
   Next
-  ; Reject a short range at resubmission before a QPU job or fence signal.
-  PokeL(mapped+520,1)
-  infos[0]\range=12 : vkUpdateDescriptorSets(device,1,@writes[0],0,0)
-  before=V3dCsdDoneAfter()
-  If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 39 : EndIf
-  If vkQueueSubmit(queue,1,@submit,fence)=0 Or before<>V3dCsdDoneAfter() Or vkGetFenceStatus(device,fence)<>#VK_NOT_READY : ProcedureReturn 40 : EndIf
+  ; The counter is outside the descriptor. A new recording must still
+  ; signal its fence without accessing the atomic word.
+  infos[0]\range = 12
+  vkUpdateDescriptorSets(device, 1, @writes[0], 0, 0)
+  PokeL(mapped+256,2) : PokeL(mapped+260,3) : PokeL(mapped+264,5)
+  PokeL(mapped+268,19)
+  If vkResetCommandBuffer(cmd, 0) <> #VK_SUCCESS Or vkBeginCommandBuffer(cmd, @beginInfo) <> #VK_SUCCESS : ProcedureReturn 39 : EndIf
+  vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+  vkCmdBindDescriptorSets(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, @set, 0, 0)
+  vkCmdDispatch(cmd,2,3,5)
+  If vkEndCommandBuffer(cmd) <> #VK_SUCCESS Or vkResetFences(device, 1, @fence) <> #VK_SUCCESS : ProcedureReturn 40 : EndIf
+  before = V3dCsdDoneAfter()
+  If vkQueueSubmit(queue, 1, @submit, fence) <> #VK_SUCCESS Or vkWaitForFences(device, 1, @fence, 1, 2000000000) <> #VK_SUCCESS : ProcedureReturn 53 : EndIf
+  If before <> V3dCsdDoneAfter() Or PeekL(mapped+268) <> 19 : ProcedureReturn 54 : EndIf
   PokeL(#REPORT+48,1)
+  result = verifyAtomicReadBounds(queue, layout, set, cmd, fence, mapped, @infos[0], @writes[0])
+  If result <> #VK_SUCCESS : ProcedureReturn result : EndIf
+  infos[0]\offset = 256
+  infos[0]\range = 16
+  vkUpdateDescriptorSets(device, 1, @writes[0], 0, 0)
+  ; Save a valid command for the stale-memory check below.
+  If vkBeginCommandBuffer(cmd, @beginInfo) <> #VK_SUCCESS : ProcedureReturn 55 : EndIf
+  vkCmdBindPipeline(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+  vkCmdBindDescriptorSets(cmd, #VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, @set, 0, 0)
+  vkCmdDispatch(cmd,2,3,5)
+  If vkEndCommandBuffer(cmd) <> #VK_SUCCESS Or vkResetFences(device, 1, @fence) <> #VK_SUCCESS : ProcedureReturn 56 : EndIf
   ; Each mutation changes one operand in the validated module.
   Protected pos.i, op.i, operand.i, saved.l, refused.i
   pos=5
@@ -204,7 +272,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected i.i, rc.i
-  For i=0 To 112 Step 4 : PokeL(#REPORT+i, 0) : Next
+  For i=0 To 160 Step 4 : PokeL(#REPORT+i, 0) : Next
   PokeL(#REPORT, $43535031)
   rc = verifyAtomic()
   PokeL(#REPORT+4, rc)
@@ -248,5 +316,36 @@ verifierShader:
   Data.l $00000018, $00000000, $000400FA, $00000016, $00000017, $00000018, $000200F8, $00000017
   Data.l $00050041, $0000001A, $0000001B, $0000000A, $00000019, $000700EA, $00000006, $0000001E
   Data.l $0000001B, $0000001C, $0000001D, $0000001C, $000200F9, $00000018, $000200F8, $00000018
+  Data.l $000100FD, $00010038
+atomicReversed:
+  Data.l $07230203, $00010000, $0008000B, $00000022, $00000000, $00020011, $00000001, $0006000B
+  Data.l $00000001, $4C534C47, $6474732E, $3035342E, $00000000, $0003000E, $00000000, $00000001
+  Data.l $0006000F, $00000005, $00000004, $6E69616D, $00000000, $00000009, $00060010, $00000004
+  Data.l $00000011, $00000002, $00000003, $00000001, $00030003, $00000001, $00000136, $00040005
+  Data.l $00000004, $6E69616D, $00000000, $00070005, $00000009, $4E5F6C67, $6F576D75, $72476B72
+  Data.l $7370756F, $00000000, $00040005, $0000000B, $75736552, $0000746C, $00060006, $0000000B
+  Data.l $00000000, $506D756E, $65737361, $00000064, $00080006, $0000000B, $00000001, $65707865
+  Data.l $64657463, $756F7247, $756F4370, $0000746E, $00040005, $0000000D, $75736572, $0000746C
+  Data.l $00040047, $00000009, $0000000B, $00000018, $00030047, $0000000B, $00000003, $00040048
+  Data.l $0000000B, $00000000, $00000017, $00050048, $0000000B, $00000000, $00000023, $00000000
+  Data.l $00050048, $0000000B, $00000001, $00000023, $00000010, $00040047, $0000000D, $00000021
+  Data.l $00000000, $00040047, $0000000D, $00000022, $00000000, $00040047, $00000021, $0000000B
+  Data.l $00000019, $00020013, $00000002, $00030021, $00000003, $00000002, $00040015, $00000006
+  Data.l $00000020, $00000000, $00040017, $00000007, $00000006, $00000003, $00040020, $00000008
+  Data.l $00000001, $00000007, $0004003B, $00000008, $00000009, $00000001, $0004001E, $0000000B
+  Data.l $00000006, $00000007, $00040020, $0000000C, $00000002, $0000000B, $0004003B, $0000000C
+  Data.l $0000000D, $00000002, $00040015, $0000000E, $00000020, $00000001, $0004002B, $0000000E
+  Data.l $0000000F, $00000001, $00040020, $00000010, $00000002, $00000007, $00020014, $00000013
+  Data.l $00040017, $00000014, $00000013, $00000003, $0004002B, $0000000E, $00000019, $00000000
+  Data.l $00040020, $0000001A, $00000002, $00000006, $0004002B, $00000006, $0000001C, $00000003
+  Data.l $0004002B, $00000006, $0000001D, $00000001, $0004002B, $00000006, $0000001E, $00000000
+  Data.l $0004002B, $00000006, $00000020, $00000002, $0006002C, $00000007, $00000021, $00000020
+  Data.l $0000001C, $0000001D, $00050036, $00000002, $00000004, $00000000, $00000003, $000200F8
+  Data.l $00000005, $0004003D, $00000007, $0000000A, $00000009, $00050041, $00000010, $00000011
+  Data.l $0000000D, $0000000F, $0004003D, $00000007, $00000012, $00000011, $000500AA, $00000014
+  Data.l $00000015, $0000000A, $00000012, $0004009B, $00000013, $00000016, $00000015, $000300F7
+  Data.l $00000018, $00000000, $000400FA, $00000016, $00000018, $00000017, $000200F8, $00000017
+  Data.l $00050041, $0000001A, $0000001B, $0000000D, $00000019, $000700EA, $00000006, $0000001F
+  Data.l $0000001B, $0000001D, $0000001E, $0000001C, $000200F9, $00000018, $000200F8, $00000018
   Data.l $000100FD, $00010038
 EndDataSection
