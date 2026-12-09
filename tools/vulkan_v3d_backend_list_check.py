@@ -24,7 +24,7 @@ CONTRACTS = (
     "V3dCacheBatchBegin()", "V3dCacheBatchRange(firstByte, endByte - firstByte)",
     "batchRc = V3dCacheBatchEnd()",
     "V3dClIndexBufferSetup(*d\\indexBase, *d\\indexBytes)",
-    "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2)",
+    "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2, AnvilVkPipelinePrimitiveRestart(pipe))",
     "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\maxVertex",
 )
 
@@ -43,7 +43,7 @@ MUTANTS = (
     ("negative scissor offset does not reduce the extent", "If w <= cut : w = 0 : Else : w = w - cut : EndIf", "If w <= cut : w = 0 : EndIf"),
     ("hostile scissor width escapes atomic preflight", "Or *d\\scissorW < 0 Or *d\\scissorW > $FFFFFFFF", "Or *d\\scissorW < 0 Or *d\\scissorW > $1FFFFFFFF"),
     ("cache transaction is not completed", "batchRc = V3dCacheBatchEnd()", "batchRc = cleaned"),
-    ("indexed firstIndex is doubled", "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2)", "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 4)"),
+    ("indexed firstIndex is doubled", "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2, AnvilVkPipelinePrimitiveRestart(pipe))", "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 4, AnvilVkPipelinePrimitiveRestart(pipe))"),
     ("triangle strip silently becomes a triangle list", "ProcedureReturn #AVKQ_PRIM_TRIANGLE_STRIP", "ProcedureReturn #AVKQ_PRIM_TRIANGLES"),
     ("indexed draw slot uses count instead of scanned max", "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\maxVertex, AnvilVkV3dVaryingComponents(pipe))", "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\firstVertex + *d\\vertexCount - 1, AnvilVkV3dVaryingComponents(pipe))"),
     ("index cache clean starts at bind base", "avkV3dCacheIntervalAdd(*d\\indexBase + indexOffset, bytes)", "avkV3dCacheIntervalAdd(*d\\indexBase, bytes)"),
@@ -99,7 +99,7 @@ def grade(cpu, rc, stress_n=3505, admission_n=4096):
     # plus two private spans per draw. The alias fixture contributes one vertex
     # union, six private spans and three repeated 20-byte resource unions (10),
     # which the final physical union still reduces to the original eight cleans.
-    s = [u64(cpu, OUT+i*8) for i in range(162)]; bad=[]
+    s = [u64(cpu, OUT+i*8) for i in range(171)]; bad=[]
     def need(name, i, want):
         if s[i] != want: bad.append(f"{name}: got {s[i]:#x}, expected {want:#x}")
     need("return", -1, OUT) if False else None
@@ -150,6 +150,9 @@ def grade(cpu, rc, stress_n=3505, admission_n=4096):
       ("array strip rc",152,0),("array strip V3D mode",153,5),("array strip primitive",154,1),
       ("indexed strip rc",155,0),("indexed strip V3D mode",156,5),("indexed strip packet",157,1),("indexed strip excludes array packet",158,0),
       ("hostile topology refused",159,(-2)&0xffffffffffffffff),("hostile topology pre-begin",160,0),("hostile topology pre-allocation",161,0),
+      ("query list",162,0),("counter transitions",163,3),("last counter of group",164,0x0220103c),
+      ("first counter of next group",165,0x02201400),("counter disabled",166,0),("counter packet bytes",167,15),
+      ("invalid counter offset refused",168,(-2)&0xffffffffffffffff),("counter refusal pre-begin",169,0),("counter refusal pre-allocation",170,0),
     ): need(name,i,w)
     if 0x03000000 <= s[57] < 0x03000000 + 4096*896: bad.append("stable record pointer still aliases the freed arena")
     return bad

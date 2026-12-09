@@ -36,7 +36,13 @@
 #VK_FORMAT_R8G8_SNORM = 17
 #VK_FORMAT_R8G8B8A8_UNORM = 37
 #VK_FORMAT_R8G8B8A8_SNORM = 38
+#VK_FORMAT_R8G8B8A8_UINT = 41
+#VK_FORMAT_R8G8B8A8_SINT = 42
 #VK_FORMAT_B8G8R8A8_UNORM = 44
+#VK_FORMAT_A8B8G8R8_UNORM_PACK32 = 51
+#VK_FORMAT_A8B8G8R8_SNORM_PACK32 = 52
+#VK_FORMAT_A8B8G8R8_UINT_PACK32 = 55
+#VK_FORMAT_A8B8G8R8_SINT_PACK32 = 56
 #VK_FORMAT_R16_UNORM = 70
 #VK_FORMAT_R16_SNORM = 71
 #VK_FORMAT_R16_SFLOAT = 76
@@ -60,6 +66,8 @@
 #VK_IMAGE_LAYOUT_UNDEFINED = 0
 #VK_IMAGE_LAYOUT_GENERAL = 1
 #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL = 2
+#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL = 3
+#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL = 4
 #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL = 5
 #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL = 6
 #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7
@@ -98,9 +106,18 @@
 #VK_STRUCTURE_TYPE_SUBMIT_INFO = 4
 #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO = 5
 #VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE = 6
+#VK_STRUCTURE_TYPE_BIND_SPARSE_INFO = 7
 #VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8
 #VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO = 9
 #VK_STRUCTURE_TYPE_EVENT_CREATE_INFO = 10
+#VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO = 11
+#VK_QUERY_TYPE_OCCLUSION = 0
+#VK_QUERY_TYPE_PIPELINE_STATISTICS = 1
+#VK_QUERY_TYPE_TIMESTAMP = 2
+#VK_QUERY_RESULT_64_BIT = 1
+#VK_QUERY_RESULT_WAIT_BIT = 2
+#VK_QUERY_RESULT_WITH_AVAILABILITY_BIT = 4
+#VK_QUERY_RESULT_PARTIAL_BIT = 8
 #VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO = 14
 #VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO = 17
 #VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO = 31
@@ -122,11 +139,15 @@
 #VK_SHARING_MODE_CONCURRENT = 1
 #VK_SAMPLE_COUNT_1_BIT = $00000001
 #VK_SAMPLE_COUNT_2_BIT = $00000002
+#VK_SAMPLE_COUNT_4_BIT = $00000004
 #VK_IMAGE_USAGE_TRANSFER_SRC_BIT = $00000001
 #VK_IMAGE_USAGE_TRANSFER_DST_BIT = $00000002
 #VK_IMAGE_USAGE_SAMPLED_BIT = $00000004
 #VK_IMAGE_USAGE_STORAGE_BIT = $00000008
 #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT = $00000010
+#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT = $00000020
+#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT = $00000040
+#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT = $00000200
 #VK_IMAGE_ASPECT_COLOR_BIT = $00000001
 #VK_IMAGE_ASPECT_DEPTH_BIT = $00000002
 #VK_IMAGE_ASPECT_STENCIL_BIT = $00000004
@@ -163,6 +184,7 @@
 #VK_MAX_MEMORY_HEAPS = 16
 #VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = $00000001
 #VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = $00000002
+#VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT = $00000010
 #VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = $00000004
 #VK_MEMORY_PROPERTY_HOST_CACHED_BIT = $00000008
 #VK_MEMORY_HEAP_DEVICE_LOCAL_BIT = $00000001
@@ -570,6 +592,21 @@ Structure VkCommandBufferBeginInfo Align #PB_Structure_AlignC
   *pInheritanceInfo
 EndStructure
 
+Structure VkBindSparseInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  waitSemaphoreCount.l
+  *pWaitSemaphores
+  bufferBindCount.l
+  *pBufferBinds
+  imageOpaqueBindCount.l
+  *pImageOpaqueBinds
+  imageBindCount.l
+  *pImageBinds
+  signalSemaphoreCount.l
+  *pSignalSemaphores
+EndStructure
+
 Structure VkSubmitInfo Align #PB_Structure_AlignC
   sType.l
   *pNext
@@ -644,6 +681,11 @@ Structure VkImageCreateInfo Align #PB_Structure_AlignC
   initialLayout.l
 EndStructure
 
+Structure VkClearDepthStencilValue Align #PB_Structure_AlignC
+  depth.f
+  stencil.l
+EndStructure
+
 Structure VkImageSubresourceRange Align #PB_Structure_AlignC
   aspectMask.l
   baseMipLevel.l
@@ -686,6 +728,14 @@ Structure VkImageBlit Align #PB_Structure_AlignC
   srcOffsets.VkOffset3D[2]
   dstSubresource.VkImageSubresourceLayers
   dstOffsets.VkOffset3D[2]
+EndStructure
+
+Structure VkImageResolve Align #PB_Structure_AlignC
+  srcSubresource.VkImageSubresourceLayers
+  srcOffset.VkOffset3D
+  dstSubresource.VkImageSubresourceLayers
+  dstOffset.VkOffset3D
+  extent.VkExtent3D
 EndStructure
 
 Structure VkImageCopy Align #PB_Structure_AlignC
@@ -796,6 +846,15 @@ Structure VkBufferCopy Align #PB_Structure_AlignC
   size.q
 EndStructure
 
+Structure VkQueryPoolCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  pNext.i
+  flags.l
+  queryType.l
+  queryCount.l
+  pipelineStatistics.l
+EndStructure
+
 Structure VkEventCreateInfo Align #PB_Structure_AlignC
   sType.l
   *pNext
@@ -830,6 +889,7 @@ EndStructure
 
 ; VkStructureType, the pipeline block.
 #VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12
+#VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO = 13
 #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO = 15
 #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO = 16
 #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO = 18
@@ -861,8 +921,26 @@ EndStructure
 #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK = 6
 #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK = 7
 #VK_DYNAMIC_STATE_STENCIL_REFERENCE = 8
+#VK_STENCIL_FACE_FRONT_BIT = 1
+#VK_STENCIL_FACE_BACK_BIT = 2
+#VK_STENCIL_FACE_FRONT_AND_BACK = 3
+#VK_STENCIL_OP_KEEP = 0
+#VK_STENCIL_OP_ZERO = 1
+#VK_STENCIL_OP_REPLACE = 2
+#VK_STENCIL_OP_INCREMENT_AND_CLAMP = 3
+#VK_STENCIL_OP_DECREMENT_AND_CLAMP = 4
+#VK_STENCIL_OP_INVERT = 5
+#VK_STENCIL_OP_INCREMENT_AND_WRAP = 6
+#VK_STENCIL_OP_DECREMENT_AND_WRAP = 7
 
 ; VkFormat, the vertex-attribute entries this slice names.
+#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT = $4000
+#VK_FORMAT_FEATURE_TRANSFER_DST_BIT = $8000
+#VK_FORMAT_D16_UNORM = 124
+#VK_FORMAT_X8_D24_UNORM_PACK32 = 125
+#VK_FORMAT_D24_UNORM_S8_UINT = 129
+#VK_FORMAT_R32_UINT = 98
+#VK_FORMAT_R32_SINT = 99
 #VK_FORMAT_R32_SFLOAT = 100
 #VK_FORMAT_R32G32_SFLOAT = 103
 #VK_FORMAT_R32G32B32_SFLOAT = 106
@@ -876,6 +954,7 @@ EndStructure
 #VK_SHADER_STAGE_FRAGMENT_BIT = $00000010
 #VK_SHADER_STAGE_COMPUTE_BIT = $00000020
 #VK_SHADER_STAGE_ALL_GRAPHICS = $0000001F
+#VK_SHADER_STAGE_ALL = $7FFFFFFF
 
 ; VkPrimitiveTopology.
 #VK_PRIMITIVE_TOPOLOGY_POINT_LIST = 0
@@ -940,6 +1019,7 @@ EndStructure
 #VK_SUBPASS_EXTERNAL = $FFFFFFFF
 #VK_IMAGE_VIEW_TYPE_1D = 0
 #VK_IMAGE_VIEW_TYPE_2D = 1
+#VK_IMAGE_VIEW_TYPE_2D_ARRAY = 5
 #VK_IMAGE_VIEW_TYPE_3D = 2
 #VK_COMPONENT_SWIZZLE_IDENTITY = 0
 #VK_COMPONENT_SWIZZLE_R = 3
@@ -972,6 +1052,8 @@ EndStructure
 #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT = $00000004
 #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT = $00000008
 #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT = $00000080
+#VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT = $00000100
+#VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT = $00000200
 #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT = $00000400
 #VK_ACCESS_INDIRECT_COMMAND_READ_BIT = $00000001
 #VK_ACCESS_INDEX_READ_BIT = $00000002
@@ -1097,6 +1179,38 @@ Structure VkPipelineMultisampleStateCreateInfo Align #PB_Structure_AlignC
   *pSampleMask
   alphaToCoverageEnable.l
   alphaToOneEnable.l
+EndStructure
+
+Structure VkPipelineTessellationStateCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  flags.l
+  patchControlPoints.l
+EndStructure
+
+Structure VkStencilOpState Align #PB_Structure_AlignC
+  failOp.l
+  passOp.l
+  depthFailOp.l
+  compareOp.l
+  compareMask.l
+  writeMask.l
+  reference.l
+EndStructure
+
+Structure VkPipelineDepthStencilStateCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  flags.l
+  depthTestEnable.l
+  depthWriteEnable.l
+  depthCompareOp.l
+  depthBoundsTestEnable.l
+  stencilTestEnable.l
+  front.VkStencilOpState
+  back.VkStencilOpState
+  minDepthBounds.f
+  maxDepthBounds.f
 EndStructure
 
 Structure VkPipelineColorBlendAttachmentState Align #PB_Structure_AlignC
@@ -1260,6 +1374,16 @@ Structure VkRenderPassBeginInfo Align #PB_Structure_AlignC
   renderArea.VkRect2D
   clearValueCount.l
   *pClearValues
+EndStructure
+
+Structure VkBufferViewCreateInfo Align #PB_Structure_AlignC
+  sType.l
+  *pNext
+  flags.l
+  buffer.i
+  format.l
+  offset.q
+  range.q
 EndStructure
 
 Structure VkBufferCreateInfo Align #PB_Structure_AlignC

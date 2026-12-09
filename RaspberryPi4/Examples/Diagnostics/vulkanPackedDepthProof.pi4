@@ -1,0 +1,3 @@
+; Verify D24/S8 tile output, D24 polygon offset and preserved stencil.
+#VIP_PACKED_DEPTH = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanDepthBiasProof.pi4"

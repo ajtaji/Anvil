@@ -1,0 +1,5 @@
+; Signed returning proof for dynamic-width line strips and static-width line lists.
+#VIP_LINES = 1
+#VIP_INDEXED_BASE = 1
+#VIP_RESTART = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

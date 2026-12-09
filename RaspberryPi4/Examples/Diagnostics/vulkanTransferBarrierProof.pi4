@@ -224,11 +224,11 @@ Procedure.i Main()
     si\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
     si\commandBufferCount = 1 : si\pCommandBuffers = @cmdHandle
     globalBarrier\sType = #VK_STRUCTURE_TYPE_MEMORY_BARRIER
-    globalBarrier\srcAccessMask = #VK_ACCESS_TRANSFER_WRITE_BIT
-    globalBarrier\dstAccessMask = #VK_ACCESS_TRANSFER_READ_BIT
+    globalBarrier\srcAccessMask = #VK_ACCESS_MEMORY_WRITE_BIT
+    globalBarrier\dstAccessMask = #VK_ACCESS_MEMORY_READ_BIT
     bufferBarrier\sType = #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER
     bufferBarrier\srcAccessMask = #VK_ACCESS_TRANSFER_WRITE_BIT
-    bufferBarrier\dstAccessMask = #VK_ACCESS_TRANSFER_READ_BIT
+    bufferBarrier\dstAccessMask = #VK_ACCESS_MEMORY_READ_BIT | #VK_ACCESS_TRANSFER_READ_BIT
     bufferBarrier\srcQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
     bufferBarrier\dstQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
     bufferBarrier\buffer = source
@@ -241,7 +241,7 @@ Procedure.i Main()
     If rc = #VK_SUCCESS
       vkCmdFillBuffer(command, source, 0, 64, #VTB_FILL)
       vkCmdUpdateBuffer(command, source, 16, 16, @vtbUpdate[0])
-      vkCmdPipelineBarrier(command, #VK_PIPELINE_STAGE_TRANSFER_BIT, #VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, @globalBarrier, 1, @bufferBarrier, 0, 0)
+      vkCmdPipelineBarrier(command, #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, @globalBarrier, 1, @bufferBarrier, 0, 0)
       vkCmdCopyBuffer(command, source, destination, 1, @copy)
       rc = vkEndCommandBuffer(command)
     EndIf

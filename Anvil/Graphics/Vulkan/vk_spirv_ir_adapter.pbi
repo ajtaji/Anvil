@@ -986,9 +986,16 @@ Procedure.i avkSpvIrDecorationKind(spvKind.i)
 EndProcedure
 
 Procedure.i avkSpvIrNodeKind(op.i)
+  If op=#SpvOpSMod : ProcedureReturn #ANVIL_IR_OP_SMOD : EndIf
+  If op=#SpvOpLogicalNot : ProcedureReturn #ANVIL_IR_OP_LOGICAL_NOT : EndIf
+  If op=#SpvOpLogicalEqual : ProcedureReturn #ANVIL_IR_OP_LOGICAL_EQUAL : EndIf
+  If op=#SpvOpLogicalNotEqual : ProcedureReturn #ANVIL_IR_OP_LOGICAL_NOT_EQUAL : EndIf
+  If op=#SpvOpIEqual : ProcedureReturn #ANVIL_IR_OP_IEQUAL : EndIf
+  If op=#SpvOpINotEqual : ProcedureReturn #ANVIL_IR_OP_INOT_EQUAL : EndIf
   If op=#SpvOpFOrdLessThan : ProcedureReturn #ANVIL_IR_OP_FORD_LESS : EndIf
   If op=#SpvOpFOrdGreaterThan : ProcedureReturn #ANVIL_IR_OP_FORD_GREATER : EndIf
   If op=#SpvOpLogicalOr : ProcedureReturn #ANVIL_IR_OP_LOGICAL_OR : EndIf
+  If op=#SpvOpBranchConditional : ProcedureReturn #ANVIL_IR_OP_BRANCH_SELECT : EndIf
   If op=#SpvOpSelect : ProcedureReturn #ANVIL_IR_OP_SELECT : EndIf
   If op = #SpvOpLoad : ProcedureReturn #ANVIL_IR_OP_LOAD : EndIf
   If op = #SpvOpAccessChain : ProcedureReturn #ANVIL_IR_OP_ACCESS_CHAIN : EndIf
@@ -997,6 +1004,9 @@ Procedure.i avkSpvIrNodeKind(op.i)
   If op = #SpvOpImageSampleImplicitLod : ProcedureReturn #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : EndIf
   If op = #SpvOpStore : ProcedureReturn #ANVIL_IR_OP_STORE : EndIf
   If op = #SpvOpReturn : ProcedureReturn #ANVIL_IR_OP_RETURN : EndIf
+  If op = #SpvOpConvertFToS : ProcedureReturn #ANVIL_IR_OP_F_TO_S : EndIf
+  If op = #SpvOpConvertFToU : ProcedureReturn #ANVIL_IR_OP_F_TO_U : EndIf
+  If op = #SpvOpConvertSToF : ProcedureReturn #ANVIL_IR_OP_S_TO_F : EndIf
   If op = #SpvOpFAdd : ProcedureReturn #ANVIL_IR_OP_FADD : EndIf
   If op = #SpvOpFSub : ProcedureReturn #ANVIL_IR_OP_FSUB : EndIf
   If op = #SpvOpVectorTimesScalar : ProcedureReturn #ANVIL_IR_OP_VECTOR_SCALE : EndIf
@@ -1035,6 +1045,11 @@ Procedure.i avkSpvIrType(*r.AvkSpvRecord, index.i)
     *t\kind = #ANVIL_IR_TYPE_VECTOR
     *t\componentType = *r\id0
     *t\componentCount = *r\literal0
+  EndIf
+  If *r\sourceOpcode = #SpvOpTypeArray
+    *t\kind = #ANVIL_IR_TYPE_ARRAY
+    *t\componentType = *r\id0
+    *t\arrayLengthId = *r\id1
   EndIf
   If *r\sourceOpcode=#SpvOpTypeStruct
     *t\kind = #ANVIL_IR_TYPE_STRUCT
@@ -1201,6 +1216,8 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
   Protected r.AvkSpvRecord
   Protected *m.AvkIrModule=@avkSpvIrScratch\module
   Protected *b.AvkIrBlock
+  Protected branch.AvkSpvRecord,store.AvkSpvRecord
+  Protected merge.i,trueLabel.i,armLabel.i,currentLabel.i
   Protected i.i
   Protected rc.i
   Protected bytes.i
@@ -1253,6 +1270,42 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
       *m\entryFunctionOpcode = r\sourceOpcode
       *m\returnTypeId = r\resultType
       *m\functionTypeId = r\id0
+    ElseIf r\section=#ANVIL_SPV_REC_PHI_EDGE
+      Select r\sourceOpcode
+        Case #SpvOpSelectionMerge
+          merge=r\id0
+        Case #SpvOpBranchConditional
+          branch\sourceOpcode=#SpvOpBranchConditional : branch\idCount=3 : branch\id0=r\id0
+          trueLabel=r\id1 : If trueLabel=merge : trueLabel=currentLabel : EndIf
+        Case #SpvOpPhi
+          branch\sourceId=r\sourceId : branch\resultType=r\resultType
+          If r\id1=trueLabel
+            branch\id1=r\id0 : branch\id2=r\id2
+          Else
+            branch\id1=r\id2 : branch\id2=r\id0
+          EndIf
+          rc=avkSpvIrNode(@branch,i) : currentLabel=merge
+      EndSelect
+    ElseIf r\section=#ANVIL_SPV_REC_CONTROL
+      ; The walk verified both edges, their stores and the terminal join.
+      ; Reuse the erased join label's unique ID for the selected SSA value.
+      Select r\sourceOpcode
+        Case #SpvOpSelectionMerge
+          merge=r\id0
+        Case #SpvOpBranchConditional
+          branch\sourceOpcode=#SpvOpBranchConditional : branch\sourceId=merge
+          branch\idCount=3 : branch\id0=r\id0 : trueLabel=r\id1
+        Case #SpvOpLabel
+          armLabel=r\sourceId
+          If armLabel=merge
+            branch\resultType=avkIrValueType(*m,branch\id1)
+            rc=avkSpvIrNode(@branch,i)
+            If rc=0 : rc=avkSpvIrNode(@store,i) : EndIf
+          EndIf
+        Case #SpvOpStore
+          If armLabel=trueLabel : branch\id1=r\id1 : Else : branch\id2=r\id1 : EndIf
+          store\sourceOpcode=#SpvOpStore : store\idCount=2 : store\id0=r\id0 : store\id1=merge
+      EndSelect
     ElseIf r\section=#ANVIL_SPV_REC_BLOCK
       If *m\blockCount >= #ANVIL_IR_MAX_BLOCKS
         ProcedureReturn avkSpvIrFail(#ANVIL_SPV_IR_ERR_RANGE, r\sourceId, r\sourceOpcode, i)
@@ -1261,7 +1314,7 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
       *b\sourceId = r\sourceId
       *b\sourceOpcode = r\sourceOpcode
       *b\firstNode = *m\nodeCount
-      *m\entryBlockId = r\sourceId
+      *m\entryBlockId = r\sourceId : currentLabel=r\sourceId
       *m\blockCount = *m\blockCount + 1
     ElseIf r\section = #ANVIL_SPV_REC_NODE
       rc = avkSpvIrNode(@r, i)

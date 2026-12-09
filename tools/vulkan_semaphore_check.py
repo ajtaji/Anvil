@@ -36,14 +36,14 @@ MUTATIONS = (
     (
         "unsignaled wait accepted",
         SOURCE,
-        "If avkSemTxSawWait[x] <> 0 Or avkSemTxFinal[x] <> #ANVIL_VK_SEM_SIGNALED",
-        "If avkSemTxSawWait[x] <> 0 Or avkSemTxFinal[x] < 0",
+        "If (repeatedUses=0 And avkSemTxSawWait[x]<>0) Or avkSemTxFinal[x] <> #ANVIL_VK_SEM_SIGNALED",
+        "If (repeatedUses=0 And avkSemTxSawWait[x]<>0) Or avkSemTxFinal[x] < 0",
     ),
     (
         "signal of signaled payload accepted",
         SOURCE,
-        "If avkSemTxSawSignal[x] <> 0 Or avkSemTxFinal[x] <> #ANVIL_VK_SEM_UNSIGNALED",
-        "If avkSemTxSawSignal[x] <> 0 Or avkSemTxFinal[x] < 0",
+        "If (repeatedUses=0 And avkSemTxSawSignal[x]<>0) Or avkSemTxFinal[x] <> #ANVIL_VK_SEM_UNSIGNALED",
+        "If (repeatedUses=0 And avkSemTxSawSignal[x]<>0) Or avkSemTxFinal[x] < 0",
     ),
     (
         "cross-device semaphore accepted",
@@ -96,8 +96,8 @@ MUTATIONS = (
     (
         "flight drops semaphore ownership",
         COMMAND,
-        "avkFlightSemaphoreReservation = semaphoreReservation",
-        "avkFlightSemaphoreReservation = #VK_NULL_HANDLE",
+        "avkFlightFence = f\n  avkFlightSemaphoreReservation = semaphoreReservation\n  avkFlightGpuLeaseHeld = leaseRequired",
+        "avkFlightFence = f\n  avkFlightSemaphoreReservation = #VK_NULL_HANDLE\n  avkFlightGpuLeaseHeld = leaseRequired",
     ),
     (
         "successful flight rolls semaphore state back",
@@ -114,14 +114,14 @@ MUTATIONS = (
     (
         "public waits encoded as signals",
         API,
-        "semaphoreOps[i]\\operation = #ANVIL_VK_SEM_OP_WAIT",
-        "semaphoreOps[i]\\operation = #ANVIL_VK_SEM_OP_SIGNAL",
+        "ops[opCount]\\operation=#ANVIL_VK_SEM_OP_WAIT",
+        "ops[opCount]\\operation=#ANVIL_VK_SEM_OP_SIGNAL",
     ),
     (
         "unsupported wait stage accepted",
         API,
-        "If stage = 0 Or (stage & (~allowedStages & $FFFFFFFF)) <> 0",
-        "If stage < 0 Or (stage & (~allowedStages & $FFFFFFFF)) < 0",
+        "If stage=0 Or (stage & (~allowedStages))",
+        "If stage<0 Or (stage & (~allowedStages))<0",
     ),
     (
         "device teardown skips semaphore reset",
@@ -260,21 +260,23 @@ def source_contract(text: str, api: str, command: str, core: str,
     for token in forbidden:
         if token in text:
             raise AssertionError("unintegrated binary module makes unsupported claim: " + token)
-    # The state arrays may change only in commit, completion, rollback,
-    # creation/destruction and atomic device reset, never in validation.
-    reserve = text.split("Procedure.i avkSemaphoreReserve(", 1)[1].split(
+    # Reservation validates projected payloads before publishing any change.
+    reserve = text.split("Procedure.i avkSemaphoreReserveSequence(", 1)[1].split(
         "Procedure.i avkSemaphoreCommit(", 1)[0]
-    if "avkSemSignaled[s] =" in reserve or "avkSemPendingSignal[s] =" in reserve:
+    if any(name + "[s]=" in reserve.replace(" ", "") for name in
+           ("avkSemSignaled", "avkSemPendingSignal", "avkSemPendingWait")):
         raise AssertionError("reserve mutates externally visible semaphore state")
     integrated = {
         "api": (api, (
             "Procedure.i vkCreateSemaphore(device.i, *pCreateInfo.VkSemaphoreCreateInfo, *pAllocator, *pSemaphore)",
             "Procedure vkDestroySemaphore(device.i, semaphore.i, *pAllocator)",
-            "semaphoreOps[i]\\operation = #ANVIL_VK_SEM_OP_WAIT",
-            "semaphoreOps[waitCount + i]\\operation = #ANVIL_VK_SEM_OP_SIGNAL",
-            "stage = 0 Or (stage & (~allowedStages & $FFFFFFFF)) <> 0",
-            "rc = AnvilVkQueueSubmitOne(queue, commandBuffer, fence, reservation)",
+            "ops[opCount]\\operation=#ANVIL_VK_SEM_OP_WAIT",
+            "ops[opCount]\\operation=#ANVIL_VK_SEM_OP_SIGNAL",
+            "stage=0 Or (stage & (~allowedStages))",
+            "rc=AnvilVkQueueSubmitOne(queue,buffers[0],fence,reservation)",
             "avkSemaphoreRollback(reservation)",
+            "avkSemaphoreReserveSequence(device,opCount,@ops[0],@reservation,Bool(submitCount>1))",
+            "avkSubmitBatch(queue,commandCount,@buffers[0],fence,reservation,opCount,@boundaries[0])",
         )),
         "command": (command, (
             'XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"',
@@ -356,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                 pathlib.Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")], "PureMetalForge")
             interpreter = locate(args.interp, [ROOT / "tools" / "a64" / "a64_interp.py"], "A64 interpreter")
             rc, steps, magic, count, failures, failed_rows = emitted(harness, compiler, interpreter)
-            if (rc, magic, failures) != (0, MAGIC, 0) or count < 170:
+            if (rc, magic, failures) != (0, MAGIC, 0) or count < 245:
                 raise AssertionError(
                     f"emitted gate rc={rc} magic={magic:#x} rows={count} "
                     f"failures={failures} bad={failed_rows}")

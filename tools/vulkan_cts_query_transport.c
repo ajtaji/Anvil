@@ -1,6 +1,7 @@
 /* Linux LP64 host transport for single-threaded Vulkan CTS physical-device
  * queries and resource tests. All supported Vulkan calls execute in vulkanCtsQueries.pi4.
  * Compile as libvulkan.so.1, using -fPIC -shared -Wl,-Bsymbolic. */
+#define _POSIX_C_SOURCE 200809L
 #include <vulkan/vulkan_core.h>
 #include <arpa/inet.h>
 #include <errno.h>
@@ -31,7 +32,14 @@ enum operation {
     WRITE_MAPPING_MASKED, CREATE_VIEW, DESTROY_VIEW, CREATE_PASS, DESTROY_PASS,
     CREATE_FRAMEBUFFER, DESTROY_FRAMEBUFFER, CLEAR_COLOR_IMAGE, BEGIN_PASS, END_PASS,
     CLEAR_ATTACHMENTS, BIND_VERTEX_BUFFERS, BIND_INDEX_BUFFER, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT,
-    FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS
+    FRAME_COMPLETIONS, CLEAR_ATTACHMENT_RECTS, FILL_BUFFER, UPDATE_BUFFER, BUFFER_WRITE_PROGRESS, COPY_BUFFER,
+    CREATE_BUFFER_VIEW, DESTROY_BUFFER_VIEW, RESET_DESC_POOL, COPY_SET, DRAW, DRAW_INDEXED, CREATE_GRAPHICS_PIPE,
+    CREATE_CACHE, DESTROY_CACHE, GET_CACHE_DATA, MERGE_CACHES, COPY_IMAGE, IMAGE_SUBRESOURCE_LAYOUT, CLEAR_DEPTH_IMAGE, SET_LINE_WIDTH, SET_VIEWPORT, SET_SCISSOR, SET_BLEND_CONSTANTS, SET_DEPTH_BIAS,
+    SET_DEPTH_BOUNDS, SET_STENCIL_COMPARE_MASK, SET_STENCIL_WRITE_MASK, SET_STENCIL_REFERENCE,
+    GET_FENCE_STATUS, QUEUE_WAIT_IDLE, DEVICE_WAIT_IDLE, CREATE_EVENT, DESTROY_EVENT, GET_EVENT_STATUS, SET_EVENT, RESET_EVENT,
+    CMD_SET_EVENT, CMD_RESET_EVENT, CMD_WAIT_EVENTS, QUEUE_COMMAND_BATCH, RESET_COMMAND_BUFFER, RESET_COMMAND_POOL, CREATE_SEMAPHORE, DESTROY_SEMAPHORE, QUEUE_SUBMIT_INFOS, EXECUTE_SECONDARIES,
+    CREATE_QUERY_POOL, DESTROY_QUERY_POOL, RESET_QUERIES, WRITE_TIMESTAMP, GET_QUERY_RESULTS, COPY_QUERY_RESULTS, BEGIN_QUERY, END_QUERY, MEMORY_COMMITMENT, RESOLVE_COLOR_IMAGE,
+    NEXT_SUBPASS, CREATE_SUBPASSES
 };
 
 struct request {
@@ -61,7 +69,12 @@ static int has_image_progress, masked_mapping_available;
 enum { MASKED_MAPPING_TAG = 0x4d415031, MAPPING_MASK_BYTES = 24 };
 static uint32_t maps, unmaps, reads, writes, flushes, invalidations;
 static uint32_t shaders, pipelines, indirect_commands, submits, fence_waits;
+static uint32_t cache_creates, cache_destroys, commitment_queries;
+static uint32_t graphics_requests, graphics_successes;
 static uint32_t recorded_blits, recorded_blit_regions, recorded_uploads, recorded_readbacks;
+static uint32_t recorded_resolves, recorded_resolve_regions;
+static uint32_t fills, updates, buffer_copies, buffer_regions, board_writes[6];
+static uint32_t buffer_view_creates, buffer_view_destroys;
 static uint32_t buffer_creates, buffer_destroys, buffer_requirements, buffer_binds;
 
 __attribute__((destructor)) static void close_transport(void)
@@ -72,13 +85,28 @@ __attribute__((destructor)) static void close_transport(void)
                 sequence, format_queries);
         fprintf(stderr, "Anvil allocation calls: %u allocations, %u frees\n", allocations, frees);
         fprintf(stderr, "Anvil sampler calls: %u creates, %u destroys\n", sampler_creates, sampler_destroys);
+        if (buffer_view_creates || buffer_view_destroys)
+            fprintf(stderr, "Anvil buffer view calls: %u creates, %u destroys\n", buffer_view_creates, buffer_view_destroys);
         fprintf(stderr, "Anvil buffer calls: %u creates, %u destroys, %u requirements, %u binds\n",
                 buffer_creates, buffer_destroys, buffer_requirements, buffer_binds);
         fprintf(stderr, "Anvil compute calls: %u shader modules, %u pipelines, %u indirect commands, %u submits, %u fence waits\n",
                 shaders, pipelines, indirect_commands, submits, fence_waits);
+        if (commitment_queries)
+            fprintf(stderr, "Anvil memory commitment calls: %u\n", commitment_queries);
+        if (cache_creates || cache_destroys)
+            fprintf(stderr, "Anvil pipeline cache calls: %u creates, %u destroys\n", cache_creates, cache_destroys);
+        if (graphics_requests)
+            fprintf(stderr, "Anvil graphics pipeline creation: %u submitted, %u successful\n",
+                    graphics_requests, graphics_successes);
+        if (recorded_resolves)
+            fprintf(stderr, "Anvil image resolves: %u commands, %u regions\n", recorded_resolves, recorded_resolve_regions);
         if (recorded_blits || recorded_uploads || recorded_readbacks)
             fprintf(stderr, "Anvil image calls: %u uploads, %u blits, %u blit regions, %u readbacks\n",
                     recorded_uploads, recorded_blits, recorded_blit_regions, recorded_readbacks);
+        if (fills || updates || buffer_copies)
+            fprintf(stderr, "Anvil buffer transfers: %u fills, %u updates, %u copies, %u regions; endpoint %u fills, %u updates, %u update bytes, %u DMA operations, %u copies, %u regions\n",
+                    fills, updates, buffer_copies, buffer_regions, board_writes[0], board_writes[1],
+                    board_writes[2], board_writes[3], board_writes[4], board_writes[5]);
         if (track_frames)
             fprintf(stderr, "Anvil V3D frame completions: %u bin, %u render\n",
                     completed_bins, completed_renders);
@@ -132,6 +160,10 @@ static VkResult exchange(struct request req, void *out, size_t item_size, uint32
     /* The first request can precede the operator's signed payload launch.
      * Repeating an acknowledged sequence never repeats the board API call. */
     int attempts = sequence == 1 ? 400 : 20;
+    /* Queue submission may perform a large layered transfer before replying.
+     * The physical endpoint replays the reply for the same sequence number. */
+    if (req.operation == QUEUE_SUBMIT || req.operation == QUEUE_SUBMIT_INFOS)
+        attempts = 100;
     for (int i = 0; i < attempts; ++i) {
         ssize_t sent = send(sock, &req, sizeof(req), 0);
         if (sent < 0 && errno != ECONNREFUSED && errno != EINTR)
@@ -159,6 +191,10 @@ static VkResult exchange(struct request req, void *out, size_t item_size, uint32
         require(length <= sizeof(reply.data) && (size_t)bytes == 16 + length, "bad reply length");
         if (req.operation == CREATE_DEVICE && reply.result == VK_SUCCESS)
             masked_mapping_available = reply.count == MASKED_MAPPING_TAG;
+        if (reply.result == VK_SUCCESS && req.operation == CREATE_CACHE)
+            ++cache_creates;
+        if (reply.result == VK_SUCCESS && req.operation == DESTROY_CACHE)
+            ++cache_destroys;
         if (length)
             memcpy(out, reply.data, length);
         return (VkResult)reply.result;
@@ -283,6 +319,11 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCa
         completed_bins += (end[0] - frame_start[0]) & 255u;
         completed_renders += (end[1] - frame_start[1]) & 255u;
     }
+    if (fills || updates || buffer_copies) {
+        struct request req = {.operation = BUFFER_WRITE_PROGRESS, .handle = (uintptr_t)device};
+        require(exchange(req, board_writes, sizeof(board_writes), NULL) == VK_SUCCESS,
+                "missing board buffer write counters");
+    }
     if (recorded_blits || recorded_uploads || recorded_readbacks) {
         struct request req = {.operation = IMAGE_PROGRESS, .handle = (uintptr_t)device};
         require(exchange(req, board_images, sizeof(board_images), NULL) == VK_SUCCESS,
@@ -307,6 +348,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryA
                           .a = info->memoryTypeIndex};
     memcpy(req.data, &info->allocationSize, sizeof(info->allocationSize));
     return exchange(req, out, sizeof(*out), NULL);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetDeviceMemoryCommitment(VkDevice device, VkDeviceMemory memory, VkDeviceSize *out)
+{
+    struct request req = {.operation = MEMORY_COMMITMENT, .handle = (uintptr_t)device};
+    memcpy(req.data, &memory, sizeof(memory));
+    if (exchange(req, out, sizeof(*out), NULL) == VK_SUCCESS)
+        ++commitment_queries;
 }
 
 /* The CTS runs in another address space. A mapped allocation is mirrored in
@@ -541,6 +590,31 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice device, VkBuffer buffer, con
     exchange(req, NULL, 0, NULL);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateBufferView(VkDevice device, const VkBufferViewCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkBufferView *out)
+{
+    require(info && info->sType == VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO && !info->pNext &&
+            !allocator && out, "unsupported buffer view creation");
+    struct request req = {.operation = CREATE_BUFFER_VIEW, .handle = (uintptr_t)device,
+                          .a = info->flags, .b = info->format};
+    memcpy(req.data, &info->buffer, sizeof(info->buffer));
+    memcpy(req.data + 8, &info->offset, sizeof(info->offset));
+    memcpy(req.data + 16, &info->range, sizeof(info->range));
+    VkResult result = exchange(req, out, sizeof(*out), NULL);
+    if (result == VK_SUCCESS)
+        ++buffer_view_creates;
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyBufferView(VkDevice device, VkBufferView view, const VkAllocationCallbacks *allocator)
+{
+    require(!allocator, "custom allocator unsupported");
+    struct request req = {.operation = DESTROY_BUFFER_VIEW, .handle = (uintptr_t)device};
+    memcpy(req.data, &view, sizeof(view));
+    require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "buffer view destruction failed");
+    ++buffer_view_destroys;
+}
+
 VKAPI_ATTR void VKAPI_CALL vkGetBufferMemoryRequirements(VkDevice device, VkBuffer buffer,
         VkMemoryRequirements *out)
 {
@@ -566,6 +640,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buff
 #include "vulkan_cts_compute_transport.inc"
 #include "vulkan_cts_image_transport.inc"
 #include "vulkan_cts_draw_transport.inc"
+#include "vulkan_cts_graphics_pipeline.inc"
+#include "vulkan_cts_pipeline_cache.inc"
 
 /* Only expose functions this transport can marshal. The CTS uses these
  * addresses locally. Device handles and all query results come from Anvil. */
@@ -577,6 +653,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
+    RESOLVE(vkGetDeviceMemoryCommitment);
     RESOLVE(vkFreeMemory);
     RESOLVE(vkMapMemory);
     RESOLVE(vkUnmapMemory);
@@ -584,11 +661,18 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
     RESOLVE(vkInvalidateMappedMemoryRanges);
     RESOLVE(vkCreateBuffer);
     RESOLVE(vkDestroyBuffer);
+    RESOLVE(vkCreateBufferView);
+    RESOLVE(vkDestroyBufferView);
     RESOLVE(vkGetBufferMemoryRequirements);
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE_IMAGE_FUNCTIONS
     RESOLVE_DRAW_FUNCTIONS
+    RESOLVE(vkCreateGraphicsPipelines);
+    RESOLVE(vkCreatePipelineCache);
+    RESOLVE(vkDestroyPipelineCache);
+    RESOLVE(vkGetPipelineCacheData);
+    RESOLVE(vkMergePipelineCaches);
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);
@@ -618,6 +702,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkDestroyDevice);
     RESOLVE(vkGetDeviceQueue);
     RESOLVE(vkAllocateMemory);
+    RESOLVE(vkGetDeviceMemoryCommitment);
     RESOLVE(vkFreeMemory);
     RESOLVE(vkMapMemory);
     RESOLVE(vkUnmapMemory);
@@ -625,11 +710,18 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
     RESOLVE(vkInvalidateMappedMemoryRanges);
     RESOLVE(vkCreateBuffer);
     RESOLVE(vkDestroyBuffer);
+    RESOLVE(vkCreateBufferView);
+    RESOLVE(vkDestroyBufferView);
     RESOLVE(vkGetBufferMemoryRequirements);
     RESOLVE(vkBindBufferMemory);
     RESOLVE_COMPUTE_FUNCTIONS
     RESOLVE_IMAGE_FUNCTIONS
     RESOLVE_DRAW_FUNCTIONS
+    RESOLVE(vkCreateGraphicsPipelines);
+    RESOLVE(vkCreatePipelineCache);
+    RESOLVE(vkDestroyPipelineCache);
+    RESOLVE(vkGetPipelineCacheData);
+    RESOLVE(vkMergePipelineCaches);
     RESOLVE(vkCreateSampler);
     RESOLVE(vkDestroySampler);
     RESOLVE(vkGetDeviceProcAddr);

@@ -54,6 +54,20 @@ Procedure.i Main()
   Define mp.VkPhysicalDeviceMemoryProperties
   Define plan.V3dRenderPlan
   Define gran.VkExtent2D
+  Define ms.VkPipelineMultisampleStateCreateInfo, mask.l, active.i
+  Define sig.AvkRenderPassSignature, other.AvkRenderPassSignature
+  Vkb(SizeOf(VkImageResolve)=68 And OffsetOf(VkImageResolve\extent)=56)
+  ms\sType=#VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples=#VK_SAMPLE_COUNT_4_BIT
+  Vkb(avkPipeCheckMultisample(@ms,4,@active)=#VK_SUCCESS And active=15)
+  mask=$FFFF0005 : ms\pSampleMask=@mask
+  Vkb(avkPipeCheckMultisample(@ms,4,@active)=#VK_SUCCESS And active=5)
+  Vkb(avkPipeCheckMultisample(@ms,1,@active)<>#VK_SUCCESS)
+  ms\rasterizationSamples=#VK_SAMPLE_COUNT_1_BIT
+  Vkb(avkPipeCheckMultisample(@ms,1,@active)=#VK_SUCCESS And active=1)
+  sig\samples=4 : avkRenderPassSignatureCopy(@other,@sig)
+  Vkb(avkRenderPassSignatureEqual(@sig,@other)<>0)
+  other\samples=1 : Vkb(avkRenderPassSignatureEqual(@sig,@other)=0)
+
 
   ; The geometry planner is pure: it answers exact packet and pool geometry
   ; without initialising V3D or changing the live render globals.
@@ -71,6 +85,10 @@ Procedure.i Main()
 
   ; A non-tile-aligned surface must round outward, never truncate the right
   ; or bottom edge.
+  Vkb(V3dRenderPlanBuild(255, 255, #V3D_OFMT_RGBA8I, 1, 0, 0, @plan) = #V3D_OK)
+  Vkb(plan\internalType = #V3D_ITYPE_8I And plan\internalBpp = #V3D_IBPP_32 And plan\clamp = #V3D_RTCLAMP_INT)
+  Vkb(V3dRenderPlanBuild(255, 255, #V3D_OFMT_RGBA8UI, 1, 0, 0, @plan) = #V3D_OK)
+  Vkb(plan\internalType = #V3D_ITYPE_8UI And plan\internalBpp = #V3D_IBPP_32 And plan\clamp = #V3D_RTCLAMP_INT)
   Vkb(V3dRenderPlanBuild(257, 193, #V3D_OFMT_RGBA8, 1, 0, 0, @plan) = #V3D_OK)
   Vkb(plan\tilesX = 5 And plan\tilesY = 4)
   Vkb(plan\frameSupertilesW = 5 And plan\frameSupertilesH = 4)
@@ -100,9 +118,28 @@ Procedure.i Main()
   Vkb(V3dRenderPlanBuild(64, 0, #V3D_OFMT_RGBA8, 1, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(64, 64, 999, 1, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 2, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
-  Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 1, 1, 0, @plan) = #V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderPlanBuild(65, 35, #V3D_OFMT_RGBA8, 1, 1, 0, @plan) = #V3D_OK)
+  Vkb(plan\msaa=1 And plan\tileW=32 And plan\tileH=32 And plan\tilesX=3 And plan\tilesY=2)
+  Vkb(V3dRenderPlanBuild(64,64,#V3D_OFMT_RGBA8,1,1,1,@plan)=#V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderPlanBuild(64,64,#V3D_OFMT_RGBA8UI,1,1,0,@plan)=#V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 1, 0, 1, @plan) = #V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 1, 0, 0, 0) = #V3D_ERR_CL_ARGS)
+
+  ; A 65x35 four-sample image needs 130x70 physical samples.
+  Vkb(V3dRenderBeginSamples(65,35,#V3D_OFMT_RGBA8,1)=#V3D_OK)
+  Vkb(V3dRenderTarget($02000000,544*70-1,#V3D_MEMFMT_RASTER,544,0)=#V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderTarget($02000000,160*72*4-1,#V3D_MEMFMT_UIF_NO_XOR,9,0)=#V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderTarget($02000000,160*72*4,#V3D_MEMFMT_UIF_NO_XOR,9,0)=#V3D_OK)
+  Vkb(V3dRenderResolveTo($02001000,96*40*4,#V3D_MEMFMT_UIF_NO_XOR,5,0)=#V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderResolveTo($FFFFF000,96*40*4,#V3D_MEMFMT_UIF_NO_XOR,5,0)=#V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderResolveTo($03000000,272*35,#V3D_MEMFMT_RASTER,272,0)=#V3D_OK)
+  Vkb(V3dRenderResolveTo($03000000,272*35-1,#V3D_MEMFMT_RASTER,272,0)=#V3D_ERR_CL_ARGS)
+  Vkb(v3d_resolveAddr=0 And v3d_haveRcl=0)
+  Vkb(V3dRenderResolveTo($03000000,272*35,#V3D_MEMFMT_RASTER,272,0)=#V3D_OK)
+  Vkb(V3dRenderBegin(65,35,#V3D_OFMT_RGBA8)=#V3D_OK)
+  Vkb(v3d_resolveAddr=0 And v3d_jobMsaa=0)
+  Vkb(V3dRenderTarget($02000000,272*35,#V3D_MEMFMT_RASTER,272,0)=#V3D_OK)
+  Vkb(V3dRenderResolveTo($03000000,272*35,#V3D_MEMFMT_RASTER,272,0)=#V3D_ERR_CL_ARGS)
 
   ; The live consumer must install exactly the planner's answer, still with no
   ; register access: hardware is touched only by submit/wait.
@@ -149,7 +186,8 @@ Procedure.i Main()
   ; maintenance at every submit/completion edge.
   Vkb(avkBackendHeapBase() = $00200000)
   Vkb(avkBackendHeapBytes() = $10000)
-  Vkb(avkBackendMemoryTypeCount() = 1)
+  Vkb(avkBackendMemoryTypeCount() = 2)
+  Vkb(avkBackendMemoryTypeFlags(1) = (#VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | #VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT))
   Vkb((avkBackendMemoryTypeFlags(0) & #VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) <> 0)
   Vkb((avkBackendMemoryTypeFlags(0) & #VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) <> 0)
   Vkb((avkBackendMemoryTypeFlags(0) & #VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) <> 0)
@@ -162,7 +200,7 @@ Procedure.i Main()
   ; is refused rather than attempted.
   Vkb(avkBackendRowPitchFor(64) = 256)
   Vkb(avkBackendClearSupported($00200000, 16384, 64, 64, 256) = #VK_ERROR_DEVICE_LOST)
-  Vkb(avkBackendSubmitClear($00200000, 16384, 64, 64, 256, $FF112233) < 0)
+  Vkb(avkBackendSubmitClear($00200000, 16384, 64, 64, 256, $FF112233, 0) < 0)
   Vkb(avkBackendLastNativeError() = #VK_ERROR_DEVICE_LOST)
   Vkb(avkBackendJobs() = 0)
 

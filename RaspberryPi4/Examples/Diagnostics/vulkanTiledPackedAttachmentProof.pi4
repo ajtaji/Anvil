@@ -1,0 +1,4 @@
+; Exercise the packed format through the existing draw, LOAD and clear checks.
+XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
+#VIP_TARGET_FORMAT = #VK_FORMAT_A8B8G8R8_UNORM_PACK32
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanTiledRgbaAttachmentProof.pi4"

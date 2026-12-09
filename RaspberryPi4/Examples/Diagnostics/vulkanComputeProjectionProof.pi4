@@ -312,6 +312,7 @@ Procedure.i project()
   Protected barrier.VkBufferMemoryBarrier
   Protected invalidCmd.i, argBuffer.i, oldArg.i
   Protected indirectCmd.i, argumentOffset.i, pass.i, activeItems.i, before.i
+  Protected hostEvent.i, pending.i, eventInfo.VkEventCreateInfo, hostWrites.VkMemoryBarrier
   Protected Dim reference.l[34*#PROJECT_WIDTH]
   Protected Dim shaderWords.l[#PROJECT_SHADER_WORDS]
   If NeonArena($0A000000, $01000000) <> #NEON_OK : ProcedureReturn 1 : EndIf
@@ -417,6 +418,8 @@ Procedure.i project()
   EndIf
   For i = 0 To 34*#PROJECT_WIDTH-1 : reference[i] = PeekL(mapped+4096+i*4) : Next
   If vkAllocateCommandBuffers(device,@cbAlloc,@indirectCmd) <> 0 : ProcedureReturn 30 : EndIf
+  eventInfo\sType=#VK_STRUCTURE_TYPE_EVENT_CREATE_INFO
+  If vkCreateEvent(device,@eventInfo,0,@hostEvent)<>#VK_SUCCESS : ProcedureReturn 102 : EndIf
   If vkBeginCommandBuffer(indirectCmd,@beginInfo) <> 0 : ProcedureReturn 31 : EndIf
   vkCmdBindPipeline(indirectCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
   vkCmdBindDescriptorSets(indirectCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,@set,0,0)
@@ -425,6 +428,9 @@ Procedure.i project()
   barrier\srcQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED : barrier\dstQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
   barrier\srcAccessMask = #VK_ACCESS_SHADER_WRITE_BIT : barrier\dstAccessMask = #VK_ACCESS_INDIRECT_COMMAND_READ_BIT
   vkCmdPipelineBarrier(indirectCmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,0,0,1,@barrier,0,0)
+  hostWrites\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER
+  hostWrites\srcAccessMask=#VK_ACCESS_HOST_WRITE_BIT : hostWrites\dstAccessMask=#VK_ACCESS_MEMORY_READ_BIT
+  vkCmdWaitEvents(indirectCmd,1,@hostEvent,#VK_PIPELINE_STAGE_HOST_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,1,@hostWrites,0,0,0,0)
   vkCmdDispatchIndirect(indirectCmd,buffer,argumentOffset)
   If vkEndCommandBuffer(indirectCmd) <> 0 : ProcedureReturn 32 : EndIf
   semInfo\sType = #VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
@@ -438,6 +444,12 @@ Procedure.i project()
   submit\pCommandBuffers = @indirectCmd : submit\signalSemaphoreCount = 0
   submit\waitSemaphoreCount = 1 : submit\pWaitSemaphores = @readySem : submit\pWaitDstStageMask = @waitStage
   For pass = 0 To 4
+    For i = 0 To 34*#PROJECT_WIDTH-1 : PokeL(mapped+4096+i*4,$DEADBEEF) : Next
+    before = V3dCsdDoneAfter()
+    If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 37 : EndIf
+    If vkResetEvent(device,hostEvent)<>#VK_SUCCESS : ProcedureReturn 103 : EndIf
+    If vkQueueSubmit(queue,1,@submit,fence) <> 0 : ProcedureReturn 38 : EndIf
+    pending=Bool(vkWaitForFences(device,1,@fence,1,0)=#VK_TIMEOUT And V3dCsdDoneAfter()=before)
     activeItems = 0
     Select pass
       Case 0
@@ -451,10 +463,8 @@ Procedure.i project()
       Case 4
         activeItems = 16 : PokeL(mapped+argumentOffset,1) : PokeL(mapped+argumentOffset+8,1)
     EndSelect
-    For i = 0 To 34*#PROJECT_WIDTH-1 : PokeL(mapped+4096+i*4,$DEADBEEF) : Next
-    before = V3dCsdDoneAfter()
-    If vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 37 : EndIf
-    If vkQueueSubmit(queue,1,@submit,fence) <> 0 : ProcedureReturn 38 : EndIf
+    If vkSetEvent(device,hostEvent)<>#VK_SUCCESS : ProcedureReturn 104 : EndIf
+    If pending=0 : ProcedureReturn 105 : EndIf
     If vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 39 : EndIf
     submit\waitSemaphoreCount = 0 ; only the GPU producer signals the binary semaphore
     For i = 0 To 34*#PROJECT_WIDTH-1
@@ -466,6 +476,7 @@ Procedure.i project()
     PokeL(#REPORT+68+pass*4,activeItems) : PokeL(#REPORT+88+pass*4,V3dCsdDoneAfter())
     PokeL(#REPORT+56,pass+1)
   Next
+  vkDestroyEvent(device,hostEvent,0)
   ; Wrong alignment, truncated data and missing INDIRECT usage fail recording.
   buf\size = 64 : buf\usage = #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
   If vkCreateBuffer(device,@buf,0,@argBuffer) <> 0 Or vkBindBufferMemory(device,argBuffer,memory,0) <> 0 : ProcedureReturn 43 : EndIf

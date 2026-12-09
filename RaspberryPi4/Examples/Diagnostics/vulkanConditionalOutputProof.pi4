@@ -1,0 +1,5 @@
+; Exercise both fragment control-flow edges with the two instance colors.
+#VIP_OUTPUT_BRANCH = 1
+#VIP_FIRST_PIXEL = $FFFF0000
+#VIP_SECOND_PIXEL = $FF0000FF
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

@@ -26,7 +26,7 @@ Procedure VdpState(c.i, seed.i)
   Define k.i
   avkCbPipe[c] = $100000000 + seed
   avkCbDescSet[c] = $200000000 + seed
-  avkCbPushBytes[c] = 16
+  avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
   k = 0
   While k < 4
     avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k] = $300000000 + (seed * 16) + k
@@ -110,16 +110,16 @@ Procedure.i Main()
   Vdp(AnvilVkCommandPoolCreate(device, #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, @pool) = #VK_SUCCESS)
   Vdp(AnvilVkCommandBufferAllocate(device, pool, #VK_COMMAND_BUFFER_LEVEL_PRIMARY, @cmdA) = #VK_SUCCESS)
   Vdp(AnvilVkCommandBufferAllocate(device, pool, #VK_COMMAND_BUFFER_LEVEL_PRIMARY, @cmdB) = #VK_SUCCESS)
-  cA = avkCmdSlot(cmdA) : cB = avkCmdSlot(cmdB)
-  Vdp(cA > 0 And cB > 0 And cA <> cB)
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
   Vdp(AnvilVkCommandBufferBegin(cmdB, 0) = #VK_SUCCESS)
+  cA = avkCmdSlot(cmdA) : cB = avkCmdSlot(cmdB)
+  Vdp(cA > 0 And cB > 0 And cA <> cB)
 
   ; Snapshot completeness and immunity to later bind-state changes.
   VdpState(cA, 17)
-  Vdp(avkRecordedDrawAppend(cA, 7, 3, 0, 0, 64, 64, 1, 2, 3, 4, 0, 0, 0, 1, 0) = 1)
+  Vdp(avkRecordedDrawAppend(cA, 7, 3, 0, 0, 64, 64, 1, 2, 3, 4, 0, 0, 0, 1, 0, 0, 0, 0) = 1)
   VdpState(cA, 29)
-  Vdp(avkRecordedDrawAppend(cA, 11, 6, 0, 0, 64, 64, 5, 6, 7, 8, 0, 0, 0, 2, 3) = 2)
+  Vdp(avkRecordedDrawAppend(cA, 11, 6, 0, 0, 64, 64, 5, 6, 7, 8, 0, 0, 0, 2, 3, 0, 0, 0) = 2)
   Vdp(avkCbDrawHead[cA] = 1 And avkCbDrawTail[cA] = 2 And avkCbDrawCount[cA] = 2)
   Vdp(avkRecordedDraw[1]\next = 2 And avkRecordedDraw[2]\next = 0)
   Vdp(avkRecordedDraw[1]\pipeline = $100000000 + 17)
@@ -138,8 +138,8 @@ Procedure.i Main()
   Vdp(avkRecordedDraw[2]\pipeline = $100000000 + 29 And avkRecordedDraw[2]\descriptorSet = $200000000 + 29)
   Vdp(avkRecordedDraw[2]\instanceCount = 2 And avkRecordedDraw[2]\firstInstance = 3)
   beforeHead = avkRecordedDrawFreeHead : beforeFree = avkRecordedDrawFreeCount
-  Vdp(avkRecordedDrawAppend(cA, 99, 0, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) = 0)
-  Vdp(avkRecordedDrawAppend(cA, 99, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 0, 0) = 0)
+  Vdp(avkRecordedDrawAppend(cA, 99, 0, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = 0)
+  Vdp(avkRecordedDrawAppend(cA, 99, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 0, 0, 0, 0, 0) = 0)
   Vdp(avkRecordedDrawFreeHead = beforeHead And avkRecordedDrawFreeCount = beforeFree And avkCbDrawCount[cA] = 2)
 
   ; A hostile chain is refused transactionally: neither owner changes.
@@ -153,37 +153,39 @@ Procedure.i Main()
   Vdp(avkCbDrawHead[cA] = 0 And avkCbDrawTail[cA] = 0 And avkCbDrawCount[cA] = 0)
   Vdp(VdpFreeChainExact())
 
-  ; Aggregate capacity: two command buffers consume 2048 slots each.
+  ; Aggregate capacity: two command buffers consume half of the pool each.
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
+  cA = avkCmdSlot(cmdA)
   i = 0
-  While i < 2048
-    slot = avkRecordedDrawAppend(cA, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0)
+  While i < #ANVIL_VK_MAX_RECORDED_DRAWS/2
+    slot = avkRecordedDrawAppend(cA, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0)
     If slot <= 0 : vdpFails = vdpFails + 1 : Break : EndIf
     i = i + 1
   Wend
   i = 0
-  While i < 2048
-    slot = avkRecordedDrawAppend(cB, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0)
+  While i < #ANVIL_VK_MAX_RECORDED_DRAWS/2
+    slot = avkRecordedDrawAppend(cB, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0)
     If slot <= 0 : vdpFails = vdpFails + 1 : Break : EndIf
     i = i + 1
   Wend
-  Vdp(avkCbDrawCount[cA] = 2048 And avkCbDrawCount[cB] = 2048)
+  Vdp(avkCbDrawCount[cA] = #ANVIL_VK_MAX_RECORDED_DRAWS/2 And avkCbDrawCount[cB] = #ANVIL_VK_MAX_RECORDED_DRAWS/2)
   Vdp(avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
   beforeCbCount = avkCbDrawCount[cA]
-  Vdp(avkRecordedDrawAppend(cA, 0, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) = -1)
+  Vdp(avkRecordedDrawAppend(cA, 0, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = -1)
   Vdp(avkCbDrawCount[cA] = beforeCbCount And avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
-  Vdp(avkRecordedDrawAppend(cA, 0, 0, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) = 0)
+  Vdp(avkRecordedDrawAppend(cA, 0, 0, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = 0)
   Vdp(avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
   Vdp(AnvilVkCommandBufferReset(cmdA, 0) = #VK_SUCCESS)
-  Vdp(avkRecordedDrawFreeCount = 2048 And avkCbDrawCount[cB] = 2048)
+  Vdp(avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS/2 And avkCbDrawCount[cB] = #ANVIL_VK_MAX_RECORDED_DRAWS/2)
   Vdp(AnvilVkCommandBufferFree(device, pool, cmdB) = #VK_SUCCESS)
   Vdp(VdpFreeChainExact())
 
-  ; One command buffer owns all 4096 entries; draw 4097 refuses exactly.
+  ; One command buffer owns the full pool; the following draw must fail.
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
+  cA = avkCmdSlot(cmdA)
   i = 0
   While i < #ANVIL_VK_MAX_RECORDED_DRAWS
-    slot = avkRecordedDrawAppend(cA, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0)
+    slot = avkRecordedDrawAppend(cA, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0)
     If slot <= 0 : vdpFails = vdpFails + 1 : Break : EndIf
     i = i + 1
   Wend
@@ -191,23 +193,24 @@ Procedure.i Main()
   Vdp(avkCbDrawCount[cA] = #ANVIL_VK_MAX_RECORDED_DRAWS)
   Vdp(avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
   beforeCbHead = avkCbDrawHead[cA] : beforeCbTail = avkCbDrawTail[cA]
-  Vdp(avkRecordedDrawAppend(cA, 4096, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) = -1)
+  Vdp(avkRecordedDrawAppend(cA, #ANVIL_VK_MAX_RECORDED_DRAWS, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = -1)
   Vdp(avkCbDrawHead[cA] = beforeCbHead And avkCbDrawTail[cA] = beforeCbTail And avkCbDrawCount[cA] = #ANVIL_VK_MAX_RECORDED_DRAWS)
   Vdp(AnvilVkCommandBufferReset(cmdA, #VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT) = #VK_SUCCESS)
   Vdp(VdpFreeChainExact())
 
   ; Pool reset and pool destroy route every live buffer through the same owner.
   Vdp(AnvilVkCommandBufferAllocate(device, pool, #VK_COMMAND_BUFFER_LEVEL_PRIMARY, @cmdB) = #VK_SUCCESS)
-  cB = avkCmdSlot(cmdB)
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
   Vdp(AnvilVkCommandBufferBegin(cmdB, 0) = #VK_SUCCESS)
-  Vdp(avkRecordedDrawAppend(cA, 1, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) > 0 And avkRecordedDrawAppend(cB, 2, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) > 0)
+  cA = avkCmdSlot(cmdA) : cB = avkCmdSlot(cmdB)
+  Vdp(avkRecordedDrawAppend(cA, 1, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) > 0 And avkRecordedDrawAppend(cB, 2, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) > 0)
   Vdp(AnvilVkCommandPoolReset(device, pool, #VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) = #VK_SUCCESS)
-  Vdp(avkCmdState[cA] = #ANVIL_VK_CB_INITIAL And avkCmdState[cB] = #ANVIL_VK_CB_INITIAL)
+  Vdp(AnvilVkCommandBufferState(cmdA) = #ANVIL_VK_CB_INITIAL And AnvilVkCommandBufferState(cmdB) = #ANVIL_VK_CB_INITIAL)
   Vdp(VdpFreeChainExact())
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
   Vdp(AnvilVkCommandBufferBegin(cmdB, 0) = #VK_SUCCESS)
-  Vdp(avkRecordedDrawAppend(cA, 3, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) > 0 And avkRecordedDrawAppend(cB, 4, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0) > 0)
+  cA = avkCmdSlot(cmdA) : cB = avkCmdSlot(cmdB)
+  Vdp(avkRecordedDrawAppend(cA, 3, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) > 0 And avkRecordedDrawAppend(cB, 4, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) > 0)
   Vdp(AnvilVkCommandPoolDestroy(device, pool) = #VK_SUCCESS)
   Vdp(avkCmdLive[cA] = 0 And avkCmdLive[cB] = 0)
   Vdp(VdpFreeChainExact())

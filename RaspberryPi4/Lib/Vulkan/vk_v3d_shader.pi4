@@ -164,6 +164,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
 ; Per-pipeline state, indexed by the backend's own pipeline slot.
 Global Dim avkqBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqRecords.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqReadsVertexId.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqInSlots.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVaryComps.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqPosSlot.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -175,6 +176,7 @@ Global Dim avkqVsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqCsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqReadsCentreW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsRegisterCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsPushFirst.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -233,6 +235,7 @@ Procedure.i avkqIrVariableComponents(*m.AvkIrModule, *v.AvkIrVariable)
   If *v = 0 : ProcedureReturn 0 : EndIf
   *p = avkIrFindType(*m, *v\pointerType)
   If *p = 0 Or *p\kind <> #ANVIL_IR_TYPE_POINTER : ProcedureReturn 0 : EndIf
+  If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And avkIrNumericLanes(*m, *p\pointeeType, #ANVIL_IR_TYPE_INT) = 1 : ProcedureReturn 1 : EndIf
   ProcedureReturn avkIrFloatLanes(*m, *p\pointeeType)
 EndProcedure
 
@@ -270,7 +273,7 @@ Procedure avkqIrBuildLive(*m.AvkIrModule, rootId.i)
 EndProcedure
 
 Procedure avkqClearFragmentMetadata(pipe.i)
-  avkqFsRegisterCount[pipe] = 0
+  avkqFsRegisterCount[pipe] = 0 : avkqReadsCentreW[pipe] = 0
   avkqFsUniformWords[pipe] = 0
   avkqFsPushFirst[pipe] = -1
   avkqFsPushR[pipe] = -1 : avkqFsPushG[pipe] = -1
@@ -1062,7 +1065,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     avkqError = r
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler could not lower the verified vertex typed IR into an exact transactional coordinate/vertex pair (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. AnvilVkIrV3d42Error(), SourceId(), SourceOpcode() and Stage() identify the unsupported semantic operation, layout or encoder step.")
   EndIf
-  If vertexResult\inputSlots <> inSlots Or vertexResult\varyingComponents <> varyComps
+  If vertexResult\inputSlots <> inSlots + vertexPlan\readsVertexId Or vertexResult\varyingComponents <> varyComps
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "the Pi 4 QPU compiler found that the emitted typed vertex pair disagrees with the validated pipeline layout (Anvil code -20004, inconsistent pipeline state); no pipeline was created.")
   EndIf
   avkqCsBytes[pipe] = vertexResult\coordinateCodeBytes
@@ -1135,6 +1138,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler could not lower the verified fragment typed IR into an exact V3D 4.2 program (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. AnvilVkIrV3d42Error(), SourceId(), SourceOpcode() and Stage() identify the unsupported semantic operation or layout.")
   EndIf
   avkqFsRegisterCount[pipe] = result\registerCount
+  avkqReadsCentreW[pipe] = result\readsCentreW
   avkqFsUniformWords[pipe] = result\uniformWords
   avkqFsPushFirst[pipe] = result\pushFirstWord
   avkqFsPushR[pipe] = result\pushRWord : avkqFsPushG[pipe] = result\pushGWord
@@ -1157,7 +1161,8 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
 
   avkqBase[pipe] = base
   avkqRecords[pipe] = inSlots
-  avkqInSlots[pipe] = inSlots
+  avkqInSlots[pipe] = vertexResult\inputSlots
+  avkqReadsVertexId[pipe] = vertexPlan\readsVertexId
   avkqVaryComps[pipe] = varyComps
   avkqPosSlot[pipe] = positionSlot
   avkqHalfWidthFine[pipe] = vertexResult\halfWidthEighths
@@ -1709,7 +1714,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   Define bidx.i
   Define vbase.i
   Define stride.i
-  Define attrMax.i, attrBase.i, encoding.i, divisor.i
+  Define attrMax.i, attrBase.i, encoding.i, divisor.i, byteOffset.i
   Define rate.i
   Define singleSegFs.i
   Define *bind.AnvilVkBackendBinding
@@ -1723,7 +1728,8 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   ; scoreboard wait on the first thread switch, no implicit point and
   ; line varyings, and the number of varying COMPONENTS the fragment
   ; shader reads.
-  V3dShaderRecordFlags(1, 0, 0, 0, 1, varyComps)
+  V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
+  If avkqReadsCentreW[pipe] : V3dShaderRecordEnableCentreW() : EndIf
   V3dShaderRecordVpm(avkqSharedOutSeg(avkqInSlots[pipe], 6 + varyComps, varyComps), 0, 1, 1, avkqSharedOutSeg(avkqInSlots[pipe], 4 + varyComps, varyComps), 0, 1, 1)
   V3dShaderRecordDefaults(pipelineBase + #AVKQ_OFF_DEFAULTS)
   ; The fragment program switches threads before its tile-buffer writes,
@@ -1738,8 +1744,8 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   V3dShaderRecordFragment(pipelineBase + #AVKQ_OFF_FS_CODE, fragmentUniformBase, Bool(avkqFsRegisterCount[pipe] <= 32), singleSegFs, 1)
-  V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, 1, 1, 1)
-  V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, 1, 1, 1)
+  V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
+  V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
 
   n = 0
   a = 0
@@ -1776,7 +1782,10 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
         V3dAttrRecord(n, attrBase + c * 2, stride, attrMax, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_SHORT, Bool(encoding = #ANVIL_VK_VERTEX_SNORM16), 1, 0, divisor)
       Else
-        V3dAttrRecord(n, attrBase + c, stride, attrMax, 1, 1)
+        byteOffset = c
+        ; BGRA stores B in byte zero, but the shader consumes R first.
+        If encoding = #ANVIL_VK_VERTEX_BGRA8_UNORM And c < 3 : byteOffset = 2 - c : EndIf
+        V3dAttrRecord(n, attrBase + byteOffset, stride, attrMax, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_BYTE, Bool(encoding = #ANVIL_VK_VERTEX_SNORM8), 1, 0, divisor)
       EndIf
       n = n + 1

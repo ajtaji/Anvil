@@ -1,0 +1,12 @@
+; Exercise recording and lifetime of dynamic depth bias values.
+#VIP_DYNAMIC_BIAS = 1
+; Exercise the same argument registers an AAPCS64 Vulkan client uses.
+Procedure vipCallNativeDepthBias(commandBuffer.i,address.i,constantBits.i,clampBits.i,slopeBits.i)
+  ASM
+    fmov s0, w2
+    fmov s1, w3
+    fmov s2, w4
+    blr x1
+  EndASM
+EndProcedure
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanDepthBiasProof.pi4"

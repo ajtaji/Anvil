@@ -2,6 +2,7 @@
 ; Build with --entry-returns --wants-services. The first request selects one
 ; peer for this run. Requests contain values and Vulkan tokens only.
 ; Capture x0 before included libraries run their startup initializers.
+EnableFloatingPoint
 Global cqServices.i
 Procedure cqTable()
   ASM
@@ -31,7 +32,14 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 XIncludeFile "Anvil/Network/udp_payload.pbi"
 #CQ_MAGIC = $31514356
 #CQ_PORT = 55184
+CompilerIf Not Defined(CQ_MAX_SESSION_US,#PB_Constant)
+  #CQ_MAX_SESSION_US = 180000000
+CompilerEndIf
 #CQ_REPORT = $06800000
+; The CTS array-image cases need more than 4 MiB. This disjoint arena sits
+; inside payload window 0, above the report and below the payload stack corridor.
+#CQ_HEAP_BASE = $06A00000
+#CQ_HEAP_BYTES = $01000000
 #CQ_REQUEST_BYTES = 264
 #CQ_REPLY_MAX = 1104
 Global *cqPet, *cqClock
@@ -42,6 +50,8 @@ Global cqInstance.i, cqPhysical.i, cqDevice.i, cqQueue.i
 XIncludeFile "vulkanCtsComputeTransport.pbi"
 XIncludeFile "vulkanCtsImageTransport.pbi"
 XIncludeFile "vulkanCtsDrawTransport.pbi"
+XIncludeFile "vulkanCtsGraphicsPipeline.pbi"
+XIncludeFile "vulkanCtsBufferWrites.pbi"
 
 Procedure.i cqReadProperties(op.i, token.i, out.i)
   Select op
@@ -65,9 +75,13 @@ Procedure.i cqDispatch()
   Protected Dim second.q[110]
   Protected op.i, a.i, b.i, token.i, rc.i, i.i, name.i, priority.l, obj.i
   Protected app.VkApplicationInfo, inst.VkInstanceCreateInfo, queue.VkDeviceQueueCreateInfo, dev.VkDeviceCreateInfo
+  Protected cache.VkPipelineCacheCreateInfo
+  Protected view.VkBufferViewCreateInfo
   Protected alloc.VkMemoryAllocateInfo, sampler.VkSamplerCreateInfo, buffer.VkBufferCreateInfo
   out = reply + 16
   op = PeekL(req+8) : a = PeekL(req+12) & $FFFFFFFF : b = PeekL(req+16) & $FFFFFFFF
+  If cqGraphicsNext <> 0 And op <> 97 : ProcedureReturn -1 : EndIf
+  If cqUpdateNext <> 0 And op <> 88 : ProcedureReturn -1 : EndIf
   If cqRegionNext<>0 And op<>cqRegionOp : ProcedureReturn -1 : EndIf
   token = PeekI(req+32)
   PokeL(reply,#CQ_MAGIC) : PokeL(reply+4,PeekL(req+4))
@@ -158,11 +172,14 @@ Procedure.i cqDispatch()
       PokeI(out,obj) : bytes = 8
     Case 14
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
-      vkDestroyDevice(token,0) : cqDevice = 0 : cqQueue = 0 : cqShaderBytes = 0
+      vkDestroyDevice(token,0) : cqDevice = 0 : cqQueue = 0 : cqShaderBytes = 0 : cqBatchCount=0 : cqBatchOffset=0
     Case 15
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       vkGetDeviceQueue(token,a,b,@obj) : cqQueue = obj
       PokeI(out,obj) : bytes = 8
+    Case 140
+      If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
+      vkGetDeviceMemoryCommitment(token,PeekI(req+40),out) : bytes=8
     Case 16,17
       If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
       If op = 16
@@ -207,6 +224,41 @@ Procedure.i cqDispatch()
       EndSelect
       dest = #CQ_REPORT+36+(op-20)*4
       PokeL(dest,PeekL(dest)+1)
+    Case 98 To 101
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      Select op
+        Case 98
+          If b > #CQ_REQUEST_BYTES-40 : ProcedureReturn -1 : EndIf
+          cache\sType = #VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO
+          cache\flags = a : cache\initialDataSize = b
+          If b : cache\pInitialData = req+40 : EndIf
+          rc = vkCreatePipelineCache(token,@cache,0,@obj)
+          PokeI(out,obj) : bytes = 8
+        Case 99
+          vkDestroyPipelineCache(token,PeekI(req+40),0)
+        Case 100
+          If b > 1 Or a > #CQ_REPLY_MAX-24 Or (b = 0 And a <> 0) : ProcedureReturn -1 : EndIf
+          size = a : dest = 0
+          If b : dest = out+8 : EndIf
+          rc = vkGetPipelineCacheData(token,PeekI(req+40),@size,dest)
+          PokeI(out,size) : bytes = 8+a
+        Case 101
+          If a = 0 Or a > (#CQ_REQUEST_BYTES-48)/8 : ProcedureReturn -1 : EndIf
+          rc = vkMergePipelineCaches(token,PeekI(req+40),a,req+48)
+      EndSelect
+    Case 91,92
+      If token = 0 Or token <> cqDevice : ProcedureReturn -1 : EndIf
+      If op = 91
+        view\sType = #VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO
+        view\flags = a : view\format = b : view\buffer = PeekI(req+40)
+        view\offset = PeekQ(req+48) : view\range = PeekQ(req+56)
+        rc = vkCreateBufferView(token,@view,0,@obj)
+        PokeI(out,obj) : bytes = 8
+      Else
+        obj = PeekI(req+40)
+        vkDestroyBufferView(token,obj,0)
+        If avkBufferViewSlot(obj) <> 0 : rc = #ANVIL_VK_ERR_STATE : EndIf
+      EndIf
     Case 24,25
       If token=0 Or token<>cqDevice : ProcedureReturn -1 : EndIf
       obj=PeekI(req+40)
@@ -256,11 +308,14 @@ Procedure.i cqDispatch()
       Else
         rc=vkInvalidateMappedMemoryRanges(token,a,@ranges[0])
       EndIf
-    Case 30 To 58
+    Case 30 To 58,93,94,114 To 139
       ProcedureReturn cqComputeRequest(op,token,req,reply)
-    Case 59 To 69,85,86
+    Case 59 To 69,85,86,90,102 To 104,141
       ProcedureReturn cqImageRequest(op,token,req,reply)
-    Case 71 To 84
+    Case 87 To 89
+      ProcedureReturn cqBufferWriteRequest(op,token,req,reply)
+    Case 97 : ProcedureReturn cqGraphicsRequest(token,req,reply)
+    Case 71 To 84,95,96,105 To 113,142,143
       ProcedureReturn cqDrawRequest(op,token,req,reply)
     Default
       ProcedureReturn -1
@@ -278,7 +333,7 @@ Procedure.i cqServe()
   sock = UdpPayloadOpen(4,0,#CQ_PORT)
   If sock < 1 : ProcedureReturn 11 : EndIf
   start = cqClock() : active = start
-  While cqClock()-active < 8000000 And cqClock()-start < 180000000
+  While cqClock()-active < 8000000 And cqClock()-start < #CQ_MAX_SESSION_US
     cqPet()
     rc = UdpPayloadService()
     If rc < 0 : UdpPayloadClose(sock) : ProcedureReturn 12 : EndIf
@@ -307,6 +362,14 @@ Procedure.i cqServe()
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i cqMapTestHeap()
+  ProcedureReturn NeonGpuExtraMap(#CQ_HEAP_BASE,#CQ_HEAP_BYTES)
+EndProcedure
+
+Procedure.i cqOpenTestHeap()
+  ProcedureReturn AnvilVkV3dWindow(#CQ_HEAP_BASE,#CQ_HEAP_BYTES)
+EndProcedure
+
 Procedure.i Main()
   Protected rc.i, i.i
   For i=0 To 128 Step 4 : PokeL(#CQ_REPORT+i,0) : Next
@@ -316,12 +379,12 @@ Procedure.i Main()
   *cqPet = PeekI(cqServices+16+6*8) : *cqClock = PeekI(cqServices+16+11*8)
   If NeonArena($0A000000,$01000000) <> #NEON_OK : PokeL(#CQ_REPORT+4,2) : ProcedureReturn #CQ_REPORT : EndIf
   If NeonSurface($06000000,800,1280,3200) <> #NEON_OK : PokeL(#CQ_REPORT+4,3) : ProcedureReturn #CQ_REPORT : EndIf
-  NeonSurfaceMapSpan(4096000+$00400000)
+  If cqMapTestHeap()<>#NEON_OK : PokeL(#CQ_REPORT+4,3) : ProcedureReturn #CQ_REPORT : EndIf
   If NeonInit() <> #NEON_OK : PokeL(#CQ_REPORT+4,4) : ProcedureReturn #CQ_REPORT : EndIf
   If DmaSetScratch((@cqDmaScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds($06000000,4096000)=0 Or DmaInit()=0
     NeonShutdown() : PokeL(#CQ_REPORT+4,5) : ProcedureReturn #CQ_REPORT
   EndIf
-  rc = AnvilVkV3dWindow($063E8000,$00400000)
+  rc = cqOpenTestHeap()
   If rc = 0 : rc = cqServe() : EndIf
   If cqDevice <> 0 : vkDestroyDevice(cqDevice,0) : EndIf
   If cqInstance <> 0 : vkDestroyInstance(cqInstance,0) : EndIf

@@ -11,7 +11,11 @@ XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
 XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
-#DSP_DMA_LINKED = 0
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant) Or Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  #DSP_DMA_LINKED = 1
+CompilerElse
+  #DSP_DMA_LINKED = 0
+CompilerEndIf
 XIncludeFile "RaspberryPi4/Lib/display.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
@@ -20,6 +24,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 
 #VIP_MAGIC = $49505456
 #VIP_TAIL = $56545049
@@ -31,35 +36,101 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VIP_ARENA_BYTES = $01000000
 #VIP_W = 128
 #VIP_H = 128
+CompilerIf Not Defined(VIP_FB_LAYERS,#PB_Constant)
+  #VIP_FB_LAYERS=1
+CompilerEndIf
+CompilerIf Not Defined(VIP_VIEW_LAYERS,#PB_Constant)
+  #VIP_VIEW_LAYERS=1
+CompilerEndIf
+CompilerIf Not Defined(VIP_TARGET_LAYER,#PB_Constant)
+  #VIP_TARGET_LAYER=0
+CompilerEndIf
+CompilerIf Not Defined(VIP_SAMPLES,#PB_Constant)
+  #VIP_SAMPLES = #VK_SAMPLE_COUNT_1_BIT
+CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   #VIP_CLEAR = $FFBF8040
-  #VIP_TARGET_FORMAT = #VK_FORMAT_R8G8B8A8_UNORM
+  CompilerIf Not Defined(VIP_TARGET_FORMAT, #PB_Constant)
+    #VIP_TARGET_FORMAT = #VK_FORMAT_R8G8B8A8_UNORM
+  CompilerEndIf
   #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
   #VIP_TARGET_PITCH = 0
 CompilerElse
-  #VIP_CLEAR = $FF000000
-  #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
-  #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
-  #VIP_TARGET_PITCH = #VIP_W * 4
+  CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+    CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+      #VIP_CLEAR = $81357914
+    CompilerElse
+      #VIP_CLEAR = $813579AB
+    CompilerEndIf
+  CompilerElse
+    CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+      #VIP_CLEAR = $404080BF
+    CompilerElse
+      #VIP_CLEAR = $FF000000
+    CompilerEndIf
+    #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
+  CompilerEndIf
+  CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+    #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
+    #VIP_TARGET_PITCH = 0
+  CompilerElse
+    #VIP_TARGET_TILING = #VK_IMAGE_TILING_LINEAR
+    #VIP_TARGET_PITCH = #VIP_W * 4
+  CompilerEndIf
+CompilerEndIf
+CompilerIf Defined(VIP_FIRST_PIXEL, #PB_Constant)
+  #VIP_RED = #VIP_FIRST_PIXEL
+  #VIP_GREEN = #VIP_SECOND_PIXEL
+CompilerElse
+  CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
+    #VIP_RED = #VIP_PACKED_FIRST_PIXEL
+    #VIP_GREEN = #VIP_PACKED_SECOND_PIXEL
+  CompilerElse
+    CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
+      #VIP_RED = $FF0000FF
+    CompilerElse
+      #VIP_RED = $FFFF0000
+    CompilerEndIf
+    #VIP_GREEN = $FF00FF00
+  CompilerEndIf
 CompilerEndIf
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
-  #VIP_RED = #VIP_PACKED_FIRST_PIXEL
-  #VIP_GREEN = #VIP_PACKED_SECOND_PIXEL
-CompilerElse
-  CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
-    #VIP_RED = $FF0000FF
-  CompilerElse
-    #VIP_RED = $FFFF0000
+  CompilerIf Not Defined(VIP_VERTEX_STRIDE_UNITS, #PB_Constant)
+    #VIP_VERTEX_STRIDE_UNITS = 5
+    #VIP_INSTANCE_STRIDE_UNITS = 11
+    #VIP_BIND_OFFSET_UNITS = 1
+    #VIP_Y_OFFSET_UNITS = 7
   CompilerEndIf
-  #VIP_GREEN = $FF00FF00
 CompilerEndIf
 #VIP_GUARD = $A55A3CC3
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-  #VIP_VERTEX_BYTES = 176
-  #VIP_DRAW_COUNT = 2
+  CompilerIf Defined(VIP_RESTART, #PB_Constant)
+    #VIP_VERTEX_BYTES = 192
+    #VIP_INDEX_COUNT = 7
+    #VIP_PACKET_LENGTH = $80000007
+    #VIP_PACKET_MODE = #V3D_PRIM_TRIANGLE_STRIP
+  CompilerElse
+    #VIP_VERTEX_BYTES = 176
+    #VIP_INDEX_COUNT = 3
+    #VIP_PACKET_LENGTH = 3
+    #VIP_PACKET_MODE = #V3D_PRIM_TRIANGLES
+  CompilerEndIf
+  CompilerIf Defined(VIP_LINES, #PB_Constant)
+    #VIP_DRAW_COUNT = 3
+  CompilerElse
+    #VIP_DRAW_COUNT = 2
+  CompilerEndIf
 CompilerElse
-  #VIP_VERTEX_BYTES = 48
-  #VIP_DRAW_COUNT = 1
+  CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+    #VIP_VERTEX_BYTES = 16 * (#VIP_FIRST_VERTEX + 3)
+  CompilerElse
+    #VIP_VERTEX_BYTES = 48
+  CompilerEndIf
+  CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) Or Defined(VIP_STENCIL, #PB_Constant)
+    #VIP_DRAW_COUNT = 3
+  CompilerElse
+    #VIP_DRAW_COUNT = 1
+  CompilerEndIf
 CompilerEndIf
 #VIP_INSTANCE_BYTES = 80
 #VIP_PRE_SUBMIT_US = 7000000
@@ -97,6 +168,15 @@ Global Dim vipOffsets.q[2]
 Global vipInst.i, vipDev.i, vipPool.i, vipCmd.i, vipImage.i, vipImageMem.i
 Global vipView.i, vipPass.i, vipFb.i, vipVertex.i, vipVertexMem.i
 Global vipInstance.i, vipInstanceMem.i, vipVs.i, vipFs.i, vipLayout.i
+CompilerIf Defined(VIP_LINES, #PB_Constant)
+Global vipLineList.i
+CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+Global vipReverseStencilPipe.i
+CompilerEndIf
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+Global vipSecondPipe.i, vipThirdPipe.i
+CompilerEndIf
 Global vipPipe.i, vipFence.i, vipNeon.i, vipSubmitted.i, vipStart.i
 
 Procedure vipPut(slot.i, value.i)
@@ -134,6 +214,20 @@ Procedure vipFill(base.i, bytes.i, word.i)
 EndProcedure
 
 Procedure.i vipPixel(base.i, pitch.i, x.i, y.i)
+  CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+    ; A two-bit pipeline mask must update exactly two samples at each
+    ; interior point. Every other sample must retain the background.
+    Protected s.i,word.i,color.i=#VIP_CLEAR,covered.i
+    For s=0 To 3
+      word=PeekL(base+AnvilVkV3dTextureUifOffset(2*x+(s & 1),2*y+(s>>1),2*#VIP_H)) & $FFFFFFFF
+      If word<>#VIP_CLEAR
+        If covered And color<>word : ProcedureReturn -1 : EndIf
+        color=word : covered=covered+1
+      EndIf
+    Next
+    If covered<>0 And covered<>2 : ProcedureReturn -1 : EndIf
+    ProcedureReturn color
+  CompilerEndIf
   CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
     ProcedureReturn PeekL(base + AnvilVkV3dTextureUifOffset(x,y,#VIP_H)) & $FFFFFFFF
   CompilerElse
@@ -148,11 +242,14 @@ EndProcedure
 ; Match the complete 14-byte V3D packet, including mode and all three
 ; uint32 fields. An opcode-like byte inside another packet is not evidence.
 Procedure.i vipInstancedPackets(base.i, bytes.i)
-  Define i.i, count.i, first.i = -1
+  Define i.i, count.i, first.i = -1, firstVertex.i
+CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+  firstVertex = #VIP_FIRST_VERTEX
+CompilerEndIf
   If base <= 0 Or bytes < 14 : ProcedureReturn -1 : EndIf
   For i = 0 To bytes - 14
     If (PeekA(base + i) & $FF) = #V3D_PKT_VERTEX_INSTANCED And (PeekA(base + i + 1) & $FF) = 4
-      If vipLe32(base + i + 2) = 3 And vipLe32(base + i + 6) = 2 And vipLe32(base + i + 10) = 0
+      If vipLe32(base + i + 2) = 3 And vipLe32(base + i + 6) = 2 And vipLe32(base + i + 10) = firstVertex
         count = count + 1 : If first = -1 : first = i : EndIf
       EndIf
     EndIf
@@ -163,11 +260,11 @@ EndProcedure
 
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
 ; Each indexed primitive must immediately follow its own signed base packet.
-Procedure.i vipBasePackets(base.i, bytes.i, bias.i, instance.i, mode.i, offset.i)
+Procedure.i vipBasePackets(base.i, bytes.i, bias.i, instance.i, mode.i, offset.i, lengthWord.i)
   Define i.i, matches.i
   For i = 0 To bytes - 19
     If (PeekA(base + i) & $FF) = #V3D_PKT_BASE_VERTEX_INSTANCE And vipLe32(base + i + 1) = (bias & $FFFFFFFF) And vipLe32(base + i + 5) = instance
-      If (PeekA(base + i + 9) & $FF) = #V3D_PKT_INDEXED_PRIM_LIST And (PeekA(base + i + 10) & $FF) = mode And vipLe32(base + i + 11) = 3 And vipLe32(base + i + 15) = offset
+      If (PeekA(base + i + 9) & $FF) = #V3D_PKT_INDEXED_PRIM_LIST And (PeekA(base + i + 10) & $FF) = mode And vipLe32(base + i + 11) = lengthWord And vipLe32(base + i + 15) = offset
         matches = matches + 1
       EndIf
     EndIf
@@ -187,6 +284,9 @@ Global Dim vipOriginal.l[#VIP_W * #VIP_H]
 Global vipLoadPass.i
 CompilerEndIf
 
+XIncludeFile "vulkanDiscardDepth.pbi"
+XIncludeFile "vulkanBlendStates.pbi"
+
 Procedure.i vipFinish(status.i, detail.i)
   Define idle.i = #VK_SUCCESS
   vipPut(1, status) : vipPut(3, detail)
@@ -195,7 +295,20 @@ Procedure.i vipFinish(status.i, detail.i)
     vipPut(42, idle)
     If idle <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT, idle) : EndIf
   EndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  If vipQueryPool : vkDestroyQueryPool(vipDev,vipQueryPool,0) : EndIf
+CompilerEndIf
   If vipFence <> 0 : vkDestroyFence(vipDev, vipFence, 0) : EndIf
+CompilerIf Defined(VIP_LINES, #PB_Constant)
+  If vipLineList : vkDestroyPipeline(vipDev,vipLineList,0) : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+  If vipSecondPipe : vkDestroyPipeline(vipDev,vipSecondPipe,0) : EndIf
+  If vipThirdPipe : vkDestroyPipeline(vipDev,vipThirdPipe,0) : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  If vipReverseStencilPipe : vkDestroyPipeline(vipDev,vipReverseStencilPipe,0) : EndIf
+CompilerEndIf
   If vipPipe <> 0 : vkDestroyPipeline(vipDev, vipPipe, 0) : EndIf
   If vipLayout <> 0 : vkDestroyPipelineLayout(vipDev, vipLayout, 0) : EndIf
   If vipVs <> 0 : vkDestroyShaderModule(vipDev, vipVs, 0) : EndIf
@@ -205,6 +318,9 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   If vipLoadPass <> 0 : vkDestroyRenderPass(vipDev,vipLoadPass,0) : EndIf
 CompilerEndIf
   If vipPass <> 0 : vkDestroyRenderPass(vipDev, vipPass, 0) : EndIf
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+  vipDiscardDestroyDepth()
+CompilerEndIf
   If vipView <> 0 : vkDestroyImageView(vipDev, vipView, 0) : EndIf
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   If vipArgs <> 0 : vkDestroyBuffer(vipDev,vipArgs,0) : EndIf
@@ -225,6 +341,12 @@ CompilerEndIf
 EndProcedure
 
 Procedure.i Main()
+CompilerIf Defined(VIP_LINES, #PB_Constant)
+  Define lineState.l=#VK_DYNAMIC_STATE_LINE_WIDTH, dynamic.VkPipelineDynamicStateCreateInfo
+CompilerElseIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  Define blendState.l=#VK_DYNAMIC_STATE_BLEND_CONSTANTS, dynamic.VkPipelineDynamicStateCreateInfo
+  Define Dim constants.l[4]
+CompilerEndIf
   Define fp.VkFormatProperties
   Define rc.i, phys.i, count.i = 1, queue.i, mapped.i, req.VkMemoryRequirements
   Define addr.i, instAddr.i, imgAddr.i, pitch.i, bin0.i, render0.i
@@ -256,6 +378,11 @@ Procedure.i Main()
   NeonSurfaceMapSpan(#VIP_SURFACE_BYTES + #VIP_WINDOW_BYTES)
   If NeonInit() <> #NEON_OK : ProcedureReturn vipFinish(#VIP_ERR_SETUP, Neon_Error()) : EndIf
   vipNeon = 1
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant) Or Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  If DmaSetScratch((@vipDiscardScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds(#VIP_SURFACE,#VIP_SURFACE_BYTES)=0 Or DmaInit()=0
+    ProcedureReturn vipFinish(#VIP_ERR_SETUP,-1)
+  EndIf
+CompilerEndIf
   rc = AnvilVkV3dWindow(#VIP_WINDOW, #VIP_WINDOW_BYTES)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   ici\sType = #VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
@@ -279,7 +406,7 @@ Procedure.i Main()
   vipPut(50, fp\bufferFeatures)
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32_SFLOAT, @fp)
   vipPut(55, fp\bufferFeatures) : vipPut(56, fp\linearTilingFeatures | fp\optimalTilingFeatures)
-  vipPut(62, 1)
+  vipPut(62, 2) ; Format report includes BGRA vertex fetch and the current image masks.
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
@@ -300,9 +427,13 @@ Procedure.i Main()
   imgci\sType = #VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
   imgci\imageType = #VK_IMAGE_TYPE_2D : imgci\format = #VIP_TARGET_FORMAT
   imgci\extent\width = #VIP_W : imgci\extent\height = #VIP_H : imgci\extent\depth = 1
-  imgci\mipLevels = 1 : imgci\arrayLayers = 1 : imgci\samples = #VK_SAMPLE_COUNT_1_BIT
+  imgci\mipLevels = 1 : imgci\arrayLayers = #VIP_TARGET_LAYER + #VIP_VIEW_LAYERS : imgci\samples = #VIP_SAMPLES
   imgci\tiling = #VIP_TARGET_TILING
+CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+  imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
+CompilerElse
   imgci\usage = #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   imgci\usage = imgci\usage | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
 CompilerEndIf
@@ -312,42 +443,88 @@ CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   vkGetImageMemoryRequirements(vipDev, vipImage, @req)
   mai\sType = #VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : mai\allocationSize = req\size
+CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+  rc=vipBindTransientTarget(phys,vipDev,vipImage,req\size,req\memoryTypeBits,@vipImageMem)
+CompilerElse
   rc = vkAllocateMemory(vipDev, @mai, 0, @vipImageMem)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   rc = vkBindImageMemory(vipDev, vipImage, vipImageMem, 0)
+CompilerEndIf
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   imgAddr = AnvilVkImageAddress(vipImage) : pitch = AnvilVkImageRowPitch(vipImage)
   vipPut(5, imgAddr) : vipPut(10, pitch)
-  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4
+  If imgAddr < #VIP_WINDOW Or pitch <> #VIP_TARGET_PITCH Or req\size <> #VIP_W * #VIP_H * 4 * #VIP_SAMPLES * (#VIP_TARGET_LAYER+#VIP_VIEW_LAYERS)
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, req\size)
   EndIf
+CompilerIf Not Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
   rc = vkMapMemory(vipDev, vipImageMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
   If rc <> #VK_SUCCESS Or mapped <> imgAddr : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   vipFill(mapped, req\size, $A5A5A5A5) : vkUnmapMemory(vipDev, vipImageMem)
+CompilerEndIf
+  imgAddr=imgAddr+#VIP_TARGET_LAYER*#VIP_W*#VIP_H*4*#VIP_SAMPLES
+  vipPut(5,imgAddr)
+  ivci\subresourceRange\baseArrayLayer=#VIP_TARGET_LAYER
   ivci\sType = #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
   ivci\image = vipImage : ivci\viewType = #VK_IMAGE_VIEW_TYPE_2D
   ivci\format = #VIP_TARGET_FORMAT
   ivci\subresourceRange\aspectMask = #VK_IMAGE_ASPECT_COLOR_BIT
-  ivci\subresourceRange\levelCount = 1 : ivci\subresourceRange\layerCount = 1
+  ivci\subresourceRange\levelCount = 1 : ivci\subresourceRange\layerCount = #VIP_VIEW_LAYERS
+CompilerIf #VIP_VIEW_LAYERS > 1
+  ivci\viewType = #VK_IMAGE_VIEW_TYPE_2D_ARRAY
+CompilerEndIf
   rc = vkCreateImageView(vipDev, @ivci, 0, @vipView)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
-  att\format = #VIP_TARGET_FORMAT : att\samples = #VK_SAMPLE_COUNT_1_BIT
+  att\format = #VIP_TARGET_FORMAT : att\samples = #VIP_SAMPLES
   att\loadOp = #VK_ATTACHMENT_LOAD_OP_CLEAR : att\storeOp = #VK_ATTACHMENT_STORE_OP_STORE
   att\stencilLoadOp = #VK_ATTACHMENT_LOAD_OP_DONT_CARE
   att\stencilStoreOp = #VK_ATTACHMENT_STORE_OP_DONT_CARE
   att\initialLayout = #VK_IMAGE_LAYOUT_UNDEFINED
+CompilerIf Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+  att\finalLayout = #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+CompilerElse
   att\finalLayout = #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+CompilerEndIf
   aref\attachment = 0 : aref\layout = #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
   sub\pipelineBindPoint = #VK_PIPELINE_BIND_POINT_GRAPHICS
   sub\colorAttachmentCount = 1 : sub\pColorAttachments = @aref
+CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
+  Define unusedResolve.VkAttachmentReference
+  unusedResolve\attachment = -1 : sub\pResolveAttachments = @unusedResolve
+  att\loadOp = #VK_ATTACHMENT_LOAD_OP_DONT_CARE
+CompilerEndIf
   rpci\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
   rpci\attachmentCount = 1 : rpci\pAttachments = @att
   rpci\subpassCount = 1 : rpci\pSubpasses = @sub
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+  rc=vipDiscardAddDepth(@rpci,@sub,@att)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_SUBPASSES,#PB_Constant)
+  Define Dim phases.VkSubpassDescription[3]
+  Define Dim dependencies.VkSubpassDependency[2]
+  For i=0 To 2
+    avkCopyRecordedData(@phases[i],@sub,SizeOf(VkSubpassDescription))
+  Next
+  For i=0 To 1
+    dependencies[i]\srcSubpass=i : dependencies[i]\dstSubpass=i+1
+    dependencies[i]\srcStageMask=#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+    dependencies[i]\dstStageMask=#VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+    dependencies[i]\srcAccessMask=#VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+    dependencies[i]\dstAccessMask=#VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+    dependencies[i]\dependencyFlags=#VK_DEPENDENCY_BY_REGION_BIT
+  Next
+  rpci\subpassCount=3 : rpci\pSubpasses=@phases[0]
+  rpci\dependencyCount=2 : rpci\pDependencies=@dependencies[0]
+CompilerEndIf
   rc = vkCreateRenderPass(vipDev, @rpci, 0, @vipPass)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   fbci\sType = #VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO
   fbci\renderPass = vipPass : fbci\attachmentCount = 1 : fbci\pAttachments = @vipView
-  fbci\width = #VIP_W : fbci\height = #VIP_H : fbci\layers = 1
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+  vipDiscardViews[0]=vipView : vipDiscardViews[1]=vipDiscardView
+  fbci\attachmentCount=2 : fbci\pAttachments=@vipDiscardViews[0]
+CompilerEndIf
+  fbci\width = #VIP_W : fbci\height = #VIP_H : fbci\layers = #VIP_FB_LAYERS
   rc = vkCreateFramebuffer(vipDev, @fbci, 0, @vipFb)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
 
@@ -388,13 +565,44 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   ; Red fetches vertices 0..2 with UINT32 indices and bias -16.
   ; Green fetches a second copy at 6..8 with UINT16 indices and bias +5.
   For i = 0 To 44 Step 4 : PokeL(mapped + 96 + i, PeekL(mapped + i)) : Next
+  CompilerIf Defined(VIP_VERTEX_INDEX, #PB_Constant)
+    For i = 0 To 2
+      PokeL(mapped + i * 16 + 8, avk42VertexF32FromInt(i))
+      PokeL(mapped + (6 + i) * 16 + 8, avk42VertexF32FromInt(6 + i))
+    Next
+  CompilerEndIf
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
   PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
+  CompilerIf Defined(VIP_RESTART, #PB_Constant)
+    ; Vertex 5 would join the first triangle to the degenerate tail if a
+    ; renderer simply discarded the marker without restarting assembly.
+    For i=80 To 92 Step 4 : PokeL(mapped+i,$3F800000) : Next
+    PokeW(mapped + 152, $FFFF)
+    PokeW(mapped + 154, 0) : PokeW(mapped + 156, 0) : PokeW(mapped + 158, 0)
+    PokeL(mapped + 176, $FFFFFFFF)
+    PokeL(mapped + 180, 21) : PokeL(mapped + 184, 21) : PokeL(mapped + 188, 21)
+    CompilerIf Defined(VIP_LINES, #PB_Constant)
+      ; Two horizontal segments at distinct heights. The strip restarts at
+      ; UINT32_MAX and the UINT16 list implicitly starts its second segment.
+      ; The nonindexed draw reads vertices 3 and 4 for a third, isolated line.
+      For i=48 To 76 Step 4 : PokeL(mapped+i,$3F800000) : Next
+      PokeL(mapped+48,$BF000000) : PokeL(mapped+64,$3F000000)
+      PokeL(mapped+84,$3F000000)
+      PokeL(mapped+172,$FFFFFFFF) : PokeL(mapped+176,18) : PokeL(mapped+180,21)
+      PokeW(mapped+152,0)
+    CompilerEndIf
+  CompilerEndIf
+CompilerEndIf
+CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+  For i = 0 To 44 Step 4 : PokeL(mapped + #VIP_FIRST_VERTEX * 16 + i, PeekL(mapped + i)) : Next
+  For i = 0 To 2
+    PokeL(mapped + (#VIP_FIRST_VERTEX + i) * 16 + 8, avk42VertexF32FromInt(#VIP_FIRST_VERTEX + i))
+  Next
 CompilerEndIf
 CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
-  ; Both the binding and the attribute start one component into the buffer.
+  ; The bound buffer offset and the attribute offset both contribute to the fetch address.
   For i = 0 To 2
-    addr = mapped + (2 + i * 5) * #VIP_PACKED_BYTES
+    addr = mapped + (#VIP_BIND_OFFSET_UNITS + 1 + i * #VIP_VERTEX_STRIDE_UNITS) * #VIP_PACKED_BYTES
     vipStoreNorm(addr, 2, 127, 1) : vipStoreNorm(addr, 3, 127, 1)
     If i = 0 : vipStoreNorm(addr, 0, 192, 1) : vipStoreNorm(addr, 1, 192, 1) : EndIf
     If i = 1 : vipStoreNorm(addr, 0, 64, 1) : vipStoreNorm(addr, 1, 192, 1) : EndIf
@@ -439,13 +647,16 @@ CompilerEndIf
   Next
 CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
   For i = 0 To 1
-    addr = mapped + (1 + i * 11) * #VIP_PACKED_BYTES
+    addr = mapped + (#VIP_BIND_OFFSET_UNITS + i * #VIP_INSTANCE_STRIDE_UNITS) * #VIP_PACKED_BYTES
     If i = 0
       vipStoreNorm(addr, 1, 192, 0) : vipStoreNorm(addr, 2, 32, 0) : vipStoreNorm(addr, 3, 64, 0) : vipStoreNorm(addr, 5, 192, 1)
     Else
       vipStoreNorm(addr, 1, 48, 0) : vipStoreNorm(addr, 2, 160, 0) : vipStoreNorm(addr, 3, 96, 0) : vipStoreNorm(addr, 5, 64, 1)
     EndIf
-    vipStoreNorm(addr, 4, 255, 0) : vipStoreNorm(addr, 7, 0, 0) : vipStoreNorm(addr, 8, #VIP_NORM_Y_SCALE, Bool(#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R8G8_SNORM Or #VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SNORM))
+    vipStoreNorm(addr, 4, 255, 0) : vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS, 0, 0) : vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS + 1, #VIP_NORM_Y_SCALE, Bool(#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R8G8_SNORM Or #VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SNORM))
+    CompilerIf #VIP_PACKED_Y_FORMAT = #VK_FORMAT_A8B8G8R8_UNORM_PACK32
+      vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS + 2, 0, 0) : vipStoreNorm(addr, #VIP_Y_OFFSET_UNITS + 3, 255, 0)
+    CompilerEndIf
   Next
 CompilerEndIf
 CompilerIf Defined(VIP_FLOAT16, #PB_Constant)
@@ -459,15 +670,37 @@ CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
 CompilerElse
   vsBytes = vtpBuildVsBScaled()
 CompilerEndIf
-  fsBytes = vtpBuildFsB()
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  fsBytes = 0
+CompilerElseIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+  CompilerIf Defined(VIP_FRAG_COORD, #PB_Constant)
+    fsBytes = vtpBuildFragCoordFs()
+  CompilerElse
+    CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+      fsBytes = vtpBuildIntegerTargetFsValues(#VIP_INTEGER_TARGET,#VIP_RED_VALUE,113)
+    CompilerElse
+      fsBytes = vtpBuildIntegerTargetFs(#VIP_INTEGER_TARGET)
+    CompilerEndIf
+  CompilerEndIf
+CompilerElseIf Defined(VIP_INTEGER_COMPARE, #PB_Constant)
+  fsBytes = vtpEmitFsB(1)
+CompilerElse
+  CompilerIf Defined(VIP_OUTPUT_BRANCH, #PB_Constant)
+    fsBytes = vtpBuildConditionalFs()
+  CompilerElse
+    fsBytes = vtpBuildFsB()
+  CompilerEndIf
+CompilerEndIf
   vipPut(12, vsBytes) : vipPut(13, fsBytes)
   smci\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
   smci\pCode = @vtpVsBScaled[0] : smci\codeSize = vsBytes
   rc = vkCreateShaderModule(vipDev, @smci, 0, @vipVs)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SHADER, rc) : EndIf
-  smci\pCode = @vtpFsB[0] : smci\codeSize = fsBytes
-  rc = vkCreateShaderModule(vipDev, @smci, 0, @vipFs)
-  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SHADER, rc) : EndIf
+  If fsBytes
+    smci\pCode = @vtpFsB[0] : smci\codeSize = fsBytes
+    rc = vkCreateShaderModule(vipDev, @smci, 0, @vipFs)
+    If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SHADER, rc) : EndIf
+  EndIf
   plci\sType = #VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
   rc = vkCreatePipelineLayout(vipDev, @plci, 0, @vipLayout)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
@@ -498,19 +731,27 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
   attrs[3]\format = #VK_FORMAT_R32G32_SFLOAT
 CompilerEndIf
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
-  binds[0]\stride = 5 * #VIP_PACKED_BYTES : binds[1]\stride = 11 * #VIP_PACKED_BYTES
+  binds[0]\stride = #VIP_VERTEX_STRIDE_UNITS * #VIP_PACKED_BYTES : binds[1]\stride = #VIP_INSTANCE_STRIDE_UNITS * #VIP_PACKED_BYTES
   attrs[0]\format = #VIP_PACKED_POSITION_FORMAT : attrs[0]\offset = #VIP_PACKED_BYTES
   attrs[1]\format = #VIP_PACKED_COLOR_FORMAT : attrs[1]\offset = #VIP_PACKED_BYTES
   attrs[2]\format = #VIP_PACKED_X_FORMAT : attrs[2]\offset = 5 * #VIP_PACKED_BYTES
-  attrs[3]\format = #VIP_PACKED_Y_FORMAT : attrs[3]\offset = 7 * #VIP_PACKED_BYTES
+  attrs[3]\format = #VIP_PACKED_Y_FORMAT : attrs[3]\offset = #VIP_Y_OFFSET_UNITS * #VIP_PACKED_BYTES
 CompilerEndIf
   vipPut(57, attrs[2]\format) : vipPut(58, attrs[2]\offset)
+CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+  vipPut(59, imgci\format) : vipPut(60, ivci\format) : vipPut(61, att\format)
+CompilerElse
   vipPut(59, attrs[0]\format) : vipPut(60, attrs[1]\format) : vipPut(61, attrs[3]\format)
+CompilerEndIf
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
   vi\vertexAttributeDescriptionCount = 4 : vi\pVertexAttributeDescriptions = @attrs[0]
   ia\sType = #VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
+CompilerIf Defined(VIP_RESTART, #PB_Constant)
+  ia\topology = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : ia\primitiveRestartEnable = #VK_TRUE
+CompilerElse
   ia\topology = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+CompilerEndIf
   PokeL(@vp\x, 0) : PokeL(@vp\y, 0)
   PokeL(@vp\width, $43000000) : PokeL(@vp\height, $43000000)
   PokeL(@vp\minDepth, 0) : PokeL(@vp\maxDepth, $3F800000)
@@ -523,9 +764,16 @@ CompilerEndIf
   rs\frontFace = #VK_FRONT_FACE_COUNTER_CLOCKWISE
   PokeL(@rs\lineWidth, $3F800000)
   ms\sType = #VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
-  ms\rasterizationSamples = #VK_SAMPLE_COUNT_1_BIT
+  ms\rasterizationSamples = #VIP_SAMPLES
+CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+  Define msaaMask.l=5
+  ms\pSampleMask=@msaaMask
+CompilerEndIf
   cba\blendEnable = #VK_FALSE
   cba\colorWriteMask = #VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT
+CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+  cba\colorWriteMask = #VK_COLOR_COMPONENT_R_BIT
+CompilerEndIf
   cb\sType = #VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO
   cb\attachmentCount = 1 : cb\pAttachments = @cba
   gp\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -534,8 +782,79 @@ CompilerEndIf
   gp\pViewportState = @vpstate : gp\pRasterizationState = @rs
   gp\pMultisampleState = @ms : gp\pColorBlendState = @cb
   gp\layout = vipLayout : gp\renderPass = vipPass : gp\basePipelineIndex = -1
+CompilerIf Defined(VIP_SUBPASSES,#PB_Constant)
+  gp\subpass=2
+CompilerEndIf
+CompilerIf Defined(VIP_LINES, #PB_Constant)
+  ia\topology=#VK_PRIMITIVE_TOPOLOGY_LINE_LIST : ia\primitiveRestartEnable=0
+  rs\cullMode=#VK_CULL_MODE_FRONT_AND_BACK
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipLineList)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+  ia\topology=#VK_PRIMITIVE_TOPOLOGY_LINE_STRIP : ia\primitiveRestartEnable=1
+  dynamic\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@lineState : gp\pDynamicState=@dynamic
+  PokeL(@rs\lineWidth,0)
+CompilerEndIf
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  rs\rasterizerDiscardEnable=#VK_TRUE : gp\stageCount=1
+  gp\pViewportState=0 : gp\pColorBlendState=0 : gp\pMultisampleState=0 : gp\pDepthStencilState=0
+CompilerEndIf
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+  vipSetBlendState(1,@cba,@cb)
+CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  dynamic\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@blendState : gp\pDynamicState=@dynamic
+CompilerEndIf
+CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+  Define depthState.VkPipelineDepthStencilStateCreateInfo
+  depthState\sType=#VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
+  depthState\depthTestEnable=1 : depthState\depthWriteEnable=1 : depthState\depthCompareOp=1 ; VK_COMPARE_OP_LESS
+  gp\pDepthStencilState=@depthState : rs\depthBiasEnable=1
+  PokeL(@rs\depthBiasConstantFactor,$45800000) : PokeL(@rs\depthBiasSlopeFactor,$BF000000)
+CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+  Define biasState.l=#VK_DYNAMIC_STATE_DEPTH_BIAS, dynBias.VkPipelineDynamicStateCreateInfo
+  dynBias\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynBias\dynamicStateCount=1 : dynBias\pDynamicStates=@biasState : gp\pDynamicState=@dynBias
+  ; Poison ignored static values, including the unsupported nonzero clamp.
+  PokeL(@rs\depthBiasConstantFactor,$C5800000) : PokeL(@rs\depthBiasClamp,$3F800000)
+CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  Define Dim stencilStates.l[3]
+  Define dynStencil.VkPipelineDynamicStateCreateInfo
+  stencilStates[0]=#VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK : stencilStates[1]=#VK_DYNAMIC_STATE_STENCIL_REFERENCE : stencilStates[2]=#VK_DYNAMIC_STATE_STENCIL_WRITE_MASK
+  dynStencil\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  dynStencil\dynamicStateCount=3 : dynStencil\pDynamicStates=@stencilStates[0] : gp\pDynamicState=@dynStencil
+  depthState\stencilTestEnable=1
+  depthState\front\compareOp=2 : depthState\back\compareOp=2 ; EQUAL
+  depthState\front\failOp=#VK_STENCIL_OP_REPLACE : depthState\back\failOp=#VK_STENCIL_OP_REPLACE
+  depthState\front\passOp=#VK_STENCIL_OP_REPLACE : depthState\back\passOp=#VK_STENCIL_OP_REPLACE
+  depthState\front\depthFailOp=#VK_STENCIL_OP_ZERO : depthState\back\depthFailOp=#VK_STENCIL_OP_ZERO
+CompilerEndIf
   rc = vkCreateGraphicsPipelines(vipDev, 0, 1, @gp, 0, @vipPipe)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
+
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+  rs\frontFace=#VK_FRONT_FACE_CLOCKWISE : gp\pDynamicState=0
+  depthState\front\compareOp=7 : depthState\back\compareOp=7 ; ALWAYS
+  depthState\front\failOp=#VK_STENCIL_OP_ZERO : depthState\back\failOp=#VK_STENCIL_OP_ZERO
+  depthState\front\passOp=#VK_STENCIL_OP_ZERO : depthState\back\passOp=#VK_STENCIL_OP_ZERO
+  depthState\front\depthFailOp=#VK_STENCIL_OP_INVERT : depthState\back\depthFailOp=#VK_STENCIL_OP_INCREMENT_AND_WRAP
+  depthState\front\compareMask=$FF : depthState\back\compareMask=$FF
+  depthState\front\writeMask=$0F : depthState\back\writeMask=$FF
+  depthState\front\reference=$44 : depthState\back\reference=$55
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipReverseStencilPipe)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) And Not Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  vipSetBlendState(2,@cba,@cb) : sc\offset\x=64 : sc\extent\width=64
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipSecondPipe)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+  vipSetBlendState(3,@cba,@cb) : sc\offset\x=0 : sc\extent\width=#VIP_W
+  rc=vkCreateGraphicsPipelines(vipDev,0,1,@gp,0,@vipThirdPipe)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
+CompilerEndIf
 
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   bufci\usage = #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : bufci\size = 64
@@ -557,24 +876,99 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   vipClear[0] = $3E800000 : vipClear[1] = $3F000000 : vipClear[2] = $3F400000
 CompilerEndIf
   vipClear[3] = $3F800000
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+  vipClear[0]=$3E800000 : vipClear[1]=$3F000000 : vipClear[2]=$3F400000 : vipClear[3]=$3E800000
+CompilerEndIf
+CompilerIf Defined(VIP_INTEGER_TARGET, #PB_Constant)
+  CompilerIf Defined(VIP_RGBA8_INTEGER, #PB_Constant)
+    vipClear[0]=20 : vipClear[1]=121 : vipClear[2]=53 : vipClear[3]=#VIP_CLEAR_ALPHA
+  CompilerElse
+    vipClear[0] = #VIP_CLEAR
+  CompilerEndIf
+CompilerEndIf
   rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb
   rpbi\renderArea\extent\width = #VIP_W : rpbi\renderArea\extent\height = #VIP_H
   rpbi\clearValueCount = 1 : rpbi\pClearValues = @vipClear[0]
+CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
+  For i=0 To 3 : vipDiscardClears[i]=vipClear[i] : Next
+CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
+  vipDiscardClears[5]=$A5
+CompilerEndIf
+  vipDiscardClears[4]=$3E800000 : rpbi\clearValueCount=2 : rpbi\pClearValues=@vipDiscardClears[0]
+CompilerEndIf
   bi\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   bi\flags = 0
 CompilerElse
   bi\flags = #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
 CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  rc=vkBeginCommandBuffer(vipCmd,@bi)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  constants[2]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
+  rc=vkEndCommandBuffer(vipCmd)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  rc=vkResetCommandPool(vipDev,vipPool,0)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+  constants[2]=0
+CompilerEndIf
   rc = vkBeginCommandBuffer(vipCmd, @bi)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_RECORD, rc) : EndIf
   vipBuffers[0] = vipVertex : vipBuffers[1] = vipInstance
   vipOffsets[0] = 0 : vipOffsets[1] = 0
 CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
-  vipOffsets[0] = #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_PACKED_BYTES
+  vipOffsets[0] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES : vipOffsets[1] = #VIP_BIND_OFFSET_UNITS * #VIP_PACKED_BYTES
+CompilerEndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  Define queryInfo.VkQueryPoolCreateInfo
+  queryInfo\sType=#VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO : queryInfo\queryType=#VK_QUERY_TYPE_OCCLUSION : queryInfo\queryCount=17
+  rc=vkCreateQueryPool(vipDev,@queryInfo,0,@vipQueryPool)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
+  vkCmdResetQueryPool(vipCmd,vipQueryPool,0,17)
+CompilerEndIf
+CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
+  rpbi\clearValueCount = 0 : rpbi\pClearValues = 0
 CompilerEndIf
   vkCmdBeginRenderPass(vipCmd, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+CompilerIf Defined(VIP_DISCARD_COLOR, #PB_Constant)
+  Define initialColor.VkClearAttachment, initialRect.VkClearRect
+  initialColor\aspectMask = #VK_IMAGE_ASPECT_COLOR_BIT
+  For i = 0 To 3 : initialColor\clearValue[i] = vipClear[i] : Next
+  initialRect\rect\extent\width = #VIP_W : initialRect\rect\extent\height = #VIP_H
+  initialRect\layerCount = #VIP_FB_LAYERS
+  CompilerIf Defined(VIP_SUBPASSES,#PB_Constant)
+    Define secondary.i,inherit.VkCommandBufferInheritanceInfo,childBegin.VkCommandBufferBeginInfo
+    initialColor\clearValue[0]=$3F800000
+    vkCmdClearAttachments(vipCmd,1,@initialColor,1,@initialRect)
+    cbai\level=#VK_COMMAND_BUFFER_LEVEL_SECONDARY
+    rc=vkAllocateCommandBuffers(vipDev,@cbai,@secondary)
+    If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+    inherit\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+    inherit\renderPass=vipPass : inherit\subpass=1 : inherit\framebuffer=vipFb
+    childBegin\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+    childBegin\flags=#VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT : childBegin\pInheritanceInfo=@inherit
+    rc=vkBeginCommandBuffer(secondary,@childBegin)
+    If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+    initialColor\clearValue[0]=vipClear[0]
+    vkCmdClearAttachments(secondary,1,@initialColor,1,@initialRect)
+    rc=vkEndCommandBuffer(secondary)
+    If rc : ProcedureReturn vipFinish(#VIP_ERR_RECORD,rc) : EndIf
+    vkCmdNextSubpass(vipCmd,#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS)
+    vkCmdExecuteCommands(vipCmd,1,@secondary)
+    vkCmdNextSubpass(vipCmd,#VK_SUBPASS_CONTENTS_INLINE)
+  CompilerElse
+    vkCmdClearAttachments(vipCmd,1,@initialColor,1,@initialRect)
+  CompilerEndIf
+CompilerEndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  vkCmdBeginQuery(vipCmd,vipQueryPool,15,0) : vkCmdEndQuery(vipCmd,vipQueryPool,15)
+  vkCmdBeginQuery(vipCmd,vipQueryPool,16,0)
+CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+  constants[0]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
+  constants[0]=0
+CompilerEndIf
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
@@ -587,9 +981,20 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     vkCmdBindVertexBuffers(vipCmd,1,1,@vipBuffers[1],@vipOffsets[1])
     vkCmdDrawIndexedIndirect(vipCmd,vipArgs,24,1,0)
   CompilerElse
-    vkCmdDrawIndexed(vipCmd, 3, 1, 1, -16, 0)
+    CompilerIf Defined(VIP_LINES, #PB_Constant)
+      vkCmdSetLineWidth(vipCmd,1.0)
+      vkCmdDrawIndexed(vipCmd,5,1,1,-16,0)
+      vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipLineList)
+    CompilerElse
+      vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, -16, 0)
+    CompilerEndIf
     vkCmdBindIndexBuffer(vipCmd, vipVertex, 144, #VK_INDEX_TYPE_UINT16)
-    vkCmdDrawIndexed(vipCmd, 3, 1, 1, 5, 1)
+    CompilerIf Defined(VIP_LINES, #PB_Constant)
+      vkCmdDrawIndexed(vipCmd,4,1,1,5,1)
+      vkCmdDraw(vipCmd,2,1,3,0)
+    CompilerElse
+      vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, 5, 1)
+    CompilerEndIf
   CompilerEndIf
 CompilerElse
   CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
@@ -597,8 +1002,63 @@ CompilerElse
     vkCmdDrawIndirect(vipCmd,vipArgs,44,1,0)
     vkCmdDrawIndirect(vipCmd,vipArgs,4,1,1)
   CompilerElse
-    vkCmdDraw(vipCmd, 3, 2, 0, 0)
+    CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
+      vkCmdDraw(vipCmd, 3, 2, #VIP_FIRST_VERTEX, 0)
+    CompilerElse
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+      Define biasAddress.i=vkGetDeviceProcAddr(vipDev,"vkCmdSetDepthBias")
+      If biasAddress=0 Or biasAddress<>vkGetInstanceProcAddr(vipInst,"vkCmdSetDepthBias") Or vkGetInstanceProcAddr(0,"vkCmdSetDepthBias")<>0
+        ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,#ANVIL_VK_ERR_HANDLE)
+      EndIf
+      vipCallNativeDepthBias(vipCmd,biasAddress,$45800000,$80000000,$BF000000)
+CompilerEndIf
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+      Define boundsAddress.i=vkGetDeviceProcAddr(vipDev,"vkCmdSetDepthBounds"), cmdSlot.i=avkCmdSlot(vipCmd)
+      If boundsAddress=0 Or boundsAddress<>vkGetInstanceProcAddr(vipInst,"vkCmdSetDepthBounds") Or vkGetInstanceProcAddr(0,"vkCmdSetDepthBounds")<>0
+        ProcedureReturn vipFinish(#VIP_ERR_RECORD,#ANVIL_VK_ERR_HANDLE)
+      EndIf
+      vipCallNativeDepthBounds(vipCmd,boundsAddress,$80000000,$3F400000)
+      If (avkCbDepthBoundsMin[cmdSlot] & $FFFFFFFF)<>$80000000 Or avkCbDepthBoundsMax[cmdSlot]<>$3F400000
+        ProcedureReturn vipFinish(#VIP_ERR_RECORD,#ANVIL_VK_ERR_STATE)
+      EndIf
+      vkCmdSetStencilCompareMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$F0)
+      vkCmdSetStencilWriteMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$0F)
+      vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_FRONT_BIT,$A1)
+      vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_BACK_BIT,$A9)
+CompilerEndIf
+      vkCmdDraw(vipCmd, 3, 2, 0, 0)
+CompilerIf Defined(VIP_STENCIL, #PB_Constant)
+      vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipReverseStencilPipe)
+      vkCmdDraw(vipCmd,3,2,0,0)
+      vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipPipe)
+      vkCmdSetStencilCompareMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$FF)
+      vkCmdSetStencilWriteMask(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$F0)
+      vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_FRONT_AND_BACK,$30)
+      vkCmdDraw(vipCmd,3,1,0,0)
+CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_BIAS, #PB_Constant)
+      ; A setter after the draw must not change the recorded factors.
+      vkCmdSetDepthBias(vipCmd,-8192.0,0.0,0.75)
+CompilerEndIf
+      CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
+        constants[1]=$3F800000 : vkCmdSetBlendConstants(vipCmd,@constants[0])
+        constants[1]=0 : vkCmdDraw(vipCmd,3,2,0,0)
+        vkCmdSetBlendConstants(vipCmd,@constants[0])
+        constants[2]=$3F800000 : vkCmdDraw(vipCmd,3,2,0,0)
+      CompilerElseIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+        vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipSecondPipe)
+        vkCmdDraw(vipCmd,3,2,0,0)
+        vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipThirdPipe)
+        vkCmdDraw(vipCmd,3,2,0,0)
+      CompilerEndIf
+    CompilerEndIf
   CompilerEndIf
+CompilerEndIf
+CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
+  vipPackedDepthRects()
+CompilerEndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  vkCmdEndQuery(vipCmd,vipQueryPool,16)
 CompilerEndIf
   vkCmdEndRenderPass(vipCmd)
   rc = vkEndCommandBuffer(vipCmd)
@@ -637,13 +1097,43 @@ CompilerEndIf
   cmdHandle = vipCmd
   si\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
   si\commandBufferCount = 1 : si\pCommandBuffers = @cmdHandle
+CompilerIf #VIP_FB_LAYERS > 1
+  ; Return after kicking the draw so its BCL can be inspected before the
+  ; remaining framebuffer layers reuse the command-list memory.
+  avkV3dAsync=1
+CompilerEndIf
   rc = vkQueueSubmit(queue, 1, @si, vipFence)
   vipPut(4, AnvilVkBackendNativeError())
   If rc <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_SUBMIT, rc) : EndIf
   vipSubmitted = 1
+CompilerIf #VIP_FB_LAYERS > 1
+  ; The queue reuses this BCL for the remaining layers' clear jobs during the wait.
+  vipPut(36,vipInstancedPackets(V3dBclStartAddr(),V3dBclBytes()))
+CompilerEndIf
   fenceHandle = vipFence
   rc = vkWaitForFences(vipDev, 1, @fenceHandle, 1, 2000000000)
   If rc <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT, rc) : EndIf
+CompilerIf Defined(VIP_OCCLUSION_QUERY, #PB_Constant)
+  Dim queryRows.i[4]
+  rc=vkGetQueryPoolResults(vipDev,vipQueryPool,15,2,32,@queryRows[0],16,#VK_QUERY_RESULT_64_BIT | #VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
+  If rc : ProcedureReturn vipFinish(#VIP_ERR_WAIT,rc) : EndIf
+  vipPut(44,queryRows[0]) : vipPut(45,queryRows[2])
+  If queryRows[0]<>0 Or queryRows[1]=0 Or queryRows[2]=0 Or queryRows[3]=0 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,queryRows[2]) : EndIf
+CompilerEndIf
+CompilerIf #VIP_VIEW_LAYERS > 1
+  Define layerWord.i,layer.i
+  For layer=1 To #VIP_VIEW_LAYERS-1
+    layerWord=$A5A5A5A5 : If layer<#VIP_FB_LAYERS : layerWord=#VIP_CLEAR : EndIf
+    For i=0 To #VIP_W*#VIP_H*#VIP_SAMPLES-1
+      If (PeekL(imgAddr+(layer*#VIP_W*#VIP_H*#VIP_SAMPLES+i)*4) & $FFFFFFFF)<>layerWord : ProcedureReturn vipFinish(#VIP_ERR_PACKET,i) : EndIf
+    Next
+  Next
+CompilerEndIf
+CompilerIf #VIP_TARGET_LAYER > 0
+  For i=0 To #VIP_TARGET_LAYER*#VIP_W*#VIP_H*#VIP_SAMPLES-1
+    If (PeekL(AnvilVkImageAddress(vipImage)+i*4) & $FFFFFFFF)<>$A5A5A5A5 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,i) : EndIf
+  Next
+CompilerEndIf
   vipPut(2, 7)
   vipPut(29, V3dBinJobs()) : vipPut(31, V3dRenderJobs())
   vipPut(33, V3dMmuFaultsNow()) : vipPut(35, V3dBinOomCount())
@@ -651,19 +1141,32 @@ CompilerEndIf
   vipPut(11, AnvilVkV3dLastShaderRecord())
   bcl = V3dBclStartAddr() : bclBytes = V3dBclBytes()
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-  vipPut(44, vipBasePackets(bcl, bclBytes, -16, 0, $84, 4))
-  CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
-    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 0, $44, 2))
+  CompilerIf Defined(VIP_LINES, #PB_Constant)
+    vipPut(44,vipBasePackets(bcl,bclBytes,-16,0,$80 | #V3D_PRIM_LINE_STRIP,4,$80000005))
+    vipPut(45,vipBasePackets(bcl,bclBytes,5,1,$40 | #V3D_PRIM_LINES,2,4))
   CompilerElse
-    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 1, $44, 2))
+  vipPut(44, vipBasePackets(bcl, bclBytes, -16, 0, $80 | #VIP_PACKET_MODE, 4, #VIP_PACKET_LENGTH))
+  CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
+    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 0, $40 | #VIP_PACKET_MODE, 2, #VIP_PACKET_LENGTH))
+  CompilerElse
+    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 1, $40 | #VIP_PACKET_MODE, 2, #VIP_PACKET_LENGTH))
+  CompilerEndIf
   CompilerEndIf
   vipPut(36, Bool(vipWord(44) = 1 And vipWord(45) = 1))
 CompilerElse
-  vipPut(36, vipInstancedPackets(bcl, bclBytes))
+  CompilerIf #VIP_FB_LAYERS = 1
+    vipPut(36, vipInstancedPackets(bcl, bclBytes))
+  CompilerEndIf
 CompilerEndIf
   If Micros() - vipStart > #VIP_POST_FENCE_US
     ProcedureReturn vipFinish(#VIP_ERR_TIME, Micros() - vipStart)
   EndIf
+CompilerIf Defined(VIP_LINES, #PB_Constant)
+  vipPut(16,vipPixel(imgAddr,pitch,32,49)) : vipPut(17,vipPixel(imgAddr,pitch,42,78))
+  vipPut(18,vipPixel(imgAddr,pitch,96,49)) : vipPut(19,vipPixel(imgAddr,pitch,106,78))
+  vipPut(20,vipPixel(imgAddr,pitch,39,64)) : vipPut(21,vipPixel(imgAddr,pitch,103,64))
+  vipPut(22,vipPixel(imgAddr,pitch,32,50)) : vipPut(23,vipPixel(imgAddr,pitch,106,77))
+CompilerElse
   vipPut(16, vipPixel(imgAddr, pitch, 32, 64))
   vipPut(17, vipPixel(imgAddr, pitch, 32, 60))
   vipPut(18, vipPixel(imgAddr, pitch, 96, 64))
@@ -672,14 +1175,40 @@ CompilerEndIf
   vipPut(21, vipPixel(imgAddr, pitch, 4, 4))
   vipPut(22, vipPixel(imgAddr, pitch, 124, 124))
   vipPut(23, vipPixel(imgAddr, pitch, 64, 4))
+CompilerEndIf
   bad = 0
+CompilerIf Defined(VIP_DISCARD, #PB_Constant)
+  vipPut(47,0)
+  For i=0 To bclBytes-4
+    If vipLe32(bcl+i)=(#V3D_PKT_CFG_BITS | (V3dCfgBitsWord(0,0,1,#AVK_V3D_CFG_DEPTH_ALWAYS)<<8)) : vipPut(47,vipWord(47)+1) : EndIf
+  Next
+  If vipWord(47)<>1 : bad=bad+1 : EndIf
+  vipPut(46,vipDiscardCheckDepth(imgAddr,pitch))
+  If vipWord(46) : bad=bad+1 : EndIf
+  For i=0 To #VIP_W*#VIP_H-1
+    If vipPixel(imgAddr,pitch,i % #VIP_W,i / #VIP_W)<>#VIP_CLEAR : bad=bad+1 : EndIf
+  Next
+CompilerElse
   If vipWord(16) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(17) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(18) <> #VIP_GREEN : bad = bad + 1 : EndIf
   If vipWord(19) <> #VIP_GREEN : bad = bad + 1 : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+  vipPut(46,vipDiscardCheckDepth(imgAddr,pitch))
+  If vipWord(46) : bad=bad+1 : EndIf
+CompilerEndIf
   For i = 20 To 23
     If vipWord(i) <> #VIP_CLEAR : bad = bad + 1 : EndIf
   Next
+CompilerIf Defined(VIP_RESTART, #PB_Constant)
+  vipPut(46,vipPixel(imgAddr,pitch,46,73)) : vipPut(47,vipPixel(imgAddr,pitch,110,73))
+  If vipWord(46)<>#VIP_CLEAR Or vipWord(47)<>#VIP_CLEAR : bad=bad+1 : EndIf
+CompilerEndIf
+CompilerIf Defined(VIP_LINES, #PB_Constant)
+  vipPut(48,vipPixel(imgAddr,pitch,32,92)) : vipPut(49,vipPixel(imgAddr,pitch,32,91))
+  If vipWord(48)<>#VIP_RED Or vipWord(49)<>#VIP_CLEAR : bad=bad+1 : EndIf
+CompilerEndIf
   vipPut(24, bad)
   If bad <> 0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL, bad) : EndIf
 CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
@@ -707,13 +1236,19 @@ CompilerEndIf
   Next
   vipPut(26, bad)
   If bad <> 0 : ProcedureReturn vipFinish(#VIP_ERR_GUARD, bad) : EndIf
-  If vipWord(29) <> bin0 + 1 Or vipWord(31) <> render0 + 1 Or vipWord(39) <> #VIP_DRAW_COUNT
+  If vipWord(29) <> bin0 + #VIP_FB_LAYERS Or vipWord(31) <> render0 + #VIP_FB_LAYERS Or vipWord(39) <> #VIP_DRAW_COUNT
     ProcedureReturn vipFinish(#VIP_ERR_JOBS, vipWord(39))
   EndIf
   If vipWord(33) <> mmu0 Or vipWord(35) <> oom0
     ProcedureReturn vipFinish(#VIP_ERR_FAULT, vipWord(33))
   EndIf
+CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
+  If vipWord(36)<>3 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
+CompilerElseIf Defined(VIP_STENCIL, #PB_Constant)
+  If vipWord(36)<>2 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
+CompilerElse
   If vipWord(36) <> 1 : ProcedureReturn vipFinish(#VIP_ERR_PACKET, vipWord(36)) : EndIf
+CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   ; Save the raw UIF words from the first pass, then LOAD and modify a
   ; pair of rectangles. Check every texel, including those outside both.
@@ -797,6 +1332,7 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   Next
   vipPut(55,#VIP_W*#VIP_H) : vipPut(56,bad)
   vipPut(57,V3dBinJobs()-bin0) : vipPut(58,V3dRenderJobs()-render0)
+  vipPut(59, imgci\format) : vipPut(60, ivci\format) : vipPut(61, att\format)
   If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
   If vipWord(57)<>5 Or vipWord(58)<>5 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,5) : EndIf
   If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,5) : EndIf

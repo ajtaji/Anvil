@@ -1,0 +1,11 @@
+; Per-face dynamic compare/write masks and reference, static reversed winding,
+; and independent stencil-fail, depth-fail and pass updates on D24/S8.
+#VIP_STENCIL = 1
+Procedure vipCallNativeDepthBounds(commandBuffer.i,address.i,minimum.i,maximum.i)
+  ASM
+    fmov s0, w2
+    fmov s1, w3
+    blr x1
+  EndASM
+EndProcedure
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanPackedDepthProof.pi4"

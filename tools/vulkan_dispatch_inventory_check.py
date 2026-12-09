@@ -82,7 +82,7 @@ def require_red(label: str, commands: dict[str, Command]) -> None:
 
 def hostile(commands: dict[str, Command]) -> int:
     implemented = next(c for c in commands.values() if c.status == "declared_callable")
-    missing = next(c for c in commands.values() if c.status == "missing")
+    other = next(c for c in commands.values() if c.name != implemented.name)
     tests = []
 
     wrong_key = dict(commands)
@@ -94,14 +94,14 @@ def hostile(commands: dict[str, Command]) -> int:
                                                    lambda c: replace(c, dispatch="global" if c.dispatch != "global" else "device"))))
     tests.append(("callable source removed", mutated(commands, implemented.name,
                                                       lambda c: replace(c, source=None, line=None))))
-    tests.append(("missing command claims source", mutated(commands, missing.name,
-                                                            lambda c: replace(c, source="fake.pbi", line=1))))
-    tests.append(("unknown implementation status", mutated(commands, missing.name,
+    tests.append(("missing command claims source", mutated(commands, other.name,
+                                                            lambda c: replace(c, status="missing", source="fake.pbi", line=1))))
+    tests.append(("unknown implementation status", mutated(commands, other.name,
                                                              lambda c: replace(c, status="partial"))))
-    tests.append(("dangling command alias", mutated(commands, missing.name,
+    tests.append(("dangling command alias", mutated(commands, other.name,
                                                      lambda c: replace(c, alias="vkNoSuchCommand"))))
     tests.append(("alias prototype differs from target",
-                  mutated(commands, missing.name,
+                  mutated(commands, other.name,
                           lambda c: replace(c, alias=implemented.name))))
     if implemented.parameters:
         p = implemented.parameters[0]

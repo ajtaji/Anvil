@@ -1,0 +1,4 @@
+; Run the triple-resource draw with its sampler supplied only by the layout.
+; The 240-word report uses the triple-resource pixel and lifetime expectations.
+#VVP_IMMUTABLE_SAMPLER = 1
+XIncludeFile "vulkanTripleResourceProof.pi4"

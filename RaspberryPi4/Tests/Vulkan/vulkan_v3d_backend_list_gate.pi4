@@ -3,7 +3,9 @@
 ; MMIO, no board, and every cache range and BCL packet remains observable.
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 
 #ANVIL_VK_MAX_PIPELINES = 4
@@ -15,6 +17,15 @@ XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 #V3D_ERR_CSD_ARGS = 23
 #V3D_CSD_CFG5_FLAG_MASK = 7
 #NEON_OK = 0
+#NEON_ERR_ARGS = 15
+#NEON_ERR_GEOMETRY = 4
+#NEON_ERR_SURFACE = 2
+#V3D_MEMFMT_RASTER = 0
+#V3D_MEMFMT_UIF_NO_XOR = 4
+#V3D_OFMT_R32UI = 17
+#V3D_OFMT_R32I = 14
+#V3D_OFMT_RGBA8I = 31
+#V3D_OFMT_RGBA8UI = 34
 #DSP_DMA_LINKED = 0
 #NEON_ERR_LIST = 12
 #NEON_ERR_RECORDS = 8
@@ -27,6 +38,8 @@ XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 #AVKQ_DRAW_SLOT_BYTES = 896
 #AVKQ_DRAW_OFF_SHREC = 0
 #AVKQ_OFF_SHREC = 3840
+#V3D_PRIM_LINES = 1
+#V3D_PRIM_LINE_STRIP = 3
 #AVKQ_PRIM_TRIANGLES = 4
 #AVKQ_PRIM_TRIANGLE_STRIP = 5
 #AVKQ_PRIM_TRIANGLE_FAN = 6
@@ -165,11 +178,21 @@ EndProcedure
 
 Procedure.i V3dCfgBitsWord(a.i,b.i,c.i,d.i) : ProcedureReturn 3 | (d << 12) : EndProcedure
 Procedure V3dClClipperXyScaling(a.i,b.i) : gateViewportScale = gateViewportScale + 1 : gateScaleX = a : gateScaleY = b : EndProcedure
+Global queryChanges.i
+Global Dim gateCounters.i[4]
+Procedure V3dClOcclusionQueryCounter(addr.i)
+  If queryChanges<4 : gateCounters[queryChanges]=addr : EndIf
+  queryChanges=queryChanges+1
+EndProcedure
 Procedure V3dClClipWindow(a.i,b.i,c.i,d.i)
   gateClip=gateClip+1 : gateClipX=a : gateClipY=b : gateClipW=c : gateClipH=d
 EndProcedure
 Procedure V3dClViewportOffset(a.i,b.i,c.i,d.i) : gateViewportOffset = gateViewportOffset + 1 : gateOffsetX = a : gateOffsetY = c : EndProcedure
 Procedure V3dClCfgBits(a.i) : gateCfg = gateCfg + 1 : EndProcedure
+Procedure V3dClStencilCfg(config.i,writeMask.i) : EndProcedure
+Procedure V3dClDepthOffset(factors.i,limit.i) : EndProcedure
+Procedure V3dClColorWriteMasks(mask.i) : EndProcedure
+Procedure V3dClBlendConstantColor(r.i,g.i,b.i,a.i) : EndProcedure
 Procedure V3dClBlendEnables(a.i) : gateBlendEnable = gateBlendEnable + 1 : EndProcedure
 Procedure V3dClBlendCfg(a.i,b.i,c.i,d.i,e.i,f.i,g.i) : gateBlendCfg = gateBlendCfg + 1 : EndProcedure
 Procedure V3dClNonperspFlags(a.i) : gateVary = gateVary + 1 : EndProcedure
@@ -178,19 +201,29 @@ Procedure V3dClVertexArrayPrims(a.i,b.i,c.i) : gatePrim = gatePrim + 1 : gateArr
 Procedure V3dClIndexBufferSetup(a.i,b.i)
   gateIndexSetup=gateIndexSetup+1 : gateIndexBase=a : gateIndexBytes=b
 EndProcedure
-Procedure V3dClIndexedPrims(a.i,b.i,c.i,d.i)
+Procedure V3dClIndexedPrimsRestart(a.i,b.i,c.i,d.i,restart.i)
   gateIndexed=gateIndexed+1 : gateIndexMode=a : gateIndexCount=b : gateIndexType=c : gateIndexOffset=d
 EndProcedure
 Procedure V3dClBaseVertexBaseInstance(base.i,instance.i) : EndProcedure
 Procedure V3dClVertexArrayInstancedPrims(mode.i,length.i,instances.i,first.i)
   V3dClVertexArrayPrims(mode,length,first)
 EndProcedure
-Procedure V3dClIndexedInstancedPrims(mode.i,length.i,instances.i,type.i,offset.i)
-  V3dClIndexedPrims(mode,length,type,offset)
+Procedure V3dClIndexedInstancedPrimsRestart(mode.i,length.i,instances.i,type.i,offset.i,restart.i)
+  V3dClIndexedPrimsRestart(mode,length,type,offset,restart)
 EndProcedure
 Procedure.i V3dClError() : ProcedureReturn gateClError : EndProcedure
 
 Procedure.i Neon_Ready() : ProcedureReturn gateReady : EndProcedure
+; This fixture submits raster BGRA draw lists. Treat entry into other
+; hardware paths as an observable error so they cannot produce a passing draw.
+Procedure.i V3dRenderBegin(w.i,h.i,format.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+Procedure.i V3dRenderTarget(base.i,bytes.i,format.i,stride.i,swap.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+#V3D_OFMT_D16 = 42
+#V3D_OFMT_D24S8 = 43
+Procedure.i V3dRenderDepthStencil(base.i,bytes.i,pitch.i,format.i,load.i,store.i,clear.l,stencil.i) : ProcedureReturn #V3D_ERR_CL_ARGS : EndProcedure
+Procedure.i avkUnormFromF32Bits(bits.i,maximum.i) : gateClError=#V3D_ERR_CL_ARGS : ProcedureReturn 0 : EndProcedure
+Procedure avkqWriteTextureSampler(tex.i,sampler.i,*sampled.AnvilVkBackendSampledImage) : gateClError=#V3D_ERR_CL_ARGS : EndProcedure
+Procedure avkqPoke32(addr.i,value.i) : PokeL(addr,value) : EndProcedure
 Procedure.i NeonHardwareReady() : ProcedureReturn gateReady : EndProcedure
 Global gateTicks.i
 Procedure.i Micros() : gateTicks=gateTicks+1 : ProcedureReturn gateTicks : EndProcedure
@@ -240,6 +273,7 @@ EndProcedure
 
 Procedure.i AnvilVkPipelineViewportWidth(p.i) : ProcedureReturn 64 : EndProcedure
 Procedure.i AnvilVkPipelineViewportHeight(p.i) : ProcedureReturn 64 : EndProcedure
+Procedure.i AnvilVkPipelinePrimitiveRestart(p.i) : ProcedureReturn 0 : EndProcedure
 Procedure.i AnvilVkPipelineTopology(p.i) : ProcedureReturn gateTopology : EndProcedure
 Procedure.i AnvilVkPipelineDynamicViewport(p.i) : ProcedureReturn gateDynamicViewport : EndProcedure
 Procedure.i avkqF32FromInt(v.i) : If v=8192 : ProcedureReturn $46000000 : EndIf : If v=4096 : ProcedureReturn $45800000 : EndIf : ProcedureReturn 0 : EndProcedure
@@ -253,6 +287,8 @@ Procedure.i AnvilVkV3dViewportHalfWidthFine(p.i) : ProcedureReturn $2000 + p : E
 Procedure.i AnvilVkV3dViewportHalfHeightFine(p.i) : ProcedureReturn $2000 + p : EndProcedure
 Procedure.i AnvilVkV3dCodeBase(p.i) : ProcedureReturn gatePipeBase[p] : EndProcedure
 Procedure.i AnvilVkV3dRecordCount(p.i) : ProcedureReturn 1 : EndProcedure
+Procedure.i AnvilVkPipelineVaryingCount(p.i) : ProcedureReturn Bool(avkqVaryComps[p]>0) : EndProcedure
+Procedure.i AnvilVkPipelineVaryingComponents(p.i,k.i) : ProcedureReturn avkqVaryComps[p] : EndProcedure
 Procedure.i AnvilVkV3dVaryingComponents(p.i) : ProcedureReturn avkqVaryComps[p] : EndProcedure
 Procedure.i AnvilVkV3dPipelineBytes() : ProcedureReturn #AVKQ_BYTES : EndProcedure
 Procedure.i AnvilVkV3dCompile(*b.AnvilVkBackendPipelineBuildInfo) : ProcedureReturn #VK_SUCCESS : EndProcedure
@@ -288,6 +324,7 @@ Global atlas.AnvilVkBackendSampledImage
 
 Procedure Put(k.i,v.i) : PokeI(#OUT + k*8,v) : EndProcedure
 Procedure ResetObs()
+  queryChanges=0
   gateAlloc=0 : gateFree=0 : gateRebind=0 : gateBegin=0 : gateEnd=0
   gateCache=0 : gateSlotCache=0 : gateVertexCache=0
   gateCacheBatchOpen=0 : gateCacheBatchRanges=0 : gateCacheBatchBarriers=0
@@ -302,6 +339,7 @@ EndProcedure
 Procedure Fill(n.i, mask.i)
   Define i.i
   While i<n
+    draws[i]\occlusionCounter=0
     binds[i]\base=$02200000 : binds[i]\stride=16
     draws[i]\pipeline=1 : draws[i]\targetBase=$02000000 : draws[i]\targetBytes=$10000
     draws[i]\width=64 : draws[i]\height=64 : draws[i]\pitch=256 : draws[i]\clearBgra=$FF112233
@@ -502,5 +540,15 @@ Procedure.i Main()
   Put(159,rc) : Put(160,gateBegin) : Put(161,gateAlloc)
   gateTopology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
   gateDynamicViewport=0
+  Fill(4,1)
+  draws[0]\occlusionCounter=$0220103C : draws[1]\occlusionCounter=$0220103C
+  draws[2]\occlusionCounter=$02201400
+  Define queriedBytes.i=avkV3dListPacketBytes(@list)
+  ResetObs() : rc=avkBackendSubmitDraw(@list)
+  Put(162,rc) : Put(163,queryChanges) : Put(164,gateCounters[0]) : Put(165,gateCounters[1]) : Put(166,gateCounters[2])
+  Fill(4,1) : Put(167,queriedBytes-avkV3dListPacketBytes(@list))
+  draws[0]\occlusionCounter=$02201040
+  ResetObs() : rc=avkBackendSubmitDraw(@list)
+  Put(168,rc) : Put(169,gateBegin) : Put(170,gateAlloc)
   ProcedureReturn #OUT
 EndProcedure

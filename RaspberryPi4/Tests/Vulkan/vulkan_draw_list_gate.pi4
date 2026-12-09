@@ -111,8 +111,7 @@ Procedure.i Main()
   Define dynView.VkViewport
   Define dynState.l
   Define Dim dynStates.l[2]
-  Define dynOut.i
-  Define dynViewOut.i
+  Define dynMask.i
 
   dlPut(0, #DL_MAGIC)
   AnvilVkTestBackendHeap(#DL_HEAP, #DL_HEAP_BYTES)
@@ -318,21 +317,21 @@ Procedure.i Main()
   dynState = #VK_DYNAMIC_STATE_SCISSOR
   dyn\sType = #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
   dyn\dynamicStateCount = 1 : dyn\pDynamicStates = @dynState
-  dlPut(50, avkPipeDynamicState(@dyn, @dynViewOut, @dynOut)) : dlPut(51, dynOut)
+  dlPut(50, avkPipeDynamicState(@dyn,@dynMask)) : dlPut(51, Bool(dynMask & 2))
   PokeL(@dynView\width,$41800000) : PokeL(@dynView\height,$41800000)
   PokeL(@dynView\maxDepth,$3F800000)
   dynVp\sType = #VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
   dynVp\viewportCount = 1 : dynVp\pViewports = @dynView : dynVp\scissorCount = 1 : dynVp\pScissors = 0
-  dlPut(52, avkPipeViewport(oldPipeSlot, @dynVp, dynViewOut, dynOut))
+  dlPut(52, avkPipeViewport(oldPipeSlot, @dynVp, Bool(dynMask & 1), Bool(dynMask & 2)))
   dynState = #VK_DYNAMIC_STATE_VIEWPORT : AnvilVkFaultClear()
-  dlPut(53, avkPipeDynamicState(@dyn, @dynViewOut, @dynOut))
+  dlPut(53, avkPipeDynamicState(@dyn,@dynMask))
   dynState = #VK_DYNAMIC_STATE_SCISSOR : AnvilVkFaultClear()
   dynStates[0] = #VK_DYNAMIC_STATE_VIEWPORT : dynStates[1] = #VK_DYNAMIC_STATE_SCISSOR
   dyn\dynamicStateCount = 2 : dyn\pDynamicStates = @dynStates[0]
-  dlPut(64, avkPipeDynamicState(@dyn, @dynViewOut, @dynOut))
-  dlPut(65, dynViewOut) : dlPut(66, dynOut)
+  dlPut(64, avkPipeDynamicState(@dyn,@dynMask))
+  dlPut(65, Bool(dynMask & 1)) : dlPut(66, Bool(dynMask & 2))
   dynVp\pViewports = 0 : dynVp\pScissors = 0
-  dlPut(67, avkPipeViewport(oldPipeSlot, @dynVp, dynViewOut, dynOut))
+  dlPut(67, avkPipeViewport(oldPipeSlot, @dynVp, Bool(dynMask & 1), Bool(dynMask & 2)))
 
   ; Reset makes dynamic state undefined. A real draw must set it; two later
   ; draws then retain their own exact rectangles despite the state changing.

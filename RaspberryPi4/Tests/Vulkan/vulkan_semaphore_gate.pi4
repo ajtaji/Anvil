@@ -70,6 +70,59 @@ Procedure.i VksRecordClear(commandBuffer.i, image.i)
   ProcedureReturn 1
 EndProcedure
 
+Procedure VksSubmitGroups(device.i,queue.i,pool.i)
+  Define Dim groups.VkSubmitInfo[4]
+  Define Dim pair.i[2]
+  Define i.i,cmd.i,fence.i,gate.i,finished.i,orphan.i,replacement.i
+  Define stage.l=#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+  Define eventInfo.VkEventCreateInfo
+  eventInfo\sType=#VK_STRUCTURE_TYPE_EVENT_CREATE_INFO
+  Vks(vkCreateEvent(device,@eventInfo,0,@gate)=#VK_SUCCESS)
+  Vks(AnvilVkCommandBufferAllocate(device,pool,#VK_COMMAND_BUFFER_LEVEL_PRIMARY,@cmd)=#VK_SUCCESS)
+  Vks(AnvilVkCommandBufferBegin(cmd,0)=#VK_SUCCESS)
+  vkCmdWaitEvents(cmd,1,@gate,#VK_PIPELINE_STAGE_HOST_BIT,stage,0,0,0,0,0,0)
+  Vks(AnvilVkCommandBufferEnd(cmd)=#VK_SUCCESS)
+  Vks(AnvilVkFenceCreate(device,0,@fence)=#VK_SUCCESS)
+  For i=0 To 1
+    Vks(avkSemaphoreCreate(device,0,@pair[i])=#VK_SUCCESS)
+  Next
+  Vks(avkSemaphoreCreate(device,0,@finished)=#VK_SUCCESS)
+  Vks(avkSemaphoreCreate(device,0,@orphan)=#VK_SUCCESS)
+  For i=0 To 3 : groups[i]\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : Next
+  groups[0]\signalSemaphoreCount=2 : groups[0]\pSignalSemaphores=@pair[0]
+  groups[1]\commandBufferCount=1 : groups[1]\pCommandBuffers=@cmd
+  groups[1]\waitSemaphoreCount=1 : groups[1]\pWaitSemaphores=@pair[1] : groups[1]\pWaitDstStageMask=@stage
+  groups[1]\signalSemaphoreCount=1 : groups[1]\pSignalSemaphores=@pair[1]
+  groups[2]\waitSemaphoreCount=1 : groups[2]\pWaitSemaphores=@pair[1] : groups[2]\pWaitDstStageMask=@stage
+  groups[2]\signalSemaphoreCount=1 : groups[2]\pSignalSemaphores=@finished
+  groups[3]\waitSemaphoreCount=1 : groups[3]\pWaitSemaphores=@orphan : groups[3]\pWaitDstStageMask=@stage
+  Vks(vkQueueSubmit(queue,4,@groups[0],fence)=#ANVIL_VK_ERR_STATE)
+  Vks(avkSemaphoreState(device,pair[0])=#ANVIL_VK_SEM_UNSIGNALED)
+  Vks(vkGetFenceStatus(device,fence)=#VK_NOT_READY)
+  Vks(vkQueueSubmit(queue,3,@groups[0],fence)=#VK_SUCCESS)
+  Vks(vkGetFenceStatus(device,fence)=#VK_NOT_READY)
+  Vks(avkSemaphoreState(device,pair[0])=#ANVIL_VK_SEM_SIGNALED)
+  Vks(avkSemaphoreState(device,pair[1])=#ANVIL_VK_SEM_UNSIGNALED)
+  Vks(avkSemaphoreState(device,finished)=#ANVIL_VK_SEM_UNSIGNALED)
+  Vks(avkSemaphoreDestroy(device,finished)=#ANVIL_VK_ERR_STATE)
+  Vks(avkSemaphoreDestroy(device,pair[0])=#VK_SUCCESS)
+  Vks(avkSemaphoreCreate(device,0,@replacement)=#VK_SUCCESS)
+  Vks(avkTokenSlot(pair[0])=avkTokenSlot(replacement) And pair[0]<>replacement)
+  Vks(vkSetEvent(device,gate)=#VK_SUCCESS)
+  Vks(vkGetFenceStatus(device,fence)=#VK_SUCCESS)
+  Vks(avkSemaphoreState(device,pair[0])=#ANVIL_VK_ERR_HANDLE)
+  Vks(avkSemaphoreState(device,replacement)=#ANVIL_VK_SEM_UNSIGNALED)
+  Vks(avkSemaphoreState(device,pair[1])=#ANVIL_VK_SEM_UNSIGNALED)
+  Vks(avkSemaphoreState(device,finished)=#ANVIL_VK_SEM_SIGNALED)
+  vkDestroyEvent(device,gate,0)
+  vkDestroyFence(device,fence,0)
+  vkFreeCommandBuffers(device,pool,1,@cmd)
+  vkDestroySemaphore(device,pair[1],0)
+  vkDestroySemaphore(device,finished,0)
+  vkDestroySemaphore(device,orphan,0)
+  vkDestroySemaphore(device,replacement,0)
+EndProcedure
+
 Procedure.i Main()
   Define instance1.i
   Define instance2.i
@@ -504,6 +557,8 @@ Procedure.i Main()
   Vks(avkSemPendingSignal[avkSemaphoreSlot(pubD)] = 0)
   Vks(AnvilVkCommandBufferState(cmd) = #ANVIL_VK_CB_INVALID)
   Vks(AnvilVkFenceStatus(device2, fence) = #VK_SUCCESS)
+
+  VksSubmitGroups(device2,queue2,pool)
 
   ; Device teardown retires quiescent semaphores before invalidating the
   ; device generation. A deliberately reserved ticket blocks the whole tear-

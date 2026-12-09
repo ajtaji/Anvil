@@ -41,6 +41,20 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; distinguishes a released binding from a resource that was never bound.
 #ANVIL_VK_RELEASED_BINDING = -1
 #ANVIL_VK_MAX_BUFFERS = 8
+#ANVIL_VK_MAX_BUFFER_VIEWS = 32
+#ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS = 65536
+#ANVIL_VK_TEXEL_BUFFER_ALIGNMENT = 4
+
+Structure AnvilVkBufferView
+  generation.i
+  device.i
+  buffer.i
+  format.i
+  offset.i
+  bytes.i
+EndStructure
+Global Dim avkBufferViews.AnvilVkBufferView[#ANVIL_VK_MAX_BUFFER_VIEWS + 1]
+
 Global Dim avkBufLive.a[#ANVIL_VK_MAX_BUFFERS + 1]
 Global Dim avkBufGen.i[#ANVIL_VK_MAX_BUFFERS + 1]
 Global Dim avkBufDev.i[#ANVIL_VK_MAX_BUFFERS + 1]
@@ -76,6 +90,7 @@ Global avkHeapHasHoles.i
 Global Dim avkImgLive.a[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgGen.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgDev.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgSamples.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgW.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgH.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgFormat.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -88,7 +103,11 @@ Global Dim avkImgMemory.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgMemSlot.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgMemOffset.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgBound.a[#ANVIL_VK_MAX_IMAGES + 1]
-Global Dim avkImgLayout.i[#ANVIL_VK_MAX_IMAGES + 1]
+#ANVIL_VK_MAX_COLOR_LAYERS = 256
+Global Dim avkImgLayers.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgLayerBytes.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgLayerStride.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgLayout.i[(#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_COLOR_LAYERS]
 Global Dim avkImgOwnerQf.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgInFlight.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgBackendLayout.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -165,9 +184,11 @@ EndProcedure
 Procedure avkHeapRelease(slot.i)
   Protected before.i = avkMemPrev[slot], after.i = avkMemNext[slot]
   Protected owner.i = avkMemDev[slot]
-  avkMemNext[before] = after : avkMemPrev[after] = before
-  If after <> 0 : avkHeapHasHoles = 1 : EndIf
-  If avkMemNext[0] = 0 : avkHeapHasHoles = 0 : EndIf
+  If avkMemOffset[slot]>=0
+    avkMemNext[before] = after : avkMemPrev[after] = before
+    If after <> 0 : avkHeapHasHoles = 1 : EndIf
+    If avkMemNext[0] = 0 : avkHeapHasHoles = 0 : EndIf
+  EndIf
   If owner > 0 And slot < avkMemNextPublic[owner] : avkMemNextPublic[owner] = slot : EndIf
   avkMemLive[slot] = 0
 EndProcedure
@@ -188,21 +209,13 @@ Procedure.i AnvilVkMemoryTypeFlags(index.i)
   ProcedureReturn avkBackendMemoryTypeFlags(index)
 EndProcedure
 
-; Every memory type is acceptable for this slice's one linear image, so
-; the mask is simply "all the types that exist". It is computed rather
-; than written down, so adding a type to a backend cannot leave a stale
-; literal behind.
-Procedure.i avkImageMemoryTypeBits()
-  Define n.i
-  Define bits.i
-  Define i.i
-  n = avkBackendMemoryTypeCount()
-  bits = 0
-  i = 0
-  While i < n
-    bits = bits | (1 << i)
-    i = i + 1
-  Wend
+Procedure.i avkResourceMemoryTypeBits(imageUsage.i)
+  Define i.i, bits.i
+  For i=0 To avkBackendMemoryTypeCount()-1
+    If (imageUsage & #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) Or (avkBackendMemoryTypeFlags(i) & #VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)=0
+      bits=bits | (1<<i)
+    EndIf
+  Next
   ProcedureReturn bits
 EndProcedure
 
@@ -229,8 +242,13 @@ Procedure.i AnvilVkMemoryAllocate(device.i, size.i, typeIndex.i, *out)
   If s = 0 : s = last - #ANVIL_VK_DEVICE_MEMORY_LIMIT + 1 : EndIf
   While s <= last And avkMemLive[s] <> 0 : s = s + 1 : Wend
   If s > last : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  off = avkHeapAlloc(s, size, avkBackendImageAlignment())
-  If off < 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+  ; A lazy object owns a handle and a size. Its first image bind commits the span.
+  off=-1
+  If size>avkHeapBytes : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+  If (avkBackendMemoryTypeFlags(typeIndex) & #VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)=0
+    off = avkHeapAlloc(s, size, avkBackendImageAlignment())
+    If off < 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+  EndIf
   avkMemNextPublic[d] = s + 1
   avkMemGen[s] = avkNextGen(avkMemGen[s])
   avkMemLive[s] = 1
@@ -315,7 +333,7 @@ Procedure.i AnvilVkMemoryAddress(memory.i)
   Define s.i
   s = avkMemSlot(memory)
   If s = 0 : ProcedureReturn 0 : EndIf
-  If avkHeapReady = 0 : ProcedureReturn 0 : EndIf
+  If avkHeapReady = 0 Or avkMemOffset[s]<0 : ProcedureReturn 0 : EndIf
   ProcedureReturn avkHeapBase + avkMemOffset[s]
 EndProcedure
 
@@ -326,6 +344,14 @@ Procedure.i AnvilVkMemorySize(memory.i)
   ProcedureReturn avkMemSize[s]
 EndProcedure
 
+; PACK32 stores R in bits 0..7 and A in bits 24..31. On Anvil's
+; little-endian targets it uses the same image storage and operations as RGBA8.
+; Keep the original VkFormat on the image for view and render pass matching.
+Procedure.i avkImageStorageFormat(format.i)
+  If format = #VK_FORMAT_A8B8G8R8_UNORM_PACK32 : ProcedureReturn #VK_FORMAT_R8G8B8A8_UNORM : EndIf
+  ProcedureReturn format
+EndProcedure
+
 ; One owner for the creation combination shared by vkCreateImage and
 ; vkGetPhysicalDeviceImageFormatProperties.  The public create path keeps its
 ; more specific diagnostic sentences, then must still pass this closed answer;
@@ -333,7 +359,7 @@ EndProcedure
 Procedure.i avkImageBlitFeatures(format.i)
   Define caps.i=avkBackendCaps()
   If (caps & #ANVIL_VK_CAP_IMAGE_BLIT)=0 : ProcedureReturn 0 : EndIf
-  Select format
+  Select avkImageStorageFormat(format)
     Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_B8G8R8A8_UNORM
       ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
     Case #VK_FORMAT_R32_SFLOAT
@@ -342,14 +368,49 @@ Procedure.i avkImageBlitFeatures(format.i)
   ProcedureReturn 0
 EndProcedure
 
+; All four RGBA8 integer formats store R in the least significant byte.
+Procedure.i avkPackRgba8Integer(*color)
+  ProcedureReturn (avkU32(*color) & 255) | ((avkU32(*color+4) & 255)<<8) | ((avkU32(*color+8) & 255)<<16) | ((avkU32(*color+12) & 255)<<24)
+EndProcedure
+
+Procedure.i avkImageAspect(format.i)
+  If format=#VK_FORMAT_D24_UNORM_S8_UINT : ProcedureReturn #VK_IMAGE_ASPECT_DEPTH_BIT | #VK_IMAGE_ASPECT_STENCIL_BIT : EndIf
+  If format = #VK_FORMAT_D16_UNORM Or format=#VK_FORMAT_X8_D24_UNORM_PACK32 : ProcedureReturn #VK_IMAGE_ASPECT_DEPTH_BIT : EndIf
+  ProcedureReturn #VK_IMAGE_ASPECT_COLOR_BIT
+EndProcedure
+
+Procedure.i avkImageTexelBytes(format.i)
+  If format = #VK_FORMAT_D16_UNORM : ProcedureReturn 2 : EndIf
+  ProcedureReturn #ANVIL_VK_BGRA8_TEXEL_BYTES
+EndProcedure
+
+; The Pi keeps depth images raster-addressable for tile loads and stores under either public tiling.
+Procedure.i avkImageStorageTiling(img.i)
+  If avkImageAspect(avkImgFormat[img]) & #VK_IMAGE_ASPECT_DEPTH_BIT : ProcedureReturn #VK_IMAGE_TILING_LINEAR : EndIf
+  ProcedureReturn avkImgTiling[img]
+EndProcedure
+
+Procedure.i avkImageCopyAlignment(img.i)
+  ; Linear transfer rows use the buffer-copy engine. TFU input alignment applies only to tiled uploads.
+  If avkImageStorageTiling(img)=#VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) : ProcedureReturn 4 : EndIf
+  If avkImgFormat[img] = #VK_FORMAT_D16_UNORM : ProcedureReturn 4 : EndIf
+  ProcedureReturn avkBackendImageCopySourceAlignment()
+EndProcedure
+
 Procedure.i avkImageFormatAvailable(format.i)
+  If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER) : EndIf
+  If avkPackedDepthFormat(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT) : EndIf
+  If format = #VK_FORMAT_D16_UNORM : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) : EndIf
+  If avkR32Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_R32_INTEGER_TARGET) : EndIf
   If format=#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
   ProcedureReturn Bool(avkImageBlitFeatures(format)<>0)
 EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
+  If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET) : EndIf
+  If avkR32Integer(format) : ProcedureReturn avkImageFormatAvailable(format) : EndIf
   If format = #VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
-  ProcedureReturn Bool(format = #VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT) <> 0)
+  ProcedureReturn Bool(avkImageStorageFormat(format) = #VK_FORMAT_R8G8B8A8_UNORM And (avkBackendCaps() & #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT) <> 0)
 EndProcedure
 
 ; Rendering uses the logical extent. GPU addressing for an optimal image
@@ -360,18 +421,32 @@ Procedure.i avkTargetPitch(img.i)
 EndProcedure
 
 Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
+  *target\samples = 0
+  If avkImgSamples[img]>#VK_SAMPLE_COUNT_1_BIT : *target\samples=avkImgSamples[img] : EndIf
+  *target\depth = 0 : *target\integerFormat = 0
+  If avkIntegerColorClass(avkImgFormat[img]) : *target\integerFormat = avkImgFormat[img] : EndIf
   *target\memoryFormat = avkImgBackendLayout[img]
   *target\paddedHeight = avkImgPaddedH[img]
-  *target\swapRedBlue = Bool(avkImgFormat[img] = #VK_FORMAT_R8G8B8A8_UNORM)
+  *target\swapRedBlue = Bool(avkImageStorageFormat(avkImgFormat[img]) = #VK_FORMAT_R8G8B8A8_UNORM)
 EndProcedure
 
 Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, flags.i)
   If flags <> 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If imageType <> #VK_IMAGE_TYPE_2D : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If usage & #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
+    usage=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
+    If usage=0 Or (usage & (~(#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  EndIf
+  If avkPackedDepthFormat(format)
+    If avkPackedDepthUsage(tiling,usage)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    ProcedureReturn #VK_SUCCESS
+  EndIf
+  If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And format<>#VK_FORMAT_D16_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If (format = #VK_FORMAT_D16_UNORM Or avkR32Integer(format) Or avkRgba8Integer(format)) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkColorAttachmentFormat(format)=0 And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0
+  If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) <> 0
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   If tiling = #VK_IMAGE_TILING_LINEAR
@@ -524,7 +599,32 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  IMAGES.
 ; ----------------------------------------------------------------------
-Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
+Procedure.i avkLayerIndex(s.i,layer.i)
+  ProcedureReturn layer * (#ANVIL_VK_MAX_IMAGES + 1) + s
+EndProcedure
+
+Procedure.i avkImageLayerLimit(format.i,usage.i)
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_ARRAY)=0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))
+    ProcedureReturn 1
+  EndIf
+  format=avkImageStorageFormat(format)
+  If format=#VK_FORMAT_R8G8B8A8_UNORM Or format=#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn #ANVIL_VK_MAX_COLOR_LAYERS : EndIf
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
+  If tiling=#VK_IMAGE_TILING_OPTIMAL And usage And (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))=0
+    If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
+      format=avkImageStorageFormat(format)
+      If format=#VK_FORMAT_R8G8B8A8_UNORM Or format=#VK_FORMAT_B8G8R8A8_UNORM
+        ProcedureReturn #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT
+      EndIf
+    EndIf
+  EndIf
+  ProcedureReturn #VK_SAMPLE_COUNT_1_BIT
+EndProcedure
+
+Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i,layers.i)
   Define d.i
   Define s.i
   Define plan.AnvilVkBackendImagePlan
@@ -551,7 +651,7 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
   EndIf
-  If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0 Or usage = 0
+  If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT))) <> 0 Or usage = 0
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for an image usage Anvil does not implement (Anvil code -20005, unsupported usage); use VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT. Storage-image and input-attachment usages are not implemented.")
     ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
   EndIf
@@ -567,29 +667,45 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given an initialLayout that the specification does not permit (Anvil code -20001, invalid argument); VkImageCreateInfo.initialLayout must be VK_IMAGE_LAYOUT_UNDEFINED or VK_IMAGE_LAYOUT_PREINITIALIZED.")
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  rc = avkBackendImagePlan(width, height, format, tiling, usage, @plan)
+  If layers<1 Or layers>avkImageLayerLimit(format,usage) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"Unsupported image array layer count for this format and usage.") : EndIf
+  Define stride.i,layer.i
+  Define planUsage.i=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
+  If samples<>#VK_SAMPLE_COUNT_1_BIT
+    If samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(format,tiling,usage) & samples)=0
+      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The requested sample count is unavailable for this format, tiling and usage.")
+    EndIf
+    planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES
+  EndIf
+  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), tiling, planUsage, @plan)
   If rc <> #VK_SUCCESS Or plan\bytes < 1 Or plan\alignment < 1
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage could not obtain a complete physical layout plan for this format, tiling, usage and extent (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); no image was created. The backend must own the byte size and alignment before the allocation can be queried.")
   EndIf
-  If tiling = #VK_IMAGE_TILING_LINEAR And plan\rowPitch < (width * #ANVIL_VK_BGRA8_TEXEL_BYTES)
+  If (tiling = #VK_IMAGE_TILING_LINEAR Or (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)) And plan\rowPitch < (width * avkImageTexelBytes(format))
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend answered vkCreateImage with a row pitch narrower than one row of the image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. This is a backend layout defect.")
   EndIf
-  If tiling = #VK_IMAGE_TILING_OPTIMAL And plan\rowPitch <> 0
+  If tiling = #VK_IMAGE_TILING_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 And plan\rowPitch <> 0
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend exposed a linear row pitch for an optimal-tiled image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. Optimal image bytes have no public linear row layout.")
   EndIf
+  stride=((plan\bytes+plan\alignment-1)/plan\alignment)*plan\alignment
+  Define imageBytes.i=(layers-1)*stride+plan\bytes
+  If layers>1 And imageBytes>avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The complete image array exceeds the backend memory heap.") : EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_IMAGES And avkImgLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_IMAGES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkImgGen[s] = avkNextGen(avkImgGen[s])
   avkImgLive[s] = 1
   avkImgDev[s] = d
+  avkImgSamples[s] = samples
   avkImgW[s] = width
   avkImgH[s] = height
   avkImgFormat[s] = format
   avkImgTiling[s] = tiling
   avkImgUsage[s] = usage
   avkImgPitch[s] = plan\rowPitch
-  avkImgSize[s] = plan\bytes
+  avkImgLayerBytes[s]=plan\bytes
+  avkImgLayerStride[s]=stride
+  avkImgLayers[s]=layers
+  avkImgSize[s]=imageBytes
   avkImgAlign[s] = plan\alignment
   avkImgBackendLayout[s] = plan\backendLayout
   avkImgPaddedW[s] = plan\paddedWidth
@@ -598,11 +714,17 @@ Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, 
   avkImgMemSlot[s] = 0
   avkImgMemOffset[s] = 0
   avkImgBound[s] = 0
-  avkImgLayout[s] = initialLayout
+  For layer=0 To layers-1
+    avkImgLayout[avkLayerIndex(s,layer)]=initialLayout
+  Next
   avkImgOwnerQf[s] = #ANVIL_VK_QUEUE_FAMILY
   avkImgInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_IMAGE, s, avkImgGen[s]))
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
+  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT,1)
 EndProcedure
 
 Procedure.i AnvilVkImageSize(image.i)
@@ -673,8 +795,13 @@ Procedure.i AnvilVkImageBindMemory(device.i, image.i, memory.i, memoryOffset.i)
   If (avkMemSize[m] - memoryOffset) < avkImgSize[s]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkBindImageMemory was asked to place an image past the end of its allocation (Anvil code -20001, allocation too small); VkMemoryRequirements.size bytes must fit between memoryOffset and the end of the VkDeviceMemory.")
   EndIf
-  If (avkImageMemoryTypeBits() & (1 << avkMemType[m])) = 0
+  If (avkResourceMemoryTypeBits(avkImgUsage[s]) & (1 << avkMemType[m])) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkBindImageMemory was given memory of a type this image cannot use (Anvil code -20001, incompatible memory type); the allowed indices are the set bits of VkMemoryRequirements.memoryTypeBits.")
+  EndIf
+  If avkMemOffset[m]<0
+    Define off.i=avkHeapAlloc(m,avkMemSize[m],avkBackendImageAlignment())
+    If off<0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+    avkMemOffset[m]=off
   EndIf
   avkImgMemory[s] = memory
   avkImgMemSlot[s] = m

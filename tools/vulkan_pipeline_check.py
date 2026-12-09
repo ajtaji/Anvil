@@ -1134,7 +1134,7 @@ def grade(cpu, rc) -> Grader:
     g.need("the descriptor draw records cleanly", slot(114), 0)
 
     # --- the rules the mutants found nothing checking ---
-    g.need("a set layout binding at a stage that cannot read it is refused",
+    g.need("a set layout binding with an unknown stage bit is refused",
            slot(128), ERR_UNSUPPORTED)
     g.need("a second set layout of a different shape was created", slot(137), 0)
     g.need("a pipeline layout for it was created", slot(138), 0)
@@ -1574,7 +1574,7 @@ def grade(cpu, rc) -> Grader:
     g.need("mirrored shortage spends no sampled descriptors", slot(578), 0)
     g.need("following sampler-only allocation succeeds", slot(579), 0)
     g.need("successful sampler-only allocation spends exactly one", slot(580), 1)
-    g.need("incompatible descriptor stage is refused at source creation", slot(581), ERR_UNSUPPORTED)
+    g.need("unknown descriptor stage bit is refused at source creation", slot(581), ERR_UNSUPPORTED)
     g.need("stage refusal publishes no source layout", slot(582), 0)
     for kind, rc_slot, out_slot, live_slot in (
             ("descriptor-set-layout", 611, 612, 613),
@@ -1776,11 +1776,11 @@ MUTANTS = (
      "    r = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUT, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, 13, 0)\n    If r <> #V3DQ_OK : ProcedureReturn r : EndIf\n    r = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUS, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, 12, 0)\n",
      "    r = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUS, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, 12, 0)\n    If r <> #V3DQ_OK : ProcedureReturn r : EndIf\n    r = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUT, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, 13, 0)\n"),
     ("the varying count is left out of the shader record's flags",
-     "  V3dShaderRecordFlags(1, 0, 0, 0, 1, varyComps)\n",
-     "  V3dShaderRecordFlags(1, 0, 0, 0, 1, 0)\n"),
+     "  V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])\n",
+     "  V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, 0, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])\n"),
     ("clipping is no longer enabled in the shader record",
-     "  V3dShaderRecordFlags(1, 0, 0, 0, 1, varyComps)\n",
-     "  V3dShaderRecordFlags(0, 0, 0, 1, 1, varyComps)\n"),
+     "  V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])\n",
+     "  V3dShaderRecordFlagsWithIds(0, 0, 0, 1, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])\n"),
     ("the fragment program is declared single segment",
      "  singleSegFs = 0\n",
      "  singleSegFs = 1\n"),

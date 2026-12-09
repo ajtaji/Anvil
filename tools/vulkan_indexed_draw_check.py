@@ -51,7 +51,7 @@ PUBLIC_EXPECTED = {
     56: 0, 57: -20004, 58: 0, 59: 0, 60: 1, 61: 0, 62: -20004, 63: 0,
 }
 
-PACKET_RESULTS = (0, 0, 19, 0, 0, 19, 0, 27, 0, 0, 27, 0)
+PACKET_RESULTS = (0, 0, 19, 0, 0, 19, 0, 27, 0, 0, 27, 0, 0, 0, 24)
 PACKET16 = bytes((
     44, 0x78, 0x56, 0x34, 0x12, 0x44, 0x33, 0x22, 0x11,
     32, 0x44, 3, 0, 0, 0, 4, 0, 0, 0,
@@ -70,8 +70,8 @@ CONTRACTS = {
     ),
     BACKEND: (
         "V3dClIndexBufferSetup(*d\\indexBase, *d\\indexBytes)",
-        "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2)",
-        "V3dClIndexedPrims(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 2, *d\\firstVertex * 4)",
+        "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2, AnvilVkPipelinePrimitiveRestart(pipe))",
+        "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 2, *d\\firstVertex * 4, AnvilVkPipelinePrimitiveRestart(pipe))",
         "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\maxVertex",
         "avkV3dCacheIntervalAdd(*d\\indexBase + indexOffset, bytes)",
     ),
@@ -90,13 +90,17 @@ PUBLIC_MUTANTS = (
 )
 
 PACKET_MUTANTS = (
-    ("index type occupies the wrong bits", "((indexType & 3) << 6)", "((indexType & 3) << 5)"),
+    ("index type occupies the wrong bits",
+     "((indexType & 3) << 6))\n  v3d_ClU32(length |",
+     "((indexType & 3) << 5))\n  v3d_ClU32(length |"),
+    ("indexed restart bit disappears", "v3d_ClU32(length | (Bool(restart) << 31))", "v3d_ClU32(length)"),
+    ("instanced restart bit disappears", "v3d_ClU32(instanceLength | (Bool(restart) << 31))", "v3d_ClU32(instanceLength)"),
     ("index setup size becomes an inclusive end",
      "  v3d_ClU32(address)\n  v3d_ClU32(bytes)\nEndProcedure",
      "  v3d_ClU32(address)\n  v3d_ClU32(bytes - 1)\nEndProcedure"),
     ("indexed byte offset is emitted in words",
-     "  v3d_ClU32(indexOffset)\nEndProcedure\n\n; v3d_packet.xml:520-523.",
-     "  v3d_ClU32(indexOffset / 4)\nEndProcedure\n\n; v3d_packet.xml:520-523."),
+     "  v3d_ClU32(length | (Bool(restart) << 31))\n  v3d_ClU32(indexOffset)",
+     "  v3d_ClU32(length | (Bool(restart) << 31))\n  v3d_ClU32(indexOffset / 4)"),
 )
 
 
@@ -192,7 +196,7 @@ def check_packets(harness, a64, compiler: Path, core: str):
         cpu, rc, steps = harness.execute(a64, image)
         result = symbols["global_vipresult"]
         packet = symbols["global_vippacket"]
-        got_results = tuple(signed(harness.u64(cpu, result + i * 8)) for i in range(12))
+        got_results = tuple(signed(harness.u64(cpu, result + i * 8)) for i in range(len(PACKET_RESULTS)))
         got16 = bytes(cpu.memory.get(packet + i, 0) for i in range(19))
         got32 = bytes(cpu.memory.get(packet + 256 + i, 0) for i in range(19))
         rejected8 = bytes(cpu.memory.get(packet + 512 + i, 0) for i in range(4))
@@ -202,6 +206,9 @@ def check_packets(harness, a64, compiler: Path, core: str):
         if got_results != PACKET_RESULTS: failures.append(f"packet results {got_results!r}")
         if got16 != PACKET16: failures.append(f"UINT16 bytes {got16.hex()}")
         if got32 != PACKET32: failures.append(f"UINT32 bytes {got32.hex()}")
+        expected_restart = bytes.fromhex("20 85 07000080 04000000 22 46 09000080 03000000 02000000")
+        got_restart = bytes(cpu.memory.get(packet + 1024 + i, 0) for i in range(len(expected_restart)))
+        if got_restart != expected_restart: failures.append(f"restart packets {got_restart.hex()}")
         if rejected8 != b"\0" * 4: failures.append("UINT8 refusal wrote bytes")
         if rejected_wrap != b"\0" * 4: failures.append("wrapped setup refusal wrote bytes")
         return failures, steps

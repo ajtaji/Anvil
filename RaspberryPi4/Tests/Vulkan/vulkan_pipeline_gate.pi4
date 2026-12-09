@@ -1369,10 +1369,8 @@ Procedure.i Main()
   pgPut(71, AnvilVkFaultText())
   dslb\descriptorType = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
 
-  ; A BINDING AT A STAGE THAT CANNOT READ IT. The uniform path supplies
-  ; the fragment colour; a vertex-stage binding would be declared and
-  ; never supplied to anything.
-  dslb\stageFlags = #VK_SHADER_STAGE_VERTEX_BIT
+  ; An unknown bit is outside the Vulkan 1.0 shader-stage mask.
+  dslb\stageFlags = $40000000
   pgPut(128, vkCreateDescriptorSetLayout(dev, @dslci, 0, @bad))
   dslb\stageFlags = #VK_SHADER_STAGE_FRAGMENT_BIT
 
@@ -3190,11 +3188,9 @@ Procedure.i Main()
   pgPut(580, avkDpSampleOut[i])
   vkDestroyDescriptorPool(dev, dpoolMixed, 0) : dpoolMixed = #VK_NULL_HANDLE
 
-  ; Stage compatibility is a schema property. This implementation accepts
-  ; fragment descriptors only and refuses an incompatible stage before a
-  ; source-layout slot or output handle is published.
+  ; Reject an unknown stage bit before publishing a source layout.
   dslb\binding = 0 : dslb\descriptorType = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-  dslb\descriptorCount = 1 : dslb\stageFlags = #VK_SHADER_STAGE_VERTEX_BIT
+  dslb\descriptorCount = 1 : dslb\stageFlags = $40000000
   dslci\pBindings = @dslb : bad = #PG_POISON
   pgPut(581, vkCreateDescriptorSetLayout(dev, @dslci, 0, @bad)) : pgPut(582, bad)
 
@@ -3212,10 +3208,10 @@ Procedure.i Main()
   While i <= #ANVIL_VK_MAX_DESCRIPTOR_POOLS : beforeDraws = beforeDraws + avkDpLive[i] : i = i + 1 : Wend
   pgPut(616, Bool(beforeDraws = beforeSubmit))
   beforeSubmit = 0 : i = 1
-  While i <= #ANVIL_VK_MAX_SAMPLERS : beforeSubmit = beforeSubmit + avkSampLive[i] : i = i + 1 : Wend
+  While i <= #ANVIL_VK_MAX_SAMPLERS : beforeSubmit = beforeSubmit + Bool(avkSampDev[i] <> 0) : i = i + 1 : Wend
   bad = #PG_POISON : pgPut(617, vkCreateSampler(dev, @sampci, @count, @bad)) : pgPut(618, bad)
   beforeDraws = 0 : i = 1
-  While i <= #ANVIL_VK_MAX_SAMPLERS : beforeDraws = beforeDraws + avkSampLive[i] : i = i + 1 : Wend
+  While i <= #ANVIL_VK_MAX_SAMPLERS : beforeDraws = beforeDraws + Bool(avkSampDev[i] <> 0) : i = i + 1 : Wend
   pgPut(619, Bool(beforeDraws = beforeSubmit))
 
   vkDestroyPipelineLayout(dev, layMixed, 0) : layMixed = #VK_NULL_HANDLE

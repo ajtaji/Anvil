@@ -1,0 +1,4 @@
+#VIP_THREE_BLEND_STATES = 1
+#VIP_FIRST_PIXEL = $40FF80BF
+#VIP_SECOND_PIXEL = $FF0080BF
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

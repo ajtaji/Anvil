@@ -54,6 +54,8 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
 ; A distinct, explicit backend guarantee: no work was launched and no
 ; completion is outstanding. A negative legacy result alone is uncertain.
 #ANVIL_VK_JOB_REFUSED = -2
+; Backends with a running monotonic clock can honor nanosecond wait deadlines.
+Global avkBackendTimedWaits.i
 Global avkBackendRefusalCode.i
 
 Procedure.i avkBackendRefuseBeforeLaunch(code.i)
@@ -73,6 +75,8 @@ EndProcedure
 #ANVIL_VK_TYPE_IMAGE = 8
 #ANVIL_VK_TYPE_FENCE = 9
 #ANVIL_VK_TYPE_BUFFER = 10
+#ANVIL_VK_TYPE_BUFFER_VIEW = 27
+#ANVIL_VK_TYPE_QUERY_POOL = 28
 #ANVIL_VK_TYPE_SHADER_MODULE = 11
 #ANVIL_VK_TYPE_PIPELINE_LAYOUT = 12
 #ANVIL_VK_TYPE_RENDER_PASS = 13
@@ -97,6 +101,8 @@ EndProcedure
 #ANVIL_VK_MAX_DEVICES = 4
 #ANVIL_VK_MAX_QUEUES = 4
 #ANVIL_VK_MAX_COMMAND_POOLS = 16
+#ANVIL_VK_MAX_COMMAND_HANDLES = $FFFF
+; Recording storage is acquired on begin and returned on reset or free.
 #ANVIL_VK_MAX_COMMAND_BUFFERS = 32
 #ANVIL_VK_MAX_EVENTS = 16
 
@@ -252,6 +258,26 @@ EndProcedure
 #ANVIL_VK_CAP_IMAGE_BLIT = $100000000
 #ANVIL_VK_CAP_BLIT_R32_SFLOAT = $200000000
 #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT = $400000000
+#ANVIL_VK_CAP_VERTEX_PACKED_NORM8 = $800000000
+#ANVIL_VK_CAP_R32_INTEGER_TARGET = $1000000000
+#ANVIL_VK_CAP_D16_TRANSFER = $2000000000
+#ANVIL_VK_CAP_FACE_CULL = $4000000000
+#ANVIL_VK_CAP_PRIMITIVE_RESTART = $8000000000
+#ANVIL_VK_CAP_LINES = $10000000000
+#ANVIL_VK_CAP_RASTERIZER_DISCARD = $20000000000
+#ANVIL_VK_CAP_COLOR_WRITE_MASK = $40000000000
+#ANVIL_VK_CAP_BLEND_EQUATION = $80000000000
+#ANVIL_VK_CAP_DEPTH_BIAS = $100000000000
+#ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT = $200000000000
+#ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER = $400000000000
+#ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER = $800000000000
+#ANVIL_VK_CAP_TIMESTAMP = $1000000000000
+#ANVIL_VK_CAP_RGBA8_INTEGER_TARGET = $2000000000000
+#ANVIL_VK_CAP_OCCLUSION = $4000000000000
+#ANVIL_VK_CAP_COLOR_RESOLVE_4X = $8000000000000
+#ANVIL_VK_CAP_COLOR_ARRAY = $10000000000000
+; Internal image planner option above the 32-bit VkImageUsageFlags range.
+#ANVIL_VK_IMAGE_PLAN_4_SAMPLES = $100000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -260,6 +286,7 @@ EndProcedure
 #ANVIL_VK_VERTEX_UNORM16 = 3
 #ANVIL_VK_VERTEX_SNORM16 = 4
 #ANVIL_VK_VERTEX_FLOAT16 = 5
+#ANVIL_VK_VERTEX_BGRA8_UNORM = 6
 
 ; Target-neutral closed-draw blend semantics. A backend maps these values to
 ; its own packet vocabulary; V3D blend-factor numbers never cross this seam.
@@ -268,6 +295,13 @@ EndProcedure
 ; Mode1 retains its existing SRC_ALPHA factor for alpha. Mode2 is straight
 ; source-over with alpha sA+dA*(1-sA); neither mode may substitute for the other.
 #ANVIL_VK_BLEND_ALPHA_ONE = 2
+#ANVIL_VK_BLEND_EQUATION = 3
+
+Structure AnvilVkBlendEquation Align #PB_Structure_AlignC
+  attachment.VkPipelineColorBlendAttachmentState
+  constants.l[4]
+  usesConstants.i
+EndStructure
 
 ; ----------------------------------------------------------------------
 ;  ONE CLOSED DRAW, handed to the backend.
@@ -352,6 +386,7 @@ Structure AnvilVkBlitImage Align #PB_Structure_AlignC
   pitch.i
   tiling.i
   format.i
+  samples.i
 EndStructure
 
 Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
@@ -361,6 +396,26 @@ Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
   filter.i
   scratch.i
   scratchBytes.i
+  rawCopy.i
+EndStructure
+
+#ANVIL_VK_PACKED_UPLOAD = 1
+#ANVIL_VK_PACKED_READBACK = 2
+#ANVIL_VK_PACKED_IMAGE_COPY = 3
+#ANVIL_VK_PACKED_CLEAR = 4
+
+; Pitches are bytes. Buffer texels use the Vulkan aspect-compatible format.
+Structure AnvilVkBackendPackedCopy Align #PB_Structure_AlignC
+  kind.i
+  aspects.i
+  width.i
+  height.i
+  sourceBase.i
+  sourcePitch.i
+  destinationBase.i
+  destinationPitch.i
+  depth24.i
+  stencil.i
 EndStructure
 
 Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
@@ -378,6 +433,7 @@ Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
   paddedWidth.i
   paddedHeight.i
   timeoutUs.i
+  *packed.AnvilVkBackendPackedCopy
 EndStructure
 
 ; A complete level-zero optimal-image copy, with both resources resolved to
@@ -472,11 +528,38 @@ EndStructure
 ; application pipeline, blend, scissor, viewport and sample-mask state.
 #ANVIL_VK_RENDER_OP_DRAW = 0
 #ANVIL_VK_RENDER_OP_CLEAR_RECT = 1
+#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT = 2
+
+Procedure.i avkPackedDepthFormat(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_D24_UNORM_S8_UINT Or format=#VK_FORMAT_X8_D24_UNORM_PACK32)
+EndProcedure
+
+Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
+  base.i
+  bytes.i
+  pitch.i
+  load.i
+  store.i
+  depthOnly.i
+  clearBits.l
+  format.l
+  stencilClear.l
+  stencilLoad.l
+  stencilStore.l
+EndStructure
 
 Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   paddedHeight.l       ; texels, as returned by the image planner
-  memoryFormat.w       ; backend-owned, zero for linear storage
-  swapRedBlue.w        ; swap attachment load and store channels
+  memoryFormat.a       ; backend-owned, zero for linear storage
+  samples.a            ; zero or one for ordinary single-sample targets
+  swapRedBlue.a        ; swap attachment load and store channels
+  integerFormat.a      ; zero for normalized color, otherwise the integer VkFormat
+  *depth.AnvilVkBackendDepthTarget
+EndStructure
+
+Structure AnvilVkStencilState Align #PB_Structure_AlignC
+  enabled.i
+  face.VkStencilOpState[2]
 EndStructure
 
 Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
@@ -538,6 +621,21 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   instanceCount.i      ; positive for a draw; zero for a clear entry
   firstInstance.i      ; Vulkan's firstInstance, before the instance divisor
   targetLayout.AnvilVkBackendTargetLayout
+  cullMode.i
+  frontFace.i
+  depthCompare.i      ; zero disables testing, otherwise VkCompareOp plus one
+  depthWrite.i
+  disabledColorComponents.i ; Vulkan RGBA component flags
+  *blendEquation.AnvilVkBlendEquation ; owned by the referenced pipeline
+  blendConstants01.q
+  blendConstants23.q
+  depthBiasEnable.i
+  depthBiasConstantBits.l
+  depthBiasSlopeBits.l
+  clearRectAspects.l
+  clearRectStencil.l
+  stencil.AnvilVkStencilState
+  occlusionCounter.i   ; GPU address, or zero when sample counting is disabled
 EndStructure
 
 ; One already-closed ordered draw list. `draws` points to `drawCount`
@@ -552,6 +650,7 @@ EndStructure
 Structure AnvilVkBackendDrawList Align #PB_Structure_AlignC
   drawCount.i
   draws.i
+  validateOnly.i       ; color-array backends can close a layer job without launching it
 EndStructure
 
 ; One closed, synchronous pipeline-build transaction. Both IR pointers name
@@ -567,6 +666,7 @@ Structure AnvilVkBackendPipelineBuildInfo Align #PB_Structure_AlignC
   bytes.i
   vertexIr.i
   fragmentIr.i
+  discardRaster.i
 EndStructure
 
 ; ----------------------------------------------------------------------
@@ -707,7 +807,13 @@ Global Dim avkPoolGen.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkPoolDev.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkPoolFlags.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkCmdLive.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-Global Dim avkCmdGen.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkHandleGen.l[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandlePool.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandleLevel.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandleRecord.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkHandleNextFree.l[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+Global Dim avkRecordHandle.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global avkHandleHigh.i,avkHandleFree.i,avkHandleCount.i
 Global Dim avkCmdPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCmdLevel.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCmdState.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -716,6 +822,7 @@ Global Dim avkCmdOps.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkEventLive.a[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkEventGen.i[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkEventDev.i[#ANVIL_VK_MAX_EVENTS + 1]
+Global Dim avkEventInFlight.i[#ANVIL_VK_MAX_EVENTS+1]
 Global Dim avkEventSet.a[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkCacheLive.a[#ANVIL_VK_MAX_PIPELINE_CACHES + 1]
 Global Dim avkCacheGen.i[#ANVIL_VK_MAX_PIPELINE_CACHES + 1]
@@ -761,6 +868,14 @@ EndProcedure
 
 Procedure.i AnvilVkFaultCount()
   ProcedureReturn avkFaultCount
+EndProcedure
+
+; Copy word-aligned Vulkan state made up entirely of 32-bit words.
+Procedure avkCopyStateWords(source.i,destination.i,bytes.i)
+  Define offset.i
+  For offset=0 To bytes-4 Step 4
+    PokeL(destination+offset,PeekL(source+offset))
+  Next
 EndProcedure
 
 Procedure.i avkApiNameEquals(*actual, expected.i, maxBytes.i)
@@ -819,6 +934,28 @@ EndProcedure
 ; Read a uint32_t member without the sign of PeekL's signed 32-bit load
 ; leaking into a 64-bit comparison. VK_QUEUE_FAMILY_IGNORED is $FFFFFFFF
 ; and must compare equal to the constant of the same name.
+Procedure.i avkRgba8Integer(format.i)
+  Select format
+    Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+      ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i avkR32Integer(format.i)
+  ProcedureReturn Bool(format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT)
+EndProcedure
+
+Procedure.i avkIntegerColorClass(format.i)
+  Select format
+    Case #VK_FORMAT_R32_SINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+      ProcedureReturn #VK_FORMAT_R32_SINT
+    Case #VK_FORMAT_R32_UINT,#VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32
+      ProcedureReturn #VK_FORMAT_R32_UINT
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkU32(*p)
   ProcedureReturn PeekL(*p) & $FFFFFFFF
 EndProcedure
@@ -887,11 +1024,39 @@ Procedure.i avkPoolSlot(h.i)
   ProcedureReturn s
 EndProcedure
 
+Procedure.i avkCommandHandle(h.i)
+  Define id.i=avkTokenShape(h,#ANVIL_VK_TYPE_COMMAND_BUFFER,#ANVIL_VK_MAX_COMMAND_HANDLES)
+  If id=0 Or avkHandlePool[id]=0 Or avkTokenGen(h)<>avkHandleGen[id] : ProcedureReturn 0 : EndIf
+  ProcedureReturn id
+EndProcedure
+
 Procedure.i avkCmdSlot(h.i)
-  Define s.i
-  s = avkTokenShape(h, #ANVIL_VK_TYPE_COMMAND_BUFFER, #ANVIL_VK_MAX_COMMAND_BUFFERS)
-  If s = 0 Or avkCmdLive[s] = 0 Or avkCmdGen[s] <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
-  ProcedureReturn s
+  ProcedureReturn avkHandleRecord[avkCommandHandle(h)]
+EndProcedure
+
+Procedure.i avkAcquireCommandRecord(id.i)
+  Define c.i=avkHandleRecord[id]
+  If c : ProcedureReturn c : EndIf
+  For c=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkCmdLive[c]=0
+      avkCmdLive[c]=1 : avkRecordHandle[c]=id : avkHandleRecord[id]=c
+      avkCmdPool[c]=avkHandlePool[id] : avkCmdLevel[c]=avkHandleLevel[id]
+      avkCmdState[c]=#ANVIL_VK_CB_INITIAL : avkCmdBeginFlags[c]=0 : avkCmdOps[c]=0
+      ProcedureReturn c
+    EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+; Call after the recording and its secondary dependencies have been cleared.
+Procedure avkReleaseCommandRecord(c.i)
+  avkHandleRecord[avkRecordHandle[c]]=0 : avkRecordHandle[c]=0
+  avkCmdLive[c]=0 : avkCmdState[c]=#ANVIL_VK_CB_INVALID
+EndProcedure
+
+Procedure avkReleaseCommandHandle(id.i)
+  avkHandlePool[id]=0 : avkHandleNextFree[id]=avkHandleFree
+  avkHandleFree=id : avkHandleCount=avkHandleCount-1
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -922,6 +1087,12 @@ EndProcedure
 
 ; 1 when the linked backend executes a graphics pipeline. A backend that
 ; only clears answers 0 here and vkCreateGraphicsPipelines refuses.
+Procedure.i avkPackedDepthUsage(tiling.i,usage.i)
+  Define flags.i=#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+  If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER : flags=flags | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT : EndIf
+  ProcedureReturn Bool(tiling=#VK_IMAGE_TILING_OPTIMAL And usage<>0 And (usage & (~flags))=0)
+EndProcedure
+
 Procedure.i AnvilVkBackendCanDraw()
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0
     ProcedureReturn 1
@@ -1174,6 +1345,7 @@ Procedure.i AnvilVkEventDestroy(device.i, event.i)
   d = avkDevSlot(device)
   s = avkEventSlot(event)
   If d = 0 Or s = 0 Or avkEventDev[s] <> d : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkEventInFlight[s] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   avkEventLive[s] = 0
   avkEventSet[s] = 0
   ProcedureReturn #VK_SUCCESS
@@ -1227,23 +1399,95 @@ Procedure.i AnvilVkCommandBufferAllocate(device.i, pool.i, level.i, *out)
   If level <> #VK_COMMAND_BUFFER_LEVEL_PRIMARY And level <> #VK_COMMAND_BUFFER_LEVEL_SECONDARY
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  c = 1
-  While c <= #ANVIL_VK_MAX_COMMAND_BUFFERS And avkCmdLive[c] <> 0 : c = c + 1 : Wend
-  If c > #ANVIL_VK_MAX_COMMAND_BUFFERS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  avkCmdGen[c] = avkNextGen(avkCmdGen[c])
-  avkCmdLive[c] = 1
-  avkCmdPool[c] = p
-  avkCmdLevel[c] = level
-  avkCmdState[c] = #ANVIL_VK_CB_INITIAL
-  avkCmdBeginFlags[c] = 0
-  avkCmdOps[c] = 0
-  PokeI(*out, avkToken(#ANVIL_VK_TYPE_COMMAND_BUFFER, c, avkCmdGen[c]))
+  If avkHandleFree
+    c=avkHandleFree : avkHandleFree=avkHandleNextFree[c]
+  Else
+    If avkHandleHigh=#ANVIL_VK_MAX_COMMAND_HANDLES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+    avkHandleHigh=avkHandleHigh+1 : c=avkHandleHigh
+  EndIf
+  avkHandleGen[c]=avkNextGen(avkHandleGen[c])
+  avkHandlePool[c]=p : avkHandleLevel[c]=level : avkHandleCount=avkHandleCount+1
+  PokeI(*out,avkToken(#ANVIL_VK_TYPE_COMMAND_BUFFER,c,avkHandleGen[c]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i AnvilVkCommandBufferState(commandBuffer.i)
-  Define c.i
-  c = avkCmdSlot(commandBuffer)
-  If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+; A recorded primary keeps a link to every secondary whose commands it contains.
+Global Dim avkSecondaryLink.a[(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)*(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)]
+Global Dim avkSecondaryParents.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkSecondaryChildren.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+
+Procedure.i avkSecondaryIndex(parent.i,child.i)
+  ProcedureReturn parent*(#ANVIL_VK_MAX_COMMAND_BUFFERS+1)+child
+EndProcedure
+
+Global Dim avkQueuedCommandRefs.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+
+Procedure.i avkEffectiveCommandState(c.i)
+  Define parent.i
+  If avkQueuedCommandRefs[c] : ProcedureReturn #ANVIL_VK_CB_PENDING : EndIf
+  If avkSecondaryParents[c] And avkCmdState[c]=#ANVIL_VK_CB_EXECUTABLE
+    For parent=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+      If avkSecondaryLink[avkSecondaryIndex(parent,c)] And (avkCmdState[parent]=#ANVIL_VK_CB_PENDING Or avkQueuedCommandRefs[parent])
+        ProcedureReturn #ANVIL_VK_CB_PENDING
+      EndIf
+    Next
+  EndIf
   ProcedureReturn avkCmdState[c]
+EndProcedure
+
+Procedure avkSecondaryUnlink(parent.i,child.i)
+  avkSecondaryLink[avkSecondaryIndex(parent,child)]=0
+  avkSecondaryChildren[parent]=avkSecondaryChildren[parent]-1
+  avkSecondaryParents[child]=avkSecondaryParents[child]-1
+EndProcedure
+
+Procedure avkSecondaryInvalidateParents(child.i)
+  Define parent.i
+  If avkSecondaryParents[child]=0 : ProcedureReturn : EndIf
+  For parent=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkSecondaryLink[avkSecondaryIndex(parent,child)]
+      avkCmdState[parent]=#ANVIL_VK_CB_INVALID
+      avkSecondaryUnlink(parent,child)
+    EndIf
+  Next
+EndProcedure
+
+Procedure avkSecondaryClearLinks(c.i)
+  Define child.i
+  avkSecondaryInvalidateParents(c)
+  If avkSecondaryChildren[c]=0 : ProcedureReturn : EndIf
+  For child=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkSecondaryLink[avkSecondaryIndex(c,child)] : avkSecondaryUnlink(c,child) : EndIf
+  Next
+EndProcedure
+
+Procedure avkSecondaryFinish(c.i)
+  Define child.i
+  If avkSecondaryChildren[c]=0 : ProcedureReturn : EndIf
+  For child=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkSecondaryLink[avkSecondaryIndex(c,child)] And (avkCmdBeginFlags[child] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
+      avkCmdState[child]=#ANVIL_VK_CB_INVALID
+      avkSecondaryInvalidateParents(child)
+    EndIf
+  Next
+EndProcedure
+
+Procedure.i avkSecondaryChildrenReusable(c.i)
+  Define child.i
+  If avkSecondaryChildren[c]
+    For child=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+      If avkSecondaryLink[avkSecondaryIndex(c,child)] And ((avkCmdBeginFlags[child] & #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)=0 Or (avkCmdBeginFlags[child] & #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))
+        ProcedureReturn 0
+      EndIf
+    Next
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i AnvilVkCommandBufferState(commandBuffer.i)
+  Define id.i=avkCommandHandle(commandBuffer)
+  If id=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  Define c.i=avkHandleRecord[id]
+  If c=0 : ProcedureReturn #ANVIL_VK_CB_INITIAL : EndIf
+  ProcedureReturn avkEffectiveCommandState(c)
 EndProcedure

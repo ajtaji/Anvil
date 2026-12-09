@@ -56,6 +56,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_command.pbi"
 #ANVIL_VK_STORAGE_ALIGN = 4
 #ANVIL_VK_STORAGE_MAX_RANGE = 268435456 ; 256 MiB, above 65535 * 16 * 144
 
+Declare.i avkResolveTexelView(view.i, deviceSlot.i, descriptorType.i)
 Declare.i avkDescBufferLive(buffer.i)     ; 1 when live and bound on this device
 Declare.i avkDescBufferUniform(buffer.i)  ; 1 when it named the uniform usage
 Declare.i avkDescBufferStorage(buffer.i)  ; 1 when it named the storage usage
@@ -76,6 +77,7 @@ Global Dim avkDslDev.i[#ANVIL_VK_MAX_SET_LAYOUTS + 1]
 Global Dim avkDslCount.i[#ANVIL_VK_MAX_SET_LAYOUTS + 1]
 Global Dim avkDslType.i[(#ANVIL_VK_MAX_SET_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDslStages.i[(#ANVIL_VK_MAX_SET_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkDslImmutableSampler.i[(#ANVIL_VK_MAX_SET_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 
 ; ----------------------------------------------------------------------
 ;  DESCRIPTOR POOLS
@@ -89,9 +91,11 @@ Global Dim avkDpSetsOut.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
 Global Dim avkDpUboCapacity.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
 Global Dim avkDpSampleCapacity.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
 Global Dim avkDpStorageCapacity.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
+Global Dim avkDpTexelCapacity.i[(#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1) * 2]
 Global Dim avkDpUboOut.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
 Global Dim avkDpSampleOut.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
 Global Dim avkDpStorageOut.i[#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1]
+Global Dim avkDpTexelOut.i[(#ANVIL_VK_MAX_DESCRIPTOR_POOLS + 1) * 2]
 
 ; ----------------------------------------------------------------------
 ;  DESCRIPTOR SETS. One row of bindings each, holding what a write put
@@ -109,6 +113,7 @@ Global Dim avkDsPool.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsCount.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsType.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsStages.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkDsImmutableSampler.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsBuf.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsOffset.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
 Global Dim avkDsRange.i[(#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
@@ -137,19 +142,20 @@ Procedure.i avkDsSlot(h.i)
   ProcedureReturn s
 EndProcedure
 
-; Diagnose descriptor types outside the three supported bounded forms.
+Procedure.i avkIsTexelDescriptor(t.i)
+  If t = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER Or t = #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER : ProcedureReturn 1 : EndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkDescRefuseType(t.i)
   If t = #VK_DESCRIPTOR_TYPE_SAMPLER Or t = #VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE Or t = #VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for a separate sampler, sampled image or storage image descriptor (Anvil code -20005, unsupported descriptor type); this bounded slice accepts VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER so the image and sampler are validated as one state record. No SPIR-V texture instruction is accepted yet.")
-  EndIf
-  If t = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER Or t = #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for a texel buffer descriptor - VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER or STORAGE_TEXEL_BUFFER (Anvil code -20005, unsupported descriptor type); a texel buffer is reached through a VkBufferView and there is no VkBufferView object here. Use a supported uniform-buffer or bounded combined-image-sampler layout.")
   EndIf
   If t = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC Or t = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for a dynamic buffer descriptor - VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC or STORAGE_BUFFER_DYNAMIC (Anvil code -20005, unsupported descriptor type); a dynamic descriptor takes its offset from vkCmdBindDescriptorSets, and this implementation takes no dynamic offsets. Use VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER and put the offset in the write.")
   EndIf
   If t = #VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT (Anvil code -20005, unsupported descriptor type); an input attachment is read by a later subpass, and the render pass this slice creates has exactly one subpass.")
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Anvil was asked for VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT (Anvil code -20005, unsupported descriptor type); shader reads from input attachments are unavailable.")
   EndIf
   ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Anvil was given a descriptor type that is not one of the eleven VkDescriptorType values (Anvil code -20001, invalid descriptor type); check the value against the registry's own enumeration.")
 EndProcedure
@@ -180,8 +186,8 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given creation flags (Anvil code -20005, unsupported flags); push descriptors and update-after-bind both need machinery this implementation does not have, and no flag is accepted.")
   EndIf
   n = *ci\bindingCount & $FFFFFFFF
-  If n < 1 Or n > #ANVIL_VK_MAX_SET_BINDINGS Or *ci\pBindings = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given no bindings or more than two (Anvil code -20005, unsupported set layout); one set holds at most two fragment-stage uniform/image or compute-stage storage-buffer bindings.")
+  If n > #ANVIL_VK_MAX_SET_BINDINGS Or (n And *ci\pBindings = 0)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout requires a binding array for a nonempty layout and supports at most two bindings.")
   EndIf
   seen = 0
   k = 0
@@ -195,17 +201,21 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorSetLayout was given two bindings with the same binding number (Anvil code -20001, duplicate binding); each binding of a set is described exactly once.")
     EndIf
     seen = seen | (1 << b)
-    If (*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER And (*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And (*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+    If (*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER And (*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And (*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And avkIsTexelDescriptor(*bind\descriptorType) = 0
       ProcedureReturn avkDescRefuseType(*bind\descriptorType & $FFFFFFFF)
     EndIf
     If (*bind\descriptorCount & $FFFFFFFF) <> 1
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given a descriptorCount other than one (Anvil code -20005, unsupported descriptor array); an array of descriptors is indexed in the shader, and the SPIR-V front end refuses arrays and non-constant indices. A count of zero would declare a binding nothing can be written to.")
     EndIf
-    If ((*bind\descriptorType & $FFFFFFFF) = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_COMPUTE_BIT) Or ((*bind\descriptorType & $FFFFFFFF) <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And (*bind\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_FRAGMENT_BIT)
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout requires COMPUTE_BIT alone for storage buffers and FRAGMENT_BIT alone for uniform buffers or combined image samplers (Anvil code -20005, unsupported descriptor stage).")
+    ; Visibility describes the layout. Pipelines check the stage and type
+    ; of descriptors actually accessed by their shaders.
+    If *bind\stageFlags <> #VK_SHADER_STAGE_ALL And (*bind\stageFlags & (~(#VK_SHADER_STAGE_ALL_GRAPHICS | #VK_SHADER_STAGE_COMPUTE_BIT))) <> 0
+      ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
     EndIf
-    If *bind\pImmutableSamplers <> 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given immutable samplers (Anvil code -20005, immutable samplers not implemented); provide the live sampler in VkDescriptorImageInfo when updating the combined image sampler.")
+    If *bind\descriptorType = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And *bind\pImmutableSamplers <> 0
+      If avkDescSamplerDevice(PeekI(*bind\pImmutableSamplers)) <> d
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "An immutable sampler must be live and owned by the descriptor set layout's device.")
+      EndIf
     EndIf
     k = k + 1
   Wend
@@ -226,6 +236,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   While k < #ANVIL_VK_MAX_SET_BINDINGS
     avkDslType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = -1
     avkDslStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
+    avkDslImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
     k = k + 1
   Wend
   k = 0
@@ -234,6 +245,9 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     b = *bind\binding & $FFFFFFFF
     avkDslType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + b] = *bind\descriptorType & $FFFFFFFF
     avkDslStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + b] = *bind\stageFlags & $FFFFFFFF
+    If *bind\descriptorType = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And *bind\pImmutableSamplers
+      avkDslImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + b] = PeekI(*bind\pImmutableSamplers)
+    EndIf
     k = k + 1
   Wend
   avkDslLive[s] = 1
@@ -282,6 +296,7 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   Define uboCapacity.i
   Define sampleCapacity.i
   Define storageCapacity.i
+  Define Dim texelCapacity.i[2]
   Define *size.VkDescriptorPoolSize
 
   If *out = 0 Or *ci = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -311,12 +326,13 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   uboCapacity = 0
   sampleCapacity = 0
   storageCapacity = 0
+  texelCapacity[0] = 0 : texelCapacity[1] = 0
   k = 0
   While k < n
     *size = *ci\pPoolSizes + (k * SizeOf(VkDescriptorPoolSize))
     t = *size\type & $FFFFFFFF
     count = *size\descriptorCount & $FFFFFFFF
-    If t <> #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER And t <> #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And t <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+    If t <> #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER And t <> #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER And t <> #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER And avkIsTexelDescriptor(t) = 0
       ProcedureReturn avkDescRefuseType(t)
     EndIf
     If count < 1
@@ -332,6 +348,10 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
         ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorPool could not represent the sum of its combined-image-sampler pool-size rows (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); duplicate rows are added, but their total must fit VkDescriptorPoolSize.descriptorCount. No pool was created.")
       EndIf
       sampleCapacity = sampleCapacity + count
+    ElseIf avkIsTexelDescriptor(t)
+      t = t - #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+      If count > $FFFFFFFF - texelCapacity[t] : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+      texelCapacity[t] = texelCapacity[t] + count
     Else
       If count > ($FFFFFFFF - storageCapacity)
         ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorPool storage-buffer capacity overflow; no pool was created.")
@@ -352,6 +372,10 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   avkDpUboCapacity[s] = uboCapacity
   avkDpSampleCapacity[s] = sampleCapacity
   avkDpStorageCapacity[s] = storageCapacity
+  For k = 0 To 1
+    avkDpTexelCapacity[s * 2 + k] = texelCapacity[k]
+    avkDpTexelOut[s * 2 + k] = 0
+  Next
   avkDpUboOut[s] = 0
   avkDpSampleOut[s] = 0
   avkDpStorageOut[s] = 0
@@ -370,6 +394,7 @@ Procedure avkDescClearSet(s.i)
   While j < #ANVIL_VK_MAX_SET_BINDINGS
     avkDsType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = -1
     avkDsStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
+    avkDsImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
     avkDsBuf[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
     avkDsOffset[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
     avkDsRange[(s * #ANVIL_VK_MAX_SET_BINDINGS) + j] = 0
@@ -393,6 +418,7 @@ Procedure avkDescFreePoolSets(p.i)
   avkDpUboOut[p] = 0
   avkDpSampleOut[p] = 0
   avkDpStorageOut[p] = 0
+  avkDpTexelOut[p * 2] = 0 : avkDpTexelOut[p * 2 + 1] = 0
 EndProcedure
 
 Procedure.i AnvilVkDescriptorPoolReset(device.i, pool.i)
@@ -451,6 +477,8 @@ Procedure.i AnvilVkDescriptorSetsFree(device.i, pool.i, count.i, *sets)
   Define needUbo.i
   Define needSample.i
   Define needStorage.i
+  Define texel.i
+  Define Dim needTexel.i[2]
   Define liveCount.i
   d = avkDevSlot(device)
   p = avkDpSlot(pool)
@@ -467,6 +495,7 @@ Procedure.i AnvilVkDescriptorSetsFree(device.i, pool.i, count.i, *sets)
   If avkFlightActive <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkFreeDescriptorSets was called while a submission is in flight (Anvil code -20004, possible descriptor use); wait for its fence or device idle before freeing.")
   EndIf
+  needTexel[0] = 0 : needTexel[1] = 0
   needUbo = 0 : needSample = 0 : needStorage = 0 : liveCount = 0
   i = 0
   While i < count
@@ -493,11 +522,18 @@ Procedure.i AnvilVkDescriptorSetsFree(device.i, pool.i, count.i, *sets)
         If avkDsType[idx] = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : needUbo = needUbo + 1 : EndIf
         If avkDsType[idx] = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : needSample = needSample + 1 : EndIf
         If avkDsType[idx] = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : needStorage = needStorage + 1 : EndIf
+        If avkIsTexelDescriptor(avkDsType[idx])
+          texel = avkDsType[idx] - #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+          needTexel[texel] = needTexel[texel] + 1
+        EndIf
         j = j + 1
       Wend
     EndIf
     i = i + 1
   Wend
+  For texel = 0 To 1
+    If needTexel[texel] > avkDpTexelOut[p * 2 + texel] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  Next
   If liveCount > avkDpSetsOut[p] Or needUbo > avkDpUboOut[p] Or needSample > avkDpSampleOut[p] Or needStorage > avkDpStorageOut[p]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkFreeDescriptorSets found inconsistent pool accounting (Anvil code -20004, internal pool state); no set was freed.")
   EndIf
@@ -513,6 +549,10 @@ Procedure.i AnvilVkDescriptorSetsFree(device.i, pool.i, count.i, *sets)
   avkDpUboOut[p] = avkDpUboOut[p] - needUbo
   avkDpSampleOut[p] = avkDpSampleOut[p] - needSample
   avkDpStorageOut[p] = avkDpStorageOut[p] - needStorage
+  For texel = 0 To 1
+    idx = p * 2 + texel
+    avkDpTexelOut[idx] = avkDpTexelOut[idx] - needTexel[texel]
+  Next
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -532,6 +572,8 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
   Define needUbo.i
   Define needSample.i
   Define needStorage.i
+  Define texel.i
+  Define Dim needTexel.i[2]
   Define Dim layouts.i(#ANVIL_VK_MAX_DESCRIPTOR_SETS - 1)
   Define Dim slots.i(#ANVIL_VK_MAX_DESCRIPTOR_SETS - 1)
 
@@ -564,6 +606,7 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
 
   ; Validate the complete layout array and sum both descriptor budgets before
   ; publishing any set. No failed call can leave a partially allocated array.
+  needTexel[0] = 0 : needTexel[1] = 0
   needUbo = 0
   needSample = 0
   needStorage = 0
@@ -582,6 +625,9 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
         needSample = needSample + 1
       ElseIf avkDslType[idx] = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
         needStorage = needStorage + 1
+      ElseIf avkIsTexelDescriptor(avkDslType[idx])
+        texel = avkDslType[idx] - #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+        needTexel[texel] = needTexel[texel] + 1
       Else
         ProcedureReturn #ANVIL_VK_ERR_STATE
       EndIf
@@ -591,6 +637,10 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
   If count > (avkDpMaxSets[p] - avkDpSetsOut[p])
     ProcedureReturn avkFault(#VK_ERROR_OUT_OF_POOL_MEMORY, "vkAllocateDescriptorSets needs more set slots than this pool has left (VkResult -1000069000, VK_ERROR_OUT_OF_POOL_MEMORY); no set was allocated.")
   EndIf
+  For texel = 0 To 1
+    idx = p * 2 + texel
+    If needTexel[texel] > avkDpTexelCapacity[idx] - avkDpTexelOut[idx] : ProcedureReturn #VK_ERROR_OUT_OF_POOL_MEMORY : EndIf
+  Next
   If needUbo > (avkDpUboCapacity[p] - avkDpUboOut[p]) Or needSample > (avkDpSampleCapacity[p] - avkDpSampleOut[p]) Or needStorage > (avkDpStorageCapacity[p] - avkDpStorageOut[p])
     ProcedureReturn avkFault(#VK_ERROR_OUT_OF_POOL_MEMORY, "vkAllocateDescriptorSets needs more uniform-buffer, combined-image-sampler, or storage-buffer descriptors than this pool has left (VkResult -1000069000, VK_ERROR_OUT_OF_POOL_MEMORY); no set or per-type counter was changed.")
   EndIf
@@ -617,14 +667,16 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
       idx = (s * #ANVIL_VK_MAX_SET_BINDINGS) + k
       avkDsType[idx] = -1
       avkDsStages[idx] = 0
+      avkDsImmutableSampler[idx] = 0
       If k < avkDslCount[lay]
         avkDsType[idx] = avkDslType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
         avkDsStages[idx] = avkDslStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
+        avkDsImmutableSampler[idx] = avkDslImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
       EndIf
       avkDsBuf[idx] = 0
       avkDsOffset[idx] = 0
       avkDsRange[idx] = 0
-      avkDsSampler[idx] = 0
+      avkDsSampler[idx] = avkDsImmutableSampler[idx]
       avkDsView[idx] = 0
       avkDsImageLayout[idx] = 0
     Next
@@ -635,6 +687,10 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
   avkDpUboOut[p] = avkDpUboOut[p] + needUbo
   avkDpSampleOut[p] = avkDpSampleOut[p] + needSample
   avkDpStorageOut[p] = avkDpStorageOut[p] + needStorage
+  For texel = 0 To 1
+    idx = p * 2 + texel
+    avkDpTexelOut[idx] = avkDpTexelOut[idx] + needTexel[texel]
+  Next
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -692,6 +748,14 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a descriptorType different from the type declared for dstBinding (Anvil code -20001, descriptor type mismatch); use the VkDescriptorType from the VkDescriptorSetLayoutBinding that created this set's layout.")
   EndIf
   idx = (s * #ANVIL_VK_MAX_SET_BINDINGS) + b
+  If avkIsTexelDescriptor(t)
+    If *pWrites\pTexelBufferView = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    view = PeekI(*pWrites\pTexelBufferView)
+    img = avkResolveTexelView(view, d, t)
+    If img < 0 : ProcedureReturn img : EndIf
+    avkDsView[idx] = view
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   If t = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
     If *pWrites\pImageInfo <> 0 Or *pWrites\pTexelBufferView <> 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a pImageInfo or a pTexelBufferView on a uniform-buffer write (Anvil code -20001, wrong descriptor arm); a VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER write is described by pBufferInfo and by nothing else.")
@@ -775,7 +839,8 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
     If (*imageInfo\imageLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a combined image sampler whose imageLayout is not VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (Anvil code -20001, wrong sampled layout); transition the image with vkCmdPipelineBarrier and name that layout in VkDescriptorImageInfo.")
     EndIf
-    sampler = *imageInfo\sampler
+    sampler = avkDsImmutableSampler[idx]
+    If sampler = 0 : sampler = *imageInfo\sampler : EndIf
     view = *imageInfo\imageView
     If avkDescSamplerDevice(sampler) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkUpdateDescriptorSets was given a VkSampler handle that is not live (Anvil code -20002, stale sampler); create the bounded sampler before writing the combined image sampler descriptor.")
@@ -856,6 +921,9 @@ Procedure.i AnvilVkDescriptorSetCopyOne(device.i, *copy.VkCopyDescriptorSet)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copy source and destination descriptor types differ (Anvil code -20001); nothing was copied.")
     EndIf
     If j <> 0
+      If Bool(avkDsImmutableSampler[srcIdx] <> 0) <> Bool(avkDsImmutableSampler[srcIdx - j] <> 0) Or Bool(avkDsImmutableSampler[dstIdx] <> 0) <> Bool(avkDsImmutableSampler[dstIdx - j] <> 0)
+        ProcedureReturn #ANVIL_VK_ERR_ARGS
+      EndIf
       If avkDsType[srcIdx] <> avkDsType[srcIdx - j] Or avkDsStages[srcIdx] <> avkDsStages[srcIdx - j] Or avkDsType[dstIdx] <> avkDsType[dstIdx - j] Or avkDsStages[dstIdx] <> avkDsStages[dstIdx - j]
         ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copy crosses bindings with different descriptor types or stage flags (Anvil code -20001); nothing was copied.")
       EndIf
@@ -867,7 +935,7 @@ Procedure.i AnvilVkDescriptorSetCopyOne(device.i, *copy.VkCopyDescriptorSet)
     avkDsBuf[dstIdx] = avkDsBuf[srcIdx]
     avkDsOffset[dstIdx] = avkDsOffset[srcIdx]
     avkDsRange[dstIdx] = avkDsRange[srcIdx]
-    avkDsSampler[dstIdx] = avkDsSampler[srcIdx]
+    If avkDsImmutableSampler[dstIdx] = 0 : avkDsSampler[dstIdx] = avkDsSampler[srcIdx] : EndIf
     avkDsView[dstIdx] = avkDsView[srcIdx]
     avkDsImageLayout[dstIdx] = avkDsImageLayout[srcIdx]
   Next
@@ -1048,15 +1116,15 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   img = avkImgSlot(image)
   If img = 0 Or avkImgDev[img] <> avkDsDev[s] Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
   If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 : ProcedureReturn 0 : EndIf
-  If avkImgLayout[img] <> avkDsImageLayout[idx] Or avkImgLayout[img] <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
+  If avkQueueImageLayout(img) <> avkDsImageLayout[idx] Or avkQueueImageLayout(img) <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
   *out\base = AnvilVkImageAddress(image)
   If *out\base = 0 : ProcedureReturn 0 : EndIf
   *out\bytes = avkImgSize[img]
   *out\width = avkImgW[img]
   *out\height = avkImgH[img]
   *out\pitch = avkImgPitch[img]
-  *out\format = avkImgFormat[img]
-  *out\layout = avkImgLayout[img]
+  *out\format = avkImageStorageFormat(avkImgFormat[img])
+  *out\layout = avkQueueImageLayout(img)
   avkDescSamplerState(sampler,*out)
   If *out\format=#VK_FORMAT_R32_SFLOAT And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
   *out\tiling = avkImgTiling[img]

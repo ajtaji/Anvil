@@ -1,0 +1,2 @@
+#RGBA8_SIGNED = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanRgba8IntegerTargetProof.pi4"

@@ -1,0 +1,38 @@
+; Draw into a transient allocation and return its commitment before and after binding.
+#VIP_TRANSIENT_TARGET = 1
+Declare.i vipBindTransientTarget(physical.i,device.i,image.i,size.i,typeBits.i,*memory)
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"
+
+Procedure.i vipBindTransientTarget(physical.i,device.i,image.i,size.i,typeBits.i,*memory)
+  Define props.VkPhysicalDeviceMemoryProperties, ai.VkMemoryAllocateInfo
+  Define lazy.i, rc.i, unused.i, pressure.i, committed.i=-1
+  vkGetPhysicalDeviceMemoryProperties(physical,@props)
+  For lazy=0 To props\memoryTypeCount-1
+    If (typeBits & (1<<lazy)) And (props\memoryTypes[lazy]\propertyFlags & #VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) : Break : EndIf
+  Next
+  If lazy=props\memoryTypeCount : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  ai\sType=#VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : ai\allocationSize=size : ai\memoryTypeIndex=lazy
+  rc=vkAllocateMemory(device,@ai,0,*memory)
+  If rc : ProcedureReturn rc : EndIf
+  vkGetDeviceMemoryCommitment(device,PeekI(*memory),@committed) : vipPut(44,committed)
+  If committed<>0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+
+  ; Release an uncommitted neighbor while the ordinary allocation fills the heap.
+  rc=vkAllocateMemory(device,@ai,0,@unused)
+  If rc : ProcedureReturn rc : EndIf
+  ai\memoryTypeIndex=0 : ai\allocationSize=#VIP_WINDOW_BYTES
+  rc=vkAllocateMemory(device,@ai,0,@pressure)
+  vkFreeMemory(device,unused,0)
+  If rc : ProcedureReturn rc : EndIf
+  rc=vkBindImageMemory(device,image,PeekI(*memory),0)
+  vkFreeMemory(device,pressure,0)
+  If rc<>#VK_ERROR_OUT_OF_DEVICE_MEMORY : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  committed=-1 : vkGetDeviceMemoryCommitment(device,PeekI(*memory),@committed)
+  If committed<>0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+
+  rc=vkBindImageMemory(device,image,PeekI(*memory),0)
+  If rc : ProcedureReturn rc : EndIf
+  vkGetDeviceMemoryCommitment(device,PeekI(*memory),@committed) : vipPut(45,committed)
+  If committed<>size : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
