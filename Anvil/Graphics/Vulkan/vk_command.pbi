@@ -1224,7 +1224,7 @@ Procedure avkBlitImageResolve(index.i,*out.AnvilVkBlitImage)
   *out\base=avkRefAddress(index) : *out\bytes=avkImgLayerBytes[s]
   *out\samples=avkImgSamples[s]
   *out\width=avkImgW[s] : *out\height=avkImgH[s] : *out\pitch=avkImgPitch[s]
-  *out\tiling=avkImgTiling[s] : *out\format=avkImageStorageFormat(avkImgFormat[s])
+  *out\tiling=avkImagePlanTiling(avkImgType[s],avkImgTiling[s]) : *out\format=avkImageStorageFormat(avkImgFormat[s])
 EndProcedure
 
 Procedure.i avkBlitBoxValid(*sub.VkImageSubresourceLayers,*start.VkOffset3D,*stop.VkOffset3D,s.i)

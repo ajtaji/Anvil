@@ -77,7 +77,7 @@ def main():
                     help="select a resolve case by its suffix, e.g. whole.4_bit (repeatable)")
     ap.add_argument("--board", type=ipaddress.IPv4Address, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "resolves", "clears", "renderpass-loads"), default="queries")
+    ap.add_argument("--suite", choices=("queries", "allocations", "memory-commitment", "samplers", "pipeline-caches", "buffers", "buffer-views", "buffer-transfers", "fences-events", "semaphores", "timestamp-misc", "occlusion", "command-allocation", "queue-submissions", "descriptor-layouts", "secondary-commands", "d16-transfers", "packed-depth-transfers", "d16-attachments", "mappings", "indirect", "indirect-generated", "blits", "resolves", "clears", "renderpass-loads", "renderpass-draws"), default="queries")
     ap.add_argument("--buffer-shard", type=int, choices=(0, 1),
                     help="run half of the buffer cases per board session")
     ap.add_argument("--indirect-group", choices=("short", "large_offset", "large_offset_multiple_invocations", "multi"),
@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--clear-kind", choices=("image", "attachment", "partial_attachment"), default="image")
     ap.add_argument("--clear-format", choices=("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32", "r32_uint", "r32_sint",
                                                "r8g8b8a8_uint", "r8g8b8a8_sint", "a8b8g8r8_uint_pack32", "a8b8g8r8_sint_pack32"), default="r8g8b8a8_unorm")
+    ap.add_argument("--clear-dimension", choices=("1d", "2d"), default="2d")
     ap.add_argument("--clear-tiling", choices=("optimal", "linear"), default="optimal")
     ap.add_argument("--blit-shape", choices=("whole", "mirror_x", "mirror_y", "mirror_xy", "mirror_subregions", "without_scaling_partial", "scaling_whole1", "scaling_whole2", "scaling_and_offset"), default="whole")
     ap.add_argument("--blit-case", choices=("nearest", "linear", "r32_sfloat_nearest", "r32_sfloat_linear", "b8g8r8a8_unorm_nearest", "b8g8r8a8_unorm_linear"), default="nearest")
@@ -197,14 +198,20 @@ def main():
                                    "subinvalidate_separate", "subinvalidate_overlapping")]
     elif args.suite == "clears":
         if args.clear_kind == "image":
-            group = f"clear_color_image.2d.{args.clear_tiling}"
+            group = f"clear_color_image.{args.clear_dimension}.{args.clear_tiling}"
         else:
+            if args.clear_dimension != "2d":
+                ap.error("the upstream attachment clear cases use two-dimensional images")
             if args.clear_tiling != "optimal":
                 ap.error("the upstream attachment clear cases use optimal tiling")
             group = "partial_clear_color_attachment" if args.clear_kind == "partial_attachment" else "clear_color_attachment"
         if args.clear_kind != "image" and args.clear_layers.startswith("remaining_"):
             ap.error("Upstream attachment cases use single_layer or multiple_layers")
         cases = [f"dEQP-VK.api.image_clearing.core.{group}.{args.clear_layers}.{args.clear_format}"]
+    elif args.suite == "renderpass-draws":
+        cases = [f"dEQP-VK.renderpass.suballocation.formats.{fmt}.{op}.draw"
+                 for fmt in ("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32")
+                 for op in ("load", "clear", "dont_care")]
     elif args.suite == "renderpass-loads":
         cases = [f"dEQP-VK.renderpass.suballocation.formats.{fmt}.{op}.clear"
                  for fmt in ("r8g8b8a8_unorm", "b8g8r8a8_unorm", "a8b8g8r8_unorm_pack32",
@@ -246,7 +253,7 @@ def main():
     casefile.write_text("\n".join(cases) + "\n", encoding="utf-8")
     env = dict(os.environ, ANVIL_CTS_BOARD=str(args.board),
                LD_LIBRARY_PATH=os.pathsep.join(filter(None, (str(lib.parent), os.environ.get("LD_LIBRARY_PATH")))))
-    if args.suite in ("clears", "renderpass-loads", "occlusion", "memory-commitment", "resolves"):
+    if args.suite in ("clears", "renderpass-loads", "renderpass-draws", "occlusion", "memory-commitment", "resolves"):
         env["ANVIL_CTS_FRAME_COMPLETIONS"] = "1"
     with (out / "run.log").open("w", encoding="utf-8") as console:
         proc = subprocess.run([str(deqp), f"--deqp-caselist-file={casefile}",
@@ -321,8 +328,13 @@ def main():
         if not frames or min(map(int, frames.groups())) == 0:
             raise ValueError("the render pass requires completed binning and rendering")
         print(frames.group(0))
-    if args.suite in ("clears", "renderpass-loads") and counts["Pass"] == len(cases):
-        if args.suite == "renderpass-loads":
+    if args.suite in ("clears", "renderpass-loads", "renderpass-draws") and counts["Pass"] == len(cases):
+        if args.suite == "renderpass-draws":
+            pipelines = re.search(r"^Anvil graphics pipeline creation: (\d+) submitted, (\d+) successful$",
+                                  console_text, re.MULTILINE)
+            if not pipelines or tuple(map(int, pipelines.groups())) != (len(cases), len(cases)):
+                raise ValueError("every draw case requires a successful graphics pipeline")
+        if args.suite in ("renderpass-loads", "renderpass-draws"):
             # Each case initializes its attachment and renders a rectangle, then reads it back.
             jobs = 2 * len(cases)
             readbacks = submits = len(cases)

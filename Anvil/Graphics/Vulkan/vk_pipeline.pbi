@@ -1826,10 +1826,20 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateImageView was given an image that belongs to a different VkDevice (Anvil code -20003, wrong parent); create the view on the device that created the image.")
   EndIf
   If layer<0 Or layer>=avkImgLayers[img] Or count<1 Or count>avkImgLayers[img]-layer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkImgType[img] = #VK_IMAGE_TYPE_1D
+    If viewType <> #VK_IMAGE_VIEW_TYPE_1D And viewType <> #VK_IMAGE_VIEW_TYPE_1D_ARRAY
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A one-dimensional image requires a one-dimensional view.")
+    EndIf
+    If (avkImgUsage[img] & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A transfer-only image cannot back an image view.")
+    EndIf
+  ElseIf viewType = #VK_IMAGE_VIEW_TYPE_1D Or viewType = #VK_IMAGE_VIEW_TYPE_1D_ARRAY
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A one-dimensional view requires a one-dimensional image.")
+  EndIf
   Select viewType
-    Case #VK_IMAGE_VIEW_TYPE_2D
-      If count<>1 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"A 2D view covers one image layer.") : EndIf
-    Case #VK_IMAGE_VIEW_TYPE_2D_ARRAY
+    Case #VK_IMAGE_VIEW_TYPE_1D, #VK_IMAGE_VIEW_TYPE_2D
+      If count<>1 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"A non-array view covers one image layer.") : EndIf
+    Case #VK_IMAGE_VIEW_TYPE_1D_ARRAY, #VK_IMAGE_VIEW_TYPE_2D_ARRAY
       If avkImageLayerLimit(format,avkImgUsage[img])=1 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This format and usage do not support array views.") : EndIf
     Default
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Unsupported image view type.")

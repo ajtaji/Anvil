@@ -91,6 +91,7 @@ Global Dim avkImgLive.a[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgGen.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgDev.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgSamples.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgType.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgW.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgH.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgFormat.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -384,10 +385,19 @@ Procedure.i avkImageTexelBytes(format.i)
   ProcedureReturn #ANVIL_VK_BGRA8_TEXEL_BYTES
 EndProcedure
 
+; A single row needs no two-dimensional swizzle. Raster storage also lets
+; the linear transfer engine honor texel-aligned staging-buffer offsets.
+Procedure.i avkImagePlanTiling(imageType.i,tiling.i)
+  If imageType=#VK_IMAGE_TYPE_1D And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)
+    ProcedureReturn #VK_IMAGE_TILING_LINEAR
+  EndIf
+  ProcedureReturn tiling
+EndProcedure
+
 ; The Pi keeps depth images raster-addressable for tile loads and stores under either public tiling.
 Procedure.i avkImageStorageTiling(img.i)
   If avkImageAspect(avkImgFormat[img]) & #VK_IMAGE_ASPECT_DEPTH_BIT : ProcedureReturn #VK_IMAGE_TILING_LINEAR : EndIf
-  ProcedureReturn avkImgTiling[img]
+  ProcedureReturn avkImagePlanTiling(avkImgType[img],avkImgTiling[img])
 EndProcedure
 
 Procedure.i avkImageCopyAlignment(img.i)
@@ -416,7 +426,7 @@ EndProcedure
 ; Rendering uses the logical extent. GPU addressing for an optimal image
 ; also needs the memory format and padded height from its storage plan.
 Procedure.i avkTargetPitch(img.i)
-  If avkImgTiling[img] = #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn avkImgW[img] * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
+  If avkImagePlanTiling(avkImgType[img],avkImgTiling[img]) = #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn avkImgW[img] * #ANVIL_VK_BGRA8_TEXEL_BYTES : EndIf
   ProcedureReturn avkImgPitch[img]
 EndProcedure
 
@@ -432,7 +442,16 @@ EndProcedure
 
 Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, flags.i)
   If flags <> 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If imageType <> #VK_IMAGE_TYPE_2D : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If imageType = #VK_IMAGE_TYPE_1D
+    If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) Or usage = 0
+      ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+    EndIf
+    If format <> #VK_FORMAT_R8G8B8A8_UNORM And format <> #VK_FORMAT_B8G8R8A8_UNORM
+      ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+    EndIf
+  ElseIf imageType <> #VK_IMAGE_TYPE_2D
+    ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+  EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage & #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
     usage=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
@@ -624,7 +643,7 @@ Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
   ProcedureReturn #VK_SAMPLE_COUNT_1_BIT
 EndProcedure
 
-Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i,layers.i)
+Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i,layers.i,imageType.i)
   Define d.i
   Define s.i
   Define plan.AnvilVkBackendImagePlan
@@ -659,7 +678,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
     avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage was asked for a colour attachment on a backend that has no graphics draw capability (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); vkGetPhysicalDeviceFormatProperties reports no COLOR_ATTACHMENT feature on this backend, so use transfer usage only or select a graphics-capable physical device.")
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
-  rc = AnvilVkImageFormatSupport(format, #VK_IMAGE_TYPE_2D, tiling, usage, 0)
+  rc = AnvilVkImageFormatSupport(format, imageType, tiling, usage, 0)
   If rc <> #VK_SUCCESS
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage reached a format combination its physical-device image-format query refuses (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); this is an internal validation mismatch and no image was created.")
   EndIf
@@ -671,19 +690,20 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   Define stride.i,layer.i
   Define planUsage.i=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
   If samples<>#VK_SAMPLE_COUNT_1_BIT
-    If samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(format,tiling,usage) & samples)=0
+    If imageType <> #VK_IMAGE_TYPE_2D Or samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(format,tiling,usage) & samples)=0
       ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The requested sample count is unavailable for this format, tiling and usage.")
     EndIf
     planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES
   EndIf
-  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), tiling, planUsage, @plan)
+  Define storageTiling.i=avkImagePlanTiling(imageType,tiling)
+  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), storageTiling, planUsage, @plan)
   If rc <> #VK_SUCCESS Or plan\bytes < 1 Or plan\alignment < 1
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage could not obtain a complete physical layout plan for this format, tiling, usage and extent (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); no image was created. The backend must own the byte size and alignment before the allocation can be queried.")
   EndIf
-  If (tiling = #VK_IMAGE_TILING_LINEAR Or (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)) And plan\rowPitch < (width * avkImageTexelBytes(format))
+  If (storageTiling = #VK_IMAGE_TILING_LINEAR Or (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)) And plan\rowPitch < (width * avkImageTexelBytes(format))
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend answered vkCreateImage with a row pitch narrower than one row of the image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. This is a backend layout defect.")
   EndIf
-  If tiling = #VK_IMAGE_TILING_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 And plan\rowPitch <> 0
+  If storageTiling = #VK_IMAGE_TILING_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 And plan\rowPitch <> 0
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend exposed a linear row pitch for an optimal-tiled image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. Optimal image bytes have no public linear row layout.")
   EndIf
   stride=((plan\bytes+plan\alignment-1)/plan\alignment)*plan\alignment
@@ -704,6 +724,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   avkImgPitch[s] = plan\rowPitch
   avkImgLayerBytes[s]=plan\bytes
   avkImgLayerStride[s]=stride
+  avkImgType[s]=imageType
   avkImgLayers[s]=layers
   avkImgSize[s]=imageBytes
   avkImgAlign[s] = plan\alignment
@@ -724,7 +745,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
 EndProcedure
 
 Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
-  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT,1)
+  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT,1,#VK_IMAGE_TYPE_2D)
 EndProcedure
 
 Procedure.i AnvilVkImageSize(image.i)
