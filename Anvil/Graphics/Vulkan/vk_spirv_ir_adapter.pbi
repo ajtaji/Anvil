@@ -986,6 +986,10 @@ Procedure.i avkSpvIrDecorationKind(spvKind.i)
 EndProcedure
 
 Procedure.i avkSpvIrNodeKind(op.i)
+  If op=#SpvOpSMod : ProcedureReturn #ANVIL_IR_OP_SMOD : EndIf
+  If op=#SpvOpLogicalNot : ProcedureReturn #ANVIL_IR_OP_LOGICAL_NOT : EndIf
+  If op=#SpvOpLogicalEqual : ProcedureReturn #ANVIL_IR_OP_LOGICAL_EQUAL : EndIf
+  If op=#SpvOpLogicalNotEqual : ProcedureReturn #ANVIL_IR_OP_LOGICAL_NOT_EQUAL : EndIf
   If op=#SpvOpIEqual : ProcedureReturn #ANVIL_IR_OP_IEQUAL : EndIf
   If op=#SpvOpINotEqual : ProcedureReturn #ANVIL_IR_OP_INOT_EQUAL : EndIf
   If op=#SpvOpFOrdLessThan : ProcedureReturn #ANVIL_IR_OP_FORD_LESS : EndIf
@@ -1213,7 +1217,7 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
   Protected *m.AvkIrModule=@avkSpvIrScratch\module
   Protected *b.AvkIrBlock
   Protected branch.AvkSpvRecord,store.AvkSpvRecord
-  Protected merge.i,trueLabel.i,armLabel.i
+  Protected merge.i,trueLabel.i,armLabel.i,currentLabel.i
   Protected i.i
   Protected rc.i
   Protected bytes.i
@@ -1266,6 +1270,22 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
       *m\entryFunctionOpcode = r\sourceOpcode
       *m\returnTypeId = r\resultType
       *m\functionTypeId = r\id0
+    ElseIf r\section=#ANVIL_SPV_REC_PHI_EDGE
+      Select r\sourceOpcode
+        Case #SpvOpSelectionMerge
+          merge=r\id0
+        Case #SpvOpBranchConditional
+          branch\sourceOpcode=#SpvOpBranchConditional : branch\idCount=3 : branch\id0=r\id0
+          trueLabel=r\id1 : If trueLabel=merge : trueLabel=currentLabel : EndIf
+        Case #SpvOpPhi
+          branch\sourceId=r\sourceId : branch\resultType=r\resultType
+          If r\id1=trueLabel
+            branch\id1=r\id0 : branch\id2=r\id2
+          Else
+            branch\id1=r\id2 : branch\id2=r\id0
+          EndIf
+          rc=avkSpvIrNode(@branch,i) : currentLabel=merge
+      EndSelect
     ElseIf r\section=#ANVIL_SPV_REC_CONTROL
       ; The walk verified both edges, their stores and the terminal join.
       ; Reuse the erased join label's unique ID for the selected SSA value.
@@ -1294,7 +1314,7 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
       *b\sourceId = r\sourceId
       *b\sourceOpcode = r\sourceOpcode
       *b\firstNode = *m\nodeCount
-      *m\entryBlockId = r\sourceId
+      *m\entryBlockId = r\sourceId : currentLabel=r\sourceId
       *m\blockCount = *m\blockCount + 1
     ElseIf r\section = #ANVIL_SPV_REC_NODE
       rc = avkSpvIrNode(@r, i)

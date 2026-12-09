@@ -114,6 +114,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_SPV_REC_NODE        = 9
 #ANVIL_SPV_REC_END         = 10
 #ANVIL_SPV_REC_CONTROL     = 11
+#ANVIL_SPV_REC_PHI_EDGE    = 12
 
 ; ----------------------------------------------------------------------
 ;  Opcodes. Only the ones this file names are listed; the rest are
@@ -181,6 +182,11 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #SpvOpFSub = 131
 #SpvOpFOrdLessThan = 184
 #SpvOpFOrdGreaterThan = 186
+#SpvOpSMod = 139
+#SpvOpLogicalEqual = 164
+#SpvOpLogicalNotEqual = 165
+#SpvOpLogicalNot = 168
+#SpvOpPhi = 245
 #SpvOpLogicalOr = 166
 #SpvOpSelect = 169
 #SpvOpIMul = 132
@@ -309,6 +315,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_SPV_K_FUNCTION = 5
 #ANVIL_SPV_K_EXTSET = 6
 #ANVIL_SPV_K_LABEL = 7
+#ANVIL_SPV_K_ARM_LOCAL = 8
 
 ; Where an SSA value came from. This is the whole of the data flow this
 ; front end models, and it is a provenance tag rather than an expression
@@ -679,7 +686,7 @@ Procedure.i avkSpvBoolLanes(typeId.i)
 EndProcedure
 
 Procedure.i avkSpvLogicalOp(op.i)
-  ProcedureReturn Bool(op=#SpvOpIEqual Or op=#SpvOpINotEqual Or op=#SpvOpFOrdLessThan Or op=#SpvOpFOrdGreaterThan Or op=#SpvOpLogicalOr Or op=#SpvOpSelect)
+  ProcedureReturn Bool(op=#SpvOpSMod Or op=#SpvOpLogicalEqual Or op=#SpvOpLogicalNotEqual Or op=#SpvOpLogicalNot Or op=#SpvOpIEqual Or op=#SpvOpINotEqual Or op=#SpvOpFOrdLessThan Or op=#SpvOpFOrdGreaterThan Or op=#SpvOpLogicalOr Or op=#SpvOpSelect)
 EndProcedure
 
 ; Validate before retaining: no out-of-instruction reads, no undeclared types,
@@ -704,6 +711,7 @@ Procedure.i avkSpvLogicalDecl(*words,at.i,count.i,op.i)
     spvConstWord[id]=Bool(op=#SpvOpConstantTrue)
     ProcedureReturn #ANVIL_VK_OK
   EndIf
+  If op=#SpvOpLogicalNot : arity=1 : EndIf
   If op=#SpvOpSelect : arity=3 : EndIf
   If count<>3+arity : ProcedureReturn avkSpvMalformed("A logical instruction has the wrong operand count (Anvil code -20001); binary operations take two values and selection takes three.") : EndIf
   t=avkSpvWord(*words,at+1) : id=avkSpvWord(*words,at+2)
@@ -716,7 +724,8 @@ Procedure.i avkSpvLogicalDecl(*words,at.i,count.i,op.i)
       ProcedureReturn avkSpvMalformed("A logical operand is not a value defined before its use (Anvil code -20001).")
     EndIf
   Next
-  a=avkSpvWord(*words,at+3) : b=avkSpvWord(*words,at+4)
+  a=avkSpvWord(*words,at+3)
+  If arity>1 : b=avkSpvWord(*words,at+4) : EndIf
   If op=#SpvOpSelect
     c=avkSpvWord(*words,at+5) : lanes=avkSpvComponents(t)
     conditionLanes=avkSpvBoolLanes(spvValueType[a])
@@ -735,7 +744,13 @@ Procedure.i avkSpvLogicalDecl(*words,at.i,count.i,op.i)
     If lanes=0 Or avkSpvNumericLanes(spvValueType[a],#ANVIL_SPV_T_INT)<>lanes Or avkSpvNumericLanes(spvValueType[b],#ANVIL_SPV_T_INT)<>lanes
       ProcedureReturn avkSpvRefuse(op,"Integer equality requires 32-bit integer operands and a Boolean result with matching component counts (Anvil code -20005).")
     EndIf
-  ElseIf op=#SpvOpLogicalOr
+  ElseIf op=#SpvOpSMod
+    If spvTypeClass[t]<>#ANVIL_SPV_T_INT Or spvTypeSigned[t]<>1 Or spvValueType[a]<>t Or spvValueType[b]<>t Or spvKind[b]<>#ANVIL_SPV_K_CONST Or spvConstWord[b]<>2
+      ProcedureReturn avkSpvRefuse(op,"Signed modulo currently supports a scalar int32 dividend and constant divisor two.")
+    EndIf
+  ElseIf op=#SpvOpLogicalNot
+    If avkSpvBoolLanes(t)<1 Or spvValueType[a]<>t : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+  ElseIf op=#SpvOpLogicalOr Or op=#SpvOpLogicalEqual Or op=#SpvOpLogicalNotEqual
     If avkSpvBoolLanes(t)<1 Or spvValueType[a]<>t Or spvValueType[b]<>t : ProcedureReturn avkSpvRefuse(op,"Logical OR requires matching Boolean operand and result types (Anvil code -20005).") : EndIf
   Else
     lanes=avkSpvBoolLanes(t)
@@ -2013,6 +2028,93 @@ Procedure.i avkSpvKeepControl(*code,at.i,count.i,op.i)
   ProcedureReturn rc
 EndProcedure
 
+Procedure.i avkSpvPhiEdge(*code,at.i,wc.i,op.i)
+  Protected rc.i=avkSpvKeepControl(*code,at,wc,op)
+  If rc=0 : spvRecords[spvRecordCount-1]\section=#ANVIL_SPV_REC_PHI_EDGE : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+; Flatten one pure conditional arm followed by a two-predecessor Boolean phi.
+; Input reads and scalar ALU in that arm can execute speculatively on every lane.
+Procedure.i avkSpvShortCircuit(*code,words.i,start.i,*header)
+  Protected at.i=start+3, merge.i,yes.i,no.i,arm.i,cond.i,op.i,wc.i,rc.i
+  Protected body.i,stop.i,id.i,typeId.i,source.i,v0.i,p0.i,v1.i,p1.i,headerValue.i
+  If avkSpvExact(*code,words,start,#SpvOpSelectionMerge,3)=0 : ProcedureReturn 0 : EndIf
+  If avkSpvExact(*code,words,at,#SpvOpBranchConditional,4)=0 : ProcedureReturn 0 : EndIf
+  merge=avkSpvWord(*code,start+1) : cond=avkSpvWord(*code,at+1)
+  yes=avkSpvWord(*code,at+2) : no=avkSpvWord(*code,at+3)
+  If yes<>merge And no<>merge : ProcedureReturn 0 : EndIf
+  arm=yes : If yes=merge : arm=no : EndIf
+  If avkSpvIdOk(merge)=0 Or avkSpvIdOk(arm)=0 Or avkSpvIdOk(cond)=0 Or arm=merge : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  If spvKind[cond]<>#ANVIL_SPV_K_VALUE And spvKind[cond]<>#ANVIL_SPV_K_CONST : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  If spvKind[arm]<>#ANVIL_SPV_K_NONE Or spvKind[merge]<>#ANVIL_SPV_K_NONE Or avkSpvBoolLanes(spvValueType[cond])<>1 Or avkSpvWord(*code,start+2)<>0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranchConditional) : EndIf
+  rc=avkSpvPhiEdge(*code,start,3,#SpvOpSelectionMerge) : If rc<>0 : ProcedureReturn rc : EndIf
+  rc=avkSpvPhiEdge(*code,at,4,#SpvOpBranchConditional) : If rc<>0 : ProcedureReturn rc : EndIf
+  at=at+4
+  If avkSpvExact(*code,words,at,#SpvOpLabel,2)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+  If avkSpvWord(*code,at+1)<>arm : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+  spvKind[arm]=#ANVIL_SPV_K_LABEL : spvKind[merge]=#ANVIL_SPV_K_LABEL
+  rc=avkSpvPhiEdge(*code,at,2,#SpvOpLabel) : If rc<>0 : ProcedureReturn rc : EndIf
+  at=at+2 : body=at
+  While at<words And avkSpvExact(*code,words,at,#SpvOpBranch,2)=0
+    op=avkSpvWord(*code,at) & $FFFF : wc=avkSpvWord(*code,at)>>16
+    If wc<4 Or at+wc>words : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+    id=avkSpvWord(*code,at+2) : source=avkSpvWord(*code,at+3)
+    typeId=avkSpvWord(*code,at+1)
+    If avkSpvIdOk(id)=0 Or avkSpvIdOk(typeId)=0 Or avkSpvIdOk(source)=0 : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+    If spvKind[typeId]<>#ANVIL_SPV_K_TYPE : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+    If spvKind[id]<>#ANVIL_SPV_K_NONE : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+    Select op
+      Case #SpvOpAccessChain
+        If wc<>5 Or spvKind[source]<>#ANVIL_SPV_K_VARIABLE Or spvTypeStorage[source]<>#SpvStorageClassInput : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      Case #SpvOpLoad
+        If wc<>4 : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+        If spvValueSrc[source]=#ANVIL_SPV_V_CHAIN : source=spvValueA[source] : EndIf
+        If spvKind[source]<>#ANVIL_SPV_K_VARIABLE Or spvTypeStorage[source]<>#SpvStorageClassInput : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      Case #SpvOpConvertFToS
+        If wc<>4 : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      Default
+        If avkSpvLogicalOp(op)=0 : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+    EndSelect
+    rc=avkSpvDecl(*code,at,wc,op,1) : If rc<>0 : ProcedureReturn rc : EndIf
+    rc=avkSpvRetain(*code,at,wc,op) : If rc<>0 : ProcedureReturn rc : EndIf
+    at=at+wc : spvInstructions=spvInstructions+1
+  Wend
+  stop=at
+  If avkSpvExact(*code,words,at,#SpvOpBranch,2)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranch) : EndIf
+  If avkSpvWord(*code,at+1)<>merge : ProcedureReturn avkSpvRefuseOpcode(#SpvOpBranch) : EndIf
+  rc=avkSpvPhiEdge(*code,at,2,#SpvOpBranch) : If rc<>0 : ProcedureReturn rc : EndIf
+  at=at+2
+  If avkSpvExact(*code,words,at,#SpvOpLabel,2)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+  If avkSpvWord(*code,at+1)<>merge : ProcedureReturn avkSpvRefuseOpcode(#SpvOpLabel) : EndIf
+  rc=avkSpvPhiEdge(*code,at,2,#SpvOpLabel) : If rc<>0 : ProcedureReturn rc : EndIf
+  at=at+2
+  If avkSpvExact(*code,words,at,#SpvOpPhi,7)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpPhi) : EndIf
+  typeId=avkSpvWord(*code,at+1) : id=avkSpvWord(*code,at+2)
+  v0=avkSpvWord(*code,at+3) : p0=avkSpvWord(*code,at+4)
+  v1=avkSpvWord(*code,at+5) : p1=avkSpvWord(*code,at+6)
+  If avkSpvIdOk(id)=0 Or avkSpvIdOk(typeId)=0 Or avkSpvIdOk(v0)=0 Or avkSpvIdOk(v1)=0 : ProcedureReturn avkSpvRefuseOpcode(#SpvOpPhi) : EndIf
+  If (spvKind[v0]<>#ANVIL_SPV_K_VALUE And spvKind[v0]<>#ANVIL_SPV_K_CONST) Or (spvKind[v1]<>#ANVIL_SPV_K_VALUE And spvKind[v1]<>#ANVIL_SPV_K_CONST) : ProcedureReturn avkSpvRefuseOpcode(#SpvOpPhi) : EndIf
+  If spvKind[id]<>#ANVIL_SPV_K_NONE Or avkSpvBoolLanes(typeId)<>1 Or spvValueType[v0]<>typeId Or spvValueType[v1]<>typeId : ProcedureReturn avkSpvRefuseOpcode(#SpvOpPhi) : EndIf
+  If p0=PeekI(*header) And p1=arm
+    headerValue=v0
+  ElseIf p1=PeekI(*header) And p0=arm
+    headerValue=v1
+  Else
+    ProcedureReturn avkSpvRefuseOpcode(#SpvOpPhi)
+  EndIf
+  While body<stop
+    source=avkSpvWord(*code,body+2)
+    If source=headerValue : ProcedureReturn avkSpvRefuseOpcode(#SpvOpPhi) : EndIf
+    spvKind[source]=#ANVIL_SPV_K_ARM_LOCAL : spvValueType[source]=0 : spvValueSrc[source]=0
+    body=body+(avkSpvWord(*code,body)>>16)
+  Wend
+  spvKind[id]=#ANVIL_SPV_K_VALUE : spvValueType[id]=typeId : spvValueSrc[id]=#ANVIL_SPV_V_LOGICAL
+  rc=avkSpvPhiEdge(*code,at,7,#SpvOpPhi) : If rc<>0 : ProcedureReturn rc : EndIf
+  PokeI(*header,merge)
+  ProcedureReturn at+7
+EndProcedure
+
 Procedure.i avkSpvOutputSelection(*code,words.i,start.i)
   Protected at.i=start,merge.i,yes.i,no.i,condition.i,arm.i,label.i,firstLabel.i
   Protected dest.i,value.i,output.i,firstLoad.i,loadId.i,pointer.i,wc.i=4,rc.i
@@ -2086,7 +2188,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
   Define id.i
   Define seenFunction.i
   Define functionCount.i
-  Define blockCount.i
+  Define blockCount.i, currentLabel.i
   Define returnCount.i
   Define functionEndCount.i
   Define inFunction.i
@@ -2159,7 +2261,8 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
     EndIf
     If irMode<>0 And op=#SpvOpSelectionMerge
       If inBlock=0 Or blockReturned : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
-      rc=avkSpvOutputSelection(*code,words,at)
+      rc=avkSpvShortCircuit(*code,words,at,@currentLabel)
+      If rc=0 : rc=avkSpvOutputSelection(*code,words,at) : EndIf
       If rc<0 : ProcedureReturn rc : EndIf
       at=rc
       Continue
@@ -2169,7 +2272,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
     rc = avkSpvRetain(*code, at, count, op)
     If rc <> #ANVIL_VK_OK : ProcedureReturn rc : EndIf
     If op = #SpvOpFunction : seenFunction = 1 : functionCount = functionCount + 1 : inFunction = 1 : EndIf
-    If op = #SpvOpLabel : blockCount = blockCount + 1 : inBlock = 1 : EndIf
+    If op = #SpvOpLabel : blockCount = blockCount + 1 : inBlock = 1 : currentLabel=avkSpvWord(*code,at+1) : EndIf
     If op = #SpvOpReturn : returnCount = returnCount + 1 : blockReturned = 1 : EndIf
     If op = #SpvOpFunctionEnd : functionEndCount = functionEndCount + 1 : inFunction = 0 : inBlock = 0 : functionEnded = 1 : EndIf
     spvInstructions = spvInstructions + 1
@@ -2481,7 +2584,8 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
   EndIf
   If avkSpvLogicalOp(op)
     *r\resultType=avkSpvWord(*words,at+1) : *r\sourceId=avkSpvWord(*words,at+2)
-    *r\idCount=count-3 : *r\id0=avkSpvWord(*words,at+3) : *r\id1=avkSpvWord(*words,at+4)
+    *r\idCount=count-3 : *r\id0=avkSpvWord(*words,at+3)
+    If count>=5 : *r\id1=avkSpvWord(*words,at+4) : EndIf
     If count=6 : *r\id2=avkSpvWord(*words,at+5) : EndIf
     ProcedureReturn #ANVIL_VK_OK
   EndIf
@@ -2576,6 +2680,10 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\literalCount=1:*r\literal0=avkSpvWord(*words,at+3)
     Case #SpvOpFunction
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=1:*r\id0=avkSpvWord(*words,at+4):*r\literalCount=1:*r\literal0=avkSpvWord(*words,at+3)
+    Case #SpvOpPhi
+      *r\resultType=avkSpvWord(*words,at+1) : *r\sourceId=avkSpvWord(*words,at+2) : *r\idCount=4
+      *r\id0=avkSpvWord(*words,at+3) : *r\id1=avkSpvWord(*words,at+4)
+      *r\id2=avkSpvWord(*words,at+5) : *r\id3=avkSpvWord(*words,at+6)
     Case #SpvOpBranchConditional
       *r\idCount=3 : *r\id0=avkSpvWord(*words,at+1) : *r\id1=avkSpvWord(*words,at+2) : *r\id2=avkSpvWord(*words,at+3)
       If count=6 : *r\literalCount=2 : *r\literal0=avkSpvWord(*words,at+4) : *r\literal1=avkSpvWord(*words,at+5) : EndIf

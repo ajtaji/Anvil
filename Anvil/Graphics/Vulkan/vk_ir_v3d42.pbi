@@ -503,13 +503,15 @@ Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
   Protected lanes.i,first.i,k.i,id.i,rc.i,a.i,b.i,c.i,temp.i,ci.i
   Protected compareOp.i=#V3DQ_A_FCMP,pushFlag.i=#V3DQ_PF_PUSHN,trueCond.i=#V3DQ_COND_IFA
   Protected selectValue.i=Bool(*n\kind=#ANVIL_IR_OP_SELECT Or *n\kind=#ANVIL_IR_OP_BRANCH_SELECT)
-  If selectValue
+  If *n\kind=#ANVIL_IR_OP_SMOD
+    lanes=1
+  ElseIf selectValue
     lanes=avkIrSelectableLanes(*m,*n\resultType)
   Else
     lanes=avkIrBoolLanes(*m,*n\resultType)
   EndIf
   If lanes<1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED,*n\sourceId,*n\sourceOpcode,5) : EndIf
-  If *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL
+  If *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_EQUAL
     compareOp=#V3DQ_A_XOR : pushFlag=#V3DQ_PF_PUSHZ
     If *n\kind=#ANVIL_IR_OP_INOT_EQUAL : trueCond=#V3DQ_COND_IFNA : EndIf
   EndIf
@@ -530,8 +532,20 @@ Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
   For k=0 To lanes-1
     ci=k
     If selectValue And avk42Count[*n\operand0]=1 : ci=0 : EndIf
-    a=avk42Reg[*n\operand0*4+ci] : b=avk42Reg[*n\operand1*4+k]
-    If *n\kind=#ANVIL_IR_OP_LOGICAL_OR
+    a=avk42Reg[*n\operand0*4+ci]
+    If *n\operandCount>1 : b=avk42Reg[*n\operand1*4+k] : EndIf
+    If *n\kind=#ANVIL_IR_OP_SMOD Or *n\kind=#ANVIL_IR_OP_LOGICAL_NOT
+      ; For divisor +2 the signed modulo is the low bit, including negative dividends.
+      compareOp=#V3DQ_A_AND
+      If *n\kind=#ANVIL_IR_OP_LOGICAL_NOT : compareOp=#V3DQ_A_XOR : EndIf
+      V3dQpuReset()
+      V3dQpuAdd(compareOp,first+k,0,#V3DQ_MUX_A,#V3DQ_MUX_B)
+      V3dQpuRaddr(a,0)
+      rc=V3dQpuSmallImm(1)
+      If rc=0 : rc=V3dQpuEmit() : EndIf
+    ElseIf *n\kind=#ANVIL_IR_OP_LOGICAL_NOT_EQUAL
+      rc=V3dQpuAdd2(#V3DQ_A_XOR,first+k,0,#V3DQ_MUX_A,#V3DQ_MUX_B,a,b)
+    ElseIf *n\kind=#ANVIL_IR_OP_LOGICAL_OR
       rc=V3dQpuAdd2(#V3DQ_A_OR,first+k,0,#V3DQ_MUX_A,#V3DQ_MUX_B,a,b)
     ElseIf selectValue
       c=avk42Reg[*n\operand2*4+k]
@@ -548,7 +562,7 @@ Procedure.i avk42EmitLogical(*m.AvkIrModule,*n.AvkIrNode)
         V3dQpuFlags(0,#V3DQ_COND_IFNA,0,0,0,0)
         rc=V3dQpuEmit()
       EndIf
-    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL
+    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_EQUAL
       If *n\kind=#ANVIL_IR_OP_FORD_GREATER : temp=a : a=b : b=temp : EndIf
       V3dQpuReset()
       V3dQpuAdd(compareOp,#V3DQ_WADDR_NOP,1,#V3DQ_MUX_A,#V3DQ_MUX_B)
@@ -1210,7 +1224,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
       avk42Count[*n\sourceId] = *n\operandCount
     ElseIf *n\kind = #ANVIL_IR_OP_FADD Or *n\kind = #ANVIL_IR_OP_FMUL Or *n\kind = #ANVIL_IR_OP_FSUB Or *n\kind = #ANVIL_IR_OP_VECTOR_SCALE
       rc = avk42EmitArithmetic(*m, *n)
-    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT Or *n\kind=#ANVIL_IR_OP_BRANCH_SELECT
+    ElseIf *n\kind=#ANVIL_IR_OP_FORD_LESS Or *n\kind=#ANVIL_IR_OP_FORD_GREATER Or *n\kind=#ANVIL_IR_OP_IEQUAL Or *n\kind=#ANVIL_IR_OP_INOT_EQUAL Or *n\kind=#ANVIL_IR_OP_SMOD Or *n\kind=#ANVIL_IR_OP_LOGICAL_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_NOT_EQUAL Or *n\kind=#ANVIL_IR_OP_LOGICAL_NOT Or *n\kind=#ANVIL_IR_OP_LOGICAL_OR Or *n\kind=#ANVIL_IR_OP_SELECT Or *n\kind=#ANVIL_IR_OP_BRANCH_SELECT
       rc=avk42EmitLogical(*m,*n)
     ElseIf *n\kind = #ANVIL_IR_OP_F_TO_S Or *n\kind = #ANVIL_IR_OP_F_TO_U
       rc = avk42EmitFloatToInt(*m, *n)
@@ -1453,7 +1467,7 @@ Procedure.i avk42VertexWholeInputLoad(*m.AvkIrModule, valueId.i, lanes.i, *varia
   ProcedureReturn *n\sourceId
 EndProcedure
 
-Procedure.i avk42VertexPositionValue(*m.AvkIrModule, valueId.i, outputType.i, *loadOut, *variableOut, *scaleLoadOut, *scaleVariableOut)
+Procedure.i avk42VertexPositionValue(*m.AvkIrModule, valueId.i, outputType.i, *loadOut, *variableOut, *scaleLoadOut, *scaleVariableOut, *depthOne)
   Protected *construct.AvkIrNode = avkIrFindNode(*m, valueId)
   Protected *x.AvkIrNode
   Protected *y.AvkIrNode
@@ -1470,7 +1484,8 @@ Procedure.i avk42VertexPositionValue(*m.AvkIrModule, valueId.i, outputType.i, *l
   EndIf
   *x = avkIrFindNode(*m, *construct\operand0)
   *y = avkIrFindNode(*m, *construct\operand1)
-  If avk42VertexScalarBits(*m, *construct\operand2, $00000000) = 0 Or avk42VertexScalarBits(*m, *construct\operand3, $3F800000) = 0
+  PokeI(*depthOne, avk42VertexScalarBits(*m, *construct\operand2, $3F800000))
+  If (PeekI(*depthOne)=0 And avk42VertexScalarBits(*m, *construct\operand2, $00000000)=0) Or avk42VertexScalarBits(*m, *construct\operand3, $3F800000)=0
     ProcedureReturn 0
   EndIf
   PokeI(*scaleLoadOut, 0) : PokeI(*scaleVariableOut, 0)
@@ -1627,7 +1642,7 @@ Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
         sourceLoad=avk42VertexWholeInputLoad(*m,*n\operand1,4,@sourceVariable)
         If sourceLoad
           *p\positionWholeVec4=1
-        ElseIf avk42VertexPositionValue(*m, *n\operand1, outputType, @sourceLoad, @sourceVariable, @scaleLoad, @scaleVariable) = 0
+        ElseIf avk42VertexPositionValue(*m, *n\operand1, outputType, @sourceLoad, @sourceVariable, @scaleLoad, @scaleVariable, @*p\positionDepthOne) = 0
           *construct = avkIrFindNode(*m, *n\operand1)
           If *construct = 0 Or *construct\kind <> #ANVIL_IR_OP_COMPOSITE_CONSTRUCT Or *construct\operandCount <> 4 Or *construct\resultType <> outputType
             ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\operand1, *n\sourceOpcode, 2)

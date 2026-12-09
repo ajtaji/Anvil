@@ -1215,7 +1215,9 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
           avkShUniformSet[slot] = avkShIrDecoration(*m, variableId, #ANVIL_IR_DEC_DESCRIPTOR_SET)
           avkShUniformBinding[slot] = avkShIrDecoration(*m, variableId, #ANVIL_IR_DEC_BINDING)
         ElseIf *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_INPUT
-          avkShUsesVarying[slot] = 1
+          If avkShIrDecoration(*m, variableId, #ANVIL_IR_DEC_LOCATION) >= 0
+            avkShUsesVarying[slot] = 1
+          EndIf
         EndIf
       EndIf
     ElseIf *n\sourceId > 0 And avkShIrLive[*n\sourceId] <> 0 And *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD

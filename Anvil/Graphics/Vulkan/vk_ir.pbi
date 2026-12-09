@@ -173,6 +173,14 @@ EndProcedure
 #ANVIL_IR_OP_S_TO_F = 23
 #ANVIL_IR_OP_F_TO_S = 24
 #ANVIL_IR_OP_F_TO_U = 25
+#ANVIL_IR_OP_SMOD = 26
+#ANVIL_IR_SPV_SMOD = 139
+#ANVIL_IR_OP_LOGICAL_NOT = 27
+#ANVIL_IR_SPV_LOGICAL_NOT = 168
+#ANVIL_IR_OP_LOGICAL_EQUAL = 28
+#ANVIL_IR_SPV_LOGICAL_EQUAL = 164
+#ANVIL_IR_OP_LOGICAL_NOT_EQUAL = 29
+#ANVIL_IR_SPV_LOGICAL_NOT_EQUAL = 165
 #ANVIL_IR_SPV_CONVERT_F_TO_S = 110
 #ANVIL_IR_SPV_CONVERT_F_TO_U = 109
 #ANVIL_IR_SPV_CONVERT_S_TO_F = 111
@@ -499,6 +507,10 @@ Procedure.i avkIrExpectedTypeOpcode(kind.i)
 EndProcedure
 
 Procedure.i avkIrExpectedNodeOpcode(kind.i)
+  If kind = #ANVIL_IR_OP_SMOD : ProcedureReturn #ANVIL_IR_SPV_SMOD : EndIf
+  If kind = #ANVIL_IR_OP_LOGICAL_NOT : ProcedureReturn #ANVIL_IR_SPV_LOGICAL_NOT : EndIf
+  If kind = #ANVIL_IR_OP_LOGICAL_EQUAL : ProcedureReturn #ANVIL_IR_SPV_LOGICAL_EQUAL : EndIf
+  If kind = #ANVIL_IR_OP_LOGICAL_NOT_EQUAL : ProcedureReturn #ANVIL_IR_SPV_LOGICAL_NOT_EQUAL : EndIf
   If kind = #ANVIL_IR_OP_IEQUAL : ProcedureReturn #ANVIL_IR_SPV_IEQUAL : EndIf
   If kind = #ANVIL_IR_OP_INOT_EQUAL : ProcedureReturn #ANVIL_IR_SPV_INOT_EQUAL : EndIf
   If kind = #ANVIL_IR_OP_FORD_LESS : ProcedureReturn #ANVIL_IR_SPV_FORD_LESS : EndIf
@@ -1179,7 +1191,18 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
       If avkIrNumericLanes(*m,avkIrValueType(*m,*n\operand0),#ANVIL_IR_TYPE_INT)<>lanes Or avkIrNumericLanes(*m,avkIrValueType(*m,*n\operand1),#ANVIL_IR_TYPE_INT)<>lanes
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
       EndIf
-    ElseIf *n\kind = #ANVIL_IR_OP_LOGICAL_OR
+    ElseIf *n\kind = #ANVIL_IR_OP_SMOD
+      *t=avkIrFindType(*m,*n\resultType)
+      *c=avkIrFindConstant(*m,*n\operand1)
+      If *n\sourceId=0 Or *n\operandCount<>2 Or *n\literalCount<>0 Or *t=0 Or *c=0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i) : EndIf
+      If *t\kind<>#ANVIL_IR_TYPE_INT Or *t\width<>32 Or *t\signedness<>1 Or *c\word0<>2 Or avkIrValueType(*m,*n\operand0)<>*n\resultType Or avkIrValueType(*m,*n\operand1)<>*n\resultType
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
+      EndIf
+    ElseIf *n\kind = #ANVIL_IR_OP_LOGICAL_NOT
+      If *n\sourceId=0 Or *n\operandCount<>1 Or *n\literalCount<>0 Or avkIrBoolLanes(*m,*n\resultType)<1 Or avkIrValueType(*m,*n\operand0)<>*n\resultType
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
+      EndIf
+    ElseIf *n\kind = #ANVIL_IR_OP_LOGICAL_OR Or *n\kind = #ANVIL_IR_OP_LOGICAL_EQUAL Or *n\kind = #ANVIL_IR_OP_LOGICAL_NOT_EQUAL
       If *n\sourceId=0 Or *n\operandCount<>2 Or *n\literalCount<>0 Or avkIrBoolLanes(*m,*n\resultType)<1
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE,*n\sourceId,*n\sourceOpcode,i)
       EndIf
