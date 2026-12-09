@@ -845,7 +845,7 @@ EndStructure
 Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, groupsX.i, groupsY.i, groupsZ.i, *out.AnvilVkComputeBindingPlan)
   Define d.i, inputBuffer.i, outputBuffer.i, inputRange.i, outputRange.i
   Define inputOffset.i, outputOffset.i, inputBase.i, outputBase.i
-  Define items.i, inputNeed.i, outputNeed.i, k.i, source.i
+  Define items.i, outputNeed.i, k.i, source.i
   If *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   *out\inputBase = 0 : *out\inputBytes = 0
   *out\outputBase = 0 : *out\outputBytes = 0
@@ -886,7 +886,6 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   Next
   If groupsX < 1 Or groupsX > 65535 Or groupsY <> 1 Or groupsZ <> 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   items = groupsX * *ir\localX
-  inputNeed = items * 48
   outputNeed = items * *ir\storeCount * 4
   If AnvilVkDescriptorSetDeviceSlot(set) <> d Or AnvilVkDescriptorSetSchemaCount(set) <> 2 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   For k = 0 To 1
@@ -900,7 +899,7 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   outputRange = AnvilVkDescriptorSetStorageRange(set, 1)
   inputOffset = AnvilVkDescriptorSetStorageOffset(set, 0)
   outputOffset = AnvilVkDescriptorSetStorageOffset(set, 1)
-  If inputBuffer = 0 Or outputBuffer = 0 Or inputRange < inputNeed Or outputRange < outputNeed
+  If inputBuffer = 0 Or outputBuffer = 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   If avkTransferBufferResolve(inputBuffer, d, #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, inputOffset, inputRange, @inputBase) = 0 Or avkTransferBufferResolve(outputBuffer, d, #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, outputOffset, outputRange, @outputBase) = 0
@@ -918,6 +917,7 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   *out\inputBytes = inputRange
   *out\outputBase = outputBase
   *out\outputBytes = outputRange
+  If outputNeed > outputRange : outputNeed = outputRange : EndIf
   *out\outputWrittenBytes = outputNeed
   *out\groupsX = groupsX
   *out\items = items

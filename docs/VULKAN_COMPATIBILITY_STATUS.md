@@ -16,14 +16,21 @@ linear RGBA8 and optimal BGRA8 images. Five layers per image cleared on
 V3D. The other layers and guard words kept their original contents.
 [Physical report](evidence/pi4-color-clear-ranges-20261209/)
 
-## Static storage-buffer bounds
+## Storage-buffer bounds
 
 SPIR-V compute stores with fixed offsets now discard individual out-of-range
 writes and retain the order of in-range writes. A dispatch with no in-range
 stores still completes and signals its fence. Four descriptor sizes passed
 on build 524 in the physical diagnostic, which checked 56 words including
-guards. The core feature bit remains disabled while dynamic accesses and
-other buffer paths are being qualified. [Physical report](evidence/pi4-static-storage-bounds-20261209/)
+guards. [Static storage report](evidence/pi4-static-storage-bounds-20261209/)
+
+The dynamically indexed compute projections return zero for accesses
+outside their bound input descriptors and suppress out-of-range stores.
+Both the single-word and seven-word shaders passed 30 shortened-range
+dispatches and 20 full-range controls on the physical board. The core
+feature bit remains disabled while atomic and the remaining buffer
+access paths are being qualified.
+[Dynamic storage reports](evidence/pi4-dynamic-storage-bounds-20261209/)
 
 ## Integrated Pi 4 verification, December 8
 

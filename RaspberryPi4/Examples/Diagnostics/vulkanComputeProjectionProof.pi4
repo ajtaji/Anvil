@@ -199,6 +199,7 @@ EndProcedure
 
 Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDescriptorSetAllocateInfo, set.i, cmd.i, producerCmd.i, queue.i, fence.i)
   Protected i.i, n.i, sizeX.i, items.i, pass.i, method.i, completed.i, expected.l
+  Protected inputWords.i, outputWords.i, sourceWord.i, bounded.i
   Protected modeWord.i, constantWord.i, opcode.i, wc.i, before.i
   Protected shader.i, pipeline.i, buffer.i, memory.i, mapped.i
   Protected sm.VkShaderModuleCreateInfo, buf.VkBufferCreateInfo, alloc.VkMemoryAllocateInfo
@@ -246,32 +247,47 @@ Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDes
     *cp\stage\module=shader
     If vkCreateComputePipelines(device,0,1,*cp,0,@pipeline) <> 0 : ProcedureReturn 66 : EndIf
     vkDestroyShaderModule(device,shader,0)
-    infos[0]\range=items*48 : infos[1]\range=items*#PROJECT_WIDTH*4
-    vkUpdateDescriptorSets(device,2,@writes[0],0,0)
-    For method=0 To 1
-      ; Check the complete active span and guards on both sides, including
-      ; the inactive lanes of both workgroups for nonmultiples of 16.
-      n=items*#PROJECT_WIDTH
+    n = items * #PROJECT_WIDTH
+    For method = 0 To 4
+      PokeL(#REPORT+196, sizeX) : PokeL(#REPORT+200, method)
+      PokeL(#REPORT+204, PeekL(mapped+40))
+      inputWords = items * 12
+      outputWords = n
+      ; Include a descriptor ending in the middle of an input and output
+      ; record, with valid and discarded lanes sharing a SIMD batch.
+      If method = 2 Or method = 3 : inputWords = sizeX * 12 + 5 : EndIf
+      If method >= 3 : outputWords = sizeX * #PROJECT_WIDTH + 1 : EndIf
+      infos[0]\range = inputWords * 4 : infos[1]\range = outputWords * 4
+      vkUpdateDescriptorSets(device, 2, @writes[0], 0, 0)
+      ; Check the complete output span and guards on both sides.
+
       For i=-1 To n+16*#PROJECT_WIDTH : PokeL(mapped+32768+i*4,$DEADBEEF) : Next
       If vkResetCommandBuffer(cmd,0) <> 0 Or vkBeginCommandBuffer(cmd,@beginInfo) <> 0 : ProcedureReturn 67 : EndIf
       vkCmdBindPipeline(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
       vkCmdBindDescriptorSets(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,*cp\layout,0,1,@set,0,0)
-      If method=0 : vkCmdDispatch(cmd,2,1,1) : Else : vkCmdDispatchIndirect(cmd,buffer,65524) : EndIf
+      If method & 1 : vkCmdDispatchIndirect(cmd, buffer, 65524) : Else : vkCmdDispatch(cmd, 2, 1, 1) : EndIf
       If vkEndCommandBuffer(cmd) <> 0 Or vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 68 : EndIf
       before=V3dCsdDoneAfter()
       If vkQueueSubmit(queue,1,@submit,fence) <> 0 Or vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 69 : EndIf
       If before=V3dCsdDoneAfter() : ProcedureReturn 70 : EndIf
       For i=-1 To n+16*#PROJECT_WIDTH
         expected=$DEADBEEF
-        If i>=0 And i<n
-          expected=projectExpectedWord(i)
+        If i >= 0 And i < outputWords
+          sourceWord = projectInputWord(i)
+          expected = projectExpectedWord(i)
+          If sourceWord >= inputWords : expected = 0 : EndIf
         EndIf
         If PeekL(mapped+32768+i*4) <> expected
           PokeL(#REPORT+28,i) : PokeL(#REPORT+32,PeekL(mapped+32768+i*4)) : PokeL(#REPORT+36,expected)
+          PokeL(#REPORT+208, PeekL(mapped+40))
           ProcedureReturn 71
         EndIf
       Next
-      completed=completed+1 : PokeL(#REPORT+116,completed)
+      If method >= 2
+        bounded = bounded + 1 : PokeL(#REPORT+192,bounded)
+      Else
+        completed = completed + 1 : PokeL(#REPORT+116,completed)
+      EndIf
     Next
     PokeL(#REPORT+120+pass*4,sizeX)
     vkDestroyPipeline(device,pipeline,0)
@@ -496,7 +512,7 @@ Procedure.i project()
         If pass = 4 : barrier\dstAccessMask = 4 : EndIf
         vkCmdPipelineBarrier(invalidCmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,0,0,1,@barrier,0,0)
     EndSelect
-    If pass = 4
+    If pass >= 3
       If vkEndCommandBuffer(invalidCmd) <> 0 : ProcedureReturn 47 : EndIf
     Else
       If vkEndCommandBuffer(invalidCmd) = 0 : ProcedureReturn 48 : EndIf
@@ -567,7 +583,7 @@ EndProcedure
 
 Procedure.i Main()
   Protected i.i, rc.i
-  For i=0 To 180 Step 4 : PokeL(#REPORT+i, 0) : Next
+  For i=0 To 208 Step 4 : PokeL(#REPORT+i, 0) : Next
   PokeL(#REPORT, $43535031)
   rc = project()
   PokeL(#REPORT+4, rc)
