@@ -7,6 +7,20 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Integrated Pi 4 verification, December 8
+
+The merged driver passed nine upstream normalized-color render-pass draws on
+the board. All nine produced fenced readbacks, with 18 completed bin jobs
+and 18 completed render jobs. The same signed endpoint passed eight depth
+attachment cases and three timestamp cases. The device-query suite passed
+138 of 190 cases. Its 52 failures include robust buffer access, device
+limits and format capabilities.
+
+Native readbacks verified R32 and RGBA8 signed and unsigned outputs, packed
+normalized vertex attributes with odd strides, and both paths of a conditional
+fragment store. The evidence directory contains the raw native reports, their
+digests and the upstream QPA logs. [Physical results](evidence/pi4-integrated-driver-20261208/)
+
 ## Pi 4 one-dimensional images
 
 The Pi supports single-mip, single-sample RGBA8 and BGRA8 1D images and
@@ -92,9 +106,9 @@ The shared shader reader and Pi 4 backend now handle the coordinate expression i
 
 ## Signed and unsigned 32-bit integer color attachments
 
-The Pi 4 candidate supports R32_UINT and R32_SINT attachment formats with scalar 32-bit fragment outputs and raw integer clears. Eight CTS 1.1.3.0 clear cases passed on the AArch64 endpoint using laptop reference rendering and independently on desktop lavapipe. The hardware qualification runner rejected the modeled partial clear because it observed zero completed GPU jobs. Separate guarded draw diagnostics check the exact format, eight pixel values, and bin and render job completion. Physical verification is pending. The driver currently rejects a submission that mixes integer draws and ordered rectangular clears.
+The Pi 4 candidate supports R32_UINT and R32_SINT attachment formats with scalar 32-bit fragment outputs and raw integer clears. Eight CTS 1.1.3.0 clear cases passed on the AArch64 endpoint using laptop reference rendering and independently on desktop lavapipe. The hardware qualification runner rejected the modeled partial clear because it observed zero completed GPU jobs. Separate guarded draw diagnostics check the exact format, eight pixel values, and bin and render job completion. Both signed and unsigned probes passed on the physical Pi 4. The driver currently rejects a submission that mixes integer draws and ordered rectangular clears.
 
-The Pi 4 candidate also accepts RGBA8 signed and unsigned integer color attachments, including the A8B8G8R8 packed aliases. Loads, stores and clears preserve all four channels. Scalar integer fragment outputs can write R while a color mask preserves G, B and A. The driver checks shader signedness and requires blending to be disabled. Four-component integer shader emission remains open. The upstream inherited clear passed on the AArch64 model for a 255 by 255 UINT attachment. Eight whole and partial attachment clears passed with reference rendering. The signed and unsigned draw probes are vulkanRgba8IntegerTargetProof and vulkanRgba8SignedIntegerTargetProof. Each requires two masked triangles, intact memory guards and a completed physical bin/render pair. Hardware qualification is pending.
+The Pi 4 candidate also accepts RGBA8 signed and unsigned integer color attachments, including the A8B8G8R8 packed aliases. Loads, stores and clears preserve all four channels. Scalar integer fragment outputs can write R while a color mask preserves G, B and A. The driver checks shader signedness and requires blending to be disabled. Four-component integer shader emission remains open. The upstream inherited clear passed on the AArch64 model for a 255 by 255 UINT attachment. Eight whole and partial attachment clears passed with reference rendering. The signed and unsigned draw probes are vulkanRgba8IntegerTargetProof and vulkanRgba8SignedIntegerTargetProof. Each requires two masked triangles, intact memory guards and a completed physical bin/render pair. Both RGBA8 signed and unsigned probes passed on the physical Pi 4.
 
 ## Pi 4 image blits
 
