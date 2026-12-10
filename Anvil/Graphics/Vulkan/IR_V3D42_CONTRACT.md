@@ -11,18 +11,21 @@ It supports the existing one-block binary32 operations: input or descriptor
 combined `ImageSampleImplicitLod`, output `Store`, and final `Return`.
 The reviewed arithmetic extension lowers exact float32 scalar and equal-width
 vec2/vec3/vec4 `FAdd`, `FSub` and `FMul` nodes owned by the passive IR. It emits one
-QPU operation per lane, retains the IR result/type identity, and still refuses
-RelaxedPrecision, NoContraction, FPFastMathMode, non-binary32 values, and all
-unrepresented arithmetic. It never invents sidecar opcodes or a parallel
-request language.
+QPU operation per lane and retains the IR result/type identity. Values
+marked `RelaxedPrecision` execute at binary32. The current verifier
+refuses `NoContraction`, `FPFastMathMode`, non-binary32 values, and
+unrepresented arithmetic.
 
 Binding policy is explicit target input. IO records map a unique source
 variable/member to bounded, non-overlapping VPM or varying slots with exact
 component agreement. Push words, uniform-buffer bus address, texture-state
 and sampler-state bus pointers, and the TLB configuration are supplied by the
 target. The generated instruction schedule determines their uniform-stream
-word positions and returns those positions as metadata. Extra IO maps and
-unused push/descriptor resource values are refused rather than discarded.
+word positions and returns those positions as metadata. A sampled fragment
+can also fetch up to four aligned 16-byte vectors from one uniform-buffer
+binding. The backend validates and patches the TMU address for each live
+member offset. Extra IO maps and unused push or descriptor resource values
+are refused.
 
 Caller code and uniform spans must be aligned, large enough for the exact
 result, overflow-safe, and disjoint. Resource bus pointers must fit 32 bits

@@ -22,9 +22,8 @@ Procedure avkBatchViewRefs(handle.i, delta.i)
   EndIf
 EndProcedure
 
-Procedure avkBatchPipelineRefs(pipeline.i, descriptorSet.i, delta.i)
-  Define p.i=avkPipeSlot(pipeline), ds.i=avkDsSlot(descriptorSet), b.i, idx.i, samp.i
-  If p : avkPipeInFlight[p]=avkPipeInFlight[p]+delta : EndIf
+Procedure avkBatchDescriptorRefs(descriptorSet.i,delta.i)
+  Define ds.i=avkDsSlot(descriptorSet),b.i,idx.i,samp.i
   If ds
     avkDsInFlight[ds]=avkDsInFlight[ds]+delta
     For b=0 To avkDsCount[ds]-1
@@ -55,7 +54,18 @@ Procedure avkBatchMemberRefs(c.i, delta.i)
   If rp : avkRpInFlight[rp]=avkRpInFlight[rp]+delta : EndIf
   draw=avkCbDrawHead[c]
   While draw
-    avkBatchPipelineRefs(avkRecordedDraw[draw]\pipeline,avkRecordedDraw[draw]\descriptorSet,delta)
+    Define p.i=avkPipeSlot(avkRecordedDraw[draw]\pipeline),uniformSet.i=0,sampleSet.i=0
+    If p
+      avkPipeInFlight[p]=avkPipeInFlight[p]+delta
+      If avkPipeUsesUniform[p]
+        uniformSet=avkRecordedGraphicsSet(draw,avkPipeUniformSet[p])
+        avkBatchDescriptorRefs(uniformSet,delta)
+      EndIf
+      If avkPipeUsesSample[p]
+        sampleSet=avkRecordedGraphicsSet(draw,avkPipeSampleSet[p])
+        If sampleSet<>uniformSet : avkBatchDescriptorRefs(sampleSet,delta) : EndIf
+      EndIf
+    EndIf
     avkBatchBufferRefs(avkRecordedDraw[draw]\indirectBuffer,delta)
     avkBatchBufferRefs(avkRecordedDraw[draw]\indexBuffer,delta)
     For i=0 To #ANVIL_VK_MAX_BINDINGS-1
@@ -66,7 +76,9 @@ Procedure avkBatchMemberRefs(c.i, delta.i)
   op=avkCbOpHead[c]
   While op
     If avkOpKind[op]=#ANVIL_VK_OP_DISPATCH
-      avkBatchPipelineRefs(avkDispatch[op]\pipeline,avkDispatch[op]\descriptorSet,delta)
+      Define computePipe.i=avkPipeSlot(avkDispatch[op]\pipeline)
+      If computePipe : avkPipeInFlight[computePipe]=avkPipeInFlight[computePipe]+delta : EndIf
+      avkBatchDescriptorRefs(avkDispatch[op]\descriptorSet,delta)
       avkBatchBufferRefs(avkDispatch[op]\indirect,delta)
     EndIf
     op=avkOpNext[op]

@@ -572,6 +572,29 @@ Procedure.i avkIrFloatLanes(*m.AvkIrModule, typeId.i)
   ProcedureReturn avkIrNumericLanes(*m,typeId,#ANVIL_IR_TYPE_FLOAT)
 EndProcedure
 
+; Resolve an explicitly laid-out vec4 member of a verified block. The
+; consumer supplies the byte limit of its push or descriptor-backed storage.
+Procedure.i avkIrBlockVec4Offset(*m.AvkIrModule,variableId.i,member.i)
+  Define *v.AvkIrVariable=avkIrFindVariable(*m,variableId),*pointer.AvkIrType,*block.AvkIrType,*d.AvkIrDecoration
+  Define i.i,offset.i=-1,isBlock.i
+  If *v=0 Or member<0 : ProcedureReturn -1 : EndIf
+  *pointer=avkIrFindType(*m,*v\pointerType)
+  If *pointer=0 Or *pointer\kind<>#ANVIL_IR_TYPE_POINTER : ProcedureReturn -1 : EndIf
+  *block=avkIrFindType(*m,*pointer\pointeeType)
+  If *block=0 Or *block\kind<>#ANVIL_IR_TYPE_STRUCT Or member>=*block\memberCount : ProcedureReturn -1 : EndIf
+  If avkIrFloatLanes(*m,avkIrMemberType(*block,member))<>4 : ProcedureReturn -1 : EndIf
+  For i=0 To *m\decorationCount-1
+    *d=avkIrDecorationAt(*m,i)
+    If *d\sourceId=*block\sourceId
+      If *d\member=-1 And *d\kind=#ANVIL_IR_DEC_BLOCK : isBlock=1 : EndIf
+      If *d\member=member And *d\kind=#ANVIL_IR_DEC_OFFSET : offset=*d\value : EndIf
+    EndIf
+  Next
+  If isBlock=0 Or offset<0 Or (offset & 15) : ProcedureReturn -1 : EndIf
+  ProcedureReturn offset
+EndProcedure
+
+
 ; Boolean shape is logical, with no declared bit width. Backend storage is
 ; separate from the source type. This also bounds selection to represented
 ; scalar/vector values; pointers and aggregate selection remain unsupported.

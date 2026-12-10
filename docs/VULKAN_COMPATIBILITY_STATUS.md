@@ -7,6 +7,17 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 packed-texture filtering with separate descriptor sets
+
+The Pi 4 passes the four stock CTS 1.1.3.0 nearest and linear filtering
+cases for RGB9E5 and R11G11B10F. Graphics layouts and recorded draws can
+address four descriptor sets. The qualified shader uses a combined image
+sampler in set 1 and reads two 16-byte color vectors in set 0. Physical
+draws also verified switching uniform buffers, sampling from set 3, and
+binding all four sets together or using separate calls. The current shader path covers one uniform-buffer
+binding and one combined image-sampler binding per pipeline.
+[Physical evidence](evidence/pi4-packed-filter-descriptors-20261210/)
+
 ## Pi 4 sampled image mip chains
 
 The sampled optimal 2D paths support complete mip chains in RGBA8, BGRA8,
@@ -14,9 +25,10 @@ R32_SFLOAT, RGB9E5, and R11G11B10F. The 4096-square configuration reports
 13 levels. Physical command streams verified per-level layout transitions,
 a region array upload and readback, a nonzero-mip clear, a copy between levels,
 a native V3D blit to a nonzero mip, and both fixed and derivative-driven
-sampling. Other image usage combinations still need mip qualification. The
-four stock packed-format filtering cases now reach shader creation and fail
-there. See `docs/evidence/pi4-mip-subresources-20261210`.
+sampling. The Pi 4 reports four bits of mipmap precision after physical
+draws matched the expected colors at LOD 0.4375 and 0.5625. Other image
+usage combinations still need mip qualification.
+[Mip and LOD evidence](evidence/pi4-mip-subresources-20261210/)
 
 ## Pi 4 packed floating-point textures
 

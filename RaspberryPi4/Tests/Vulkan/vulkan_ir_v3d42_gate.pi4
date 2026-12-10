@@ -841,12 +841,11 @@ Procedure.i Main()
   lgFillTarget(@t):rc=AnvilVkIrV3d42Lower(@m,@t,@r)
   lgCheck(rc=#ANVIL_IR_V3D42_ERR_LAYOUT And AnvilVkIrV3d42SourceId()=15 And AnvilVkIrV3d42SourceOpcode()=61 And AnvilVkIrV3d42Stage()=5 And lgMetadataEmpty(@r)<>0 And lgTargetUntouched(@t)<>0)
 
-  ; The UBO load has its own emission branch, so prove that the same exact
-  ; member-zero/offset-zero contract is enforced there before publication.
+  ; A nonzero UBO member offset reaches the TMU address and its metadata.
   lgBlock(@m,2):lgDecorations[1]\value=16
-  lgTarget(@t,30,2,0,0,16,4):t\uniformBlockAddress=$00102000
-  lgFillTarget(@t):rc=AnvilVkIrV3d42Lower(@m,@t,@r)
-  lgCheck(rc=#ANVIL_IR_V3D42_ERR_LAYOUT And AnvilVkIrV3d42SourceId()=15 And AnvilVkIrV3d42SourceOpcode()=61 And AnvilVkIrV3d42Stage()=5 And lgMetadataEmpty(@r)<>0 And lgTargetUntouched(@t)<>0)
+  lgTarget(@t,32,2,0,0,16,4):t\uniformBlockAddress=$00102000
+  rc=AnvilVkIrV3d42Lower(@m,@t,@r)
+  lgCheck(rc=0 And r\uniformLoadCount=1 And r\uniformLoadOffset[0]=16 And r\uniformLoadWord[0]=r\uniformAddressWord And PeekL(t\uniformBase+r\uniformLoadWord[0]*4)=$00102010)
 
   ; A verifier-valid vec4<int32> block must not slip through the lowerer's
   ; exact float32 vec4 resource contract.
@@ -858,14 +857,14 @@ Procedure.i Main()
   lgFillTarget(@t):rc=AnvilVkIrV3d42Lower(@m,@t,@r)
   lgCheck(rc=#ANVIL_IR_V3D42_ERR_LAYOUT And AnvilVkIrV3d42SourceId()=15 And AnvilVkIrV3d42SourceOpcode()=61 And AnvilVkIrV3d42Stage()=5 And lgMetadataEmpty(@r)<>0 And lgTargetUntouched(@t)<>0)
 
-  ; Multiple live dynamic occurrences are refused before emission until the
-  ; executable ABI can carry each one independently.
+  ; Multiple UBO reads have separate address words. Repeated push and
+  ; sampled-image occurrences retain their existing refusal.
   lgDoubleBlock(@m,9):lgTarget(@t,30,2,0,0,16,4):t\pushWordCount=4
   lgFillTarget(@t):rc=AnvilVkIrV3d42Lower(@m,@t,@r)
   lgCheck(rc=#ANVIL_IR_V3D42_ERR_UNSUPPORTED And AnvilVkIrV3d42SourceId()=20 And AnvilVkIrV3d42SourceOpcode()=#ANVIL_IR_SPV_LOAD And AnvilVkIrV3d42Stage()=4 And lgMetadataEmpty(@r)<>0 And lgTargetUntouched(@t)<>0)
-  lgDoubleBlock(@m,2):lgTarget(@t,30,2,0,0,16,4):t\uniformBlockAddress=$00102000
-  lgFillTarget(@t):rc=AnvilVkIrV3d42Lower(@m,@t,@r)
-  lgCheck(rc=#ANVIL_IR_V3D42_ERR_UNSUPPORTED And AnvilVkIrV3d42SourceId()=20 And AnvilVkIrV3d42SourceOpcode()=#ANVIL_IR_SPV_LOAD And AnvilVkIrV3d42Stage()=4 And lgMetadataEmpty(@r)<>0 And lgTargetUntouched(@t)<>0)
+  lgDoubleBlock(@m,2):lgTarget(@t,32,2,0,0,16,4):t\uniformBlockAddress=$00102000
+  rc=AnvilVkIrV3d42Lower(@m,@t,@r)
+  lgCheck(rc=0 And r\uniformLoadCount=2 And r\uniformLoadOffset[0]=0 And r\uniformLoadOffset[1]=0 And r\uniformLoadWord[0]<>r\uniformLoadWord[1] And PeekL(t\uniformBase+r\uniformLoadWord[0]*4)=$00102000 And PeekL(t\uniformBase+r\uniformLoadWord[1]*4)=$00102000)
   lgDoubleSample(@m):lgTarget(@t,30,2,16,2,17,4):t\textureStateAddress=$00200000:t\samplerStateAddress=$00200100
   lgFillTarget(@t):rc=AnvilVkIrV3d42Lower(@m,@t,@r)
   lgCheck(rc=#ANVIL_IR_V3D42_ERR_UNSUPPORTED And AnvilVkIrV3d42SourceId()=20 And AnvilVkIrV3d42SourceOpcode()=#ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD And AnvilVkIrV3d42Stage()=4 And lgMetadataEmpty(@r)<>0 And lgTargetUntouched(@t)<>0)
@@ -892,9 +891,12 @@ Procedure.i Main()
   lgPass(@m,2):lgTarget(@t,5,1,10,4,11,4)
   t\tlbConfig=0
   lgCheck(AnvilVkIrV3d42Lower(@m,@t,@r)=#ANVIL_IR_V3D42_ERR_LAYOUT)
-  lgPass(@m,2):lgTarget(@t,5,2,10,4,11,4)
-  m\decorationCount=3:lgDecorations[2]\sourceId=30:lgDecorations[2]\sourceOpcode=71:lgDecorations[2]\member=-1:lgDecorations[2]\kind=1
-  lgCheck(AnvilVkIrV3d42Lower(@m,@t,@r)=#ANVIL_IR_V3D42_ERR_UNSUPPORTED And AnvilVkIrV3d42SourceId()=30)
+  lgPass(@m,2):lgTarget(@t,32,2,10,4,11,4)
+  ; A legal RelaxedPrecision decoration preserves the full-precision program.
+  m\decorationCount=3:lgDecorations[2]\sourceId=30:lgDecorations[2]\sourceOpcode=71:lgDecorations[2]\member=-1:lgDecorations[2]\kind=#ANVIL_IR_DEC_RELAXED_PRECISION
+  rc=AnvilVkIrV3d42Lower(@m,@t,@r)
+  lgCheck(rc=0 And r\codeBytes=lgReport[10] And r\uniformWords=lgReport[12])
+  lgCheck(lgSameBytes(t\codeBase,lgReport[9],r\codeBytes)<>0 And lgSameBytes(t\uniformBase,lgReport[11],r\uniformWords*4)<>0)
   lgPass(@m,2):lgTarget(@t,5,2,10,4,11,4)
   t\codeBase=t\codeBase+4
   lgCheck(AnvilVkIrV3d42Lower(@m,@t,@r)=#ANVIL_IR_V3D42_ERR_RANGE And r\codeBytes=0)

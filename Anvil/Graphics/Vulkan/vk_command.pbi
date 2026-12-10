@@ -58,6 +58,7 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   kind.i
   pipeline.i
   descriptorSet.i
+  extraDescriptorSet.i[#ANVIL_VK_MAX_BOUND_SETS-1]
   firstVertex.i
   vertexCount.i
   indexBuffer.i
@@ -260,17 +261,23 @@ Global Dim avkCbLoadColor.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDrawCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDrawFirst.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDrawVerts.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-; The one descriptor set vkCmdBindDescriptorSets bound, plus the immutable
-; compatibility signature copied from the pipeline layout at record time.
-; Vulkan does not require that source layout handle to remain live, so a
-; command buffer never retains or later resolves that destructible slot.
-Global Dim avkCbDescSet.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-Global Dim avkCbDescSetCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-Global Dim avkCbDescBindingCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-Global Dim avkCbDescPushBytes.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
-Global Dim avkCbDescType.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkCbDescStages.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkCbDescImmutableSampler.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+#ANVIL_VK_CB_SET_SLOTS = (#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #ANVIL_VK_MAX_BOUND_SETS
+#ANVIL_VK_CB_PREFIX_SLOTS = #ANVIL_VK_CB_SET_SLOTS * #ANVIL_VK_MAX_BOUND_SETS
+; Each set retains an immutable prefix from the layout used to bind it.
+; Layout handles themselves can be destroyed following recording.
+Global Dim avkCbDescSet.i[#ANVIL_VK_CB_SET_SLOTS]
+Global Dim avkCbDescSetCount.i[#ANVIL_VK_CB_SET_SLOTS]
+Global Dim avkCbDescPushBytes.i[#ANVIL_VK_CB_SET_SLOTS]
+Global Dim avkCbDescBindingCount.i[#ANVIL_VK_CB_PREFIX_SLOTS]
+Global Dim avkCbDescType.i[#ANVIL_VK_CB_PREFIX_SLOTS * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkCbDescStages.i[#ANVIL_VK_CB_PREFIX_SLOTS * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkCbDescImmutableSampler.i[#ANVIL_VK_CB_PREFIX_SLOTS * #ANVIL_VK_MAX_SET_BINDINGS]
+
+Procedure.i avkGraphicsSetSlot(c.i,setNumber.i)
+  ProcedureReturn c + setNumber * (#ANVIL_VK_MAX_COMMAND_BUFFERS + 1)
+EndProcedure
+
+
 ; A recording may initialize the four fragment words in any order.
 #ANVIL_VK_PUSH_BYTES = 16
 #ANVIL_VK_ALL_PUSH_WORDS = (1 << (#ANVIL_VK_PUSH_BYTES / 4)) - 1
@@ -306,6 +313,12 @@ Global Dim avkCbScissorH.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 ; deterministic free chain and at most one command-buffer chain. Allocation
 ; and append are O(1); clear validates the owned chain before splicing it back.
 Global Dim avkRecordedDraw.AnvilVkRecordedDraw[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+
+Procedure.i avkRecordedGraphicsSet(draw.i,setNumber.i)
+  If setNumber=0 : ProcedureReturn avkRecordedDraw[draw]\descriptorSet : EndIf
+  ProcedureReturn avkRecordedDraw[draw]\extraDescriptorSet[setNumber-1]
+EndProcedure
+
 Global Dim avkCbDrawHead.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDrawTail.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global avkRecordedDrawFreeHead.i = 0
@@ -415,6 +428,9 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\blendConstants23=avkCbBlendConstants23[c]
   avkRecordedDraw[s]\pipeline = avkCbPipe[c]
   avkRecordedDraw[s]\descriptorSet = avkCbDescSet[c]
+  For k=1 To #ANVIL_VK_MAX_BOUND_SETS-1
+    avkRecordedDraw[s]\extraDescriptorSet[k-1]=avkCbDescSet[avkGraphicsSetSlot(c,k)]
+  Next
   avkRecordedDraw[s]\firstVertex = firstVertex
   avkRecordedDraw[s]\vertexCount = vertexCount
   avkRecordedDraw[s]\instanceCount = instanceCount
@@ -1932,8 +1948,10 @@ Procedure avkResetRecordingBindings(c.i)
   avkCbIndexBuf[c] = 0
   avkCbIndexOffset[c] = 0
   avkCbIndexType[c] = 0
-  avkCbDescSet[c] = 0
-  avkCbDescSetCount[c] = 0
+  For k=0 To #ANVIL_VK_MAX_BOUND_SETS-1
+    avkCbDescSet[avkGraphicsSetSlot(c,k)]=0
+    avkCbDescSetCount[avkGraphicsSetSlot(c,k)]=0
+  Next
   avkCbDescBindingCount[c] = 0
   avkCbDescPushBytes[c] = 0
   avkCbPushMask[c] = 0

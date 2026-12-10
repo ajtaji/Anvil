@@ -50,7 +50,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       If n<1 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
     Case 35
-      If n<>1 And n<>2 And n<>5 : ProcedureReturn -1 : EndIf
+      If n<>1 And n<>2 And n<>5 And n<>10 : ProcedureReturn -1 : EndIf
       total=n
     Case 56
       If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
@@ -66,7 +66,9 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 39
       If n<2 Or n>28 Or (n & 1) : ProcedureReturn -1 : EndIf
       total=n
-    Case 51 : total=4
+    Case 51
+      If n<>4 And (n<6 Or n>8) : ProcedureReturn -1 : EndIf
+      total=n
     Case 33
       If n<>5 And n<>6
         If n<2 Or n>27 : ProcedureReturn -1 : EndIf
@@ -128,6 +130,18 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
         Protected range.VkPushConstantRange
         range\stageFlags=PeekL(data+16) : range\offset=PeekL(data+24) : range\size=PeekL(data+32)
         layout\pushConstantRangeCount=1 : layout\pPushConstantRanges=@range
+      EndIf
+      If n=10
+        layout\setLayoutCount=PeekL(data+8)
+        If layout\setLayoutCount<2 Or layout\setLayoutCount>#ANVIL_VK_MAX_BOUND_SETS : ProcedureReturn -1 : EndIf
+        layout\pSetLayouts=data+16
+        Protected pushRange.VkPushConstantRange
+        layout\pushConstantRangeCount=PeekL(data+48)
+        If layout\pushConstantRangeCount>1 : ProcedureReturn -1 : EndIf
+        If layout\pushConstantRangeCount
+          pushRange\stageFlags=PeekL(data+56) : pushRange\offset=PeekL(data+64) : pushRange\size=PeekL(data+72)
+          layout\pPushConstantRanges=@pushRange
+        EndIf
       EndIf
       rc=vkCreatePipelineLayout(token,@layout,0,@obj) : bytes=8
     Case 36 : vkDestroyPipelineLayout(token,PeekI(data),0)
@@ -224,7 +238,13 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 131 : vkCmdExecuteCommands(token,n,data)
     Case 49 : rc=vkEndCommandBuffer(token)
     Case 50 : vkCmdBindPipeline(token,PeekL(data),PeekI(data+8))
-    Case 51 : vkCmdBindDescriptorSets(token,PeekL(data),PeekI(data+8),PeekL(data+16),1,data+24,0,0)
+    Case 51
+      If n=4
+        vkCmdBindDescriptorSets(token,PeekL(data),PeekI(data+8),PeekL(data+16),1,data+24,0,0)
+      Else
+        If PeekI(data+24)<>n-4 : ProcedureReturn -1 : EndIf
+        vkCmdBindDescriptorSets(token,PeekL(data),PeekI(data+8),PeekL(data+16),n-4,data+32,0,0)
+      EndIf
     Case 52
       vkCmdDispatchIndirect(token,PeekI(data),PeekQ(data+8))
       PokeL(#CQ_REPORT+96,PeekL(#CQ_REPORT+96)+1)

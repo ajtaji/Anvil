@@ -106,6 +106,7 @@ EndProcedure
 #ANVIL_VK_MAX_COMMAND_BUFFERS = 32
 #ANVIL_VK_MAX_EVENTS = 16
 #ANVIL_VK_MAX_MIP_LEVELS = 13
+#ANVIL_VK_MAX_BOUND_SETS = 4
 
 ; Object-table room for sixteen separately owned sprite images and one
 ; replacement generation. This only raises handle ceilings. The backend
@@ -146,6 +147,7 @@ EndProcedure
 ; two are interchangeable at the fragment output and the picture is the
 ; only thing that tells them apart.
 #ANVIL_VK_UNIFORM_BYTES = 16
+#ANVIL_VK_FRAGMENT_UBO_BYTES = 64
 
 ; The alignment vkUpdateDescriptorSets requires of a uniform buffer's
 ; offset. It is reported as minUniformBufferOffsetAlignment and it is

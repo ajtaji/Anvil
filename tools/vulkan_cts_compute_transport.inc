@@ -72,9 +72,22 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice device, const VkP
         const VkAllocationCallbacks *allocator, VkPipelineLayout *out)
 {
     require(info && info->sType == VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO && !info->pNext &&
-            !allocator && out && info->setLayoutCount <= 1 && (!info->setLayoutCount || info->pSetLayouts) &&
+            !allocator && out && info->setLayoutCount <= 4 && (!info->setLayoutCount || info->pSetLayouts) &&
             info->pushConstantRangeCount <= 1 && (!info->pushConstantRangeCount || info->pPushConstantRanges),
             "unsupported pipeline layout");
+    if (info->setLayoutCount > 1) {
+        uint64_t words[10] = {info->flags, info->setLayoutCount};
+        for (uint32_t i = 0; i < info->setLayoutCount; ++i)
+            words[2 + i] = TOKEN(info->pSetLayouts[i]);
+        if (info->pushConstantRangeCount) {
+            const VkPushConstantRange *range = info->pPushConstantRanges;
+            words[6] = 1;
+            words[7] = range->stageFlags;
+            words[8] = range->offset;
+            words[9] = range->size;
+        }
+        return compute_call(CREATE_PIPE_LAYOUT, TOKEN(device), out, sizeof(*out), words, sizeof(words));
+    }
     if (info->pushConstantRangeCount) {
         const VkPushConstantRange *range = info->pPushConstantRanges;
         return compute_call(CREATE_PIPE_LAYOUT, TOKEN(device), out, sizeof(*out),
@@ -359,8 +372,15 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets(VkCommandBuffer cmd, VkPipeli
         const uint32_t *offsets)
 {
     (void)offsets;
-    require(n == 1 && sets && dynamics == 0, "unsupported descriptor binding");
-    compute_call(BIND_SET, TOKEN(cmd), NULL, 0, WORDS(point, TOKEN(layout), first, TOKEN(sets[0])));
+    require(n >= 1 && n <= 4 && sets && dynamics == 0, "unsupported descriptor binding");
+    if (n == 1) {
+        compute_call(BIND_SET, TOKEN(cmd), NULL, 0, WORDS(point, TOKEN(layout), first, TOKEN(sets[0])));
+    } else {
+        uint64_t words[8] = {point, TOKEN(layout), first, n};
+        for (uint32_t i = 0; i < n; ++i)
+            words[4 + i] = TOKEN(sets[i]);
+        compute_call(BIND_SET, TOKEN(cmd), NULL, 0, words, (4 + n) * sizeof(words[0]));
+    }
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdDispatch(VkCommandBuffer cmd, uint32_t x, uint32_t y, uint32_t z)

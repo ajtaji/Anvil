@@ -25,7 +25,14 @@ MUTANTS=(
  ('TMUT/TMUS reversed','#V3DQ_WADDR_TMUT, 1','#V3DQ_WADDR_TMUS, 1'),
  ('TLBU/TLB reversed','#V3DQ_WADDR_TLBU, 1','#V3DQ_WADDR_TLB, 1'),
  ('VPM wait omitted','If rc = 0 : rc = V3dQpuAdd0(#V3DQ_A_VPMWT, #V3DQ_WADDR_NOP, 1) : EndIf','If rc = 0 : rc = V3dQpuNop() : EndIf'),
- ('relaxed precision accepted','If *d\\kind = #ANVIL_IR_DEC_RELAXED_PRECISION','If *d\\kind = 99'),
+ ('relaxed precision refused',
+  '  ; interpolation and arithmetic at full precision.',
+  '  i = 0\n'
+  '  While i < *m\\decorationCount\n'
+  '    Protected *d.AvkIrDecoration = avkIrDecorationAt(*m, i)\n'
+  '    If *d\\kind = #ANVIL_IR_DEC_RELAXED_PRECISION : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *d\\sourceId, *d\\sourceOpcode, 3) : EndIf\n'
+  '    i = i + 1\n'
+  '  Wend\n'),
  ('FAdd replaced by integer OR','V3dQpuAdd2(#V3DQ_A_FADD, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_B','V3dQpuAdd2(#V3DQ_A_OR, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_B'),
  ('FMul replaced by SMul24','V3dQpuMul(#V3DQ_M_FMUL, first + k','V3dQpuMul(#V3DQ_M_SMUL24, first + k'),
  ('FAdd destination made magic','V3dQpuAdd2(#V3DQ_A_FADD, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_B','V3dQpuAdd2(#V3DQ_A_FADD, first + k, 1, #V3DQ_MUX_A, #V3DQ_MUX_B'),
@@ -106,6 +113,9 @@ def freeze_build_inputs(compiler):
   shutil.copy2(GATE,tests/GATE.name)
   shutil.copy2(MODULE,vulkan/MODULE.name)
   shutil.copy2(ROOT/'Anvil/Graphics/Vulkan/vk_ir.pbi',vulkan/'vk_ir.pbi')
+  qpu=snapshot/'Anvil/Graphics/V3D42'
+  qpu.mkdir()
+  shutil.copy2(ROOT/'Anvil/Graphics/V3D42/qpu_encode.pbi',qpu/'qpu_encode.pbi')
   shutil.copy2(ROOT/'RaspberryPi4/Lib/v3dqpu.pi4',lib/'v3dqpu.pi4')
   shutil.copytree(ROOT/'RaspberryPi4/Intrinsics',snapshot/'RaspberryPi4/Intrinsics')
   shutil.copytree(ROOT/'Boards',snapshot/'Boards')
@@ -331,7 +341,7 @@ def grade(c,r):
  if fails: bad.append(f'{fails} of {checks} emitted checks failed: '+','.join(str(i+1) for i in range(checks) if q(c,r+(256+i)*8)==0))
  return checks,bad+[f'__WORDS__={words}']
 def sourcecheck(text):
- need=('AnvilVkIrVerify(*m)','@avk42CodeScratch[0]','avk42RangesOverlap(','#ANVIL_IR_V3D42_TMU_VEC4','V3dQpuLastThrsw()','V3dQpuProgramEnd()','#ANVIL_IR_DEC_RELAXED_PRECISION','If *other\\variableId = *io\\variableId','#ANVIL_IR_OP_FADD','#ANVIL_IR_OP_FMUL')
+ need=('AnvilVkIrVerify(*m)','@avk42CodeScratch[0]','avk42RangesOverlap(','#ANVIL_IR_V3D42_TMU_VEC4','V3dQpuLastThrsw()','V3dQpuProgramEnd()','If *other\\variableId = *io\\variableId','#ANVIL_IR_OP_FADD','#ANVIL_IR_OP_FMUL')
  return [f'missing {x}' for x in need if x not in text]
 def runone(compiler,a64,suffix,snapshot,snapshot_hash,compiler_hash,module_bytes=None,runner=subprocess.run,execute_fn=execute):
  image,work=build(compiler,suffix,snapshot,snapshot_hash,compiler_hash,module_bytes,runner=runner)

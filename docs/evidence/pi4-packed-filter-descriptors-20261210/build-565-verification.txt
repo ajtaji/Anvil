@@ -1,0 +1,9 @@
+Physical Raspberry Pi 4, signed build 565
+build 565 date 20261210 time 015601
+Both Windows file catalogs were validated against the development signer and their images before writing the card.
+Signed build 564 is the verified rollback.
+Build 565 image bytes: 7370928
+Host image SHA-256: 6ffe1dfd9c94b75f954e5036fbc7cd706f134e91f8f06d61b7d2df0170393ac0
+KERNEL8.IMG read-back SHA-256: 6ffe1dfd9c94b75f954e5036fbc7cd706f134e91f8f06d61b7d2df0170393ac0
+Running monitor SHA-256: 6ffe1dfd9c94b75f954e5036fbc7cd706f134e91f8f06d61b7d2df0170393ac0
+Live image 00200000..009078AF; load stage 00A00000.

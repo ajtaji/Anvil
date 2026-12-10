@@ -1,0 +1,32 @@
+dEQP Core git-30a3335775b189e11279bd7bf3442e03be4e101b (0x30a33357) starting..
+  target implementation = 'Default'
+
+Test case 'dEQP-VK.texture.filtering.2d.formats.b10g11r11_ufloat.nearest'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.filtering.2d.formats.b10g11r11_ufloat.linear'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.filtering.2d.formats.e5b9g9r9_ufloat.nearest'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.filtering.2d.formats.e5b9g9r9_ufloat.linear'..
+  Pass (Pass)
+Anvil live query totals: 3460 requests, 8 format queries
+Anvil allocation calls: 48 allocations, 48 frees
+Anvil sampler calls: 16 creates, 16 destroys
+Anvil buffer calls: 36 creates, 36 destroys, 36 requirements, 36 binds
+Anvil compute calls: 32 shader modules, 0 pipelines, 0 indirect commands, 28 submits, 28 fence waits
+Anvil graphics pipeline creation: 16 submitted, 16 successful
+Anvil image calls: 8 uploads, 0 blits, 0 blit regions, 16 readbacks
+Anvil V3D frame completions: 20 bin, 20 render
+Anvil board image totals: 8 uploads, 0 blits, 0 regions, 16 readbacks, 28 submits, 0 CSD completions
+Anvil mapping calls: 36 maps, 36 unmaps, 1200 reads, 741 writes, 44 flushes, 16 invalidations
+
+DONE!
+
+Test run totals:
+  Passed:        4/4 (100.0%)
+  Failed:        0/4 (0.0%)
+  Not supported: 0/4 (0.0%)
+  Warnings:      0/4 (0.0%)

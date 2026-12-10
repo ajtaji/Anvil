@@ -97,6 +97,7 @@ Global Dim avkShColourSrc.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShColourIdx.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShPush.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShUniform.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+Global Dim avkShUniformBytes.i[#ANVIL_VK_MAX_SHADER_MODULES+1]
 Global Dim avkShUniformSet.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShUniformBinding.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSample.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
@@ -117,10 +118,10 @@ Global Dim avkLayGen.i[#ANVIL_VK_MAX_LAYOUTS + 1]
 Global Dim avkLayDev.i[#ANVIL_VK_MAX_LAYOUTS + 1]
 Global Dim avkLayPushBytes.i[#ANVIL_VK_MAX_LAYOUTS + 1]
 Global Dim avkLaySetCount.i[#ANVIL_VK_MAX_LAYOUTS + 1]
-Global Dim avkLayBindingCount.i[#ANVIL_VK_MAX_LAYOUTS + 1]
-Global Dim avkLayBindingType.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkLayBindingStages.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkLayBindingImmutableSampler.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkLayBindingCount.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkLayBindingType.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkLayBindingStages.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkLayBindingImmutableSampler.i[(#ANVIL_VK_MAX_LAYOUTS + 1) * #ANVIL_VK_MAX_SET_BINDINGS * #ANVIL_VK_MAX_BOUND_SETS]
 
 Global Dim avkRpLive.a[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpGen.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
@@ -241,10 +242,10 @@ Global Dim avkPipeComputeIr.AvkComputeIr[#ANVIL_VK_MAX_PIPELINES + 1]
 ; reused before an already-created pipeline is submitted.
 Global Dim avkPipePushBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeSetCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeBindingCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeBindingType.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkPipeBindingStages.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkPipeBindingImmutableSampler.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
+Global Dim avkPipeBindingCount.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkPipeBindingType.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkPipeBindingStages.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkPipeBindingImmutableSampler.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_SET_BINDINGS * #ANVIL_VK_MAX_BOUND_SETS]
 Global Dim avkPipeSubpass.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeRp.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -265,6 +266,9 @@ Global Dim avkPipeUsesUniform.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeUsesSample.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeUsesVarying.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeUniformBinding.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeUniformBytes.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeUniformSet.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkPipeSampleSet.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeSampleBinding.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeSampleCoord.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewX.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -351,6 +355,7 @@ Global avkRenderClearLoadColor.i = 0
 ; repeated in the ledger so aliases increment and decrement additively.
 Global Dim avkFlightPipe.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightSet.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+Global Dim avkFlightSampleSet.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightFb.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightRp.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightTargetView.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
@@ -1111,28 +1116,6 @@ Procedure.i avkShIrMemberDecoration(*m.AvkIrModule, id.i, member.i, kind.i)
   ProcedureReturn -1
 EndProcedure
 
-Procedure.i avkShIrBlockSelectionValid(*m.AvkIrModule, variableId.i, member.i)
-  Define *v.AvkIrVariable = avkIrFindVariable(*m, variableId)
-  Define *pointer.AvkIrType
-  Define *block.AvkIrType
-  Define *memberType.AvkIrType
-  Define *scalar.AvkIrType
-  Define typeId.i
-  If *v = 0 Or member <> 0 : ProcedureReturn 0 : EndIf
-  *pointer = avkIrFindType(*m, *v\pointerType)
-  If *pointer = 0 Or *pointer\kind <> #ANVIL_IR_TYPE_POINTER : ProcedureReturn 0 : EndIf
-  *block = avkIrFindType(*m, *pointer\pointeeType)
-  If *block = 0 Or *block\kind <> #ANVIL_IR_TYPE_STRUCT Or *block\memberCount < 1 : ProcedureReturn 0 : EndIf
-  If avkShIrDecoration(*m, *block\sourceId, #ANVIL_IR_DEC_BLOCK) < 0 : ProcedureReturn 0 : EndIf
-  If avkShIrMemberDecoration(*m, *block\sourceId, 0, #ANVIL_IR_DEC_OFFSET) <> 0 : ProcedureReturn 0 : EndIf
-  typeId = avkIrMemberType(*block, 0)
-  *memberType = avkIrFindType(*m, typeId)
-  If *memberType = 0 Or *memberType\kind <> #ANVIL_IR_TYPE_VECTOR Or *memberType\componentCount <> 4 : ProcedureReturn 0 : EndIf
-  *scalar = avkIrFindType(*m, *memberType\componentType)
-  If *scalar = 0 Or *scalar\kind <> #ANVIL_IR_TYPE_FLOAT Or *scalar\width <> 32 : ProcedureReturn 0 : EndIf
-  ProcedureReturn 1
-EndProcedure
-
 Procedure.i avkShIrComponents(*m.AvkIrModule, variableId.i)
   Define *v.AvkIrVariable = avkIrFindVariable(*m, variableId)
   Define *p.AvkIrType
@@ -1224,6 +1207,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   avkShColourIdx[slot] = -1
   avkShPush[slot] = 0
   avkShUniform[slot] = 0
+  avkShUniformBytes[slot]=0
   avkShUniformSet[slot] = -1
   avkShUniformBinding[slot] = -1
   avkShSample[slot] = 0
@@ -1307,10 +1291,12 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
       If avkShIrPointerSelection(*m, *n\operand0, @variableId, @member) <> 0
         *v = avkIrFindVariable(*m, variableId)
         If *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT
-          If avkShIrBlockSelectionValid(*m, variableId, member) = 0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+          If member<>0 Or avkIrBlockVec4Offset(*m,variableId,member)<>0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
           avkShPush[slot] = 1
         ElseIf *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_UNIFORM
-          If avkShIrBlockSelectionValid(*m, variableId, member) = 0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+          Define offset.i=avkIrBlockVec4Offset(*m,variableId,member)
+          If offset<0 Or offset>#ANVIL_VK_FRAGMENT_UBO_BYTES-16 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+          If avkShUniformBytes[slot]<offset+16 : avkShUniformBytes[slot]=offset+16 : EndIf
           avkShUniform[slot] = 1
           avkShUniformSet[slot] = avkShIrDecoration(*m, variableId, #ANVIL_IR_DEC_DESCRIPTOR_SET)
           avkShUniformBinding[slot] = avkShIrDecoration(*m, variableId, #ANVIL_IR_DEC_BINDING)
@@ -1541,6 +1527,14 @@ EndProcedure
 ; ======================================================================
 ;  PIPELINE LAYOUT
 ; ======================================================================
+Procedure.i avkLayoutSetIndex(layout.i,setNumber.i)
+  ProcedureReturn layout+setNumber*(#ANVIL_VK_MAX_LAYOUTS+1)
+EndProcedure
+
+Procedure.i avkPipelineSetIndex(pipe.i,setNumber.i)
+  ProcedureReturn pipe+setNumber*(#ANVIL_VK_MAX_PIPELINES+1)
+EndProcedure
+
 Procedure.i AnvilVkPipelineLayoutCreate(device.i, setCount.i, *setLayouts, pushCount.i, *ranges.VkPushConstantRange, *out)
   Define d.i
   Define s.i
@@ -1552,19 +1546,18 @@ Procedure.i AnvilVkPipelineLayoutCreate(device.i, setCount.i, *setLayouts, pushC
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  dsl = 0
-  If setCount < 0 Or setCount > 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreatePipelineLayout was given more than one descriptor set layout (Anvil code -20005, unsupported layout); vkCmdBindDescriptorSets binds one set here and its index is zero, so a second set layout would declare bindings nothing could ever supply.")
+  Define n.i,schema.i
+  If setCount<0 Or setCount>#ANVIL_VK_MAX_BOUND_SETS
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The pipeline layout exceeds the bound descriptor set limit.")
   EndIf
-  If setCount = 1
-    If *setLayouts = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    dsl = PeekI(*setLayouts)
-    bindingCount = AnvilVkSetLayoutBindingCountOf(dsl)
-    If bindingCount < 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-    If AnvilVkSetLayoutDeviceSlotOf(dsl) <> d
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreatePipelineLayout was given a descriptor set layout from a different VkDevice (Anvil code -20003, wrong parent); no pipeline layout was created.")
+  If setCount And *setLayouts=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  For n=0 To setCount-1
+    dsl=PeekI(*setLayouts+n*8)
+    If AnvilVkSetLayoutBindingCountOf(dsl)<0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    If AnvilVkSetLayoutDeviceSlotOf(dsl)<>d
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER,"A descriptor set layout belongs to another device.")
     EndIf
-  EndIf
+  Next
   bytes = 0
   If pushCount > 1
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreatePipelineLayout was given more than one push constant range (Anvil code -20005, unsupported layout); this slice carries one range, in the fragment stage, at offset zero.")
@@ -1586,19 +1579,18 @@ Procedure.i AnvilVkPipelineLayoutCreate(device.i, setCount.i, *setLayouts, pushC
   avkLayDev[s] = d
   avkLayPushBytes[s] = bytes
   avkLaySetCount[s] = setCount
-  avkLayBindingCount[s] = bindingCount
-  k = 0
-  While k < #ANVIL_VK_MAX_SET_BINDINGS
-    avkLayBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = -1
-    avkLayBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
-    avkLayBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = 0
-    If k < bindingCount
-      avkLayBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = AnvilVkSetLayoutBindingTypeOf(dsl, k)
-      avkLayBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = AnvilVkSetLayoutBindingStagesOf(dsl, k)
-      avkLayBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkDslImmutableSampler[(avkDslSlot(dsl) * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    EndIf
-    k = k + 1
-  Wend
+  avkLayBindingCount[s]=0
+  For n=0 To setCount-1
+    dsl=PeekI(*setLayouts+n*8)
+    bindingCount=AnvilVkSetLayoutBindingCountOf(dsl)
+    schema=avkLayoutSetIndex(s,n)
+    avkLayBindingCount[schema]=bindingCount
+    For k=0 To bindingCount-1
+      avkLayBindingType[schema*#ANVIL_VK_MAX_SET_BINDINGS+k]=AnvilVkSetLayoutBindingTypeOf(dsl,k)
+      avkLayBindingStages[schema*#ANVIL_VK_MAX_SET_BINDINGS+k]=AnvilVkSetLayoutBindingStagesOf(dsl,k)
+      avkLayBindingImmutableSampler[schema*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkDslImmutableSampler[avkDslSlot(dsl)*#ANVIL_VK_MAX_SET_BINDINGS+k]
+    Next
+  Next
   avkLayLive[s] = 1
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_PIPELINE_LAYOUT, s, avkLayGen[s]))
   ProcedureReturn #VK_SUCCESS
@@ -1622,8 +1614,10 @@ Procedure AnvilVkPipelineLayoutDestroy(device.i, layout.i)
   avkLayLive[s] = 0
 EndProcedure
 
-Procedure.i avkLayHasBinding(lay.i, binding.i, descriptorType.i)
+Procedure.i avkLayHasBinding(lay.i,setNumber.i,binding.i,descriptorType.i)
   If lay < 1 Or lay > #ANVIL_VK_MAX_LAYOUTS Or avkLayLive[lay] = 0 : ProcedureReturn 0 : EndIf
+  If setNumber<0 Or setNumber>=avkLaySetCount[lay] : ProcedureReturn 0 : EndIf
+  lay=avkLayoutSetIndex(lay,setNumber)
   If binding < 0 Or binding >= avkLayBindingCount[lay] : ProcedureReturn 0 : EndIf
   If avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + binding] <> descriptorType : ProcedureReturn 0 : EndIf
   If (avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + binding] & #VK_SHADER_STAGE_FRAGMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
@@ -1643,16 +1637,41 @@ Procedure.i avkSetMatchesLayout(set.i, lay.i)
   ProcedureReturn 1
 EndProcedure
 
-Procedure.i avkCbMatchesPipe(c.i, p.i)
-  Define k.i
-  If avkCbDescSetCount[c] <> avkPipeSetCount[p] Or avkCbDescBindingCount[c] <> avkPipeBindingCount[p] Or avkCbDescPushBytes[c] <> avkPipePushBytes[p] : ProcedureReturn 0 : EndIf
-  k = 0
-  While k < avkPipeBindingCount[p]
-    If avkCbDescType[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkPipeBindingType[(p * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
-    If avkCbDescStages[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkPipeBindingStages[(p * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
-    If avkCbDescImmutableSampler[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] <> avkPipeBindingImmutableSampler[(p * #ANVIL_VK_MAX_SET_BINDINGS) + k] : ProcedureReturn 0 : EndIf
-    k = k + 1
-  Wend
+Procedure.i avkCbMatchesLayoutPrefix(bound.i,lay.i,last.i)
+  Define n.i,k.i,record.i,expected.i
+  If last>=avkCbDescSetCount[bound] Or last>=avkLaySetCount[lay] Or avkCbDescPushBytes[bound]<>avkLayPushBytes[lay] : ProcedureReturn 0 : EndIf
+  For n=0 To last
+    record=bound+n*#ANVIL_VK_CB_SET_SLOTS
+    expected=avkLayoutSetIndex(lay,n)
+    If avkCbDescBindingCount[record]<>avkLayBindingCount[expected] : ProcedureReturn 0 : EndIf
+    For k=0 To avkLayBindingCount[expected]-1
+      If avkCbDescType[record*#ANVIL_VK_MAX_SET_BINDINGS+k]<>avkLayBindingType[expected*#ANVIL_VK_MAX_SET_BINDINGS+k] : ProcedureReturn 0 : EndIf
+      If avkCbDescStages[record*#ANVIL_VK_MAX_SET_BINDINGS+k]<>avkLayBindingStages[expected*#ANVIL_VK_MAX_SET_BINDINGS+k] : ProcedureReturn 0 : EndIf
+      If avkCbDescImmutableSampler[record*#ANVIL_VK_MAX_SET_BINDINGS+k]<>avkLayBindingImmutableSampler[expected*#ANVIL_VK_MAX_SET_BINDINGS+k] : ProcedureReturn 0 : EndIf
+    Next
+  Next
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i avkCbMatchesPipeSet(c.i,p.i,setNumber.i)
+  Define n.i,k.i,bound.i=avkGraphicsSetSlot(c,setNumber),record.i,expected.i
+  If avkCbDescSet[bound]=0 Or avkCbDescPushBytes[bound]<>avkPipePushBytes[p] : ProcedureReturn 0 : EndIf
+  For n=0 To setNumber
+    record=bound+n*#ANVIL_VK_CB_SET_SLOTS
+    expected=avkPipelineSetIndex(p,n)
+    If avkCbDescBindingCount[record]<>avkPipeBindingCount[expected] : ProcedureReturn 0 : EndIf
+    For k=0 To avkPipeBindingCount[expected]-1
+      If avkCbDescType[record*#ANVIL_VK_MAX_SET_BINDINGS+k]<>avkPipeBindingType[expected*#ANVIL_VK_MAX_SET_BINDINGS+k] : ProcedureReturn 0 : EndIf
+      If avkCbDescStages[record*#ANVIL_VK_MAX_SET_BINDINGS+k]<>avkPipeBindingStages[expected*#ANVIL_VK_MAX_SET_BINDINGS+k] : ProcedureReturn 0 : EndIf
+      If avkCbDescImmutableSampler[record*#ANVIL_VK_MAX_SET_BINDINGS+k]<>avkPipeBindingImmutableSampler[expected*#ANVIL_VK_MAX_SET_BINDINGS+k] : ProcedureReturn 0 : EndIf
+    Next
+  Next
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i avkCbMatchesPipe(c.i,p.i)
+  If avkPipeUsesUniform[p] And avkCbMatchesPipeSet(c,p,avkPipeUniformSet[p])=0 : ProcedureReturn 0 : EndIf
+  If avkPipeUsesSample[p] And avkCbMatchesPipeSet(c,p,avkPipeSampleSet[p])=0 : ProcedureReturn 0 : EndIf
   ProcedureReturn 1
 EndProcedure
 
@@ -3163,33 +3182,11 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     If avkShUsesVarying[fs] <> 0 And avkShOutCount[vs] < 1
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that interpolates a varying its vertex shader never writes (Anvil code -20001, interface mismatch); the vertex stage must write the Location the fragment stage reads.")
     EndIf
-    ; THE DESCRIPTOR INTERFACE. A fragment shader that reads a uniform
-    ; block named a set and a binding in its own SPIR-V; the pipeline
-    ; layout has to declare a descriptor set layout that actually has a
-    ; uniform buffer there, in the fragment stage. This is the one place
-    ; the module and the layout are both in view, and a mismatch caught
-    ; anywhere later is a draw reading an address nothing wrote.
-    If avkShUniform[fs] <> 0
-      If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that reads a uniform block through a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); create a VkDescriptorSetLayout with a VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER binding at the fragment stage and name it in VkPipelineLayoutCreateInfo.")
-      EndIf
-      If avkShUniformSet[fs] <> 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose uniform block is at a descriptor set other than zero (Anvil code -20001, layout mismatch); one set is bound here and its index is zero.")
-      EndIf
-      If avkLayHasBinding(lay, avkShUniformBinding[fs], #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose uniform block names a binding its pipeline layout's descriptor set layout does not declare as a fragment-stage uniform buffer (Anvil code -20001, layout mismatch); the Binding decoration in the SPIR-V and the binding number in VkDescriptorSetLayoutBinding are the same number and they must agree.")
-      EndIf
+    If avkShUniform[fs] And avkLayHasBinding(lay,avkShUniformSet[fs],avkShUniformBinding[fs],#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The pipeline layout lacks the fragment shader's uniform descriptor.")
     EndIf
-    If avkShSample[fs] <> 0
-      If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that samples an image through a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); create a VkDescriptorSetLayout with a VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER binding at the fragment stage and name it in VkPipelineLayoutCreateInfo.")
-      EndIf
-      If avkShSampleSet[fs] <> 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image is at a descriptor set other than zero (Anvil code -20001, layout mismatch); one set is bound here and its index is zero.")
-      EndIf
-      If avkLayHasBinding(lay, avkShSampleBinding[fs], #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader whose sampled image names a binding its pipeline layout does not declare as a fragment-stage combined image sampler (Anvil code -20001, layout mismatch); the Binding decoration in SPIR-V and the descriptor-set-layout binding must agree.")
-      EndIf
+    If avkShSample[fs] And avkLayHasBinding(lay,avkShSampleSet[fs],avkShSampleBinding[fs],#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The pipeline layout lacks the fragment shader's combined image sampler.")
     EndIf
 
   EndIf
@@ -3203,14 +3200,17 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeDev[s] = d
   avkPipePushBytes[s] = avkLayPushBytes[lay]
   avkPipeSetCount[s] = avkLaySetCount[lay]
-  avkPipeBindingCount[s] = avkLayBindingCount[lay]
-  k = 0
-  While k < #ANVIL_VK_MAX_SET_BINDINGS
-    avkPipeBindingType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    avkPipeBindingStages[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    avkPipeBindingImmutableSampler[(s * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    k = k + 1
-  Wend
+  Define setNumber.i,layoutSchema.i,pipeSchema.i
+  For setNumber=0 To avkLaySetCount[lay]-1
+    layoutSchema=avkLayoutSetIndex(lay,setNumber)
+    pipeSchema=avkPipelineSetIndex(s,setNumber)
+    avkPipeBindingCount[pipeSchema]=avkLayBindingCount[layoutSchema]
+    For k=0 To avkLayBindingCount[layoutSchema]-1
+      avkPipeBindingType[pipeSchema*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkLayBindingType[layoutSchema*#ANVIL_VK_MAX_SET_BINDINGS+k]
+      avkPipeBindingStages[pipeSchema*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkLayBindingStages[layoutSchema*#ANVIL_VK_MAX_SET_BINDINGS+k]
+      avkPipeBindingImmutableSampler[pipeSchema*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkLayBindingImmutableSampler[layoutSchema*#ANVIL_VK_MAX_SET_BINDINGS+k]
+    Next
+  Next
   avkPipeSubpass[s] = *ci\subpass & $FFFFFFFF
   avkPipeRp[s] = rp
   avkRenderPassSignatureCopy(@avkPipeSignature[s], @avkRpSignature[rp])
@@ -3230,10 +3230,12 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeColourIdx[s] = avkShColourIdx[fs]
   avkPipeUsesPush[s] = avkShPush[fs]
   avkPipeUsesUniform[s] = avkShUniform[fs]
+  avkPipeUniformBytes[s]=avkShUniformBytes[fs]
   avkPipeUsesSample[s] = avkShSample[fs]
   avkPipeUsesVarying[s] = avkShUsesVarying[fs]
   avkPipeUniformBinding[s] = avkShUniformBinding[fs]
   avkPipeSampleBinding[s] = avkShSampleBinding[fs]
+  avkPipeUniformSet[s]=avkShUniformSet[fs] : avkPipeSampleSet[s]=avkShSampleSet[fs]
   avkPipeSampleCoord[s] = avkShSampleCoord[fs]
   avkPipeSampleMask[s] = sampleMask
   avkPipeRasterSamples[s] = rasterSamples
@@ -3550,6 +3552,11 @@ EndProcedure
 Procedure.i AnvilVkPipelineUsesUniformBuffer(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeUsesUniform[pipe]
+EndProcedure
+
+Procedure.i AnvilVkPipelineUniformReadBytes(pipe.i)
+  If pipe<1 Or pipe>#ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeUniformBytes[pipe]
 EndProcedure
 
 Procedure.i AnvilVkPipelineUsesSampledImage(pipe.i)
@@ -4299,71 +4306,71 @@ Procedure AnvilVkCmdBindVertexBuffer(commandBuffer.i, binding.i, buffer.i, offse
   avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + binding] = offset
 EndProcedure
 
-; vkCmdBindDescriptorSets. One set, at index zero, through the layout the
-; pipeline was created with, and no dynamic offsets.
-Procedure AnvilVkCmdBindDescriptorSet(commandBuffer.i, bindPoint.i, layout.i, firstSet.i, set.i, dynamicCount.i)
-  Define c.i
-  Define lay.i
-  Define d.i
-  Define k.i
-  c = avkCmdSlot(commandBuffer)
-  If c = 0
-    avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdBindDescriptorSets was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
-    ProcedureReturn
+; Graphics descriptor bindings retain the compatibility prefix from the bind layout.
+Procedure AnvilVkCmdBindGraphicsDescriptorSets(commandBuffer.i,bindPoint.i,layout.i,firstSet.i,count.i,*sets,dynamicCount.i)
+  Define c.i=avkCmdSlot(commandBuffer),lay.i=avkLaySlot(layout),d.i
+  Define n.i,k.i,lower.i,upper.i,handle.i,bound.i,record.i,expected.i
+  If c=0
+    avkFault(#ANVIL_VK_ERR_HANDLE,"Descriptor binding requires a live command buffer.") : ProcedureReturn
   EndIf
-  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdBindDescriptorSets was called on a command buffer that is not recording (Anvil code -20004, wrong command buffer state); call vkBeginCommandBuffer first.")
-    ProcedureReturn
+  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING
+    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Descriptor binding requires a recording command buffer.") : ProcedureReturn
   EndIf
-  If bindPoint <> #VK_PIPELINE_BIND_POINT_GRAPHICS
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was given a bind point that is not VK_PIPELINE_BIND_POINT_GRAPHICS (Anvil code -20005, unsupported bind point); there is no compute pipeline in this implementation.")
-    ProcedureReturn
+  If bindPoint<>#VK_PIPELINE_BIND_POINT_GRAPHICS Or dynamicCount<>0
+    avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"This descriptor binding path requires graphics and zero dynamic offsets.") : ProcedureReturn
   EndIf
-  If firstSet <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was asked to bind a set at an index other than zero (Anvil code -20005, unsupported set index); a pipeline layout here declares one descriptor set layout and its index is zero.")
-    ProcedureReturn
+  d=avkPoolDev[avkCmdPool[c]]
+  If lay=0
+    avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"Descriptor binding requires a live pipeline layout.") : ProcedureReturn
   EndIf
-  If dynamicCount <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was given dynamic offsets (Anvil code -20005, dynamic descriptors not implemented); the dynamic descriptor types are refused where a set layout is created, so there is nothing here for an offset to apply to.")
-    ProcedureReturn
+  If avkLayDev[lay]<>d
+    avkCbFail(c,#ANVIL_VK_ERR_OWNER,"The pipeline layout belongs to another device.") : ProcedureReturn
   EndIf
-  lay = avkLaySlot(layout)
-  If lay = 0
-    avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBindDescriptorSets was given a VkPipelineLayout handle that is not live (Anvil code -20002, stale or foreign handle); the command buffer is now invalid and vkEndCommandBuffer will say so.")
-    ProcedureReturn
+  If firstSet<0 Or count<1 Or count>avkLaySetCount[lay]-firstSet Or *sets=0
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The descriptor set range exceeds the pipeline layout.") : ProcedureReturn
   EndIf
-  d = avkPoolDev[avkCmdPool[c]]
-  If avkLayDev[lay] <> d
-    avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindDescriptorSets was given a pipeline layout from a different VkDevice from the command buffer (Anvil code -20003, wrong parent); no descriptor binding state was changed.")
-    ProcedureReturn
-  EndIf
-  If avkLaySetCount[lay] <> 1 Or avkLayBindingCount[lay] = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindDescriptorSets was given a pipeline layout that declares no descriptor set layout (Anvil code -20001, layout mismatch); a set can only be bound through a layout that says what set zero is.")
-    ProcedureReturn
-  EndIf
-  If AnvilVkDescriptorSetDeviceSlot(set) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBindDescriptorSets was given a VkDescriptorSet handle that is not live (Anvil code -20002, stale or foreign handle); the command buffer is now invalid and vkEndCommandBuffer will say so.")
-    ProcedureReturn
-  EndIf
-  If AnvilVkDescriptorSetDeviceSlot(set) <> d
-    avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindDescriptorSets was given a descriptor set from a different VkDevice from the command buffer and pipeline layout (Anvil code -20003, wrong parent); no descriptor binding state was changed.")
-    ProcedureReturn
-  EndIf
-  If avkSetMatchesLayout(set, lay) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindDescriptorSets was given a descriptor set whose immutable binding schema is incompatible with the pipeline layout (Anvil code -20001, incompatible descriptor set); binding types, stages and binding count must match, but the source layout handles need not be identical.")
-    ProcedureReturn
-  EndIf
-  avkCbDescSet[c] = set
-  avkCbDescSetCount[c] = avkLaySetCount[lay]
-  avkCbDescBindingCount[c] = avkLayBindingCount[lay]
-  avkCbDescPushBytes[c] = avkLayPushBytes[lay]
-  k = 0
-  While k < #ANVIL_VK_MAX_SET_BINDINGS
-    avkCbDescType[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingType[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    avkCbDescStages[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingStages[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    avkCbDescImmutableSampler[(c * #ANVIL_VK_MAX_SET_BINDINGS) + k] = avkLayBindingImmutableSampler[(lay * #ANVIL_VK_MAX_SET_BINDINGS) + k]
-    k = k + 1
-  Wend
+  For n=firstSet To firstSet+count-1
+    handle=PeekI(*sets+(n-firstSet)*8)
+    Define owner.i=AnvilVkDescriptorSetDeviceSlot(handle)
+    If owner=0
+      avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"The descriptor set handle is stale.") : ProcedureReturn
+    EndIf
+    If owner<>d
+      avkCbFail(c,#ANVIL_VK_ERR_OWNER,"The descriptor set belongs to another device.") : ProcedureReturn
+    EndIf
+    If avkSetMatchesLayout(handle,avkLayoutSetIndex(lay,n))=0
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The descriptor set's schema is incompatible with the pipeline layout.") : ProcedureReturn
+    EndIf
+  Next
+  For lower=0 To firstSet-1
+    bound=avkGraphicsSetSlot(c,lower)
+    If avkCbDescSet[bound] And avkCbMatchesLayoutPrefix(bound,lay,lower)=0 : avkCbDescSet[bound]=0 : EndIf
+  Next
+  For n=firstSet To firstSet+count-1
+    bound=avkGraphicsSetSlot(c,n)
+    If avkCbDescSet[bound] And avkCbMatchesLayoutPrefix(bound,lay,n)=0
+      For upper=n+1 To #ANVIL_VK_MAX_BOUND_SETS-1
+        avkCbDescSet[avkGraphicsSetSlot(c,upper)]=0
+      Next
+    EndIf
+    avkCbDescSet[bound]=PeekI(*sets+(n-firstSet)*8)
+    avkCbDescSetCount[bound]=avkLaySetCount[lay]
+    avkCbDescPushBytes[bound]=avkLayPushBytes[lay]
+    For lower=0 To n
+      record=bound+lower*#ANVIL_VK_CB_SET_SLOTS
+      expected=avkLayoutSetIndex(lay,lower)
+      avkCbDescBindingCount[record]=avkLayBindingCount[expected]
+      For k=0 To avkLayBindingCount[expected]-1
+        avkCbDescType[record*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkLayBindingType[expected*#ANVIL_VK_MAX_SET_BINDINGS+k]
+        avkCbDescStages[record*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkLayBindingStages[expected*#ANVIL_VK_MAX_SET_BINDINGS+k]
+        avkCbDescImmutableSampler[record*#ANVIL_VK_MAX_SET_BINDINGS+k]=avkLayBindingImmutableSampler[expected*#ANVIL_VK_MAX_SET_BINDINGS+k]
+      Next
+    Next
+  Next
+EndProcedure
+
+Procedure AnvilVkCmdBindDescriptorSet(commandBuffer.i,bindPoint.i,layout.i,firstSet.i,set.i,dynamicCount.i)
+  AnvilVkCmdBindGraphicsDescriptorSets(commandBuffer,bindPoint,layout,firstSet,1,@set,dynamicCount)
 EndProcedure
 
 Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offset.i, size.i, *values)
@@ -4585,7 +4592,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
   ; named: no set bound at all, a set bound through the wrong layout,
   ; and a set whose binding vkUpdateDescriptorSets never filled.
   If avkPipeUsesUniform[p] <> 0
-    If avkCbDescSet[c] = 0
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])] = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a pipeline whose fragment shader reads a uniform buffer, and no descriptor set was bound (Anvil code -20004, no descriptor set bound); call vkCmdBindDescriptorSets before the draw, because the set is what says which buffer the shader reads.")
       ProcedureReturn
     EndIf
@@ -4593,17 +4600,17 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with descriptor state whose immutable set and push-range compatibility signature differs from the pipeline's (Anvil code -20001, incompatible layout); rebind through a compatible pipeline layout.")
       ProcedureReturn
     EndIf
-    If AnvilVkDescriptorSetAddress(avkCbDescSet[c], avkPipeUniformBinding[p]) = 0
+    If AnvilVkDescriptorSetAddress(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p]) = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a descriptor set whose binding has no buffer written into it, or whose buffer has since been destroyed (Anvil code -20004, descriptor not written); call vkUpdateDescriptorSets for the binding the fragment shader's Binding decoration names.")
       ProcedureReturn
     EndIf
-    If avkDevRobustBuffers[avkPipeDev[p]] = 0 And AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with a descriptor whose range is shorter than the sixteen-byte block the fragment shader reads (Anvil code -20001, range too short); the block is one four-component colour.")
+    If avkDevRobustBuffers[avkPipeDev[p]] = 0 And AnvilVkDescriptorSetRange(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p]) < avkPipeUniformBytes[p]
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with a descriptor whose range is shorter than the fragment shader's live uniform reads (Anvil code -20001, range too short).")
       ProcedureReturn
     EndIf
   EndIf
   If avkPipeUsesSample[p] <> 0
-    If avkCbDescSet[c] = 0
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a pipeline whose fragment shader samples an image, and no descriptor set was bound (Anvil code -20004, no descriptor set bound); bind the set that owns the combined image sampler before the draw.")
       ProcedureReturn
     EndIf
@@ -4611,7 +4618,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with sampled descriptor state whose immutable set and push-range compatibility signature differs from the pipeline's (Anvil code -20001, incompatible layout); rebind through a compatible pipeline layout.")
       ProcedureReturn
     EndIf
-    If AnvilVkDescriptorSetSampledImage(avkCbDescSet[c], avkPipeSampleBinding[p], @avkSampleStage) = 0
+    If AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a combined image sampler that is unwritten, stale, unbound or no longer in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (Anvil code -20004, sampled descriptor not ready); update the binding and transition the live sampled image before drawing.")
       ProcedureReturn
     EndIf
@@ -4834,17 +4841,17 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     ProcedureReturn
   EndIf
   If avkPipeUsesUniform[p] <> 0
-    If avkCbDescSet[c] = 0 Or avkCbMatchesPipe(c, p) = 0 Or AnvilVkDescriptorSetAddress(avkCbDescSet[c], avkPipeUniformBinding[p]) = 0
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])] = 0 Or avkCbMatchesPipe(c, p) = 0 Or AnvilVkDescriptorSetAddress(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p]) = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed has no compatible written uniform descriptor (Anvil code -20004, descriptor not ready); bind and update the pipeline's set.")
       ProcedureReturn
     EndIf
-    If avkDevRobustBuffers[avkPipeDev[p]] = 0 And AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
+    If avkDevRobustBuffers[avkPipeDev[p]] = 0 And AnvilVkDescriptorSetRange(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p]) < avkPipeUniformBytes[p]
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed has a uniform descriptor shorter than the block its shader reads (Anvil code -20001, range too short); update it with at least sixteen bytes.")
       ProcedureReturn
     EndIf
   EndIf
   If avkPipeUsesSample[p] <> 0
-    If avkCbDescSet[c] = 0 Or avkCbMatchesPipe(c, p) = 0 Or AnvilVkDescriptorSetSampledImage(avkCbDescSet[c], avkPipeSampleBinding[p], @avkSampleStage) = 0
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 Or avkCbMatchesPipe(c, p) = 0 Or AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed has no compatible ready sampled-image descriptor (Anvil code -20004, sampled descriptor not ready); bind a live sampled image in SHADER_READ_ONLY_OPTIMAL.")
       ProcedureReturn
     EndIf
@@ -5000,16 +5007,16 @@ CompilerIf 0
 ; retain and the release cannot ever disagree about which buffer it was.
 Procedure.i avkDrawUniformBuffer(c.i, p.i)
   If avkPipeUsesUniform[p] = 0 : ProcedureReturn 0 : EndIf
-  If avkCbDescSet[c] = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn AnvilVkDescriptorSetBuffer(avkCbDescSet[c], avkPipeUniformBinding[p])
+  If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])] = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn AnvilVkDescriptorSetBuffer(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p])
 EndProcedure
 
 ; The VkImage this draw's combined sampler names, or 0. As with the uniform
 ; helper, retain and release share this one owner lookup so they cannot drift.
 Procedure.i avkDrawSampleImage(c.i, p.i)
   If avkPipeUsesSample[p] = 0 : ProcedureReturn 0 : EndIf
-  If avkCbDescSet[c] = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn AnvilVkDescriptorSetSampledImageHandle(avkCbDescSet[c], avkPipeSampleBinding[p])
+  If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn AnvilVkDescriptorSetSampledImageHandle(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p])
 EndProcedure
 
 ; The render-target view belongs to the submission flight, not specifically
@@ -5079,10 +5086,10 @@ Procedure avkDrawRetain(c.i)
     avkMemInFlight[avkImgMemSlot[img]] = avkMemInFlight[avkImgMemSlot[img]] + 1
   EndIf
   If avkPipeUsesSample[p] <> 0
-    sampler = AnvilVkDescriptorSetSamplerHandle(avkCbDescSet[c], avkPipeSampleBinding[p])
+    sampler = AnvilVkDescriptorSetSamplerHandle(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p])
     samp = avkSamplerSlot(sampler)
     If samp <> 0 : avkSampInFlight[samp] = avkSampInFlight[samp] + 1 : EndIf
-    view = AnvilVkDescriptorSetImageViewHandle(avkCbDescSet[c], avkPipeSampleBinding[p])
+    view = AnvilVkDescriptorSetImageViewHandle(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p])
     iv = avkIvSlot(view)
     If iv <> 0 : avkIvInFlight[iv] = avkIvInFlight[iv] + 1 : EndIf
   EndIf
@@ -5132,10 +5139,10 @@ Procedure avkDrawRelease(c.i)
     EndIf
   EndIf
   If avkPipeUsesSample[p] <> 0
-    sampler = AnvilVkDescriptorSetSamplerHandle(avkCbDescSet[c], avkPipeSampleBinding[p])
+    sampler = AnvilVkDescriptorSetSamplerHandle(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p])
     samp = avkSamplerSlot(sampler)
     If samp <> 0 And avkSampInFlight[samp] > 0 : avkSampInFlight[samp] = avkSampInFlight[samp] - 1 : EndIf
-    view = AnvilVkDescriptorSetImageViewHandle(avkCbDescSet[c], avkPipeSampleBinding[p])
+    view = AnvilVkDescriptorSetImageViewHandle(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p])
     iv = avkIvSlot(view)
     If iv <> 0 And avkIvInFlight[iv] > 0 : avkIvInFlight[iv] = avkIvInFlight[iv] - 1 : EndIf
   EndIf
@@ -5162,7 +5169,7 @@ Procedure.i avkDrawPreflight(c.i)
   ; draw is one transaction: a valid UBO cannot make a stale sampler a late
   ; partial submission, and the reverse is equally true.
   If avkPipeUsesUniform[p] <> 0 Or avkPipeUsesSample[p] <> 0
-    If avkCbDescSet[c] = 0 Or AnvilVkDescriptorSetDeviceSlot(avkCbDescSet[c]) <> avkPipeDev[p]
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])] = 0 Or AnvilVkDescriptorSetDeviceSlot(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])]) <> avkPipeDev[p]
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a draw whose descriptor set is stale or belongs to a different device (Anvil code -20004, stale descriptor state); nothing was submitted.")
     EndIf
     If avkCbMatchesPipe(c, p) = 0
@@ -5170,12 +5177,12 @@ Procedure.i avkDrawPreflight(c.i)
     EndIf
   EndIf
   If avkPipeUsesUniform[p] <> 0
-    If AnvilVkDescriptorSetAddress(avkCbDescSet[c], avkPipeUniformBinding[p]) = 0 Or AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
+    If AnvilVkDescriptorSetAddress(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p]) = 0 Or AnvilVkDescriptorSetRange(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p]) < avkPipeUniformBytes[p]
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found the recorded uniform-buffer descriptor unwritten or stale (Anvil code -20004, descriptor not ready); nothing was submitted.")
     EndIf
   EndIf
   If avkPipeUsesSample[p] <> 0
-    If AnvilVkDescriptorSetSampledImage(avkCbDescSet[c], avkPipeSampleBinding[p], @avkSampleStage) = 0
+    If AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found the recorded combined-image-sampler descriptor unwritten or stale (Anvil code -20004, sampled descriptor not ready); nothing was submitted.")
     EndIf
   EndIf
@@ -5287,9 +5294,9 @@ Procedure.i avkDrawSubmit(c.i)
   ; a uniform buffer, so a backend cannot read a stale one by accident.
   avkDrawRecord\uniformBase = 0
   avkDrawRecord\uniformBytes = 0
-  If avkPipeUsesUniform[p] <> 0 And avkCbDescSet[c] <> 0
-    avkDrawRecord\uniformBase = AnvilVkDescriptorSetAddress(avkCbDescSet[c], avkPipeUniformBinding[p])
-    avkDrawRecord\uniformBytes = AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p])
+  If avkPipeUsesUniform[p] <> 0 And avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])] <> 0
+    avkDrawRecord\uniformBase = AnvilVkDescriptorSetAddress(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p])
+    avkDrawRecord\uniformBytes = AnvilVkDescriptorSetRange(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeUniformSet[p])], avkPipeUniformBinding[p])
   EndIf
   If avkPipeUsesUniform[p] <> 0 And avkDrawRecord\uniformBase = 0
     avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer whose descriptor set, or the buffer written into it, has since been destroyed (Anvil code -20004, stale resource reference); re-record the command buffer against live objects.")
@@ -5297,7 +5304,7 @@ Procedure.i avkDrawSubmit(c.i)
   EndIf
   avkDrawRecord\sampledImage = 0
   If avkPipeUsesSample[p] <> 0
-    If avkCbDescSet[c] = 0 Or AnvilVkDescriptorSetSampledImage(avkCbDescSet[c], avkPipeSampleBinding[p], @avkSampleStage) = 0
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 Or AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
       avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer whose combined image sampler, image view, sampler or sampled image is no longer live and ready (Anvil code -20004, stale sampled descriptor); re-record the command buffer against live objects in shader-read layout.")
       ProcedureReturn -1
     EndIf
@@ -5512,14 +5519,15 @@ Procedure.i avkFlightVertexIndex(draw.i, binding.i)
   ProcedureReturn (draw * #ANVIL_VK_MAX_BINDINGS) + binding
 EndProcedure
 
-Procedure.i avkDrawSetMatchesPipe(set.i, p.i)
+Procedure.i avkDrawSetMatchesPipe(set.i,p.i,setNumber.i)
   Define k.i, ds.i, descriptorBase.i, pipelineBase.i
-  If avkPipeSetCount[p] = 0 : ProcedureReturn 1 : EndIf
+  If setNumber<0 Or setNumber>=avkPipeSetCount[p] : ProcedureReturn 0 : EndIf
   ; Resolve this generation once for this comparison, never across submits.
   ; The immutable schema lives beside the already validated descriptor slot.
   ds = avkDsSlot(set)
   If ds = 0 : ProcedureReturn 0 : EndIf
   If avkDsDev[ds] <> avkPipeDev[p] : ProcedureReturn 0 : EndIf
+  p=avkPipelineSetIndex(p,setNumber)
   If avkDsCount[ds] <> avkPipeBindingCount[p] : ProcedureReturn 0 : EndIf
   descriptorBase = ds * #ANVIL_VK_MAX_SET_BINDINGS
   pipelineBase = p * #ANVIL_VK_MAX_SET_BINDINGS
@@ -5650,7 +5658,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       If avkRecordedDraw[slot]\viewportX < 0 Or avkRecordedDraw[slot]\viewportY < 0 Or avkRecordedDraw[slot]\viewportW < 1 Or avkRecordedDraw[slot]\viewportH < 1 Or avkRecordedDraw[slot]\viewportX > avkFbW[fb] - avkRecordedDraw[slot]\viewportW Or avkRecordedDraw[slot]\viewportY > avkFbH[fb] - avkRecordedDraw[slot]\viewportH
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid ordered attachment-clear rectangle (Anvil code -20004); nothing was submitted.")
       EndIf
-      avkFlightPipe[draw] = 0 : avkFlightSet[draw] = 0
+      avkFlightPipe[draw] = 0 : avkFlightSet[draw] = 0 : avkFlightSampleSet[draw] = 0
       avkFlightFb[draw] = fb : avkFlightRp[draw] = rp
       avkFlightTargetView[draw] = iv : avkFlightTargetImage[draw] = img : avkFlightTargetMem[draw] = mem
       avkFlightUniformBuf[draw] = 0 : avkFlightUniformMem[draw] = 0
@@ -5729,17 +5737,23 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded draw whose pipeline is incompatible with the list's render pass (Anvil code -20004, incompatible render pass); nothing was submitted.")
     EndIf
 
-    set = avkRecordedDraw[slot]\descriptorSet
-    ds = 0
-    If avkPipeUsesUniform[p] <> 0 Or avkPipeUsesSample[p] <> 0
-      ds = avkDsSlot(set)
-      If ds = 0 Or avkDrawSetMatchesPipe(set, p) = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded draw whose descriptor set is stale or incompatible with its pipeline (Anvil code -20004, stale descriptor state); nothing was submitted.")
+    Define uniformSet.i=0,sampleSet.i=0
+    avkFlightSet[draw]=0 : avkFlightSampleSet[draw]=0
+    If avkPipeUsesUniform[p]
+      uniformSet=avkRecordedGraphicsSet(slot,avkPipeUniformSet[p])
+      If avkDrawSetMatchesPipe(uniformSet,p,avkPipeUniformSet[p])=0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"A recorded draw's uniform descriptor set is stale or incompatible.")
       EndIf
+      avkFlightSet[draw]=avkDsSlot(uniformSet)
     EndIf
-
-    avkFlightPipe[draw] = p
-    avkFlightSet[draw] = ds
+    If avkPipeUsesSample[p]
+      sampleSet=avkRecordedGraphicsSet(slot,avkPipeSampleSet[p])
+      If avkDrawSetMatchesPipe(sampleSet,p,avkPipeSampleSet[p])=0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"A recorded draw's sampled descriptor set is stale or incompatible.")
+      EndIf
+      If sampleSet<>uniformSet : avkFlightSampleSet[draw]=avkDsSlot(sampleSet) : EndIf
+    EndIf
+    avkFlightPipe[draw]=p
     avkFlightFb[draw] = fb
     avkFlightRp[draw] = rp
     avkFlightTargetView[draw] = iv
@@ -5986,10 +6000,10 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     EndIf
 
     If avkPipeUsesUniform[p] <> 0
-      address = AnvilVkDescriptorSetAddress(set, avkPipeUniformBinding[p])
-      range = AnvilVkDescriptorSetRange(set, avkPipeUniformBinding[p])
-      ub = avkBufSlot(AnvilVkDescriptorSetBuffer(set, avkPipeUniformBinding[p]))
-      If address = 0 Or range < 1 Or ub = 0 Or avkBufBound[ub] = 0
+      address = AnvilVkDescriptorSetAddress(uniformSet, avkPipeUniformBinding[p])
+      range = AnvilVkDescriptorSetRange(uniformSet, avkPipeUniformBinding[p])
+      ub = avkBufSlot(AnvilVkDescriptorSetBuffer(uniformSet, avkPipeUniformBinding[p]))
+      If address = 0 Or range < 1 Or ub = 0 Or avkBufBound[ub] = 0 Or (avkDevRobustBuffers[avkPipeDev[p]]=0 And range<avkPipeUniformBytes[p])
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded uniform descriptor unwritten or stale (Anvil code -20004, descriptor not ready); nothing was submitted.")
       EndIf
       avkFlightDraw[draw]\uniformBase = address
@@ -5999,7 +6013,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     EndIf
 
     If avkPipeUsesSample[p] <> 0
-      If AnvilVkDescriptorSetSampledImageSnapshot(set, avkPipeSampleBinding[p], @avkFlightSample[draw], @sampleRefs) = 0
+      If AnvilVkDescriptorSetSampledImageSnapshot(sampleSet, avkPipeSampleBinding[p], @avkFlightSample[draw], @sampleRefs) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded sampled descriptor unwritten, stale or in the wrong layout (Anvil code -20004, sampled descriptor not ready); nothing was submitted.")
       EndIf
       image = sampleRefs\image
@@ -6051,6 +6065,7 @@ Procedure avkDrawListRetain(c.i)
   While draw < avkFlightDrawCount
     s = avkFlightPipe[draw] : If s > 0 : avkPipeInFlight[s] = avkPipeInFlight[s] + 1 : EndIf
     s = avkFlightSet[draw] : If s > 0 : avkDsInFlight[s] = avkDsInFlight[s] + 1 : EndIf
+    s = avkFlightSampleSet[draw] : If s > 0 : avkDsInFlight[s] = avkDsInFlight[s] + 1 : EndIf
     s = avkFlightFb[draw] : avkFbInFlight[s] = avkFbInFlight[s] + 1
     s = avkFlightRp[draw] : avkRpInFlight[s] = avkRpInFlight[s] + 1
     If avkFbDepthView[avkFlightFb[draw]]
@@ -6112,6 +6127,7 @@ Procedure avkDrawListRelease(c.i)
   While draw < avkFlightDrawCount
     s = avkFlightPipe[draw] : If s > 0 And avkPipeInFlight[s] > 0 : avkPipeInFlight[s] = avkPipeInFlight[s] - 1 : EndIf
     s = avkFlightSet[draw] : If s > 0 And avkDsInFlight[s] > 0 : avkDsInFlight[s] = avkDsInFlight[s] - 1 : EndIf
+    s = avkFlightSampleSet[draw] : If s > 0 And avkDsInFlight[s] > 0 : avkDsInFlight[s] = avkDsInFlight[s] - 1 : EndIf
     s = avkFlightFb[draw] : If avkFbInFlight[s] > 0 : avkFbInFlight[s] = avkFbInFlight[s] - 1 : EndIf
     s = avkFlightRp[draw] : If avkRpInFlight[s] > 0 : avkRpInFlight[s] = avkRpInFlight[s] - 1 : EndIf
     If avkFbDepthView[avkFlightFb[draw]]

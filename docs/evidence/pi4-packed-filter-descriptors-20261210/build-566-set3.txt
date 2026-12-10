@@ -1,0 +1,24 @@
+RESULT min=max 0 UBO 0 first pixel bf804060 expected bf804060
+PROOF min=max 0 passed 256 pixels and 8 guards
+RESULT min=max 1 UBO 1 first pixel bf409f00 expected bf409f00
+PROOF min=max 1 passed 256 pixels and 8 guards
+RESULT nearest min=max 0.75 UBO 0 first pixel bf80bf20 expected bf80bf20
+PROOF nearest min=max 0.75 passed 256 pixels and 8 guards
+RESULT linear min=max 0.5 UBO 1 first pixel bf408040 expected bf408040
+PROOF linear min=max 0.5 passed 256 pixels and 8 guards
+RESULT base=2 max=2 relative clamp 0 UBO 0 first pixel bfff4020 expected bfff4020
+PROOF base=2 max=2 relative clamp 0 passed 256 pixels and 8 guards
+RESULT base=4 max=4 relative clamp 0 UBO 1 first pixel bf406080 expected bf406080
+PROOF base=4 max=4 relative clamp 0 passed 256 pixels and 8 guards
+RESULT auto LOD 2 UBO 0 first pixel bfff4020 expected bfff4020
+PROOF auto LOD 2 passed 256 pixels and 8 guards
+Anvil live query totals: 311 requests, 0 format queries
+Anvil allocation calls: 6 allocations, 6 frees
+Anvil sampler calls: 7 creates, 7 destroys
+Anvil buffer calls: 4 creates, 4 destroys, 4 requirements, 4 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 8 submits, 8 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 0 blits, 0 blit regions, 7 readbacks
+Anvil V3D frame completions: 7 bin, 7 render
+Anvil board image totals: 1 uploads, 0 blits, 0 regions, 7 readbacks, 8 submits, 0 CSD completions
+Anvil mapping calls: 4 maps, 4 unmaps, 20 reads, 36 writes, 9 flushes, 7 invalidations

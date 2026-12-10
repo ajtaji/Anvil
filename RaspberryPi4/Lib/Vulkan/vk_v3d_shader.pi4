@@ -96,7 +96,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi"
 ; ----------------------------------------------------------------------
 ;  THE MULTI-DRAW ABI. Pipeline memory above remains the immutable source
 ;  of code, CS/VS uniforms, the fragment-uniform template and defaults.
-;  Every recorded draw receives one separate, cache-line-aligned 896-byte
+;  Every recorded draw receives one separate, cache-line-aligned
 ;  slot. Nothing in one slot is shared with, or patched for, another draw.
 ;
 ;    0..319    GL shader state record + all 16 attribute records
@@ -107,7 +107,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi"
 ;    640..767  private CS uniforms when viewport is dynamic
 ;    768..895  private VS uniforms when viewport is dynamic
 ;
-;  896 is fourteen Cortex-A72 cache lines, so neighbouring slots never share a
+;    896..959  zero-padded uniform block when live loads need over 16 bytes
+;
+;  The slot occupies whole Cortex-A72 cache lines, so neighbouring slots never share a
 ;  partial line. Cache maintenance is narrower than the reservation: close
 ;  metadata exposes only the live record/template, resource and dynamic
 ;  vertex-uniform lines. The list backend consumes those exact spans.
@@ -127,7 +129,8 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi"
 #AVKQ_DRAW_UNIF_CS_BYTES = 128
 #AVKQ_DRAW_OFF_UNIF_VS = 768
 #AVKQ_DRAW_UNIF_VS_BYTES = 128
-#AVKQ_DRAW_SLOT_BYTES = 896
+#AVKQ_DRAW_OFF_EXTENDED_UNIFORM = 896
+#AVKQ_DRAW_SLOT_BYTES = #AVKQ_DRAW_OFF_EXTENDED_UNIFORM + #ANVIL_VK_FRAGMENT_UBO_BYTES
 #AVKQ_DRAW_SLOT_ALIGN = 64
 ; One private slot per recorded draw, including both native resource families.
 XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
@@ -190,6 +193,9 @@ Global Dim avkqFsPushB.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsPushA.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsUniformAddress.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsUniformConfig.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqFsUniformLoadCount.i[#ANVIL_VK_MAX_PIPELINES+1]
+Global Dim avkqFsUniformLoadWord.i[(#ANVIL_VK_MAX_PIPELINES+1)*#ANVIL_IR_V3D42_UBO_LOADS]
+Global Dim avkqFsUniformLoadOffset.i[(#ANVIL_VK_MAX_PIPELINES+1)*#ANVIL_IR_V3D42_UBO_LOADS]
 Global Dim avkqFsTextureState.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsSamplerState.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsTlbConfig.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -282,7 +288,7 @@ Procedure avkqClearFragmentMetadata(pipe.i)
   avkqFsPushFirst[pipe] = -1
   avkqFsPushR[pipe] = -1 : avkqFsPushG[pipe] = -1
   avkqFsPushB[pipe] = -1 : avkqFsPushA[pipe] = -1
-  avkqFsUniformAddress[pipe] = -1 : avkqFsUniformConfig[pipe] = -1
+  avkqFsUniformAddress[pipe] = -1 : avkqFsUniformConfig[pipe] = -1 : avkqFsUniformLoadCount[pipe]=0
   avkqFsTextureState[pipe] = -1 : avkqFsSamplerState[pipe] = -1
   avkqFsTlbConfig[pipe] = -1
 EndProcedure
@@ -836,6 +842,11 @@ Procedure.i AnvilVkV3dDrawRecordBytes()
   ProcedureReturn #AVKQ_DRAW_SHREC_BYTES
 EndProcedure
 
+Procedure.i avkqBoundedUniformOffset(bytes.i)
+  If bytes<=#ANVIL_VK_UNIFORM_BYTES : ProcedureReturn #AVKQ_DRAW_OFF_BOUNDED_UNIFORM : EndIf
+  ProcedureReturn #AVKQ_DRAW_OFF_EXTENDED_UNIFORM
+EndProcedure
+
 Procedure.i AnvilVkV3dDrawUniformOffset()
   ProcedureReturn #AVKQ_DRAW_OFF_UNIF_FS
 EndProcedure
@@ -1164,6 +1175,11 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   avkqFsPushB[pipe] = result\pushBWord : avkqFsPushA[pipe] = result\pushAWord
   avkqFsUniformAddress[pipe] = result\uniformAddressWord
   avkqFsUniformConfig[pipe] = result\uniformConfigWord
+  avkqFsUniformLoadCount[pipe]=result\uniformLoadCount
+  For i=0 To result\uniformLoadCount-1
+    avkqFsUniformLoadWord[pipe*#ANVIL_IR_V3D42_UBO_LOADS+i]=result\uniformLoadWord[i]
+    avkqFsUniformLoadOffset[pipe*#ANVIL_IR_V3D42_UBO_LOADS+i]=result\uniformLoadOffset[i]
+  Next
   avkqFsTextureState[pipe] = result\textureStateWord
   avkqFsSamplerState[pipe] = result\samplerStateWord
   avkqFsTlbConfig[pipe] = result\tlbConfigWord
@@ -1349,7 +1365,7 @@ Procedure.i avkqFragmentMetadataValid(pipe.i)
   Define count.i
   Define i.i
   Define k.i
-  Dim index.i[8]
+  Dim index.i[7+2*#ANVIL_IR_V3D42_UBO_LOADS]
   words = avkqFsUniformWords[pipe]
   If words < 1 Or words > ((#AVKQ_OFF_DEFAULTS - #AVKQ_OFF_UNIF_FS) / 4)
     ProcedureReturn 0
@@ -1374,11 +1390,17 @@ Procedure.i avkqFragmentMetadataValid(pipe.i)
     ProcedureReturn 0
   EndIf
   If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
-    If avkqFsUniformAddress[pipe] < 0 Or avkqFsUniformConfig[pipe] < 0 : ProcedureReturn 0 : EndIf
-    index[count] = avkqFsUniformAddress[pipe]
-    count = count + 1
-    index[count] = avkqFsUniformConfig[pipe]
-    count = count + 1
+    Define n.i,slot.i,word.i,offset.i,needed.i=AnvilVkPipelineUniformReadBytes(pipe)
+    If avkqFsUniformLoadCount[pipe]<1 Or avkqFsUniformLoadCount[pipe]>#ANVIL_IR_V3D42_UBO_LOADS : ProcedureReturn 0 : EndIf
+    If avkqFsUniformAddress[pipe] < 0 Or avkqFsUniformConfig[pipe] <> avkqFsUniformAddress[pipe]+1 : ProcedureReturn 0 : EndIf
+    If avkqFsUniformLoadWord[pipe*#ANVIL_IR_V3D42_UBO_LOADS]<>avkqFsUniformAddress[pipe] : ProcedureReturn 0 : EndIf
+    For n=0 To avkqFsUniformLoadCount[pipe]-1
+      slot=pipe*#ANVIL_IR_V3D42_UBO_LOADS+n
+      word=avkqFsUniformLoadWord[slot] : offset=avkqFsUniformLoadOffset[slot]
+      If offset<0 Or (offset & 15) Or offset>needed-16 : ProcedureReturn 0 : EndIf
+      index[count]=word : index[count+1]=word+1
+      count=count+2
+    Next
   ElseIf avkqFsUniformAddress[pipe] <> -1 Or avkqFsUniformConfig[pipe] <> -1
     ProcedureReturn 0
   EndIf
@@ -1588,7 +1610,10 @@ Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.
     avkqPoke32(fragmentBase + (avkqFsPushA[pipe] * 4), a)
   EndIf
   If avkqDrawUsesUniform[pipe] <> 0
-    avkqPoke32(fragmentBase + (avkqFsUniformAddress[pipe] * 4), uniformBase & $FFFFFFFF)
+    For k=0 To avkqFsUniformLoadCount[pipe]-1
+      Define slot.i=pipe*#ANVIL_IR_V3D42_UBO_LOADS+k
+      avkqPoke32(fragmentBase+avkqFsUniformLoadWord[slot]*4,(uniformBase+avkqFsUniformLoadOffset[slot]) & $FFFFFFFF)
+    Next
   EndIf
   If avkqDrawUsesSample[pipe] <> 0
     avkqWriteTextureSampler(textureBase,samplerBase,*sampled)
@@ -1740,9 +1765,10 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
   uniformBase = *d\uniformBase
-  If avkqDrawUsesUniform[pipe] And *d\uniformBytes < #ANVIL_VK_UNIFORM_BYTES
-    uniformBase = drawBase + #AVKQ_DRAW_OFF_BOUNDED_UNIFORM
-    For i = 0 To #ANVIL_VK_UNIFORM_BYTES - 4 Step 4
+  Define needed.i=AnvilVkPipelineUniformReadBytes(pipe)
+  If avkqDrawUsesUniform[pipe] And *d\uniformBytes<needed
+    uniformBase=drawBase+avkqBoundedUniformOffset(needed)
+    For i=0 To needed-4 Step 4
       value = 0
       If i + 4 <= *d\uniformBytes : value = PeekL(*d\uniformBase + i) : EndIf
       avkqPoke32(uniformBase + i, value)

@@ -1890,7 +1890,7 @@ EndProcedure
 ;  decoration is read, so a module that used the pre-1.3 storage-buffer
 ;  form never reaches this procedure.
 ; ----------------------------------------------------------------------
-Procedure.i avkSpvCheckUniformBlock()
+Procedure.i avkSpvCheckUniformBlock(irMode.i)
   Define t.i
   Define m.i
   If spvUniformVar = 0
@@ -1903,15 +1903,17 @@ Procedure.i avkSpvCheckUniformBlock()
   If spvDecBlock[t] = 0
     ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end refused a Uniform-storage structure that is not decorated Block (Anvil code -20005, unsupported uniform block); the Vulkan environment requires the Block decoration on the type of a uniform buffer variable, and without it the module is asking for something this implementation cannot bind.")
   EndIf
-  If spvDecSet[spvUniformVar] <> 0
-    ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end refused a Uniform-storage variable at a DescriptorSet other than zero (Anvil code -20005, unsupported descriptor set); vkCmdBindDescriptorSets binds one set here and its index is zero.")
+  If spvDecSet[spvUniformVar]<0 Or spvDecSet[spvUniformVar]>=#ANVIL_VK_MAX_BOUND_SETS Or (irMode=0 And spvDecSet[spvUniformVar]<>0)
+    ProcedureReturn avkSpvRefuse(#SpvOpVariable,"The uniform block's descriptor set is outside the supported range.")
   EndIf
   If spvDecBinding[spvUniformVar] < 0 Or spvDecBinding[spvUniformVar] >= #ANVIL_VK_MAX_SET_BINDINGS
     ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end refused a Uniform-storage variable at a Binding this implementation's descriptor set layout cannot hold (Anvil code -20005, unsupported binding number); the bindings of one set are numbered 0 and 1 here.")
   EndIf
-  m = spvStructMember[(t * #ANVIL_SPV_MAX_MEMBERS) + 0]
-  If avkSpvIdOk(m) = 0 Or avkSpvIsFloatish(m) = 0 Or avkSpvComponents(m) <> 4
-    ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V front end refused a uniform block whose first member is not a four-component 32-bit float vector (Anvil code -20005, unsupported uniform block); the sixteen bytes a descriptor supplies here are one colour, and a member of another shape would be read as one anyway.")
+  If irMode=0
+    m=spvStructMember[t*#ANVIL_SPV_MAX_MEMBERS]
+    If avkSpvIdOk(m)=0 Or avkSpvIsFloatish(m)=0 Or avkSpvComponents(m)<>4
+      ProcedureReturn avkSpvRefuse(#SpvOpVariable,"The legacy fragment path requires a vec4 uniform at member zero.")
+    EndIf
   EndIf
   spvUniformSet = spvDecSet[spvUniformVar]
   spvUniformBinding = spvDecBinding[spvUniformVar]
@@ -1969,7 +1971,7 @@ Procedure.i avkSpvBuildFragmentPlan()
     EndIf
     spvPlanColourSrc = #ANVIL_SPV_COLOUR_UNIFORM
     spvPlanColourIdx = 0
-    ProcedureReturn avkSpvCheckUniformBlock()
+    ProcedureReturn avkSpvCheckUniformBlock(0)
   EndIf
   If src = #ANVIL_SPV_V_CONST
     spvPlanColourSrc = #ANVIL_SPV_COLOUR_CONST
@@ -2373,13 +2375,14 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
       ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires a vec4 or scalar integer fragment output at Location 0 and no built-in output (Anvil code -20005, unsupported fragment interface); the retained IR must name the one render target exactly.")
     EndIf
     If spvUniformVar <> 0
-      rc = avkSpvCheckUniformBlock()
+      rc = avkSpvCheckUniformBlock(1)
       If rc <> #ANVIL_VK_OK : ProcedureReturn rc : EndIf
     EndIf
     If spvSampleVar <> 0
-      If spvDecSet[spvSampleVar] <> 0 Or spvDecBinding[spvSampleVar] < 0 Or spvDecBinding[spvSampleVar] >= #ANVIL_VK_MAX_SET_BINDINGS
-        ProcedureReturn avkSpvRefuse(#SpvOpVariable, "the SPIR-V IR walk refused a sampled image outside descriptor set zero or the bounded binding range (Anvil code -20005, unsupported sampled descriptor); the adapter does not rewrite descriptor identity.")
+      If spvDecSet[spvSampleVar]<0 Or spvDecSet[spvSampleVar]>=#ANVIL_VK_MAX_BOUND_SETS Or spvDecBinding[spvSampleVar]<0 Or spvDecBinding[spvSampleVar]>=#ANVIL_VK_MAX_SET_BINDINGS
+        ProcedureReturn avkSpvRefuse(#SpvOpVariable,"The sampled image's set or binding is outside the supported range.")
       EndIf
+      spvSampleSet=spvDecSet[spvSampleVar] : spvSampleBinding=spvDecBinding[spvSampleVar]
     EndIf
   EndIf
   ; A BLOCK DECLARED AND NEVER READ is refused too. The pipeline layer

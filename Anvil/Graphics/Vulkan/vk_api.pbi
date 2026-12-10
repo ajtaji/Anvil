@@ -1065,6 +1065,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxTexelBufferElements = #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS
   *pProperties\limits\minTexelBufferOffsetAlignment = #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
+  If (avkBackendCaps() & #ANVIL_VK_CAP_IMAGE_BLIT)<>0 : *pProperties\limits\maxUniformBufferRange=#ANVIL_VK_FRAGMENT_UBO_BYTES : EndIf
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
   *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
   *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_DEVICE_MEMORY_LIMIT
@@ -1078,7 +1079,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   EndIf
   *pProperties\limits\maxSamplerAllocationCount = #ANVIL_VK_DEVICE_SAMPLER_LIMIT
   *pProperties\limits\bufferImageGranularity = avkBackendImageAlignment()
-  *pProperties\limits\maxBoundDescriptorSets = 1
+  *pProperties\limits\maxBoundDescriptorSets = #ANVIL_VK_MAX_BOUND_SETS
   *pProperties\limits\maxPerStageDescriptorSamplers = 1
   *pProperties\limits\maxPerStageDescriptorUniformBuffers = 1
   *pProperties\limits\maxPerStageDescriptorStorageBuffers = #ANVIL_VK_MAX_SET_BINDINGS
@@ -1109,6 +1110,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_TEXTURE_SUBTEXEL_4) <> 0
     *pProperties\limits\subTexelPrecisionBits = 4
+  EndIf
+  If avkNativeSamplerLod()
+    *pProperties\limits\mipmapPrecisionBits = 4
   EndIf
   *pProperties\limits\maxViewports = 1
   Define viewportDimension.i = dimension
@@ -1809,10 +1813,6 @@ Procedure vkCmdBindDescriptorSets(commandBuffer.i, pipelineBindPoint.i, layout.i
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindDescriptorSets was given a null pDescriptorSets (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If descriptorSetCount <> 1
-    avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was asked to bind other than exactly one descriptor set (Anvil code -20005, unsupported set count); a pipeline layout here declares one set layout, so binding two would leave one of them unread.")
-    ProcedureReturn
-  EndIf
   If dynamicOffsetCount <> 0 Or *pDynamicOffsets <> 0
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was given dynamic offsets (Anvil code -20005, dynamic descriptors not implemented); nothing was recorded.")
     ProcedureReturn
@@ -1822,14 +1822,14 @@ Procedure vkCmdBindDescriptorSets(commandBuffer.i, pipelineBindPoint.i, layout.i
       avkFault(#ANVIL_VK_ERR_HANDLE, "Compute descriptor binding requires a live command buffer.")
       ProcedureReturn
     EndIf
-    If firstSet <> 0
-      avkCbFail(avkCmdSlot(commandBuffer), #ANVIL_VK_ERR_UNSUPPORTED, "Only compute descriptor set zero is implemented.")
+    If firstSet<>0 Or descriptorSetCount<>1
+      avkCbFail(avkCmdSlot(commandBuffer), #ANVIL_VK_ERR_UNSUPPORTED, "Compute descriptor binding requires a single set at index zero.")
       ProcedureReturn
     EndIf
     AnvilVkCmdBindComputeDescriptorSet(commandBuffer, layout, PeekI(*pDescriptorSets))
     ProcedureReturn
   EndIf
-  AnvilVkCmdBindDescriptorSet(commandBuffer, pipelineBindPoint, layout, firstSet, PeekI(*pDescriptorSets), dynamicOffsetCount)
+  AnvilVkCmdBindGraphicsDescriptorSets(commandBuffer,pipelineBindPoint,layout,firstSet,descriptorSetCount,*pDescriptorSets,dynamicOffsetCount)
 EndProcedure
 
 ; ----------------------------------------------------------------------

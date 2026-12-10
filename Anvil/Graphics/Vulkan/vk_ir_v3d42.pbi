@@ -20,6 +20,9 @@ XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"
 #ANVIL_IR_V3D42_ERR_RANGE       = -23405
 #ANVIL_IR_V3D42_ERR_ENCODE      = -23406
 
+#ANVIL_IR_V3D42_UBO_LOADS = 4
+#ANVIL_IR_V3D42_UBO_BYTES = 64
+
 #ANVIL_IR_V3D42_ROLE_VERTEX   = 1 ; generic single-segment VPM producer
 #ANVIL_IR_V3D42_ROLE_FRAGMENT = 2 ; varying/TMU input, one RGBA TLB output
 
@@ -71,6 +74,9 @@ Structure AvkIrV3d42Result Align #PB_Structure_AlignC
   pushAWord.i
   uniformAddressWord.i
   uniformConfigWord.i
+  uniformLoadCount.i
+  uniformLoadWord.i[#ANVIL_IR_V3D42_UBO_LOADS]
+  uniformLoadOffset.i[#ANVIL_IR_V3D42_UBO_LOADS]
   textureStateWord.i
   samplerStateWord.i
   tlbConfigWord.i
@@ -203,7 +209,7 @@ Procedure avk42ClearResult(*r.AvkIrV3d42Result)
   *r\registerCount = 0 : *r\readsCentreW = 0
   *r\codeBytes = 0 : *r\uniformWords = 0 : *r\pushFirstWord = -1
   *r\pushRWord = -1 : *r\pushGWord = -1 : *r\pushBWord = -1 : *r\pushAWord = -1
-  *r\uniformAddressWord = -1 : *r\uniformConfigWord = -1
+  *r\uniformAddressWord = -1 : *r\uniformConfigWord = -1 : *r\uniformLoadCount=0
   *r\textureStateWord = -1 : *r\samplerStateWord = -1 : *r\tlbConfigWord = -1
 EndProcedure
 
@@ -232,28 +238,6 @@ Procedure.i avk42Decoration(*m.AvkIrModule, id.i, member.i, kind.i)
     i = i + 1
   Wend
   ProcedureReturn -1
-EndProcedure
-
-Procedure.i avk42BlockSelectionValid(*m.AvkIrModule, variableId.i, member.i)
-  Protected *v.AvkIrVariable = avkIrFindVariable(*m, variableId)
-  Protected *pointer.AvkIrType
-  Protected *block.AvkIrType
-  Protected *memberType.AvkIrType
-  Protected *scalar.AvkIrType
-  Protected typeId.i
-  If *v = 0 Or member <> 0 : ProcedureReturn 0 : EndIf
-  *pointer = avkIrFindType(*m, *v\pointerType)
-  If *pointer = 0 Or *pointer\kind <> #ANVIL_IR_TYPE_POINTER : ProcedureReturn 0 : EndIf
-  *block = avkIrFindType(*m, *pointer\pointeeType)
-  If *block = 0 Or *block\kind <> #ANVIL_IR_TYPE_STRUCT Or *block\memberCount < 1 : ProcedureReturn 0 : EndIf
-  If avk42Decoration(*m, *block\sourceId, -1, #ANVIL_IR_DEC_BLOCK) < 0 : ProcedureReturn 0 : EndIf
-  If avk42Decoration(*m, *block\sourceId, 0, #ANVIL_IR_DEC_OFFSET) <> 0 : ProcedureReturn 0 : EndIf
-  typeId = avkIrMemberType(*block, 0)
-  *memberType = avkIrFindType(*m, typeId)
-  If *memberType = 0 Or *memberType\kind <> #ANVIL_IR_TYPE_VECTOR Or *memberType\componentCount <> 4 : ProcedureReturn 0 : EndIf
-  *scalar = avkIrFindType(*m, *memberType\componentType)
-  If *scalar = 0 Or *scalar\kind <> #ANVIL_IR_TYPE_FLOAT Or *scalar\width <> 32 : ProcedureReturn 0 : EndIf
-  ProcedureReturn 1
 EndProcedure
 
 Procedure.i avk42PointerSelection(*m.AvkIrModule, pointerId.i, *varOut, *memberOut)
@@ -694,7 +678,7 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
       k = k + 1
     Wend
   ElseIf *v\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT
-    If avk42BlockSelectionValid(*m, variableId, member) = 0
+    If member<>0 Or avkIrBlockVec4Offset(*m,variableId,member)<>0
       ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5)
     EndIf
     If *t\pushWordCount <> comps Or comps <> 4 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
@@ -735,27 +719,30 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
       k = k + 1
     Wend
   ElseIf *v\storageClass = #ANVIL_IR_STORAGE_UNIFORM
-    If avk42BlockSelectionValid(*m, variableId, member) = 0
+    Define uboOffset.i=avkIrBlockVec4Offset(*m,variableId,member),uboIndex.i=*r\uniformLoadCount
+    If uboOffset<0 Or uboOffset>#ANVIL_IR_V3D42_UBO_BYTES-16 Or uboIndex>=#ANVIL_IR_V3D42_UBO_LOADS
       ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5)
     EndIf
     If comps <> 4 Or *t\uniformBlockAddress <= 0 Or *t\uniformBlockAddress > $FFFFFFFF Or (*t\uniformBlockAddress & 3) <> 0
       ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5)
     EndIf
     first = 0
-    If avk42HasSample <> 0
-      ; A sample result owns rf0..3. A combined UBO+sample arithmetic graph
-      ; therefore needs a distinct TMU result allocation; direct UBO remains
-      ; at rf0..3 and preserves its established executable bytes exactly.
+    If avk42HasSample <> 0 Or uboIndex>0
+      ; Extra UBO loads and sampled results must own separate live registers.
+      ; The legacy direct UBO remains at rf0..3.
       first = avk42Alloc(4, *n\sourceId, *n\sourceOpcode)
       If first < 0 : ProcedureReturn first : EndIf
     ElseIf avk42NextReg < 9
       avk42NextReg = 9
     EndIf
-    *r\uniformAddressWord = avk42AppendUniform(*t\uniformBlockAddress)
-    If *r\uniformAddressWord < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
+    Define addressWord.i=avk42AppendUniform(*t\uniformBlockAddress+uboOffset)
+    If addressWord<0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE,*n\sourceId,*n\sourceOpcode,5) : EndIf
     rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, 8, 0) : If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
-    *r\uniformConfigWord = avk42AppendUniform(#ANVIL_IR_V3D42_TMU_VEC4)
-    If *r\uniformConfigWord < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
+    Define configWord.i=avk42AppendUniform(#ANVIL_IR_V3D42_TMU_VEC4)
+    If configWord<0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE,*n\sourceId,*n\sourceOpcode,5) : EndIf
+    If uboIndex=0 : *r\uniformAddressWord=addressWord : *r\uniformConfigWord=configWord : EndIf
+    *r\uniformLoadWord[uboIndex]=addressWord : *r\uniformLoadOffset[uboIndex]=uboOffset
+    *r\uniformLoadCount=uboIndex+1
     V3dQpuReset() : rc = V3dQpuSig(#V3DQ_SIG_THRSW)
     If rc = 0
       V3dQpuAdd(#V3DQ_A_OR, #V3DQ_WADDR_TMUAU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A) : V3dQpuRaddr(8, 0) : rc = V3dQpuEmit()
@@ -1151,7 +1138,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If pushLoads > 1
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_LOAD, 4)
   EndIf
-  If uniformLoads > 1
+  If uniformLoads > #ANVIL_IR_V3D42_UBO_LOADS
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_LOAD, 4)
   EndIf
   If liveSamples > 1
@@ -1320,15 +1307,8 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If *t\outputCount <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
   rc = avk42ValidateIo(*m, *t\inputs, *t\inputCount, #ANVIL_IR_STORAGE_INPUT, 0) : If rc <> 0 : ProcedureReturn rc : EndIf
   rc = avk42ValidateIo(*m, *t\outputs, *t\outputCount, #ANVIL_IR_STORAGE_OUTPUT, 1) : If rc <> 0 : ProcedureReturn rc : EndIf
-  ; RelaxedPrecision changes arithmetic precision, which this exact-binary32
-  ; tranche does not lower. Base verification has already refused every other
-  ; unrepresented decoration/type/control-flow shape.
-  i = 0
-  While i < *m\decorationCount
-    Protected *d.AvkIrDecoration = avkIrDecorationAt(*m, i)
-    If *d\kind = #ANVIL_IR_DEC_RELAXED_PRECISION : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *d\sourceId, *d\sourceOpcode, 3) : EndIf
-    i = i + 1
-  Wend
+  ; RelaxedPrecision permits binary32 execution. Keep the verified types,
+  ; interpolation and arithmetic at full precision.
   ; Metadata is part of the same transaction as code and uniforms. Keep it in
   ; the lowerer's private module scratch until every semantic, destination-
   ; range and overlap check has passed; a refusal therefore leaves the
@@ -1364,6 +1344,11 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   *r\pushAWord = avk42PendingResult\pushAWord
   *r\uniformAddressWord = avk42PendingResult\uniformAddressWord
   *r\uniformConfigWord = avk42PendingResult\uniformConfigWord
+  *r\uniformLoadCount=avk42PendingResult\uniformLoadCount
+  For i=0 To *r\uniformLoadCount-1
+    *r\uniformLoadWord[i]=avk42PendingResult\uniformLoadWord[i]
+    *r\uniformLoadOffset[i]=avk42PendingResult\uniformLoadOffset[i]
+  Next
   *r\textureStateWord = avk42PendingResult\textureStateWord
   *r\samplerStateWord = avk42PendingResult\samplerStateWord
   *r\tlbConfigWord = avk42PendingResult\tlbConfigWord

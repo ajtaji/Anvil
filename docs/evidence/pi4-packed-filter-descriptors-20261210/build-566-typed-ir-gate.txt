@@ -1,0 +1,8 @@
+Physical Raspberry Pi 4 with resident build 566
+Baseline composed from clean Anvil main 24816d99ab662f069b32c10e50efa2502d6fa57f.
+Baseline payload SHA-256 0ba770ff83e3055fe97844c2474aadb05f9d04cc0b95d2830b4d5e5316aaed8d.
+Baseline: 64 of 65 assertions passed. Assertion 25 is red.
+Build 566 payload SHA-256 e1da257cb50d772f29aa3d3cfb933a2630de2d755ef19bd481856257d1964314.
+Build 566: 65 of 66 assertions passed. Assertion 25 remains red.
+The new UBO offset, repeated address words and two RelaxedPrecision assertions passed.
+Both runs returned report address 0x00A85A38 and the readback CRC was verified.

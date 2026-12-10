@@ -1,0 +1,8 @@
+Physical Raspberry Pi 4, signed build 566
+build 566 date 20261210 time 020441
+The build 565 and 566 catalogs passed both signature and file membership validation.
+Build 566 image bytes: 7370928
+Host image SHA-256: 7386b450053fb2da5172a2ab2b97e259ba994570ce7af7d150ba39f294ec067b
+KERNEL8.IMG read-back SHA-256: 7386b450053fb2da5172a2ab2b97e259ba994570ce7af7d150ba39f294ec067b
+Running monitor SHA-256: 7386b450053fb2da5172a2ab2b97e259ba994570ce7af7d150ba39f294ec067b
+Live image 00200000..009078AF; load stage 00A00000.

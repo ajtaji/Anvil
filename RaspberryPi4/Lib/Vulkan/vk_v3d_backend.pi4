@@ -1869,7 +1869,8 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
     bytes = *d\uniformBytes
     If bytes < 1 Or *d\uniformBase = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    If bytes > #ANVIL_VK_UNIFORM_BYTES : bytes = #ANVIL_VK_UNIFORM_BYTES : EndIf
+    Define needed.i=AnvilVkPipelineUniformReadBytes(pipe)
+    If bytes>needed : bytes=needed : EndIf
     If avkV3dCsdInside(*d\uniformBase, bytes) = 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   EndIf
   *sampled = 0
@@ -2204,16 +2205,17 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     EndIf
   EndIf
   If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
-    If *d\uniformBase = 0 Or *d\uniformBytes < 16
+    Define uniformNeeded.i=AnvilVkPipelineUniformReadBytes(pipe)
+    If *d\uniformBase = 0 Or *d\uniformBytes < uniformNeeded
       avkFault(#ANVIL_VK_ERR_ARGS, "the Pi 4 Vulkan backend was handed a draw whose fragment colour comes from a uniform buffer with no address or a range shorter than sixteen bytes (Anvil code -20001, invalid descriptor); nothing was submitted.")
       ProcedureReturn -1
     EndIf
-    If avkV3dWindowBytes < 16 Or *d\uniformBase < avkV3dWindowBase
+    If avkV3dWindowBytes < uniformNeeded Or *d\uniformBase < avkV3dWindowBase
       avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 Vulkan backend was handed a uniform-buffer descriptor outside the offscreen window the V3D page table maps (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. A TMU general load reaches the descriptor through that mapping, and an unmapped page is an MMU fault rather than a wrong colour.")
       avkV3dNative = #VK_ERROR_FEATURE_NOT_PRESENT
       ProcedureReturn -1
     EndIf
-    If (*d\uniformBase - avkV3dWindowBase) > (avkV3dWindowBytes - 16)
+    If (*d\uniformBase - avkV3dWindowBase) > (avkV3dWindowBytes-uniformNeeded)
       avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 Vulkan backend was handed a uniform-buffer descriptor outside the offscreen window the V3D page table maps (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. A TMU general load reaches the descriptor through that mapping, and an unmapped page is an MMU fault rather than a wrong colour.")
       avkV3dNative = #VK_ERROR_FEATURE_NOT_PRESENT
       ProcedureReturn -1
@@ -2316,7 +2318,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; The QPU, not the processor, reads a descriptor-backed colour. Make
     ; the sixteen bytes visible before the TMU is allowed to fetch them.
     If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
-      V3dCacheRange(*d\uniformBase, 16)
+      V3dCacheRange(*d\uniformBase,AnvilVkPipelineUniformReadBytes(pipe))
     EndIf
     ; The QPU's texture request reads the application's mapped texel directly.
     ; Clean that exact range before the control list can launch the request.
@@ -2676,10 +2678,11 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           range = range + 1
         Wend
         If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
-          If *d\uniformBytes < #ANVIL_VK_UNIFORM_BYTES
-            rc = avkV3dCacheIntervalAdd(drawBase + #AVKQ_DRAW_OFF_BOUNDED_UNIFORM, #ANVIL_VK_UNIFORM_BYTES)
+          Define bytesNeeded.i=AnvilVkPipelineUniformReadBytes(pipe)
+          If *d\uniformBytes<bytesNeeded
+            rc=avkV3dCacheIntervalAdd(drawBase+avkqBoundedUniformOffset(bytesNeeded),bytesNeeded)
           Else
-            rc = avkV3dCacheIntervalAdd(*d\uniformBase, #ANVIL_VK_UNIFORM_BYTES)
+            rc=avkV3dCacheIntervalAdd(*d\uniformBase,bytesNeeded)
           EndIf
           If rc = 0 : avkInternalFree(arenaMem) : avkV3dNative = #VK_ERROR_OUT_OF_DEVICE_MEMORY : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_OUT_OF_DEVICE_MEMORY) : EndIf
           resourceCacheRanges = resourceCacheRanges + 1
