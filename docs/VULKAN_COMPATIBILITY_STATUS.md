@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 native four-sample depth and stencil storage
+
+On the Pi 4, native V3D cleared, loaded and stored D16 and combined D24/S8
+raster surfaces at four samples and repeated the one-sample controls.
+Vulkan 4× depth/stencil activation and mixed packed-aspect clears are open.
+[Physical evidence](evidence/pi4-native-msaa-depth-20261209/)
+
 ## Pi 4 ordered clears and depth/stencil with four attachments
 
 One-layer, single-sample four-color passes can attach D16, D24/S8 or X8/D24.
