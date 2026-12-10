@@ -7856,6 +7856,18 @@ Procedure.i V3dColorTargetsValidate(width.i,height.i,msaa.i,count.i,*targets.V3d
   ProcedureReturn #V3D_OK
 EndProcedure
 
+Procedure.i V3dColorTargetsOverlap(*targets.V3dColorTarget,count.i,addr.i,span.i)
+  Protected i.i, *target.V3dColorTarget
+  For i=0 To count-1
+    *target=*targets+i*SizeOf(V3dColorTarget)
+    If addr<*target\surface\addr+*target\surface\bytes And *target\surface\addr<addr+span : ProcedureReturn 1 : EndIf
+    If *target\resolve\addr
+      If addr<*target\resolve\addr+*target\resolve\bytes And *target\resolve\addr<addr+span : ProcedureReturn 1 : EndIf
+    EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
 ; The records are copied before the control lists can use them.
 Procedure.i V3dRenderBeginColorTargets(width.i,height.i,msaa.i,count.i,*targets.V3dColorTarget)
   Protected i.i,rc.i
@@ -7965,7 +7977,7 @@ EndProcedure
 
 ; Each mask selects depth, stencil, both or neither independently for its
 ; tile load/store. Mesa 24.3.4 v3dv_zs_buffer uses Z, STENCIL and ZSTENCIL.
-Procedure.i V3dRenderDepthStencil(addr.i, bytes.i, pitch.i, format.i, loadAspects.i, storeAspects.i, clearBits.l, clearStencil.i)
+Procedure.i V3dDepthStencilSpan(w.i,h.i,addr.i,bytes.i,pitch.i,format.i,loadAspects.i,storeAspects.i)
   Protected span.i, texelBytes.i, aspects.i
   Select format
     Case #V3D_OFMT_D16
@@ -7973,18 +7985,21 @@ Procedure.i V3dRenderDepthStencil(addr.i, bytes.i, pitch.i, format.i, loadAspect
     Case #V3D_OFMT_D24S8
       texelBytes=4 : aspects=#V3D_DEPTH_ASPECT | #V3D_STENCIL_ASPECT
     Default
-      ProcedureReturn #V3D_ERR_CL_ARGS
+      ProcedureReturn 0
   EndSelect
-  If v3d_haveGeom = 0 Or v3d_jobMsaa Or v3d_colorTargetCount Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
-    ProcedureReturn #V3D_ERR_CL_ARGS
-  EndIf
-  If pitch < v3d_jobW*texelBytes Or pitch > $FFFFF Or (pitch & 15)
-    ProcedureReturn #V3D_ERR_CL_ARGS
-  EndIf
-  span = pitch*v3d_jobH
-  If span > bytes Or span-1 > $FFFFFFFF-addr Or ((loadAspects | storeAspects) & (~aspects))
-    ProcedureReturn #V3D_ERR_CL_ARGS
-  EndIf
+  If w<1 Or h<1 Or w>65535 Or h>65535 Or addr<=0 Or addr>$FFFFFFFF Or (addr & 15) Or bytes<=0 : ProcedureReturn 0 : EndIf
+  If pitch<w*texelBytes Or pitch>$FFFFF Or (pitch & 15) : ProcedureReturn 0 : EndIf
+  span=pitch*h
+  If span>bytes Or span-1>$FFFFFFFF-addr Or ((loadAspects | storeAspects) & (~aspects)) : ProcedureReturn 0 : EndIf
+  ProcedureReturn span
+EndProcedure
+
+Procedure.i V3dRenderDepthStencil(addr.i, bytes.i, pitch.i, format.i, loadAspects.i, storeAspects.i, clearBits.l, clearStencil.i)
+  Protected span.i
+  If v3d_haveGeom=0 Or v3d_jobMsaa : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+  span=V3dDepthStencilSpan(v3d_jobW,v3d_jobH,addr,bytes,pitch,format,loadAspects,storeAspects)
+  If span=0 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+  If V3dColorTargetsOverlap(@v3d_colorTargets[0],v3d_colorTargetCount,addr,span) : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
   v3d_depthAddr=addr : v3d_depthSpan=span : v3d_depthPitch=pitch : v3d_depthFormat=format
   v3d_depthLoad=loadAspects : v3d_depthStore=storeAspects
   v3d_depthClear=clearBits : v3d_depthClearStencil=clearStencil & $FF
@@ -8438,16 +8453,16 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
         stored=1
       EndIf
     Next
-    If stored=0 : V3dClStoreNone() : EndIf
+    If stored=0 And (v3d_depthAddr=0 Or v3d_depthStore=0) : V3dClStoreNone() : EndIf
   Else
     If v3d_resolveAddr
       V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_resolveAddr,v3d_rtOutFmt,v3d_resolveMemFmt,v3d_resolveStride,v3d_resolveSwap,0,#V3D_DECIMATE_4X)
     Else
       V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap,0,sampleMode)
     EndIf
-    If v3d_depthAddr And v3d_depthStore
-      V3dClStoreTileBufferGeneral(V3dTileDepthStencilBuffer(v3d_depthStore),v3d_depthAddr,v3d_depthFormat,#V3D_MEMFMT_RASTER,v3d_depthPitch,0,0)
-    EndIf
+  EndIf
+  If v3d_probeNoStore=0 And v3d_depthAddr And v3d_depthStore
+    V3dClStoreTileBufferGeneral(V3dTileDepthStencilBuffer(v3d_depthStore),v3d_depthAddr,v3d_depthFormat,#V3D_MEMFMT_RASTER,v3d_depthPitch,0,0)
   EndIf
 
   ; job->clear_tlb is set for a target nothing has written yet
@@ -8840,8 +8855,8 @@ Procedure v3d_RenderTargetCacheRanges()
   Else
     V3dCacheRange(v3d_rtAddr,v3d_rtBytes)
     If v3d_resolveAddr : V3dCacheRange(v3d_resolveAddr,v3d_resolveBytes) : EndIf
-    If v3d_depthAddr : V3dCacheRange(v3d_depthAddr,v3d_depthSpan) : EndIf
   EndIf
+  If v3d_depthAddr : V3dCacheRange(v3d_depthAddr,v3d_depthSpan) : EndIf
 EndProcedure
 
 Procedure.i V3dRenderSubmit()

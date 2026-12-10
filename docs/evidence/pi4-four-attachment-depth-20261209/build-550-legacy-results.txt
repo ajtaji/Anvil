@@ -1,0 +1,2 @@
+256 color pixels checked. Cyan transfer clear followed the draw and D16 pixels still prove the draw executed.
+Anvil V3D frame completions: 4 bin, 4 render

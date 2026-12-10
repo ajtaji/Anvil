@@ -1,0 +1,4 @@
+PROOF depth_format=124 phase=0 draw_omitted, four color targets, 2048 pixels and 32 guards matched
+PROOF depth_format=124 phase=1 draw_accepted, four color targets, 2048 pixels and 32 guards matched
+PROOF depth_format=124 phase=2 draw_rejected, four color targets, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 3 bin, 3 render

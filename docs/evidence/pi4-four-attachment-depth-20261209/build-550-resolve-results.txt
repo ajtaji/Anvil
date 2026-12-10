@@ -1,0 +1,2 @@
+PROOF samples=4 phase=0 location-zero draw, four outputs, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 1 bin, 1 render

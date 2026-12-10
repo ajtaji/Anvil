@@ -597,6 +597,7 @@ Structure AnvilVkBackendColorPass Align #PB_Structure_AlignC
   samples.i
   count.i
   targets.AnvilVkBackendColorTarget[#ANVIL_VK_MAX_COLOR_TARGETS]
+  *depth.AnvilVkBackendDepthTarget
 EndStructure
 
 Structure AnvilVkStencilState Align #PB_Structure_AlignC

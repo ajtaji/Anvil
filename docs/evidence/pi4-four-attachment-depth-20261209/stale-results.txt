@@ -1,0 +1,2 @@
+PROOF stale-view framebuffer refused before GPU work with fence unsignalled
+Anvil V3D frame completions: 0 bin, 0 render
