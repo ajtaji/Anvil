@@ -2297,23 +2297,40 @@ Procedure.i AnvilVkV3dLastBatchCount()
   ProcedureReturn avkV3dLastBatchCount
 EndProcedure
 
+Procedure.i avkV3dPassDepth(*depth.AnvilVkBackendDepthTarget,*local.AnvilVkBackendDepthTarget,resumePass.i,preserveDepth.i)
+  If *depth=0 Or (resumePass=0 And preserveDepth=0) : ProcedureReturn *depth : EndIf
+  *local\base=*depth\base : *local\bytes=*depth\bytes : *local\pitch=*depth\pitch
+  *local\format=*depth\format : *local\stencilClear=*depth\stencilClear
+  *local\load=Bool(resumePass Or *depth\load) : *local\store=Bool(preserveDepth Or *depth\store)
+  *local\stencilLoad=0 : *local\stencilStore=0
+  If *depth\format=#VK_FORMAT_D24_UNORM_S8_UINT
+    *local\stencilLoad=Bool(resumePass Or *depth\stencilLoad)
+    *local\stencilStore=Bool(preserveDepth Or *depth\stencilStore)
+  EndIf
+  *local\depthOnly=*depth\depthOnly : *local\clearBits=*depth\clearBits
+  ProcedureReturn *local
+EndProcedure
+
 Procedure avkV3dPassTarget(*out.AnvilVkBackendTargetLayout, *source.AnvilVkBackendTargetLayout, *local.AnvilVkBackendDepthTarget, resumePass.i, preserveDepth.i)
-  Define *depth.AnvilVkBackendDepthTarget=*source\depth
   *out\paddedHeight=*source\paddedHeight : *out\memoryFormat=*source\memoryFormat
   *out\samples=*source\samples
   *out\swapRedBlue=*source\swapRedBlue : *out\integerFormat=*source\integerFormat
-  *out\depth=*depth
-  If *depth And (resumePass Or preserveDepth)
-    *local\base=*depth\base : *local\bytes=*depth\bytes : *local\pitch=*depth\pitch
-    *local\format=*depth\format : *local\stencilClear=*depth\stencilClear
-    *local\load=Bool(resumePass Or *depth\load) : *local\store=Bool(preserveDepth Or *depth\store)
-    If *depth\format=#VK_FORMAT_D24_UNORM_S8_UINT
-      *local\stencilLoad=Bool(resumePass Or *depth\stencilLoad)
-      *local\stencilStore=Bool(preserveDepth Or *depth\stencilStore)
-    EndIf
-    *local\depthOnly=*depth\depthOnly : *local\clearBits=*depth\clearBits
-    *out\depth=*local
-  EndIf
+  *out\depth=avkV3dPassDepth(*source\depth,*local,resumePass,preserveDepth)
+EndProcedure
+
+; Each intermediate job spills its tile state before a depth/stencil
+; rectangle is written. A resumed job reloads it even for attachments
+; whose original loadOp was CLEAR, and the final job keeps the storeOps.
+Procedure avkV3dColorPassSubrun(*dst.AnvilVkBackendColorPass,*src.AnvilVkBackendColorPass,*depth.AnvilVkBackendDepthTarget,resumePass.i,preserveAttachments.i)
+  Define i.i
+  For i=0 To SizeOf(AnvilVkBackendColorPass)-8 Step 8
+    PokeI(*dst+i,PeekI(*src+i))
+  Next
+  *dst\depth=avkV3dPassDepth(*src\depth,*depth,resumePass,preserveAttachments)
+  For i=0 To *dst\count-1
+    If resumePass : *dst\targets[i]\load=1 : EndIf
+    If preserveAttachments : *dst\targets[i]\store=1 : EndIf
+  Next
 EndProcedure
 
 Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchronous.i)
@@ -2381,6 +2398,11 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   EndIf
   *colorPass=*list\colorPass
   If *colorPass
+    Define subpass.AnvilVkBackendColorPass, subpassDepth.AnvilVkBackendDepthTarget
+    If resumePass Or preserveDepth
+      avkV3dColorPassSubrun(@subpass,*colorPass,@subpassDepth,resumePass,preserveDepth)
+      *colorPass=@subpass
+    EndIf
     rc=avkV3dPrepareColorPass(*colorPass,@colorTargets[0])
     If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
     unwritten=avkV3dUnwrittenColorMask(*colorPass)
@@ -2737,7 +2759,12 @@ Procedure avkV3dWriteDepthRect(*draw.AnvilVkBackendDraw)
 EndProcedure
 
 ; Before the first rectangle the pass's color and depth load operations still apply.
-Procedure.i avkV3dBeginDepthRects(*first.AnvilVkBackendDraw)
+Procedure.i avkV3dBeginDepthRects(*first.AnvilVkBackendDraw,*colorPass.AnvilVkBackendColorPass)
+  If *colorPass
+    Define pass.AnvilVkBackendColorPass, savedDepth.AnvilVkBackendDepthTarget
+    avkV3dColorPassSubrun(@pass,*colorPass,@savedDepth,0,1)
+    ProcedureReturn avkBackendSubmitColorPass(@pass)
+  EndIf
   Define *depth.AnvilVkBackendDepthTarget=*first\targetLayout\depth
   Define layout.AnvilVkBackendTargetLayout, kept.AnvilVkBackendDepthTarget, value.i
   If *depth\depthOnly And avkPackedDepthFormat(*depth\format)=0
@@ -2760,7 +2787,13 @@ Procedure.i avkBackendSubmitDraw(*payload)
     If *d\kind=#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT : hasDepthRect=1 : Break : EndIf
   Next
   If hasDepthRect=0 : ProcedureReturn avkV3dSubmitDrawRun(*list,0,0,0) : EndIf
-  If *list\colorPass : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
+  Define *colorPass.AnvilVkBackendColorPass=*list\colorPass
+  If *colorPass
+    If *colorPass\depth=0 Or *colorPass\samples<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
+    rc=avkBackendColorPassValidate(*colorPass)
+    If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
+  EndIf
+  run\colorPass=*colorPass
   rc=avkBackendDrawSupported(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch)
   If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
   For i=0 To *list\drawCount-1
@@ -2785,7 +2818,7 @@ Procedure.i avkBackendSubmitDraw(*payload)
       EndIf
       batches=batches+avkV3dLastBatchCount : primitives=primitives+avkV3dLastListPrimitives
     ElseIf i=0 And *list\validateOnly=0
-      rc=avkV3dBeginDepthRects(*first)
+      rc=avkV3dBeginDepthRects(*first,*colorPass)
       If rc<>#ANVIL_VK_JOB_DONE : ProcedureReturn rc : EndIf
     EndIf
     If i<*list\drawCount And *list\validateOnly=0 : avkV3dWriteDepthRect(*d) : EndIf

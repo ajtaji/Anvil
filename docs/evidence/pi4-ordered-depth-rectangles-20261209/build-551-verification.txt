@@ -1,0 +1,4 @@
+Signed Pi 4 monitor build 551, 7319664 bytes
+Host image SHA-256: 0961d7f0bf1fef53f2ce5a6558492fe733bff6b50fd2cca80290a7a30ea2b51b
+Boot-card readback and live execution SHA-256 both matched.
+Verified load point 00200000 and firmware device tree reservation 2EFF1000..2EFFFFFF.

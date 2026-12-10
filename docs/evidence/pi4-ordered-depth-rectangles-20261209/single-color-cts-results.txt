@@ -1,0 +1,7 @@
+CTS 1.1.3.0 on physical Raspberry Pi 4
+
+dEQP-VK.pipeline.multisample.raster_samples.samples_4.primitive_triangle  Pass
+dEQP-VK.pipeline.multisample.raster_samples.samples_4.primitive_line  Pass
+
+2 passed, 0 failed.
+4 V3D bin completions and 4 render completions.

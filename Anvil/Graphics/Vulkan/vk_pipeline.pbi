@@ -3868,8 +3868,6 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
       If aspects & #VK_IMAGE_ASPECT_STENCIL_BIT
         avkCbDepthTarget[c]\stencilLoad=0 : avkCbDepthTarget[c]\stencilClear=avkU32(@*attachment\clearValue[1]) & 255
       EndIf
-    ElseIf avkRpSignature[rp]\colorTargetCount>1
-      avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"Ordered partial depth or stencil clears with multiple color attachments are unavailable.")
     ElseIf avkRecordedClearRectAppend(c,#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT,*rect\rect\offset\x,*rect\rect\offset\y,*rect\rect\extent\width,*rect\rect\extent\height,avkU32(@*attachment\clearValue[0]),aspects,avkU32(@*attachment\clearValue[1]))<1
       avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth clear rectangle command storage is exhausted.")
     EndIf

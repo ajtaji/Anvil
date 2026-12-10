@@ -1,0 +1,3 @@
+PROOF format=124 phase=0 explicit depth rectangle after draw, 2048 pixels and 32 guards matched
+PROOF format=124 phase=1 explicit depth rectangle after draw, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 2 bin, 2 render
