@@ -314,7 +314,7 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\maxExtent\height = height
   *pImageFormatProperties\maxExtent\depth = 1
   *pImageFormatProperties\maxMipLevels = 1
-  If avkMipImageUsage(imageType,tiling,usage,format)
+  If avkMipImageUsage(imageType,tiling,usage)
     Define mipCount.i=avkMipLevelCount(limit,height)
     Define Dim slices.AnvilVkBackendImagePlan[#ANVIL_VK_MAX_MIP_LEVELS]
     slices[0]\mipLevels=mipCount : slices[0]\offset=0

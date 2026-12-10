@@ -347,7 +347,7 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
     usage=usage & (~#ANVIL_VK_IMAGE_PLAN_MIP_CHAIN)
     mips=*plan\mipLevels
     If tiling<>#VK_IMAGE_TILING_OPTIMAL Or mips<2 Or mips>#ANVIL_VK_MAX_MIP_LEVELS Or mips>avkMipLevelCount(width,height) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-    If avkMipImageUsage(#VK_IMAGE_TYPE_2D,tiling,usage,format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If avkMipImageUsage(#VK_IMAGE_TYPE_2D,tiling,usage)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     If format<>#VK_FORMAT_R8G8B8A8_UNORM And format<>#VK_FORMAT_B8G8R8A8_UNORM And format<>#VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 And blockBytes=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   EndIf
   If format <> #VK_FORMAT_B8G8R8A8_UNORM And format <> #VK_FORMAT_R8G8B8A8_UNORM And format <> #VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 And avkR32Integer(format) = 0 And avkRgba8Integer(format) = 0 And format <> #VK_FORMAT_D16_UNORM And avkPackedDepthFormat(format)=0 And blockBytes=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf

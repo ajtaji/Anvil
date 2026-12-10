@@ -1,0 +1,30 @@
+PROOF format 37 image levels 1 GENERAL round trip 3225 exact texels and guards
+PROOF upload still rejects an image layout that disagrees with the recording
+PROOF format 37 transfer usage 1 reports 13 mip levels
+PROOF format 37 transfer usage 2 reports 13 mip levels
+PROOF format 37 transfer usage 3 reports 13 mip levels
+PROOF format 37 image levels 3 GENERAL round trip 3405 exact texels and guards
+PROOF format 44 transfer usage 1 reports 13 mip levels
+PROOF format 44 transfer usage 2 reports 13 mip levels
+PROOF format 44 transfer usage 3 reports 13 mip levels
+PROOF format 44 image levels 3 GENERAL round trip 3405 exact texels and guards
+PROOF format 100 transfer usage 1 reports 13 mip levels
+PROOF format 100 transfer usage 2 reports 13 mip levels
+PROOF format 100 transfer usage 3 reports 13 mip levels
+PROOF format 100 image levels 3 GENERAL round trip 3405 exact texels and guards
+PROOF format 123 transfer usage 1 reports 13 mip levels
+PROOF format 123 transfer usage 2 reports 13 mip levels
+PROOF format 123 transfer usage 3 reports 13 mip levels
+PROOF format 123 image levels 3 GENERAL round trip 3405 exact texels and guards
+PROOF format 122 transfer usage 1 reports 13 mip levels
+PROOF format 122 transfer usage 2 reports 13 mip levels
+PROOF format 122 transfer usage 3 reports 13 mip levels
+PROOF format 122 image levels 3 GENERAL round trip 3405 exact texels and guards
+Anvil live query totals: 1991 requests, 0 format queries
+Anvil allocation calls: 18 allocations, 18 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 12 creates, 12 destroys, 12 requirements, 12 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 12 submits, 12 fence waits
+Anvil image calls: 7 uploads, 0 blits, 0 blit regions, 6 readbacks
+Anvil board image totals: 7 uploads, 0 blits, 0 regions, 6 readbacks, 12 submits, 0 CSD completions
+Anvil mapping calls: 12 maps, 12 unmaps, 651 reads, 1052 writes, 12 flushes, 6 invalidations

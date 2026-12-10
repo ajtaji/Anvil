@@ -1034,8 +1034,8 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdCopyBufferToImage supports one optimal-image region per call (Anvil code -20005); no region array was recorded.")
     ProcedureReturn
   EndIf
-  If dstImageLayout <> #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL And (avkImageStorageTiling(s) <> #VK_IMAGE_TILING_LINEAR Or dstImageLayout <> #VK_IMAGE_LAYOUT_GENERAL)
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires TRANSFER_DST_OPTIMAL or, for a linear image, GENERAL layout (Anvil code -20001, wrong copy layout); transition the image before copying.")
+  If dstImageLayout <> #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL And dstImageLayout <> #VK_IMAGE_LAYOUT_GENERAL
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires TRANSFER_DST_OPTIMAL or GENERAL layout (Anvil code -20001, wrong copy layout); transition the image before copying.")
     ProcedureReturn
   EndIf
   copyAlign = avkImageCopyAlignment(s)

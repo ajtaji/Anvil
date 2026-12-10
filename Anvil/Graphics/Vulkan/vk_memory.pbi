@@ -795,10 +795,9 @@ Procedure.i avkMipLevelCount(width.i,height.i)
   ProcedureReturn count
 EndProcedure
 
-Procedure.i avkMipImageUsage(type.i,tiling.i,usage.i,format.i)
+Procedure.i avkMipImageUsage(type.i,tiling.i,usage.i)
   If type<>#VK_IMAGE_TYPE_2D Or tiling<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn 0 : EndIf
-  If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT)=0 And avkTiledTransferBytes(format)=0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool((usage & (~(#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT)))=0)
+  ProcedureReturn Bool(usage And (usage & (~(#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT)))=0)
 EndProcedure
 
 Procedure.i avkNativeSamplerLod()
@@ -893,7 +892,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The mip count exceeds the complete chain for the image extent.")
   EndIf
   If mips>1
-    If samples<>#VK_SAMPLE_COUNT_1_BIT Or avkMipImageUsage(imageType,tiling,usage,format)=0
+    If samples<>#VK_SAMPLE_COUNT_1_BIT Or avkMipImageUsage(imageType,tiling,usage)=0
       ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image usage combination does not support a mip chain.")
     EndIf
     planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN
