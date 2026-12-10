@@ -1,0 +1,10 @@
+PASS render-store then nearest blit on D16: 1024 source and destination pixels, 14336 guard bytes
+Anvil live query totals: 274 requests, 1 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 1 creates, 1 destroys, 1 requirements, 1 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 4 submits, 4 fence waits
+Anvil image calls: 0 uploads, 1 blits, 3 blit regions, 2 readbacks
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 0 uploads, 1 blits, 3 regions, 2 readbacks, 4 submits, 0 CSD completions
+Anvil mapping calls: 1 maps, 1 unmaps, 96 reads, 90 writes, 1 flushes, 1 invalidations

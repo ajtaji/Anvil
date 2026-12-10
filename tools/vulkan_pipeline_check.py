@@ -2112,8 +2112,8 @@ MEMORY_MUTANTS = (
 
 API_MUTANTS = (
     ("vkCmdCopyBufferToImage refuses a linear region array",
-     "  If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0\n    avkCbFail(c, #ANVIL_VK_ERR_ARGS, \"vkCmdCopyBufferToImage requires one to thirty-two non-null regions",
-     "  If regionCount <> 1 Or *pRegions = 0\n    avkCbFail(c, #ANVIL_VK_ERR_ARGS, \"vkCmdCopyBufferToImage requires one to thirty-two non-null regions"),
+     "  If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0\n    avkCbFail(c, #ANVIL_VK_ERR_ARGS, \"vkCmdCopyBufferToImage requires a bounded non-null region array",
+     "  If regionCount <> 1 Or *pRegions = 0\n    avkCbFail(c, #ANVIL_VK_ERR_ARGS, \"vkCmdCopyBufferToImage requires a bounded non-null region array"),
     ("an image view with an empty mip range is accepted",
      "  If (*pCreateInfo\\subresourceRange\\levelCount & $FFFFFFFF) <> 1 Or (*pCreateInfo\\subresourceRange\\layerCount & $FFFFFFFF) <> 1\n",
      "  If (*pCreateInfo\\subresourceRange\\levelCount & $FFFFFFFF) < 0 Or (*pCreateInfo\\subresourceRange\\layerCount & $FFFFFFFF) <> 1\n"),

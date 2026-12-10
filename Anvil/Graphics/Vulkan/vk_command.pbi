@@ -29,7 +29,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 ; Ops are drawn from ONE pool rather than reserved per command buffer, so
 ; running out of them is a real VK_ERROR_OUT_OF_HOST_MEMORY that a test
 ; can provoke, and so a hundred idle command buffers cost nothing.
-#ANVIL_VK_MAX_OPS = 32
+#ANVIL_VK_MAX_OPS = 64
 #ANVIL_VK_MAX_UPDATE_BYTES = 65536
 #ANVIL_VK_MAX_CB_REFS = #ANVIL_VK_MAX_COLOR_LAYERS + #ANVIL_VK_MAX_IMAGES
 
@@ -931,7 +931,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     ProcedureReturn
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *regions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires one to thirty-two non-null regions (Anvil code -20001); nothing was recorded.")
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a bounded non-null region array (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
   s=avkImgSlot(dstImage)
@@ -1275,12 +1275,13 @@ Procedure avkBlitImageResolve(index.i,*out.AnvilVkBlitImage)
     *out\textureBase=avkImageSubresourceAddress(avkRefImage[index],avkRefLayer[index],0)
     *out\textureWidth=avkImgW[s] : *out\textureHeight=avkImgH[s]
   EndIf
-  *out\tiling=avkImagePlanTiling(avkImgType[s],avkImgTiling[s]) : *out\format=avkImageStorageFormat(avkImgFormat[s])
+  *out\tiling=avkImageStorageTiling(s) : *out\format=avkImageStorageFormat(avkImgFormat[s])
 EndProcedure
 
 Procedure.i avkBlitBoxValid(*sub.VkImageSubresourceLayers,*start.VkOffset3D,*stop.VkOffset3D,s.i)
   Define mip.i=avkU32(@*sub\mipLevel), w.i,h.i
-  If *sub\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or mip>=avkImgLevels[s] Or (*sub\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *sub\layerCount<1 Or *sub\layerCount>avkImgLayers[s]-*sub\baseArrayLayer : ProcedureReturn 0 : EndIf
+  If *sub\aspectMask=0 Or (*sub\aspectMask & (~avkImageAspect(avkImgFormat[s]))) : ProcedureReturn 0 : EndIf
+  If mip>=avkImgLevels[s] Or (*sub\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *sub\layerCount<1 Or *sub\layerCount>avkImgLayers[s]-*sub\baseArrayLayer : ProcedureReturn 0 : EndIf
   If *start\z<>0 Or *stop\z<>1 : ProcedureReturn 0 : EndIf
   w=avkMipDimension(avkImgW[s],mip) : h=avkMipDimension(avkImgH[s],mip)
   If *start\x<0 Or *start\x>w Or *stop\x<0 Or *stop\x>w : ProcedureReturn 0 : EndIf
@@ -1317,6 +1318,9 @@ Procedure avkRecordImageBlit(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,d
   If (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_BLIT_SRC_BIT) = 0 Or (avkImageBlitFeatures(avkImgFormat[dst]) & #VK_FORMAT_FEATURE_BLIT_DST_BIT) = 0
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected source or destination format lacks blit support.") : ProcedureReturn
   EndIf
+  If (avkImageAspect(avkImgFormat[src])<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[dst])<>#VK_IMAGE_ASPECT_COLOR_BIT) And avkImgFormat[src]<>avkImgFormat[dst]
+    avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"A depth/stencil blit requires matching formats.") : ProcedureReturn
+  EndIf
   If filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The source image format does not support linear blit filtering.") : ProcedureReturn
   EndIf
@@ -1324,7 +1328,7 @@ Procedure avkRecordImageBlit(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,d
   If count>freeOps : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The blit region array exceeds the remaining operation pool.") : ProcedureReturn : EndIf
   For i=0 To count-1
     *r=*regions+i*SizeOf(VkImageBlit)
-    If *r\srcSubresource\layerCount<>*r\dstSubresource\layerCount Or Not avkBlitBoxValid(@*r\srcSubresource,@*r\srcOffsets[0],@*r\srcOffsets[1],src) Or Not avkBlitBoxValid(@*r\dstSubresource,@*r\dstOffsets[0],@*r\dstOffsets[1],dst) Or *r\dstOffsets[0]\x=*r\dstOffsets[1]\x Or *r\dstOffsets[0]\y=*r\dstOffsets[1]\y
+    If *r\srcSubresource\aspectMask<>*r\dstSubresource\aspectMask Or *r\srcSubresource\layerCount<>*r\dstSubresource\layerCount Or Not avkBlitBoxValid(@*r\srcSubresource,@*r\srcOffsets[0],@*r\srcOffsets[1],src) Or Not avkBlitBoxValid(@*r\dstSubresource,@*r\dstOffsets[0],@*r\dstOffsets[1],dst) Or *r\dstOffsets[0]\x=*r\dstOffsets[1]\x Or *r\dstOffsets[0]\y=*r\dstOffsets[1]\y
       avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A blit region has an invalid subresource or extent.") : ProcedureReturn
     EndIf
     freeOps=freeOps-*r\srcSubresource\layerCount
@@ -1414,7 +1418,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *regions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires one to thirty-two VkImageCopy regions and a non-null array (Anvil code -20001); no copy was recorded.")
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires a bounded non-null VkImageCopy region array (Anvil code -20001); no copy was recorded.")
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
@@ -1774,7 +1778,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     ProcedureReturn
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *regions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires one to thirty-two non-null regions (Anvil code -20001); nothing was recorded.")
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a bounded non-null region array (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage)
@@ -3242,7 +3246,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define clears.i, depthClears.i, resolvedDraws.i
   Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
   Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i
-  Define packedReadbacks.i, readbackBeforePass.i, blitBeforePass.i, renderOpSeen.i
+  Define packedReadbacks.i, readbackBeforePass.i, colorBlitBeforePass.i, renderOpSeen.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -3430,11 +3434,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE Or avkOpKind[o]=#ANVIL_VK_OP_RESOLVE_ATTACHMENT
       If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
         blits=blits+1
-        If renderOpSeen=0 : blitBeforePass=1 : EndIf
       EndIf
       srcref=avkRefIndex(c,avkOpRef[o]) : dstref=avkRefIndex(c,avkOpDstRef[o])
       avkBlitImageResolve(srcref,@avkOpBlit[o]\source)
       avkBlitImageResolve(dstref,@avkOpBlit[o]\destination)
+      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE And renderOpSeen=0 And avkImageAspect(avkOpBlit[o]\source\format)=#VK_IMAGE_ASPECT_COLOR_BIT
+        colorBlitBeforePass=1
+      EndIf
       If avkOpBlit[o]\rawCopy : avkOpBlit[o]\destination\format=avkOpBlit[o]\source\format : EndIf
       blitCopy\blit=@avkOpBlit[o]
       If avkBackendImageCopyValidate(@blitCopy)<>0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The backend refused the blit image spans before submission.") : EndIf
@@ -3595,7 +3601,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
-  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And (blitBeforePass Or orderedTransferCap=0)
+  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And (colorBlitBeforePass Or orderedTransferCap=0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"A mixed image blit must follow the render pass on a backend with ordered render transfers.")
   EndIf
   If copies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)

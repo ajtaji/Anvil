@@ -219,14 +219,14 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     ProcedureReturn
   EndIf
   If avkPackedDepthFormat(format) And avkImageFormatAvailable(format)
-    *pFormatProperties\optimalTilingFeatures=#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    *pFormatProperties\optimalTilingFeatures=#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
     If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER
       *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
     EndIf
     ProcedureReturn
   EndIf
   If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
-    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
     *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
     ProcedureReturn
   EndIf
@@ -1225,7 +1225,7 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
     ProcedureReturn
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires one to thirty-two non-null regions (Anvil code -20001); no partial array was copied.")
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
   EndIf
   If avkImgLayers[avkImgSlot(dstImage)]>1
@@ -1963,7 +1963,7 @@ Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage
     ProcedureReturn
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires one to thirty-two non-null regions (Anvil code -20001); no partial array was copied.")
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
   EndIf
   AnvilVkCmdCopyImage(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions)
@@ -1977,7 +1977,7 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
     ProcedureReturn
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires one to thirty-two non-null regions (Anvil code -20001); no partial array was copied.")
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
   EndIf
   If avkImgLayers[avkImgSlot(srcImage)]>1

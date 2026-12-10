@@ -225,8 +225,92 @@ Procedure avkV3dBlitPhysical(*blit.AnvilVkBackendBlit,*physical.AnvilVkBackendBl
   EndIf
 EndProcedure
 
+; Depth attachments use raster storage on this backend under either public
+; tiling. Copy selected depth/stencil bits directly after nearest selection.
+Procedure.i avkV3dDepthBlitImageValid(*image.AnvilVkBlitImage,*first.VkOffset3D,*last.VkOffset3D,step.i)
+  Define width.i=*image\width,height.i=*image\height,pitch.i=*image\pitch
+  If *image\samples<>#VK_SAMPLE_COUNT_1_BIT Or *image\tiling<>#VK_IMAGE_TILING_LINEAR : ProcedureReturn 0 : EndIf
+  If width<1 Or height<1 Or width>#ANVIL_V3D_RENDER_STORAGE_MAX_DIM Or height>#ANVIL_V3D_RENDER_STORAGE_MAX_DIM : ProcedureReturn 0 : EndIf
+  If (*image\base % step) Or (pitch % step) Or pitch<width*step Or pitch>$7FFFFFFF : ProcedureReturn 0 : EndIf
+  If *image\bytes<(height-1)*pitch+width*step Or avkV3dCsdInside(*image\base,*image\bytes)=0 : ProcedureReturn 0 : EndIf
+  If *first\x<0 Or *first\x>width Or *last\x<0 Or *last\x>width : ProcedureReturn 0 : EndIf
+  If *first\y<0 Or *first\y>height Or *last\y<0 Or *last\y>height : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(*first\z=0 And *last\z=1)
+EndProcedure
+
+Procedure.i avkV3dDepthBlitValidate(*blit.AnvilVkBackendBlit)
+  Define step.i=avkImageTexelBytes(*blit\source\format),aspects.i=*blit\region\srcSubresource\aspectMask
+  If *blit\source\format<>*blit\destination\format Or *blit\filter<>#VK_FILTER_NEAREST : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If aspects=0 Or aspects<>*blit\region\dstSubresource\aspectMask Or (aspects & (~avkImageAspect(*blit\source\format))) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If *blit\region\dstOffsets[0]\x=*blit\region\dstOffsets[1]\x Or *blit\region\dstOffsets[0]\y=*blit\region\dstOffsets[1]\y : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If avkV3dDepthBlitImageValid(@*blit\source,@*blit\region\srcOffsets[0],@*blit\region\srcOffsets[1],step)=0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If avkV3dDepthBlitImageValid(@*blit\destination,@*blit\region\dstOffsets[0],@*blit\region\dstOffsets[1],step)=0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  *blit\scratchBytes=0
+  ProcedureReturn 0
+EndProcedure
+
+Structure AvkV3dDepthBlitAxis
+  first.i
+  count.i
+  numerator.i
+  increment.i
+  denominator.i
+EndStructure
+
+Procedure avkV3dDepthBlitAxis(*axis.AvkV3dDepthBlitAxis,src0.i,src1.i,dst0.i,dst1.i)
+  Define t.i
+  If dst1<dst0
+    t=dst0 : dst0=dst1 : dst1=t
+    t=src0 : src0=src1 : src1=t
+  EndIf
+  *axis\first=dst0
+  *axis\count=dst1-dst0
+  *axis\denominator=2* *axis\count
+  ; Map the first destination texel center. Advancing one pixel adds
+  ; two source extents in the same integer denominator.
+  *axis\numerator=src0* *axis\denominator+(src1-src0)
+  *axis\increment=2*(src1-src0)
+EndProcedure
+
+Procedure.i avkV3dDepthBlitSubmit(*blit.AnvilVkBackendBlit)
+  Define horizontal.AvkV3dDepthBlitAxis,vertical.AvkV3dDepthBlitAxis
+  Define step.i=avkImageTexelBytes(*blit\source\format),aspects.i=*blit\region\srcSubresource\aspectMask
+  Define mask.i=0,x.i,y.i,sx.i,sy.i,xNumerator.i,yNumerator.i,sourceRow.i,destination.i,source.i
+  avkV3dDepthBlitAxis(@horizontal,*blit\region\srcOffsets[0]\x,*blit\region\srcOffsets[1]\x,*blit\region\dstOffsets[0]\x,*blit\region\dstOffsets[1]\x)
+  avkV3dDepthBlitAxis(@vertical,*blit\region\srcOffsets[0]\y,*blit\region\srcOffsets[1]\y,*blit\region\dstOffsets[0]\y,*blit\region\dstOffsets[1]\y)
+  If aspects & #VK_IMAGE_ASPECT_DEPTH_BIT : mask=$FFFFFF00 : EndIf
+  If aspects & #VK_IMAGE_ASPECT_STENCIL_BIT : mask=mask | $FF : EndIf
+  V3dCacheRange(*blit\source\base,*blit\source\bytes)
+  V3dCacheRange(*blit\destination\base,*blit\destination\bytes)
+  yNumerator=vertical\numerator
+  For y=0 To vertical\count-1
+    sy=yNumerator/vertical\denominator
+    If sy>=*blit\source\height : sy=*blit\source\height-1 : EndIf
+    sourceRow=*blit\source\base+sy* *blit\source\pitch
+    destination=*blit\destination\base+(vertical\first+y)* *blit\destination\pitch+horizontal\first*step
+    xNumerator=horizontal\numerator
+    For x=0 To horizontal\count-1
+      sx=xNumerator/horizontal\denominator
+      If sx>=*blit\source\width : sx=*blit\source\width-1 : EndIf
+      source=sourceRow+sx*step
+      If step=2
+        PokeW(destination,PeekW(source))
+      Else
+        PokeL(destination,(PeekL(destination) & (~mask)) | (PeekL(source) & mask))
+      EndIf
+      destination=destination+step
+      xNumerator=xNumerator+horizontal\increment
+    Next
+    yNumerator=yNumerator+vertical\increment
+  Next
+  V3dCacheRange(*blit\destination\base,*blit\destination\bytes)
+  avkV3dJobs=avkV3dJobs+1
+  ProcedureReturn #ANVIL_VK_JOB_DONE
+EndProcedure
+
 Procedure.i avkV3dBlitValidate(*blit.AnvilVkBackendBlit)
   Protected physical.AnvilVkBackendBlit
+  If avkImageAspect(*blit\source\format) & #VK_IMAGE_ASPECT_DEPTH_BIT : ProcedureReturn avkV3dDepthBlitValidate(*blit) : EndIf
   avkV3dBlitPhysical(*blit,@physical)
   If *blit\source\format=#VK_FORMAT_R32_SFLOAT And *blit\filter=#VK_FILTER_LINEAR : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If avkV3dBlitImageValid(@physical\source)=0 Or avkV3dBlitImageValid(@physical\destination)=0 Or avkPackedUfloat(*blit\destination\format) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
@@ -247,6 +331,7 @@ EndProcedure
 Procedure.i avkV3dBlitSubmit(*blit.AnvilVkBackendBlit)
   Protected result.AnvilVkV3dCsdResult
   Protected target.AnvilVkBackendTargetLayout, physical.AnvilVkBackendBlit
+  If avkImageAspect(*blit\source\format) & #VK_IMAGE_ASPECT_DEPTH_BIT : ProcedureReturn avkV3dDepthBlitSubmit(*blit) : EndIf
   If avkV3dFullResolve(*blit)
     target\samples=#VK_SAMPLE_COUNT_4_BIT : target\memoryFormat=#V3D_MEMFMT_UIF_NO_XOR
     target\paddedHeight=(2* *blit\source\height+7) & (~7)

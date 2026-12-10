@@ -1,0 +1,7 @@
+Signed resident image, build 569 date 20261210 time 024353
+Build 567 rollback and build 569 catalogs passed signature and file membership validation.
+Host image bytes: 7379984
+Host image SHA-256: 0ebc7999f7da5bb50cb8908d3b2c8b847e36d73f7bbf4f25a1b745553ab76359
+Boot-card readback SHA-256: 0ebc7999f7da5bb50cb8908d3b2c8b847e36d73f7bbf4f25a1b745553ab76359
+Running monitor SHA-256: 0ebc7999f7da5bb50cb8908d3b2c8b847e36d73f7bbf4f25a1b745553ab76359
+Live image 00200000..00909C0F, stage 00A00000.

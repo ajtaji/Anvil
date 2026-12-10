@@ -51,7 +51,7 @@ static void transfer_regions(enum operation op, VkCommandBuffer cmd, uintptr_t s
     struct request req = {.operation = op, .handle = TOKEN(cmd), .a = count, .b = src_layout,
                           .c = dst_layout, .d = filter};
     const size_t per_packet = (sizeof(req.data) - 16) / stride;
-    require(count && count <= 32 && regions && per_packet, "unsupported transfer region count");
+    require(count && count <= 64 && regions && per_packet, "unsupported transfer region count");
     memcpy(req.data, &src, 8);
     memcpy(req.data + 8, &dst, 8);
     for (uint32_t first = 0; first < count;) {

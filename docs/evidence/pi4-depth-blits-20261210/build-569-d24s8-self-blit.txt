@@ -1,0 +1,11 @@
+PASS render-store then nearest blit on D24/S8: 1024 source and destination pixels, 11264 guard bytes
+PASS nonoverlapping self-blit on D24/S8: 512 pixels
+Anvil live query totals: 339 requests, 1 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 1 creates, 1 destroys, 1 requirements, 1 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 6 submits, 6 fence waits
+Anvil image calls: 0 uploads, 2 blits, 4 blit regions, 3 readbacks
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 0 uploads, 2 blits, 4 regions, 3 readbacks, 6 submits, 0 CSD completions
+Anvil mapping calls: 1 maps, 1 unmaps, 144 reads, 90 writes, 1 flushes, 2 invalidations

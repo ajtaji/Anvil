@@ -1,0 +1,31 @@
+dEQP Core git-30a3335775b189e11279bd7bf3442e03be4e101b (0x30a33357) starting..
+  target implementation = 'Default'
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.depth_stencil.d24_unorm_s8_uint_d24_unorm_s8_uint.optimal_optimal_nearest'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.depth_stencil.d24_unorm_s8_uint_d24_unorm_s8_uint.optimal_general_nearest'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.depth_stencil.d24_unorm_s8_uint_d24_unorm_s8_uint.general_optimal_nearest'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.depth_stencil.d24_unorm_s8_uint_d24_unorm_s8_uint.general_general_nearest'..
+  Pass (Pass)
+Anvil live query totals: 2617 requests, 8 format queries
+Anvil allocation calls: 32 allocations, 32 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 24 creates, 24 destroys, 24 requirements, 24 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 28 submits, 28 fence waits
+Anvil image calls: 16 uploads, 4 blits, 168 blit regions, 8 readbacks
+Anvil V3D frame completions: 0 bin, 0 render
+Anvil board image totals: 16 uploads, 4 blits, 168 regions, 8 readbacks, 28 submits, 0 CSD completions
+Anvil mapping calls: 24 maps, 24 unmaps, 560 reads, 1354 writes, 24 flushes, 8 invalidations
+
+DONE!
+
+Test run totals:
+  Passed:        4/4 (100.0%)
+  Failed:        0/4 (0.0%)
+  Not supported: 0/4 (0.0%)
+  Warnings:      0/4 (0.0%)

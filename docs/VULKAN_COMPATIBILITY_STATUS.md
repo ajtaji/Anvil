@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 nearest depth and stencil blits
+
+The Pi 4 can blit matching single-sample D16, X8_D24, and D24/S8 images.
+The raster path supports reversed and scaled nearest blits and preserves
+a packed destination aspect excluded by the region. Depth and stencil
+blits can share a command buffer with a render pass on the Pi 4.
+[Physical evidence](evidence/pi4-depth-blits-20261210/)
+
 ## Pi 4 vertex-buffer binding slots
 
 The Pi 4 exposes sixteen vertex-buffer binding slots. Physical indexed
