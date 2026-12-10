@@ -115,7 +115,7 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     #VIP_PACKET_LENGTH = 3
     #VIP_PACKET_MODE = #V3D_PRIM_TRIANGLES
   CompilerEndIf
-  CompilerIf Defined(VIP_LINES, #PB_Constant)
+  CompilerIf Defined(VIP_LINES, #PB_Constant) Or Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
     #VIP_DRAW_COUNT = 3
   CompilerElse
     #VIP_DRAW_COUNT = 2
@@ -168,6 +168,9 @@ Global Dim vipOffsets.q[2]
 Global vipInst.i, vipDev.i, vipPool.i, vipCmd.i, vipImage.i, vipImageMem.i
 Global vipView.i, vipPass.i, vipFb.i, vipVertex.i, vipVertexMem.i
 Global vipInstance.i, vipInstanceMem.i, vipVs.i, vipFs.i, vipLayout.i
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  Global vipShortInput.i
+CompilerEndIf
 CompilerIf Defined(VIP_LINES, #PB_Constant)
 Global vipLineList.i
 CompilerEndIf
@@ -327,6 +330,9 @@ CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
   If vipArgsMem <> 0 : vkFreeMemory(vipDev,vipArgsMem,0) : EndIf
 CompilerEndIf
   If vipVertex <> 0 : vkDestroyBuffer(vipDev, vipVertex, 0) : EndIf
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  If vipShortInput <> 0 : vkDestroyBuffer(vipDev, vipShortInput, 0) : EndIf
+CompilerEndIf
   If vipInstance <> 0 : vkDestroyBuffer(vipDev, vipInstance, 0) : EndIf
   If vipImage <> 0 : vkDestroyImage(vipDev, vipImage, 0) : EndIf
   If vipVertexMem <> 0 : vkFreeMemory(vipDev, vipVertexMem, 0) : EndIf
@@ -359,7 +365,7 @@ CompilerEndIf
   Define bufci.VkBufferCreateInfo, smci.VkShaderModuleCreateInfo
   Define plci.VkPipelineLayoutCreateInfo
   Define Dim stages.VkPipelineShaderStageCreateInfo[2]
-  Define Dim binds.VkVertexInputBindingDescription[2]
+  Define Dim binds.VkVertexInputBindingDescription[3]
   Define Dim attrs.VkVertexInputAttributeDescription[4]
   Define vi.VkPipelineVertexInputStateCreateInfo, ia.VkPipelineInputAssemblyStateCreateInfo
   Define vpstate.VkPipelineViewportStateCreateInfo, vp.VkViewport, sc.VkRect2D
@@ -411,6 +417,12 @@ CompilerEndIf
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
   dci\pQueueCreateInfos = @qci
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  Define features.VkPhysicalDeviceFeatures
+  vkGetPhysicalDeviceFeatures(phys, @features)
+  If features\robustBufferAccess <> #VK_TRUE : ProcedureReturn vipFinish(#VIP_ERR_SETUP, #VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
+  dci\pEnabledFeatures = @features
+CompilerEndIf
   rc = vkCreateDevice(phys, @dci, 0, @vipDev)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
   vkGetDeviceQueue(vipDev, 0, 0, @queue)
@@ -572,6 +584,9 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     Next
   CompilerEndIf
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
+  CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+    For i = 154 To 158 Step 2 : PokeW(mapped + i, 0) : Next
+  CompilerEndIf
   PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
   CompilerIf Defined(VIP_RESTART, #PB_Constant)
     ; Vertex 5 would join the first triangle to the degenerate tail if a
@@ -663,6 +678,14 @@ CompilerIf Defined(VIP_FLOAT16, #PB_Constant)
   vipFillHalfInstances(mapped)
 CompilerEndIf
   vkUnmapMemory(vipDev, vipInstanceMem)
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  ; The same allocation contains two initialized color records. The short
+  ; buffer exposes fewer bytes, so a fetch past its end would pick up poison.
+  bufci\size = #VIP_ROBUST_INPUT_BYTES
+  rc = vkCreateBuffer(vipDev, @bufci, 0, @vipShortInput)
+  If rc = #VK_SUCCESS : rc = vkBindBufferMemory(vipDev, vipShortInput, vipInstanceMem, 0) : EndIf
+  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
+CompilerEndIf
 
   vipPut(2, 4)
 CompilerIf Defined(VIP_SCALAR_TRANSLATION, #PB_Constant)
@@ -745,6 +768,12 @@ CompilerElse
 CompilerEndIf
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  binds[2]\binding = 2 : binds[2]\stride = 40
+  binds[2]\inputRate = #VK_VERTEX_INPUT_RATE_INSTANCE
+  attrs[1]\binding = 2
+  vi\vertexBindingDescriptionCount = 3
+CompilerEndIf
   vi\vertexAttributeDescriptionCount = 4 : vi\pVertexAttributeDescriptions = @attrs[0]
   ia\sType = #VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
 CompilerIf Defined(VIP_RESTART, #PB_Constant)
@@ -971,6 +1000,9 @@ CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
 CompilerEndIf
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipShortInput, @vipOffsets[0])
+CompilerEndIf
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   vkCmdBindIndexBuffer(vipCmd, vipVertex, 160, #VK_INDEX_TYPE_UINT32)
   CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
@@ -994,6 +1026,11 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
       vkCmdDraw(vipCmd,2,1,3,0)
     CompilerElse
       vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, 5, 1)
+      CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+        ; The indices are in range. Applying -1 makes all vertex fetches
+        ; out of range, so the degenerate primitive leaves prior pixels alone.
+        vkCmdDrawIndexed(vipCmd, 3, 1, 5, -1, 0)
+      CompilerEndIf
     CompilerEndIf
   CompilerEndIf
 CompilerElse
@@ -1153,6 +1190,10 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   CompilerEndIf
   CompilerEndIf
   vipPut(36, Bool(vipWord(44) = 1 And vipWord(45) = 1))
+  CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+    vipPut(46, vipBasePackets(bcl, bclBytes, -1, 0, $40 | #VIP_PACKET_MODE, 10, 3))
+    If vipWord(46) <> 1 : vipPut(36, 0) : EndIf
+  CompilerEndIf
 CompilerElse
   CompilerIf #VIP_FB_LAYERS = 1
     vipPut(36, vipInstancedPackets(bcl, bclBytes))

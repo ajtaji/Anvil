@@ -276,6 +276,7 @@ EndProcedure
 #ANVIL_VK_CAP_OCCLUSION = $4000000000000
 #ANVIL_VK_CAP_COLOR_RESOLVE_4X = $8000000000000
 #ANVIL_VK_CAP_COLOR_ARRAY = $10000000000000
+#ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS = $20000000000000
 ; Internal image planner option above the 32-bit VkImageUsageFlags range.
 #ANVIL_VK_IMAGE_PLAN_4_SAMPLES = $100000000
 
@@ -334,6 +335,7 @@ Structure AnvilVkBackendBinding Align #PB_Structure_AlignC
   ; needed to merge exact cache spans.
   base.i              ; the bound buffer's first byte, plus its bind offset
   stride.i            ; that binding's own stride, in bytes
+  availableBytes.i    ; live buffer bytes at base when robust fetch is enabled
 EndStructure
 
 ; ONE CLOSED SAMPLED IMAGE. The descriptor layer resolves Vulkan handles
@@ -798,6 +800,7 @@ Global Dim avkPhysInst.i[#ANVIL_VK_MAX_PHYSICAL_DEVICES + 1]
 Global Dim avkDevLive.a[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevGen.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevPhys.i[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkDevRobustBuffers.a[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevSamplerCount.u[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkQueueLive.a[#ANVIL_VK_MAX_QUEUES + 1]
 Global Dim avkQueueGen.i[#ANVIL_VK_MAX_QUEUES + 1]
@@ -1186,6 +1189,7 @@ Procedure.i AnvilVkDeviceCreate(physical.i, *out)
   avkDevGen[s] = avkNextGen(avkDevGen[s])
   avkDevLive[s] = 1
   avkDevPhys[s] = p
+  avkDevRobustBuffers[s] = #VK_FALSE
   avkQueueGen[q] = avkNextGen(avkQueueGen[q])
   avkQueueLive[q] = 1
   avkQueueDev[q] = s

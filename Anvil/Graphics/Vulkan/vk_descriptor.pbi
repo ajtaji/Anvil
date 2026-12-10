@@ -785,8 +785,8 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
     EndIf
     ; Avoid off+range: an adversarial near-UINT64 range must not wrap into
     ; this buffer. `off` is already inside `size`, so subtraction is exact.
-    If range < #ANVIL_VK_UNIFORM_BYTES Or range > (size - off)
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a uniform-buffer range shorter than the sixteen-byte block, or one that runs past the end of the buffer (Anvil code -20001, range outside the buffer); the block a fragment shader reads here is one four-component colour.")
+    If range < 1 Or range > (size - off) Or (range < #ANVIL_VK_UNIFORM_BYTES And avkDevRobustBuffers[d] = 0)
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets uniform-buffer range exceeds its buffer or is too short for the active access mode.")
     EndIf
     avkDsBuf[idx] = buf
     avkDsOffset[idx] = off
@@ -819,8 +819,8 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets storage-buffer offset is outside or misaligned.")
     EndIf
     If range = #VK_WHOLE_SIZE : range = size - off : EndIf
-    If range < #ANVIL_VK_STORAGE_ALIGN Or range > #ANVIL_VK_STORAGE_MAX_RANGE Or range > (size - off) Or (range % #ANVIL_VK_STORAGE_ALIGN) <> 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets storage-buffer range is outside or misaligned.")
+    If range < 1 Or range > #ANVIL_VK_STORAGE_MAX_RANGE Or range > (size - off)
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets storage-buffer range exceeds its buffer or descriptor limit.")
     EndIf
     avkDsBuf[idx] = buf
     avkDsOffset[idx] = off

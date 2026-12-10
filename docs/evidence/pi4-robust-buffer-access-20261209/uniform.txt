@@ -1,0 +1,15 @@
+Uniform range 16 bytes, 1536 pixels checked
+Uniform range 7 bytes, 1536 pixels checked
+Uniform range 3 bytes, 1536 pixels checked
+Uniform range 1 bytes, 1536 pixels checked
+Anvil live query totals: 244 requests, 0 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 9 submits, 9 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 0 uploads, 0 blits, 0 blit regions, 4 readbacks
+Anvil V3D frame completions: 18 bin, 18 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 4 readbacks, 9 submits, 0 CSD completions
+Anvil mapping calls: 6 maps, 6 unmaps, 66 reads, 0 writes, 0 flushes, 4 invalidations
+Checked 6144 pixels for clipped uniform colors and guard layers.

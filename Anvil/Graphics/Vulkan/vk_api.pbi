@@ -342,8 +342,6 @@ Procedure vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.i, *pQueueFami
   PokeL(*pQueueFamilyPropertyCount, 1)
 EndProcedure
 
-; The structure is part of the core query contract even though this
-; deliberately small device exposes no optional feature bit yet.
 Procedure vkGetPhysicalDeviceFeatures(physicalDevice.i, *pFeatures.VkPhysicalDeviceFeatures)
   Define i.i
   If *pFeatures = 0
@@ -358,14 +356,21 @@ Procedure vkGetPhysicalDeviceFeatures(physicalDevice.i, *pFeatures.VkPhysicalDev
     PokeL(*pFeatures + i, #VK_FALSE)
     i = i + SizeOf(.l)
   Wend
+  If avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS
+    *pFeatures\robustBufferAccess = #VK_TRUE
+  EndIf
 EndProcedure
 
-Procedure.i avkFeaturesAllFalse(*pFeatures.VkPhysicalDeviceFeatures)
+Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
   Define i.i
   If *pFeatures = 0 : ProcedureReturn 1 : EndIf
   i = 0
   While i < SizeOf(VkPhysicalDeviceFeatures)
-    If PeekL(*pFeatures + i) <> #VK_FALSE : ProcedureReturn 0 : EndIf
+    If PeekL(*pFeatures + i) <> #VK_FALSE
+      If i <> OffsetOf(VkPhysicalDeviceFeatures\robustBufferAccess) Or (avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS) = 0
+        ProcedureReturn 0
+      EndIf
+    EndIf
     i = i + SizeOf(.l)
   Wend
   ProcedureReturn 1
@@ -374,6 +379,7 @@ EndProcedure
 Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *pAllocator, *pDevice)
   Define rc.i
   Define *qi.VkDeviceQueueCreateInfo
+  Define *features.VkPhysicalDeviceFeatures
   If *pCreateInfo = 0 Or *pDevice = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   rc = avkNoAllocator(*pAllocator, 3)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
@@ -386,7 +392,8 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
   If *pCreateInfo\enabledExtensionCount <> 0
     ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateDevice was asked to enable a device extension (VkResult -7, VK_ERROR_EXTENSION_NOT_PRESENT); no device was created. Anvil implements no device extensions, so VK_KHR_swapchain in particular is not available.")
   EndIf
-  If avkFeaturesAllFalse(*pCreateInfo\pEnabledFeatures) = 0
+  *features = *pCreateInfo\pEnabledFeatures
+  If avkFeaturesSupported(*features) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateDevice was asked to enable a VkPhysicalDeviceFeatures bit this device reports false (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no device was created. Query vkGetPhysicalDeviceFeatures and leave every unsupported member false.")
   EndIf
   If *pCreateInfo\queueCreateInfoCount <> 1 Or *pCreateInfo\pQueueCreateInfos = 0
@@ -403,7 +410,11 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDevice was asked for a queue family or queue count this device does not have (Anvil code -20001, invalid queue request); family 0 exposes exactly one queue, as vkGetPhysicalDeviceQueueFamilyProperties reports.")
   EndIf
   If *qi\pQueuePriorities = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  ProcedureReturn AnvilVkDeviceCreate(physicalDevice, *pDevice)
+  rc = AnvilVkDeviceCreate(physicalDevice, *pDevice)
+  If rc = #VK_SUCCESS And *features
+    avkDevRobustBuffers[avkDevSlot(PeekI(*pDevice))] = Bool(*features\robustBufferAccess <> #VK_FALSE)
+  EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure vkDestroyDevice(device.i, *pAllocator)

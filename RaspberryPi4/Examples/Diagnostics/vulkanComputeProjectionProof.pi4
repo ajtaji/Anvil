@@ -248,7 +248,7 @@ Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDes
     If vkCreateComputePipelines(device,0,1,*cp,0,@pipeline) <> 0 : ProcedureReturn 66 : EndIf
     vkDestroyShaderModule(device,shader,0)
     n = items * #PROJECT_WIDTH
-    For method = 0 To 4
+    For method = 0 To 6
       PokeL(#REPORT+196, sizeX) : PokeL(#REPORT+200, method)
       PokeL(#REPORT+204, PeekL(mapped+40))
       inputWords = items * 12
@@ -257,7 +257,11 @@ Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDes
       ; record, with valid and discarded lanes sharing a SIMD batch.
       If method = 2 Or method = 3 : inputWords = sizeX * 12 + 5 : EndIf
       If method >= 3 : outputWords = sizeX * #PROJECT_WIDTH + 1 : EndIf
+      If method = 5 : inputWords = 0 : EndIf
+      If method = 6 : outputWords = 0 : EndIf
       infos[0]\range = inputWords * 4 : infos[1]\range = outputWords * 4
+      If method = 2 Or method = 3 Or method = 5 : infos[0]\range = infos[0]\range + 3 : EndIf
+      If method = 3 Or method = 4 Or method = 6 : infos[1]\range = infos[1]\range + 1 : EndIf
       vkUpdateDescriptorSets(device, 2, @writes[0], 0, 0)
       ; Check the complete output span and guards on both sides.
 
@@ -269,7 +273,7 @@ Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDes
       If vkEndCommandBuffer(cmd) <> 0 Or vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 68 : EndIf
       before=V3dCsdDoneAfter()
       If vkQueueSubmit(queue,1,@submit,fence) <> 0 Or vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 69 : EndIf
-      If before=V3dCsdDoneAfter() : ProcedureReturn 70 : EndIf
+      If Bool(before = V3dCsdDoneAfter()) <> Bool(method = 6) : ProcedureReturn 70 : EndIf
       For i=-1 To n+16*#PROJECT_WIDTH
         expected=$DEADBEEF
         If i >= 0 And i < outputWords

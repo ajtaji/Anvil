@@ -1,0 +1,5 @@
+; One complete instance color record. The next record holds green poison.
+#VIP_ROBUST_INPUT_BYTES = 40
+#VIP_FIRST_PIXEL = $FFFF0000
+#VIP_SECOND_PIXEL = 0
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

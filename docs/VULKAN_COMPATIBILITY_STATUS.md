@@ -7,6 +7,20 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Robust buffer access on Pi 4
+
+V3D advertises and accepts opt-in core robust buffer access. A vertex or
+instance read past the available complete binding records yields zero.
+Fragment uniform blocks shorter than 16 bytes preserve complete words and
+zero-fill unavailable words. Compute accepts positive byte ranges, checks
+complete words and suppresses out-of-range writes.
+
+The physical Pi passed direct and indexed draw checks, 70 compute checks
+and all 6,144 pixels in the uniform test. The device-query subset passed
+139 of 190 cases, including the required robust buffer feature query.
+Required device limits, formats and broader shader coverage remain open.
+[Physical reports and upstream query results](evidence/pi4-robust-buffer-access-20261209/)
+
 ## Installed Pi 4 build 525
 
 The board booted the signed image from the card and reproduced its
@@ -35,10 +49,8 @@ guards. [Static storage report](evidence/pi4-static-storage-bounds-20261209/)
 The dynamically indexed compute projections return zero for accesses
 outside their bound input descriptors and suppress out-of-range stores.
 Both the single-word and seven-word shaders passed 30 shortened-range
-dispatches and 20 full-range controls on the physical board. The core
-feature bit remains disabled while the remaining graphics buffer access
-paths are being qualified. The updated driver repeated the device-query
-suite and matched all 190 previous results, including 138 passes.
+dispatches and 20 full-range controls on the physical board. At that checkpoint the feature bit was still disabled. The device-query
+suite matched all 190 previous results, including 138 passes.
 [Dynamic storage reports and QPA](evidence/pi4-dynamic-storage-bounds-20261209/)
 
 Conditional atomic shaders suppress writes to counters outside the

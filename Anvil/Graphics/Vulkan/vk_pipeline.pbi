@@ -867,9 +867,9 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
     ElseIf inputRange >= *ir\atomicOffset + 4
       ; The atomic is the only observable result. A clipped target leaves
       ; both spans empty, allowing the queue to complete without GPU access.
-      If inputRange > *ir\comparisonOffset
+      If inputRange >= *ir\comparisonOffset + 4
         *out\inputBase = inputBase + *ir\comparisonOffset
-        *out\inputBytes = inputRange - *ir\comparisonOffset
+        *out\inputBytes = (inputRange - *ir\comparisonOffset) & (~3)
         If *out\inputBytes > 12 : *out\inputBytes = 12 : EndIf
       EndIf
       *out\outputBase = inputBase + *ir\atomicOffset
@@ -923,7 +923,7 @@ Procedure.i AnvilVkComputeBindingPreflight(device.i, *ir.AvkComputeIr, set.i, gr
   *out\inputBytes = inputRange
   *out\outputBase = outputBase
   *out\outputBytes = outputRange
-  If outputNeed > outputRange : outputNeed = outputRange : EndIf
+  If outputNeed > outputRange : outputNeed = outputRange & (~3) : EndIf
   *out\outputWrittenBytes = outputNeed
   *out\groupsX = groupsX
   *out\items = items
@@ -4005,7 +4005,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
       records = firstVertex + vertexCount
     EndIf
     available = avkBufSize[b] - avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k]
-    If stride <= 0 Or available < 0 Or records > (available / stride)
+    If stride <= 0 Or available < 1 Or (avkDevRobustBuffers[avkPipeDev[p]] = 0 And records > (available / stride))
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw names data past the end of a bound vertex or instance buffer (Anvil code -20001, input range outside the buffer).")
       ProcedureReturn
     EndIf
@@ -4032,7 +4032,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a descriptor set whose binding has no buffer written into it, or whose buffer has since been destroyed (Anvil code -20004, descriptor not written); call vkUpdateDescriptorSets for the binding the fragment shader's Binding decoration names.")
       ProcedureReturn
     EndIf
-    If AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
+    If avkDevRobustBuffers[avkPipeDev[p]] = 0 And AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with a descriptor whose range is shorter than the sixteen-byte block the fragment shader reads (Anvil code -20001, range too short); the block is one four-component colour.")
       ProcedureReturn
     EndIf
@@ -4218,7 +4218,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
       records = firstInstance + instanceCount
       available = avkBufSize[b] - avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k]
-      If stride <= 0 Or available < 0 Or records > (available / stride)
+      If stride <= 0 Or available < 1 Or (avkDevRobustBuffers[avkPipeDev[p]] = 0 And records > (available / stride))
         avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed names instance data past a bound buffer (Anvil code -20001, input range outside the buffer).")
         ProcedureReturn
       EndIf
@@ -4271,7 +4271,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
       avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed has no compatible written uniform descriptor (Anvil code -20004, descriptor not ready); bind and update the pipeline's set.")
       ProcedureReturn
     EndIf
-    If AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
+    If avkDevRobustBuffers[avkPipeDev[p]] = 0 And AnvilVkDescriptorSetRange(avkCbDescSet[c], avkPipeUniformBinding[p]) < #ANVIL_VK_UNIFORM_BYTES
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed has a uniform descriptor shorter than the block its shader reads (Anvil code -20001, range too short); update it with at least sixteen bytes.")
       ProcedureReturn
     EndIf
@@ -5125,7 +5125,10 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
           If indexValue <> restartIndex
             indexValue = indexValue + avkFlightDraw[draw]\baseVertex
             If indexValue < 0 Or indexValue > $FFFFFFFF
-              ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an indexed vertex outside the supported vertex range after applying the signed base vertex.")
+              If avkDevRobustBuffers[avkPipeDev[p]] = 0
+                ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an indexed vertex outside the supported vertex range after applying the signed base vertex.")
+              EndIf
+              indexValue = indexValue & $FFFFFFFF
             EndIf
             If indexValue > maxVertex : maxVertex = indexValue : EndIf
           EndIf
@@ -5216,7 +5219,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
         maxInput = avkFlightDraw[draw]\firstInstance + avkFlightDraw[draw]\instanceCount - 1
       EndIf
-      If available < stride Or maxInput > ((available / stride) - 1)
+      If available < 1 Or (avkDevRobustBuffers[avkPipeDev[p]] = 0 And (available < stride Or maxInput > ((available / stride) - 1)))
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded vertex range outside its live buffer (Anvil code -20004, stale vertex range); nothing was submitted.")
       EndIf
       bindingMem = avkBufMemSlot[b]
@@ -5224,6 +5227,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightVertexMem[idx] = bindingMem
       avkFlightBinding[idx]\base = avkHeapBase + avkMemOffset[bindingMem] + avkBufMemOffset[b] + avkRecordedDraw[slot]\vertexOffset[k]
       avkFlightBinding[idx]\stride = stride
+      avkFlightBinding[idx]\availableBytes = 0
+      If avkDevRobustBuffers[avkPipeDev[p]] : avkFlightBinding[idx]\availableBytes = available : EndIf
       k = k + 1
     Wend
 
@@ -5247,7 +5252,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       address = AnvilVkDescriptorSetAddress(set, avkPipeUniformBinding[p])
       range = AnvilVkDescriptorSetRange(set, avkPipeUniformBinding[p])
       ub = avkBufSlot(AnvilVkDescriptorSetBuffer(set, avkPipeUniformBinding[p]))
-      If address = 0 Or range < #ANVIL_VK_UNIFORM_BYTES Or ub = 0 Or avkBufBound[ub] = 0
+      If address = 0 Or range < 1 Or ub = 0 Or avkBufBound[ub] = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded uniform descriptor unwritten or stale (Anvil code -20004, descriptor not ready); nothing was submitted.")
       EndIf
       avkFlightDraw[draw]\uniformBase = address

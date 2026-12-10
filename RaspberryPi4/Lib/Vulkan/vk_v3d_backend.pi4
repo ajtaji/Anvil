@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1479,8 +1479,9 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   Define available.i
   Define indexWidth.i
   Define indexOffset.i
-  Define vertexBytes.i
+  Define firstInput.i
   Define maxInput.i
+  Define boundRecords.i
   Define rate.i
   Define *bind.AnvilVkBackendBinding
   Define *sampled.AnvilVkBackendSampledImage
@@ -1574,27 +1575,33 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
     EndIf
     available = avkV3dWindowBytes - (*bind\base - avkV3dWindowBase)
     rate = AnvilVkPipelineBindingRate(pipe, b)
+    firstInput = 0
     maxInput = *d\maxVertex
     If rate = #VK_VERTEX_INPUT_RATE_INSTANCE
-      maxInput = *d\firstInstance + *d\instanceCount - 1
+      firstInput = *d\firstInstance
+      maxInput = firstInput + *d\instanceCount - 1
     ElseIf rate <> #VK_VERTEX_INPUT_RATE_VERTEX
       ProcedureReturn #ANVIL_VK_ERR_ARGS
-    EndIf
-    If available < *bind\stride Or maxInput > ((available / *bind\stride) - 1) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    If rate = #VK_VERTEX_INPUT_RATE_INSTANCE
-      off = *d\firstInstance * *bind\stride
-      bytes = *d\instanceCount * *bind\stride
     ElseIf *d\indexBase = 0
-      off = *d\firstVertex * *bind\stride
-      bytes = *d\vertexCount * *bind\stride
-    Else
-      off = 0
-      vertexBytes = (*d\maxVertex + 1) * *bind\stride
-      bytes = vertexBytes
+      firstInput = *d\firstVertex
     EndIf
-    If bytes < 1 Or (*bind\base + off) > ($FFFFFFFF - (bytes - 1)) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    If *d\sampleMask <> 0
-      If avkV3dCacheIntervalAdd(*bind\base + off, bytes) = 0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    boundRecords = available / *bind\stride
+    If *bind\availableBytes
+      If *bind\availableBytes < 0 Or *bind\availableBytes > available : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      boundRecords = *bind\availableBytes / *bind\stride
+      If maxInput >= boundRecords : maxInput = boundRecords - 1 : EndIf
+    ElseIf maxInput >= boundRecords
+      ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+    EndIf
+    ; Limit the record indices before multiplying by the stride. A draw
+    ; starting beyond the binding never requires a cache operation.
+    If firstInput <= maxInput
+      off = firstInput * *bind\stride
+      bytes = (maxInput - firstInput + 1) * *bind\stride
+      If (*bind\base + off) > ($FFFFFFFF - (bytes - 1)) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      If *d\sampleMask <> 0
+        If avkV3dCacheIntervalAdd(*bind\base + off, bytes) = 0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+      EndIf
     EndIf
     b = b + 1
   Wend
@@ -1602,11 +1609,10 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
-    If *d\uniformBase = 0 Or *d\uniformBytes < 16 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    If avkV3dWindowBytes < 16 Or *d\uniformBase < avkV3dWindowBase Or *d\uniformBase > $FFFFFFFF
-      ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
-    EndIf
-    If (*d\uniformBase - avkV3dWindowBase) > (avkV3dWindowBytes - 16) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    bytes = *d\uniformBytes
+    If bytes < 1 Or *d\uniformBase = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If bytes > #ANVIL_VK_UNIFORM_BYTES : bytes = #ANVIL_VK_UNIFORM_BYTES : EndIf
+    If avkV3dCsdInside(*d\uniformBase, bytes) = 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   EndIf
   *sampled = 0
   If AnvilVkPipelineUsesSampledImage(pipe) <> 0
@@ -2321,7 +2327,12 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           range = range + 1
         Wend
         If AnvilVkPipelineUsesUniformBuffer(pipe) <> 0
-          If avkV3dCacheIntervalAdd(*d\uniformBase, 16) = 0 : avkInternalFree(arenaMem) : avkV3dNative = #VK_ERROR_OUT_OF_DEVICE_MEMORY : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_OUT_OF_DEVICE_MEMORY) : EndIf
+          If *d\uniformBytes < #ANVIL_VK_UNIFORM_BYTES
+            rc = avkV3dCacheIntervalAdd(drawBase + #AVKQ_DRAW_OFF_BOUNDED_UNIFORM, #ANVIL_VK_UNIFORM_BYTES)
+          Else
+            rc = avkV3dCacheIntervalAdd(*d\uniformBase, #ANVIL_VK_UNIFORM_BYTES)
+          EndIf
+          If rc = 0 : avkInternalFree(arenaMem) : avkV3dNative = #VK_ERROR_OUT_OF_DEVICE_MEMORY : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_OUT_OF_DEVICE_MEMORY) : EndIf
           resourceCacheRanges = resourceCacheRanges + 1
         EndIf
         *sampled = *d\sampledImage
@@ -2921,7 +2932,11 @@ Procedure.i avkV3dComputeLowerRanges(*ir.AvkComputeIr, codeAddr.i, codeCapacity.
     If r <> #V3DQ_OK : ProcedureReturn r : EndIf
     For k = 0 To 11
       If (inputMask & (1 << k)) = 0 : Continue : EndIf
-      r = avkV3dComputeBoundedRead(k)
+      If inputBytes < 4
+        r = V3dQpuMovImm(k, 0, 0)
+      Else
+        r = avkV3dComputeBoundedRead(k)
+      EndIf
       If r <> #V3DQ_OK : ProcedureReturn r : EndIf
     Next
   Else
@@ -3126,7 +3141,7 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
     boundRead = Bool(*job\inputBytes < inputNeed)
     boundWrite = Bool(*job\outputBytes < outputNeed)
     If boundRead : inputNeed = *job\inputBytes : EndIf
-    If boundWrite : outputNeed = *job\outputBytes : EndIf
+    If boundWrite : outputNeed = *job\outputBytes & (~3) : EndIf
   EndIf
   If *job\inputBytes < inputNeed Or *job\outputBytes < outputNeed Or *job\outputWrittenBytes <> outputNeed
     ProcedureReturn -1
@@ -3137,7 +3152,7 @@ Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.Anvil
   If avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\inputBase, *job\inputBytes) <> 0 Or avkV3dCsdOverlap(*job\scratchBase, *job\scratchBytes, *job\outputBase, *job\outputBytes) <> 0 Or avkV3dCsdOverlap(*job\inputBase, *job\inputBytes, *job\outputBase, *job\outputBytes) <> 0
     ProcedureReturn -1
   EndIf
-  If *ir\staticStores And outputNeed = 0
+  If outputNeed = 0
     *result\native = #V3D_OK
     *result\complete = 1
     ProcedureReturn #ANVIL_VK_JOB_DONE

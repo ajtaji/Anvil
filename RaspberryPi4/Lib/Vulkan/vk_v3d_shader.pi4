@@ -114,6 +114,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi"
 ; ----------------------------------------------------------------------
 #AVKQ_DRAW_OFF_SHREC = 0
 #AVKQ_DRAW_SHREC_BYTES = 320
+; The largest record ends at byte 292. Reserve the aligned final 16 bytes
+; of its cache-line allocation for a zero-padded short uniform block.
+#AVKQ_DRAW_OFF_BOUNDED_UNIFORM = #AVKQ_DRAW_SHREC_BYTES - #ANVIL_VK_UNIFORM_BYTES
 #AVKQ_DRAW_OFF_UNIF_FS = 320
 #AVKQ_DRAW_UNIF_FS_BYTES = 256
 #AVKQ_DRAW_OFF_TEX_STATE = 576
@@ -1670,7 +1673,7 @@ EndProcedure
 ; would turn one list check into 4096 identical checks. Allocation identity,
 ; alignment and non-overlap remain local invariants and are still enforced.
 Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *d.AnvilVkBackendDraw)
-  Define rc.i
+  Define rc.i, uniformBase.i, i.i, value.i
   If *d = 0 Or pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES Or avkqDrawTemplateReady[pipe] = 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
@@ -1684,7 +1687,16 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
   rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, *d\viewportW, *d\viewportH)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
-  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *d\pushBase, *d\uniformBase, *d\sampledImage)
+  uniformBase = *d\uniformBase
+  If avkqDrawUsesUniform[pipe] And *d\uniformBytes < #ANVIL_VK_UNIFORM_BYTES
+    uniformBase = drawBase + #AVKQ_DRAW_OFF_BOUNDED_UNIFORM
+    For i = 0 To #ANVIL_VK_UNIFORM_BYTES - 4 Step 4
+      value = 0
+      If i + 4 <= *d\uniformBytes : value = PeekL(*d\uniformBase + i) : EndIf
+      avkqPoke32(uniformBase + i, value)
+    Next
+  EndIf
+  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *d\pushBase, uniformBase, *d\sampledImage)
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -1714,7 +1726,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   Define bidx.i
   Define vbase.i
   Define stride.i
-  Define attrMax.i, attrBase.i, encoding.i, divisor.i, byteOffset.i
+  Define attrMax.i, attrBase.i, encoding.i, divisor.i, byteOffset.i, lastBound.i
   Define rate.i
   Define singleSegFs.i
   Define *bind.AnvilVkBackendBinding
@@ -1763,6 +1775,13 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     ElseIf rate <> #VK_VERTEX_INPUT_RATE_VERTEX
       ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
+    lastBound = attrMax
+    If *bind\availableBytes
+      lastBound = (*bind\availableBytes / stride) - 1
+      If lastBound > attrMax : lastBound = attrMax : EndIf
+      ; V3D 4.2 stores a 24-bit maximum in the attribute record.
+      If lastBound > $FFFFFF : lastBound = $FFFFFF : EndIf
+    EndIf
     encoding = AnvilVkPipelineAttrEncoding(pipe, a)
     attrBase = vbase + AnvilVkPipelineAttrOffset(pipe, a)
     divisor = Bool(rate = #VK_VERTEX_INPUT_RATE_INSTANCE)
@@ -1772,20 +1791,25 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
         ; A zero stride keeps the missing component on its immutable (0,0,0,1) word.
         V3dAttrRecord(n, pipelineBase + #AVKQ_OFF_DEFAULTS + (c * 4), 0, attrMax, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_FLOAT, 0, 0, 0, divisor)
+      ElseIf lastBound < 0
+        ; There is no complete record. Read the immutable zero word even
+        ; for index zero, since the packet has no negative maximum.
+        V3dAttrRecord(n, pipelineBase + #AVKQ_OFF_DEFAULTS, 0, attrMax, 1, 1)
+        V3dAttrRecordType(n, 1, #V3D_ATTR_FLOAT, 0, 0, 0, divisor)
       ElseIf encoding = #ANVIL_VK_VERTEX_FLOAT32
-        V3dAttrRecord(n, attrBase + c * 4, stride, attrMax, 1, 1)
+        V3dAttrRecord(n, attrBase + c * 4, stride, lastBound, 1, 1)
         If divisor <> 0 : V3dAttrRecordType(n, 1, #V3D_ATTR_FLOAT, 0, 0, 0, divisor) : EndIf
       ElseIf encoding = #ANVIL_VK_VERTEX_FLOAT16
-        V3dAttrRecord(n, attrBase + c * 2, stride, attrMax, 1, 1)
+        V3dAttrRecord(n, attrBase + c * 2, stride, lastBound, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_HALF_FLOAT, 0, 0, 0, divisor)
       ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16
-        V3dAttrRecord(n, attrBase + c * 2, stride, attrMax, 1, 1)
+        V3dAttrRecord(n, attrBase + c * 2, stride, lastBound, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_SHORT, Bool(encoding = #ANVIL_VK_VERTEX_SNORM16), 1, 0, divisor)
       Else
         byteOffset = c
         ; BGRA stores B in byte zero, but the shader consumes R first.
         If encoding = #ANVIL_VK_VERTEX_BGRA8_UNORM And c < 3 : byteOffset = 2 - c : EndIf
-        V3dAttrRecord(n, attrBase + byteOffset, stride, attrMax, 1, 1)
+        V3dAttrRecord(n, attrBase + byteOffset, stride, lastBound, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_BYTE, Bool(encoding = #ANVIL_VK_VERTEX_SNORM8), 1, 0, divisor)
       EndIf
       n = n + 1
