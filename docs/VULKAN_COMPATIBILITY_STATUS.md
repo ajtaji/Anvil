@@ -7,6 +7,15 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 vertex-buffer binding slots
+
+The Pi 4 exposes sixteen vertex-buffer binding slots. Physical indexed
+and non-indexed draws used sparse slots 7 and 15, out-of-order pipeline
+declarations, and rebinding after draw recording. Pipeline descriptions
+may include unused slots. The current shader interface still supports
+up to four input attributes.
+[Physical evidence](evidence/pi4-vertex-binding-slots-20261210/)
+
 ## Pi 4 packed-texture filtering with separate descriptor sets
 
 The Pi 4 passes the four stock CTS 1.1.3.0 nearest and linear filtering

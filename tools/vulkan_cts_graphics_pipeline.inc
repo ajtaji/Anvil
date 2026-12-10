@@ -6,11 +6,13 @@ enum graphics_presence {
     GRAPHICS_DYNAMIC = 8, GRAPHICS_DEPTH = 16, GRAPHICS_TESS = 32
 };
 
+enum { GRAPHICS_INLINE_BINDINGS = 4, GRAPHICS_MAX_BINDINGS = 16 };
+
 struct graphics_wire {
     uint64_t cache, layout, render_pass, base_pipeline, modules[2];
     uint32_t flags, subpass, base_index, stage_flags[2], stages[2];
     uint32_t vertex_flags, binding_count, attribute_count;
-    VkVertexInputBindingDescription bindings[4];
+    VkVertexInputBindingDescription bindings[GRAPHICS_INLINE_BINDINGS];
     VkVertexInputAttributeDescription attributes[4];
     uint32_t assembly[3], raster[11], present, viewport_flags;
     VkViewport viewport;
@@ -22,6 +24,7 @@ struct graphics_wire {
     uint32_t dynamic_flags, dynamic_count, dynamic_states[2], depth[22], tess[2];
     uint32_t extra_dynamic_states[7];
     VkPipelineColorBlendAttachmentState extra_attachments[COLOR_TARGET_MAX - 1];
+    VkVertexInputBindingDescription extra_bindings[GRAPHICS_MAX_BINDINGS - GRAPHICS_INLINE_BINDINGS];
 };
 
 #define GRAPHICS_SPAN(type, first, last, bytes) \
@@ -37,7 +40,10 @@ static VkResult graphics_send(VkDevice device, const struct graphics_wire *w, Vk
 {
     /* Keep the original wire length for pipelines with up to two dynamic states. */
     size_t wire_bytes = offsetof(struct graphics_wire, extra_dynamic_states);
-    if (w->attachment_count > 1) {
+    if (w->binding_count > GRAPHICS_INLINE_BINDINGS) {
+        wire_bytes = offsetof(struct graphics_wire, extra_bindings) +
+                     (w->binding_count - GRAPHICS_INLINE_BINDINGS) * sizeof(w->bindings[0]);
+    } else if (w->attachment_count > 1) {
         wire_bytes = offsetof(struct graphics_wire, extra_attachments) +
                      (w->attachment_count - 1) * sizeof(w->attachment);
     } else if (w->dynamic_count > 2) {
@@ -84,7 +90,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
         return VK_ERROR_FEATURE_NOT_PRESENT;
     if (ci->stageCount != 2 && !(rs->rasterizerDiscardEnable && ci->stageCount == 1))
         return VK_ERROR_FEATURE_NOT_PRESENT;
-    if (vi->vertexBindingDescriptionCount > 4 || vi->vertexAttributeDescriptionCount > 4 ||
+    if (vi->vertexBindingDescriptionCount > GRAPHICS_MAX_BINDINGS || vi->vertexAttributeDescriptionCount > 4 ||
         (vi->vertexBindingDescriptionCount && !vi->pVertexBindingDescriptions) ||
         (vi->vertexAttributeDescriptionCount && !vi->pVertexAttributeDescriptions))
         return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -108,8 +114,14 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
     w.vertex_flags = vi->flags;
     w.binding_count = vi->vertexBindingDescriptionCount;
     w.attribute_count = vi->vertexAttributeDescriptionCount;
-    if (w.binding_count)
-        memcpy(w.bindings, vi->pVertexBindingDescriptions, w.binding_count * sizeof(w.bindings[0]));
+    uint32_t inline_count = w.binding_count;
+    if (inline_count > GRAPHICS_INLINE_BINDINGS)
+        inline_count = GRAPHICS_INLINE_BINDINGS;
+    if (inline_count)
+        memcpy(w.bindings, vi->pVertexBindingDescriptions, inline_count * sizeof(w.bindings[0]));
+    if (w.binding_count > inline_count)
+        memcpy(w.extra_bindings, vi->pVertexBindingDescriptions + inline_count,
+               (w.binding_count - inline_count) * sizeof(w.extra_bindings[0]));
     if (w.attribute_count)
         memcpy(w.attributes, vi->pVertexAttributeDescriptions, w.attribute_count * sizeof(w.attributes[0]));
     memcpy(w.assembly, &ia->flags, sizeof(w.assembly));

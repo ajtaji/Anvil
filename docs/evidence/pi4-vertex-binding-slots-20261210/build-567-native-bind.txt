@@ -1,0 +1,6 @@
+Physical Raspberry Pi 4 with signed resident build 567
+Signed payload SHA-256 c8909658c5cf5cbc6aed631b38cfe50d377641875fae19d0530ba0351aead057
+The test bound sixteen distinct offsets in one vkCmdBindVertexBuffers call.
+A second call replaced the offset at slot 15 with 100 and retained slot 14.
+The subsequent command-buffer reset cleared all sixteen slots.
+Returned x0 = 0. Verified report: magic 5642494E, 16 slots, final offset 100.

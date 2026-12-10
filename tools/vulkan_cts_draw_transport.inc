@@ -219,13 +219,21 @@ VKAPI_ATTR void VKAPI_CALL vkCmdClearAttachments(VkCommandBuffer cmd, uint32_t c
 VKAPI_ATTR void VKAPI_CALL vkCmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count,
         const VkBuffer *buffers, const VkDeviceSize *offsets)
 {
-    require(count && count <= 4 && buffers && offsets, "unsupported vertex bindings");
-    uint64_t words[10] = {first, count};
-    for (uint32_t i = 0; i < count; ++i) {
-        words[2+i] = TOKEN(buffers[i]);
-        words[2+count+i] = offsets[i];
+    require(first < 16 && count && count <= 16 - first && buffers && offsets,
+            "unsupported vertex bindings");
+    for (uint32_t done = 0; done < count;) {
+        uint32_t batch = count - done;
+        if (batch > 4)
+            batch = 4;
+        uint64_t words[10] = {first + done, batch};
+        for (uint32_t i = 0; i < batch; ++i) {
+            words[2+i] = TOKEN(buffers[done+i]);
+            words[2+batch+i] = offsets[done+i];
+        }
+        compute_call(BIND_VERTEX_BUFFERS, TOKEN(cmd), NULL, 0, words,
+                     (2 + batch * 2) * sizeof(*words));
+        done += batch;
     }
-    compute_call(BIND_VERTEX_BUFFERS, TOKEN(cmd), NULL, 0, words, (2 + count * 2) * sizeof(*words));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type)

@@ -325,6 +325,9 @@ Global avkRecordedDrawFreeHead.i = 0
 Global avkRecordedDrawFreeCount.i = 0
 Global avkRecordedDrawPoolReady.i = 0
 
+Declare.i avkPipeSlot(h.i)
+Declare.i AnvilVkPipelineBindingCount(pipe.i)
+Declare.i avkPipePublicBinding(pipe.i,binding.i)
 Declare.i avkDrawListPreflight(c.i, *resolvedCount)
 Declare.i avkRenderDrawsValidate(c.i)
 Declare.i avkResolveViewRef(view.i,deviceSlot.i,delta.i)
@@ -455,13 +458,21 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\scissorY = scissorY
   avkRecordedDraw[s]\scissorW = scissorW
   avkRecordedDraw[s]\scissorH = scissorH
-  k = 0
-  While k < 4
-    avkRecordedDraw[s]\vertexBuffer[k] = avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k]
-    avkRecordedDraw[s]\vertexOffset[k] = avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k]
-    avkRecordedDraw[s]\pushWord[k] = avkCbPushWord[(c * 4) + k] & $FFFFFFFF
-    k = k + 1
-  Wend
+  Define pipe.i=avkPipeSlot(avkCbPipe[c]), bindings.i=#ANVIL_VK_MAX_BINDINGS, source.i
+  If pipe : bindings=AnvilVkPipelineBindingCount(pipe) : EndIf
+  For k=0 To #ANVIL_VK_MAX_BINDINGS-1
+    If k<bindings
+      source=c*#ANVIL_VK_VERTEX_BINDING_SLOTS+avkPipePublicBinding(pipe,k)
+      avkRecordedDraw[s]\vertexBuffer[k]=avkCbVtxBuf[source]
+      avkRecordedDraw[s]\vertexOffset[k]=avkCbVtxOffset[source]
+    Else
+      avkRecordedDraw[s]\vertexBuffer[k]=0
+      avkRecordedDraw[s]\vertexOffset[k]=0
+    EndIf
+  Next
+  For k=0 To 3
+    avkRecordedDraw[s]\pushWord[k]=avkCbPushWord[c*4+k] & $FFFFFFFF
+  Next
 
   avkRecordedDrawFreeHead = nextFree
   avkRecordedDrawFreeCount = avkRecordedDrawFreeCount - 1
@@ -1940,9 +1951,9 @@ Procedure avkResetRecordingBindings(c.i)
   avkCbPipe[c] = 0
   avkCbComputePipe[c] = 0 : avkCbComputeSet[c] = 0
   k = 0
-  While k < #ANVIL_VK_MAX_BINDINGS
-    avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k] = 0
-    avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k] = 0
+  While k < #ANVIL_VK_VERTEX_BINDING_SLOTS
+    avkCbVtxBuf[(c * #ANVIL_VK_VERTEX_BINDING_SLOTS) + k] = 0
+    avkCbVtxOffset[(c * #ANVIL_VK_VERTEX_BINDING_SLOTS) + k] = 0
     k = k + 1
   Wend
   avkCbIndexBuf[c] = 0

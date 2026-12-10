@@ -29,8 +29,8 @@ Procedure VdpState(c.i, seed.i)
   avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
   k = 0
   While k < 4
-    avkCbVtxBuf[(c * #ANVIL_VK_MAX_BINDINGS) + k] = $300000000 + (seed * 16) + k
-    avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k] = (seed * 64) + (k * 8)
+    avkCbVtxBuf[(c * #ANVIL_VK_VERTEX_BINDING_SLOTS) + k] = $300000000 + (seed * 16) + k
+    avkCbVtxOffset[(c * #ANVIL_VK_VERTEX_BINDING_SLOTS) + k] = (seed * 64) + (k * 8)
     avkCbPushWord[(c * 4) + k] = ($A0000000 | (seed << 4) | k) & $FFFFFFFF
     k = k + 1
   Wend

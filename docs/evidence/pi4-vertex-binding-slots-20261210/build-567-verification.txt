@@ -1,0 +1,7 @@
+Signed physical monitor, build 567 date 20261210 time 022815
+Build 566 rollback and build 567 catalogs passed signature and membership validation.
+Host image bytes: 7371776
+Host SHA-256: a0f5f11e502b27154dafcc8f9a98cb485b057a26ead249dcc81157fdd68ddedb
+Boot-card KERNEL8.IMG read-back SHA-256: a0f5f11e502b27154dafcc8f9a98cb485b057a26ead249dcc81157fdd68ddedb
+Running monitor SHA-256: a0f5f11e502b27154dafcc8f9a98cb485b057a26ead249dcc81157fdd68ddedb
+Live image 00200000..00907BFF. Returning payload stage 00A00000.

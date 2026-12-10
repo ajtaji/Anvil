@@ -1090,7 +1090,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxDescriptorSetStorageBuffers = #ANVIL_VK_MAX_SET_BINDINGS
   *pProperties\limits\maxDescriptorSetSampledImages = 1
   *pProperties\limits\maxVertexInputAttributes = #ANVIL_SPV_MAX_ATTRS
-  *pProperties\limits\maxVertexInputBindings = #ANVIL_VK_MAX_BINDINGS
+  *pProperties\limits\maxVertexInputBindings = #ANVIL_VK_VERTEX_BINDING_SLOTS
   If avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET
     *pProperties\limits\maxVertexInputAttributeOffset = #ANVIL_VK_VERTEX_MAX_ATTRIBUTE_OFFSET
     *pProperties\limits\maxVertexInputBindingStride = #ANVIL_VK_VERTEX_MAX_BINDING_STRIDE
@@ -2366,8 +2366,8 @@ Procedure vkCmdBindVertexBuffers(commandBuffer.i, firstBinding.i, bindingCount.i
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given a null pBuffers or pOffsets (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If bindingCount < 1 Or firstBinding < 0 Or (firstBinding + bindingCount) > #ANVIL_VK_MAX_BINDINGS
-    avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindVertexBuffers was asked to bind a range of bindings this slice does not have (Anvil code -20005, unsupported binding range); firstBinding plus bindingCount must be at least one and at most four, which is the number of vertex input bindings a pipeline here may describe.")
+  If bindingCount < 1 Or firstBinding < 0 Or firstBinding >= #ANVIL_VK_VERTEX_BINDING_SLOTS Or bindingCount > #ANVIL_VK_VERTEX_BINDING_SLOTS-firstBinding
+    avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The vertex binding range exceeds the device limit.")
     ProcedureReturn
   EndIf
   ; VkDeviceSize is uint64_t and the native integer is 64 bits on this

@@ -121,9 +121,9 @@ EndProcedure
 ; vk_pipeline.pbi because the command layer sizes its per-binding bind
 ; state by it and must not include the pipeline layer to learn it.
 ;
-; FOUR, because the front end accepts at most four Location inputs and a
-; binding nothing reads is refused: there can be no fifth binding for a
-; fifth attribute that cannot exist.
+; Vulkan vertex-buffer binding numbers are independent of shader locations.
+#ANVIL_VK_VERTEX_BINDING_SLOTS = 16
+; Compact draw records carry only the bindings used by the shader.
 #ANVIL_VK_MAX_BINDINGS = 4
 
 ; THE DESCRIPTOR FAMILY. One set layout of at most two bindings, one

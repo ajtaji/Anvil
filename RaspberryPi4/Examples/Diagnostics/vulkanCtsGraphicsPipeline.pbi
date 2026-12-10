@@ -1,5 +1,7 @@
 ; The Linux LP64 transport sends this value-only record in ordered chunks.
 ; All pointers passed to vkCreateGraphicsPipelines are rebuilt on the Pi.
+#CQ_GRAPHICS_INLINE_BINDINGS = 4
+
 Structure CqGraphicsWire Align #PB_Structure_AlignC
   cache.q
   layout.q
@@ -14,7 +16,7 @@ Structure CqGraphicsWire Align #PB_Structure_AlignC
   vertex_flags.l
   binding_count.l
   attribute_count.l
-  bindings.VkVertexInputBindingDescription[#ANVIL_VK_MAX_BINDINGS]
+  bindings.VkVertexInputBindingDescription[#CQ_GRAPHICS_INLINE_BINDINGS]
   attributes.VkVertexInputAttributeDescription[#ANVIL_SPV_MAX_ATTRS]
   assembly.l[3]
   raster.l[11]
@@ -42,6 +44,7 @@ Structure CqGraphicsWire Align #PB_Structure_AlignC
   tess.l[2]
   extra_dynamic_states.l[7]
   extra_attachments.VkPipelineColorBlendAttachmentState[#ANVIL_VK_MAX_COLOR_TARGETS-1]
+  extra_bindings.VkVertexInputBindingDescription[#ANVIL_VK_VERTEX_BINDING_SLOTS-#CQ_GRAPHICS_INLINE_BINDINGS]
 EndStructure
 
 #CQ_GRAPHICS_VIEWPORT = 1
@@ -57,6 +60,8 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   Protected Dim attachments.VkPipelineColorBlendAttachmentState[#ANVIL_VK_MAX_COLOR_TARGETS]
   Protected ci.VkGraphicsPipelineCreateInfo
   Protected Dim stages.VkPipelineShaderStageCreateInfo[2]
+  Protected Dim bindings.VkVertexInputBindingDescription[#ANVIL_VK_VERTEX_BINDING_SLOTS]
+  Protected *binding.VkVertexInputBindingDescription
   Protected vi.VkPipelineVertexInputStateCreateInfo, ia.VkPipelineInputAssemblyStateCreateInfo
   Protected vp.VkPipelineViewportStateCreateInfo, rs.VkPipelineRasterizationStateCreateInfo
   Protected ms.VkPipelineMultisampleStateCreateInfo, cb.VkPipelineColorBlendStateCreateInfo
@@ -64,7 +69,7 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   Protected tess.VkPipelineTessellationStateCreateInfo
   Protected i.i
   PokeI(*out, #VK_NULL_HANDLE)
-  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 9 Or (*w\attachment_count & $FFFFFFFF) > #ANVIL_VK_MAX_COLOR_TARGETS Or (*w\present & ~$3F)
+  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_VERTEX_BINDING_SLOTS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 9 Or (*w\attachment_count & $FFFFFFFF) > #ANVIL_VK_MAX_COLOR_TARGETS Or (*w\present & ~$3F)
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   ci\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -80,7 +85,21 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\flags = *w\vertex_flags
   vi\vertexBindingDescriptionCount = *w\binding_count : vi\vertexAttributeDescriptionCount = *w\attribute_count
-  If *w\binding_count : vi\pVertexBindingDescriptions = @*w\bindings[0] : EndIf
+  If *w\binding_count > #CQ_GRAPHICS_INLINE_BINDINGS
+    For i = 0 To *w\binding_count-1
+      If i < #CQ_GRAPHICS_INLINE_BINDINGS
+        *binding = @*w\bindings[i]
+      Else
+        *binding = @*w\extra_bindings[i-#CQ_GRAPHICS_INLINE_BINDINGS]
+      EndIf
+      bindings[i]\binding = *binding\binding
+      bindings[i]\stride = *binding\stride
+      bindings[i]\inputRate = *binding\inputRate
+    Next
+    vi\pVertexBindingDescriptions = @bindings[0]
+  ElseIf *w\binding_count
+    vi\pVertexBindingDescriptions = @*w\bindings[0]
+  EndIf
   If *w\attribute_count : vi\pVertexAttributeDescriptions = @*w\attributes[0] : EndIf
   ci\pVertexInputState = @vi
   ia\sType = #VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
@@ -145,8 +164,10 @@ Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   Protected total.i = PeekL(req+12) & $FFFFFFFF, pos.i = PeekL(req+16) & $FFFFFFFF
   Protected bytes.i = PeekL(req+20) & $FFFFFFFF, i.i, rc.i
   Protected originalBytes.i=OffsetOf(CqGraphicsWire\extra_dynamic_states), extraBytes.i=OffsetOf(CqGraphicsWire\extra_attachments)
-  Protected expectedBytes.i,attachments.i
-  If (total<originalBytes Or total>extraBytes+(#ANVIL_VK_MAX_COLOR_TARGETS-1)*SizeOf(VkPipelineColorBlendAttachmentState) Or (total & 3)) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
+  Protected expectedBytes.i,attachments.i,bindings.i
+  Protected bindingBytes.i=OffsetOf(CqGraphicsWire\extra_bindings)
+  Protected maxBytes.i=bindingBytes+(#ANVIL_VK_VERTEX_BINDING_SLOTS-#CQ_GRAPHICS_INLINE_BINDINGS)*SizeOf(VkVertexInputBindingDescription)
+  If (total<originalBytes Or total>maxBytes Or (total & 3)) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
   If cqDevice = 0 Or device <> cqDevice Or pos <> cqGraphicsNext Or pos >= total
     ProcedureReturn -1
   EndIf
@@ -160,7 +181,11 @@ Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   expectedBytes=originalBytes
   attachments=avkU32(@cqGraphics\attachment_count)
   If attachments>#ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn -1 : EndIf
-  If attachments>1
+  bindings=avkU32(@cqGraphics\binding_count)
+  If bindings>#ANVIL_VK_VERTEX_BINDING_SLOTS : ProcedureReturn -1 : EndIf
+  If bindings>#CQ_GRAPHICS_INLINE_BINDINGS
+    expectedBytes=bindingBytes+(bindings-#CQ_GRAPHICS_INLINE_BINDINGS)*SizeOf(VkVertexInputBindingDescription)
+  ElseIf attachments>1
     expectedBytes=extraBytes+(attachments-1)*SizeOf(VkPipelineColorBlendAttachmentState)
   ElseIf cqGraphics\dynamic_count>2
     expectedBytes=originalBytes+(cqGraphics\dynamic_count-2)*4
