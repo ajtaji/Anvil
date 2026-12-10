@@ -41,6 +41,7 @@ Structure CqGraphicsWire Align #PB_Structure_AlignC
   depth.l[22]
   tess.l[2]
   extra_dynamic_states.l[7]
+  extra_attachments.VkPipelineColorBlendAttachmentState[#ANVIL_VK_MAX_COLOR_TARGETS-1]
 EndStructure
 
 #CQ_GRAPHICS_VIEWPORT = 1
@@ -53,6 +54,7 @@ Global cqGraphics.CqGraphicsWire, cqGraphicsNext.i, cqGraphicsTotal.i
 
 Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   Protected Dim dynamicStates.l[9]
+  Protected Dim attachments.VkPipelineColorBlendAttachmentState[#ANVIL_VK_MAX_COLOR_TARGETS]
   Protected ci.VkGraphicsPipelineCreateInfo
   Protected Dim stages.VkPipelineShaderStageCreateInfo[2]
   Protected vi.VkPipelineVertexInputStateCreateInfo, ia.VkPipelineInputAssemblyStateCreateInfo
@@ -62,7 +64,7 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   Protected tess.VkPipelineTessellationStateCreateInfo
   Protected i.i
   PokeI(*out, #VK_NULL_HANDLE)
-  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 9 Or (*w\attachment_count & $FFFFFFFF) > 1 Or (*w\present & ~$3F)
+  If (*w\binding_count & $FFFFFFFF) > #ANVIL_VK_MAX_BINDINGS Or (*w\attribute_count & $FFFFFFFF) > #ANVIL_SPV_MAX_ATTRS Or (*w\dynamic_count & $FFFFFFFF) > 9 Or (*w\attachment_count & $FFFFFFFF) > #ANVIL_VK_MAX_COLOR_TARGETS Or (*w\present & ~$3F)
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   ci\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -102,7 +104,18 @@ Procedure.i cqCreateGraphics(device.i, *w.CqGraphicsWire, *out)
   cb\sType = #VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO
   cb\flags = *w\blend_flags : cb\logicOpEnable = *w\logic_enable : cb\logicOp = *w\logic_op
   cb\attachmentCount = *w\attachment_count
-  If *w\attachment_count : cb\pAttachments = @*w\attachment : EndIf
+  If *w\attachment_count=1
+    cb\pAttachments=@*w\attachment
+  ElseIf *w\attachment_count>1
+    ; The appended wire fields have four-byte alignment.
+    For i=0 To SizeOf(VkPipelineColorBlendAttachmentState)-4 Step 4
+      PokeL(@attachments[0]+i,PeekL(@*w\attachment+i))
+    Next
+    For i=0 To (*w\attachment_count-1)*SizeOf(VkPipelineColorBlendAttachmentState)-4 Step 4
+      PokeL(@attachments[1]+i,PeekL(@*w\extra_attachments[0]+i))
+    Next
+    cb\pAttachments=@attachments[0]
+  EndIf
   For i = 0 To 3 : PokeL(@cb\blendConstants + i*4, *w\blend_constants[i]) : Next
   ci\pColorBlendState = @cb
   If *w\present & #CQ_GRAPHICS_DYNAMIC
@@ -131,8 +144,9 @@ EndProcedure
 Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   Protected total.i = PeekL(req+12) & $FFFFFFFF, pos.i = PeekL(req+16) & $FFFFFFFF
   Protected bytes.i = PeekL(req+20) & $FFFFFFFF, i.i, rc.i
-  Protected originalBytes.i=OffsetOf(CqGraphicsWire\extra_dynamic_states), expectedBytes.i
-  If (total<originalBytes Or total>originalBytes+28 Or (total & 3)) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
+  Protected originalBytes.i=OffsetOf(CqGraphicsWire\extra_dynamic_states), extraBytes.i=OffsetOf(CqGraphicsWire\extra_attachments)
+  Protected expectedBytes.i,attachments.i
+  If (total<originalBytes Or total>extraBytes+(#ANVIL_VK_MAX_COLOR_TARGETS-1)*SizeOf(VkPipelineColorBlendAttachmentState) Or (total & 3)) Or (pos<>0 And total<>cqGraphicsTotal) : ProcedureReturn -1 : EndIf
   If cqDevice = 0 Or device <> cqDevice Or pos <> cqGraphicsNext Or pos >= total
     ProcedureReturn -1
   EndIf
@@ -144,7 +158,13 @@ Procedure.i cqGraphicsRequest(device.i, req.i, reply.i)
   cqGraphicsNext = 0 : cqGraphicsTotal=0
   If (cqGraphics\dynamic_count & $FFFFFFFF)>9 : ProcedureReturn -1 : EndIf
   expectedBytes=originalBytes
-  If cqGraphics\dynamic_count>2 : expectedBytes=originalBytes+(cqGraphics\dynamic_count-2)*4 : EndIf
+  attachments=avkU32(@cqGraphics\attachment_count)
+  If attachments>#ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn -1 : EndIf
+  If attachments>1
+    expectedBytes=extraBytes+(attachments-1)*SizeOf(VkPipelineColorBlendAttachmentState)
+  ElseIf cqGraphics\dynamic_count>2
+    expectedBytes=originalBytes+(cqGraphics\dynamic_count-2)*4
+  EndIf
   If total<>expectedBytes : ProcedureReturn -1 : EndIf
   rc = cqCreateGraphics(device,@cqGraphics,reply+16)
   PokeL(reply+8,rc)

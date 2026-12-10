@@ -1,0 +1,5 @@
+Physical Raspberry Pi 4, build 548, capture 80
+Signed PMFBOOT SHA-256 fb90dbe13e5f277a909e42fcd8434f5a601e71a5ab62714928955b30e3c35954
+Anvil V3D frame completions: 0 bin, 0 render
+PROOF four fragment range sizes created and recorded; four-byte range refused an overrun
+PROOF nonzero base and non-word length were refused

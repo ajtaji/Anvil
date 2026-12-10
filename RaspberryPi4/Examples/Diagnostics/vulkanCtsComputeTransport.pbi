@@ -50,7 +50,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       If n<1 Or n>28 : ProcedureReturn -1 : EndIf
       total=n
     Case 35
-      If n<1 Or n>2 : ProcedureReturn -1 : EndIf
+      If n<>1 And n<>2 And n<>5 : ProcedureReturn -1 : EndIf
       total=n
     Case 56
       If n<>2 And n<>3 : ProcedureReturn -1 : EndIf
@@ -123,6 +123,12 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
     Case 35
       layout\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : layout\flags=PeekL(data)
       If n=2 : layout\setLayoutCount=1 : layout\pSetLayouts=data+8 : EndIf
+      If n=5
+        If PeekI(data+8) : layout\setLayoutCount=1 : layout\pSetLayouts=data+8 : EndIf
+        Protected range.VkPushConstantRange
+        range\stageFlags=PeekL(data+16) : range\offset=PeekL(data+24) : range\size=PeekL(data+32)
+        layout\pushConstantRangeCount=1 : layout\pPushConstantRanges=@range
+      EndIf
       rc=vkCreatePipelineLayout(token,@layout,0,@obj) : bytes=8
     Case 36 : vkDestroyPipelineLayout(token,PeekI(data),0)
     Case 37

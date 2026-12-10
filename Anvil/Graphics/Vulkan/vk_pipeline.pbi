@@ -1510,10 +1510,10 @@ Procedure.i AnvilVkPipelineLayoutCreate(device.i, setCount.i, *setLayouts, pushC
     If (*ranges\stageFlags & $FFFFFFFF) <> #VK_SHADER_STAGE_FRAGMENT_BIT
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreatePipelineLayout was given a push constant range for a stage other than the fragment stage alone (Anvil code -20005, unsupported layout); the uniform colour this slice lowers is read by the fragment shader, and the vertex shader has no uniform path.")
     EndIf
-    If (*ranges\offset & $FFFFFFFF) <> 0 Or (*ranges\size & $FFFFFFFF) <> #ANVIL_VK_PUSH_BYTES
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreatePipelineLayout was given a push constant range that is not sixteen bytes at offset zero (Anvil code -20005, unsupported layout); the one push-constant block this slice supplies is a four-component colour at offset zero.")
+    bytes=avkU32(@*ranges\size)
+    If (*ranges\offset & $FFFFFFFF)<>0 Or bytes<4 Or bytes>#ANVIL_VK_PUSH_BYTES Or (bytes & 3)
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The fragment push-constant range must contain 4, 8, 12 or 16 bytes starting at offset zero.")
     EndIf
-    bytes = #ANVIL_VK_PUSH_BYTES
   EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_LAYOUTS And avkLayLive[s] <> 0 : s = s + 1 : Wend
@@ -4195,8 +4195,8 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdPushConstants was given a pipeline layout from a different VkDevice from the command buffer (Anvil code -20003, wrong parent); no push-constant words were copied.")
     ProcedureReturn
   EndIf
-  If avkLayPushBytes[lay] <> #ANVIL_VK_PUSH_BYTES
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants was given a pipeline layout that declares no push constant range (Anvil code -20001, layout mismatch); declare a sixteen-byte fragment-stage range at offset zero when creating the layout.")
+  If avkLayPushBytes[lay]=0
+    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants was given a pipeline layout that declares no push constant range (Anvil code -20001, layout mismatch); declare a fragment-stage range at offset zero when creating the layout.")
     ProcedureReturn
   EndIf
   If stageFlags <> #VK_SHADER_STAGE_FRAGMENT_BIT
@@ -4207,7 +4207,7 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants received an invalid source or range (Anvil code -20001). Supply data and a nonempty four-byte-aligned range within the sixteen-byte fragment block.")
     ProcedureReturn
   EndIf
-  If size > #ANVIL_VK_PUSH_BYTES - offset
+  If size > avkLayPushBytes[lay] - offset
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPushConstants extends beyond the fragment block (Anvil code -20001). Check that the offset and size fit the declared range.")
     ProcedureReturn
   EndIf
@@ -4215,7 +4215,12 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
   While byteIndex < size
     wordIndex = (offset + byteIndex) / 4
     avkCbPushWord[(c * 4) + wordIndex] = PeekL(*values + byteIndex) & $FFFFFFFF
-    avkCbPushMask[c] = avkCbPushMask[c] | (1 << wordIndex)
+    ; The draw path consumes words supplied with the sixteen-byte layout.
+    If avkLayPushBytes[lay]=#ANVIL_VK_PUSH_BYTES
+      avkCbPushMask[c]=avkCbPushMask[c] | (1<<wordIndex)
+    Else
+      avkCbPushMask[c]=avkCbPushMask[c] & (~(1<<wordIndex))
+    EndIf
     byteIndex = byteIndex + 4
   Wend
 EndProcedure

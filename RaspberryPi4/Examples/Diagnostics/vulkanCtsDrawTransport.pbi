@@ -86,7 +86,9 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       If n<1 Or n*SizeOf(VkAttachmentDescription)>224 Or total>#CQ_PASS_ATTACHMENT_MAX Or offset+n>total
         ProcedureReturn -1
       EndIf
-      avkCopyRecordedData(@cqPassAttachments[offset],data,n*SizeOf(VkAttachmentDescription))
+      For i=0 To n*SizeOf(VkAttachmentDescription)-4 Step 4
+        PokeL(@cqPassAttachments[offset]+i,PeekL(data+i))
+      Next
       cqPassAttachmentCount=offset+n
     Case 145 ; consume staged descriptions and ordered color and resolve references
       Protected targets.i=avkU32(req+16), attached.i=cqPassAttachmentCount
@@ -142,6 +144,9 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       begin\renderArea\extent\width=PeekL(data+32) : begin\renderArea\extent\height=PeekL(data+40)
       begin\clearValueCount=n : begin\pClearValues=data+56
       vkCmdBeginRenderPass(token,@begin,PeekL(data+48))
+    Case 147 ; layout handle and packed push-constant bytes
+      If n<1 Or n>216 : ProcedureReturn -1 : EndIf
+      vkCmdPushConstants(token,PeekI(data),avkU32(req+20),avkU32(req+16),n,data+8)
     Case 79
       If n<>0 : ProcedureReturn -1 : EndIf
       vkCmdEndRenderPass(token)

@@ -299,6 +299,18 @@ VKAPI_ATTR void VKAPI_CALL vkCmdSetLineWidth(VkCommandBuffer cmd, float width)
     compute_call(SET_LINE_WIDTH, TOKEN(cmd), NULL, 0, WORDS(bits));
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout,
+        VkShaderStageFlags stages, uint32_t offset, uint32_t size, const void *values)
+{
+    struct request req = {.operation = PUSH_CONSTANTS, .handle = TOKEN(cmd), .a = size,
+        .b = offset, .c = stages};
+    const uint64_t layout_handle = TOKEN(layout);
+    require(values && size && size <= sizeof(req.data) - sizeof(layout_handle), "unsupported push-constant byte count");
+    memcpy(req.data, &layout_handle, sizeof(layout_handle));
+    memcpy(req.data + sizeof(layout_handle), values, size);
+    require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "push-constant transport failed");
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexed(VkCommandBuffer cmd, uint32_t index_count, uint32_t instance_count,
         uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
 {
@@ -325,5 +337,5 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffe
     RESOLVE(vkCmdClearAttachments); RESOLVE(vkCmdBindVertexBuffers); RESOLVE(vkCmdBindIndexBuffer); \
     RESOLVE(vkCmdSetDepthBounds); RESOLVE(vkCmdSetStencilCompareMask); RESOLVE(vkCmdSetStencilWriteMask); RESOLVE(vkCmdSetStencilReference); \
     RESOLVE(vkCmdSetDepthBias); RESOLVE(vkCmdSetBlendConstants); RESOLVE(vkCmdSetLineWidth); RESOLVE(vkCmdSetViewport); RESOLVE(vkCmdSetScissor); \
-    RESOLVE(vkCmdDraw); RESOLVE(vkCmdDrawIndexed); \
+    RESOLVE(vkCmdDraw); RESOLVE(vkCmdDrawIndexed); RESOLVE(vkCmdPushConstants); \
     RESOLVE(vkCmdDrawIndirect); RESOLVE(vkCmdDrawIndexedIndirect);

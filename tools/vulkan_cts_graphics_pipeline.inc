@@ -21,6 +21,7 @@ struct graphics_wire {
     float blend_constants[4];
     uint32_t dynamic_flags, dynamic_count, dynamic_states[2], depth[22], tess[2];
     uint32_t extra_dynamic_states[7];
+    VkPipelineColorBlendAttachmentState extra_attachments[COLOR_TARGET_MAX - 1];
 };
 
 #define GRAPHICS_SPAN(type, first, last, bytes) \
@@ -36,8 +37,12 @@ static VkResult graphics_send(VkDevice device, const struct graphics_wire *w, Vk
 {
     /* Keep the original wire length for pipelines with up to two dynamic states. */
     size_t wire_bytes = offsetof(struct graphics_wire, extra_dynamic_states);
-    if (w->dynamic_count > 2)
+    if (w->attachment_count > 1) {
+        wire_bytes = offsetof(struct graphics_wire, extra_attachments) +
+                     (w->attachment_count - 1) * sizeof(w->attachment);
+    } else if (w->dynamic_count > 2) {
         wire_bytes += (w->dynamic_count - 2) * sizeof(uint32_t);
+    }
     for (size_t pos = 0; pos < wire_bytes;) {
         struct request req = {.operation = CREATE_GRAPHICS_PIPE, .handle = TOKEN(device),
                               .a = wire_bytes, .b = (uint32_t)pos};
@@ -114,7 +119,7 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
     if (!vp || vp->sType != VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO || vp->pNext ||
         !ms || ms->sType != VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO || ms->pNext ||
         !cb || cb->sType != VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO || cb->pNext ||
-        vp->viewportCount != 1 || vp->scissorCount != 1 || cb->attachmentCount > 1 ||
+        vp->viewportCount != 1 || vp->scissorCount != 1 || cb->attachmentCount > COLOR_TARGET_MAX ||
         (cb->attachmentCount && !cb->pAttachments) || ms->rasterizationSamples > VK_SAMPLE_COUNT_64_BIT)
         return VK_ERROR_FEATURE_NOT_PRESENT;
     if (dyn) {
@@ -158,6 +163,8 @@ static VkResult send_graphics_pipeline(VkDevice device, VkPipelineCache cache,
     w.attachment_count = cb->attachmentCount;
     if (w.attachment_count)
         w.attachment = cb->pAttachments[0];
+    if (w.attachment_count > 1)
+        memcpy(w.extra_attachments, cb->pAttachments + 1, (w.attachment_count - 1) * sizeof(w.attachment));
     memcpy(w.blend_constants, cb->blendConstants, sizeof(w.blend_constants));
     if (ci->pDepthStencilState) {
         if (ci->pDepthStencilState->sType != VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO ||

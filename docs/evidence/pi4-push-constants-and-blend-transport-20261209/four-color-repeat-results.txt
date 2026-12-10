@@ -1,0 +1,4 @@
+Physical Raspberry Pi 4, build 548, capture 85
+Signed PMFBOOT SHA-256 49683b4596602a9e7f279e4883ee246d0c02f32b1c40e262f6cc1f13907b934a
+  Fail (vk.createShaderModule(device, pCreateInfo, pAllocator, &object): 0xffffffffffffb1db at vkRefUtilImpl.inl:239)
+Anvil V3D frame completions: 0 bin, 0 render
