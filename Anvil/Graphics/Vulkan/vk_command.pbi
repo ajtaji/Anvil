@@ -3154,6 +3154,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define o.i
   Define job.i
   Define clears.i, depthClears.i, resolvedDraws.i
+  Define packedReadbacks.i, readbackBeforePass.i, renderOpSeen.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -3361,8 +3362,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> imageCopyGroup
         imageCopyGroups = imageCopyGroups + 1
       EndIf
+    ElseIf avkOpKind[o] = #ANVIL_VK_OP_DRAW_PASS Or avkOpKind[o] = #ANVIL_VK_OP_RENDER_CLEAR
+      renderOpSeen = 1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER
       readbacks = readbacks + 1
+      If renderOpSeen = 0 : readbackBeforePass = 1 : EndIf
       If avkOpRows[o] = 1 : microReadbackCount = microReadbackCount + 1 : EndIf
       If readbackGroup = 0
         readbackGroup = avkOpCopyGroup[o]
@@ -3373,6 +3377,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ElseIf avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
       If avkPackedResolve(c,o)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed transfer resources or ranges are unavailable.") : EndIf
       bufferCopies=bufferCopies+1
+      If avkOpPacked[o]\kind=#ANVIL_VK_PACKED_READBACK
+        packedReadbacks=packedReadbacks+1
+        If renderOpSeen=0 : readbackBeforePass=1 : EndIf
+      EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
       If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found that a recorded buffer memory barrier now names a stale, unbound or wrong-device buffer or range (Anvil code -20004, stale barrier resource); no transfer was submitted.")
@@ -3410,8 +3418,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If tiledLinearMicroCount > 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_TO_LINEAR_MICRO_COPY)) <> (#ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_TO_LINEAR_MICRO_COPY)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires the dedicated optimal-to-linear micro copy backend capability (Anvil code -20005); nothing was submitted.")
   EndIf
-  If microReadbackCount > 0 And (microReadbackCount <> 1 Or readbacks <> 1 Or copies <> 0 Or imageCopies <> 0 Or bufferCopies <> 0 Or clears <> 0 Or avkCbDrawCount[c] <> 0)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires one interior optimal-image micro readback as its only transfer or draw job (Anvil code -20005); nothing was submitted.")
+  If microReadbackCount > 0 And (microReadbackCount <> 1 Or readbacks <> 1 Or copies <> 0 Or imageCopies <> 0 Or bufferCopies <> 0 Or clears <> 0)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires one interior optimal-image micro readback as its only transfer job (Anvil code -20005); nothing was submitted.")
   EndIf
   If microReadbackCount > 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_MICRO_READBACK)) <> (#ANVIL_VK_CAP_LINEAR_TRANSFER | #ANVIL_VK_CAP_TILED_MICRO_READBACK)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkQueueSubmit requires the dedicated optimal-image micro readback backend capability (Anvil code -20005); nothing was submitted.")
@@ -3489,25 +3497,29 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If imageCopies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
-  If readbacks > 0 And (avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image-to-buffer DMA readback commands outside render jobs (VkResult -8); no partial command stream was submitted.")
+  If readbacks + packedReadbacks > 0 And avkCbRpDone[c] <> 0
+    ; Draw preparation can read indirect and index data on the CPU. A
+    ; readback that produces those data must have finished before preparation.
+    If readbackBeforePass Or (avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS) = 0
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires mixed image readbacks to follow the render pass on a backend with ordered render transfers.")
+    EndIf
   EndIf
   ; Color clears and the render pass share the flight's ordered op stream.
   ; The backend finishes a pending operation before the cursor resumes.
-  If avkCbDrawCount[c] > 0 And (depthClears > 0 Or bufferCopies > 0)
+  If avkCbDrawCount[c] > 0 And (depthClears > 0 Or bufferCopies > packedReadbacks)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires depth-image clears and buffer transfers outside a command buffer with draws.")
   EndIf
-  If avkCbDrawCount[c] > 0 And clears > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_CLEAR_DRAW) = 0
+  If avkCbDrawCount[c] > 0 And clears > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot validate draws before an ordered color clear.")
   EndIf
   If clears > 0 And copies > 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given both a clear and a buffer-to-image copy (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. Record each backend job in its own command buffer until ordered multi-job submission exists.")
   EndIf
-  If bufferCopies > 0 And clears > 0
+  If clears > 0 And bufferCopies > 0 And (bufferCopies > packedReadbacks Or avkCbRpDone[c] = 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a buffer transfer or fill with a clear in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit these jobs separately.")
   EndIf
   If avkCbRpDone[c] <> 0 And avkCbDrawCount[c] = 0
-    If copies > 0 Or imageCopies > 0 Or readbacks > 0 Or bufferCopies > 0
+    If copies > 0 Or imageCopies > 0 Or bufferCopies > packedReadbacks
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a render-pass clear with a separate transfer in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit the jobs in separate command buffers.")
     EndIf
     job = avkRenderClearPreflight(c)

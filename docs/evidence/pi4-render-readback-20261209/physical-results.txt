@@ -1,0 +1,11 @@
+linear: 256 color and 256 D16 pixels on one submission
+clear-only: clear-only render pass and 256 color and 256 D16 pixels on one submission
+tiled: 256 color and 256 D16 pixels on one submission
+micro: 4 drawn pixels and all neighboring destination guard words exact
+stale-destination: stale destination refused, fence unsignalled, all 256 original pixels unchanged
+packed: 256 cyan color pixels after a transfer clear and 256 rendered D24/S8 pixels on one submission
+Anvil compute calls: 12 shader modules, 0 pipelines, 0 indirect commands, 13 submits, 12 fence waits
+Anvil V3D frame completions: 12 bin, 12 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 12 readbacks, 13 submits, 0 CSD completions
+
+RAM endpoint SHA-256 d68c3174588d14a7fb4d7c7210f9c077ad354de89f5b0aeabfed813d448d3a93
