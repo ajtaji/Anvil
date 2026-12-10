@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 4096-pixel viewport limit
+
+The physical device reports 4096×4096 as its maximum viewport dimensions.
+Static and dynamic negative-origin viewports at that extent produced the
+expected pixels on a smaller framebuffer.
+[Physical evidence](evidence/pi4-viewport-4096-20261209/)
+
 ## Pi 4 zero-attachment rasterization
 
 Zero-attachment passes and framebuffers support 1× and 4× rasterization.

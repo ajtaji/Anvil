@@ -1094,8 +1094,13 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\maxComputeWorkGroupInvocations = #ANVIL_COMPUTE_MAX_LOCAL_X
   EndIf
   *pProperties\limits\maxViewports = 1
-  *pProperties\limits\maxViewportDimensions[0] = dimension
-  *pProperties\limits\maxViewportDimensions[1] = dimension
+  Define viewportDimension.i = dimension
+  Define largeViewportCaps.i = #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER
+  If viewportDimension < 4096 And (avkBackendCaps() & largeViewportCaps) = largeViewportCaps
+    viewportDimension = 4096
+  EndIf
+  *pProperties\limits\maxViewportDimensions[0] = viewportDimension
+  *pProperties\limits\maxViewportDimensions[1] = viewportDimension
   If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
     *pProperties\limits\viewportSubPixelBits = #ANVIL_VK_VIEWPORT_FRACTION_BITS
     PokeL(@*pProperties\limits\viewportBoundsRange[0], $C6000000) ; -8192

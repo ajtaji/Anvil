@@ -1,0 +1,4 @@
+Signed Pi 4 monitor build 558, 7329888 bytes.
+SHA-256 31b04fef964023e3dec20847b5615831455ed3b3c45941ee7a3f9bd7e476fcd9
+Host, boot-card readback and running monitor bytes matched.
+Firmware device tree 2EFF1000..2EFFFFFF and upload staging 00900000.

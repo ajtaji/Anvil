@@ -1,0 +1,4 @@
+Capture 189 after reboot.
+PROOF reported viewport dimensions 4096 by 4096
+PROOF 4096 by 4096 static viewport, 24 green pixels, 256 total pixels and 8 guards
+PROOF 4096 by 4096 dynamic viewport, 24 green pixels, 256 total pixels and 8 guards

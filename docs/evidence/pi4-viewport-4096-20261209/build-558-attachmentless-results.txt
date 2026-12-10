@@ -1,0 +1,5 @@
+Capture 190 after reboot.
+PROOF attachmentless sample-count mask 5
+PROOF attachmentless 1 samples, mask 1, visible 256, empty 0
+PROOF attachmentless 4 samples, mask f, visible 1024, empty 0
+PROOF attachmentless 4 samples, mask 5, visible 512, empty 0
