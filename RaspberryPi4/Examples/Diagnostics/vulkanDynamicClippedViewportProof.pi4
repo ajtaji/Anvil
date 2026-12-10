@@ -1,0 +1,5 @@
+; An indexed draw uses the same clipped viewport through dynamic state.
+#VIP_CLIPPED_VIEWPORT = 1
+#VIP_CLIPPED_VIEWPORT_DYNAMIC = 1
+#VIP_INDEXED_BASE = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

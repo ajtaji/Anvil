@@ -2478,16 +2478,43 @@ Procedure.i avkPipeDynamicState(*ds.VkPipelineDynamicStateCreateInfo,*stateMask)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-; The viewport is fixed or per draw, whole-pixel and contained by the target.
-; The scissor is likewise static or dynamic. Vulkan ignores the corresponding
-; pointer when state is dynamic, so null is legal in that case.
+Structure AvkViewportRect
+  x.i
+  y.i
+  width.i
+  height.i
+EndStructure
+
+Procedure.i avkViewportOrigin(bits.i)
+  Define magnitude.i = avkIntFromF32Bits(bits & $7FFFFFFF)
+  ; All usable signed viewport origins are greater than this sentinel.
+  If magnitude < 0 : ProcedureReturn -65536 : EndIf
+  If bits & $80000000 : ProcedureReturn -magnitude : EndIf
+  ProcedureReturn magnitude
+EndProcedure
+
+Procedure.i avkReadViewport(*v.VkViewport, *rect.AvkViewportRect)
+  Define minOrigin.i = 0
+  If avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER
+    minOrigin = -32768
+  EndIf
+  *rect\x = avkViewportOrigin(PeekL(@*v\x))
+  *rect\y = avkViewportOrigin(PeekL(@*v\y))
+  *rect\width = avkIntFromF32Bits(PeekL(@*v\width))
+  *rect\height = avkIntFromF32Bits(PeekL(@*v\height))
+  If *rect\width < 1 Or *rect\width > 32767 Or *rect\height < 1 Or *rect\height > 32767
+    ProcedureReturn 0
+  EndIf
+  If *rect\x < minOrigin Or *rect\y < minOrigin Or *rect\x * 256 + *rect\width * 128 > $3FFFFF Or *rect\y * 256 + *rect\height * 128 > $3FFFFF
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn Bool((PeekL(@*v\minDepth) & $FFFFFFFF) = 0 And (PeekL(@*v\maxDepth) & $FFFFFFFF) = $3F800000)
+EndProcedure
+
+; Vulkan ignores the corresponding pointer when viewport or scissor is dynamic.
 Procedure.i avkPipeViewport(pipe.i, *vp.VkPipelineViewportStateCreateInfo, dynamicViewport.i, dynamicScissor.i)
-  Define *v.VkViewport
+  Define rect.AvkViewportRect
   Define *sc.VkRect2D
-  Define x.i
-  Define y.i
-  Define w.i
-  Define h.i
   If *vp = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given no pViewportState (Anvil code -20001, missing state); a pipeline that rasterises must declare its viewport and scissor.")
   EndIf
@@ -2507,28 +2534,11 @@ Procedure.i avkPipeViewport(pipe.i, *vp.VkPipelineViewportStateCreateInfo, dynam
     avkPipeViewX[pipe] = 0 : avkPipeViewY[pipe] = 0
     avkPipeViewW[pipe] = 1 : avkPipeViewH[pipe] = 1
   Else
-  *v = *vp\pViewports
-  ; The viewport's floats are read as integers on purpose: this slice
-  ; renders at whole-pixel viewports and the coordinate shader's scale
-  ; comes out of them, so a fractional viewport would be silently
-  ; rounded. It is refused instead.
-  x = PeekL(@*v\x) & $FFFFFFFF
-  y = PeekL(@*v\y) & $FFFFFFFF
-  w = PeekL(@*v\width) & $FFFFFFFF
-  h = PeekL(@*v\height) & $FFFFFFFF
-  avkPipeViewX[pipe] = avkIntFromF32Bits(x)
-  avkPipeViewY[pipe] = avkIntFromF32Bits(y)
-  avkPipeViewW[pipe] = avkIntFromF32Bits(w)
-  avkPipeViewH[pipe] = avkIntFromF32Bits(h)
-  If avkPipeViewW[pipe] < 1 Or avkPipeViewH[pipe] < 1 Or avkPipeViewW[pipe] > 32767 Or avkPipeViewH[pipe] > 32767
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a viewport whose width or height is not a positive whole number of pixels (Anvil code -20005, unsupported viewport); the emitted coordinate shader scales clip space by half the viewport in whole pixels, so a fractional or a flipped viewport would not be carried out as asked.")
-  EndIf
-  If avkPipeViewX[pipe] < 0 Or avkPipeViewY[pipe] < 0 Or avkPipeViewX[pipe] > 16383 Or avkPipeViewY[pipe] > 16383 Or (avkPipeViewX[pipe] * 256 + avkPipeViewW[pipe] * 128) > $3FFFFF Or (avkPipeViewY[pipe] * 256 + avkPipeViewH[pipe] * 128) > $3FFFFF
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a viewport whose positive whole-pixel centre exceeds this implementation's 14-bit centre limit (Anvil code -20005, unsupported viewport); keep the viewport inside the render target and its centre below 16384 pixels.")
-  EndIf
-  If (PeekL(@*v\minDepth) & $FFFFFFFF) <> 0 Or (PeekL(@*v\maxDepth) & $FFFFFFFF) <> $3F800000
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a viewport depth range other than exactly zero through one (Anvil code -20005, unsupported viewport depth); depth buffering is not implemented.")
-  EndIf
+    If avkReadViewport(*vp\pViewports, @rect) = 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires a supported whole-pixel viewport and depth range zero through one.")
+    EndIf
+    avkPipeViewX[pipe] = rect\x : avkPipeViewY[pipe] = rect\y
+    avkPipeViewW[pipe] = rect\width : avkPipeViewH[pipe] = rect\height
   EndIf
   If dynamicScissor = 0
     *sc = *vp\pScissors
@@ -3389,7 +3399,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
     If kind=#ANVIL_VK_RENDER_OP_DRAW
       pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
       If pipe=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-      If avkPipeDynamicViewport[pipe] And (avkRecordedDraw[src]\viewportX>avkFbW[fb]-avkRecordedDraw[src]\viewportW Or avkRecordedDraw[src]\viewportY>avkFbH[fb]-avkRecordedDraw[src]\viewportH)
+      If avkPipeDynamicViewport[pipe] And (avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER) = 0 And (avkRecordedDraw[src]\viewportX>avkFbW[fb]-avkRecordedDraw[src]\viewportW Or avkRecordedDraw[src]\viewportY>avkFbH[fb]-avkRecordedDraw[src]\viewportH)
         ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
       EndIf
     EndIf
@@ -3681,7 +3691,7 @@ EndProcedure
 ; Registry-exact dynamic viewport recording for the one bounded viewport.
 Procedure AnvilVkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *viewports.VkViewport)
   Define c.i
-  Define x.i, y.i, w.i, h.i
+  Define rect.AvkViewportRect
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdSetViewport was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
@@ -3695,16 +3705,12 @@ Procedure AnvilVkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires firstViewport zero, viewportCount one and one non-null VkViewport (Anvil code -20005, unsupported viewport array); this device exposes one viewport.")
     ProcedureReturn
   EndIf
-  x = avkIntFromF32Bits(PeekL(@*viewports\x) & $FFFFFFFF)
-  y = avkIntFromF32Bits(PeekL(@*viewports\y) & $FFFFFFFF)
-  w = avkIntFromF32Bits(PeekL(@*viewports\width) & $FFFFFFFF)
-  h = avkIntFromF32Bits(PeekL(@*viewports\height) & $FFFFFFFF)
-  If x < 0 Or y < 0 Or x > 16383 Or y > 16383 Or w < 1 Or w > 32767 Or h < 1 Or h > 32767 Or (x * 256 + w * 128) > $3FFFFF Or (y * 256 + h * 128) > $3FFFFF Or (PeekL(@*viewports\minDepth) & $FFFFFFFF) <> 0 Or (PeekL(@*viewports\maxDepth) & $FFFFFFFF) <> $3F800000
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires a nonnegative whole-pixel viewport with a centre below 16384 pixels and depth exactly zero through one (Anvil code -20005, unsupported viewport); fractional, flipped and depth-remapped viewports are not implemented.")
+  If avkReadViewport(*viewports, @rect) = 0
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires a supported whole-pixel viewport and depth range zero through one.")
     ProcedureReturn
   EndIf
-  avkCbViewportX[c] = x : avkCbViewportY[c] = y
-  avkCbViewportW[c] = w : avkCbViewportH[c] = h
+  avkCbViewportX[c] = rect\x : avkCbViewportY[c] = rect\y
+  avkCbViewportW[c] = rect\width : avkCbViewportH[c] = rect\height
   avkCbViewportSet[c] = 1
 EndProcedure
 
@@ -4000,7 +4006,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     EndIf
     vx = avkCbViewportX[c] : vy = avkCbViewportY[c]
     vw = avkCbViewportW[c] : vh = avkCbViewportH[c]
-    If fb And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
+    If fb And (avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER) = 0 And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDraw used a dynamic viewport outside the active framebuffer (Anvil code -20005, unsupported viewport); use a nonnegative whole-pixel rectangle contained by the framebuffer.")
       ProcedureReturn
     EndIf
@@ -4273,7 +4279,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     EndIf
     vx = avkCbViewportX[c] : vy = avkCbViewportY[c]
     vw = avkCbViewportW[c] : vh = avkCbViewportH[c]
-    If fb And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
+    If fb And (avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER) = 0 And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDrawIndexed used a dynamic viewport outside the active framebuffer (Anvil code -20005, unsupported viewport); use a nonnegative whole-pixel rectangle contained by the framebuffer.")
       ProcedureReturn
     EndIf

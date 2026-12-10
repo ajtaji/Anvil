@@ -1,0 +1,3 @@
+; A static viewport extends left and above the target.
+#VIP_CLIPPED_VIEWPORT = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

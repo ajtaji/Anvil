@@ -21,6 +21,13 @@ The restarted monitor still reports its firmware device tree and RAM
 staging region.
 [Boot verification](evidence/pi4-build531-20261209/)
 
+## Pi 4 viewport clipping
+
+Whole-pixel static and dynamic viewports can extend beyond the
+framebuffer. V3D uses signed coarse offsets for negative centres
+and the framebuffer scissor still bounds fragment writes.
+[Physical reports](evidence/pi4-clipped-viewport-20261209/)
+
 ## Pi 4 core UINT32 index limit
 
 The Pi 4 reports the core maximum 32-bit index of 16,777,215. The

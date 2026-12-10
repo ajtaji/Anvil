@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1518,10 +1518,10 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If AnvilVkV3dCodeBase(pipe) = 0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If avkV3dPrimitiveMode(pipe) < 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If *d\viewportX < 0 Or *d\viewportY < 0 Or *d\viewportX > 16383 Or *d\viewportY > 16383 Or *d\viewportW < 1 Or *d\viewportW > 32767 Or *d\viewportH < 1 Or *d\viewportH > 32767
+  If *d\viewportX < -32768 Or *d\viewportY < -32768 Or *d\viewportX > 16383 Or *d\viewportY > 16383 Or *d\viewportW < 1 Or *d\viewportW > 32767 Or *d\viewportH < 1 Or *d\viewportH > 32767
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
-  If *d\viewportX > *d\width Or *d\viewportY > *d\height Or *d\viewportW > (*d\width - *d\viewportX) Or *d\viewportH > (*d\height - *d\viewportY) Or (*d\viewportX * 256 + *d\viewportW * 128) > $3FFFFF Or (*d\viewportY * 256 + *d\viewportH * 128) > $3FFFFF
+  If (*d\viewportX * 256 + *d\viewportW * 128) > $3FFFFF Or (*d\viewportY * 256 + *d\viewportH * 128) > $3FFFFF
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   If AnvilVkPipelineDynamicViewport(pipe) = 0 And (AnvilVkPipelineViewportWidth(pipe) <> *d\viewportW Or AnvilVkPipelineViewportHeight(pipe) <> *d\viewportH)
@@ -1676,6 +1676,16 @@ EndProcedure
 Procedure.i avkV3dDrawViewportOffsetYFine(*d.AnvilVkBackendDraw)
   If *d = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn *d\viewportY * 256 + avkV3dDrawViewportHalfHeightFine(*d)
+EndProcedure
+
+; The viewport centre has an unsigned fine field and a signed coarse
+; field in 64-pixel units. Move a negative centre into those coarse bits.
+Procedure avkV3dEmitViewportOffset(x.i, y.i)
+  Define coarseX.i, coarseY.i
+  coarseX = 0 : coarseY = 0
+  If x < 0 : coarseX = -((-x + 16383) / 16384) : EndIf
+  If y < 0 : coarseY = -((-y + 16383) / 16384) : EndIf
+  V3dClViewportOffset(x - coarseX * 16384, coarseX, y - coarseY * 16384, coarseY)
 EndProcedure
 
 Procedure.i avkV3dDrawViewportHalfWidthBits(*d.AnvilVkBackendDraw)
@@ -2423,7 +2433,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         If avkV3dViewportTransition(*d, @viewport) <> 0
           V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
           V3dClClipperZMinMax(0,$3F800000)
-          V3dClViewportOffset(avkV3dDrawViewportOffsetXFine(*d), 0, avkV3dDrawViewportOffsetYFine(*d), 0)
+          avkV3dEmitViewportOffset(avkV3dDrawViewportOffsetXFine(*d), avkV3dDrawViewportOffsetYFine(*d))
           viewportTransitions = viewportTransitions + 1
         EndIf
         avkV3dEmitStencil(@*d\stencil)

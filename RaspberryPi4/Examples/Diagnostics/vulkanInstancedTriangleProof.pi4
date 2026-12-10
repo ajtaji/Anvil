@@ -828,6 +828,11 @@ CompilerEndIf
   PokeL(@vp\x, 0) : PokeL(@vp\y, 0)
   PokeL(@vp\width, $43000000) : PokeL(@vp\height, $43000000)
   PokeL(@vp\minDepth, 0) : PokeL(@vp\maxDepth, $3F800000)
+CompilerIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
+  ; (-136,-136) + (256,256)/2 puts both viewport centres at -8.
+  PokeL(@vp\x, $C3080000) : PokeL(@vp\y, $C3080000)
+  PokeL(@vp\width, $43800000) : PokeL(@vp\height, $43800000)
+CompilerEndIf
   sc\extent\width = #VIP_W : sc\extent\height = #VIP_H
   vpstate\sType = #VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
   vpstate\viewportCount = 1 : vpstate\pViewports = @vp
@@ -878,6 +883,12 @@ CompilerEndIf
 CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   dynamic\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
   dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@blendState : gp\pDynamicState=@dynamic
+CompilerEndIf
+CompilerIf Defined(VIP_CLIPPED_VIEWPORT_DYNAMIC, #PB_Constant)
+  Define vpDynamic.VkPipelineDynamicStateCreateInfo, vpStateCode.l = #VK_DYNAMIC_STATE_VIEWPORT
+  vpDynamic\sType = #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+  vpDynamic\dynamicStateCount = 1 : vpDynamic\pDynamicStates = @vpStateCode
+  gp\pDynamicState = @vpDynamic : vpstate\pViewports = 0
 CompilerEndIf
 CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
   Define depthState.VkPipelineDepthStencilStateCreateInfo
@@ -1043,6 +1054,9 @@ CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   constants[0]=0
 CompilerEndIf
   vkCmdBindPipeline(vipCmd, #VK_PIPELINE_BIND_POINT_GRAPHICS, vipPipe)
+CompilerIf Defined(VIP_CLIPPED_VIEWPORT_DYNAMIC, #PB_Constant)
+  vkCmdSetViewport(vipCmd, 0, 1, @vp)
+CompilerEndIf
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
 CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
   vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipShortInput, @vipOffsets[0])
@@ -1272,7 +1286,12 @@ CompilerEndIf
   If Micros() - vipStart > #VIP_POST_FENCE_US
     ProcedureReturn vipFinish(#VIP_ERR_TIME, Micros() - vipStart)
   EndIf
-CompilerIf Defined(VIP_LINES, #PB_Constant)
+CompilerIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
+  vipPut(16, vipPixel(imgAddr, pitch, 56, 4)) : vipPut(17, vipPixel(imgAddr, pitch, 56, 8))
+  vipPut(18, vipPixel(imgAddr, pitch, 52, 4)) : vipPut(19, vipPixel(imgAddr, pitch, 60, 4))
+  vipPut(20, vipPixel(imgAddr, pitch, 20, 20)) : vipPut(21, vipPixel(imgAddr, pitch, 120, 4))
+  vipPut(22, vipPixel(imgAddr, pitch, 56, 40)) : vipPut(23, vipPixel(imgAddr, pitch, 124, 124))
+CompilerElseIf Defined(VIP_LINES, #PB_Constant)
   vipPut(16,vipPixel(imgAddr,pitch,32,49)) : vipPut(17,vipPixel(imgAddr,pitch,42,78))
   vipPut(18,vipPixel(imgAddr,pitch,96,49)) : vipPut(19,vipPixel(imgAddr,pitch,106,78))
   vipPut(20,vipPixel(imgAddr,pitch,39,64)) : vipPut(21,vipPixel(imgAddr,pitch,103,64))
@@ -1299,6 +1318,16 @@ CompilerIf Defined(VIP_DISCARD, #PB_Constant)
   For i=0 To #VIP_W*#VIP_H-1
     If vipPixel(imgAddr,pitch,i % #VIP_W,i / #VIP_W)<>#VIP_CLEAR : bad=bad+1 : EndIf
   Next
+CompilerElseIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
+  For i = 16 To 19
+    If vipWord(i) <> #VIP_GREEN : bad = bad + 1 : EndIf
+  Next
+  For i = 0 To bclBytes - 9
+    If PeekA(bcl + i) = #V3D_PKT_VIEWPORT_OFFSET And vipLe32(bcl + i + 1) = $FFC03800 And vipLe32(bcl + i + 5) = $FFC03800
+      vipPut(46, 1) : Break
+    EndIf
+  Next
+  If vipWord(46) <> 1 : bad = bad + 1 : EndIf
 CompilerElse
   If vipWord(16) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(17) <> #VIP_RED : bad = bad + 1 : EndIf
