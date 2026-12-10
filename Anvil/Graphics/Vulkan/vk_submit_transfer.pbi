@@ -24,13 +24,13 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
       avkFlightBackendAttempted=1 : avkFlightComplete(0)
       ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Packed depth/stencil transfer failed.")
     EndIf
-  ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
+  ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE Or avkOpKind[o]=#ANVIL_VK_OP_RESOLVE_ATTACHMENT
     avkOpBlit[o]\scratch=avkInternalBase(avkFlightComputeScratch)
     blitCopy\blit=@avkOpBlit[o]
     job=avkBackendSubmitImageCopy(@blitCopy)
     If job<>#ANVIL_VK_JOB_DONE
       avkFlightBackendAttempted=1 : avkFlightQuarantined=1 : avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_QUEUE)
-      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Image blit completion was uncertain. Its scratch and image references remain held.")
+      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Image blit or resolve completion was uncertain. Its scratch and image references remain held.")
     EndIf
   ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
     sourceImageSlot = avkRefSlot[avkRefIndex(c, avkOpRef[o])]

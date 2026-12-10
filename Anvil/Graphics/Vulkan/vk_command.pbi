@@ -117,6 +117,7 @@ EndStructure
 #ANVIL_VK_OP_COPY_QUERIES = 22
 #ANVIL_VK_OP_BEGIN_QUERY = 23
 #ANVIL_VK_OP_END_QUERY = 24
+#ANVIL_VK_OP_RESOLVE_ATTACHMENT = 25
 Global Dim avkCbQueryPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryIndex.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryInPass.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -142,6 +143,7 @@ Global Dim avkOpEventCount.a[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpEvent.i[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_MAX_EVENTS]
 Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkOpResolveView.i[#ANVIL_VK_MAX_OPS+1]
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
 ; It reuses the existing buffer-barrier op so normal in-flight retention applies.
 #ANVIL_VK_PRIVATE_COMPUTE_VERTEX_BARRIER = 1
@@ -309,6 +311,7 @@ Global avkRecordedDrawPoolReady.i = 0
 
 Declare.i avkDrawListPreflight(c.i, *resolvedCount)
 Declare.i avkRenderDrawsValidate(c.i)
+Declare.i avkResolveViewRef(view.i,deviceSlot.i,delta.i)
 Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
@@ -2695,6 +2698,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_query.pbi"
 Procedure.i avkFlightSyncRefs(c.i,d.i,delta.i)
   Define op.i=avkCbOpHead[c], i.i, slot.i
   While op
+    If avkOpKind[op]=#ANVIL_VK_OP_RESOLVE_ATTACHMENT
+      If avkResolveViewRef(avkOpResolveView[op],d,delta)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    EndIf
     If avkIsQueryOp(avkOpKind[op])
       If avkQueryRefs(op,d,delta)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     EndIf
@@ -3237,7 +3243,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If avkCmdState[c] <> #ANVIL_VK_CB_EXECUTABLE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that is not in the executable state (Anvil code -20004, wrong command buffer state); record it and call vkEndCommandBuffer before submitting it.")
   EndIf
-  If avkFlightSyncRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"A recorded event, query pool or query result buffer is unavailable.") : EndIf
+  If avkFlightSyncRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"A recorded attachment view, event, query pool or query result buffer is unavailable.") : EndIf
   If avkCbComputeRecorded[c] <> 0
     ProcedureReturn avkQueueSubmitRecordedCompute(d, c, fence, semaphoreReservation)
   EndIf
@@ -3338,8 +3344,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> copyGroup
         copyGroups = copyGroups + 1
       EndIf
-    ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
-      blits=blits+1
+    ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE Or avkOpKind[o]=#ANVIL_VK_OP_RESOLVE_ATTACHMENT
+      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE : blits=blits+1 : EndIf
       srcref=avkRefIndex(c,avkOpRef[o]) : dstref=avkRefIndex(c,avkOpDstRef[o])
       avkBlitImageResolve(srcref,@avkOpBlit[o]\source)
       avkBlitImageResolve(dstref,@avkOpBlit[o]\destination)

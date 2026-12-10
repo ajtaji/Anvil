@@ -1875,6 +1875,9 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
   If *pCreateInfo\flags : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If deps>#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   ; The Pi 4 can keep these attachments in one tile job throughout the pass.
+  If count>1 And *first\colorAttachmentCount
+    If avkSubpassReferenceMatch(*first\pResolveAttachments,0)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  EndIf
   For i=1 To count-1
     *sub=*first+i*SizeOf(VkSubpassDescription)
     If avkSubpassTargetsMatch(*first,*sub)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
@@ -2040,16 +2043,17 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was given a VkFramebufferCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no framebuffer was created.")
   EndIf
-  Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i
+  Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i, resolve.i
   If rp=0 Or *pCreateInfo\pAttachments=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkRpColorIndex[rp]<0
     If count<>1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     ProcedureReturn avkDepthOnlyFramebufferCreate(device,*pCreateInfo\renderPass,PeekI(*pCreateInfo\pAttachments),*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
   EndIf
-  If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpResolveIndex[rp]>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   color=PeekI(*pCreateInfo\pAttachments+avkRpColorIndex[rp]*SizeOf(.i))
-  If count=2 : depth=PeekI(*pCreateInfo\pAttachments+(1-avkRpColorIndex[rp])*SizeOf(.i)) : EndIf
-  ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
+  If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+(1-avkRpColorIndex[rp])*SizeOf(.i)) : EndIf
+  If avkRpResolveIndex[rp]>=0 : resolve=PeekI(*pCreateInfo\pAttachments+avkRpResolveIndex[rp]*SizeOf(.i)) : EndIf
+  ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,resolve,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
 EndProcedure
 
 Procedure vkDestroyFramebuffer(device.i, framebuffer.i, *pAllocator)

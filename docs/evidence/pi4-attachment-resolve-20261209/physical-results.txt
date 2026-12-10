@@ -1,0 +1,11 @@
+clear-only: exact coverage of 512 resolved pixels and eight guard words
+linear: exact coverage of 512 resolved pixels and eight guard words
+tiled: exact coverage of 512 resolved pixels and eight guard words
+layered: exact coverage of 1024 resolved pixels and eight guard words
+stale: dead resolve view refused and fence remains unsignalled
+omitted-clear: a missing resolve clear value invalidates the recording
+Anvil compute calls: 6 shader modules, 0 pipelines, 0 indirect commands, 5 submits, 4 fence waits
+Anvil V3D frame completions: 10 bin, 10 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 4 readbacks, 5 submits, 0 CSD completions
+
+Signed endpoint SHA-256 1bd5b917f875ebeea6d8a4f579dc49da2760de29609f64373b62b841432faadd

@@ -26,14 +26,20 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       view\subresourceRange\layerCount=PeekL(data+96)
       rc=vkCreateImageView(token,@view,0,@obj) : bytes=8
     Case 73
-      If n<>14 And n<>16 And n<>25 : ProcedureReturn -1 : EndIf
+      If n<>14 And n<>16 And n<>25 And n<>26 : ProcedureReturn -1 : EndIf
+      If n=26 And PeekI(data+200)<>1 : ProcedureReturn -1 : EndIf
       pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(data)
       pass\attachmentCount=1 : pass\pAttachments=@att[0] : pass\subpassCount=1 : pass\pSubpasses=@sub
       For i=0 To 8 : PokeL(@att[0]+i*4,PeekL(data+8+i*8)) : Next
-      If n=25
+      If n=25 Or n=26
         For i=0 To 8 : PokeL(@att[1]+i*4,PeekL(data+112+i*8)) : Next
         depthRef\attachment=PeekL(data+184) : depthRef\layout=PeekL(data+192)
-        sub\pDepthStencilAttachment=@depthRef : pass\attachmentCount=2
+        If n=26
+          sub\pResolveAttachments=@depthRef
+        Else
+          sub\pDepthStencilAttachment=@depthRef
+        EndIf
+        pass\attachmentCount=2
       EndIf
       sub\flags=PeekL(data+80) : sub\pipelineBindPoint=PeekL(data+88) : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
       ref\attachment=PeekL(data+96) : ref\layout=PeekL(data+104)

@@ -45,22 +45,28 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
     }
     const VkSubpassDescription *s = ci->pSubpasses;
     require(!s->inputAttachmentCount && !s->preserveAttachmentCount && s->colorAttachmentCount <= 1 &&
-            (!s->colorAttachmentCount || s->pColorAttachments) && (!s->colorAttachmentCount || !s->pResolveAttachments || s->pResolveAttachments->attachment == VK_ATTACHMENT_UNUSED),
-            "unsupported subpass attachments");
+            (!s->colorAttachmentCount || s->pColorAttachments), "unsupported subpass attachments");
+    const int resolve = s->colorAttachmentCount && s->pResolveAttachments &&
+                        s->pResolveAttachments->attachment != VK_ATTACHMENT_UNUSED;
+    if (resolve && (ci->attachmentCount != 2 || (s->pDepthStencilAttachment &&
+                    s->pDepthStencilAttachment->attachment != VK_ATTACHMENT_UNUSED)))
+        return VK_ERROR_FEATURE_NOT_PRESENT;
     const VkAttachmentDescription *a = ci->pAttachments;
-    uint64_t words[25] = {ci->flags, a->flags, a->format, a->samples, a->loadOp, a->storeOp,
+    uint64_t words[26] = {ci->flags, a->flags, a->format, a->samples, a->loadOp, a->storeOp,
                           a->stencilLoadOp, a->stencilStoreOp, a->initialLayout, a->finalLayout,
                           s->flags, s->pipelineBindPoint, s->colorAttachmentCount ? s->pColorAttachments->attachment : VK_ATTACHMENT_UNUSED,
                           s->colorAttachmentCount ? s->pColorAttachments->layout : VK_IMAGE_LAYOUT_UNDEFINED};
     size_t count = 14;
     if (ci->attachmentCount == 2) {
-        require(s->pDepthStencilAttachment != NULL, "missing depth reference");
+        const VkAttachmentReference *aux = resolve ? s->pResolveAttachments : s->pDepthStencilAttachment;
+        require(aux != NULL, "missing second attachment reference");
         ++a;
         uint64_t second[] = {a->flags, a->format, a->samples, a->loadOp, a->storeOp, a->stencilLoadOp,
                              a->stencilStoreOp, a->initialLayout, a->finalLayout,
-                             s->pDepthStencilAttachment->attachment, s->pDepthStencilAttachment->layout};
+                             aux->attachment, aux->layout};
         memcpy(words + count, second, sizeof(second));
         count += sizeof(second) / sizeof(*second);
+        if (resolve) words[count++] = 1;
     } else if (!s->colorAttachmentCount) {
         require(s->pDepthStencilAttachment != NULL, "missing depth-only attachment");
         words[count++] = s->pDepthStencilAttachment->attachment;
