@@ -7,6 +7,22 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 ordered clears and depth/stencil with four attachments
+
+One-layer, single-sample four-color passes can attach D16, D24/S8 or X8/D24.
+The physical Pi verified depth and stencil load and store alongside all
+four colors, then verified ordered color, depth and stencil rectangles
+before, between and after draws. The fragment ABI still supports one output.
+[Depth and stencil evidence](evidence/pi4-four-attachment-depth-20261209/),
+[depth rectangle evidence](evidence/pi4-ordered-depth-rectangles-20261209/),
+[color rectangle evidence](evidence/pi4-ordered-color-rectangles-20261209/)
+
+The pinned Vulkan-Headers v1.4.350 source inventory accounted for all 137 core
+entry points. It classified 136 as declared callable and vkQueueBindSparse
+as deterministic unsupported. The source and lookup gate passed 295 checks.
+These counts describe the API surface. Behavioral qualification is tracked
+by the physical tests and CTS results.
+
 ## Pi 4 graphics draws with four color attachments
 
 A location-zero fragment shader can draw into a one-layer render pass with

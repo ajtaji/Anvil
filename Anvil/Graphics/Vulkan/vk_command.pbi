@@ -455,9 +455,9 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   ProcedureReturn s
 EndProcedure
 
-; Append one already-validated in-pass colour rectangle. It owns no pipeline
-; or descriptor state; its kind and five values are the entire clear snapshot.
-Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearValue.i, aspects.i, stencil.i)
+; Append an already-validated attachment rectangle with its recorded target
+; and clear values. It owns no pipeline or descriptor state.
+Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearValue.i, aspects.i, stencil.i, colorAttachment.i)
   Define s.i, nextFree.i, k.i
   If c < 1 Or c > #ANVIL_VK_MAX_COMMAND_BUFFERS Or x < 0 Or y < 0 Or w < 1 Or h < 1
     ProcedureReturn -1
@@ -495,6 +495,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearVal
   Wend
   avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF
   avkRecordedDraw[s]\pushWord[1] = aspects : avkRecordedDraw[s]\pushWord[2] = stencil & 255
+  avkRecordedDraw[s]\pushWord[3] = colorAttachment
   avkRecordedDrawFreeHead = nextFree
   avkRecordedDrawFreeCount = avkRecordedDrawFreeCount - 1
   If avkCbDrawCount[c] = 0

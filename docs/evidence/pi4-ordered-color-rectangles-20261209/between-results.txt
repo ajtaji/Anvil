@@ -1,0 +1,2 @@
+PROOF phase=0 explicit RGBA and BGRA rectangles between draw, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 4 bin, 4 render

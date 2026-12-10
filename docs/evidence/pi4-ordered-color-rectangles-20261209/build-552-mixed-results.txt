@@ -1,0 +1,3 @@
+PROOF phase=0 explicit RGBA and BGRA and depth rectangles between draw, 2048 pixels and 32 guards matched
+PROOF out-of-range color attachment rejected with -20001 and fence unsignalled
+Anvil V3D frame completions: 4 bin, 4 render

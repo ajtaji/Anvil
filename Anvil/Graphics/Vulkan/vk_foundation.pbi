@@ -680,6 +680,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   depthBiasSlopeBits.l
   clearRectAspects.l
   clearRectStencil.l
+  clearRectColorAttachment.l
   stencil.AnvilVkStencilState
   occlusionCounter.i   ; GPU address, or zero when sample counting is disabled
 EndStructure

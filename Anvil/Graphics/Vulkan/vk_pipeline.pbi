@@ -3792,7 +3792,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
         ProcedureReturn #ANVIL_VK_ERR_ARGS
       EndIf
       If avkRecordedDraw[src]\clearBaseLayer>=avkFbLayers[fb] Or avkRecordedDraw[src]\clearLayerCount>avkFbLayers[fb]-avkRecordedDraw[src]\clearBaseLayer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      whole=Bool(avkRecordedDraw[src]\clearBaseLayer=0 And avkRecordedDraw[src]\clearLayerCount=avkFbLayers[fb] And avkCbDrawCount[parent]=0 And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
+      whole=Bool((kind<>#ANVIL_VK_RENDER_OP_CLEAR_RECT Or avkRpSignature[rp]\colorTargetCount<=1) And avkRecordedDraw[src]\clearBaseLayer=0 And avkRecordedDraw[src]\clearLayerCount=avkFbLayers[fb] And avkCbDrawCount[parent]=0 And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
       If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
     If kind=#ANVIL_VK_RENDER_OP_DRAW
@@ -3868,20 +3868,21 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
       If aspects & #VK_IMAGE_ASPECT_STENCIL_BIT
         avkCbDepthTarget[c]\stencilLoad=0 : avkCbDepthTarget[c]\stencilClear=avkU32(@*attachment\clearValue[1]) & 255
       EndIf
-    ElseIf avkRecordedClearRectAppend(c,#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT,*rect\rect\offset\x,*rect\rect\offset\y,*rect\rect\extent\width,*rect\rect\extent\height,avkU32(@*attachment\clearValue[0]),aspects,avkU32(@*attachment\clearValue[1]))<1
+    ElseIf avkRecordedClearRectAppend(c,#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT,*rect\rect\offset\x,*rect\rect\offset\y,*rect\rect\extent\width,*rect\rect\extent\height,avkU32(@*attachment\clearValue[0]),aspects,avkU32(@*attachment\clearValue[1]),0)<1
       avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"Depth clear rectangle command storage is exhausted.")
     EndIf
     ProcedureReturn
   EndIf
-  If avkRpSignature[rp]\colorTargetCount>1
-    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"Multiple-color attachment clears are available through the render-pass load operations.")
-    ProcedureReturn
-  EndIf
-  If *attachment\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *attachment\colorAttachment<>0 Or avkRpSignature[rp]\format=0
+  Define colorAttachment.i=avkU32(@*attachment\colorAttachment)
+  Define targetCount.i=avkRpSignature[rp]\colorTargetCount
+  If aspects<>#VK_IMAGE_ASPECT_COLOR_BIT Or colorAttachment>=targetCount
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The clear must name a color or depth attachment of this subpass.") : ProcedureReturn
   EndIf
-  bgra = avkRenderAttachmentClearWord(avkRpSignature[rp]\format,@*attachment\clearValue[0])
-  If inherited=0 And baseLayer=0 And layerCount=avkFbLayers[fb] And avkCbDrawCount[c] = 0 And *rect\rect\offset\x = 0 And *rect\rect\offset\y = 0 And *rect\rect\extent\width = avkFbW[fb] And *rect\rect\extent\height = avkFbH[fb]
+  If targetCount>1 And avkRpSignature[rp]\samples<>#VK_SAMPLE_COUNT_1_BIT
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"Ordered multisample clears with multiple color attachments are unavailable.") : ProcedureReturn
+  EndIf
+  bgra = avkRenderAttachmentClearWord(avkRpColors[rp]\targets[colorAttachment]\format,@*attachment\clearValue[0])
+  If targetCount=1 And inherited=0 And baseLayer=0 And layerCount=avkFbLayers[fb] And avkCbDrawCount[c]=0 And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
     avkCbClearWord[c] = bgra
     avkCbLoadColor[c] = 0
     ProcedureReturn
@@ -3896,7 +3897,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires ordered hardware colour-rectangle support (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
-  Define slot.i=avkRecordedClearRectAppend(c, #ANVIL_VK_RENDER_OP_CLEAR_RECT, *rect\rect\offset\x, *rect\rect\offset\y, *rect\rect\extent\width, *rect\rect\extent\height, bgra,0,0)
+  Define slot.i=avkRecordedClearRectAppend(c, #ANVIL_VK_RENDER_OP_CLEAR_RECT, *rect\rect\offset\x, *rect\rect\offset\y, *rect\rect\extent\width, *rect\rect\extent\height, bgra,0,0,colorAttachment)
   If slot<1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdClearAttachments exhausted the bounded ordered render-command pool (VkResult -1); reset the invalid command buffer.")
   Else
@@ -5534,6 +5535,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       avkFlightDraw[draw]\clearRectBgra = avkRecordedDraw[slot]\pushWord[0] & $FFFFFFFF
       avkFlightDraw[draw]\clearRectAspects=avkRecordedDraw[slot]\pushWord[1]
       avkFlightDraw[draw]\clearRectStencil=avkRecordedDraw[slot]\pushWord[2]
+      avkFlightDraw[draw]\clearRectColorAttachment=avkRecordedDraw[slot]\pushWord[3]
       slot = nextSlot : draw = draw + 1
       Continue
     EndIf
