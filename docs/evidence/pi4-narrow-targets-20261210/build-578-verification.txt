@@ -1,0 +1,13 @@
+Build 578, stamp 20261210 044554
+Pi 4 on Tweakers at 192.168.1.20
+The signed host image, copy read from boot media, and rebooted live memory matched
+Bytes 7410864
+SHA-256 030a71cec852baf7f09e64683058d63248fc9ff515628f2db4826f0da6e879a5
+Live image 00200000..009114AF
+Payload stage 00A00000
+Vulkan heap 18000000..1BFFFFFF
+Firmware device tree 2EFF1000..2EFFFFFF
+Verified rollback build 577
+Rollback SHA-256 9fce8be5fc09fa3477f57494e4056c19877c3873eadd8a816dd0b83e9ee12441
+Signed returning endpoint dec10-vulkan-narrow-color-qualified.img.pmf, 2120020 bytes
+Endpoint SHA-256 8899205e811a7b40f0dbcb3d86ad2920ff6fdbd1cc514b22d93d7281a8c5cb5a

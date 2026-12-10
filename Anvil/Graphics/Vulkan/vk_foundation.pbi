@@ -619,6 +619,19 @@ Procedure.i avkSmallColorTexelBytes(format.i)
   ProcedureReturn 0
 EndProcedure
 
+; Each byte describes one RGBA component: the low nibble is its width
+; and the high nibble is its shift inside the native texel.
+Procedure.i avkNarrowUnormComponents(format.i)
+  Select format
+    Case #VK_FORMAT_R8_UNORM : ProcedureReturn $08
+    Case #VK_FORMAT_R8G8_UNORM : ProcedureReturn $8808
+    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16 : ProcedureReturn $04C48444
+    Case #VK_FORMAT_R5G6B5_UNORM_PACK16 : ProcedureReturn $0556B5
+    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16 : ProcedureReturn $F10555A5
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
 ; Zero means the format uses its regular image transfer path.
 Procedure.i avkTiledTransferBytes(format.i)
   ProcedureReturn avkSmallColorTexelBytes(format) | avkEtc2BlockBytes(format)
@@ -647,7 +660,7 @@ Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   memoryFormat.a       ; backend-owned, zero for linear storage
   samples.a            ; zero or one for ordinary single-sample targets
   swapRedBlue.a        ; swap attachment load and store channels
-  integerFormat.a      ; zero for normalized color, otherwise the integer VkFormat
+  nativeFormat.a       ; zero for the common RGBA8 tile path, otherwise the VkFormat
   *depth.AnvilVkBackendDepthTarget
 EndStructure
 
@@ -902,6 +915,7 @@ Declare.i avkBackendPipelineBytes()
 Declare.i avkBackendPipelineBuild(*build.AnvilVkBackendPipelineBuildInfo)
 Declare avkBackendPipelineRelease(pipe.i)
 Declare.i avkBackendDrawSupported(base.i, bytes.i, w.i, h.i, pitch.i)
+Declare.i avkTargetSupported(base.i,bytes.i,w.i,h.i,pitch.i,format.i,draw.i)
 ; The payload is AnvilVkBackendDraw on the legacy single-draw capability and
 ; AnvilVkBackendDrawList when #ANVIL_VK_CAP_DRAW_LIST is advertised.
 Declare.i avkBackendSubmitDraw(*payload)

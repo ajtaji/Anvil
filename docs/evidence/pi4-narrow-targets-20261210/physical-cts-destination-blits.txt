@@ -1,0 +1,31 @@
+Writing test log into /mnt/c/Users/rajta/Documents/Codex/2026-12-03/work-on-anvil-for-the-raspberry/outputs/dec10-narrow-qual-stock-blit/results.qpa
+dEQP Core git-30a3335775b189e11279bd7bf3442e03be4e101b (0x30a33357) starting..
+  target implementation = 'Default'
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.color.r8g8b8a8_unorm.r5g6b5_unorm_pack16.optimal_optimal_nearest'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.color.r8g8b8a8_unorm.a1r5g5b5_unorm_pack16.optimal_optimal_linear'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.color.r8g8b8a8_unorm.r8_unorm.optimal_optimal_linear'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.api.copy_and_blit.core.blit_image.all_formats.color.r8g8b8a8_unorm.r8g8_unorm.optimal_optimal_linear'..
+  Pass (Pass)
+Anvil live query totals: 1303 requests, 8 format queries
+Anvil allocation calls: 20 allocations, 20 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 12 creates, 12 destroys, 12 requirements, 12 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 16 submits, 16 fence waits
+Anvil image calls: 8 uploads, 4 blits, 76 blit regions, 4 readbacks
+Anvil board image totals: 8 uploads, 4 blits, 76 regions, 4 readbacks, 16 submits, 190 CSD completions
+Anvil mapping calls: 12 maps, 12 unmaps, 268 reads, 610 writes, 12 flushes, 4 invalidations
+
+DONE!
+
+Test run totals:
+  Passed:        4/4 (100.0%)
+  Failed:        0/4 (0.0%)
+  Not supported: 0/4 (0.0%)
+  Warnings:      0/4 (0.0%)

@@ -203,6 +203,12 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkTiledTransferBytes(format)
     If avkNativeTiledSamplingAvailable()
       *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+      If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw()
+        *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+        If AnvilVkBackendCanBlendSourceOver()
+          *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+        EndIf
+      EndIf
     EndIf
     ProcedureReturn
   EndIf

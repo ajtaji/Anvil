@@ -1,0 +1,12 @@
+PROOF attachment 3 native clear, draw, source-over, ordered rectangle, load, color mask and store in 627 texels
+PROOF attachment 8 native clear, draw, source-over, ordered rectangle, load, color mask and store in 627 texels
+Anvil live query totals: 192 requests, 2 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 4 submits, 4 fence waits
+Anvil graphics pipeline creation: 4 submitted, 4 successful
+Anvil image calls: 0 uploads, 0 blits, 0 blit regions, 2 readbacks
+Anvil V3D frame completions: 6 bin, 6 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 2 readbacks, 4 submits, 0 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 21 reads, 17 writes, 3 flushes, 2 invalidations

@@ -1,0 +1,21 @@
+PROOF D32_SFLOAT linear blit readback matched 256 float words and 8 guards
+RESULT mip 0 uploaded depth first pixel ff000000 expected ff000000
+PROOF mip 0 uploaded depth passed 256 pixels and 8 guards
+RESULT mip 1 uploaded depth first pixel ff000040 expected ff000040
+PROOF mip 1 uploaded depth passed 256 pixels and 8 guards
+RESULT mip 2 base view first pixel ff000080 expected ff000080
+PROOF mip 2 base view passed 256 pixels and 8 guards
+RESULT mip 3 from linear blit first pixel ff000040 expected ff000040
+PROOF mip 3 from linear blit passed 256 pixels and 8 guards
+RESULT mip 4 cleared depth first pixel ff00009f expected ff00009f
+PROOF mip 4 cleared depth passed 256 pixels and 8 guards
+Anvil live query totals: 277 requests, 1 format queries
+Anvil allocation calls: 6 allocations, 6 frees
+Anvil sampler calls: 5 creates, 5 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 6 submits, 6 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 2 blits, 2 blit regions, 6 readbacks
+Anvil V3D frame completions: 5 bin, 5 render
+Anvil board image totals: 1 uploads, 2 blits, 2 regions, 6 readbacks, 6 submits, 2 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 16 reads, 45 writes, 7 flushes, 6 invalidations

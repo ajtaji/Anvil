@@ -1942,7 +1942,7 @@ Procedure.i avkRenderPassCreateColorTargets(device.i,count.i,*attachments.VkAtta
     EndIf
     used=used | (1<<index)
     *color=*attachments+index*SizeOf(VkAttachmentDescription)
-    If avkIntegerColorClass(*color\format) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If avkIntegerColorClass(*color\format) Or avkNarrowUnormComponents(*color\format) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     If i=0
       samples=*color\samples
       If *depth
@@ -3697,6 +3697,7 @@ EndProcedure
 ; The tile clear takes a BGRA word for normalized targets. Integer tiles
 ; take the original integer components in the target's packed representation.
 Procedure.i avkRenderAttachmentClearWord(format.i,*value)
+  If avkNarrowUnormComponents(format) : ProcedureReturn avkSmallColorFill(format,*value) : EndIf
   If avkRgba8Integer(format) : ProcedureReturn avkPackRgba8Integer(*value) : EndIf
   If avkR32Integer(format) : ProcedureReturn avkU32(*value) : EndIf
   Define red.i=avkUnorm8FromF32Bits(avkU32(*value))
@@ -3932,7 +3933,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
       EndIf
       If avkRecordedDraw[src]\clearBaseLayer>=avkFbLayers[fb] Or avkRecordedDraw[src]\clearLayerCount>avkFbLayers[fb]-avkRecordedDraw[src]\clearBaseLayer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       whole=Bool((kind<>#ANVIL_VK_RENDER_OP_CLEAR_RECT Or avkRpSignature[rp]\colorTargetCount<=1) And avkRecordedDraw[src]\clearBaseLayer=0 And avkRecordedDraw[src]\clearLayerCount=avkFbLayers[fb] And avkCbDrawCount[parent]=avkCbPassDrawStart[parent] And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
-      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkNarrowUnormComponents(avkRpColors[rp]\targets[avkRecordedDraw[src]\pushWord[3]]\format)=0 And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
     If kind=#ANVIL_VK_RENDER_OP_DRAW
       pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
@@ -4024,7 +4025,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     ProcedureReturn
   EndIf
   ; A secondary full clear may fold into the parent load operation on an odd target.
-  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkFullLayerRect(fb,*rect\rect\extent\width,*rect\rect\extent\height)=0
+  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkNarrowUnormComponents(avkRpColors[rp]\targets[colorAttachment]\format)=0 And avkFullLayerRect(fb,*rect\rect\extent\width,*rect\rect\extent\height)=0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires even framebuffer dimensions for an ordered rectangle clear (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
@@ -5338,7 +5339,7 @@ Procedure.i avkDrawSubmit(c.i)
     avkDrawRecord\sampledImage = @avkSampleStage
   EndIf
 
-  rc = avkBackendDrawSupported(avkDrawRecord\targetBase, avkDrawRecord\targetBytes, avkDrawRecord\width, avkDrawRecord\height, avkDrawRecord\pitch)
+  rc = avkTargetSupported(avkDrawRecord\targetBase, avkDrawRecord\targetBytes, avkDrawRecord\width, avkDrawRecord\height, avkDrawRecord\pitch, avkDrawRecord\targetLayout\nativeFormat,1)
   If rc <> #VK_SUCCESS
     avkFault(rc, "the graphics backend cannot render into an attachment of this size or at this address (VkResult or Anvil code in AnvilVkFaultCode(); nothing was submitted). Check the selected backend's render-target extent and address requirements.")
     ProcedureReturn -1
@@ -5460,7 +5461,7 @@ EndProcedure
 Procedure.i avkClearPassValidate(*pass.AvkPreparedRenderPass)
   If *pass\colorPass\count>1 : ProcedureReturn #VK_SUCCESS : EndIf
   Define img.i=*pass\colorImage, base.i=avkViewAddress(*pass\colorView), rc.i
-  rc=avkBackendClearSupported(base,avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img))
+  rc=avkTargetSupported(base,avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img),avkImgFormat[img],0)
   If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The graphics backend cannot clear the recorded render attachment.") : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -5622,7 +5623,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       If (avkBackendCaps() & #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT) = 0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear without backend rectangle support (VkResult -8); nothing was submitted.")
       EndIf
-      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0) And avkFullLayerRect(fb,avkRecordedDraw[slot]\viewportW,avkRecordedDraw[slot]\viewportH)=0
+      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0) And avkNarrowUnormComponents(avkImgFormat[img])=0 And avkFullLayerRect(fb,avkRecordedDraw[slot]\viewportW,avkRecordedDraw[slot]\viewportH)=0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear with unsupported odd framebuffer dimensions (VkResult -8); nothing was submitted.")
       EndIf
       If avkRecordedDraw[slot]\viewportX < 0 Or avkRecordedDraw[slot]\viewportY < 0 Or avkRecordedDraw[slot]\viewportW < 1 Or avkRecordedDraw[slot]\viewportH < 1 Or avkRecordedDraw[slot]\viewportX > avkFbW[fb] - avkRecordedDraw[slot]\viewportW Or avkRecordedDraw[slot]\viewportY > avkFbH[fb] - avkRecordedDraw[slot]\viewportH
@@ -6006,7 +6007,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
   If draw-*pass\drawFirst > 1 And (avkBackendCaps() & #ANVIL_VK_CAP_DRAW_LIST) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit contains more than one draw but the active graphics backend does not advertise an atomic draw-list transaction (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. The backend must consume one closed list with one frame begin and end.")
   EndIf
-  rc = avkBackendDrawSupported(avkFlightDraw[*pass\drawFirst]\targetBase, avkFlightDraw[*pass\drawFirst]\targetBytes, avkFlightDraw[*pass\drawFirst]\width, avkFlightDraw[*pass\drawFirst]\height, avkFlightDraw[*pass\drawFirst]\pitch)
+  rc = avkTargetSupported(avkFlightDraw[*pass\drawFirst]\targetBase, avkFlightDraw[*pass\drawFirst]\targetBytes, avkFlightDraw[*pass\drawFirst]\width, avkFlightDraw[*pass\drawFirst]\height, avkFlightDraw[*pass\drawFirst]\pitch, avkFlightDraw[*pass\drawFirst]\targetLayout\nativeFormat,1)
   If rc <> #VK_SUCCESS
     ProcedureReturn avkFault(rc, "the graphics backend cannot render the closed draw list into this attachment (VkResult or Anvil code in AnvilVkFaultCode(); nothing was submitted).")
   EndIf
@@ -6156,7 +6157,7 @@ Procedure.i avkValidateLayerPass(*pass.AvkPreparedRenderPass)
   Protected iv.i=avkFbView[fb],img.i=avkIvImgSlot[iv],base.i=avkViewAddress(iv)
   Protected layer.i,draw.i,slot.i,rc.i
   For layer=0 To avkFbLayers[fb]-1
-    rc=avkBackendClearSupported(base+layer*avkImgLayerStride[img],avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img))
+    rc=avkTargetSupported(base+layer*avkImgLayerStride[img],avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img),avkImgFormat[img],0)
     If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
   Next
   ; All layers share geometry and alignment. Geometry fetches target the
