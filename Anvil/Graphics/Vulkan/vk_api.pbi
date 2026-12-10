@@ -272,10 +272,7 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
 
   rc = AnvilVkImageFormatSupport(format, imageType, tiling, usage, flags)
   If rc <> #VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  limit = avkBackendMaxImageDimension2D()
-  If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) <> 0 And avkBackendSampledMaxDimension2D(tiling) < limit
-    limit = avkBackendSampledMaxDimension2D(tiling)
-  EndIf
+  limit = avkImageExtentLimit(tiling,usage)
   height = limit
   If imageType = #VK_IMAGE_TYPE_1D : height = 1 : EndIf
   If avkBackendImagePlan(limit, height, avkImageStorageFormat(format), avkImagePlanTiling(imageType,tiling), usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan) <> #VK_SUCCESS

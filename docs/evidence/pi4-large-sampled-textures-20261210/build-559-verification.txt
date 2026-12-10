@@ -1,0 +1,7 @@
+Build 558 7329888 bytes SHA256 31B04FEF964023E3DEC20847B5615831455ED3B3C45941EE7A3F9BD7E476FCD9 signature Valid catalog Valid
+Build 559 7333712 bytes SHA256 7872468E84CCF15CDF3122BF67C253D4E5A0CFBD0DDB966BC1EA7383A3584B34 signature Valid catalog Valid
+build 559 date 20261210 time 001048
+Boot-card SHA-256 7872468e84ccf15cdf3122bf67c253d4e5a0cfbd0ddb966bc1ea7383a3584b34
+Running SHA-256 7872468e84ccf15cdf3122bf67c253d4e5a0cfbd0ddb966bc1ea7383a3584b34
+
+The installer used the wrong dated directory for the rollback catalog. The stored rollback image and its original catalog were checked directly after the reboot; validation succeeded. The installer now stops on catalog-validation errors.

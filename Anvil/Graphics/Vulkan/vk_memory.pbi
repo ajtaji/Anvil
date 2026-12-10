@@ -487,6 +487,19 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+Procedure.i avkImageExtentLimit(tiling.i,usage.i)
+  Define limit.i=avkBackendMaxImageDimension2D()
+  If usage & #VK_IMAGE_USAGE_SAMPLED_BIT
+    Define sampledLimit.i=avkBackendSampledMaxDimension2D(tiling)
+    ; Sampled images can use the texture engine's extent. Images used as
+    ; attachments must also fit the backend's render target.
+    If (usage & (#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))=0 Or sampledLimit<limit
+      limit=sampledLimit
+    EndIf
+  EndIf
+  ProcedureReturn limit
+EndProcedure
+
 ; Largest byte extent named by the same scalar geometry and row-pitch owners
 ; used by image creation.  It is a resource limit, not a promise that this much
 ; memory is currently free in the application's selected heap window.
@@ -665,15 +678,10 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
     avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage was asked for an image tiling this implementation does not support (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); use VK_IMAGE_TILING_LINEAR or the backend's queryable VK_IMAGE_TILING_OPTIMAL subset.")
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
-  If width < 1 Or height < 1 Or width > avkBackendMaxImageDimension2D() Or height > avkBackendMaxImageDimension2D()
+  Define limit.i=avkImageExtentLimit(tiling,usage)
+  If width < 1 Or height < 1 Or width > limit Or height > limit
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given an extent outside this backend's supported 2D range (Anvil code -20001, invalid argument); query the exact format, tiling, usage and flags with vkGetPhysicalDeviceImageFormatProperties before choosing width and height.")
     ProcedureReturn #ANVIL_VK_ERR_ARGS
-  EndIf
-  If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) <> 0
-    If width > avkBackendSampledMaxDimension2D(tiling) Or height > avkBackendSampledMaxDimension2D(tiling)
-      avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImage was given a sampled-image extent outside this backend's sampled-image limit (Anvil code -20001, sampled extent too large); query this exact usage with vkGetPhysicalDeviceImageFormatProperties, then choose an extent and tiling the selected backend supports.")
-      ProcedureReturn #ANVIL_VK_ERR_ARGS
-    EndIf
   EndIf
   If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT))) <> 0 Or usage = 0
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for an image usage Anvil does not implement (Anvil code -20005, unsupported usage); use VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT. Storage-image and input-attachment usages are not implemented.")

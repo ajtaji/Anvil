@@ -7,6 +7,15 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 large sampled textures
+
+Optimal sampled textures with transfer usage report an image-format extent
+of 4096×4096 on the Pi 4. Physical tests verified full clears, far-edge
+uploads, sampling and direct readback. The maximum device image extent
+and framebuffer dimensions are still 1280. The 4096×4096 allocation
+was tested in a returning diagnostic with an 80 MiB Vulkan heap.
+[Physical evidence](evidence/pi4-large-sampled-textures-20261210/)
+
 ## Pi 4 4096-pixel viewport limit
 
 The physical device reports 4096×4096 as its maximum viewport dimensions.
