@@ -87,6 +87,7 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
       If layerCount<>avkU32(@*dstSub\layerCount) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     Else
       *r=*regions+i*SizeOf(VkBufferImageCopy) : *size=@*r\imageExtent
+      If *size\width<1 Or *size\height<1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       If *r\bufferOffset<0 Or (*r\bufferOffset & (blockBytes-1)) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       pitch=avkU32(@*r\bufferRowLength) : imageHeight=avkU32(@*r\bufferImageHeight)
       If (pitch | imageHeight) & (blockExtent-1) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf

@@ -1,0 +1,11 @@
+PROOF two-layer GENERAL region arrays, 7967 texels and all buffer guards
+PROOF zero-width layered upload was rejected during recording
+PROOF four-byte aligned whole optimal upload, 3225 texels and all buffer guards
+Anvil live query totals: 941 requests, 0 format queries
+Anvil allocation calls: 6 allocations, 6 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 4 creates, 4 destroys, 4 requirements, 4 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 2 submits, 2 fence waits
+Anvil image calls: 4 uploads, 0 blits, 0 blit regions, 3 readbacks
+Anvil board image totals: 4 uploads, 0 blits, 0 regions, 3 readbacks, 2 submits, 0 CSD completions
+Anvil mapping calls: 4 maps, 4 unmaps, 255 reads, 596 writes, 4 flushes, 2 invalidations

@@ -1248,6 +1248,26 @@ Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*
   EndIf
 EndProcedure
 
+Procedure.i avkUseOptimalBufferRegions(img.i,regionCount.i,*first.VkBufferImageCopy,upload.i)
+  If img=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+  Define format.i=avkImgFormat[img]
+  If avkImageStorageTiling(img)<>#VK_IMAGE_TILING_OPTIMAL Or avkImgSamples[img]<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn 0 : EndIf
+  If avkImageAspect(format)<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageTexelBytes(format)<>4 : ProcedureReturn 0 : EndIf
+
+  ; A whole level with a compatible buffer uses the existing TFU or DMA
+  ; path. Other public Vulkan regions use the per-subresource recorder.
+  If regionCount>1 Or avkImgLevels[img]>1 Or avkImgLayers[img]>1 : ProcedureReturn 1 : EndIf
+  If *first\imageOffset\x Or *first\imageOffset\y Or *first\imageExtent\width<>avkImgW[img] Or *first\imageExtent\height<>avkImgH[img]
+    ProcedureReturn 1
+  EndIf
+  If upload
+    Define alignment.i=avkImageCopyAlignment(img)
+    If alignment<1 : ProcedureReturn 1 : EndIf
+    ProcedureReturn Bool(*first\bufferOffset % alignment)
+  EndIf
+  ProcedureReturn Bool((avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)=0 Or avkU32(@*first\bufferRowLength)>8191)
+EndProcedure
+
 Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkBufferImageCopy)
   Define c.i
   c = avkCmdSlot(commandBuffer)
@@ -1260,6 +1280,10 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
     ProcedureReturn
   EndIf
   Define imageSlot.i=avkImgSlot(dstImage)
+  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalBufferRegions(imageSlot,regionCount,*pRegions,1)
+    avkRecordMipTransfer(c,#ANVIL_VK_MIP_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions)
+    ProcedureReturn
+  EndIf
   ; The tiled transfer recorder owns texel and block layer strides.
   If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
     avkRecordLayerBufferTransfer(commandBuffer,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions,1) : ProcedureReturn
@@ -2014,6 +2038,10 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
     ProcedureReturn
   EndIf
   Define imageSlot.i=avkImgSlot(srcImage)
+  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalBufferRegions(imageSlot,regionCount,*pRegions,0)
+    avkRecordMipTransfer(c,#ANVIL_VK_MIP_READBACK,srcImage,srcImageLayout,0,0,dstBuffer,regionCount,*pRegions)
+    ProcedureReturn
+  EndIf
   ; The tiled transfer recorder owns texel and block layer strides.
   If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
     avkRecordLayerBufferTransfer(commandBuffer,srcImage,srcImageLayout,dstBuffer,regionCount,*pRegions,0) : ProcedureReturn

@@ -1,0 +1,10 @@
+Build 581, stamp 20261210 051644
+Pi 4 on Tweakers at 192.168.1.20
+The signed host image, boot-card readback and rebooted live 7412880 bytes matched.
+SHA-256 80d297379fb8cb3b4cdc30fa734d91cb9db975be9e4d53deedf2f60294b981c5
+Live image 00200000..00911C8F
+Payload stage 00A00000
+Vulkan heap 18000000..1BFFFFFF
+Firmware device tree 2EFF1000..2EFFFFFF
+Signed rollback build 580
+SHA-256 688c3214f89c794446342831e225b9b5fe3b1ade520d2edca97f350b16b10e80
