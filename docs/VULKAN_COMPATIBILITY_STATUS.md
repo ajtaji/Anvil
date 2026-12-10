@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 four-sample depth and stencil transfers
+
+Optimal D16, D24/S8 and X8/D24 attachment images also support transfer
+usage. Image clears and rectangular equal-sample copies can run before
+a consuming draw in the same command buffer. Packed copies preserve the
+destination aspect outside the copy mask.
+[Physical evidence](evidence/pi4-vulkan-msaa-depth-transfer-20261209/)
+
 ## Pi 4 ordered four-sample color attachment clears
 
 Ordered multi-color clears now work in 4× passes. V3D preserves live

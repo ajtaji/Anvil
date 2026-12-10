@@ -1,0 +1,4 @@
+Signed Pi 4 monitor build 555, 7325792 bytes.
+Host image SHA-256 99e06b04a0550f91f7b90af23c3666c4ceaafdd756c251efcaa8fc2497b9b99d
+Boot-card and running monitor bytes matched the signed host image.
+The firmware device tree is reserved at 2EFF1000..2EFFFFFF.

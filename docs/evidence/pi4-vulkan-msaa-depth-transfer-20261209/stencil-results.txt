@@ -1,0 +1,5 @@
+Capture 152: D24/S8 stencil.
+The selected copy preserved the destination depth.
+PROOF 4x format=129 phase=0 targets=4 exactly two surviving samples, 2048 pixels and 32 guards matched
+PROOF 4x format=129 phase=1 targets=4 exactly two surviving samples, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 2 bin, 2 render

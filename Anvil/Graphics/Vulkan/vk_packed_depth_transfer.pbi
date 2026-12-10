@@ -38,7 +38,9 @@ Procedure.i avkPackedImageOffset(img.i,*sub.VkImageSubresourceLayers,*pos.VkOffs
   If *size\width<1 Or *size\height<1 Or *pos\x<0 Or *pos\y<0 : ProcedureReturn -1 : EndIf
   If *pos\x>avkImgW[img]-*size\width Or *pos\y>avkImgH[img]-*size\height : ProcedureReturn -1 : EndIf
   If *sub\aspectMask=0 Or (*sub\aspectMask & (~avkImageAspect(avkImgFormat[img]))) : ProcedureReturn -1 : EndIf
-  ProcedureReturn *pos\y*avkImgPitch[img]+*pos\x*4
+  Define scale.i=1
+  If avkImgSamples[img]=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
+  ProcedureReturn (*pos\y*avkImgPitch[img]+*pos\x*4)*scale
 EndProcedure
 
 Procedure.i avkPackedOverlap(*source.AnvilVkBackendPackedCopy,*destination.AnvilVkBackendPackedCopy)
@@ -63,7 +65,13 @@ Procedure.i avkPackedCopyRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,ds
     If dstRef<0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
     If avkRefClaim(c,dstRef,dstLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   EndIf
-  If kind=#ANVIL_VK_PACKED_IMAGE_COPY And avkImgFormat[src]<>avkImgFormat[dst] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  Define scale.i=1
+  If kind=#ANVIL_VK_PACKED_IMAGE_COPY
+    If avkImgFormat[src]<>avkImgFormat[dst] Or avkImgSamples[src]<>avkImgSamples[dst] : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
+  ElseIf avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT Or avkImgSamples[dst]=#VK_SAMPLE_COUNT_4_BIT
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
   For i=0 To count-1
     If kind=#ANVIL_VK_PACKED_IMAGE_COPY
       *im=*regions+i*SizeOf(VkImageCopy) : *extent=@*im\extent : aspects=*im\srcSubresource\aspectMask
@@ -92,7 +100,7 @@ Procedure.i avkPackedCopyRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,ds
     If i=0 : first=o : EndIf
     avkOpRef[o]=srcRef : avkOpDstRef[o]=dstRef : avkOpBuffer[o]=buffer
     avkOpBufferOffset[o]=srcOffset : avkOpDstOffset[o]=dstOffset
-    *p=@avkOpPacked[o] : *p\kind=kind : *p\aspects=aspects : *p\width=*extent\width : *p\height=*extent\height
+    *p=@avkOpPacked[o] : *p\kind=kind : *p\aspects=aspects : *p\width=*extent\width*scale : *p\height=*extent\height*scale
     *p\sourcePitch=avkImgPitch[src] : *p\destinationPitch=avkImgPitch[dst]
     If kind=#ANVIL_VK_PACKED_UPLOAD : *p\sourcePitch=bufferPitch : EndIf
     If kind=#ANVIL_VK_PACKED_READBACK : *p\destinationPitch=bufferPitch : EndIf

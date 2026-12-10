@@ -1,0 +1,4 @@
+Capture 150: D16 depth.
+PROOF 4x format=124 phase=0 targets=4 exactly two surviving samples, 2048 pixels and 32 guards matched
+PROOF 4x format=124 phase=1 targets=4 exactly two surviving samples, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 2 bin, 2 render

@@ -20,8 +20,9 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
     Define packedCopy.AnvilVkBackendImageCopy
     packedCopy\packed=@avkOpPacked[o]
     job=avkBackendSubmitImageCopy(@packedCopy)
+    avkFlightBackendAttempted=1
     If job<>#ANVIL_VK_JOB_DONE
-      avkFlightBackendAttempted=1 : avkFlightComplete(0)
+      avkFlightComplete(0)
       ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"Packed depth/stencil transfer failed.")
     EndIf
   ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE Or avkOpKind[o]=#ANVIL_VK_OP_RESOLVE_ATTACHMENT
@@ -156,8 +157,8 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
     Else
       job = avkBackendSubmitBufferCopyRows(sourceBase, sourcePitch, destinationBase, destinationPitch, copyBytes, copyRows)
     EndIf
+    avkFlightBackendAttempted = 1
     If job <> #ANVIL_VK_JOB_DONE
-      avkFlightBackendAttempted = 1
       avkFlightComplete(0)
       ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "the DMA backend failed while copying a Vulkan image region (VkResult -4); the flight may remain quarantined until completion is proven.")
     EndIf

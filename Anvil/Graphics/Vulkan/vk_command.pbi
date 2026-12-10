@@ -1353,7 +1353,7 @@ EndProcedure
 
 Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage.i, dstLayout.i, regionCount.i, *regions.VkImageCopy)
   Define c.i, d.i, src.i, dst.i, srcRef.i, dstRef.i, o.i, i.i, j.i, freeOps.i, group.i
-  Define rowBytes.i, rows.i, srcOffset.i, dstOffset.i
+  Define rowBytes.i, rows.i, srcOffset.i, dstOffset.i, scale.i=1, texelStride.i
   Define sourceBase.i, destinationBase.i, priorSource.i, priorDestination.i
   Define partialRead.i, partialTiled.i, partialLinearTiled.i, microTiled.i, microLinear.i, microLinearTiled.i, tailTiled.i
   Define edgeCopy.AnvilVkBackendTiledRectCopy
@@ -1372,11 +1372,18 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
-  If src And dst And (avkImgLayers[src]>1 Or avkImgLayers[dst]>1 Or avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT Or avkImgSamples[dst]=#VK_SAMPLE_COUNT_4_BIT)
-    avkRecordColorTransfer(commandBuffer,srcImage,srcLayout,dstImage,dstLayout,regionCount,*regions,0) : ProcedureReturn
-  EndIf
-  If avkPackedDepthFormat(avkImgFormat[src]) Or avkPackedDepthFormat(avkImgFormat[dst])
-    avkPackedRecordCopy(c,#ANVIL_VK_PACKED_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
+  If src And dst
+    If avkImgSamples[src]<>avkImgSamples[dst]
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdCopyImage requires matching source and destination sample counts.") : ProcedureReturn
+    EndIf
+    If avkPackedDepthFormat(avkImgFormat[src]) Or avkPackedDepthFormat(avkImgFormat[dst])
+      avkPackedRecordCopy(c,#ANVIL_VK_PACKED_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
+    EndIf
+    If avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT And avkImgFormat[src]=#VK_FORMAT_D16_UNORM And avkImgFormat[dst]=#VK_FORMAT_D16_UNORM
+      scale=2
+    ElseIf avkImgLayers[src]>1 Or avkImgLayers[dst]>1 Or avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT
+      avkRecordColorTransfer(commandBuffer,srcImage,srcLayout,dstImage,dstLayout,regionCount,*regions,0) : ProcedureReturn
+    EndIf
   EndIf
   freeOps = 0
   For o = 1 To #ANVIL_VK_MAX_OPS
@@ -1626,6 +1633,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     EndIf
     ProcedureReturn
   EndIf
+  texelStride=avkImageTexelBytes(avkImgFormat[src])*scale
   For i = 0 To regionCount - 1
   *r = *regions + i * SizeOf(VkImageCopy)
   If *r\srcSubresource\aspectMask <> avkImageAspect(avkImgFormat[src]) Or *r\dstSubresource\aspectMask <> avkImageAspect(avkImgFormat[dst]) Or *r\srcSubresource\mipLevel <> 0 Or *r\dstSubresource\mipLevel <> 0 Or *r\srcSubresource\baseArrayLayer <> 0 Or *r\dstSubresource\baseArrayLayer <> 0 Or *r\srcSubresource\layerCount <> 1 Or *r\dstSubresource\layerCount <> 1
@@ -1640,10 +1648,10 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires the complete rectangle to fit both image extents (Anvil code -20001); no copy was recorded.")
     ProcedureReturn
   EndIf
-  rowBytes = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
-  rows = *r\extent\height
-  srcOffset = *r\srcOffset\y * avkImgPitch[src] + *r\srcOffset\x * avkImageTexelBytes(avkImgFormat[src])
-  dstOffset = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
+  rowBytes = *r\extent\width * texelStride
+  rows = *r\extent\height*scale
+  srcOffset = *r\srcOffset\y * scale * avkImgPitch[src] + *r\srcOffset\x * texelStride
+  dstOffset = *r\dstOffset\y * scale * avkImgPitch[dst] + *r\dstOffset\x * texelStride
   If rowBytes < 1 Or rowBytes > avkImgPitch[src] Or rowBytes > avkImgPitch[dst] Or srcOffset + (rows - 1) * avkImgPitch[src] + rowBytes > avkImgSize[src] Or dstOffset + (rows - 1) * avkImgPitch[dst] + rowBytes > avkImgSize[dst]
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdCopyImage found an image pitch or allocation too short for the requested rows (Anvil code -20004); no copy was recorded.")
     ProcedureReturn
@@ -1656,13 +1664,13 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
   EndIf
   For j = 0 To i - 1
     *prior = *regions + j * SizeOf(VkImageCopy)
-    priorSource = avkHeapBase + avkMemOffset[avkImgMemSlot[src]] + avkImgMemOffset[src] + *prior\srcOffset\y * avkImgPitch[src] + *prior\srcOffset\x * avkImageTexelBytes(avkImgFormat[src])
-    priorDestination = avkHeapBase + avkMemOffset[avkImgMemSlot[dst]] + avkImgMemOffset[dst] + *prior\dstOffset\y * avkImgPitch[dst] + *prior\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
-    If avkImageRowsOverlap(sourceBase, avkImgPitch[src], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * avkImageTexelBytes(avkImgFormat[src]), *prior\extent\height) <> 0 Or avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorSource, avkImgPitch[src], *prior\extent\width * avkImageTexelBytes(avkImgFormat[src]), *prior\extent\height) <> 0
+    priorSource = avkHeapBase + avkMemOffset[avkImgMemSlot[src]] + avkImgMemOffset[src] + *prior\srcOffset\y * scale * avkImgPitch[src] + *prior\srcOffset\x * texelStride
+    priorDestination = avkHeapBase + avkMemOffset[avkImgMemSlot[dst]] + avkImgMemOffset[dst] + *prior\dstOffset\y * scale * avkImgPitch[dst] + *prior\dstOffset\x * texelStride
+    If avkImageRowsOverlap(sourceBase, avkImgPitch[src], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * texelStride, *prior\extent\height*scale) <> 0 Or avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorSource, avkImgPitch[src], *prior\extent\width * texelStride, *prior\extent\height*scale) <> 0
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage has a source region overlapping a destination region in the same call (Anvil code -20001); no array region was recorded.")
       ProcedureReturn
     EndIf
-    If avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * avkImageTexelBytes(avkImgFormat[src]), *prior\extent\height)
+    If avkImageRowsOverlap(destinationBase, avkImgPitch[dst], rowBytes, rows, priorDestination, avkImgPitch[dst], *prior\extent\width * texelStride, *prior\extent\height*scale)
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage has two overlapping destination regions (Anvil code -20001); no array region was recorded.")
       ProcedureReturn
     EndIf
@@ -1690,10 +1698,10 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     avkOpCopyGroup[o] = group
     avkOpRef[o] = srcRef
     avkOpDstRef[o] = dstRef
-    avkOpBufferOffset[o] = *r\srcOffset\y * avkImgPitch[src] + *r\srcOffset\x * avkImageTexelBytes(avkImgFormat[src])
-    avkOpDstOffset[o] = *r\dstOffset\y * avkImgPitch[dst] + *r\dstOffset\x * avkImageTexelBytes(avkImgFormat[src])
-    avkOpSourceBytes[o] = *r\extent\width * avkImageTexelBytes(avkImgFormat[src])
-    avkOpSourcePitch[o] = *r\extent\height
+    avkOpBufferOffset[o] = *r\srcOffset\y * scale * avkImgPitch[src] + *r\srcOffset\x * texelStride
+    avkOpDstOffset[o] = *r\dstOffset\y * scale * avkImgPitch[dst] + *r\dstOffset\x * texelStride
+    avkOpSourceBytes[o] = *r\extent\width * texelStride
+    avkOpSourcePitch[o] = *r\extent\height*scale
   Next
 EndProcedure
 
@@ -2669,7 +2677,9 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
     ; X8 has no stencil aspect to preserve, so a whole-word fill is valid.
     If avkImgFormat[img]=#VK_FORMAT_X8_D24_UNORM_PACK32 : aspects=aspects | #VK_IMAGE_ASPECT_STENCIL_BIT : EndIf
     avkOpPacked[op]\kind=#ANVIL_VK_PACKED_CLEAR : avkOpPacked[op]\aspects=aspects
-    avkOpPacked[op]\width=avkImgW[img] : avkOpPacked[op]\height=avkImgH[img] : avkOpPacked[op]\destinationPitch=avkImgPitch[img]
+    Define scale.i=1
+    If avkImgSamples[img]=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
+    avkOpPacked[op]\width=avkImgW[img]*scale : avkOpPacked[op]\height=avkImgH[img]*scale : avkOpPacked[op]\destinationPitch=avkImgPitch[img]
     avkOpPacked[op]\depth24=avkUnormFromF32Bits(avkU32(*value),$FFFFFF) : avkOpPacked[op]\stencil=avkU32(*value+4) & 255
   Else
     depth=avkUnormFromF32Bits(avkU32(*value),65535) : avkOpColor[op]=depth | (depth<<16)
@@ -2866,8 +2876,9 @@ Procedure.i avkFlightAdvance()
           Define packed.AnvilVkBackendImageCopy
           packed\packed=@avkOpPacked[op] : job=avkBackendSubmitImageCopy(@packed)
         Else
-        job = avkBackendSubmitBufferFill(AnvilVkImageAddress(avkRefImage[avkRefIndex(avkFlightCb, avkOpRef[op])]), avkImgSize[img], avkOpColor[op])
+          job = avkBackendSubmitBufferFill(AnvilVkImageAddress(avkRefImage[avkRefIndex(avkFlightCb, avkOpRef[op])]), avkImgSize[img], avkOpColor[op])
         EndIf
+        If job = #ANVIL_VK_JOB_DONE Or job = #ANVIL_VK_JOB_PENDING : avkFlightBackendAttempted = 1 : EndIf
       Case #ANVIL_VK_OP_CLEAR_COLOR
         img = avkRefSlot[avkRefIndex(avkFlightCb, avkOpRef[op])]
         avkTargetLayout(img, @layout)
@@ -3161,6 +3172,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define o.i
   Define job.i
   Define clears.i, depthClears.i, resolvedDraws.i
+  Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
+  Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i
   Define packedReadbacks.i, readbackBeforePass.i, renderOpSeen.i
   Define copies.i
   Define copyOp.i
@@ -3300,6 +3313,9 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       clears = clears + 1
       depthClears = depthClears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
+      If orderedTransferCap And avkImgSamples[target] = #VK_SAMPLE_COUNT_4_BIT
+        orderedDepthClears = orderedDepthClears + 1
+      EndIf
       If avkPackedDepthFormat(avkImgFormat[target])
         If (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
         Define packedClear.AnvilVkBackendImageCopy
@@ -3356,6 +3372,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       If blitBytes<avkOpBlit[o]\scratchBytes : blitBytes=avkOpBlit[o]\scratchBytes : EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
       imageCopies = imageCopies + 1
+      target = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
+      If orderedTransferCap And avkImgFormat[target] = #VK_FORMAT_D16_UNORM And avkImgSamples[target] = #VK_SAMPLE_COUNT_4_BIT
+        orderedDepthCopies = orderedDepthCopies + 1
+      EndIf
       If avkOpRows[o] = 1 : tiledRectCount = tiledRectCount + 1 : EndIf
       If avkOpRows[o] = 6 : tiledEdgeTailCount = tiledEdgeTailCount + 1 : EndIf
       If avkOpRows[o] = 3 : tiledMicroCount = tiledMicroCount + 1 : EndIf
@@ -3387,6 +3407,9 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       If avkOpPacked[o]\kind=#ANVIL_VK_PACKED_READBACK
         packedReadbacks=packedReadbacks+1
         If renderOpSeen=0 : readbackBeforePass=1 : EndIf
+      ElseIf orderedTransferCap And avkOpPacked[o]\kind = #ANVIL_VK_PACKED_IMAGE_COPY
+        target = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
+        If avkImgSamples[target] = #VK_SAMPLE_COUNT_4_BIT : orderedPackedCopies = orderedPackedCopies + 1 : EndIf
       EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
       If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
@@ -3501,7 +3524,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If copies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
-  If imageCopies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
+  If imageCopies > orderedDepthCopies And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
   If readbacks + packedReadbacks > 0 And avkCbRpDone[c] <> 0
@@ -3511,9 +3534,9 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires mixed image readbacks to follow the render pass on a backend with ordered render transfers.")
     EndIf
   EndIf
-  ; Color clears and the render pass share the flight's ordered op stream.
-  ; The backend finishes a pending operation before the cursor resumes.
-  If avkCbDrawCount[c] > 0 And (depthClears > 0 Or bufferCopies > packedReadbacks)
+  ; The ordered flight waits for attachment transfers before the next draw.
+  ; Only image-to-image depth copies join the stream before draw preparation.
+  If avkCbDrawCount[c] > 0 And (depthClears > orderedDepthClears Or bufferCopies > packedReadbacks + orderedPackedCopies)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires depth-image clears and buffer transfers outside a command buffer with draws.")
   EndIf
   If avkCbDrawCount[c] > 0 And clears > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS) = 0
@@ -3522,11 +3545,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If clears > 0 And copies > 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given both a clear and a buffer-to-image copy (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. Record each backend job in its own command buffer until ordered multi-job submission exists.")
   EndIf
-  If clears > 0 And bufferCopies > 0 And (bufferCopies > packedReadbacks Or avkCbRpDone[c] = 0)
+  If clears > 0 And bufferCopies > orderedPackedCopies And (bufferCopies > packedReadbacks + orderedPackedCopies Or avkCbRpDone[c] = 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a buffer transfer or fill with a clear in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit these jobs separately.")
   EndIf
   If avkCbRpDone[c] <> 0 And avkCbDrawCount[c] = 0
-    If copies > 0 Or imageCopies > 0 Or bufferCopies > packedReadbacks
+    If copies > 0 Or imageCopies > orderedDepthCopies Or bufferCopies > packedReadbacks + orderedPackedCopies
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a render-pass clear with a separate transfer in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit the jobs in separate command buffers.")
     EndIf
     job = avkRenderClearPreflight(c)
@@ -3538,11 +3561,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If avkCbDrawCount[c] > 0
     job = avkDrawListPreflight(c, @resolvedDraws)
     If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
-    If clears > 0
+    If clears > 0 Or orderedDepthCopies > 0 Or orderedPackedCopies > 0
       job = avkRenderDrawsValidate(c)
       If job <> #VK_SUCCESS
         avkDrawListDiscard()
-        ProcedureReturn avkFault(job, "The backend refused a render pass during validation of the ordered clear and draw submission.")
+        ProcedureReturn avkFault(job, "The backend refused a render pass while validating the ordered transfer and draw submission.")
       EndIf
     EndIf
   EndIf

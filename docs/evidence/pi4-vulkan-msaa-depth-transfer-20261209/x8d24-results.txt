@@ -1,0 +1,4 @@
+Capture 153: X8/D24 depth.
+PROOF 4x format=125 phase=0 targets=4 exactly two surviving samples, 2048 pixels and 32 guards matched
+PROOF 4x format=125 phase=1 targets=4 two transferred samples inside the rectangle, four cleared samples outside, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 2 bin, 2 render
