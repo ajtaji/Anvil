@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 ordered depth transfers and framebuffer sample counts
+
+Single-sample D16, D24/S8 and X8/D24 clears, copies and draws share the
+ordered transfer path. The framebuffer depth and stencil sample-count
+limits report 1× and 4× after image query, creation and binding checks.
+[Physical evidence](evidence/pi4-depth-transfer-order-limits-20261209/)
+
 ## Pi 4 four-sample depth and stencil transfers
 
 Optimal D16, D24/S8 and X8/D24 attachment images also support transfer

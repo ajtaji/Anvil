@@ -1,0 +1,4 @@
+Capture 159 verified D16 depth.
+PROOF 1x format=124 phase=0 verified 512 pixels and 8 guards
+PROOF 1x format=124 phase=1 verified 512 pixels and 8 guards
+Anvil V3D frame completions: 2 bin, 2 render

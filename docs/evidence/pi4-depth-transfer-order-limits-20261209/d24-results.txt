@@ -1,0 +1,4 @@
+Capture 160 verified D24/S8 depth with stencil preserved.
+PROOF 1x format=129 phase=0 verified 512 pixels and 8 guards
+PROOF 1x format=129 phase=1 verified 512 pixels and 8 guards
+Anvil V3D frame completions: 2 bin, 2 render

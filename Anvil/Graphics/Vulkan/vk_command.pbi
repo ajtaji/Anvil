@@ -3313,9 +3313,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       clears = clears + 1
       depthClears = depthClears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
-      If orderedTransferCap And avkImgSamples[target] = #VK_SAMPLE_COUNT_4_BIT
-        orderedDepthClears = orderedDepthClears + 1
-      EndIf
+      If orderedTransferCap : orderedDepthClears = orderedDepthClears + 1 : EndIf
       If avkPackedDepthFormat(avkImgFormat[target])
         If (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
         Define packedClear.AnvilVkBackendImageCopy
@@ -3373,7 +3371,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
       imageCopies = imageCopies + 1
       target = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
-      If orderedTransferCap And avkImgFormat[target] = #VK_FORMAT_D16_UNORM And avkImgSamples[target] = #VK_SAMPLE_COUNT_4_BIT
+      If orderedTransferCap And avkImgFormat[target] = #VK_FORMAT_D16_UNORM
         orderedDepthCopies = orderedDepthCopies + 1
       EndIf
       If avkOpRows[o] = 1 : tiledRectCount = tiledRectCount + 1 : EndIf
@@ -3408,8 +3406,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         packedReadbacks=packedReadbacks+1
         If renderOpSeen=0 : readbackBeforePass=1 : EndIf
       ElseIf orderedTransferCap And avkOpPacked[o]\kind = #ANVIL_VK_PACKED_IMAGE_COPY
-        target = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
-        If avkImgSamples[target] = #VK_SAMPLE_COUNT_4_BIT : orderedPackedCopies = orderedPackedCopies + 1 : EndIf
+        orderedPackedCopies = orderedPackedCopies + 1
       EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
       If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
@@ -3534,8 +3531,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires mixed image readbacks to follow the render pass on a backend with ordered render transfers.")
     EndIf
   EndIf
-  ; The ordered flight waits for attachment transfers before the next draw.
-  ; Only image-to-image depth copies join the stream before draw preparation.
+  ; Depth image transfers can execute in the ordered flight before draws.
+  ; Draw preflight still requires any earlier index and indirect data transfers to finish.
   If avkCbDrawCount[c] > 0 And (depthClears > orderedDepthClears Or bufferCopies > packedReadbacks + orderedPackedCopies)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires depth-image clears and buffer transfers outside a command buffer with draws.")
   EndIf

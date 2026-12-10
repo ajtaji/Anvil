@@ -1106,12 +1106,16 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxFramebufferLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
   *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
   If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X : *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT : EndIf
+  Define depthSamples.i = #VK_SAMPLE_COUNT_1_BIT
+  If avkBackendCaps() & #ANVIL_VK_CAP_DEPTH_ATTACHMENT_4X
+    depthSamples = depthSamples | #VK_SAMPLE_COUNT_4_BIT
+  EndIf
   If avkImageFormatAvailable(#VK_FORMAT_D16_UNORM) Or avkImageFormatAvailable(#VK_FORMAT_X8_D24_UNORM_PACK32)
-    *pProperties\limits\framebufferDepthSampleCounts = #VK_SAMPLE_COUNT_1_BIT
+    *pProperties\limits\framebufferDepthSampleCounts = depthSamples
   EndIf
   If avkImageFormatAvailable(#VK_FORMAT_D24_UNORM_S8_UINT)
-    *pProperties\limits\framebufferDepthSampleCounts = #VK_SAMPLE_COUNT_1_BIT
-    *pProperties\limits\framebufferStencilSampleCounts = #VK_SAMPLE_COUNT_1_BIT
+    *pProperties\limits\framebufferDepthSampleCounts = depthSamples
+    *pProperties\limits\framebufferStencilSampleCounts = depthSamples
   EndIf
   ; All supported rasterization sample counts fit in one VkSampleMask word.
   *pProperties\limits\maxSampleMaskWords = 1

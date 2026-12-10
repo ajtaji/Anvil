@@ -1,0 +1,4 @@
+Signed Pi 4 monitor build 556, 7325792 bytes.
+SHA-256 a201303bb84959d9ab4b1a60cb2cd09552f069e869c0b9844f5c172b2c00b5cb
+Host, boot-card readback and live monitor all matched.
+Firmware device tree 2EFF1000..2EFFFFFF and staging address 00900000.

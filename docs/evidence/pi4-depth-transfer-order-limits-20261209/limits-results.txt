@@ -1,0 +1,4 @@
+Capture 163.
+PROOF framebuffer depth=5 and stencil=5, 15 optimal query and image bindings, one linear query
+PROOF 1x format=129 phase=0 verified 512 pixels and 8 guards
+PROOF 1x format=129 phase=1 verified 512 pixels and 8 guards

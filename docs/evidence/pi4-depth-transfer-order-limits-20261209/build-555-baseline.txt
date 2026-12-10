@@ -1,0 +1,2 @@
+Capture 158 on the build 555 endpoint.
+The source draw completed. Submitting the clear, copy and consuming draw together returned VK_ERROR_FEATURE_NOT_PRESENT (-8).
