@@ -58,13 +58,18 @@ def probe_source() -> str:
         "wifi_RecoverTeardownOk",
         "wifi_RecoverNextCandidate", "wifi_RecoverJoinFailed",
         "wifi_RecoverHandshakeFailed", "wifi_RecoverCredentialCurrent",
-        "wifi_RecoverLeaseBound",
+        "wifi_RecoverLeaseBound", "wifi_SetAssociatedSsid", "wifi_RetryDelayAfterFail",
         "WifiRecoveryStart", "WifiRecoveryTick",
     )
     # wifi_TrySlot joins through the shared association controller; emit the
     # shipped one so the join paths below run the real retry flow.
     assoc = (ROOT / "Anvil" / "Net" / "wifi_assoc.pbi").read_text(encoding="utf-8")
-    bodies = assoc + "\n\n" + "\n\n".join(procedure(source, name) for name in names)
+    policy = (ROOT / "Anvil" / "Net" / "wifi_join_policy.pbi").read_text(encoding="utf-8")
+    bodies = "\n\n".join((
+        assoc, procedure(policy, "AnvilWifiCandidateInPass"),
+        source_range(source, "Global gWifiHealDelay", "Global gWifiHealDelay"),
+        *(procedure(source, name) for name in names),
+    ))
     prelude = r'''
 EnableExplicit
 
@@ -250,6 +255,7 @@ Procedure Cyw43KeyWipe() : gate_wipes = gate_wipes + 1 : EndProcedure
 Procedure AesWipe() : gate_wipes = gate_wipes + 1 : EndProcedure
 Procedure KwWipe() : gate_wipes = gate_wipes + 1 : EndProcedure
 Procedure NetDhcpLinkDown(k.i) : gate_down = gate_down + 1 : EndProcedure
+Procedure NetDhcpCancel(k.i) : EndProcedure
 ; the Wi-Fi flight recorder (Anvil/Core/wifi_incident.pbi), stubbed: it records and saves, it never decides
 #WR_EAPOL_IN = 1
 #WR_EAPOL_OUT = 2
@@ -316,6 +322,7 @@ Procedure.i Cyw43ScanSsid(i.i) : ProcedureReturn @gateScanSsid[0] : EndProcedure
 Procedure.i Cyw43ScanSsidLen(i.i) : ProcedureReturn 4 : EndProcedure
 Procedure.i Cyw43ScanChannel(i.i) : ProcedureReturn 6 : EndProcedure
 Procedure.i SettingsWifiFindSsid(p.i) : ProcedureReturn 1 : EndProcedure
+Procedure.i wifi_PreferredSlot() : ProcedureReturn 0 : EndProcedure
 Procedure.i SettingsWifiSlotPassword(slot.i) : If gate_passwordUseAlt : ProcedureReturn @gatePasswordAlt[0] : EndIf : ProcedureReturn @gatePassword[0] : EndProcedure
 Procedure.i SettingsWifiSlotPasswordKey(slot.i) : ProcedureReturn ?gatePassKey : EndProcedure
 Procedure.i SettingsLength(k.i) : If k = ?gatePmkKey : ProcedureReturn gate_cacheLen : EndIf : ProcedureReturn 8 : EndProcedure
@@ -388,6 +395,8 @@ Procedure Wpa2SupSessionArm() : gate_sessionArms = gate_sessionArms + 1 : EndPro
 Procedure wifi_PersistPmkIfDirty() : If gWifiPmkDirty : gate_settingsSave = gate_settingsSave + 1 : gWifiPmkDirty = 0 : EndIf : EndProcedure
 Procedure.i NetDhcpStart(k.i, auto.i) : gate_dhcpStart = gate_dhcpStart + 1 : ProcedureReturn gate_dhcpRc : EndProcedure
 Procedure.i NetDhcpAcquire(k.i, wait.i, keep.i) : gate_dhcpAcquire = gate_dhcpAcquire + 1 : ProcedureReturn 0 : EndProcedure
+Procedure.i NetDhcpAttempts(k.i) : ProcedureReturn 0 : EndProcedure
+Procedure wifi_RecLinkInfo() : EndProcedure
 Procedure.i DhcpClientState(k.i) : ProcedureReturn gate_dhcpState : EndProcedure
 Procedure.i DhcpClientIp(k.i) : ProcedureReturn gate_dhcpIp : EndProcedure
 Procedure.i NetIPv4(k.i) : ProcedureReturn gate_netIp : EndProcedure

@@ -206,8 +206,12 @@ Procedure CmdWifi()
   ; state still claiming up (silicon, 2026-08-30), the one command a
   ; person reaches for first did nothing and said nothing. Say what the
   ; state is and name the command that forces a fresh association.
-  If WordIs("join") <> 0 Or WordIs("connect") <> 0
+  If WordIs("join") <> 0 Or WordIs("connect") <> 0 Or WordIs("switch") <> 0
     v = ArgRest()
+    If v = 0 And WordIs("switch") <> 0
+      PrintN("Type wifi scan, then wifi switch followed by a saved network name.")
+      ProcedureReturn
+    EndIf
     If v <> 0
       wifi_EnsureSettings()
       n = SettingsWifiFindSsid(v)
@@ -674,7 +678,8 @@ Procedure CmdWifi()
   PrintN("  Bringing the radio up and staying connected:")
   PrintN("  wifi scan                  which stored networks are on the air now")
   PrintN("  wifi join                  associate and key to a stored network")
-  PrintN("  wifi join <name>           switch to that exact saved network for this connection")
+  PrintN("  wifi switch <name>         join a saved network and prefer it on reboot")
+  PrintN("  wifi join <name>           same as wifi switch <name>")
   PrintN("  wifi ip                    this board's MAC and address")
   PrintN("  wifi bus                   read-only SDIO/frame-loss counters")
   PrintN("  wifi rejoin                re-associate and re-lease right now")

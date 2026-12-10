@@ -444,16 +444,72 @@ Procedure wifi_EnsureSettings()
   SettingsLoad()
 EndProcedure
 
+; Store only the selected SSID. Saving a switch must not commit pending
+; changes to the credentials or any unrelated setting in SETTINGS.TXT.
+Global Dim wifi_preferredSsid.a[32]
+Global wifi_preferenceLoaded.i = 0
+Global wifi_preferenceSaved.i = 0
+
+Procedure.i wifi_PreferredSlot()
+  Define n.i
+  If wifi_preferenceLoaded = 0 And StorageUp() <> 0
+    wifi_preferenceLoaded = 1
+    If HwFileOpen("WIFIPREF.TXT") <> 0
+      n = HwFileSize()
+      If n > 0 And n <= 32
+        If HwFileReadAt(0, @wifi_preferredSsid[0], n) = n And StrLenZ(@wifi_preferredSsid[0]) = n
+          wifi_preferenceSaved = 1
+        Else
+          wifi_preferredSsid[0] = 0
+        EndIf
+      EndIf
+      HwFileClose()
+    EndIf
+  EndIf
+  ProcedureReturn SettingsWifiFindSsid(@wifi_preferredSsid[0])
+EndProcedure
+
+Procedure wifi_RememberNetwork(slot.i)
+  Define ssid.i
+  Define n.i
+  Define i.i
+  If wifi_PreferredSlot() = slot And wifi_preferenceSaved <> 0
+    ProcedureReturn
+  EndIf
+  ssid = SettingsWifiSlotSsid(slot)
+  If ssid = 0
+    ProcedureReturn
+  EndIf
+  n = StrLenZ(ssid)
+  For i = 0 To n
+    wifi_preferredSsid[i] = PeekA(ssid + i)
+  Next
+  wifi_preferenceLoaded = 1
+  wifi_preferenceSaved = HwFileWriteAll("WIFIPREF.TXT", @wifi_preferredSsid[0], n)
+  Print("Wi-Fi preference: ")
+  wifi_PrintSsid(@wifi_preferredSsid[0], n)
+  If wifi_preferenceSaved <> 0
+    PrintN(" (saved for reboot and recovery).")
+  Else
+    PrintN(" (active until reboot; saving to the boot medium failed).")
+  EndIf
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  WifiScanMatch - scan, and report which STORED networks are on the
 ;  air. Returns the number of stored networks seen, or -1 on a scan
-;  failure. Prints one line per match: name, channel, RSSI.
+;  failure. With a slot argument, quietly check for that saved network.
 ;
 ;  A scan row with no matching stored credential is NOT printed - it is
 ;  a network somebody else owns, and listing it would be both noise and
 ;  a small privacy leak onto the HDMI console.
 ; ----------------------------------------------------------------------
-Procedure.i WifiScanMatch()
+#WIFI_SWITCH_SCAN_MAX_AGE_MS = 30000
+Global wifi_scanSavedSlots.i
+Global wifi_scanCompletedAt.i
+Global wifi_scanSettingsRevision.i
+
+Procedure.i WifiScanMatch(selectedSlot.i = 0)
   Define r.i
   Define slices.i
   Define stop.i
@@ -497,6 +553,23 @@ Procedure.i WifiScanMatch()
   Wend
 
   found = Cyw43ScanCount()
+  wifi_scanSavedSlots = 0
+  If r = #CYW43_SCAN_DONE
+    wifi_scanCompletedAt = millis()
+    wifi_scanSettingsRevision = SettingsWifiRevision()
+    For i = 0 To found - 1
+      slot = SettingsWifiFindSsid(Cyw43ScanSsid(i))
+      If slot <> 0
+        wifi_scanSavedSlots = wifi_scanSavedSlots | (1 << slot)
+      EndIf
+    Next
+  EndIf
+  If selectedSlot <> 0
+    If r <> #CYW43_SCAN_DONE
+      ProcedureReturn -1
+    EndIf
+    ProcedureReturn Bool((wifi_scanSavedSlots & (1 << selectedSlot)) <> 0)
+  EndIf
   matched = 0
   PrintN("Networks in range that this monitor has a stored passphrase for:")
   For i = 0 To found - 1
@@ -619,6 +692,30 @@ Global Dim wifi_ie.a[#WIFI_RSN_IE_MAX]
 Global wifi_ieLen.i = 0
 Global Dim wifi_joinSsid.a[36]
 Global wifi_joinSsidLen.i = 0
+
+Procedure wifi_SetAssociatedSsid(*ssid, n.i)
+  Define i.i
+  Define same.i
+  same = Bool(wifi_joinSsidLen = n)
+  If same <> 0
+    For i = 0 To n - 1
+      If wifi_joinSsid[i] <> PeekA(*ssid + i)
+        same = 0
+        Break
+      EndIf
+    Next
+  EndIf
+  ; Reuse a retained DHCP lease only after reconnecting to the same
+  ; network. Changing SSID requires a fresh discovery on the new link.
+  If wifi_joinSsidLen <> 0 And same = 0
+    NetDhcpCancel(#HW_LINK_WIFI)
+  EndIf
+  For i = 0 To n - 1
+    wifi_joinSsid[i] = PeekA(*ssid + i)
+  Next
+  wifi_joinSsid[n] = 0
+  wifi_joinSsidLen = n
+EndProcedure
 
 ; WPA2-PSK, CCMP pairwise and group. Exactly pi4WifiKey.pi4's, byte for byte.
 DataSection
@@ -1118,7 +1215,6 @@ Procedure wifi_FindStoredCandidate(*ssid, ssidLen.i, *slotOut)
 EndProcedure
 
 Procedure.i WifiJoinKnown(selectedSlot.i = 0)
-  Define r.i
   Define slot.i
   Define ssid.i
   Define ssidLen.i
@@ -1150,7 +1246,7 @@ Procedure.i WifiJoinKnown(selectedSlot.i = 0)
   Else
     PrintN("Joining a known Wi-Fi network...")
     wifi_Progress()
-    If AnvilWifiJoinKnownScan(@wifi_FindStoredCandidate, @wifi_JoinCandidate, @wifi_Progress, @slot, @ssid, @ssidLen) < 0
+    If AnvilWifiJoinKnownScan(@wifi_FindStoredCandidate, @wifi_JoinCandidate, @wifi_Progress, @slot, @ssid, @ssidLen, wifi_PreferredSlot()) < 0
       PrintN("!! the scan would not start, so there is no way to tell which stored")
       PrintN("   network is in range. Not joining.")
       ProcedureReturn 0
@@ -1158,10 +1254,7 @@ Procedure.i WifiJoinKnown(selectedSlot.i = 0)
   EndIf
   If slot <> 0
     gWifiKeyed = 1
-    wifi_joinSsidLen = ssidLen
-    For r = 0 To ssidLen - 1
-      wifi_joinSsid[r] = PeekA(ssid + r)
-    Next
+    wifi_SetAssociatedSsid(ssid, ssidLen)
     Print("KEYED to ")
     wifi_PrintSsid(ssid, ssidLen)
     PrintN(" - the link is up and encrypted.")
@@ -1202,6 +1295,11 @@ EndProcedure
 ;  boot, and again on demand by the 'wifi ip' command.
 ; ----------------------------------------------------------------------
 Procedure WifiPrintNet()
+  If wifi_PreferredSlot() <> 0
+    Print("  preferred  ")
+    wifi_PrintSsid(@wifi_preferredSsid[0], StrLenZ(@wifi_preferredSsid[0]))
+    PrintNl()
+  EndIf
   If gWifiKeyed = 0
     PrintN("Wi-Fi is not connected. Type wifi join to connect, or wifi to see the")
     PrintN("stored networks.")
@@ -2186,7 +2284,8 @@ Global gWifiRecAnnounce.i = 0
 Global gWifiRecAt.i = 0
 Global gWifiRecSlices.i = 0
 Global gWifiRecFound.i = 0
-Global gWifiRecBand.i = 0
+Global gWifiRecPass.i = 0
+Global gWifiRecPreferredSlot.i = 0
 Global gWifiRecScan.i = 0
 Global gWifiRecSlot.i = 0
 Global gWifiRecAttempt.i = 0
@@ -3055,6 +3154,30 @@ EndProcedure
 ;  `wifi rejoin` command); 0 is silent. Returns 1 once keyed AND leased.
 ; ----------------------------------------------------------------------
 Procedure.i WifiRejoin(announce.i, selectedSlot.i = 0)
+  Define visible.i
+  If selectedSlot <> 0 And gWifiKeyed <> 0
+    If SettingsWifiFindSsid(@wifi_joinSsid[0]) = selectedSlot And gWifiHaveIp <> 0
+      wifi_RememberNetwork(selectedSlot)
+      PrintN("Wi-Fi is already connected to the selected network.")
+      ProcedureReturn 1
+    EndIf
+    ; Check before dropping a usable association. An absent hotspot or a
+    ; failed scan must leave the current connection alone.
+    WifiRecoveryCancel()
+    visible = Bool((wifi_scanSavedSlots & (1 << selectedSlot)) <> 0 And wifi_scanSettingsRevision = SettingsWifiRevision() And ((millis() - wifi_scanCompletedAt) & $FFFFFFFF) < #WIFI_SWITCH_SCAN_MAX_AGE_MS)
+    If visible = 0
+      visible = WifiScanMatch(selectedSlot)
+    EndIf
+    If visible <= 0
+      If visible = 0
+        PrintN("Wi-Fi: the selected network is not visible. Current connection kept.")
+      Else
+        PrintN("Wi-Fi: could not check visibility. Current connection kept.")
+      EndIf
+      WifiRecoveryReconcile(1)
+      ProcedureReturn 0
+    EndIf
+  EndIf
   ; Recorded first, with the link as it is before this command changes it.
   WifiEpManualBegin(1)
   ; An explicit/manual recovery owns the radio now. It must invalidate any
@@ -3079,7 +3202,7 @@ Procedure.i WifiRejoin(announce.i, selectedSlot.i = 0)
 
   If announce <> 0
     If selectedSlot <> 0
-      PrintN("Wi-Fi: switching to the requested network.")
+      PrintN("Wi-Fi: switching to the selected network.")
     Else
       PrintN("Wi-Fi: the link to the access point is gone. Re-associating...")
     EndIf
@@ -3118,6 +3241,9 @@ Procedure.i WifiRejoin(announce.i, selectedSlot.i = 0)
   ; INIT-REBOOT when an in-session lease survived the link loss, otherwise
   ; starts a fresh transaction and continues asynchronously if unanswered.
   WifiDhcp()
+  If selectedSlot <> 0
+    wifi_RememberNetwork(selectedSlot)
+  EndIf
   If gWifiHaveIp = 0
     WifiEpManualFailed(1, 2)
     PrintN("Wi-Fi: re-associated, but DHCP did not return an address. Retrying.")
@@ -3664,7 +3790,8 @@ Procedure WifiRecoveryTick()
       gWifiRecSlices = gWifiRecSlices + 1
       If r = #CYW43_SCAN_DONE
         gWifiRecFound = Cyw43ScanCount()
-        gWifiRecBand = 0
+        gWifiRecPreferredSlot = wifi_PreferredSlot()
+        gWifiRecPass = 2 * Bool(gWifiRecPreferredSlot = 0)
         gWifiRecScan = 0
         gWifiRecPhase = #WIFI_REC_SCAN_SELECT
       ElseIf r = #CYW43_SCAN_FAILED Or gWifiRecSlices >= (#WIFI_SCAN_BUDGET_MS / #WIFI_SCAN_SLICE_MS)
@@ -3673,8 +3800,8 @@ Procedure WifiRecoveryTick()
 
     Case #WIFI_REC_SCAN_SELECT
       If gWifiRecScan >= gWifiRecFound
-        If gWifiRecBand = 0
-          gWifiRecBand = 1
+        If gWifiRecPass < 3
+          gWifiRecPass = gWifiRecPass + 1
           gWifiRecScan = 0
         Else
           wifi_RecoverFail()
@@ -3684,10 +3811,7 @@ Procedure WifiRecoveryTick()
       i = gWifiRecScan
       gWifiRecScan = gWifiRecScan + 1
       slot = SettingsWifiFindSsid(Cyw43ScanSsid(i))
-      If slot = 0
-        ProcedureReturn
-      EndIf
-      If (gWifiRecBand = 0 And Cyw43ScanChannel(i) > 14) Or (gWifiRecBand = 1 And Cyw43ScanChannel(i) <= 14)
+      If AnvilWifiCandidateInPass(slot, Cyw43ScanChannel(i), gWifiRecPreferredSlot, gWifiRecPass) = 0
         ProcedureReturn
       EndIf
       n = Cyw43ScanSsidLen(i)
@@ -3917,10 +4041,7 @@ Procedure WifiRecoveryTick()
         AesWipe()
         KwWipe()
         gWifiKeyed = 1
-        wifi_joinSsidLen = gWifiRecSsidLen
-        For i = 0 To gWifiRecSsidLen - 1
-          wifi_joinSsid[i] = wifi_recSsid[i]
-        Next
+        wifi_SetAssociatedSsid(@wifi_recSsid[0], gWifiRecSsidLen)
         gWifiRecPhase = #WIFI_REC_PERSIST
       EndIf
 

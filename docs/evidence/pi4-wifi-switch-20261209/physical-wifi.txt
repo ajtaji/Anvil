@@ -1,0 +1,328 @@
+Physical Raspberry Pi 4, build 541
+
+Absent hotspot left the active link and preference intact.
+Visible alternate did not reach a usable connection on attempt 1.
+CROSS_NETWORK=unverified
+Verified Network A as active and preferred at <board IPv4>: preferred-original
+reset
+
+Resetting the board now. The firmware reloads this monitor from the boot
+
+medium and it starts again in a few seconds. Nothing in memory survives.
+Verified Network A as active and preferred at <board IPv4>: after-reset
+Monitor reboot verified.
+Verified Network A as active and preferred at <board IPv4>: after-drop
+Automatic recovery count advanced.
+Verified Network A as active and preferred at <board IPv4>: returned
+Saved profile table was identical before and after.
+HOTSPOT_VISIBLE=no
+
+Build 529 control
+
+CONTROL_529_SWITCH=failed
+wifi scan
+
+Networks in range that this monitor has a stored passphrase for:
+
+  Network A   channel 1   RSSI -16 dBm
+
+  Network B   channel 161   RSSI -14 dBm
+
+pmf>
+
+[unknown]
+wifi switch Anvil-Unknown-Network-Probe
+
+Wi-Fi: that exact network name is not saved. Type wifi show for saved names.
+
+pmf>
+
+[hotspot-absent]
+wifi switch Saved hotspot
+
+Wi-Fi: the selected network is not visible. Current connection kept.
+
+pmf>
+
+[after-absent]
+wifi ip
+
+  preferred  Network A
+
+  network  Network A
+
+  MAC      <board MAC>
+
+  IP       <board IPv4>
+
+  netmask  255.255.255.0
+
+  router   <router IPv4>
+
+  console  UDP <board IPv4> port 5555 - the network console answers here.
+
+           It listens on EVERY interface that holds an address, so a
+
+           cable being in as well does not take it off this one. Type
+
+           net to see every address this board holds at once.
+
+pmf>
+
+[scan]
+wifi scan
+
+Networks in range that this monitor has a stored passphrase for:
+
+  Network A   channel 1   RSSI -16 dBm
+
+  Network B   channel 161   RSSI -14 dBm
+
+pmf>
+
+[switch-scan-1]
+wifi scan
+
+Networks in range that this monitor has a stored passphrase for:
+
+  Network A   channel 1   RSSI -15 dBm
+
+  Network B   channel 161   RSSI -15 dBm
+
+pmf>
+
+[after-reset-version]
+version
+
+build 541 date 20261209 time 200423
+
+PureMetal Forge - Anvil, the Raspberry Pi 4 monitor. Version 2.0,
+
+64-bit AArch64, running with no operating system underneath it.
+
+  This is build 541 of this board's monitor, made 2026-12-09 at 20:04:23.
+
+  The number is raised by one by every successful build, so two images
+
+  can be told apart from the prompt. It says WHICH build this is, not
+
+  WHAT is in it - a number can be reset, frozen, or carried by a source
+
+  somebody edited without rebuilding. The digest below is what is in it.
+
+  This monitor's own image is 7266112 bytes, 00200000 .. 008EDF3F.
+
+  That extent is the RUNNING IMAGE's own: the compiler marks the end
+
+  of the image with a symbol and this program reads it, so the length
+
+  is of the code that is executing and not of a file on a disk that
+
+  may since have been replaced. It is also why this monitor has no
+
+  maximum size - type map.
+
+  That size and the build number above are enough to tell two images
+
+  apart. For the digest that says WHAT is in it, type:
+
+    version full        - or crc32 00200000 006EDF40
+
+  It is not done here unasked because it reads every byte of the
+
+  image, which is not instant on a board with its caches off.
+
+  Built by PureMetal Forge for target pi4.
+
+  This image is a kernel8.img. The firmware loads the whole file to
+
+  00200000 and enters it there, with no loader in between -
+
+  which is why its size is not capped by anything: there is nothing
+
+  above it in the boot path to make room for.
+
+  The compiler and linker versions are not stamped into the image, so -
+
+  unlike U-Boot's version - they are not printed here rather than
+
+  guessed at.
+
+  Type info for the board, revision and clocks, or help for the commands.
+
+pmf>
+
+[uptime-before-reset]
+uptime
+
+uptime 138 boots ?
+
+This monitor has been up for 138 seconds.
+
+The boot counter is unavailable.
+
+Watch the first line: if the seconds ever go DOWN between two
+
+readings, the board reset in between - which is how a payload
+
+that wedged the machine is told apart from one that returned.
+
+pmf>
+
+[uptime-after-reset]
+uptime
+
+uptime 31 boots ?
+
+This monitor has been up for 31 seconds.
+
+The boot counter is unavailable.
+
+Watch the first line: if the seconds ever go DOWN between two
+
+readings, the board reset in between - which is how a payload
+
+that wedged the machine is told apart from one that returned.
+
+pmf>
+
+[link-before-drop]
+wifi link
+
+Wi-Fi keepalive and auto-reconnect: ON.
+
+  A keepalive frame goes out every 20 seconds so the access point does not
+
+  idle the board out, and on the same cadence the firmware is asked
+
+  whether it is still associated; two 'no' answers in a row trigger a
+
+  re-association and a fresh DHCP lease.
+
+  Re-associations since boot: 0
+
+  wifi link off   stop it     wifi link on   start it
+
+  wifi drop       simulate an access-point drop and watch it recover
+
+pmf>
+
+[link-after-drop]
+wifi link
+
+Wi-Fi keepalive and auto-reconnect: ON.
+
+  A keepalive frame goes out every 20 seconds so the access point does not
+
+  idle the board out, and on the same cadence the firmware is asked
+
+  whether it is still associated; two 'no' answers in a row trigger a
+
+  re-association and a fresh DHCP lease.
+
+  Re-associations since boot: 1
+
+  wifi link off   stop it     wifi link on   start it
+
+  wifi drop       simulate an access-point drop and watch it recover
+
+pmf>
+
+[returned-radio-channel]
+wifi chan 3
+
+  #1  hw 1  target 1  scan 0  (reply 12 bytes)
+
+wifi chan: 3 samples, hardware off the target channel in 0, read failures 0
+
+pmf>
+
+[final-scan]
+wifi scan
+
+Networks in range that this monitor has a stored passphrase for:
+
+  Network A   channel 1   RSSI -16 dBm
+
+  Network B   channel 161   RSSI -14 dBm
+
+pmf>
+
+[after-reset]
+wifi ip
+
+  preferred  Network A
+
+  network  Network A
+
+  MAC      <board MAC>
+
+  IP       <board IPv4>
+
+  netmask  255.255.255.0
+
+  router   <router IPv4>
+
+  console  UDP <board IPv4> port 5555 - the network console answers here.
+
+           It listens on EVERY interface that holds an address, so a
+
+           cable being in as well does not take it off this one. Type
+
+           net to see every address this board holds at once.
+
+pmf>
+
+[after-drop]
+wifi ip
+
+  preferred  Network A
+
+  network  Network A
+
+  MAC      <board MAC>
+
+  IP       <board IPv4>
+
+  netmask  255.255.255.0
+
+  router   <router IPv4>
+
+  console  UDP <board IPv4> port 5555 - the network console answers here.
+
+           It listens on EVERY interface that holds an address, so a
+
+           cable being in as well does not take it off this one. Type
+
+           net to see every address this board holds at once.
+
+pmf>
+
+[returned]
+wifi ip
+
+  preferred  Network A
+
+  network  Network A
+
+  MAC      <board MAC>
+
+  IP       <board IPv4>
+
+  netmask  255.255.255.0
+
+  router   <router IPv4>
+
+  console  UDP <board IPv4> port 5555 - the network console answers here.
+
+           It listens on EVERY interface that holds an address, so a
+
+           cable being in as well does not take it off this one. Type
+
+           net to see every address this board holds at once.
+
+pmf>
+
+[SSID lease transition diagnostic]
+2020 bytes. Board digest matched e02beff526969d7ceadfc26b895ed76e28067ad563ce98c1b5e9aa227e757c54.
+Returned x0 = 0000000000000000 in 1.3 s. Capture 15.
