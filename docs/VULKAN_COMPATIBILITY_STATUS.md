@@ -7,6 +7,12 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 534
+
+The signed fractional viewport monitor matched the boot-card and
+running-image SHA-256 checks after reboot.
+[Boot verification](evidence/pi4-build534-20261209/)
+
 ## Installed Pi 4 build 533
 
 The signed monitor containing the viewport clipping changes matched
