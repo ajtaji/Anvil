@@ -636,6 +636,10 @@ Procedure.i avkNarrowUnormComponents(format.i)
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i avkTiledColorTarget(format.i)
+  ProcedureReturn Bool(avkNarrowUnormComponents(format) Or avkColorSrgb(format))
+EndProcedure
+
 ; Zero means the format uses its regular image transfer path.
 Procedure.i avkTiledTransferBytes(format.i)
   If avkColorSrgb(format) : ProcedureReturn 4 : EndIf

@@ -8055,7 +8055,7 @@ Procedure.i V3dRenderLoadColor(on.i)
     v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If on<>0
-    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or (v3d_rtOutFmt<>#V3D_OFMT_RGBA8 And V3dRenderTargetTexelBytes(v3d_rtOutFmt)=4 And V3dRtClampFor(v3d_rtOutFmt)<>#V3D_RTCLAMP_INT)
+    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or (v3d_rtOutFmt<>#V3D_OFMT_RGBA8 And v3d_rtOutFmt<>#V3D_OFMT_SRGB8_ALPHA8 And V3dRenderTargetTexelBytes(v3d_rtOutFmt)=4 And V3dRtClampFor(v3d_rtOutFmt)<>#V3D_RTCLAMP_INT)
       v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
   EndIf

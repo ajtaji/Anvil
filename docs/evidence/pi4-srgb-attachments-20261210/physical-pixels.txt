@@ -1,0 +1,15 @@
+Physical Pi 4, signed RAM diagnostic, capture 373
+Stage SHA-256 6326c1f9f2a0efef2f10ebf1bced150b7c6850f9aaa0481e402c96423879f548, returned x0 0000000006800000
+
+PROOF attachment 43 native clear, draw, linear-light source-over, ordered rectangle, load, color mask and store in 627 texels
+PROOF attachment 50 native clear, draw, linear-light source-over, ordered rectangle, load, color mask and store in 627 texels
+PROOF attachment 57 native clear, draw, linear-light source-over, ordered rectangle, load, color mask and store in 627 texels
+Anvil live query totals: 305 requests, 3 format queries
+Anvil allocation calls: 7 allocations, 7 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 4 creates, 4 destroys, 4 requirements, 4 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 6 submits, 6 fence waits
+Anvil graphics pipeline creation: 6 submitted, 6 successful
+Anvil image calls: 0 uploads, 0 blits, 0 blit regions, 3 readbacks
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 3 readbacks, 6 submits, 0 CSD completions
+Anvil mapping calls: 4 maps, 4 unmaps, 43 reads, 47 writes, 4 flushes, 3 invalidations

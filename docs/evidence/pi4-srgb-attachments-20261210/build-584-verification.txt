@@ -1,0 +1,8 @@
+Physical Raspberry Pi 4, signed build 584, stamp 20261210 054246.
+The host catalog signature and member SHA-256 passed verification.
+Staging, boot-card readback and the running image matched SHA-256
+1ecf2bf8dd95740b01b58e735bd9dfe98c13e99702c4ba2fae1f06b553ea880d
+for all 7,422,096 bytes.
+The boot-card readback occupied 00A00000 through 0111408F.
+The running image occupied 00200000 through 0091408F.
+The Wi-Fi monitor console answered after restart. Signed build 583 is the rollback.

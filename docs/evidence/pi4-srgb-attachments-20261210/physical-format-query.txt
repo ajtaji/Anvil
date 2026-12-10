@@ -1,0 +1,33 @@
+Physical Pi 4, signed RAM diagnostic, capture 374
+Stage SHA-256 6326c1f9f2a0efef2f10ebf1bced150b7c6850f9aaa0481e402c96423879f548, returned x0 0000000006800000
+
+Writing test log into /mnt/c/Users/rajta/Documents/Codex/2026-12-03/work-on-anvil-for-the-raspberry/outputs/dec10-vulkan-srgb-query-cts/results.qpa
+dEQP Core unknown (0xcafebabe) starting..
+  target implementation = 'Default'
+
+Test case 'dEQP-VK.api.info.format_properties.r8g8b8a8_srgb'..
+Test case duration in microseconds = 17939 us
+  Pass (Query and validation passed)
+
+Test case 'dEQP-VK.api.info.format_properties.b8g8r8a8_srgb'..
+Test case duration in microseconds = 17378 us
+  Pass (Query and validation passed)
+
+Test case 'dEQP-VK.api.info.format_properties.a8b8g8r8_srgb_pack32'..
+Test case duration in microseconds = 20094 us
+  Pass (Query and validation passed)
+Anvil live query totals: 19 requests, 3 format queries
+Anvil allocation calls: 0 allocations, 0 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 0 creates, 0 destroys, 0 requirements, 0 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 0 submits, 0 fence waits
+Anvil V3D frame completions: 0 bin, 0 render
+Anvil mapping calls: 0 maps, 0 unmaps, 0 reads, 0 writes, 0 flushes, 0 invalidations
+
+DONE!
+
+Test run totals:
+  Passed:        3/3 (100.0%)
+  Failed:        0/3 (0.0%)
+  Not supported: 0/3 (0.0%)
+  Warnings:      0/3 (0.0%)

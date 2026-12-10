@@ -519,7 +519,7 @@ Procedure.i avkImageFormatAvailable(format.i)
 EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
-  If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16
+  If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16 Or avkColorSrgb(format)
     ProcedureReturn Bool(avkNativeTiledSamplingAvailable() And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT))
   EndIf
   If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET) : EndIf
@@ -537,12 +537,12 @@ EndProcedure
 ; The native target uses its image plan's real byte range. Other formats
 ; retain their backend's existing draw and clear validation.
 Procedure.i avkTargetSupported(base.i,bytes.i,w.i,h.i,pitch.i,format.i,draw.i)
-  If avkNarrowUnormComponents(format)
+  If avkTiledColorTarget(format)
     Define plan.AnvilVkBackendImagePlan
     Define heapBase.i=avkBackendHeapBase(),heapBytes.i=avkBackendHeapBytes()
     If avkColorAttachmentFormat(format)=0 Or AnvilVkBackendCanDraw()=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If base<heapBase Or heapBase<=0 Or bytes<1 Or bytes>heapBytes Or base-heapBase>heapBytes-bytes : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    If w<1 Or h<1 Or pitch<>w*avkSmallColorTexelBytes(format) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If w<1 Or h<1 Or pitch<>w*avkImageTexelBytes(format) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If avkBackendImagePlan(w,h,format,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,@plan)<>#VK_SUCCESS Or bytes<plan\bytes Or plan\alignment<1
       ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
     EndIf
@@ -564,10 +564,11 @@ Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
   *target\samples = 0
   If avkImgSamples[img]>#VK_SAMPLE_COUNT_1_BIT : *target\samples=avkImgSamples[img] : EndIf
   *target\depth = 0 : *target\nativeFormat = 0
-  If avkIntegerColorClass(avkImgFormat[img]) Or avkNarrowUnormComponents(avkImgFormat[img]) : *target\nativeFormat = avkImgFormat[img] : EndIf
+  If avkIntegerColorClass(avkImgFormat[img]) Or avkTiledColorTarget(avkImgFormat[img]) : *target\nativeFormat = avkImgFormat[img] : EndIf
   *target\memoryFormat = avkImgBackendLayout[img]
   *target\paddedHeight = avkImgPaddedH[img]
-  *target\swapRedBlue = Bool(avkImageStorageFormat(avkImgFormat[img])=#VK_FORMAT_R8G8B8A8_UNORM)
+  Define storageFormat.i=avkImageStorageFormat(avkImgFormat[img])
+  *target\swapRedBlue = Bool(storageFormat=#VK_FORMAT_R8G8B8A8_UNORM Or storageFormat=#VK_FORMAT_R8G8B8A8_SRGB)
 EndProcedure
 
 Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, flags.i)

@@ -1942,7 +1942,7 @@ Procedure.i avkRenderPassCreateColorTargets(device.i,count.i,*attachments.VkAtta
     EndIf
     used=used | (1<<index)
     *color=*attachments+index*SizeOf(VkAttachmentDescription)
-    If avkIntegerColorClass(*color\format) Or avkNarrowUnormComponents(*color\format) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If avkIntegerColorClass(*color\format) Or avkTiledColorTarget(*color\format) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     If i=0
       samples=*color\samples
       If *depth
@@ -3697,6 +3697,7 @@ EndProcedure
 ; The tile clear takes a BGRA word for normalized targets. Integer tiles
 ; take the original integer components in the target's packed representation.
 Procedure.i avkRenderAttachmentClearWord(format.i,*value)
+  If avkColorSrgb(format) : ProcedureReturn avkSrgbClearWord(format,*value) : EndIf
   If avkNarrowUnormComponents(format) : ProcedureReturn avkSmallColorFill(format,*value) : EndIf
   If avkRgba8Integer(format) : ProcedureReturn avkPackRgba8Integer(*value) : EndIf
   If avkR32Integer(format) : ProcedureReturn avkU32(*value) : EndIf
@@ -3933,7 +3934,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
       EndIf
       If avkRecordedDraw[src]\clearBaseLayer>=avkFbLayers[fb] Or avkRecordedDraw[src]\clearLayerCount>avkFbLayers[fb]-avkRecordedDraw[src]\clearBaseLayer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       whole=Bool((kind<>#ANVIL_VK_RENDER_OP_CLEAR_RECT Or avkRpSignature[rp]\colorTargetCount<=1) And avkRecordedDraw[src]\clearBaseLayer=0 And avkRecordedDraw[src]\clearLayerCount=avkFbLayers[fb] And avkCbDrawCount[parent]=avkCbPassDrawStart[parent] And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
-      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkNarrowUnormComponents(avkRpColors[rp]\targets[avkRecordedDraw[src]\pushWord[3]]\format)=0 And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkTiledColorTarget(avkRpColors[rp]\targets[avkRecordedDraw[src]\pushWord[3]]\format)=0 And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
     If kind=#ANVIL_VK_RENDER_OP_DRAW
       pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
@@ -4025,7 +4026,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     ProcedureReturn
   EndIf
   ; A secondary full clear may fold into the parent load operation on an odd target.
-  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkNarrowUnormComponents(avkRpColors[rp]\targets[colorAttachment]\format)=0 And avkFullLayerRect(fb,*rect\rect\extent\width,*rect\rect\extent\height)=0
+  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkTiledColorTarget(avkRpColors[rp]\targets[colorAttachment]\format)=0 And avkFullLayerRect(fb,*rect\rect\extent\width,*rect\rect\extent\height)=0
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires even framebuffer dimensions for an ordered rectangle clear (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
@@ -5623,7 +5624,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       If (avkBackendCaps() & #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT) = 0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear without backend rectangle support (VkResult -8); nothing was submitted.")
       EndIf
-      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0) And avkNarrowUnormComponents(avkImgFormat[img])=0 And avkFullLayerRect(fb,avkRecordedDraw[slot]\viewportW,avkRecordedDraw[slot]\viewportH)=0
+      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0) And avkTiledColorTarget(avkImgFormat[img])=0 And avkFullLayerRect(fb,avkRecordedDraw[slot]\viewportW,avkRecordedDraw[slot]\viewportH)=0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear with unsupported odd framebuffer dimensions (VkResult -8); nothing was submitted.")
       EndIf
       If avkRecordedDraw[slot]\viewportX < 0 Or avkRecordedDraw[slot]\viewportY < 0 Or avkRecordedDraw[slot]\viewportW < 1 Or avkRecordedDraw[slot]\viewportH < 1 Or avkRecordedDraw[slot]\viewportX > avkFbW[fb] - avkRecordedDraw[slot]\viewportW Or avkRecordedDraw[slot]\viewportY > avkFbH[fb] - avkRecordedDraw[slot]\viewportH
