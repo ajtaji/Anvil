@@ -1,0 +1,18 @@
+Physical Raspberry Pi 4, Anvil build 546, capture 61
+Signed PMFBOOT container SHA-256 5a08b198a59aa62c544c8b2e8d076c5750e51eb86f68b1afae42ee3f94c676d3
+RAM digest matched. Payload returned x0=06800000 in 3.236 seconds.
+Report SHA-256 b26df71b5dd1cad8f10590bee59569cea1f3198e1a59f907d0ed12594a920482
+Verdict 0, bin completions 3, render completions 3, MMU faults 0, bin out-of-memory events 0
+65 by 35, four single-sample color attachments, 32 by 32 tiles, 3 by 2 grid
+All four source images matched. All guards passed. Overlapping attachment rejected with driver argument error 27.
+65 by 35, four 4x color attachments and four resolve destinations, 16 by 16 tiles, 5 by 3 grid
+All source sample words matched, including attachments whose source was preserved. All four resolve images matched. All guards passed.
+Legacy single-target clear and its guards matched.
+
+Physical linked planner and inactive-backend regression, build 546 capture 62
+Signed PMFBOOT container SHA-256 dead5d0e960e53f233a036db0eb151b4bc4aae5aa2251fd4eb315d39a3951095
+Returned x0=0. 109 checks passed, 0 failures. Decoded report SHA-256 907e805848e7f0fc0314c9c352c73b3178e64084e68f3660a377cf10b700a43e
+
+Build 547 installed and confirmed after reboot. Signed image, card readback and live SHA-256 9714d652346d2500e8843a0450eb96f8e05e3230d747cd55f6dc59d0a6d0246e.
+Monitor 00200000..008F208F (7282832 bytes), FDT 2EFF1000..2EFFFFFF, stage 00900000.
+Capture 63 repeated the four-target proof on build 547. Its report is byte-for-byte identical to capture 61.

@@ -7305,6 +7305,27 @@ Global v3d_rtType.i   = 0
 Global v3d_rtBpp.i    = 0
 Global v3d_rtClamp.i  = 0
 
+#V3D_MAX_COLOR_TARGETS = 4
+Structure V3dColorSurface
+  addr.i
+  bytes.i
+  memFmt.i
+  stride.i
+  rbSwap.i
+EndStructure
+
+Structure V3dColorTarget
+  surface.V3dColorSurface
+  resolve.V3dColorSurface
+  load.i
+  store.i
+  clear.i
+EndStructure
+
+; Zero selects the original RT0 path, including the scanout adapters.
+Global v3d_colorTargetCount.i
+Global Dim v3d_colorTargets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
+
 Global v3d_clearColor.i = 0
 Global v3d_loadColor.i = 0
 Global v3d_depthAddr.i, v3d_depthSpan.i, v3d_depthPitch.i
@@ -7639,7 +7660,7 @@ Procedure.i V3dRenderPlanBuild(width.i, height.i, outFmt.i, nrRts.i, msaa.i, dou
   If width < 1 Or width > 65535 Or height < 1 Or height > 65535
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
-  If nrRts < 1 Or nrRts > 16
+  If nrRts < 1 Or nrRts > #V3D_MAX_COLOR_TARGETS
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If msaa <> 0 And msaa <> 1
@@ -7648,7 +7669,7 @@ Procedure.i V3dRenderPlanBuild(width.i, height.i, outFmt.i, nrRts.i, msaa.i, dou
   If doubleBuffer <> 0 And doubleBuffer <> 1
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
-  If nrRts <> 1 Or doubleBuffer <> 0 Or (msaa And outFmt<>#V3D_OFMT_RGBA8)
+  If doubleBuffer <> 0 Or ((nrRts>1 Or msaa) And outFmt<>#V3D_OFMT_RGBA8)
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
 
@@ -7735,7 +7756,7 @@ Procedure.i V3dRenderPlanBuild(width.i, height.i, outFmt.i, nrRts.i, msaa.i, dou
   ProcedureReturn #V3D_OK
 EndProcedure
 
-Procedure.i V3dRenderBeginSamples(width.i, height.i, outFmt.i, msaa.i)
+Procedure.i v3d_RenderBegin(width.i, height.i, outFmt.i, msaa.i, targets.i)
   Protected plan.V3dRenderPlan
   Protected r.i
 
@@ -7746,8 +7767,8 @@ Procedure.i V3dRenderBeginSamples(width.i, height.i, outFmt.i, msaa.i)
   v3d_loadColor = 0
   v3d_depthAddr = 0
 
-  v3d_resolveAddr=0 : v3d_jobMsaa=0
-  r = V3dRenderPlanBuild(width, height, outFmt, 1, msaa, 0, @plan)
+  v3d_colorTargetCount=0 : v3d_resolveAddr=0 : v3d_jobMsaa=0
+  r = V3dRenderPlanBuild(width, height, outFmt, targets, msaa, 0, @plan)
   If r <> #V3D_OK
     v3d_err = r
     ProcedureReturn r
@@ -7777,6 +7798,10 @@ Procedure.i V3dRenderBeginSamples(width.i, height.i, outFmt.i, msaa.i)
   ProcedureReturn #V3D_OK
 EndProcedure
 
+Procedure.i V3dRenderBeginSamples(width.i,height.i,outFmt.i,msaa.i)
+  ProcedureReturn v3d_RenderBegin(width,height,outFmt,msaa,1)
+EndProcedure
+
 Procedure.i V3dRenderBegin(width.i,height.i,outFmt.i)
   ProcedureReturn V3dRenderBeginSamples(width,height,outFmt,0)
 EndProcedure
@@ -7792,6 +7817,50 @@ Procedure.i v3d_ColorSpanValid(addr.i,bytes.i,w.i,h.i,memFmt.i,stride.i)
       ProcedureReturn Bool((addr & 4095)=0 And stride>=(h+7)/8 And bytes>=((w+31)/32)*32*stride*8*4)
   EndSelect
   ProcedureReturn 0
+EndProcedure
+
+Procedure.i v3d_ColorSurfaceValid(*surface.V3dColorSurface,w.i,h.i)
+  If *surface\rbSwap<>0 And *surface\rbSwap<>1 : ProcedureReturn 0 : EndIf
+  If *surface\memFmt=#V3D_MEMFMT_UIF_NO_XOR And *surface\stride>$1FFF : ProcedureReturn 0 : EndIf
+  ProcedureReturn v3d_ColorSpanValid(*surface\addr,*surface\bytes,w,h,*surface\memFmt,*surface\stride)
+EndProcedure
+
+; Each RGBA8 target owns its tile load, store, clear color, and optional resolve.
+; The records are copied before the control lists can use them.
+Procedure.i V3dRenderBeginColorTargets(width.i,height.i,msaa.i,count.i,*targets.V3dColorTarget)
+  Protected i.i,j.i,total.i,rc.i,scale.i=1
+  Protected *target.V3dColorTarget, *a.V3dColorSurface, *b.V3dColorSurface
+  Protected Dim spans.i[2*#V3D_MAX_COLOR_TARGETS]
+  If *targets=0 Or count<2 Or count>#V3D_MAX_COLOR_TARGETS : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+  If width<1 Or width>65535 Or height<1 Or height>65535 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+  If msaa<>0 And msaa<>1 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+  If msaa : scale=2 : EndIf
+  For i=0 To count-1
+    *target=*targets+i*SizeOf(V3dColorTarget)
+    If (*target\load<>0 And *target\load<>1) Or (*target\store<>0 And *target\store<>1)
+      ProcedureReturn #V3D_ERR_CL_ARGS
+    EndIf
+    If v3d_ColorSurfaceValid(@*target\surface,width*scale,height*scale)=0 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+    spans[total]=@*target\surface : total=total+1
+    If *target\resolve\addr
+      If msaa=0 Or v3d_ColorSurfaceValid(@*target\resolve,width,height)=0 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+      spans[total]=@*target\resolve : total=total+1
+    EndIf
+  Next
+  For i=0 To total-1
+    *a=spans[i]
+    For j=0 To i-1
+      *b=spans[j]
+      If *a\addr<*b\addr+*b\bytes And *b\addr<*a\addr+*a\bytes : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+    Next
+  Next
+  rc=v3d_RenderBegin(width,height,#V3D_OFMT_RGBA8,msaa,count)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  For i=0 To count*SizeOf(V3dColorTarget)-8 Step 8
+    PokeI(@v3d_colorTargets[0]+i,PeekI(*targets+i))
+  Next
+  v3d_colorTargetCount=count : v3d_haveRt=1
+  ProcedureReturn #V3D_OK
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -7812,6 +7881,7 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i V3dRenderTarget(addr.i, bytes.i, memFmt.i, strideOrUbHeight.i, rbSwap.i)
   Protected minStride.i
+  If v3d_colorTargetCount : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
 
   v3d_haveRt  = 0
   v3d_haveRcl = 0
@@ -7872,6 +7942,7 @@ EndProcedure
 ; Select a single-sample store for a resolve-only job. The multisampled
 ; RT0 supplies the tile load and remains read-only for this job.
 Procedure.i V3dRenderResolveTo(addr.i,bytes.i,memFmt.i,stride.i,rbSwap.i)
+  If v3d_colorTargetCount : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
   v3d_resolveAddr = 0
   v3d_haveRcl = 0
   If v3d_haveRt=0 Or v3d_jobMsaa=0 Or v3d_ColorSpanValid(addr,bytes,v3d_jobW,v3d_jobH,memFmt,stride)=0
@@ -7897,7 +7968,7 @@ Procedure.i V3dRenderDepthStencil(addr.i, bytes.i, pitch.i, format.i, loadAspect
     Default
       ProcedureReturn #V3D_ERR_CL_ARGS
   EndSelect
-  If v3d_haveGeom = 0 Or v3d_jobMsaa Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
+  If v3d_haveGeom = 0 Or v3d_jobMsaa Or v3d_colorTargetCount Or addr <= 0 Or addr > $FFFFFFFF Or (addr & 15) Or bytes <= 0
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If pitch < v3d_jobW*texelBytes Or pitch > $FFFFF Or (pitch & 15)
@@ -7945,6 +8016,7 @@ EndProcedure
 ; Select after RenderClear and before building the render list. A refused
 ; selection preserves the prior mode. The next RenderBegin/Clear resets it.
 Procedure.i V3dRenderLoadColor(on.i)
+  If v3d_colorTargetCount : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
   If on<>0 And on<>1
     v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
@@ -8144,8 +8216,10 @@ Procedure.i V3dBclBegin(addr.i, bytes.i)
     ProcedureReturn r
   EndIf
 
+  Protected targets.i=v3d_colorTargetCount
+  If targets=0 : targets=1 : EndIf
   V3dClNumberOfLayers(v3d_jobLayers)
-  V3dClTileBinningModeCfgSamples(v3d_jobW,v3d_jobH,1,v3d_jobMaxBpp,#V3D_TILE_BLOCK_64B,#V3D_TILE_BLOCK_64B,v3d_jobMsaa)
+  V3dClTileBinningModeCfgSamples(v3d_jobW,v3d_jobH,targets,v3d_jobMaxBpp,#V3D_TILE_BLOCK_64B,#V3D_TILE_BLOCK_64B,v3d_jobMsaa)
   V3dClFlushVcdCache()
   V3dClOcclusionQueryCounter(0)
   V3dClStartTileBinning()
@@ -8275,6 +8349,8 @@ Global v3d_probeNoStore.i
 
 Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   Protected r.i
+  Protected targets.i=v3d_colorTargetCount, target.i, payload.q, uifHeight.i
+  Protected *color.V3dColorTarget, *surface.V3dColorSurface
   Protected i.i
   Protected x.i
   Protected y.i
@@ -8314,7 +8390,15 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   ; END_OF_LOADS switches us between loading and rendering."
   Protected sampleMode.i=#V3D_DECIMATE_SAMPLE0
   If v3d_jobMsaa : sampleMode=#V3D_DECIMATE_ALL : EndIf
-  If v3d_loadColor Or v3d_resolveAddr
+  If targets
+    For target=0 To targets-1
+      *color=@v3d_colorTargets[target]
+      If *color\load
+        *surface=@*color\surface
+        V3dClLoadTileBufferGeneralSamples(#V3D_BUF_RT0+target,*surface\addr,#V3D_OFMT_RGBA8,*surface\memFmt,*surface\stride,*surface\rbSwap,sampleMode)
+      EndIf
+    Next
+  ElseIf v3d_loadColor Or v3d_resolveAddr
     V3dClLoadTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_rtAddr,v3d_rtOutFmt,v3d_rtMemFmt,v3d_rtStride,v3d_rtRbSwap,sampleMode)
   EndIf
   If v3d_depthAddr And v3d_depthLoad
@@ -8332,6 +8416,22 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
   ; clear is done by the separate CLEAR_TILE_BUFFERS below.
   If v3d_probeNoStore <> 0
     V3dClStoreNone()
+  ElseIf targets
+    Protected stored.i
+    For target=0 To targets-1
+      *color=@v3d_colorTargets[target]
+      If *color\resolve\addr
+        *surface=@*color\resolve
+        V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0+target,*surface\addr,#V3D_OFMT_RGBA8,*surface\memFmt,*surface\stride,*surface\rbSwap,0,#V3D_DECIMATE_4X)
+        stored=1
+      EndIf
+      If *color\store
+        *surface=@*color\surface
+        V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0+target,*surface\addr,#V3D_OFMT_RGBA8,*surface\memFmt,*surface\stride,*surface\rbSwap,0,sampleMode)
+        stored=1
+      EndIf
+    Next
+    If stored=0 : V3dClStoreNone() : EndIf
   Else
     If v3d_resolveAddr
       V3dClStoreTileBufferGeneralSamples(#V3D_BUF_RT0,v3d_resolveAddr,v3d_rtOutFmt,v3d_resolveMemFmt,v3d_resolveStride,v3d_resolveSwap,0,#V3D_DECIMATE_4X)
@@ -8374,9 +8474,30 @@ Procedure.i V3dRclBuild(tileListAddr.i, tileListBytes.i, rclAddr.i, rclBytes.i)
       depthType=#V3D_INTERNAL_DEPTH_24 : clearS=v3d_depthClearStencil
     EndIf
   EndIf
-  V3dClTrmcCommonSamples(v3d_jobW,v3d_jobH,1,v3d_jobMaxBpp,1,depthType,v3d_jobMsaa)
-  V3dClTrmcClearColor1(0, v3d_clearColor, 0)
-  V3dClTrmcColor(v3d_rtBpp, v3d_rtType, v3d_rtClamp)
+  If targets
+    V3dClTrmcCommonSamples(v3d_jobW,v3d_jobH,targets,v3d_jobMaxBpp,1,depthType,v3d_jobMsaa)
+    payload=#V3D_TRMC_COLOR
+    For target=0 To targets-1
+      *color=@v3d_colorTargets[target]
+      V3dClTrmcClearColor1(target,*color\clear,0)
+      *surface=@*color\surface
+      uifHeight=0
+      If *surface\memFmt=#V3D_MEMFMT_UIF_NO_XOR : uifHeight=*surface\stride : EndIf
+      ; The per-target geometry is latch state. Always write it for MRT.
+      v3d_ClU8(#V3D_PKT_TILE_RENDER_MODE_CFG)
+      v3d_ClU32(#V3D_TRMC_CLEAR_COL3 | (target<<4))
+      v3d_ClU32(uifHeight<<8)
+      ; Each 4.2 target contributes eight bits starting at bit 4.
+      payload=payload | ((#V3D_ITYPE_8<<2)<<(4+target*8))
+    Next
+    v3d_ClU8(#V3D_PKT_TILE_RENDER_MODE_CFG)
+    v3d_ClU32(payload & $FFFFFFFF)
+    v3d_ClU32((payload>>32) & $FFFFFFFF)
+  Else
+    V3dClTrmcCommonSamples(v3d_jobW,v3d_jobH,1,v3d_jobMaxBpp,1,depthType,v3d_jobMsaa)
+    V3dClTrmcClearColor1(0, v3d_clearColor, 0)
+    V3dClTrmcColor(v3d_rtBpp, v3d_rtType, v3d_rtClamp)
+  EndIf
   V3dClTrmcZsClear(clearZ, clearS)
   V3dClTileListInitialBlockSize(1, #V3D_TILE_BLOCK_64B)
 
@@ -8701,6 +8822,21 @@ EndProcedure
 ; done seen, 5 the GPU's caches cleaned, 6 the render target cleaned from the CPU's cache again.
 Global v3d_tProf0.i, v3d_tProf1.i, v3d_tProf2.i, v3d_tProf3.i, v3d_tProf4.i, v3d_tProf5.i, v3d_tProf6.i
 
+Procedure v3d_RenderTargetCacheRanges()
+  Protected target.i, *color.V3dColorTarget
+  If v3d_colorTargetCount
+    For target=0 To v3d_colorTargetCount-1
+      *color=@v3d_colorTargets[target]
+      If *color\load Or *color\store : V3dCacheRange(*color\surface\addr,*color\surface\bytes) : EndIf
+      If *color\resolve\addr : V3dCacheRange(*color\resolve\addr,*color\resolve\bytes) : EndIf
+    Next
+  Else
+    V3dCacheRange(v3d_rtAddr,v3d_rtBytes)
+    If v3d_resolveAddr : V3dCacheRange(v3d_resolveAddr,v3d_resolveBytes) : EndIf
+    If v3d_depthAddr : V3dCacheRange(v3d_depthAddr,v3d_depthSpan) : EndIf
+  EndIf
+EndProcedure
+
 Procedure.i V3dRenderSubmit()
   CompilerIf #PMF_CHIP = 2712
   ; V3D 4.2 only: the render packets change shape (vault "GPU - V3D 7.1 port plan", D1-D5). Refused by
@@ -8739,9 +8875,7 @@ Procedure.i V3dRenderSubmit()
   v3d_tProf0 = V3dTicks()
   V3dCacheRange(v3d_rclStart, v3d_rclEnd - v3d_rclStart)
   V3dCacheRange(v3d_tlStart, v3d_tlEnd - v3d_tlStart)
-  V3dCacheRange(v3d_rtAddr, v3d_rtBytes)
-  If v3d_resolveAddr : V3dCacheRange(v3d_resolveAddr,v3d_resolveBytes) : EndIf
-  If v3d_depthAddr : V3dCacheRange(v3d_depthAddr, v3d_depthSpan) : EndIf
+  v3d_RenderTargetCacheRanges()
   v3d_tProf1 = V3dTicks()
 
   ; v3d_sched.c:251, and its comment is worth keeping because it says
@@ -8873,9 +9007,7 @@ Procedure.i V3dRenderWait(us.i)
   ; Note that V3dCacheRange() is `dc civac`, clean AND invalidate, so
   ; it is correct in both directions - see the coherency section at
   ; the top of this file.
-  V3dCacheRange(v3d_rtAddr, v3d_rtBytes)
-  If v3d_resolveAddr : V3dCacheRange(v3d_resolveAddr,v3d_resolveBytes) : EndIf
-  If v3d_depthAddr : V3dCacheRange(v3d_depthAddr, v3d_depthSpan) : EndIf
+  v3d_RenderTargetCacheRanges()
   V3dBarrier()
   v3d_tProf6 = V3dTicks()
 

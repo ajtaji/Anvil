@@ -1,0 +1,259 @@
+; Verify four V3D color targets, independent loads and stores, and resolves.
+EnableFloatingPoint
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+#DSP_DMA_LINKED = 0
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+
+#MRT_W = 65
+#MRT_H = 35
+#MRT_COLOR_BASE = $06410000
+#MRT_RESOLVE_BASE = $06510000
+#MRT_SURFACE_STEP = $40000
+#MRT_TILE_LIST = $06610000
+#MRT_BIN_LIST = $06611000
+#MRT_RENDER_LIST = $06612000
+#MRT_LIST_BYTES = $1000
+#MRT_REPORT = $06800000
+#MRT_GUARD = $AC7654EF
+#MRT_TIMEOUT = 250000
+Global Dim mrtTargets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
+
+Procedure.i mrtSwapColor(color.i)
+  ProcedureReturn (color & $FF00FF00) | ((color & $FF)<<16) | ((color>>16) & $FF)
+EndProcedure
+
+Procedure.i mrtSample(target.i,x.i,y.i,sample.i)
+  Protected red.i=(x+3*y+11*target)%224
+  Protected green.i=(2*x+y+19*target)%224
+  Protected blue.i=(x+5*y+23*target)%224
+  Protected alpha.i=$E0+target
+  ProcedureReturn (red+4*sample) | ((green+4*sample)<<8) | ((blue+4*sample)<<16) | (alpha<<24)
+EndProcedure
+
+Procedure.i mrtClear(target.i)
+  ProcedureReturn $EA634271+target*$000E0803
+EndProcedure
+
+Procedure mrtSetupSurface(*surface.V3dColorSurface,base.i,w.i,h.i,tiled.i,pad.i,swap.i)
+  *surface\addr=base : *surface\rbSwap=swap
+  If tiled
+    *surface\memFmt=#V3D_MEMFMT_UIF_NO_XOR
+    *surface\stride=(h+7)/8+pad
+    *surface\bytes=((w+31)/32)*32* *surface\stride*8*4
+  Else
+    *surface\memFmt=#V3D_MEMFMT_RASTER
+    *surface\stride=((w*4+15)/16)*16
+    *surface\bytes=*surface\stride*h
+  EndIf
+EndProcedure
+
+; RGBA8 UIF_NO_XOR uses 4x4 utiles in 8x8 UIF blocks, four blocks across.
+Procedure.i mrtOffset(*surface.V3dColorSurface,x.i,y.i)
+  If *surface\memFmt=#V3D_MEMFMT_RASTER : ProcedureReturn y* *surface\stride+x*4 : EndIf
+  Protected block.i=(x/32)*4* *surface\stride+(y/8)*4+((x/8) & 3)
+  Protected utile.i=((x/4) & 1)+2*((y/4) & 1)
+  ProcedureReturn block*256+utile*64+((y & 3)*4+(x & 3))*4
+EndProcedure
+
+Procedure mrtPoison(*surface.V3dColorSurface)
+  Protected i.i
+  For i=-16 To #MRT_SURFACE_STEP-20 Step 4
+    PokeL(*surface\addr+i,#MRT_GUARD)
+  Next
+  V3dCacheRange(*surface\addr-16,#MRT_SURFACE_STEP)
+EndProcedure
+
+Procedure.i mrtGuardErrors(*surface.V3dColorSurface)
+  Protected i.i, errors.i
+  V3dCacheRange(*surface\addr+*surface\bytes,#MRT_SURFACE_STEP-16-*surface\bytes)
+  For i=0 To 12 Step 4
+    If (PeekL(*surface\addr-16+i) & $FFFFFFFF)<>#MRT_GUARD : errors=errors+1 : EndIf
+    If (PeekL(*surface\addr+ *surface\bytes+i) & $FFFFFFFF)<>#MRT_GUARD : errors=errors+1 : EndIf
+  Next
+  For i=*surface\bytes+16 To #MRT_SURFACE_STEP-20 Step 4
+    If (PeekL(*surface\addr+i) & $FFFFFFFF)<>#MRT_GUARD : errors=errors+1 : EndIf
+  Next
+  ProcedureReturn errors
+EndProcedure
+
+Procedure.i mrtKick(report.i)
+  Protected rc.i
+  PokeL(report,1)
+  rc=V3dRenderPool(neon_talloc,neon_tallocBytes,neon_tstate,neon_tstateBytes)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,2)
+  rc=V3dRclBuild(#MRT_TILE_LIST,#MRT_LIST_BYTES,#MRT_RENDER_LIST,#MRT_LIST_BYTES)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,3)
+  rc=V3dBclBegin(#MRT_BIN_LIST,#MRT_LIST_BYTES)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,4)
+  rc=V3dBclFinish()
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,5)
+  rc=V3dBinSubmit()
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,6)
+  rc=V3dBinWait(#MRT_TIMEOUT)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,7)
+  rc=V3dRenderSubmit()
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report,8)
+  rc=V3dRenderWait(#MRT_TIMEOUT)
+  If rc=#V3D_OK : PokeL(report,9) : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i mrtRun(msaa.i,report.i)
+  Protected target.i, scale.i=1, x.i,y.i,sample.i,sx.i,sy.i,color.i,actual.i
+  Protected tiled.i
+  Protected badSource.i,badResolve.i,badGuard.i,rc.i,savedAddress.i
+  Protected *t.V3dColorTarget, *surface.V3dColorSurface
+  If msaa : scale=2 : EndIf
+  For target=0 To #V3D_MAX_COLOR_TARGETS-1
+    *t=@mrtTargets[target]
+    tiled=Bool((target & 1) Or (msaa And target=0))
+    mrtSetupSurface(@*t\surface,#MRT_COLOR_BASE+target*#MRT_SURFACE_STEP,#MRT_W*scale,#MRT_H*scale,tiled,15*msaa*Bool(target=3),target & 1)
+    *t\resolve\addr=0
+    *t\clear=mrtClear(target)
+    *t\load=Bool((target & 1)=0)
+    *t\store=Bool(msaa=0 Or target>=2)
+    mrtPoison(@*t\surface)
+    If msaa
+      tiled=1-(target & 1)
+      mrtSetupSurface(@*t\resolve,#MRT_RESOLVE_BASE+target*#MRT_SURFACE_STEP,#MRT_W,#MRT_H,tiled,0,tiled)
+      mrtPoison(@*t\resolve)
+    EndIf
+    If *t\load
+      *surface=@*t\surface
+      For y=0 To #MRT_H-1
+        For x=0 To #MRT_W-1
+          For sample=0 To scale*scale-1
+            sx=x*scale+(sample%scale) : sy=y*scale+(sample/scale)
+            color=mrtSample(target,x,y,sample)
+            If *surface\rbSwap : color=mrtSwapColor(color) : EndIf
+            PokeL(*surface\addr+mrtOffset(*surface,sx,sy),color)
+          Next
+        Next
+      Next
+    EndIf
+  Next
+  If msaa=0
+    savedAddress=mrtTargets[1]\surface\addr
+    mrtTargets[1]\surface\addr=mrtTargets[0]\surface\addr
+    rc=V3dRenderBeginColorTargets(#MRT_W,#MRT_H,0,#V3D_MAX_COLOR_TARGETS,@mrtTargets[0])
+    mrtTargets[1]\surface\addr=savedAddress
+    PokeL(report+16,rc)
+    If rc<>#V3D_ERR_CL_ARGS : ProcedureReturn -91 : EndIf
+
+  EndIf
+  rc=V3dRenderBeginColorTargets(#MRT_W,#MRT_H,msaa,#V3D_MAX_COLOR_TARGETS,@mrtTargets[0])
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  PokeL(report+20,V3dTileW()) : PokeL(report+24,V3dTileH())
+  PokeL(report+28,V3dTilesX()) : PokeL(report+32,V3dTilesY())
+  rc=mrtKick(report+68)
+  If rc<>#V3D_OK : ProcedureReturn -100-rc : EndIf
+  For target=0 To #V3D_MAX_COLOR_TARGETS-1
+    *t=@mrtTargets[target]
+    *surface=@*t\surface
+    Protected surfaceGuards.i=mrtGuardErrors(*surface)
+    badGuard=badGuard+surfaceGuards
+    If msaa=0
+      PokeL(report+52+target*4,surfaceGuards)
+      If surfaceGuards
+        Protected offset.i, first.i=-1, last.i=-1
+        For offset=*surface\bytes To #MRT_SURFACE_STEP-20 Step 4
+          If (PeekL(*surface\addr+offset) & $FFFFFFFF)<>#MRT_GUARD
+            If first<0 : first=offset-*surface\bytes : EndIf
+            last=offset-*surface\bytes
+          EndIf
+        Next
+        PokeL(#MRT_REPORT+24,first)
+        PokeL(#MRT_REPORT+28,last)
+      EndIf
+    EndIf
+    If msaa : badGuard=badGuard+mrtGuardErrors(@*t\resolve) : EndIf
+    For y=0 To #MRT_H-1
+      For x=0 To #MRT_W-1
+        For sample=0 To scale*scale-1
+          sx=x*scale+(sample%scale) : sy=y*scale+(sample/scale)
+          If *t\load
+            color=mrtSample(target,x,y,sample)
+          ElseIf *t\store
+            color=*t\clear
+          Else
+            color=#MRT_GUARD
+          EndIf
+          If (*t\load Or *t\store) And *surface\rbSwap : color=mrtSwapColor(color) : EndIf
+          actual=PeekL(*surface\addr+mrtOffset(*surface,sx,sy)) & $FFFFFFFF
+          If actual<>color : badSource=badSource+1 : EndIf
+        Next
+        If msaa
+          If *t\load
+            color=mrtSample(target,x,y,0)+$00060606
+          Else
+            color=*t\clear
+          EndIf
+          If *t\resolve\rbSwap : color=mrtSwapColor(color) : EndIf
+          actual=PeekL(*t\resolve\addr+mrtOffset(@*t\resolve,x,y)) & $FFFFFFFF
+          If actual<>color : badResolve=badResolve+1 : EndIf
+        EndIf
+      Next
+    Next
+    PokeL(report+36+target*4,PeekL(*surface\addr+mrtOffset(*surface,0,0)))
+    If msaa : PokeL(report+52+target*4,PeekL(*t\resolve\addr+mrtOffset(@*t\resolve,0,0))) : EndIf
+  Next
+  PokeL(report+4,badSource) : PokeL(report+8,badResolve) : PokeL(report+12,badGuard)
+  ProcedureReturn Bool(badSource Or badResolve Or badGuard)
+EndProcedure
+
+Procedure.i mrtLegacy()
+  Protected rc.i,x.i,y.i,bad.i, *surface.V3dColorSurface=@mrtTargets[0]\surface
+  mrtSetupSurface(*surface,#MRT_COLOR_BASE,#MRT_W,#MRT_H,0,0,0)
+  mrtPoison(*surface)
+  rc=V3dRenderBegin(#MRT_W,#MRT_H,#V3D_OFMT_RGBA8)
+  If rc=#V3D_OK : rc=V3dRenderTarget(*surface\addr,*surface\bytes,*surface\memFmt,*surface\stride,0) : EndIf
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+  V3dRenderClear($F10A2345,$3F800000,0)
+  rc=mrtKick(#MRT_REPORT+180)
+  If rc<>#V3D_OK : ProcedureReturn -100-rc : EndIf
+  For y=0 To #MRT_H-1
+    For x=0 To #MRT_W-1
+      If (PeekL(*surface\addr+mrtOffset(*surface,x,y)) & $FFFFFFFF)<>$F10A2345 : bad=bad+1 : EndIf
+    Next
+  Next
+  ProcedureReturn bad+mrtGuardErrors(*surface)
+EndProcedure
+
+Procedure.i Main()
+  Protected rc.i,bin.i,render.i,mmu.i,oom.i,i.i
+  TimerInit()
+  For i=0 To 188 Step 4 : PokeL(#MRT_REPORT+i,0) : Next
+  PokeL(#MRT_REPORT,$3454524D) : PokeL(#MRT_REPORT+4,-1)
+  If NeonArena($0A000000,$01000000)<>#NEON_OK Or NeonSurface($06000000,800,1280,3200)<>#NEON_OK : ProcedureReturn #MRT_REPORT : EndIf
+  NeonSurfaceMapSpan(4096000+$00400000)
+  If NeonInit()<>#NEON_OK : ProcedureReturn #MRT_REPORT : EndIf
+  bin=V3dBinJobs() : render=V3dRenderJobs() : mmu=V3dMmuFaultsNow() : oom=V3dBinOomCount()
+  For i=0 To 1
+    rc=mrtRun(i,#MRT_REPORT+32+i*72)
+    PokeL(#MRT_REPORT+32+i*72,rc)
+    If rc<0 : ProcedureReturn #MRT_REPORT : EndIf
+  Next
+  rc=mrtLegacy()
+  PokeL(#MRT_REPORT+176,rc)
+  PokeL(#MRT_REPORT+8,V3dBinJobs()-bin) : PokeL(#MRT_REPORT+12,V3dRenderJobs()-render)
+  PokeL(#MRT_REPORT+16,V3dMmuFaultsNow()-mmu) : PokeL(#MRT_REPORT+20,V3dBinOomCount()-oom)
+  If rc<0 : ProcedureReturn #MRT_REPORT : EndIf
+  If rc=0 And PeekL(#MRT_REPORT+32)=0 And PeekL(#MRT_REPORT+104)=0 And PeekL(#MRT_REPORT+8)=3 And PeekL(#MRT_REPORT+12)=3 And PeekL(#MRT_REPORT+16)=0 And PeekL(#MRT_REPORT+20)=0
+    PokeL(#MRT_REPORT+4,0)
+  EndIf
+  NeonShutdown()
+  ProcedureReturn #MRT_REPORT
+EndProcedure

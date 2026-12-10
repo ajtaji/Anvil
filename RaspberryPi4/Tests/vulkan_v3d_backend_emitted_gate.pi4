@@ -19,6 +19,7 @@
 ; RaspberryPi4/Examples/Diagnostics/vulkanClearProof.pi4, on the board.
 
 #PMF_CHIP = 2711
+EnableFloatingPoint
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
@@ -117,7 +118,12 @@ Procedure.i Main()
   Vkb(V3dRenderPlanBuild(0, 64, #V3D_OFMT_RGBA8, 1, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(64, 0, #V3D_OFMT_RGBA8, 1, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(64, 64, 999, 1, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
-  Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 2, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 2, 0, 0, @plan) = #V3D_OK)
+  Vkb(plan\nrRts = 2 And plan\tileW = 64 And plan\tileH = 32)
+  Vkb(V3dRenderPlanBuild(65, 35, #V3D_OFMT_RGBA8, 4, 1, 0, @plan) = #V3D_OK)
+  Vkb(plan\nrRts = 4 And plan\tileW = 16 And plan\tileH = 16 And plan\tilesX = 5 And plan\tilesY = 3)
+  Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8, 5, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
+  Vkb(V3dRenderPlanBuild(64, 64, #V3D_OFMT_RGBA8UI, 4, 0, 0, @plan) = #V3D_ERR_CL_ARGS)
   Vkb(V3dRenderPlanBuild(65, 35, #V3D_OFMT_RGBA8, 1, 1, 0, @plan) = #V3D_OK)
   Vkb(plan\msaa=1 And plan\tileW=32 And plan\tileH=32 And plan\tilesX=3 And plan\tilesY=2)
   Vkb(V3dRenderPlanBuild(64,64,#V3D_OFMT_RGBA8,1,1,1,@plan)=#V3D_ERR_CL_ARGS)

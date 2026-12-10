@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 native color targets
+
+V3D can clear, load and store four independent RGBA8 targets and resolve four
+multisample targets in one job. The physical probe checked pixels, memory guards
+and the original single-target path. The Vulkan render-pass and shader paths
+still expose one color target. [Physical evidence](evidence/pi4-v3d-color-targets-20261209/)
+
 ## Installed Pi 4 build 534
 
 The signed fractional viewport monitor matched the boot-card and
