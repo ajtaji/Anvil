@@ -1,0 +1,12 @@
+Build 576, stamp 20261210 040833
+Signed monitor image 7394480 bytes
+Verified boot card file KERNEL8.IMG and rebooted live image
+SHA-256 321b047d3bdf630b3c4cb76661336f6a27bd61fdc28a58e6391f40b56700c73b
+Signed returning payload dec10-vulkan-etc2-final.img.pmf, 2103548 bytes
+SHA-256 e659a505d5013ad305d429d38101d57b07ef11a194e7de2de15c3088ec4cf5f9
+Live image 00200000..0090D4AF
+Payload stage 00A00000
+Vulkan heap 18000000..1BFFFFFF
+Firmware device tree 2EFF1000..2EFFFFFF
+Physical rollback build 573
+SHA-256 3bd3b989f3bb4a9df2b306bb50c2b1333d5d7ca11eed40d17cb2264586c86a9e

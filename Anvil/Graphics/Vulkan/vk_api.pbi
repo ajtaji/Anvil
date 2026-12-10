@@ -200,6 +200,12 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
+  If avkEtc2BlockBytes(format)
+    If avkEtc2Available()
+      *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    EndIf
+    ProcedureReturn
+  EndIf
   If avkPackedUfloat(format)
     Define packedBlitFeatures.i=avkImageBlitFeatures(format)
     If packedBlitFeatures
@@ -302,7 +308,7 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\maxExtent\height = height
   *pImageFormatProperties\maxExtent\depth = 1
   *pImageFormatProperties\maxMipLevels = 1
-  If avkMipImageUsage(imageType,tiling,usage)
+  If avkMipImageUsage(imageType,tiling,usage,format)
     Define mipCount.i=avkMipLevelCount(limit,height)
     Define Dim slices.AnvilVkBackendImagePlan[#ANVIL_VK_MAX_MIP_LEVELS]
     slices[0]\mipLevels=mipCount : slices[0]\offset=0
@@ -384,6 +390,7 @@ Procedure vkGetPhysicalDeviceFeatures(physicalDevice.i, *pFeatures.VkPhysicalDev
   If avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS
     *pFeatures\robustBufferAccess = #VK_TRUE
   EndIf
+  If avkEtc2Available() : *pFeatures\textureCompressionETC2=#VK_TRUE : EndIf
 EndProcedure
 
 Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
@@ -392,9 +399,14 @@ Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
   i = 0
   While i < SizeOf(VkPhysicalDeviceFeatures)
     If PeekL(*pFeatures + i) <> #VK_FALSE
-      If i <> OffsetOf(VkPhysicalDeviceFeatures\robustBufferAccess) Or (avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS) = 0
-        ProcedureReturn 0
-      EndIf
+      Select i
+        Case OffsetOf(VkPhysicalDeviceFeatures\robustBufferAccess)
+          If (avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS)=0 : ProcedureReturn 0 : EndIf
+        Case OffsetOf(VkPhysicalDeviceFeatures\textureCompressionETC2)
+          If avkEtc2Available()=0 : ProcedureReturn 0 : EndIf
+        Default
+          ProcedureReturn 0
+      EndSelect
     EndIf
     i = i + SizeOf(.l)
   Wend
@@ -437,7 +449,9 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
   If *qi\pQueuePriorities = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   rc = AnvilVkDeviceCreate(physicalDevice, *pDevice)
   If rc = #VK_SUCCESS And *features
-    avkDevRobustBuffers[avkDevSlot(PeekI(*pDevice))] = Bool(*features\robustBufferAccess <> #VK_FALSE)
+    Define deviceSlot.i=avkDevSlot(PeekI(*pDevice))
+    avkDevRobustBuffers[deviceSlot]=Bool(*features\robustBufferAccess<>#VK_FALSE)
+    avkDevEtc2[deviceSlot]=Bool(*features\textureCompressionETC2<>#VK_FALSE)
   EndIf
   ProcedureReturn rc
 EndProcedure
@@ -1239,7 +1253,9 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
   EndIf
-  If avkImgLayers[avkImgSlot(dstImage)]>1
+  Define imageSlot.i=avkImgSlot(dstImage)
+  ; Compressed layer strides are measured in blocks by the mip transfer recorder.
+  If avkImgLayers[imageSlot]>1 And avkEtc2BlockBytes(avkImgFormat[imageSlot])=0
     avkRecordLayerBufferTransfer(commandBuffer,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions,1) : ProcedureReturn
   EndIf
   AnvilVkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions)
@@ -1991,7 +2007,9 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
   EndIf
-  If avkImgLayers[avkImgSlot(srcImage)]>1
+  Define imageSlot.i=avkImgSlot(srcImage)
+  ; Compressed layer strides are measured in blocks by the mip transfer recorder.
+  If avkImgLayers[imageSlot]>1 And avkEtc2BlockBytes(avkImgFormat[imageSlot])=0
     avkRecordLayerBufferTransfer(commandBuffer,srcImage,srcImageLayout,dstBuffer,regionCount,*pRegions,0) : ProcedureReturn
   EndIf
   AnvilVkCmdCopyImageToBuffer(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, *pRegions)

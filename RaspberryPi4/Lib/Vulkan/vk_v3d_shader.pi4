@@ -1532,6 +1532,14 @@ EndProcedure
 ; Patch one already-private fragment stream and its private texture/sampler
 ; records. The addresses are explicit rather than reconstructed from a common
 ; base, which is the property the split pipeline/draw ABI needs.
+#V3D_TEXFMT_ETC2_RGB8 = 32
+#V3D_TEXFMT_ETC2_RGB8_A1 = 33
+#V3D_TEXFMT_EAC_R11 = 34
+#V3D_TEXFMT_EAC_SIGNED_R11 = 35
+#V3D_TEXFMT_EAC_RG11 = 36
+#V3D_TEXFMT_EAC_SIGNED_RG11 = 37
+#V3D_TEXFMT_ETC2_RGBA8 = 38
+
 Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBackendSampledImage,textureOffset.i)
   Protected k.i
   ; Clear the whole state records before writing the bounded fields. This is
@@ -1542,7 +1550,12 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
     avkqPoke32(samplerBase + (k * 4), 0)
     k = k + 1
   Wend
-  avkqPoke32(textureBase + 0, (*sampled\base + textureOffset) & $FFFFFFFF)
+  Define textureAddress.i=(*sampled\base+textureOffset) & $FFFFFFFF,srgb.i=0
+  Select *sampled\format
+    Case #VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK,#VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK,#VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
+      textureAddress=textureAddress | 8 : srgb=1
+  EndSelect
+  avkqPoke32(textureBase+0,textureAddress)
   ; Image Width is 14 bits split across words 1 and 2: the low six
   ; bits occupy word1[31:26], while the remaining eight occupy word2[7:0].
   ; Omitting the high part aliases widths 64..16383 to a narrow texture.
@@ -1567,6 +1580,22 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   ElseIf *sampled\format = #VK_FORMAT_D16_UNORM
     k = (#V3D_TEXFMT_R16 << 4) | (2 << 12) | (1 << 21)
   EndIf
+  Select *sampled\format
+    Case #VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK
+      k=(#V3D_TEXFMT_ETC2_RGB8<<4) | (2<<12) | (3<<15) | (4<<18) | (1<<21)
+    Case #VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK
+      k=(#V3D_TEXFMT_ETC2_RGB8_A1<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
+    Case #VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
+      k=(#V3D_TEXFMT_ETC2_RGBA8<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
+    Case #VK_FORMAT_EAC_R11_UNORM_BLOCK
+      k=(#V3D_TEXFMT_EAC_R11<<4) | (2<<12) | (1<<21)
+    Case #VK_FORMAT_EAC_R11_SNORM_BLOCK
+      k=(#V3D_TEXFMT_EAC_SIGNED_R11<<4) | (2<<12) | (1<<21)
+    Case #VK_FORMAT_EAC_R11G11_UNORM_BLOCK
+      k=(#V3D_TEXFMT_EAC_RG11<<4) | (2<<12) | (3<<15) | (1<<21)
+    Case #VK_FORMAT_EAC_R11G11_SNORM_BLOCK
+      k=(#V3D_TEXFMT_EAC_SIGNED_RG11<<4) | (2<<12) | (3<<15) | (1<<21)
+  EndSelect
   If *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
     ; V3D 4.2 Texture Shader State: Extended is bit 107 (word 3,
     ; bit 11), Level 0 is strictly UIF is bit 134 (word 4, bit 6).
@@ -1578,7 +1607,9 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   ; Texture levels are absolute within the image. Sampler LOD is relative
   ; to the view base, with the two clamps packed as unsigned 4.8 values.
   avkqPoke32(textureBase + 12, k | (*sampled\maxMip << 24) | (*sampled\baseMip << 28))
-  k = $80 | (*sampled\minLod << 8) | (*sampled\maxLod << 20)
+  k = (*sampled\minLod << 8) | (*sampled\maxLod << 20)
+  ; The sampler's sRGB disable bit must agree with the texture packet.
+  If srgb=0 : k=k | $80 : EndIf
   If *sampled\mipFilter=#VK_SAMPLER_MIPMAP_MODE_NEAREST : k=k | 4 : EndIf
   If *sampled\magFilter = #VK_FILTER_NEAREST : k = k | 1 : EndIf
   If *sampled\minFilter = #VK_FILTER_NEAREST : k = k | 2 : EndIf

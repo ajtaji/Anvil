@@ -412,9 +412,22 @@ EndProcedure
 ; vkGetPhysicalDeviceImageFormatProperties.  The public create path keeps its
 ; more specific diagnostic sentences, then must still pass this closed answer;
 ; the query cannot drift into advertising a combination creation refuses.
+Procedure.i avkEtc2Available()
+  CompilerIf #PMF_CHIP = 2711
+    Define required.i=#ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_IMAGE_BLIT
+    If (avkBackendCaps() & required)=required
+      ProcedureReturn Bool(avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL)>0)
+    EndIf
+  CompilerEndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkImageBlitFeatures(format.i)
   Define caps.i=avkBackendCaps()
   If (caps & #ANVIL_VK_CAP_IMAGE_BLIT)=0 : ProcedureReturn 0 : EndIf
+  If avkEtc2BlockBytes(format) And avkEtc2Available()
+    ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+  EndIf
   Select avkImageStorageFormat(format)
     Case #VK_FORMAT_R8G8B8A8_UNORM, #VK_FORMAT_B8G8R8A8_UNORM
       ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
@@ -480,7 +493,7 @@ Procedure.i avkD16Sampled(format.i,tiling.i)
 EndProcedure
 
 Procedure.i avkSampledImageLayout(format.i,layout.i)
-  If layout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL Or (format=#VK_FORMAT_D32_SFLOAT And layout=#VK_IMAGE_LAYOUT_GENERAL) : ProcedureReturn 1 : EndIf
+  If layout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL Or ((format=#VK_FORMAT_D32_SFLOAT Or avkEtc2BlockBytes(format)) And layout=#VK_IMAGE_LAYOUT_GENERAL) : ProcedureReturn 1 : EndIf
   ProcedureReturn Bool(format=#VK_FORMAT_D16_UNORM And (layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL Or layout=#VK_IMAGE_LAYOUT_GENERAL))
 EndProcedure
 
@@ -537,6 +550,11 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If avkEtc2BlockBytes(format)
+    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or usage=0 Or (usage & (~(#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT)))
+      ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+    EndIf
+  EndIf
   If avkPackedUfloat(format) And tiling<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage & #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
     usage=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
@@ -743,8 +761,9 @@ Procedure.i avkMipLevelCount(width.i,height.i)
   ProcedureReturn count
 EndProcedure
 
-Procedure.i avkMipImageUsage(type.i,tiling.i,usage.i)
-  If type<>#VK_IMAGE_TYPE_2D Or tiling<>#VK_IMAGE_TILING_OPTIMAL Or (usage & #VK_IMAGE_USAGE_SAMPLED_BIT)=0 : ProcedureReturn 0 : EndIf
+Procedure.i avkMipImageUsage(type.i,tiling.i,usage.i,format.i)
+  If type<>#VK_IMAGE_TYPE_2D Or tiling<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn 0 : EndIf
+  If (usage & #VK_IMAGE_USAGE_SAMPLED_BIT)=0 And avkEtc2BlockBytes(format)=0 : ProcedureReturn 0 : EndIf
   ProcedureReturn Bool((usage & (~(#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT)))=0)
 EndProcedure
 
@@ -758,6 +777,7 @@ Procedure.i avkNativeSamplerLod()
 EndProcedure
 
 Procedure.i avkImageLayerLimit(format.i,usage.i)
+  If avkEtc2BlockBytes(format) And (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_ARRAY) : ProcedureReturn #ANVIL_VK_MAX_COLOR_LAYERS : EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_ARRAY)=0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))
     ProcedureReturn 1
   EndIf
@@ -793,6 +813,9 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkEtc2BlockBytes(format) And avkDevEtc2[d]=#VK_FALSE
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"ETC2 and EAC images require the textureCompressionETC2 device feature.")
+  EndIf
   If avkImageFormatAvailable(format)=0
     avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The active backend does not implement this image format.")
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
@@ -836,7 +859,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The mip count exceeds the complete chain for the image extent.")
   EndIf
   If mips>1
-    If samples<>#VK_SAMPLE_COUNT_1_BIT Or avkMipImageUsage(imageType,tiling,usage)=0
+    If samples<>#VK_SAMPLE_COUNT_1_BIT Or avkMipImageUsage(imageType,tiling,usage,format)=0
       ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image usage combination does not support a mip chain.")
     EndIf
     planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN

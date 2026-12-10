@@ -1,0 +1,81 @@
+Writing test log into /mnt/c/Users/rajta/Documents/Codex/2026-12-03/work-on-anvil-for-the-raspberry/outputs/dec10-etc2-stock-texture-srgb/results.qpa
+dEQP Core git-30a3335775b189e11279bd7bf3442e03be4e101b (0x30a33357) starting..
+  target implementation = 'Default'
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8_unorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8_srgb_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a1_unorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a1_srgb_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a8_unorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a8_srgb_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11_unorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11_snorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11g11_unorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11g11_snorm_block_2d_pot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8_unorm_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8_srgb_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a1_unorm_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a1_srgb_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a8_unorm_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.etc2_r8g8b8a8_srgb_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11_unorm_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11_snorm_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11g11_unorm_block_2d_npot'..
+  Pass (Pass)
+
+Test case 'dEQP-VK.texture.compressed.eac_r11g11_snorm_block_2d_npot'..
+  Pass (Pass)
+Anvil live query totals: 5921 requests, 0 format queries
+Anvil allocation calls: 140 allocations, 140 frees
+Anvil sampler calls: 20 creates, 20 destroys
+Anvil buffer calls: 100 creates, 100 destroys, 100 requirements, 100 binds
+Anvil compute calls: 40 shader modules, 0 pipelines, 0 indirect commands, 60 submits, 60 fence waits
+Anvil graphics pipeline creation: 20 submitted, 20 successful
+Anvil image calls: 20 uploads, 0 blits, 0 blit regions, 20 readbacks
+Anvil V3D frame completions: 40 bin, 40 render
+Anvil board image totals: 20 uploads, 0 blits, 0 regions, 20 readbacks, 60 submits, 0 CSD completions
+Anvil mapping calls: 100 maps, 100 unmaps, 2636 reads, 254 writes, 80 flushes, 20 invalidations
+
+DONE!
+
+Test run totals:
+  Passed:        20/20 (100.0%)
+  Failed:        0/20 (0.0%)
+  Not supported: 0/20 (0.0%)
+  Warnings:      0/20 (0.0%)

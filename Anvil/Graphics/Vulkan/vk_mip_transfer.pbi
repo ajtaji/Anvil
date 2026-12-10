@@ -8,7 +8,14 @@ Procedure.i avkMipTransferLayer(*sub.VkImageSubresourceLayers,*pos.VkOffset3D,*s
   If level>=avkImgLevels[img] Or layer>=avkImgLayers[img] Or count<1 Or count>avkImgLayers[img]-layer : ProcedureReturn 0 : EndIf
   If *sub\aspectMask<>avkImageAspect(avkImgFormat[img]) Or *pos\z<>0 Or *size\depth<>1 : ProcedureReturn 0 : EndIf
   If *pos\x<0 Or *pos\y<0 Or *size\width<1 Or *size\height<1 : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool(*pos\x<=avkMipDimension(avkImgW[img],level)-*size\width And *pos\y<=avkMipDimension(avkImgH[img],level)-*size\height)
+  Define right.i=avkMipDimension(avkImgW[img],level),bottom.i=avkMipDimension(avkImgH[img],level)
+  If *pos\x>right-*size\width Or *pos\y>bottom-*size\height : ProcedureReturn 0 : EndIf
+  If avkEtc2BlockBytes(avkImgFormat[img])
+    If ((*pos\x | *pos\y) & 3) Or ((*size\width & 3) And *pos\x+*size\width<>right) Or ((*size\height & 3) And *pos\y+*size\height<>bottom)
+      ProcedureReturn 0
+    EndIf
+  EndIf
+  ProcedureReturn 1
 EndProcedure
 
 Procedure.i avkMipTransferSurface(index.i,*surface.AnvilVkColorCopySurface)
@@ -24,14 +31,14 @@ Procedure.i avkMipTransferResolve(c.i,o.i)
   Define *p.AnvilVkBackendColorCopy=@avkOpMipTransfer[o], span.i
   Define copy.AnvilVkBackendImageCopy, d.i=avkPoolDev[avkCmdPool[c]]
   If *p\kind=#ANVIL_VK_MIP_UPLOAD
-    span=(*p\height-1)* *p\source\pitch+*p\width*4
+    span=(*p\height-1)* *p\source\pitch+*p\width* *p\blockBytes
     If avkTransferBufferResolve(avkOpBuffer[o],d,#VK_BUFFER_USAGE_TRANSFER_SRC_BIT,avkOpBufferOffset[o],span,@*p\source\base)=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
     *p\source\bytes=span
   ElseIf *p\kind<>#ANVIL_VK_MIP_CLEAR
     If avkMipTransferSurface(avkRefIndex(c,avkOpRef[o]),@*p\source)=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   EndIf
   If *p\kind=#ANVIL_VK_MIP_READBACK
-    span=(*p\height-1)* *p\destination\pitch+*p\width*4
+    span=(*p\height-1)* *p\destination\pitch+*p\width* *p\blockBytes
     If avkTransferBufferResolve(avkOpBuffer[o],d,#VK_BUFFER_USAGE_TRANSFER_DST_BIT,avkOpBufferOffset[o],span,@*p\destination\base)=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
     *p\destination\bytes=span
   Else
@@ -52,16 +59,21 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
   Define src.i=avkImgSlot(srcImage),dst.i=avkImgSlot(dstImage),d.i=avkPoolDev[avkCmdPool[c]]
   Define *srcSub.VkImageSubresourceLayers,*dstSub.VkImageSubresourceLayers,*size.VkExtent3D
   Define *srcPos.VkOffset3D,*dstPos.VkOffset3D,*r.VkBufferImageCopy,*im.VkImageCopy,*p.AnvilVkBackendColorCopy
-  Define i.i,layer.i,layerCount.i,ref.i,op.i,pitch.i,imageHeight.i
+  Define i.i,layer.i,layerCount.i,ref.i,op.i,pitch.i,imageHeight.i,layerStride.i
+  Define blockExtent.i=1,blockBytes.i=4,srcBlock.i=avkEtc2BlockBytes(avkImgFormat[src]),dstBlock.i=avkEtc2BlockBytes(avkImgFormat[dst])
+  If srcBlock Or dstBlock
+    blockExtent=4 : blockBytes=srcBlock | dstBlock
+  EndIf
   If kind<>#ANVIL_VK_MIP_UPLOAD
-    If src=0 Or avkImgDev[src]<>d Or avkImgBound[src]=0 Or avkImgSamples[src]<>#VK_SAMPLE_COUNT_1_BIT Or avkImageTexelBytes(avkImgFormat[src])<>4 Or (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If src=0 Or avkImgDev[src]<>d Or avkImgBound[src]=0 Or avkImgSamples[src]<>#VK_SAMPLE_COUNT_1_BIT Or (srcBlock=0 And avkImageTexelBytes(avkImgFormat[src])<>4) Or (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   EndIf
   If kind<>#ANVIL_VK_MIP_READBACK
-    If dst=0 Or avkImgDev[dst]<>d Or avkImgBound[dst]=0 Or avkImgSamples[dst]<>#VK_SAMPLE_COUNT_1_BIT Or avkImageTexelBytes(avkImgFormat[dst])<>4 Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If dst=0 Or avkImgDev[dst]<>d Or avkImgBound[dst]=0 Or avkImgSamples[dst]<>#VK_SAMPLE_COUNT_1_BIT Or (dstBlock=0 And avkImageTexelBytes(avkImgFormat[dst])<>4) Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   EndIf
   If kind=#ANVIL_VK_MIP_IMAGE_COPY
+    If srcBlock<>dstBlock : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If (avkImageAspect(avkImgFormat[src])<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[dst])<>#VK_IMAGE_ASPECT_COLOR_BIT) And avkImgFormat[src]<>avkImgFormat[dst]
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
@@ -75,14 +87,21 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
       If layerCount<>avkU32(@*dstSub\layerCount) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     Else
       *r=*regions+i*SizeOf(VkBufferImageCopy) : *size=@*r\imageExtent
-      If *r\bufferOffset<0 Or (*r\bufferOffset & 3) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      pitch=avkU32(@*r\bufferRowLength)
+      If *r\bufferOffset<0 Or (*r\bufferOffset & (blockBytes-1)) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      pitch=avkU32(@*r\bufferRowLength) : imageHeight=avkU32(@*r\bufferImageHeight)
+      If (pitch | imageHeight) & (blockExtent-1) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       If pitch=0 : pitch=*size\width : EndIf
-      imageHeight=avkU32(@*r\bufferImageHeight)
       If imageHeight=0 : imageHeight=*size\height : EndIf
       If pitch<*size\width Or imageHeight<*size\height Or pitch>$3FFFFFFF : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      pitch=pitch*4
+      pitch=((pitch+blockExtent-1)/blockExtent)*blockBytes
+      imageHeight=(imageHeight+blockExtent-1)/blockExtent
+      layerStride=0
       layerCount=avkU32(@*r\imageSubresource\layerCount)
+      If layerCount>1
+        Define bufferSize.i=avkBufSize[avkBufSlot(buffer)]
+        If *r\bufferOffset>=bufferSize Or imageHeight>(bufferSize-1-*r\bufferOffset)/(layerCount-1)/pitch : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        layerStride=pitch*imageHeight
+      EndIf
       If kind=#ANVIL_VK_MIP_UPLOAD
         *dstSub=@*r\imageSubresource : *dstPos=@*r\imageOffset
       Else
@@ -98,19 +117,20 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
     For layer=0 To layerCount-1
       op=avkOpAppend(c,#ANVIL_VK_OP_MIP_TRANSFER)
       If op=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-      *p=@avkOpMipTransfer[op] : *p\kind=kind : *p\width=*size\width : *p\height=*size\height
+      *p=@avkOpMipTransfer[op] : *p\kind=kind : *p\blockBytes=blockBytes
+      *p\width=(*size\width+blockExtent-1)/blockExtent : *p\height=(*size\height+blockExtent-1)/blockExtent
       If *srcSub
         ref=avkMipTransferRef(c,srcImage,src,*srcSub,layer,srcLayout)
         If ref<0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
-        avkOpRef[op]=ref : *p\source\x=*srcPos\x : *p\source\y=*srcPos\y
+        avkOpRef[op]=ref : *p\source\x=*srcPos\x/blockExtent : *p\source\y=*srcPos\y/blockExtent
       EndIf
       If *dstSub
         ref=avkMipTransferRef(c,dstImage,dst,*dstSub,layer,dstLayout)
         If ref<0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
-        avkOpDstRef[op]=ref : *p\destination\x=*dstPos\x : *p\destination\y=*dstPos\y
+        avkOpDstRef[op]=ref : *p\destination\x=*dstPos\x/blockExtent : *p\destination\y=*dstPos\y/blockExtent
       EndIf
       If kind<>#ANVIL_VK_MIP_IMAGE_COPY
-        avkOpBuffer[op]=buffer : avkOpBufferOffset[op]=*r\bufferOffset+layer*pitch*imageHeight
+        avkOpBuffer[op]=buffer : avkOpBufferOffset[op]=*r\bufferOffset+layer*layerStride
         If kind=#ANVIL_VK_MIP_UPLOAD
           *p\source\pitch=pitch : *p\source\layout=0 : *p\source\x=0 : *p\source\y=0
         Else
@@ -154,7 +174,7 @@ Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,color.i,count.i,*ra
           avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The clear exhausted command storage.") : ProcedureReturn
         EndIf
         avkOpDstRef[op]=k
-        *p=@avkOpMipTransfer[op] : *p\kind=#ANVIL_VK_MIP_CLEAR : *p\color=color
+        *p=@avkOpMipTransfer[op] : *p\kind=#ANVIL_VK_MIP_CLEAR : *p\color=color : *p\blockBytes=4
         *p\width=avkMipDimension(avkImgW[img],level) : *p\height=avkMipDimension(avkImgH[img],level)
         *p\destination\x=0 : *p\destination\y=0
       Next

@@ -1,0 +1,126 @@
+PROOF ETC2/EAC format 147 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 147 filter 0 mip 0 trial 0 decoded ff24468a in 256 pixels
+PROOF format 147 filter 0 mip 0 trial 1 decoded ff24468a in 256 pixels
+PROOF format 147 filter 0 mip 0 blit decoded ff24468a in 256 pixels
+PROOF ETC2/EAC format 147 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 147 filter 1 mip 0 trial 0 decoded ff24468a in 256 pixels
+PROOF format 147 filter 1 mip 0 trial 1 decoded ff24468a in 256 pixels
+PROOF format 147 filter 1 mip 0 blit decoded ff24468a in 256 pixels
+PROOF ETC2/EAC format 148 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 148 filter 0 mip 0 trial 0 decoded ff041041 in 256 pixels
+PROOF format 148 filter 0 mip 0 trial 1 decoded ff041041 in 256 pixels
+PROOF format 148 filter 0 mip 0 blit decoded ff041041 in 256 pixels
+PROOF ETC2/EAC format 148 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 148 filter 1 mip 0 trial 0 decoded ff041041 in 256 pixels
+PROOF format 148 filter 1 mip 0 trial 1 decoded ff041041 in 256 pixels
+PROOF format 148 filter 1 mip 0 blit decoded ff041041 in 256 pixels
+PROOF ETC2/EAC format 149 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 149 filter 0 mip 0 trial 0 decoded ff23448e in 256 pixels
+PROOF format 149 filter 0 mip 0 trial 1 decoded ff23448e in 256 pixels
+PROOF format 149 filter 0 mip 0 blit decoded ff23448e in 256 pixels
+PROOF ETC2/EAC format 149 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 149 filter 1 mip 0 trial 0 decoded ff23448e in 256 pixels
+PROOF format 149 filter 1 mip 0 trial 1 decoded ff23448e in 256 pixels
+PROOF format 149 filter 1 mip 0 blit decoded ff23448e in 256 pixels
+PROOF ETC2/EAC format 150 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 150 filter 0 mip 0 trial 0 decoded ff040f45 in 256 pixels
+PROOF format 150 filter 0 mip 0 trial 1 decoded ff040f45 in 256 pixels
+PROOF format 150 filter 0 mip 0 blit decoded ff040f45 in 256 pixels
+PROOF ETC2/EAC format 150 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 150 filter 1 mip 0 trial 0 decoded ff040f45 in 256 pixels
+PROOF format 150 filter 1 mip 0 trial 1 decoded ff040f45 in 256 pixels
+PROOF format 150 filter 1 mip 0 blit decoded ff040f45 in 256 pixels
+PROOF ETC2/EAC format 151 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 151 filter 0 mip 0 trial 0 decoded 8024468a in 256 pixels
+PROOF format 151 filter 0 mip 0 trial 1 decoded 8024468a in 256 pixels
+PROOF format 151 filter 0 mip 0 blit decoded 8024468a in 256 pixels
+PROOF ETC2/EAC format 151 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 151 filter 1 mip 0 trial 0 decoded 8024468a in 256 pixels
+PROOF format 151 filter 1 mip 0 trial 1 decoded 8024468a in 256 pixels
+PROOF format 151 filter 1 mip 0 blit decoded 8024468a in 256 pixels
+PROOF ETC2/EAC format 152 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 152 filter 0 mip 0 trial 0 decoded 80041041 in 256 pixels
+PROOF format 152 filter 0 mip 0 trial 1 decoded 80041041 in 256 pixels
+PROOF format 152 filter 0 mip 0 blit decoded 80041041 in 256 pixels
+PROOF ETC2/EAC format 152 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 152 filter 1 mip 0 trial 0 decoded 80041041 in 256 pixels
+PROOF format 152 filter 1 mip 0 trial 1 decoded 80041041 in 256 pixels
+PROOF format 152 filter 1 mip 0 blit decoded 80041041 in 256 pixels
+PROOF ETC2/EAC format 153 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 153 filter 0 mip 0 trial 0 decoded ff000080 in 256 pixels
+PROOF format 153 filter 0 mip 0 trial 1 decoded ff000080 in 256 pixels
+PROOF format 153 filter 0 mip 0 blit decoded ff000080 in 256 pixels
+PROOF ETC2/EAC format 153 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 153 filter 1 mip 0 trial 0 decoded ff000080 in 256 pixels
+PROOF format 153 filter 1 mip 0 trial 1 decoded ff000080 in 256 pixels
+PROOF format 153 filter 1 mip 0 blit decoded ff000080 in 256 pixels
+PROOF ETC2/EAC format 154 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 154 filter 0 mip 0 trial 0 decoded ff00007f in 256 pixels
+PROOF format 154 filter 0 mip 0 trial 1 decoded ff00007f in 256 pixels
+PROOF format 154 filter 0 mip 0 blit decoded ff00007f in 256 pixels
+PROOF ETC2/EAC format 154 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 154 filter 1 mip 0 trial 0 decoded ff00007f in 256 pixels
+PROOF format 154 filter 1 mip 0 trial 1 decoded ff00007f in 256 pixels
+PROOF format 154 filter 1 mip 0 blit decoded ff00007f in 256 pixels
+PROOF ETC2/EAC format 155 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 155 filter 0 mip 0 trial 0 decoded ff004080 in 256 pixels
+PROOF format 155 filter 0 mip 0 trial 1 decoded ff004080 in 256 pixels
+PROOF format 155 filter 0 mip 0 blit decoded ff004080 in 256 pixels
+PROOF ETC2/EAC format 155 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 155 filter 1 mip 0 trial 0 decoded ff004080 in 256 pixels
+PROOF format 155 filter 1 mip 0 trial 1 decoded ff004080 in 256 pixels
+PROOF format 155 filter 1 mip 0 blit decoded ff004080 in 256 pixels
+PROOF ETC2/EAC format 156 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 156 filter 0 mip 0 trial 0 decoded ff00007f in 256 pixels
+PROOF format 156 filter 0 mip 0 trial 1 decoded ff00007f in 256 pixels
+PROOF format 156 filter 0 mip 0 blit decoded ff00007f in 256 pixels
+PROOF ETC2/EAC format 156 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 156 filter 1 mip 0 trial 0 decoded ff00007f in 256 pixels
+PROOF format 156 filter 1 mip 0 trial 1 decoded ff00007f in 256 pixels
+PROOF format 156 filter 1 mip 0 blit decoded ff00007f in 256 pixels
+PROOF ETC2/EAC format 147 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 32 bytes across 1 layer(s), with padding and guards intact
+PROOF format 147 filter 1 mip 2 trial 0 decoded ff24468a in 256 pixels
+PROOF format 147 filter 1 mip 2 trial 1 decoded ff24468a in 256 pixels
+PROOF format 147 filter 1 mip 2 blit decoded ff24468a in 256 pixels
+PROOF ETC2/EAC format 151 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 151 filter 1 mip 2 trial 0 decoded 8024468a in 256 pixels
+PROOF format 151 filter 1 mip 2 trial 1 decoded 8024468a in 256 pixels
+PROOF format 151 filter 1 mip 2 blit decoded 8024468a in 256 pixels
+PROOF ETC2/EAC format 147 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 2 layer(s), with padding and guards intact
+PROOF format 147 filter 1 mip 0 trial 0 decoded ff24468a in 256 pixels
+PROOF format 147 filter 1 mip 0 trial 1 decoded ff24468a in 256 pixels
+PROOF format 147 filter 1 mip 0 trial 2 decoded ff244668 in 256 pixels
+PROOF format 147 filter 0 mip 0 blit decoded ff24468a in 256 pixels
+Anvil live query totals: 4414 requests, 23 format queries
+Anvil allocation calls: 138 allocations, 138 frees
+Anvil sampler calls: 23 creates, 23 destroys
+Anvil buffer calls: 69 creates, 69 destroys, 69 requirements, 69 binds
+Anvil compute calls: 46 shader modules, 0 pipelines, 0 indirect commands, 116 submits, 116 fence waits
+Anvil graphics pipeline creation: 23 submitted, 23 successful
+Anvil image calls: 23 uploads, 23 blits, 23 blit regions, 93 readbacks
+Anvil V3D frame completions: 47 bin, 47 render
+Anvil board image totals: 23 uploads, 23 blits, 23 regions, 93 readbacks, 116 submits, 23 CSD completions
+Anvil mapping calls: 69 maps, 69 unmaps, 278 reads, 463 writes, 116 flushes, 93 invalidations

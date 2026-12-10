@@ -483,6 +483,7 @@ Structure AnvilVkBackendColorCopy Align #PB_Structure_AlignC
   width.i
   height.i
   color.i
+  blockBytes.i
 EndStructure
 
 Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
@@ -597,6 +598,16 @@ EndStructure
 #ANVIL_VK_RENDER_OP_DRAW = 0
 #ANVIL_VK_RENDER_OP_CLEAR_RECT = 1
 #ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT = 2
+
+Procedure.i avkEtc2BlockBytes(format.i)
+  Select format
+    Case #VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK To #VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK, #VK_FORMAT_EAC_R11_UNORM_BLOCK, #VK_FORMAT_EAC_R11_SNORM_BLOCK
+      ProcedureReturn 8
+    Case #VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK, #VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK, #VK_FORMAT_EAC_R11G11_UNORM_BLOCK, #VK_FORMAT_EAC_R11G11_SNORM_BLOCK
+      ProcedureReturn 16
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
 
 Procedure.i avkPackedDepthFormat(format.i)
   ProcedureReturn Bool(format=#VK_FORMAT_D24_UNORM_S8_UINT Or format=#VK_FORMAT_X8_D24_UNORM_PACK32)
@@ -900,6 +911,7 @@ Global Dim avkDevLive.a[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevGen.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevPhys.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevRobustBuffers.a[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkDevEtc2.a[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevSamplerCount.u[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkQueueLive.a[#ANVIL_VK_MAX_QUEUES + 1]
 Global Dim avkQueueGen.i[#ANVIL_VK_MAX_QUEUES + 1]
@@ -1292,7 +1304,7 @@ Procedure.i AnvilVkDeviceCreate(physical.i, *out)
   avkDevGen[s] = avkNextGen(avkDevGen[s])
   avkDevLive[s] = 1
   avkDevPhys[s] = p
-  avkDevRobustBuffers[s] = #VK_FALSE
+  avkDevRobustBuffers[s] = #VK_FALSE : avkDevEtc2[s] = #VK_FALSE
   avkQueueGen[q] = avkNextGen(avkQueueGen[q])
   avkQueueLive[q] = 1
   avkQueueDev[q] = s

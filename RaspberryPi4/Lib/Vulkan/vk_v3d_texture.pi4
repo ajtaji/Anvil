@@ -385,6 +385,18 @@ Procedure.i AnvilVkV3dTextureTiledConvert(*copy.AvkV3dTextureTiledCopy, *plan.Av
   ProcedureReturn V3dTfuWait(*copy\timeoutUs)
 EndProcedure
 
+; A V3D utile is 64 bytes. Coordinates are texels for ordinary formats
+; and 4x4 blocks for ETC2 and EAC.
+Procedure.i avkV3dUtileWidth(blockBytes.i)
+  If blockBytes=16 : ProcedureReturn 2 : EndIf
+  ProcedureReturn 4
+EndProcedure
+
+Procedure.i avkV3dUtileHeight(blockBytes.i)
+  If blockBytes=4 : ProcedureReturn 4 : EndIf
+  ProcedureReturn 2
+EndProcedure
+
 ; A UIF_NO_XOR surface is arranged in columns of four 8x8 UIF blocks.
 ; Each block has four 4x4, 64-byte utiles in row-major order. Addressing
 ; one utile at a time lets the DMA controller scatter tiled rows into raster

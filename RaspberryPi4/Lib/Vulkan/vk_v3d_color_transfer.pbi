@@ -2,40 +2,42 @@
 
 ; A rectangle can cross any of the proven V3D 4.2 tile modes. In UIF XOR,
 ; every odd four-block column swaps the two sixteen-block-row halves.
-Procedure.i avkV3dColorOffset(*s.AnvilVkColorCopySurface,x.i,y.i)
-  Define utileByte.i=((y & 3)*4+(x & 3))*4
-  Define blockByte.i=((x & 4)*16)+((y & 4)*32)+utileByte
+Procedure.i avkV3dColorOffset(*s.AnvilVkColorCopySurface,x.i,y.i,blockBytes.i)
+  If *s\layout=0 : ProcedureReturn y* *s\pitch+x*blockBytes : EndIf
+  Define utileW.i=avkV3dUtileWidth(blockBytes),utileH.i=avkV3dUtileHeight(blockBytes)
+  Define utileByte.i=((y % utileH)*utileW+(x % utileW))*blockBytes
+  If *s\layout=#V3D_MEMFMT_LINEARTILE
+    ProcedureReturn (x/utileW+y/utileH)*64+utileByte
+  EndIf
+  Define bx.i=x/(2*utileW),by.i=y/(2*utileH)
+  Define blockByte.i=((x/utileW)%2)*64+((y/utileH)%2)*128+utileByte
   Select *s\layout
-    Case #V3D_MEMFMT_LINEARTILE
-      ProcedureReturn ((x >> 2)+(y >> 2))*64+utileByte
     Case #V3D_MEMFMT_UBLINEAR_1
-      ProcedureReturn (y >> 3)*256+blockByte
+      ProcedureReturn by*256+blockByte
     Case #V3D_MEMFMT_UBLINEAR_2
-      ProcedureReturn (((y >> 3)*2)+(x >> 3))*256+blockByte
-    Case #V3D_MEMFMT_UIF_XOR
-      If (x & 32) : y=y ! 128 : EndIf
-      ProcedureReturn AnvilVkV3dTextureUifOffset(x,y,*s\paddedHeight)
-    Case #V3D_MEMFMT_UIF_NO_XOR
-      ProcedureReturn AnvilVkV3dTextureUifOffset(x,y,*s\paddedHeight)
+      ProcedureReturn (by*2+bx)*256+blockByte
   EndSelect
-  ProcedureReturn y* *s\pitch+x*4
+  If *s\layout=#V3D_MEMFMT_UIF_XOR And (bx & 4) : by=by ! 16 : EndIf
+  ProcedureReturn ((bx/4)*(*s\paddedHeight/(2*utileH))*4+by*4+bx%4)*256+blockByte
 EndProcedure
 
-Procedure.i avkV3dColorSurfaceValid(*s.AnvilVkColorCopySurface,w.i,h.i)
-  If avkV3dCsdInside(*s\base,*s\bytes)=0 Or (*s\base & 3) : ProcedureReturn 0 : EndIf
+Procedure.i avkV3dColorSurfaceValid(*s.AnvilVkColorCopySurface,w.i,h.i,blockBytes.i)
+  If avkV3dCsdInside(*s\base,*s\bytes)=0 Or (*s\base & (blockBytes-1)) : ProcedureReturn 0 : EndIf
   If *s\x<0 Or *s\y<0 : ProcedureReturn 0 : EndIf
   If *s\layout=0
-    ProcedureReturn Bool(*s\pitch>=(*s\x+w)*4 And (*s\y+h-1)* *s\pitch+(*s\x+w)*4<=*s\bytes)
+    ProcedureReturn Bool(*s\pitch>=(*s\x+w)*blockBytes And (*s\y+h-1)* *s\pitch+(*s\x+w)*blockBytes<=*s\bytes)
   EndIf
   If *s\layout<#V3D_MEMFMT_LINEARTILE Or *s\layout>#V3D_MEMFMT_UIF_XOR Or *s\paddedHeight<*s\y+h : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool(*s\bytes / (*s\paddedHeight*4)>=*s\x+w)
+  ProcedureReturn Bool(*s\bytes / (*s\paddedHeight*blockBytes)>=*s\x+w)
 EndProcedure
 
 Procedure.i avkV3dColorCopyValidate(*p.AnvilVkBackendColorCopy)
+  Define blockBytes.i=*p\blockBytes
+  If blockBytes<>4 And blockBytes<>8 And blockBytes<>16 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If *p\width<1 Or *p\height<1 Or *p\width>#ANVIL_V3D_TEXTURE_MAX_DIM Or *p\height>#ANVIL_V3D_TEXTURE_MAX_DIM : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If avkV3dColorSurfaceValid(@*p\destination,*p\width,*p\height)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkV3dColorSurfaceValid(@*p\destination,*p\width,*p\height,blockBytes)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If *p\kind=#ANVIL_VK_MIP_CLEAR : ProcedureReturn #VK_SUCCESS : EndIf
-  If avkV3dColorSurfaceValid(@*p\source,*p\width,*p\height)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkV3dColorSurfaceValid(@*p\source,*p\width,*p\height,blockBytes)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   Define *src.AnvilVkColorCopySurface=@*p\source, *dst.AnvilVkColorCopySurface=@*p\destination
   If *src\base<*dst\base+*dst\bytes And *dst\base<*src\base+*src\bytes
     If *src\base<>*dst\base Or *src\layout<>*dst\layout Or *src\pitch<>*dst\pitch Or *src\paddedHeight<>*dst\paddedHeight : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -50,14 +52,16 @@ Procedure.i avkV3dColorCopySubmit(*p.AnvilVkBackendColorCopy)
     ProcedureReturn avkBackendSubmitBufferFill(*p\destination\base,*p\destination\bytes,*p\color)
   EndIf
   Define *src.AnvilVkColorCopySurface=@*p\source, *dst.AnvilVkColorCopySurface=@*p\destination
-  Define x.i,y.i,source.i,destination.i
+  Define x.i,y.i,source.i,destination.i,word.i,blockBytes.i=*p\blockBytes
   V3dCacheRange(*src\base,*src\bytes)
   V3dCacheRange(*dst\base,*dst\bytes)
   For y=0 To *p\height-1
     For x=0 To *p\width-1
-      source=*src\base+avkV3dColorOffset(*src,*src\x+x,*src\y+y)
-      destination=*dst\base+avkV3dColorOffset(*dst,*dst\x+x,*dst\y+y)
-      PokeL(destination,PeekL(source))
+      source=*src\base+avkV3dColorOffset(*src,*src\x+x,*src\y+y,blockBytes)
+      destination=*dst\base+avkV3dColorOffset(*dst,*dst\x+x,*dst\y+y,blockBytes)
+      For word=0 To blockBytes-4 Step 4
+        PokeL(destination+word,PeekL(source+word))
+      Next
     Next
   Next
   V3dCacheRange(*dst\base,*dst\bytes)

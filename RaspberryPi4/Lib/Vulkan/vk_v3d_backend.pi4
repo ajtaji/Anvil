@@ -322,10 +322,18 @@ Procedure.i avkBackendSampledMaxDimension2D(tiling.i)
   ProcedureReturn #ANVIL_V3D_TEXTURE_MAX_DIM
 EndProcedure
 
-Declare avkV3dColorMipPlan(width.i,height.i,levels.i,*levelPlans.AnvilVkBackendImagePlan)
+Declare avkV3dColorMipPlan(width.i,height.i,levels.i,blockExtent.i,blockBytes.i,*levelPlans.AnvilVkBackendImagePlan)
 
 Procedure.i avkV3dD16ShadowOffset(pitch.i,height.i)
   ProcedureReturn ((pitch*height+#ANVIL_V3D_TEXTURE_DEST_ALIGN-1)/#ANVIL_V3D_TEXTURE_DEST_ALIGN)*#ANVIL_V3D_TEXTURE_DEST_ALIGN
+EndProcedure
+
+Procedure avkV3dEtc2LevelZero(width.i,height.i,blockBytes.i,*plan.AnvilVkBackendImagePlan)
+  Define alignW.i=8*avkV3dUtileWidth(blockBytes),alignH.i=2*avkV3dUtileHeight(blockBytes)
+  *plan\paddedWidth=(((width+3)/4+alignW-1)/alignW)*alignW
+  *plan\paddedHeight=(((height+3)/4+alignH-1)/alignH)*alignH
+  *plan\bytes=*plan\paddedWidth* *plan\paddedHeight*blockBytes
+  *plan\backendLayout=#V3D_MEMFMT_UIF_NO_XOR
 EndProcedure
 
 Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, *plan.AnvilVkBackendImagePlan)
@@ -334,14 +342,15 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   If *plan = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   *plan\bytes = 0 : *plan\alignment = 0 : *plan\rowPitch = 0
   *plan\backendLayout = 0 : *plan\paddedWidth = 0 : *plan\paddedHeight = 0 : *plan\offset=0
-  Define mips.i
+  Define mips.i,blockBytes.i=avkEtc2BlockBytes(format)
   If usage & #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN
     usage=usage & (~#ANVIL_VK_IMAGE_PLAN_MIP_CHAIN)
     mips=*plan\mipLevels
-    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or (usage & #VK_IMAGE_USAGE_SAMPLED_BIT)=0 Or mips<2 Or mips>#ANVIL_VK_MAX_MIP_LEVELS Or mips>avkMipLevelCount(width,height) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-    If format<>#VK_FORMAT_R8G8B8A8_UNORM And format<>#VK_FORMAT_B8G8R8A8_UNORM And format<>#VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or mips<2 Or mips>#ANVIL_VK_MAX_MIP_LEVELS Or mips>avkMipLevelCount(width,height) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If avkMipImageUsage(#VK_IMAGE_TYPE_2D,tiling,usage,format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If format<>#VK_FORMAT_R8G8B8A8_UNORM And format<>#VK_FORMAT_B8G8R8A8_UNORM And format<>#VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 And blockBytes=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   EndIf
-  If format <> #VK_FORMAT_B8G8R8A8_UNORM And format <> #VK_FORMAT_R8G8B8A8_UNORM And format <> #VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 And avkR32Integer(format) = 0 And avkRgba8Integer(format) = 0 And format <> #VK_FORMAT_D16_UNORM And avkPackedDepthFormat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If format <> #VK_FORMAT_B8G8R8A8_UNORM And format <> #VK_FORMAT_R8G8B8A8_UNORM And format <> #VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 And avkR32Integer(format) = 0 And avkRgba8Integer(format) = 0 And format <> #VK_FORMAT_D16_UNORM And avkPackedDepthFormat(format)=0 And blockBytes=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkRgba8Integer(format) And (usage & (~(#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkR32Integer(format) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   Define limit.i=avkImageExtentLimit(tiling,usage)
@@ -354,6 +363,12 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
     width=width*2 : height=height*2
   EndIf
   *plan\alignment = avkBackendImageAlignment()
+  If blockBytes
+    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or usage=0 Or (usage & (~(#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    avkV3dEtc2LevelZero(width,height,blockBytes,*plan)
+    If mips : avkV3dColorMipPlan(width,height,mips,4,blockBytes,*plan) : EndIf
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   If avkPackedDepthFormat(format)
     If avkPackedDepthUsage(tiling,usage)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     *plan\rowPitch=(width*4+15) & (~15) : *plan\bytes=*plan\rowPitch*height
@@ -396,22 +411,24 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   *plan\backendLayout = vp\textureMemoryFormat
   *plan\paddedWidth = vp\paddedWidth
   *plan\paddedHeight = vp\paddedHeight
-  If mips : avkV3dColorMipPlan(width,height,mips,*plan) : EndIf
+  If mips : avkV3dColorMipPlan(width,height,mips,1,4,*plan) : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 ; V3D derives the addresses of the smaller levels from the strictly UIF
 ; level-zero base. Lower levels use the tile mode dictated by their padded
 ; dimensions, including power-of-two padding derived from level one.
-Procedure.i avkV3dMipPaddedExtent(extent.i)
+Procedure.i avkV3dMipPaddedExtent(extent.i,blockExtent.i)
   Define power.i=1
-  extent=avkMipDimension(extent,1)
+  extent=(avkMipDimension(extent,1)+blockExtent-1)/blockExtent
   While power<extent : power=power << 1 : Wend
-  ProcedureReturn power << 1
+  ProcedureReturn 2*power*blockExtent
 EndProcedure
 
-Procedure avkV3dColorMipPlan(width.i,height.i,levels.i,*levelPlans.AnvilVkBackendImagePlan)
-  Define potW.i=avkV3dMipPaddedExtent(width), potH.i=avkV3dMipPaddedExtent(height)
+Procedure avkV3dColorMipPlan(width.i,height.i,levels.i,blockExtent.i,blockBytes.i,*levelPlans.AnvilVkBackendImagePlan)
+  Define potW.i=avkV3dMipPaddedExtent(width,blockExtent),potH.i=avkV3dMipPaddedExtent(height,blockExtent)
+  Define utileW.i=avkV3dUtileWidth(blockBytes),utileH.i=avkV3dUtileHeight(blockBytes)
+  Define macroW.i=2*utileW,macroH.i=2*utileH,uifW.i=4*macroW
   Define level.i,w.i,h.i,rows.i,remainder.i,offset.i=0,shift.i
   Define *slice.AnvilVkBackendImagePlan
   For level=levels-1 To 1 Step -1
@@ -420,28 +437,29 @@ Procedure avkV3dColorMipPlan(width.i,height.i,levels.i,*levelPlans.AnvilVkBacken
     If level>=2
       w=avkMipDimension(potW,level) : h=avkMipDimension(potH,level)
     EndIf
-    If w<=4 Or h<=4
+    w=(w+blockExtent-1)/blockExtent : h=(h+blockExtent-1)/blockExtent
+    If w<=utileW Or h<=utileH
       *slice\backendLayout=#V3D_MEMFMT_LINEARTILE
-      w=(w+3) & (~3) : h=(h+3) & (~3)
-    ElseIf w<=16
-      w=(w+7) & (~7) : h=(h+7) & (~7)
+      w=((w+utileW-1)/utileW)*utileW : h=((h+utileH-1)/utileH)*utileH
+    ElseIf w<=2*macroW
+      w=((w+macroW-1)/macroW)*macroW : h=((h+macroH-1)/macroH)*macroH
       *slice\backendLayout=#V3D_MEMFMT_UBLINEAR_1
-      If w=16 : *slice\backendLayout=#V3D_MEMFMT_UBLINEAR_2 : EndIf
+      If w=2*macroW : *slice\backendLayout=#V3D_MEMFMT_UBLINEAR_2 : EndIf
     Else
-      w=(w+31) & (~31) : rows=(h+7)/8
+      w=((w+uifW-1)/uifW)*uifW : rows=(h+macroH-1)/macroH
       remainder=rows % 32
       If remainder>0 And remainder<6 And rows>=32
         rows=rows+6-remainder
       ElseIf remainder>26
         rows=rows+32-remainder
       EndIf
-      h=rows*8
+      h=rows*macroH
       *slice\backendLayout=#V3D_MEMFMT_UIF_NO_XOR
       If (rows % 32)=0 : *slice\backendLayout=#V3D_MEMFMT_UIF_XOR : EndIf
     EndIf
     *slice\paddedWidth=w : *slice\paddedHeight=h
-    *slice\bytes=w*h*4 : *slice\offset=offset : *slice\alignment=64 : *slice\rowPitch=0
-    If level=1 And w>32 And h>208
+    *slice\bytes=w*h*blockBytes : *slice\offset=offset : *slice\alignment=64 : *slice\rowPitch=0
+    If level=1 And w>uifW And h>26*macroH
       offset=offset+((*slice\bytes+4095) & (~4095))
     Else
       offset=offset+*slice\bytes
@@ -1929,6 +1947,12 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
       If *sampled\width <> 1 Or *sampled\height <> 1 Or *sampled\pitch <> 4 Or *sampled\bytes < 4
         ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
       EndIf
+    ElseIf avkEtc2BlockBytes(*sampled\format)>0
+      Define etcPlan.AnvilVkBackendImagePlan
+      avkV3dEtc2LevelZero(*sampled\width,*sampled\height,avkEtc2BlockBytes(*sampled\format),@etcPlan)
+      If *sampled\tiling<>#VK_IMAGE_TILING_OPTIMAL Or *sampled\backendLayout<>etcPlan\backendLayout Or *sampled\pitch<>0 Or *sampled\bytes<etcPlan\bytes Or *sampled\paddedWidth<>etcPlan\paddedWidth Or *sampled\paddedHeight<>etcPlan\paddedHeight
+        ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+      EndIf
     ElseIf *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
       If AnvilVkV3dTexturePlanBuild(*sampled\width, *sampled\height, *sampled\width * 4, @texturePlan) <> #ANVIL_V3D_TEXTURE_OK
         ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
@@ -1939,7 +1963,7 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
     Else
       ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
     EndIf
-    If *sampled\format <> #VK_FORMAT_B8G8R8A8_UNORM And *sampled\format <> #VK_FORMAT_R8G8B8A8_UNORM And *sampled\format <> #VK_FORMAT_R32_SFLOAT And avkPackedUfloat(*sampled\format)=0
+    If *sampled\format <> #VK_FORMAT_B8G8R8A8_UNORM And *sampled\format <> #VK_FORMAT_R8G8B8A8_UNORM And *sampled\format <> #VK_FORMAT_R32_SFLOAT And avkPackedUfloat(*sampled\format)=0 And avkEtc2BlockBytes(*sampled\format)=0
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
     If *sampled\bytes < 4 Or *sampled\bytes > avkV3dWindowBytes Or *sampled\base < avkV3dWindowBase Or *sampled\base > $FFFFFFFF Or (*sampled\base - avkV3dWindowBase) > (avkV3dWindowBytes - *sampled\bytes)

@@ -983,7 +983,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     ProcedureReturn
   EndIf
   s=avkImgSlot(dstImage)
-  If avkImgLevels[s]>1
+  If avkImgLevels[s]>1 Or avkEtc2BlockBytes(avkImgFormat[s])
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
   If avkPackedDepthFormat(avkImgFormat[s])
@@ -1470,7 +1470,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
-  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1
+  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkEtc2BlockBytes(avkImgFormat[src]) Or avkEtc2BlockBytes(avkImgFormat[dst])
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
   EndIf
   If src And dst
@@ -1830,7 +1830,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage)
-  If avkImgLevels[src]>1
+  If avkImgLevels[src]>1 Or avkEtc2BlockBytes(avkImgFormat[src])
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_READBACK,srcImage,srcLayout,0,0,dstBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
   If avkPackedDepthFormat(avkImgFormat[src])
@@ -2661,6 +2661,9 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
   If s = 0
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdClearColorImage was given a VkImage handle that is not live (Anvil code -20002, stale or foreign handle); the command buffer is now invalid and vkEndCommandBuffer will say so.")
     ProcedureReturn
+  EndIf
+  If avkEtc2BlockBytes(avkImgFormat[s])
+    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearColorImage requires an uncompressed color format.") : ProcedureReturn
   EndIf
   If avkImgDev[s] <> avkPoolDev[avkCmdPool[c]]
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdClearColorImage was given an image that belongs to a different VkDevice from the command buffer's pool (Anvil code -20003, wrong parent); every object in one command buffer must share one device.")
