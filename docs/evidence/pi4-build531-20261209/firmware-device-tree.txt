@@ -1,0 +1,25 @@
+--- 'md.l F8 4' answered on attempt 1 of 3 ---
+md.l F8 4
+
+000000F8: 2EFF1D00                            |....|
+
+Dumped 4 bytes, 000000F8 .. 000000FB, grouped as 32-bit values.
+
+  The count is in bytes whichever access width you choose; the suffix
+
+  selects true 8, 16 or 32-bit reads, not the amount. Type help for the rule.
+
+pmf>
+
+--- 'md 2EFF1D00 10' answered on attempt 1 of 3 ---
+md 2EFF1D00 10
+
+2EFF1D00: D0 0D FE ED 00 00 E2 3B 00 00 00 48 00 00 CD 90 |.......;...H....|
+
+Dumped 16 bytes, 2EFF1D00 .. 2EFF1D0F, grouped as 8-bit values.
+
+  The count is in bytes whichever access width you choose; the suffix
+
+  selects true 8, 16 or 32-bit reads, not the amount. Type help for the rule.
+
+pmf>

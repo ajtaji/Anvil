@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 531
+
+The boot-card readback and executing image matched the signed build.
+The restarted monitor still reports its firmware device tree and RAM
+staging region.
+[Boot verification](evidence/pi4-build531-20261209/)
+
 ## Pi 4 vertex attribute ranges
 
 The V3D backend accepts attributes that cross an element's stride. The

@@ -1,0 +1,21 @@
+--- 'load KERNEL8.IMG 00900000' answered on attempt 1 of 2 ---
+load KERNEL8.IMG 00900000
+
+Loaded 7260192 bytes into memory, filling 00900000 through 00FEC81F.
+
+  Its entry point is 00900000, which is where run will jump if you
+
+  type run with no address of your own.
+
+pmf>
+sha256sum 00900000 006EC820
+
+sha256sum over 7260192 bytes, 00900000 .. 00FEC81F ...
+
+The sha256sum is 915a3eee050218a45d6c50816515b864b331825f389833e6f8a0ddae7c71ee3c
+
+  sha256sum of the same bytes on any other machine gives the same digest, so a
+
+  match proves this range is byte-for-byte what that machine has.
+
+pmf>
