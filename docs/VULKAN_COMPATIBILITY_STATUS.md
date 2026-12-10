@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 raster subpixel precision
+
+The Pi 4 reports four bits of raster subpixel precision. Physical draws
+matched the expected coverage with triangle edges 1/32 pixel on either
+side of the sample centers, through static and dynamic viewport paths.
+[Physical evidence](evidence/pi4-raster-subpixel-20261210/)
+
 ## Pi 4 large sampled textures
 
 Optimal sampled textures with transfer usage report an image-format extent

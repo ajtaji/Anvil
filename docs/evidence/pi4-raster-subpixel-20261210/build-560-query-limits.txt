@@ -1,0 +1,46 @@
+limit Validation failed maxImageDimension1D not valid-limit type MIN - actual is 1280
+limit Validation failed maxImageDimension2D not valid-limit type MIN - actual is 1280
+limit Validation failed maxImageDimension3D not valid-limit type MIN - actual is 0
+limit Validation failed maxImageDimensionCube not valid-limit type MIN - actual is 0
+limit Validation failed maxUniformBufferRange not valid-limit type MIN - actual is 16
+limit Validation failed maxPushConstantsSize not valid-limit type MIN - actual is 16
+limit Validation failed maxBoundDescriptorSets not valid-limit type MIN - actual is 1
+limit Validation failed maxPerStageDescriptorSamplers not valid-limit type MIN - actual is 1
+limit Validation failed maxPerStageDescriptorUniformBuffers not valid-limit type MIN - actual is 1
+limit Validation failed maxPerStageDescriptorStorageBuffers not valid-limit type MIN - actual is 2
+limit Validation failed maxPerStageDescriptorSampledImages not valid-limit type MIN - actual is 1
+limit Validation failed maxPerStageDescriptorStorageImages not valid-limit type MIN - actual is 0
+limit Validation failed maxPerStageDescriptorInputAttachments not valid-limit type MIN - actual is 0
+limit Validation failed maxDescriptorSetSamplers not valid-limit type MIN - actual is 1
+limit Validation failed maxDescriptorSetUniformBuffers not valid-limit type MIN - actual is 1
+limit Validation failed maxDescriptorSetUniformBuffersDynamic not valid-limit type MIN - actual is 0
+limit Validation failed maxDescriptorSetStorageBuffers not valid-limit type MIN - actual is 2
+limit Validation failed maxDescriptorSetStorageBuffersDynamic not valid-limit type MIN - actual is 0
+limit Validation failed maxDescriptorSetSampledImages not valid-limit type MIN - actual is 1
+limit Validation failed maxDescriptorSetStorageImages not valid-limit type MIN - actual is 0
+limit Validation failed maxVertexInputAttributes not valid-limit type MIN - actual is 4
+limit Validation failed maxVertexInputBindings not valid-limit type MIN - actual is 4
+limit Validation failed maxVertexOutputComponents not valid-limit type MIN - actual is 0
+limit Validation failed maxFragmentInputComponents not valid-limit type MIN - actual is 0
+limit Validation failed maxFragmentOutputAttachments not valid-limit type MIN - actual is 1
+limit Validation failed maxFragmentCombinedOutputResources not valid-limit type MIN - actual is 0
+limit Validation failed maxComputeSharedMemorySize not valid-limit type MIN - actual is 0
+limit Validation failed maxComputeWorkGroupCount[1] not valid-limit type MIN - actual is 1
+limit Validation failed maxComputeWorkGroupCount[2] not valid-limit type MIN - actual is 1
+limit Validation failed maxComputeWorkGroupSize[1] not valid-limit type MIN - actual is 1
+limit Validation failed maxComputeWorkGroupSize[2] not valid-limit type MIN - actual is 1
+limit Validation failed subTexelPrecisionBits not valid-limit type MIN - actual is 0
+limit Validation failed mipmapPrecisionBits not valid-limit type MIN - actual is 0
+limit validation failed, maxSamplerLodBias not valid-limit type MIN - actual is 0
+limit validation failed, minTexelOffset not valid-limit type MAX actual is 0
+limit Validation failed maxTexelOffset not valid-limit type MIN - actual is 0
+limit Validation failed maxFramebufferWidth not valid-limit type MIN - actual is 1280
+limit Validation failed maxFramebufferHeight not valid-limit type MIN - actual is 1280
+limit Validation failed maxColorAttachments not valid-limit type MIN - actual is 1
+limit validation failed, sampledImageColorSampleCounts not valid-limit type bitmask actual is 1
+limit validation failed, sampledImageIntegerSampleCounts not valid-limit type bitmask actual is 0
+limit validation failed, sampledImageDepthSampleCounts not valid-limit type bitmask actual is 0
+limit validation failed, sampledImageStencilSampleCounts not valid-limit type bitmask actual is 0
+limit validation failed, storageImageSampleCounts not valid-limit type bitmask actual is 4294967296
+limit validation failed, pointSizeRange[0] not valid-limit type MIN - actual is 0
+limit validation failed, pointSizeRange[1] not valid-limit type MIN - actual is 0

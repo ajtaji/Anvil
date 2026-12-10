@@ -7,7 +7,7 @@ attachment usage limits the result to 1280Ã—1280. The device-wide image
 extent and framebuffer limits remain 1280.
 
 Whole-image color clears beyond the display geometry use Vulkan-owned V3D
-tile buffers. The public Vulkan proof clears an optimal RGBA8 texture,
+tile buffers. The public Vulkan proof clears an optimal BGRA8 texture,
 uploads 16 texels near its far edges, samples the clear and uploaded colors
 into a small framebuffer, and then reads the uploaded region directly. Each
 case checks 512 sampled pixels, 16 guards, 16 uploaded texels and 248

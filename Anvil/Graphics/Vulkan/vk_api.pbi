@@ -1090,6 +1090,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\maxComputeWorkGroupSize[2] = 1
     *pProperties\limits\maxComputeWorkGroupInvocations = #ANVIL_COMPUTE_MAX_LOCAL_X
   EndIf
+  If avkBackendCaps() & #ANVIL_VK_CAP_RASTER_SUBPIXEL_4
+    *pProperties\limits\subPixelPrecisionBits = 4
+  EndIf
   *pProperties\limits\maxViewports = 1
   Define viewportDimension.i = dimension
   Define largeViewportCaps.i = #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER
