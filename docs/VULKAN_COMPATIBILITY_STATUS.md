@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 zero-attachment rasterization
+
+Zero-attachment passes and framebuffers support 1× and 4× rasterization.
+The hardware proof verified the reported sample-count limit, framebuffer
+reuse across sample counts and a fixed pipeline sample mask. The upstream
+no-attachments case stops at the empty fragment shader.
+[Physical evidence](evidence/pi4-attachmentless-rasterization-20261209/)
+
 ## Pi 4 ordered depth transfers and framebuffer sample counts
 
 Single-sample D16, D24/S8 and X8/D24 clears, copies and draws share the

@@ -1,0 +1,6 @@
+Capture 180 repeated all three draws on a single framebuffer after reboot.
+PROOF attachmentless sample-count mask 5
+PROOF attachmentless 1 samples, mask 1, visible 256, empty 0
+PROOF attachmentless 4 samples, mask f, visible 1024, empty 0
+PROOF attachmentless 4 samples, mask 5, visible 512, empty 0
+Anvil V3D frame completions: 3 bin, 3 render

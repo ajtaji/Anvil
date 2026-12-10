@@ -1,0 +1,2 @@
+Capture 171 reached vkCreateRenderPass through the updated diagnostic transport.
+The build 556 driver returned -20001 for the zero-attachment render pass.

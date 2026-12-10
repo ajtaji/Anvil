@@ -51,11 +51,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
         const VkAllocationCallbacks *allocator, VkRenderPass *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO && !ci->pNext && !allocator &&
-            out && ci->attachmentCount >= 1 && ci->attachmentCount <= PASS_ATTACHMENT_MAX && ci->pAttachments && ci->subpassCount &&
-            ci->pSubpasses && (!ci->dependencyCount || ci->pDependencies), "unsupported render pass create info");
+            out && ci->attachmentCount <= PASS_ATTACHMENT_MAX && (!ci->attachmentCount || ci->pAttachments) &&
+            ci->subpassCount && ci->pSubpasses && (!ci->dependencyCount || ci->pDependencies), "unsupported render pass create info");
     if (ci->attachmentCount > 2 || ci->pSubpasses->colorAttachmentCount > 1)
         return create_color_target_pass(device, ci, out);
-    if (ci->subpassCount > 1 || ci->dependencyCount) {
+    if (!ci->attachmentCount || ci->subpassCount > 1 || ci->dependencyCount) {
         struct request req = {.operation = CREATE_SUBPASSES, .handle = TOKEN(device),
             .a = ci->attachmentCount, .b = ci->subpassCount, .c = ci->dependencyCount, .d = ci->flags};
         const size_t attachment_bytes = ci->attachmentCount * sizeof(VkAttachmentDescription);
@@ -63,7 +63,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
         size_t cursor = attachment_bytes;
         if (cursor + 28ull * ci->subpassCount + dependency_bytes > sizeof(req.data))
             return VK_ERROR_OUT_OF_HOST_MEMORY;
-        memcpy(req.data, ci->pAttachments, attachment_bytes);
+        if (attachment_bytes) memcpy(req.data, ci->pAttachments, attachment_bytes);
         for (uint32_t i = 0; i < ci->subpassCount; ++i) {
             const VkSubpassDescription *phase = &ci->pSubpasses[i];
             const VkAttachmentReference unused = {VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED};
@@ -120,8 +120,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFram
         const VkAllocationCallbacks *allocator, VkFramebuffer *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO && !ci->pNext &&
-            !allocator && out && ci->attachmentCount >= 1 && ci->attachmentCount <= PASS_ATTACHMENT_MAX && ci->pAttachments,
+            !allocator && out && ci->attachmentCount <= PASS_ATTACHMENT_MAX && (!ci->attachmentCount || ci->pAttachments),
             "unsupported framebuffer create info");
+    if (!ci->attachmentCount) {
+        uint64_t args[] = {ci->flags, TOKEN(ci->renderPass), ci->width, ci->height, ci->layers};
+        return compute_call(CREATE_FRAMEBUFFER, TOKEN(device), out, sizeof(*out), args, sizeof(args));
+    }
     uint64_t args[5 + PASS_ATTACHMENT_MAX] = {ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]),
                                               ci->width, ci->height, ci->layers};
     for (uint32_t i = 1; i < ci->attachmentCount; ++i)

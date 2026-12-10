@@ -279,6 +279,7 @@ Global Dim avkPipeScissorY.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeScissorW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeScissorH.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeSampleMask.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeRasterSamples.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDepthCompare.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDepthWrite.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeCullMode.i[#ANVIL_VK_MAX_PIPELINES+1]
@@ -1931,6 +1932,30 @@ Procedure.i avkDepthOnlyRenderPassCreate(device.i,*depth.VkAttachmentDescription
   ProcedureReturn rc
 EndProcedure
 
+; A subpass with no attachments takes its sample count from the draw pipeline.
+; The internal RT0 keeps the existing V3D target setup independent of this API shape.
+Procedure.i avkAttachmentlessRenderPassCreate(device.i,*sub.VkSubpassDescription,*out)
+  Define *depth.VkAttachmentReference=*sub\pDepthStencilAttachment
+  If *sub\colorAttachmentCount Or *sub\inputAttachmentCount Or *sub\preserveAttachmentCount
+    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+  EndIf
+  If *depth And *depth\attachment<>$FFFFFFFF : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  Define rt.VkAttachmentDescription, color.VkAttachmentReference, section.VkSubpassDescription
+  rt\format=#VK_FORMAT_B8G8R8A8_UNORM : rt\samples=#VK_SAMPLE_COUNT_1_BIT
+  rt\loadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : rt\storeOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
+  rt\finalLayout=#VK_IMAGE_LAYOUT_GENERAL
+  color\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+  section\flags=*sub\flags : section\pipelineBindPoint=*sub\pipelineBindPoint
+  section\colorAttachmentCount=1 : section\pColorAttachments=@color
+  Define rc.i=avkRenderPassCreateAttachments(device,1,@rt,@section,*out)
+  If rc=#VK_SUCCESS
+    Define rp.i=avkRpSlot(PeekI(*out))
+    avkRpSignature[rp]\format=0 : avkRpSignature[rp]\colorTargetCount=0
+    avkRpSignature[rp]\samples=0 : avkRpColors[rp]\targets[0]\attachment=-1
+  EndIf
+  ProcedureReturn rc
+EndProcedure
+
 ; Create a compatible preserving section after the source pass has stored.
 ; Layout and compatibility metadata remain owned by the render-pass layer.
 Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
@@ -1943,6 +1968,10 @@ Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
   If d=0 Or s=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkRpDev[s]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
   If avkRpSignature[s]\colorTargetCount>1 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If avkRpSignature[s]\samples=0
+    sub\flags=avkRpSignature[s]\subpassFlags
+    ProcedureReturn avkAttachmentlessRenderPassCreate(device,@sub,*out)
+  EndIf
   If avkRpColors[s]\targets[0]\attachment<0
     If avkRpDepthStore[s]<>#VK_ATTACHMENT_STORE_OP_STORE : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
     desc[0]\format=avkRpSignature[s]\depthFormat : desc[0]\flags=avkRpSignature[s]\depthFlags : desc[0]\samples=avkRpSignature[s]\samples
@@ -2226,7 +2255,9 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   If img = 0 Or img <> avkIvImgSlot[iv]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkCreateFramebuffer was given an image view whose image has since been destroyed or replaced (Anvil code -20004, stale image-view dependency); create a new view from the current live image first.")
   EndIf
-  If avkImgSamples[img]<>avkRpSignature[rp]\samples : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image sample count differs from the render pass.") : EndIf
+  If avkRpSignature[rp]\samples And avkImgSamples[img]<>avkRpSignature[rp]\samples
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image sample count differs from the render pass.")
+  EndIf
   If avkImgFormat[img] <> avkRpFormat[rp]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Framebuffer image format does not match the render pass attachment.")
   EndIf
@@ -2252,10 +2283,14 @@ Procedure avkReleaseFramebufferColor(device.i,view.i,image.i,memory.i)
   If memory : AnvilVkMemoryFree(device,memory) : EndIf
 EndProcedure
 
-Procedure.i avkDepthOnlyFramebufferCreate(device.i,rp.i,depth.i,width.i,height.i,layers.i,*out)
+Procedure.i avkPrivateColorFramebufferCreate(device.i,rp.i,depth.i,width.i,height.i,layers.i,*out)
   Define image.i,mem.i,view.i,rc.i
   PokeI(*out,0)
   Define samples.i=avkRpSignature[avkRpSlot(rp)]\samples,tiling.i=#VK_IMAGE_TILING_LINEAR
+  If samples=0
+    samples=#VK_SAMPLE_COUNT_1_BIT
+    If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X : samples=#VK_SAMPLE_COUNT_4_BIT : EndIf
+  EndIf
   If samples=#VK_SAMPLE_COUNT_4_BIT : tiling=#VK_IMAGE_TILING_OPTIMAL : EndIf
   rc=avkCreateImageSamples(device,width,height,#VK_FORMAT_B8G8R8A8_UNORM,tiling,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,#VK_IMAGE_LAYOUT_UNDEFINED,@image,samples,1,#VK_IMAGE_TYPE_2D)
   If rc=#VK_SUCCESS : rc=AnvilVkMemoryAllocate(device,AnvilVkImageSize(image),0,@mem) : EndIf
@@ -2279,7 +2314,7 @@ Procedure.i AnvilVkFramebufferTargetCheck(device.i, renderPass.i, framebuffer.i,
   If width < 1 Or height < 1 Or pitch < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   d = avkDevSlot(device) : rp = avkRpSlot(renderPass) : fb = avkFbSlot(framebuffer)
   If d = 0 Or rp = 0 Or fb = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkFbSignature[fb]\colorTargetCount>1 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  If avkFbSignature[fb]\colorTargetCount<>1 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkFbDepthView[fb] : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkFbDev[fb] <> d Or avkRpDev[rp] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
   If avkIvSlot(avkFbViewHandle[fb]) <> avkFbView[fb]
@@ -2499,7 +2534,14 @@ Procedure.i avkPipeCheckMultisample(*ms.VkPipelineMultisampleStateCreateInfo, sa
   If (*ms\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a VkPipelineMultisampleStateCreateInfo whose sType is wrong (Anvil code -20001, wrong sType).")
   EndIf
-  If *ms\rasterizationSamples<>samples
+  If samples=0
+    samples=avkU32(@*ms\rasterizationSamples)
+    If samples<>#VK_SAMPLE_COUNT_1_BIT
+      If samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X)=0
+        ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+      EndIf
+    EndIf
+  ElseIf *ms\rasterizationSamples<>samples
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Pipeline rasterizationSamples must match its subpass attachments.")
   EndIf
   If (*ms\sampleShadingEnable & $FFFFFFFF) <> #VK_FALSE Or (*ms\alphaToCoverageEnable & $FFFFFFFF) <> #VK_FALSE Or (*ms\alphaToOneEnable & $FFFFFFFF) <> #VK_FALSE
@@ -3006,6 +3048,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   rc = avkPipeCheckInputAssembly(*ci\pInputAssemblyState)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   *ia=*ci\pInputAssemblyState
+  Define rasterSamples.i=#VK_SAMPLE_COUNT_1_BIT
   If discard
     ; Rasterization, multisampling, fragment output and depth/stencil state are ignored.
     ; Retain a live sample for the vertex work through draw submission.
@@ -3016,10 +3059,16 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     EndIf
     rc = avkPipeCheckMultisample(*ci\pMultisampleState, avkRpSignature[rp]\samples, @sampleMask)
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+    Define *ms.VkPipelineMultisampleStateCreateInfo=*ci\pMultisampleState
+    rasterSamples=avkU32(@*ms\rasterizationSamples)
     rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite,@stencil)
     If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
     rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
-    If avkRpColors[rp]\targets[0]\attachment>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor, avkRpSignature[rp]\colorTargetCount) : EndIf
+    If avkRpColors[rp]\targets[0]\attachment>=0
+      rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor, avkRpSignature[rp]\colorTargetCount)
+    ElseIf avkRpSignature[rp]\samples=0
+      disabledColor=$F
+    EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
     Define attachmentClass.i=avkIntegerColorClass(avkRpFormat[rp])
@@ -3122,6 +3171,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeSampleBinding[s] = avkShSampleBinding[fs]
   avkPipeSampleCoord[s] = avkShSampleCoord[fs]
   avkPipeSampleMask[s] = sampleMask
+  avkPipeRasterSamples[s] = rasterSamples
   avkPipeCullMode[s]=*raster\cullMode : avkPipeFrontFace[s]=*raster\frontFace
   ; Vulkan applies face culling to polygons. Line segments have no face.
   If avkLineTopology(*ia\topology) : avkPipeCullMode[s]=#VK_CULL_MODE_NONE : EndIf
@@ -4863,6 +4913,19 @@ EndProcedure
 ; ======================================================================
 ;  THE DRAW, AS THE BACKEND RECEIVES IT
 ; ======================================================================
+; A private four-sample RT0 also has enough storage for its one-sample
+; layout. Supply the layout for the actual pipeline before validating the draw.
+Procedure.i avkAttachmentlessTargetLayout(img.i,pipe.i,*target.AnvilVkBackendTargetLayout)
+  If avkPipeRasterSamples[pipe]=#VK_SAMPLE_COUNT_1_BIT And *target\samples=#VK_SAMPLE_COUNT_4_BIT
+    Define plan.AnvilVkBackendImagePlan
+    Define rc.i=avkBackendImagePlan(avkImgW[img],avkImgH[img],avkImgFormat[img],avkImgTiling[img],avkImgUsage[img],@plan)
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+    If plan\bytes>avkImgLayerBytes[img] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    *target\samples=0 : *target\memoryFormat=plan\backendLayout : *target\paddedHeight=plan\paddedHeight
+  EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 CompilerIf 0
 ;  These three are declared in vk_command.pbi and defined here, because
 ;  the submission engine must not know what a pipeline is and this file
@@ -5640,6 +5703,10 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\height = avkImgH[img]
     avkFlightDraw[draw]\pitch = avkTargetPitch(img)
     avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
+    If avkRpSignature[rp]\samples=0
+      rc=avkAttachmentlessTargetLayout(img,p,@avkFlightDraw[draw]\targetLayout)
+      If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+    EndIf
     If avkRpSignature[rp]\depthFormat : avkFlightDraw[draw]\targetLayout\depth=@avkCbDepthTarget[c] : EndIf
     avkFlightDraw[draw]\clearBgra = avkCbClearWord[c]
     avkFlightDraw[draw]\loadColor = avkCbLoadColor[c]

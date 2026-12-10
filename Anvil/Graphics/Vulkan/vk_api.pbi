@@ -1117,6 +1117,12 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\framebufferDepthSampleCounts = depthSamples
     *pProperties\limits\framebufferStencilSampleCounts = depthSamples
   EndIf
+  If AnvilVkBackendCanDraw()
+    *pProperties\limits\framebufferNoAttachmentsSampleCounts = #VK_SAMPLE_COUNT_1_BIT
+    If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
+      *pProperties\limits\framebufferNoAttachmentsSampleCounts = #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT
+    EndIf
+  EndIf
   ; All supported rasterization sample counts fit in one VkSampleMask word.
   *pProperties\limits\maxSampleMaskWords = 1
   *pProperties\limits\discreteQueuePriorities = 1
@@ -1895,7 +1901,9 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
       ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
     EndIf
   Next
-  If avkU32(@*first\colorAttachmentCount)>1
+  If *pCreateInfo\attachmentCount=0
+    rc=avkAttachmentlessRenderPassCreate(device,*first,*pRenderPass)
+  ElseIf avkU32(@*first\colorAttachmentCount)>1
     rc=avkRenderPassCreateColorTargets(device,avkU32(@*pCreateInfo\attachmentCount),*pCreateInfo\pAttachments,*first,*pRenderPass)
   ElseIf *pCreateInfo\attachmentCount=1 And *first\colorAttachmentCount=0
     rc=avkDepthOnlyRenderPassCreate(device,*pCreateInfo\pAttachments,*first,*pRenderPass)
@@ -2050,13 +2058,14 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was given a VkFramebufferCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no framebuffer was created.")
   EndIf
   Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i, resolve.i
-  If rp=0 Or *pCreateInfo\pAttachments=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If rp=0 Or (count And *pCreateInfo\pAttachments=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkRpSignature[rp]\colorTargetCount>1
     ProcedureReturn avkFramebufferCreateColorViews(device,*pCreateInfo\renderPass,count,*pCreateInfo\pAttachments,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
   EndIf
   If avkRpColors[rp]\targets[0]\attachment<0
-    If count<>1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    ProcedureReturn avkDepthOnlyFramebufferCreate(device,*pCreateInfo\renderPass,PeekI(*pCreateInfo\pAttachments),*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
+    If count<>Bool(avkRpSignature[rp]\depthFormat) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If count : depth=PeekI(*pCreateInfo\pAttachments) : EndIf
+    ProcedureReturn avkPrivateColorFramebufferCreate(device,*pCreateInfo\renderPass,depth,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
   EndIf
   If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpColors[rp]\targets[0]\resolveAttachment>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   color=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\attachment*SizeOf(.i))

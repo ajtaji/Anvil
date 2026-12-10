@@ -60,10 +60,11 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
     Case 143 ; attachments, pointer-free subpass records, then dependencies
       Protected phases.i=avkU32(req+16),deps.i=avkU32(req+20),cursor.i
       Protected Dim sections.VkSubpassDescription[7]
-      If n<1 Or n>2 Or phases<1 Or phases>6 Or deps>6 : ProcedureReturn -1 : EndIf
+      If n<0 Or n>2 Or phases<1 Or phases>6 Or deps>6 : ProcedureReturn -1 : EndIf
       If n*SizeOf(VkAttachmentDescription)+(phases+deps)*28>224 : ProcedureReturn -1 : EndIf
       pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(req+24)
-      pass\attachmentCount=n : pass\pAttachments=data : cursor=data+n*SizeOf(VkAttachmentDescription)
+      pass\attachmentCount=n : cursor=data+n*SizeOf(VkAttachmentDescription)
+      If n : pass\pAttachments=data : EndIf
       pass\subpassCount=phases : pass\pSubpasses=@sections[0]
       For i=0 To phases-1
         sections[i]\flags=PeekL(cursor) : sections[i]\pipelineBindPoint=PeekL(cursor+4)
@@ -106,12 +107,16 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       sub\pDepthStencilAttachment=data+8+16*#CQ_COLOR_TARGET_MAX
       rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
     Case 75
-      If n<6 Or n>5+#CQ_PASS_ATTACHMENT_MAX : ProcedureReturn -1 : EndIf
+      If n<5 Or n>5+#CQ_PASS_ATTACHMENT_MAX : ProcedureReturn -1 : EndIf
       fb\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fb\flags=PeekL(data)
-      fb\renderPass=PeekI(data+8) : fb\attachmentCount=n-5 : fb\pAttachments=@views[0]
-      views[0]=PeekI(data+16)
-      For i=1 To n-6 : views[i]=PeekI(data+(5+i)*8) : Next
-      fb\width=PeekL(data+24) : fb\height=PeekL(data+32) : fb\layers=PeekL(data+40)
+      fb\renderPass=PeekI(data+8) : fb\attachmentCount=n-5
+      Define extentOffset.i=16
+      If n>5
+        fb\pAttachments=@views[0] : views[0]=PeekI(data+16)
+        For i=1 To n-6 : views[i]=PeekI(data+(5+i)*8) : Next
+        extentOffset=24
+      EndIf
+      fb\width=PeekL(data+extentOffset) : fb\height=PeekL(data+extentOffset+8) : fb\layers=PeekL(data+extentOffset+16)
       rc=vkCreateFramebuffer(token,@fb,0,@obj) : bytes=8
     Case 72,74,76
       If n<>1 : ProcedureReturn -1 : EndIf
