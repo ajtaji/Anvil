@@ -2355,9 +2355,9 @@ Procedure avkV3dPassTarget(*out.AnvilVkBackendTargetLayout, *source.AnvilVkBacke
   *out\depth=avkV3dPassDepth(*source\depth,*local,resumePass,preserveDepth)
 EndProcedure
 
-; Each intermediate job spills its tile state before a depth/stencil
-; rectangle is written. A resumed job reloads it even for attachments
-; whose original loadOp was CLEAR, and the final job keeps the storeOps.
+; Store every live attachment in intermediate jobs before an ordered clear.
+; Resuming reloads the stored state. Only the final job resolves and
+; applies the original store operations.
 Procedure avkV3dColorPassSubrun(*dst.AnvilVkBackendColorPass,*src.AnvilVkBackendColorPass,*depth.AnvilVkBackendDepthTarget,resumePass.i,preserveAttachments.i)
   Define i.i
   For i=0 To SizeOf(AnvilVkBackendColorPass)-8 Step 8
@@ -2366,7 +2366,9 @@ Procedure avkV3dColorPassSubrun(*dst.AnvilVkBackendColorPass,*src.AnvilVkBackend
   *dst\depth=avkV3dPassDepth(*src\depth,*depth,resumePass,preserveAttachments)
   For i=0 To *dst\count-1
     If resumePass : *dst\targets[i]\load=1 : EndIf
-    If preserveAttachments : *dst\targets[i]\store=1 : EndIf
+    If preserveAttachments
+      *dst\targets[i]\store=1 : *dst\targets[i]\resolve\base=0
+    EndIf
   Next
 EndProcedure
 
@@ -2814,7 +2816,6 @@ EndProcedure
 Procedure.i avkV3dClearColorInPass(*pass.AnvilVkBackendColorPass,*clear.AnvilVkBackendDraw,validateOnly.i)
   Define target.i=*clear\clearRectColorAttachment
   If target<0 Or target>=*pass\count : ProcedureReturn avkBackendRefuseBeforeLaunch(#ANVIL_VK_ERR_ARGS) : EndIf
-  If *pass\samples<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
   Define *surface.AnvilVkBackendColorSurface=@*pass\targets[target]\color
   Define rect.AnvilVkBackendDraw, run.AnvilVkBackendDrawList
   rect\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
@@ -2826,6 +2827,19 @@ Procedure.i avkV3dClearColorInPass(*pass.AnvilVkBackendColorPass,*clear.AnvilVkB
   rect\clearRectW=*clear\clearRectW : rect\clearRectH=*clear\clearRectH : rect\clearRectBgra=*clear\clearRectBgra
   run\drawCount=1 : run\draws=@rect : run\validateOnly=validateOnly
   ProcedureReturn avkV3dSubmitDrawRun(@run,0,0,1)
+EndProcedure
+
+; A pass ending with a rectangle has no later draw job to perform its resolves.
+Procedure.i avkV3dResolveAfterRectangle(*pass.AnvilVkBackendColorPass)
+  Define i.i
+  For i=0 To *pass\count-1
+    If *pass\targets[i]\resolve\base
+      Define finalPass.AnvilVkBackendColorPass, depth.AnvilVkBackendDepthTarget
+      avkV3dColorPassSubrun(@finalPass,*pass,@depth,1,0)
+      ProcedureReturn avkBackendSubmitColorPass(@finalPass)
+    EndIf
+  Next
+  ProcedureReturn #ANVIL_VK_JOB_DONE
 EndProcedure
 
 Procedure.i avkBackendSubmitDraw(*payload)
@@ -2888,6 +2902,13 @@ Procedure.i avkBackendSubmitDraw(*payload)
     start=i+1
   Next
   If *list\validateOnly : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
+  If *colorPass
+    *d=*list\draws+(*list\drawCount-1)*SizeOf(AnvilVkBackendDraw)
+    If *d\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT Or *d\kind=#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT
+      rc=avkV3dResolveAfterRectangle(*colorPass)
+      If rc<>#ANVIL_VK_JOB_DONE : ProcedureReturn -1 : EndIf
+    EndIf
+  EndIf
   avkV3dLastBatchCount=batches : avkV3dLastListPrimitives=primitives
   avkV3dLastListCount=*list\drawCount
   ProcedureReturn #ANVIL_VK_JOB_DONE

@@ -3890,9 +3890,6 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   If aspects<>#VK_IMAGE_ASPECT_COLOR_BIT Or colorAttachment>=targetCount
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The clear must name a color or depth attachment of this subpass.") : ProcedureReturn
   EndIf
-  If targetCount>1 And avkRpSignature[rp]\samples<>#VK_SAMPLE_COUNT_1_BIT
-    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"Ordered multisample clears with multiple color attachments are unavailable.") : ProcedureReturn
-  EndIf
   bgra = avkRenderAttachmentClearWord(avkRpColors[rp]\targets[colorAttachment]\format,@*attachment\clearValue[0])
   If targetCount=1 And inherited=0 And baseLayer=0 And layerCount=avkFbLayers[fb] And avkCbDrawCount[c]=0 And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
     avkCbClearWord[c] = bgra

@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 ordered four-sample color attachment clears
+
+Ordered multi-color clears now work in 4× passes. V3D preserves live
+samples across the clear and resolves the final samples at pass end.
+The hardware proof exercised clears before, between, and after draws,
+and a clear-only pass with discarded multisample sources.
+[Physical evidence](evidence/pi4-msaa-color-rectangles-20261209/)
+
 ## Pi 4 Vulkan four-sample depth and stencil attachments
 
 D16, D24/S8 and X8/D24 optimal attachment images now support 4× render

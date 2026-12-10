@@ -1,0 +1,2 @@
+PROOF 4x format=124 phase=0 targets=4 ordered color rectangles resolved all four samples, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 4 bin, 4 render
