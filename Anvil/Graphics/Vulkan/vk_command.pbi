@@ -308,6 +308,7 @@ Global avkRecordedDrawFreeCount.i = 0
 Global avkRecordedDrawPoolReady.i = 0
 
 Declare.i avkDrawListPreflight(c.i, *resolvedCount)
+Declare.i avkRenderDrawsValidate(c.i)
 Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
@@ -3152,7 +3153,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define f.i
   Define o.i
   Define job.i
-  Define clears.i, resolvedDraws.i
+  Define clears.i, depthClears.i, resolvedDraws.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -3289,6 +3290,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   While o <> 0
     If avkOpKind[o] = #ANVIL_VK_OP_CLEAR_DEPTH
       clears = clears + 1
+      depthClears = depthClears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
       If avkPackedDepthFormat(avkImgFormat[target])
         If (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
@@ -3490,11 +3492,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If readbacks > 0 And (avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image-to-buffer DMA readback commands outside render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
-  ; A command buffer is either a transfer or a render pass, never both.
-  ; These mixed jobs have no ordered lowering; accepting only part of the
-  ; recording would be a silent wrong answer.
-  If avkCbDrawCount[c] > 0 And (clears > 0 Or copies > 0 Or bufferCopies > 0)
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given a command buffer holding both a vkCmdClearColorImage and a render pass (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. The backend seam carries one job per submission, so record the clear and the render pass in separate command buffers.")
+  ; Color clears and the render pass share the flight's ordered op stream.
+  ; The backend finishes a pending operation before the cursor resumes.
+  If avkCbDrawCount[c] > 0 And (depthClears > 0 Or bufferCopies > 0)
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires depth-image clears and buffer transfers outside a command buffer with draws.")
+  EndIf
+  If avkCbDrawCount[c] > 0 And clears > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_CLEAR_DRAW) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot validate draws before an ordered color clear.")
   EndIf
   If clears > 0 And copies > 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given both a clear and a buffer-to-image copy (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. Record each backend job in its own command buffer until ordered multi-job submission exists.")
@@ -3515,6 +3519,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If avkCbDrawCount[c] > 0
     job = avkDrawListPreflight(c, @resolvedDraws)
     If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
+    If clears > 0
+      job = avkRenderDrawsValidate(c)
+      If job <> #VK_SUCCESS
+        avkDrawListDiscard()
+        ProcedureReturn avkFault(job, "The backend refused a render pass during validation of the ordered clear and draw submission.")
+      EndIf
+    EndIf
   EndIf
   If copies > 0
     o = avkCbOpHead[c]

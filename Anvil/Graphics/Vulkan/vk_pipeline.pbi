@@ -5586,6 +5586,22 @@ Procedure.i avkValidateLayerPass(fb.i,n.i)
   ProcedureReturn rc
 EndProcedure
 
+; Complete backend admission checks before a preceding transfer can write.
+Procedure.i avkRenderDrawsValidate(c.i)
+  Protected rc.i
+  avkBackendRefusalCode=0
+  If avkFbLayers[avkCbFb[c]]>1
+    rc=avkValidateLayerPass(avkCbFb[c],avkFlightDrawCount)
+  Else
+    avkFlightDrawList\validateOnly=1
+    rc=avkDrawListSubmit()
+    avkFlightDrawList\validateOnly=0
+  EndIf
+  If rc=#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_SUCCESS : EndIf
+  If rc=#ANVIL_VK_JOB_REFUSED : ProcedureReturn avkBackendRefusalCode : EndIf
+  ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED
+EndProcedure
+
 ; Vertex-only pipelines rasterize on layer zero. Attachment operations apply
 ; to every selected layer. Keep the description stable through asynchronous
 ; completion, and resume the next operation from the queue's flight cursor.
