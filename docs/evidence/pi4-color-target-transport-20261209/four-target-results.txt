@@ -1,0 +1,4 @@
+Physical Raspberry Pi 4, build 547, capture 65
+Signed PMFBOOT SHA-256 b361e1274b5e572b73c8348b3b5c89cc271a24b5608993d8ff3873053ee105e8
+  Fail (vk.createRenderPass(device, pCreateInfo, pAllocator, &object): 0xffffffffffffb1db at vkRefUtilImpl.inl:288)
+Anvil V3D frame completions: 0 bin, 0 render

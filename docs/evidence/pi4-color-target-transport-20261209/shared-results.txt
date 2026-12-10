@@ -1,0 +1,9 @@
+Physical Raspberry Pi 4, build 547, capture 64
+Signed PMFBOOT SHA-256 10942e07b7f5bc91321cb641b26a14380d3a2f6b5f68ec7ee5d9a4df1643f43f
+PROOF clear-only: exact coverage of 512 resolved pixels and eight guard words
+PROOF linear: exact coverage of 512 resolved pixels and eight guard words
+PROOF tiled: exact coverage of 512 resolved pixels and eight guard words
+PROOF layered: exact coverage of 1024 resolved pixels and eight guard words
+PROOF stale: dead resolve view refused and fence remains unsignalled
+PROOF omitted-clear: a missing resolve clear value invalidates the recording
+Anvil V3D frame completions: 10 bin, 10 render

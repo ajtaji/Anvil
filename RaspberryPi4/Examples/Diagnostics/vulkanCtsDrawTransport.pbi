@@ -1,3 +1,8 @@
+#CQ_COLOR_TARGET_MAX = 4
+#CQ_PASS_ATTACHMENT_MAX = 2*#CQ_COLOR_TARGET_MAX+1
+Global Dim cqPassAttachments.VkAttachmentDescription[#CQ_PASS_ATTACHMENT_MAX]
+Global cqPassAttachmentCount.i, cqPassAttachmentTotal.i, cqPassAttachmentDevice.i
+
 Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
   Protected data.i=req+40, n.i=PeekL(req+12), obj.i, rc.i, bytes.i
   Protected view.VkImageViewCreateInfo, pass.VkRenderPassCreateInfo, fb.VkFramebufferCreateInfo
@@ -5,10 +10,10 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
   Protected depthRef.VkAttachmentReference, sub.VkSubpassDescription, ref.VkAttachmentReference
   Protected begin.VkRenderPassBeginInfo, range.VkImageSubresourceRange, rect.VkClearRect, clear.VkClearAttachment
   Protected Dim rgba.l[8]
-  Protected Dim views.i[2]
+  Protected Dim views.i[#CQ_PASS_ATTACHMENT_MAX]
   Protected c.i, i.i, count.i
   If cqDevice=0 : ProcedureReturn -1 : EndIf
-  If op>=77 And op<>143
+  If op>=77 And op<>143 And op<>144 And op<>145
     c=avkCmdSlot(token)
     If c=0 Or avkPoolDev[avkCmdPool[c]]<>avkDevSlot(cqDevice) : ProcedureReturn -1 : EndIf
   ElseIf token<>cqDevice
@@ -70,12 +75,40 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
       Next
       pass\dependencyCount=deps : pass\pDependencies=cursor
       rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
+    Case 144 ; staged VkAttachmentDescription records for one request
+      Protected offset.i=avkU32(req+16), total.i=avkU32(req+20)
+      If offset=0
+        cqPassAttachmentCount=0 : cqPassAttachmentTotal=total : cqPassAttachmentDevice=token
+      EndIf
+      If token<>cqPassAttachmentDevice Or total<>cqPassAttachmentTotal Or offset<>cqPassAttachmentCount
+        ProcedureReturn -1
+      EndIf
+      If n<1 Or n*SizeOf(VkAttachmentDescription)>224 Or total>#CQ_PASS_ATTACHMENT_MAX Or offset+n>total
+        ProcedureReturn -1
+      EndIf
+      avkCopyRecordedData(@cqPassAttachments[offset],data,n*SizeOf(VkAttachmentDescription))
+      cqPassAttachmentCount=offset+n
+    Case 145 ; consume staged descriptions and ordered color and resolve references
+      Protected targets.i=avkU32(req+16), attached.i=cqPassAttachmentCount
+      cqPassAttachmentCount=0
+      If n<1 Or n<>attached Or n<>cqPassAttachmentTotal Or token<>cqPassAttachmentDevice
+        ProcedureReturn -1
+      EndIf
+      If targets<1 Or targets>#CQ_COLOR_TARGET_MAX : ProcedureReturn -1 : EndIf
+      pass\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : pass\flags=PeekL(req+20)
+      pass\attachmentCount=n : pass\pAttachments=@cqPassAttachments[0]
+      pass\subpassCount=1 : pass\pSubpasses=@sub
+      sub\flags=PeekL(data) : sub\pipelineBindPoint=PeekL(data+4)
+      sub\colorAttachmentCount=targets : sub\pColorAttachments=data+8
+      sub\pResolveAttachments=data+8+8*#CQ_COLOR_TARGET_MAX
+      sub\pDepthStencilAttachment=data+8+16*#CQ_COLOR_TARGET_MAX
+      rc=vkCreateRenderPass(token,@pass,0,@obj) : bytes=8
     Case 75
-      If n<>6 And n<>7 : ProcedureReturn -1 : EndIf
+      If n<6 Or n>5+#CQ_PASS_ATTACHMENT_MAX : ProcedureReturn -1 : EndIf
       fb\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fb\flags=PeekL(data)
       fb\renderPass=PeekI(data+8) : fb\attachmentCount=n-5 : fb\pAttachments=@views[0]
       views[0]=PeekI(data+16)
-      If n=7 : views[1]=PeekI(data+48) : EndIf
+      For i=1 To n-6 : views[i]=PeekI(data+(5+i)*8) : Next
       fb\width=PeekL(data+24) : fb\height=PeekL(data+32) : fb\layers=PeekL(data+40)
       rc=vkCreateFramebuffer(token,@fb,0,@obj) : bytes=8
     Case 72,74,76
@@ -101,6 +134,13 @@ Procedure.i cqDrawRequest(op.i, token.i, req.i, reply.i)
         For i=0 To begin\clearValueCount*4-1 : rgba[i]=PeekL(data+64+i*8) : Next
         begin\pClearValues=@rgba[0]
       EndIf
+      vkCmdBeginRenderPass(token,@begin,PeekL(data+48))
+    Case 146 ; packed VkClearValue words for three or more attachments
+      If n<3 Or n>#CQ_PASS_ATTACHMENT_MAX : ProcedureReturn -1 : EndIf
+      begin\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : begin\renderPass=PeekI(data) : begin\framebuffer=PeekI(data+8)
+      begin\renderArea\offset\x=PeekL(data+16) : begin\renderArea\offset\y=PeekL(data+24)
+      begin\renderArea\extent\width=PeekL(data+32) : begin\renderArea\extent\height=PeekL(data+40)
+      begin\clearValueCount=n : begin\pClearValues=data+56
       vkCmdBeginRenderPass(token,@begin,PeekL(data+48))
     Case 79
       If n<>0 : ProcedureReturn -1 : EndIf

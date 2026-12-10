@@ -1,0 +1,5 @@
+# Four-color Vulkan CTS transport on Raspberry Pi 4
+
+The signed test endpoint and host transport sent four color and four resolve references with eight attachment descriptions to the physical Pi 4. Stock CTS 1.1.3.0 at 30a3335775b189e11279bd7bf3442e03be4e101b now produces a complete [four-color test result](four-target.qpa.gz). The driver returned its current unsupported result (-20005) from vkCreateRenderPass before any GPU submission. This checkpoint moves the failure from the adapter to shared render-pass creation.
+
+The [single-color 4× triangle and line tests](single-target.qpa.gz) both passed on the same endpoint. The shared attachment-record [regression](shared-results.txt) passed clear-only, linear, tiled and layered resolves, a stale view and a missing clear value. The expanded transport [regression](expanded-results.txt) passed valid submissions with nine clear values and verified that the driver refused an extra framebuffer attachment. All captures used monitor build 547 on the physical board.

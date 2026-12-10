@@ -11,12 +11,50 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device, const VkImageV
                               r.aspectMask, r.baseMipLevel, r.levelCount, r.baseArrayLayer, r.layerCount));
 }
 
+enum { COLOR_TARGET_MAX = 4, PASS_ATTACHMENT_MAX = 2 * COLOR_TARGET_MAX + 1 };
+
+static VkResult create_color_target_pass(VkDevice device, const VkRenderPassCreateInfo *ci, VkRenderPass *out)
+{
+    const VkSubpassDescription *subpass = ci->pSubpasses;
+    if (ci->subpassCount != 1 || ci->dependencyCount || subpass->inputAttachmentCount ||
+        subpass->preserveAttachmentCount || subpass->colorAttachmentCount < 1 ||
+        subpass->colorAttachmentCount > COLOR_TARGET_MAX || !subpass->pColorAttachments)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    const VkAttachmentReference unused = {VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED};
+    struct {
+        uint32_t flags, bind_point;
+        VkAttachmentReference color[COLOR_TARGET_MAX], resolve[COLOR_TARGET_MAX], depth;
+    } targets = {.flags = subpass->flags, .bind_point = subpass->pipelineBindPoint,
+                 .depth = subpass->pDepthStencilAttachment ? *subpass->pDepthStencilAttachment : unused};
+    for (uint32_t i = 0; i < subpass->colorAttachmentCount; ++i) {
+        targets.color[i] = subpass->pColorAttachments[i];
+        targets.resolve[i] = subpass->pResolveAttachments ? subpass->pResolveAttachments[i] : unused;
+    }
+    struct request req = {.operation = STAGE_PASS_ATTACHMENTS, .handle = TOKEN(device), .c = ci->attachmentCount};
+    const uint32_t chunk = sizeof(req.data) / sizeof(*ci->pAttachments);
+    for (uint32_t i = 0; i < ci->attachmentCount; i += chunk) {
+        const uint32_t remaining = ci->attachmentCount - i;
+        req.a = remaining < chunk ? remaining : chunk;
+        req.b = i;
+        memcpy(req.data, ci->pAttachments + i, req.a * sizeof(*ci->pAttachments));
+        VkResult rc = exchange(req, NULL, 0, NULL);
+        if (rc != VK_SUCCESS)
+            return rc;
+    }
+    req = (struct request){.operation = CREATE_COLOR_TARGET_PASS, .handle = TOKEN(device),
+                           .a = ci->attachmentCount, .b = subpass->colorAttachmentCount, .c = ci->flags};
+    memcpy(req.data, &targets, sizeof(targets));
+    return exchange(req, out, sizeof(*out), NULL);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *ci,
         const VkAllocationCallbacks *allocator, VkRenderPass *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO && !ci->pNext && !allocator &&
-            out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments && ci->subpassCount &&
+            out && ci->attachmentCount >= 1 && ci->attachmentCount <= PASS_ATTACHMENT_MAX && ci->pAttachments && ci->subpassCount &&
             ci->pSubpasses && (!ci->dependencyCount || ci->pDependencies), "unsupported render pass create info");
+    if (ci->attachmentCount > 2 || ci->pSubpasses->colorAttachmentCount > 1)
+        return create_color_target_pass(device, ci, out);
     if (ci->subpassCount > 1 || ci->dependencyCount) {
         struct request req = {.operation = CREATE_SUBPASSES, .handle = TOKEN(device),
             .a = ci->attachmentCount, .b = ci->subpassCount, .c = ci->dependencyCount, .d = ci->flags};
@@ -82,14 +120,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFram
         const VkAllocationCallbacks *allocator, VkFramebuffer *out)
 {
     require(ci && ci->sType == VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO && !ci->pNext &&
-            !allocator && out && ci->attachmentCount >= 1 && ci->attachmentCount <= 2 && ci->pAttachments,
+            !allocator && out && ci->attachmentCount >= 1 && ci->attachmentCount <= PASS_ATTACHMENT_MAX && ci->pAttachments,
             "unsupported framebuffer create info");
-    if (ci->attachmentCount == 2)
-        return compute_call(CREATE_FRAMEBUFFER, TOKEN(device), out, sizeof(*out),
-                            WORDS(ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]), ci->width, ci->height,
-                                  ci->layers, TOKEN(ci->pAttachments[1])));
+    uint64_t args[5 + PASS_ATTACHMENT_MAX] = {ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]),
+                                              ci->width, ci->height, ci->layers};
+    for (uint32_t i = 1; i < ci->attachmentCount; ++i)
+        args[5 + i] = TOKEN(ci->pAttachments[i]);
     return compute_call(CREATE_FRAMEBUFFER, TOKEN(device), out, sizeof(*out),
-                        WORDS(ci->flags, TOKEN(ci->renderPass), TOKEN(ci->pAttachments[0]), ci->width, ci->height, ci->layers));
+                        args, (5 + ci->attachmentCount) * sizeof(*args));
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice device, VkImageView view, const VkAllocationCallbacks *allocator)
@@ -123,7 +161,16 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer cmd, const VkRen
         VkSubpassContents contents)
 {
     require(bi && bi->sType == VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO && !bi->pNext &&
-            bi->clearValueCount <= 2 && (!bi->clearValueCount || bi->pClearValues), "unsupported render pass begin info");
+            bi->clearValueCount <= PASS_ATTACHMENT_MAX && (!bi->clearValueCount || bi->pClearValues), "unsupported render pass begin info");
+    if (bi->clearValueCount > 2) {
+        struct request req = {.operation = BEGIN_COLOR_TARGET_PASS, .handle = TOKEN(cmd), .a = bi->clearValueCount};
+        const uint64_t args[] = {TOKEN(bi->renderPass), TOKEN(bi->framebuffer), bi->renderArea.offset.x,
+            bi->renderArea.offset.y, bi->renderArea.extent.width, bi->renderArea.extent.height, contents};
+        memcpy(req.data, args, sizeof(args));
+        memcpy(req.data + sizeof(args), bi->pClearValues, bi->clearValueCount * sizeof(*bi->pClearValues));
+        require(exchange(req, NULL, 0, NULL) == VK_SUCCESS, "begin render pass transport failed");
+        return;
+    }
     uint32_t clear[8] = {0};
     if (bi->clearValueCount)
         memcpy(clear, bi->pClearValues, bi->clearValueCount * sizeof(*bi->pClearValues));

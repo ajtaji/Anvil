@@ -1,0 +1,5 @@
+Physical Raspberry Pi 4, build 547, capture 66
+Signed PMFBOOT SHA-256 b361e1274b5e572b73c8348b3b5c89cc271a24b5608993d8ff3873053ee105e8
+  Pass (Primitive rendered, unique colors within expected bounds)
+  Pass (Primitive rendered, unique colors within expected bounds)
+Anvil V3D frame completions: 4 bin, 4 render

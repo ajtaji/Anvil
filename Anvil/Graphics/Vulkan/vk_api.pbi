@@ -2045,14 +2045,14 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
   EndIf
   Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i, resolve.i
   If rp=0 Or *pCreateInfo\pAttachments=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If avkRpColorIndex[rp]<0
+  If avkRpColor[rp]\attachment<0
     If count<>1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     ProcedureReturn avkDepthOnlyFramebufferCreate(device,*pCreateInfo\renderPass,PeekI(*pCreateInfo\pAttachments),*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
   EndIf
-  If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpResolveIndex[rp]>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  color=PeekI(*pCreateInfo\pAttachments+avkRpColorIndex[rp]*SizeOf(.i))
-  If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+(1-avkRpColorIndex[rp])*SizeOf(.i)) : EndIf
-  If avkRpResolveIndex[rp]>=0 : resolve=PeekI(*pCreateInfo\pAttachments+avkRpResolveIndex[rp]*SizeOf(.i)) : EndIf
+  If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpColor[rp]\resolveAttachment>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  color=PeekI(*pCreateInfo\pAttachments+avkRpColor[rp]\attachment*SizeOf(.i))
+  If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+(1-avkRpColor[rp]\attachment)*SizeOf(.i)) : EndIf
+  If avkRpColor[rp]\resolveAttachment>=0 : resolve=PeekI(*pCreateInfo\pAttachments+avkRpColor[rp]\resolveAttachment*SizeOf(.i)) : EndIf
   ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,resolve,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
 EndProcedure
 

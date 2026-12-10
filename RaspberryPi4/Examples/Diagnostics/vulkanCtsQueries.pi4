@@ -315,7 +315,7 @@ Procedure.i cqDispatch()
     Case 87 To 89
       ProcedureReturn cqBufferWriteRequest(op,token,req,reply)
     Case 97 : ProcedureReturn cqGraphicsRequest(token,req,reply)
-    Case 71 To 84,95,96,105 To 113,142,143
+    Case 71 To 84,95,96,105 To 113,142 To 146
       ProcedureReturn cqDrawRequest(op,token,req,reply)
     Default
       ProcedureReturn -1
