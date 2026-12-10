@@ -1021,7 +1021,7 @@ Procedure wifi_AssocEvent(event.i, attempt.i)
 EndProcedure
 
 ; One stored slot: derive its PMK, associate, run the handshake.
-Procedure.i wifi_TrySlot(slot.i, ssid.i, ssidLen.i)
+Procedure.i wifi_TrySlot(slot.i, ssid.i, ssidLen.i, cacheNewPmk.i = 1)
   Define pass.i
   Define passLen.i
   Define fp.i
@@ -1077,7 +1077,7 @@ Procedure.i wifi_TrySlot(slot.i, ssid.i, ssidLen.i)
   If AnvilWifiAssociateCandidate(ssid, ssidLen, 2000, #WIFI_JOIN_SLICE_MS, #WIFI_JOIN_SLICES, @wifi_AssocHandshake, @wifi_AssocProgress, @wifi_AssocEvent) <> 0
     ; A derived PMK is only an optimization until this candidate has both
     ; pairwise and group keys installed. Persist only after that success.
-    If needsStore <> 0
+    If needsStore <> 0 And cacheNewPmk <> 0
       wifi_U32ToHex(@wifi_pmkVal[0], fp)
       For hi = 0 To 31
         wifi_ByteToHex(@wifi_pmkVal[0], 8 + hi * 2, wifi_pmk[hi])
@@ -1117,7 +1117,7 @@ Procedure wifi_FindStoredCandidate(*ssid, ssidLen.i, *slotOut)
   PokeL(*slotOut, SettingsWifiFindSsid(*ssid))
 EndProcedure
 
-Procedure.i WifiJoinKnown()
+Procedure.i WifiJoinKnown(selectedSlot.i = 0)
   Define r.i
   Define slot.i
   Define ssid.i
@@ -1135,12 +1135,26 @@ Procedure.i WifiJoinKnown()
   If wifi_SecuritySetup() = 0
     ProcedureReturn 0
   EndIf
-  PrintN("Joining a known Wi-Fi network...")
-  wifi_Progress()
-  If AnvilWifiJoinKnownScan(@wifi_FindStoredCandidate, @wifi_JoinCandidate, @wifi_Progress, @slot, @ssid, @ssidLen) < 0
-    PrintN("!! the scan would not start, so there is no way to tell which stored")
-    PrintN("   network is in range. Not joining.")
-    ProcedureReturn 0
+  If selectedSlot <> 0
+    ssid = SettingsWifiSlotSsid(selectedSlot)
+    If ssid = 0 : ProcedureReturn 0 : EndIf
+    ssidLen = StrLenZ(ssid)
+    PrintN("Joining the selected Wi-Fi network...")
+    ; Join this SSID directly. A one-time selection can reuse a cached key
+    ; but does not write settings when it has to derive a new key.
+    If wifi_TrySlot(selectedSlot, ssid, ssidLen, 0) = 0
+      PrintN("The selected network could not be joined.")
+      ProcedureReturn 0
+    EndIf
+    slot = selectedSlot
+  Else
+    PrintN("Joining a known Wi-Fi network...")
+    wifi_Progress()
+    If AnvilWifiJoinKnownScan(@wifi_FindStoredCandidate, @wifi_JoinCandidate, @wifi_Progress, @slot, @ssid, @ssidLen) < 0
+      PrintN("!! the scan would not start, so there is no way to tell which stored")
+      PrintN("   network is in range. Not joining.")
+      ProcedureReturn 0
+    EndIf
   EndIf
   If slot <> 0
     gWifiKeyed = 1
@@ -1151,7 +1165,7 @@ Procedure.i WifiJoinKnown()
     Print("KEYED to ")
     wifi_PrintSsid(ssid, ssidLen)
     PrintN(" - the link is up and encrypted.")
-    wifi_PersistPmkIfDirty()
+    If selectedSlot = 0 : wifi_PersistPmkIfDirty() : EndIf
     ProcedureReturn 1
   EndIf
   wifi_PersistPmkIfDirty()
@@ -3040,7 +3054,7 @@ EndProcedure
 ;  announce <> 0 prints a line or two (used for the automatic path and the
 ;  `wifi rejoin` command); 0 is silent. Returns 1 once keyed AND leased.
 ; ----------------------------------------------------------------------
-Procedure.i WifiRejoin(announce.i)
+Procedure.i WifiRejoin(announce.i, selectedSlot.i = 0)
   ; Recorded first, with the link as it is before this command changes it.
   WifiEpManualBegin(1)
   ; An explicit/manual recovery owns the radio now. It must invalidate any
@@ -3064,19 +3078,29 @@ Procedure.i WifiRejoin(announce.i)
   wifi_RecordLinkDown()
 
   If announce <> 0
-    PrintN("Wi-Fi: the link to the access point is gone. Re-associating...")
+    If selectedSlot <> 0
+      PrintN("Wi-Fi: switching to the requested network.")
+    Else
+      PrintN("Wi-Fi: the link to the access point is gone. Re-associating...")
+    EndIf
   EndIf
 
   ; Tear down any half-open association the firmware still holds, so the
   ; join below is not refused as a duplicate - the same reason wifi_TrySlot
   ; disassociates before it joins. Cyw43Leave also resets the join state
   ; machine (joinDone/joinState/phase), which WifiJoinKnown assumes clean.
-  Cyw43Leave(2000)
-  Cyw43DrainEvents(120)
+  If gWifiUp <> 0
+    Cyw43Leave(2000)
+    Cyw43DrainEvents(120)
+  EndIf
 
-  If WifiJoinKnown() = 0
+  If WifiJoinKnown(selectedSlot) = 0
     WifiEpManualFailed(1, 1)
-    PrintN("Wi-Fi: re-association did not succeed this time. It will be retried.")
+    If selectedSlot <> 0
+      PrintN("Wi-Fi: switching failed. Automatic recovery can reconnect to a saved network.")
+    Else
+      PrintN("Wi-Fi: re-association did not succeed this time. It will be retried.")
+    EndIf
     ; Leave gWifiKaLast unseeded so the next tick retries promptly instead
     ; of waiting a whole keepalive period. And FLAG THE PENDING HEAL:
     ; gWifiKeyed is 0 now, so the tick's keyed gate would otherwise stop

@@ -207,6 +207,26 @@ Procedure CmdWifi()
   ; person reaches for first did nothing and said nothing. Say what the
   ; state is and name the command that forces a fresh association.
   If WordIs("join") <> 0 Or WordIs("connect") <> 0
+    v = ArgRest()
+    If v <> 0
+      wifi_EnsureSettings()
+      n = SettingsWifiFindSsid(v)
+      If n = 0
+        PrintN("Wi-Fi: that exact network name is not saved. Type wifi show for saved names.")
+        ProcedureReturn
+      EndIf
+      If SettingsWifiSlotPassword(n) = 0
+        PrintN("Wi-Fi: the selected network has no saved passphrase.")
+        ProcedureReturn
+      EndIf
+      If WifiControlAvailable() = 0
+        PrintN("Wi-Fi: manual control is unavailable on this composition.")
+        ProcedureReturn
+      EndIf
+      WifiRejoin(1, n)
+      NetConsoleRearm()
+      ProcedureReturn
+    EndIf
     ; FIRST, ARM FROM WHATEVER STATE THE BOARD IS ALREADY IN. Typing
     ; `wifi join` on a board that is keyed and addressed used to be the
     ; only way an operator could get the network console listening, and
@@ -654,6 +674,7 @@ Procedure CmdWifi()
   PrintN("  Bringing the radio up and staying connected:")
   PrintN("  wifi scan                  which stored networks are on the air now")
   PrintN("  wifi join                  associate and key to a stored network")
+  PrintN("  wifi join <name>           switch to that exact saved network for this connection")
   PrintN("  wifi ip                    this board's MAC and address")
   PrintN("  wifi bus                   read-only SDIO/frame-loss counters")
   PrintN("  wifi rejoin                re-associate and re-lease right now")
