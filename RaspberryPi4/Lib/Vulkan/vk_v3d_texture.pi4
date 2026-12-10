@@ -388,12 +388,14 @@ EndProcedure
 ; A V3D utile is 64 bytes. Coordinates are texels for ordinary formats
 ; and 4x4 blocks for ETC2 and EAC.
 Procedure.i avkV3dUtileWidth(blockBytes.i)
+  If blockBytes<=2 : ProcedureReturn 8 : EndIf
   If blockBytes=16 : ProcedureReturn 2 : EndIf
   ProcedureReturn 4
 EndProcedure
 
 Procedure.i avkV3dUtileHeight(blockBytes.i)
-  If blockBytes=4 : ProcedureReturn 4 : EndIf
+  If blockBytes=1 : ProcedureReturn 8 : EndIf
+  If blockBytes<=4 : ProcedureReturn 4 : EndIf
   ProcedureReturn 2
 EndProcedure
 

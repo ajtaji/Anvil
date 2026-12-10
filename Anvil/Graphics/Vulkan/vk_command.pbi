@@ -983,7 +983,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     ProcedureReturn
   EndIf
   s=avkImgSlot(dstImage)
-  If avkImgLevels[s]>1 Or avkEtc2BlockBytes(avkImgFormat[s])
+  If avkImgLevels[s]>1 Or avkTiledTransferBytes(avkImgFormat[s])
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
   If avkPackedDepthFormat(avkImgFormat[s])
@@ -1470,7 +1470,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
-  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkEtc2BlockBytes(avkImgFormat[src]) Or avkEtc2BlockBytes(avkImgFormat[dst])
+  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkTiledTransferBytes(avkImgFormat[src]) Or avkTiledTransferBytes(avkImgFormat[dst])
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
   EndIf
   If src And dst
@@ -1830,7 +1830,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage)
-  If avkImgLevels[src]>1 Or avkEtc2BlockBytes(avkImgFormat[src])
+  If avkImgLevels[src]>1 Or avkTiledTransferBytes(avkImgFormat[src])
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_READBACK,srcImage,srcLayout,0,0,dstBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
   If avkPackedDepthFormat(avkImgFormat[src])
@@ -2637,6 +2637,34 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   avkOpColor[o] = 0
 EndProcedure
 
+Procedure.i avkSnorm8FromF32Bits(bits.i)
+  Define magnitude.i=avkUnormFromF32Bits(bits & $7FFFFFFF,127)
+  If bits & $80000000 : magnitude=-magnitude : EndIf
+  ProcedureReturn magnitude & 255
+EndProcedure
+
+; Replicate the packed texel across the fill word used for a complete mip.
+Procedure.i avkSmallColorFill(format.i,*color)
+  Define r.i=avkU32(*color),g.i=avkU32(*color+4),b.i=avkU32(*color+8),a.i=avkU32(*color+12),texel.i
+  Select format
+    Case #VK_FORMAT_R8_UNORM
+      ProcedureReturn avkUnorm8FromF32Bits(r)*$01010101
+    Case #VK_FORMAT_R8_SNORM
+      ProcedureReturn avkSnorm8FromF32Bits(r)*$01010101
+    Case #VK_FORMAT_R8G8_UNORM
+      texel=avkUnorm8FromF32Bits(r) | (avkUnorm8FromF32Bits(g)<<8)
+    Case #VK_FORMAT_R8G8_SNORM
+      texel=avkSnorm8FromF32Bits(r) | (avkSnorm8FromF32Bits(g)<<8)
+    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
+      texel=(avkUnormFromF32Bits(b,15)<<12) | (avkUnormFromF32Bits(g,15)<<8) | (avkUnormFromF32Bits(r,15)<<4) | avkUnormFromF32Bits(a,15)
+    Case #VK_FORMAT_R5G6B5_UNORM_PACK16
+      texel=(avkUnormFromF32Bits(r,31)<<11) | (avkUnormFromF32Bits(g,63)<<5) | avkUnormFromF32Bits(b,31)
+    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
+      texel=(avkUnormFromF32Bits(a,1)<<15) | (avkUnormFromF32Bits(r,31)<<10) | (avkUnormFromF32Bits(g,31)<<5) | avkUnormFromF32Bits(b,31)
+  EndSelect
+  ProcedureReturn texel | (texel<<16)
+EndProcedure
+
 ; vkCmdClearColorImage for any sequence of layer ranges in the supported mip.
 ; Clear colors are binary32 bit patterns or raw integers, depending on format.
 Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
@@ -2685,7 +2713,9 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage requires a color format.")
     ProcedureReturn
   EndIf
-  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
+  If avkSmallColorTexelBytes(avkImgFormat[s])
+    color=avkSmallColorFill(avkImgFormat[s],*pColor)
+  ElseIf avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
     color=avkU32(*pColor)
   ElseIf avkRgba8Integer(avkImgFormat[s])
     color=avkPackRgba8Integer(*pColor)
@@ -2702,7 +2732,7 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
       color=(alpha<<24) | (red<<16) | (green<<8) | blue
     EndIf
   EndIf
-  If avkImgLevels[s]>1
+  If avkImgLevels[s]>1 Or avkSmallColorTexelBytes(avkImgFormat[s])
     avkRecordMipClearRanges(c,image,s,imageLayout,color,rangeCount,*pRanges)
     ProcedureReturn
   EndIf

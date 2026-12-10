@@ -1,0 +1,120 @@
+PROOF narrow color format 9 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 4 bytes across 1 layer(s), with padding and guards intact
+PROOF format 9 filter 0 mip 0 trial 0 decoded ff00008a in 256 pixels
+PROOF format 9 filter 0 mip 0 trial 1 decoded ff00008a in 256 pixels
+PROOF format 9 filter 0 mip 0 blit decoded ff00008a in 256 pixels
+PROOF format 9 mip 0 clear packed 00ff across 1 layer(s)
+PROOF narrow color format 9 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 4 bytes across 1 layer(s), with padding and guards intact
+PROOF format 9 filter 1 mip 0 trial 0 decoded ff00008a in 256 pixels
+PROOF format 9 filter 1 mip 0 trial 1 decoded ff00008a in 256 pixels
+PROOF format 9 filter 1 mip 0 blit decoded ff00008a in 256 pixels
+PROOF format 9 mip 0 clear packed 00ff across 1 layer(s)
+PROOF narrow color format 10 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 4 bytes across 1 layer(s), with padding and guards intact
+PROOF format 10 filter 0 mip 0 trial 0 decoded ff000080 in 256 pixels
+PROOF format 10 filter 0 mip 0 trial 1 decoded ff000080 in 256 pixels
+PROOF format 10 filter 0 mip 0 blit decoded ff000081 in 256 pixels
+PROOF format 10 mip 0 clear packed 007f across 1 layer(s)
+PROOF narrow color format 10 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 4 bytes across 1 layer(s), with padding and guards intact
+PROOF format 10 filter 1 mip 0 trial 0 decoded ff000080 in 256 pixels
+PROOF format 10 filter 1 mip 0 trial 1 decoded ff000080 in 256 pixels
+PROOF format 10 filter 1 mip 0 blit decoded ff000081 in 256 pixels
+PROOF format 10 mip 0 clear packed 007f across 1 layer(s)
+PROOF narrow color format 16 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 16 filter 0 mip 0 trial 0 decoded ff00468a in 256 pixels
+PROOF format 16 filter 0 mip 0 trial 1 decoded ff00468a in 256 pixels
+PROOF format 16 filter 0 mip 0 blit decoded ff00468a in 256 pixels
+PROOF format 16 mip 0 clear packed 00ff across 1 layer(s)
+PROOF narrow color format 16 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 16 filter 1 mip 0 trial 0 decoded ff00468a in 256 pixels
+PROOF format 16 filter 1 mip 0 trial 1 decoded ff00468a in 256 pixels
+PROOF format 16 filter 1 mip 0 blit decoded ff00468a in 256 pixels
+PROOF format 16 mip 0 clear packed 00ff across 1 layer(s)
+PROOF narrow color format 17 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 17 filter 0 mip 0 trial 0 decoded ff000080 in 256 pixels
+PROOF format 17 filter 0 mip 0 trial 1 decoded ff000080 in 256 pixels
+PROOF format 17 filter 0 mip 0 blit decoded ff000081 in 256 pixels
+PROOF format 17 mip 0 clear packed 817f across 1 layer(s)
+PROOF narrow color format 17 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 17 filter 1 mip 0 trial 0 decoded ff000080 in 256 pixels
+PROOF format 17 filter 1 mip 0 trial 1 decoded ff000080 in 256 pixels
+PROOF format 17 filter 1 mip 0 blit decoded ff000081 in 256 pixels
+PROOF format 17 mip 0 clear packed 817f across 1 layer(s)
+PROOF narrow color format 3 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 3 filter 0 mip 0 trial 0 decoded 88224488 in 256 pixels
+PROOF format 3 filter 0 mip 0 trial 1 decoded 88224488 in 256 pixels
+PROOF format 3 filter 0 mip 0 blit decoded 88224488 in 256 pixels
+PROOF format 3 mip 0 clear packed 00f0 across 1 layer(s)
+PROOF narrow color format 3 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 3 filter 1 mip 0 trial 0 decoded 88224488 in 256 pixels
+PROOF format 3 filter 1 mip 0 trial 1 decoded 88224488 in 256 pixels
+PROOF format 3 filter 1 mip 0 blit decoded 88224488 in 256 pixels
+PROOF format 3 mip 0 clear packed 00f0 across 1 layer(s)
+PROOF narrow color format 4 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 4 filter 0 mip 0 trial 0 decoded ff21458c in 256 pixels
+PROOF format 4 filter 0 mip 0 trial 1 decoded ff21458c in 256 pixels
+PROOF format 4 filter 0 mip 0 blit decoded ff21458c in 256 pixels
+PROOF format 4 mip 0 clear packed f800 across 1 layer(s)
+PROOF narrow color format 4 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 4 filter 1 mip 0 trial 0 decoded ff21458c in 256 pixels
+PROOF format 4 filter 1 mip 0 trial 1 decoded ff21458c in 256 pixels
+PROOF format 4 filter 1 mip 0 blit decoded ff21458c in 256 pixels
+PROOF format 4 mip 0 clear packed f800 across 1 layer(s)
+PROOF narrow color format 8 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 8 filter 0 mip 0 trial 0 decoded ff21428c in 256 pixels
+PROOF format 8 filter 0 mip 0 trial 1 decoded ff21428c in 256 pixels
+PROOF format 8 filter 0 mip 0 blit decoded ff21428c in 256 pixels
+PROOF format 8 mip 0 clear packed 7c00 across 1 layer(s)
+PROOF narrow color format 8 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 8 filter 1 mip 0 trial 0 decoded ff21428c in 256 pixels
+PROOF format 8 filter 1 mip 0 trial 1 decoded ff21428c in 256 pixels
+PROOF format 8 filter 1 mip 0 blit decoded ff21428c in 256 pixels
+PROOF format 8 mip 0 clear packed 7c00 across 1 layer(s)
+PROOF narrow color format 9 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 4 bytes across 1 layer(s), with padding and guards intact
+PROOF format 9 filter 1 mip 2 trial 0 decoded ff00008a in 256 pixels
+PROOF format 9 filter 1 mip 2 trial 1 decoded ff00008a in 256 pixels
+PROOF format 9 filter 1 mip 2 blit decoded ff00008a in 256 pixels
+PROOF format 9 mip 2 clear packed 00ff across 1 layer(s)
+PROOF narrow color format 3 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 1 layer(s), with padding and guards intact
+PROOF format 3 filter 1 mip 2 trial 0 decoded 88224488 in 256 pixels
+PROOF format 3 filter 1 mip 2 trial 1 decoded 88224488 in 256 pixels
+PROOF format 3 filter 1 mip 2 blit decoded 88224488 in 256 pixels
+PROOF format 3 mip 2 clear packed 00f0 across 1 layer(s)
+PROOF narrow color format 10 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 4 bytes across 1 layer(s), with padding and guards intact
+PROOF format 10 filter 0 mip 0 trial 0 decoded ff000000 in 256 pixels
+PROOF format 10 filter 0 mip 0 trial 1 decoded ff000000 in 256 pixels
+PROOF format 10 filter 0 mip 0 blit decoded ff000000 in 256 pixels
+PROOF signed R8 source produced -0.5039370 in 256 R32_SFLOAT texels
+PROOF format 10 mip 0 clear packed 007f across 1 layer(s)
+PROOF narrow color format 9 sampled, linear filtered and blit source
+PROOF native upload, image copy and readback preserved 8 bytes across 2 layer(s), with padding and guards intact
+PROOF format 9 filter 1 mip 0 trial 0 decoded ff00008a in 256 pixels
+PROOF format 9 filter 1 mip 0 trial 1 decoded ff00008a in 256 pixels
+PROOF format 9 filter 1 mip 0 trial 2 decoded ff000068 in 256 pixels
+PROOF format 9 filter 0 mip 0 blit decoded ff00008a in 256 pixels
+PROOF format 9 mip 0 clear packed 00ff across 2 layer(s)
+Anvil live query totals: 3762 requests, 18 format queries
+Anvil allocation calls: 109 allocations, 109 frees
+Anvil sampler calls: 18 creates, 18 destroys
+Anvil buffer calls: 54 creates, 54 destroys, 54 requirements, 54 binds
+Anvil compute calls: 36 shader modules, 0 pipelines, 0 indirect commands, 110 submits, 110 fence waits
+Anvil graphics pipeline creation: 18 submitted, 18 successful
+Anvil image calls: 18 uploads, 19 blits, 19 blit regions, 92 readbacks
+Anvil V3D frame completions: 37 bin, 37 render
+Anvil board image totals: 18 uploads, 19 blits, 19 regions, 92 readbacks, 110 submits, 19 CSD completions
+Anvil mapping calls: 54 maps, 54 unmaps, 256 reads, 411 writes, 109 flushes, 92 invalidations

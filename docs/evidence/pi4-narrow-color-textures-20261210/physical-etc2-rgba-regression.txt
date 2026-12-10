@@ -1,0 +1,15 @@
+PROOF ETC2/EAC format 151 sampled, linear filtered and blit source
+PROOF compressed upload and readback preserved 64 bytes across 1 layer(s), with padding and guards intact
+PROOF format 151 filter 1 mip 2 trial 0 decoded 8024468a in 256 pixels
+PROOF format 151 filter 1 mip 2 trial 1 decoded 8024468a in 256 pixels
+PROOF format 151 filter 1 mip 2 blit decoded 8024468a in 256 pixels
+Anvil live query totals: 192 requests, 1 format queries
+Anvil allocation calls: 6 allocations, 6 frees
+Anvil sampler calls: 1 creates, 1 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 5 submits, 5 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 1 blits, 1 blit regions, 4 readbacks
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 1 uploads, 1 blits, 1 regions, 4 readbacks, 5 submits, 1 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 12 reads, 21 writes, 5 flushes, 4 invalidations

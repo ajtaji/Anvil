@@ -1532,6 +1532,14 @@ EndProcedure
 ; Patch one already-private fragment stream and its private texture/sampler
 ; records. The addresses are explicit rather than reconstructed from a common
 ; base, which is the property the split pipeline/draw ABI needs.
+#V3D_TEXFMT_R8 = 0
+#V3D_TEXFMT_R8_SNORM = 1
+#V3D_TEXFMT_RG8 = 2
+#V3D_TEXFMT_RG8_SNORM = 3
+#V3D_TEXFMT_RGB565 = 6
+#V3D_TEXFMT_RGBA4 = 7
+#V3D_TEXFMT_A1_RGB5 = 115
+
 #V3D_TEXFMT_ETC2_RGB8 = 32
 #V3D_TEXFMT_ETC2_RGB8_A1 = 33
 #V3D_TEXFMT_EAC_R11 = 34
@@ -1581,6 +1589,20 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
     k = (#V3D_TEXFMT_R16 << 4) | (2 << 12) | (1 << 21)
   EndIf
   Select *sampled\format
+    Case #VK_FORMAT_R8_UNORM
+      k=(#V3D_TEXFMT_R8<<4) | (2<<12) | (1<<21)
+    Case #VK_FORMAT_R8_SNORM
+      k=(#V3D_TEXFMT_R8_SNORM<<4) | (2<<12) | (1<<21)
+    Case #VK_FORMAT_R8G8_UNORM
+      k=(#V3D_TEXFMT_RG8<<4) | (2<<12) | (3<<15) | (1<<21)
+    Case #VK_FORMAT_R8G8_SNORM
+      k=(#V3D_TEXFMT_RG8_SNORM<<4) | (2<<12) | (3<<15) | (1<<21)
+    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
+      k=(#V3D_TEXFMT_RGBA4<<4) | (4<<12) | (3<<15) | (2<<18) | (5<<21)
+    Case #VK_FORMAT_R5G6B5_UNORM_PACK16
+      k=(#V3D_TEXFMT_RGB565<<4) | (2<<12) | (3<<15) | (4<<18) | (1<<21)
+    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
+      k=(#V3D_TEXFMT_A1_RGB5<<4) | (4<<12) | (3<<15) | (2<<18) | (5<<21)
     Case #VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK
       k=(#V3D_TEXFMT_ETC2_RGB8<<4) | (2<<12) | (3<<15) | (4<<18) | (1<<21)
     Case #VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK

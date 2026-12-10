@@ -73,7 +73,7 @@ Procedure.i avkV3dBlitImageValid(*image.AnvilVkBlitImage)
   Protected w.i,h.i,need.i
   If *image=0 : ProcedureReturn 0 : EndIf
   w=*image\width : h=*image\height
-  Define blockBytes.i=avkEtc2BlockBytes(*image\format)
+  Define blockBytes.i=avkTiledTransferBytes(*image\format)
   Define limit.i=#ANVIL_V3D_FRAMEBUFFER_MAX_DIM
   If *image\samples=#VK_SAMPLE_COUNT_4_BIT : limit=#ANVIL_V3D_RENDER_STORAGE_MAX_DIM : EndIf
   If w<1 Or w>limit Or h<1 Or h>limit Or (*image\base & 3) : ProcedureReturn 0 : EndIf
@@ -81,18 +81,17 @@ Procedure.i avkV3dBlitImageValid(*image.AnvilVkBlitImage)
   If *image\tiling=#VK_IMAGE_TILING_OPTIMAL
     If *image\mip
       If (*image\base & 63) Or (*image\textureBase & 4095) Or avkV3dCsdInside(*image\textureBase,64)=0 Or *image\textureWidth<w Or *image\textureHeight<h : ProcedureReturn 0 : EndIf
-      If blockBytes
-        w=(w+3)/4 : h=(h+3)/4
-      Else
-        blockBytes=4
-      EndIf
+      If avkEtc2BlockBytes(*image\format) : w=(w+3)/4 : h=(h+3)/4 : EndIf
+      If blockBytes=0 : blockBytes=4 : EndIf
       If *image\backendLayout<#V3D_MEMFMT_LINEARTILE Or *image\backendLayout>#V3D_MEMFMT_UIF_XOR Or *image\paddedHeight<h : ProcedureReturn 0 : EndIf
       need=w*h*blockBytes
     Else
       If (*image\base & 4095) : ProcedureReturn 0 : EndIf
       If blockBytes
         Define plan.AnvilVkBackendImagePlan
-        avkV3dEtc2LevelZero(w,h,blockBytes,@plan)
+        Define blockExtent.i=1
+        If avkEtc2BlockBytes(*image\format) : blockExtent=4 : EndIf
+        avkV3dTiledLevelZero(w,h,blockExtent,blockBytes,@plan)
         need=plan\bytes
       Else
         need=((w+31) & ~31)*((h+7) & ~7)*4
@@ -139,7 +138,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   Protected xTable.i,yTable.i,uniforms.i,texture.i,sampler.i,width.i,height.i,stride.i,shift.i
   Protected i.i,x0.i,x1.i,y0.i,y1.i,sx0.i,sx1.i,sy0.i,sy1.i,needed.i,rc.i,rows.i,firstRow.i
   If *result=0 Or *box=0 Or avkV3dGpuLease<>#ANVIL_VK_GPU_LEASE_QUEUE : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
-  If avkV3dBlitImageValid(*src)=0 Or avkV3dBlitImageValid(*dst)=0 Or avkPackedUfloat(*dst\format) Or avkEtc2BlockBytes(*dst\format) : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
+  If avkV3dBlitImageValid(*src)=0 Or avkV3dBlitImageValid(*dst)=0 Or avkPackedUfloat(*dst\format) Or avkTiledTransferBytes(*dst\format) : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If *src\format=#VK_FORMAT_R32_SFLOAT And filter=#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If filter<>#VK_FILTER_NEAREST And filter<>#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   needed=avkV3dBlitScratchBytes(*src,*dst)
@@ -157,7 +156,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   ; The existing floating-point source program clamps values for UNORM
   ; destinations. The runtime texture descriptor supplies the actual decoder.
   Define sourceClass.i=*src\format
-  If avkPackedUfloat(sourceClass) Or avkEtc2BlockBytes(sourceClass) : sourceClass=#VK_FORMAT_R32_SFLOAT : EndIf
+  If avkPackedUfloat(sourceClass) Or avkTiledTransferBytes(sourceClass) : sourceClass=#VK_FORMAT_R32_SFLOAT : EndIf
   rc=avkV3dBlitProgram(scratch,2048,sourceClass,*dst\format)
   If rc<>#V3DQ_OK : ProcedureReturn rc : EndIf
   csd\codeBytes=V3dQpuProgramBytes()
@@ -325,7 +324,7 @@ Procedure.i avkV3dBlitValidate(*blit.AnvilVkBackendBlit)
   If avkImageAspect(*blit\source\format) & #VK_IMAGE_ASPECT_DEPTH_BIT : ProcedureReturn avkV3dDepthBlitValidate(*blit) : EndIf
   avkV3dBlitPhysical(*blit,@physical)
   If *blit\source\format=#VK_FORMAT_R32_SFLOAT And *blit\filter=#VK_FILTER_LINEAR : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
-  If avkV3dBlitImageValid(@physical\source)=0 Or avkV3dBlitImageValid(@physical\destination)=0 Or avkPackedUfloat(*blit\destination\format) Or avkEtc2BlockBytes(*blit\destination\format) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If avkV3dBlitImageValid(@physical\source)=0 Or avkV3dBlitImageValid(@physical\destination)=0 Or avkPackedUfloat(*blit\destination\format) Or avkTiledTransferBytes(*blit\destination\format) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If avkV3dCsdOverlap(*blit\source\base,*blit\source\bytes,*blit\destination\base,*blit\destination\bytes) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_OVERLAP : EndIf
   If *blit\source\tiling=#VK_IMAGE_TILING_LINEAR And (*blit\source\base & 63) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   *blit\scratchBytes=0

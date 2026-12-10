@@ -200,8 +200,8 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
-  If avkEtc2BlockBytes(format)
-    If avkEtc2Available()
+  If avkTiledTransferBytes(format)
+    If avkNativeTiledSamplingAvailable()
       *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
     EndIf
     ProcedureReturn
@@ -390,7 +390,7 @@ Procedure vkGetPhysicalDeviceFeatures(physicalDevice.i, *pFeatures.VkPhysicalDev
   If avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS
     *pFeatures\robustBufferAccess = #VK_TRUE
   EndIf
-  If avkEtc2Available() : *pFeatures\textureCompressionETC2=#VK_TRUE : EndIf
+  If avkNativeTiledSamplingAvailable() : *pFeatures\textureCompressionETC2=#VK_TRUE : EndIf
 EndProcedure
 
 Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
@@ -403,7 +403,7 @@ Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
         Case OffsetOf(VkPhysicalDeviceFeatures\robustBufferAccess)
           If (avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS)=0 : ProcedureReturn 0 : EndIf
         Case OffsetOf(VkPhysicalDeviceFeatures\textureCompressionETC2)
-          If avkEtc2Available()=0 : ProcedureReturn 0 : EndIf
+          If avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
         Default
           ProcedureReturn 0
       EndSelect
@@ -1254,8 +1254,8 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
     ProcedureReturn
   EndIf
   Define imageSlot.i=avkImgSlot(dstImage)
-  ; Compressed layer strides are measured in blocks by the mip transfer recorder.
-  If avkImgLayers[imageSlot]>1 And avkEtc2BlockBytes(avkImgFormat[imageSlot])=0
+  ; The tiled transfer recorder owns texel and block layer strides.
+  If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
     avkRecordLayerBufferTransfer(commandBuffer,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions,1) : ProcedureReturn
   EndIf
   AnvilVkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions)
@@ -2008,8 +2008,8 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
     ProcedureReturn
   EndIf
   Define imageSlot.i=avkImgSlot(srcImage)
-  ; Compressed layer strides are measured in blocks by the mip transfer recorder.
-  If avkImgLayers[imageSlot]>1 And avkEtc2BlockBytes(avkImgFormat[imageSlot])=0
+  ; The tiled transfer recorder owns texel and block layer strides.
+  If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
     avkRecordLayerBufferTransfer(commandBuffer,srcImage,srcImageLayout,dstBuffer,regionCount,*pRegions,0) : ProcedureReturn
   EndIf
   AnvilVkCmdCopyImageToBuffer(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, *pRegions)

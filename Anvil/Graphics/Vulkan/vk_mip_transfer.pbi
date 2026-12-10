@@ -60,20 +60,20 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
   Define *srcSub.VkImageSubresourceLayers,*dstSub.VkImageSubresourceLayers,*size.VkExtent3D
   Define *srcPos.VkOffset3D,*dstPos.VkOffset3D,*r.VkBufferImageCopy,*im.VkImageCopy,*p.AnvilVkBackendColorCopy
   Define i.i,layer.i,layerCount.i,ref.i,op.i,pitch.i,imageHeight.i,layerStride.i
-  Define blockExtent.i=1,blockBytes.i=4,srcBlock.i=avkEtc2BlockBytes(avkImgFormat[src]),dstBlock.i=avkEtc2BlockBytes(avkImgFormat[dst])
-  If srcBlock Or dstBlock
-    blockExtent=4 : blockBytes=srcBlock | dstBlock
-  EndIf
+  Define blockExtent.i=1,blockBytes.i=4
+  Define srcBytes.i=avkTiledTransferBytes(avkImgFormat[src]),dstBytes.i=avkTiledTransferBytes(avkImgFormat[dst])
+  If avkEtc2BlockBytes(avkImgFormat[src]) Or avkEtc2BlockBytes(avkImgFormat[dst]) : blockExtent=4 : EndIf
+  If srcBytes : blockBytes=srcBytes : ElseIf dstBytes : blockBytes=dstBytes : EndIf
   If kind<>#ANVIL_VK_MIP_UPLOAD
-    If src=0 Or avkImgDev[src]<>d Or avkImgBound[src]=0 Or avkImgSamples[src]<>#VK_SAMPLE_COUNT_1_BIT Or (srcBlock=0 And avkImageTexelBytes(avkImgFormat[src])<>4) Or (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If src=0 Or avkImgDev[src]<>d Or avkImgBound[src]=0 Or avkImgSamples[src]<>#VK_SAMPLE_COUNT_1_BIT Or (srcBytes=0 And avkImageTexelBytes(avkImgFormat[src])<>4) Or (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   EndIf
   If kind<>#ANVIL_VK_MIP_READBACK
-    If dst=0 Or avkImgDev[dst]<>d Or avkImgBound[dst]=0 Or avkImgSamples[dst]<>#VK_SAMPLE_COUNT_1_BIT Or (dstBlock=0 And avkImageTexelBytes(avkImgFormat[dst])<>4) Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If dst=0 Or avkImgDev[dst]<>d Or avkImgBound[dst]=0 Or avkImgSamples[dst]<>#VK_SAMPLE_COUNT_1_BIT Or (dstBytes=0 And avkImageTexelBytes(avkImgFormat[dst])<>4) Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   EndIf
   If kind=#ANVIL_VK_MIP_IMAGE_COPY
-    If srcBlock<>dstBlock : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If srcBytes<>dstBytes : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If (avkImageAspect(avkImgFormat[src])<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[dst])<>#VK_IMAGE_ASPECT_COLOR_BIT) And avkImgFormat[src]<>avkImgFormat[dst]
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
@@ -151,6 +151,7 @@ EndProcedure
 Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,color.i,count.i,*ranges.VkImageSubresourceRange)
   Define i.i,layer.i,level.i,baseLayer.i,layers.i,baseLevel.i,levels.i,k.i,op.i
   Define *p.AnvilVkBackendColorCopy,*range.VkImageSubresourceRange
+  Define blockBytes.i=avkImageTexelBytes(avkImgFormat[img])
   For i=0 To count-1
     *range=*ranges+i*SizeOf(VkImageSubresourceRange)
     baseLayer=avkU32(@*range\baseArrayLayer) : layers=avkU32(@*range\layerCount)
@@ -174,7 +175,7 @@ Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,color.i,count.i,*ra
           avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The clear exhausted command storage.") : ProcedureReturn
         EndIf
         avkOpDstRef[op]=k
-        *p=@avkOpMipTransfer[op] : *p\kind=#ANVIL_VK_MIP_CLEAR : *p\color=color : *p\blockBytes=4
+        *p=@avkOpMipTransfer[op] : *p\kind=#ANVIL_VK_MIP_CLEAR : *p\color=color : *p\blockBytes=blockBytes
         *p\width=avkMipDimension(avkImgW[img],level) : *p\height=avkMipDimension(avkImgH[img],level)
         *p\destination\x=0 : *p\destination\y=0
       Next
