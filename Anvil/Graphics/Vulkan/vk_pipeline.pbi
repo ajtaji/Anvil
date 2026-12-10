@@ -130,7 +130,7 @@ Global Dim avkRpFormat.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 ; references the same attachments. Layouts and load/store operations may differ
 ; between compatible passes. Dependencies are retained in declaration order.
 #ANVIL_VK_MAX_SUBPASS_DEPENDENCIES = 32
-Structure AvkRenderPassSignature
+Structure AvkRenderPassSignature Align #PB_Structure_AlignC
   colorTargetCount.i
   samples.i
   depthFormat.i
@@ -141,6 +141,7 @@ Structure AvkRenderPassSignature
   subpassCount.i
   dependencyCount.i
   dependencies.l[#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES * 7]
+  extraColorFormat.l[#ANVIL_VK_MAX_COLOR_TARGETS-1]
 EndStructure
 Global Dim avkRpSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkFbSignature.AvkRenderPassSignature[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
@@ -1596,6 +1597,10 @@ EndProcedure
 ;  RENDER PASS
 ; ======================================================================
 Procedure avkRenderPassSignatureCopy(*dst.AvkRenderPassSignature, *src.AvkRenderPassSignature)
+  Define i.i
+  For i=0 To *src\colorTargetCount-2
+    *dst\extraColorFormat[i]=*src\extraColorFormat[i]
+  Next
   *dst\colorTargetCount = *src\colorTargetCount
   *dst\samples = *src\samples
   *dst\depthFormat = *src\depthFormat
@@ -1611,6 +1616,9 @@ EndProcedure
 Procedure.i avkRenderPassSignatureEqual(*a.AvkRenderPassSignature, *b.AvkRenderPassSignature)
   Define i.i
   If *a\colorTargetCount<>*b\colorTargetCount Or *a\subpassCount<>*b\subpassCount Or *a\dependencyCount<>*b\dependencyCount : ProcedureReturn 0 : EndIf
+  For i=0 To *a\colorTargetCount-2
+    If *a\extraColorFormat[i]<>*b\extraColorFormat[i] : ProcedureReturn 0 : EndIf
+  Next
   For i=0 To *a\dependencyCount*7-1
     If *a\dependencies[i]<>*b\dependencies[i] : ProcedureReturn 0 : EndIf
   Next
@@ -1855,6 +1863,9 @@ Procedure.i avkRenderPassCreateColorTargets(device.i,count.i,*attachments.VkAtta
   s=avkClaimRenderPass(d)
   If s=0 : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkRpSignature[s]\colorTargetCount=targetCount
+  For i=1 To targetCount-1
+    avkRpSignature[s]\extraColorFormat[i-1]=staged\targets[i]\format
+  Next
   avkCopyRecordedData(@avkRpColors[s],@staged,SizeOf(AvkRenderPassColors))
   avkRpFormat[s]=staged\targets[0]\format
   avkRpSignature[s]\format=avkRpFormat[s] : avkRpSignature[s]\samples=samples
@@ -2465,7 +2476,7 @@ EndProcedure
 ; Khronos Vulkan framebuffer blending specifies independent RGB/alpha factors:
 ; https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending
 ; Equations implemented independently; no third-party implementation code used.
-Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *outMode, *disabled)
+Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *outMode, *disabled, targetCount.i)
   Define *a.VkPipelineColorBlendAttachmentState
   Define mode.i,cap.i,writeMask.i
   If *outMode=0 Or *disabled=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -2479,10 +2490,18 @@ Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *out
   If (*cb\logicOpEnable & $FFFFFFFF) <> #VK_FALSE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was asked for a logic operation (Anvil code -20005, unsupported state); no logic op is emitted into the tile configuration.")
   EndIf
-  If (*cb\attachmentCount & $FFFFFFFF) <> 1 Or *cb\pAttachments = 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a colour blend state that does not describe exactly one attachment (Anvil code -20001, attachment count mismatch); the render pass has one colour attachment, so the blend state must have one too.")
+  If (*cb\attachmentCount & $FFFFFFFF)<>targetCount Or *cb\pAttachments=0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The color blend attachment count must match the selected subpass.")
   EndIf
-  *a = *cb\pAttachments
+  *a=*cb\pAttachments
+  Define other.i,offset.i
+  For other=1 To targetCount-1
+    For offset=0 To SizeOf(VkPipelineColorBlendAttachmentState)-4 Step 4
+      If PeekL(*a+offset)<>PeekL(*a+other*SizeOf(VkPipelineColorBlendAttachmentState)+offset)
+        ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The device requires identical blend attachment state when independentBlend is unavailable.")
+      EndIf
+    Next
+  Next
   writeMask=avkU32(@*a\colorWriteMask)
   If writeMask>15 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The color write mask contains undefined component bits.") : EndIf
   PokeI(*disabled,15 ! writeMask)
@@ -2880,7 +2899,6 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rp = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkCreateGraphicsPipelines was given a stale or foreign VkRenderPass (Anvil code -20002, invalid render-pass handle); create a live render pass on this device before building the pipeline.")
   EndIf
-  If avkRpSignature[rp]\colorTargetCount>1 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If (*ci\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Pipeline subpass index exceeds the render pass.")
   EndIf
@@ -2945,7 +2963,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite,@stencil)
     If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
     rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
-    If avkRpColors[rp]\targets[0]\attachment>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor) : EndIf
+    If avkRpColors[rp]\targets[0]\attachment>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor, avkRpSignature[rp]\colorTargetCount) : EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
     Define attachmentClass.i=avkIntegerColorClass(avkRpFormat[rp])
@@ -5360,6 +5378,8 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
   Define view.i
   Define rc.i
 
+  avkRenderClearDiscard()
+  avkFlightDrawList\colorPass=0
   PokeI(*resolvedCount,0)
   avkFlightDrawCount = 0
   avkFlightLedgerCommitted = 0
@@ -5374,11 +5394,21 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a draw list whose framebuffer has since been destroyed or replaced (Anvil code -20004, stale framebuffer); nothing was submitted.")
   EndIf
   rp = avkRpSlot(avkCbRpHandle[c])
-  iv = avkIvSlot(avkFbViewHandle[fb])
-  If rp = 0 Or iv = 0 Or iv <> avkFbView[fb]
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a draw list whose render pass or attachment view has since been destroyed or replaced (Anvil code -20004, stale framebuffer dependency); nothing was submitted.")
+  If rp=0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded render pass was destroyed or replaced.")
   EndIf
-  If avkFramebufferDepthPreflight(c,fb)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded depth attachment is stale or unbound.") : EndIf
+  If avkRpSignature[rp]\colorTargetCount>1
+    rc=avkRenderClearPreflight(c)
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+    iv=avkRenderColorViews[0]
+    avkFlightDrawList\colorPass=@avkRenderColorPass
+  Else
+    iv = avkIvSlot(avkFbViewHandle[fb])
+    If iv=0 Or iv<>avkFbView[fb]
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a draw list whose attachment view has since been destroyed or replaced (Anvil code -20004, stale framebuffer dependency); nothing was submitted.")
+    EndIf
+    If avkFramebufferDepthPreflight(c,fb)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded depth attachment is stale or unbound.") : EndIf
+  EndIf
   image = avkIvImage[iv]
   img = avkImgSlot(image)
   If img = 0 Or img <> avkIvImgSlot[iv] Or avkImgBound[img] = 0
@@ -5917,6 +5947,7 @@ Procedure avkDrawListRelease(c.i)
   avkFlightDrawCount = 0
   avkFlightDrawList\drawCount = 0
   avkFlightDrawList\draws = 0
+  avkFlightDrawList\colorPass = 0
 EndProcedure
 
 ; Drop only an uncommitted closure. Once retain has committed the ledger, the
@@ -5930,6 +5961,7 @@ Procedure avkDrawListDiscard()
   avkFlightDrawCount = 0
   avkFlightDrawList\drawCount = 0
   avkFlightDrawList\draws = 0
+  avkFlightDrawList\colorPass = 0
 EndProcedure
 
 Procedure.i avkDrawListSubmit()

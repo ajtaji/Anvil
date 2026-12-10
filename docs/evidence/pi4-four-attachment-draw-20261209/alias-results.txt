@@ -1,0 +1,4 @@
+Physical Raspberry Pi 4, build 548, capture 88
+Signed PMFBOOT SHA-256 e686aa28251434d9a2ee6643354a28ac345c56a9cfc12edea086ffc3df198602
+PROOF aliased framebuffer refused before GPU work with fence unsignalled
+Anvil V3D frame completions: 0 bin, 0 render

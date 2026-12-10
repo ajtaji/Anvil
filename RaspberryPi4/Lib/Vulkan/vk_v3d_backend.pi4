@@ -604,6 +604,25 @@ Procedure.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
   ProcedureReturn avkV3dPrepareColorPass(*pass,@targets[0])
 EndProcedure
 
+Procedure.i avkV3dColorPassBegin(*pass.AnvilVkBackendColorPass,*targets.V3dColorTarget)
+  Define rc.i
+  rc=V3dRenderBeginColorTargets(*pass\width,*pass\height,Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),*pass\count,*targets)
+  If rc=#V3D_OK : rc=V3dRenderPool(neon_talloc,neon_tallocBytes,neon_tstate,neon_tstateBytes) : EndIf
+  If rc=#V3D_OK : rc=V3dRclBuild(neon_tilelist,neon_tilelistBytes,neon_rcl,neon_rclBytes) : EndIf
+  If rc=#V3D_OK : rc=V3dBclBegin(neon_bcl,gNeonBclBytes) : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i avkV3dColorPassFinish()
+  Define rc.i
+  rc=V3dBclFinish()
+  If rc=#V3D_OK : rc=V3dBinSubmit() : EndIf
+  If rc=#V3D_OK : rc=V3dBinWait(1000000) : EndIf
+  If rc=#V3D_OK : rc=V3dRenderSubmit() : EndIf
+  If rc=#V3D_OK : rc=V3dRenderWait(1000000) : EndIf
+  ProcedureReturn rc
+EndProcedure
+
 Procedure.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
   Define Dim targets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
   Define rc.i,restoreRc.i
@@ -611,15 +630,8 @@ Procedure.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
   rc=avkV3dPrepareColorPass(*pass,@targets[0])
   If rc<>#VK_SUCCESS : avkV3dNative=rc : ProcedureReturn -1 : EndIf
 
-  rc=V3dRenderBeginColorTargets(*pass\width,*pass\height,Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),*pass\count,@targets[0])
-  If rc=#V3D_OK : rc=V3dRenderPool(neon_talloc,neon_tallocBytes,neon_tstate,neon_tstateBytes) : EndIf
-  If rc=#V3D_OK : rc=V3dRclBuild(neon_tilelist,neon_tilelistBytes,neon_rcl,neon_rclBytes) : EndIf
-  If rc=#V3D_OK : rc=V3dBclBegin(neon_bcl,gNeonBclBytes) : EndIf
-  If rc=#V3D_OK : rc=V3dBclFinish() : EndIf
-  If rc=#V3D_OK : rc=V3dBinSubmit() : EndIf
-  If rc=#V3D_OK : rc=V3dBinWait(1000000) : EndIf
-  If rc=#V3D_OK : rc=V3dRenderSubmit() : EndIf
-  If rc=#V3D_OK : rc=V3dRenderWait(1000000) : EndIf
+  rc=avkV3dColorPassBegin(*pass,@targets[0])
+  If rc=#V3D_OK : rc=avkV3dColorPassFinish() : EndIf
 
   restoreRc=NeonHardwareRebindSurface(Neon_SurfaceBase(),Neon_SurfaceW(),Neon_SurfaceH(),Neon_SurfacePitch(),Neon_SurfaceBytes(),Neon_SurfaceFormat(),Neon_SurfaceRotation())
   If rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
@@ -1811,6 +1823,13 @@ EndProcedure
 
 ; Exact BCL bytes added after Neon's prologue. Masked draws add none and do
 ; not perturb transition state because they emit no fixed-function packets.
+; The current graphics shader ABI emits color at location zero. Other
+; declared attachments still participate in the tile load/store/resolve.
+Procedure.i avkV3dUnwrittenColorMask(*pass.AnvilVkBackendColorPass)
+  If *pass=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn ((1<<(*pass\count*4))-1) & $FFF0
+EndProcedure
+
 Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define currentCounter.i
   Define draw.i
@@ -1829,6 +1848,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define sc.AvkV3dNormalizedScissor
   Define *d.AnvilVkBackendDraw
   If *list = 0 Or *list\drawCount < 1 Or *list\draws = 0 : ProcedureReturn -1 : EndIf
+  Define unwritten.i=avkV3dUnwrittenColorMask(*list\colorPass)
   clipW = PeekI(*list\draws + OffsetOf(AnvilVkBackendDraw\width))
   clipH = PeekI(*list\draws + OffsetOf(AnvilVkBackendDraw\height))
   While draw < *list\drawCount
@@ -1859,7 +1879,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         nextBias=avkV3dDepthBiasWord(*d)
         If biasWord<>nextBias : bytes=bytes+9 : biasWord=nextBias : EndIf
       EndIf
-      nextMask=avkV3dColorWriteMask(*d)
+      nextMask=avkV3dColorWriteMask(*d) | unwritten
       If nextMask<>writeMask : bytes=bytes+5 : writeMask=nextMask : EndIf
       If *d\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : bytes=bytes+5 : EndIf
       If config <> avkV3dDrawConfig(*d)
@@ -2255,6 +2275,7 @@ Procedure.i avkV3dCompactDraws(*source.AnvilVkBackendDrawList)
   Wend
   avkV3dBatchList\drawCount = count
   avkV3dBatchList\draws = @avkV3dBatchDraw[0]
+  avkV3dBatchList\colorPass = *source\colorPass
   ProcedureReturn @avkV3dBatchList
 EndProcedure
 
@@ -2283,6 +2304,9 @@ EndProcedure
 
 Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchronous.i)
   Define *list.AnvilVkBackendDrawList
+  Define *colorPass.AnvilVkBackendColorPass
+  Define Dim colorTargets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
+  Define unwritten.i
   Define *first.AnvilVkBackendDraw
   Define *d.AnvilVkBackendDraw
   Define *sampled.AnvilVkBackendSampledImage
@@ -2341,6 +2365,12 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     avkFault(#ANVIL_VK_ERR_ARGS, "the Pi 4 Vulkan backend was handed an empty, oversized or missing closed draw list; nothing was submitted.")
     ProcedureReturn avkBackendRefuseBeforeLaunch(#ANVIL_VK_ERR_ARGS)
   EndIf
+  *colorPass=*list\colorPass
+  If *colorPass
+    rc=avkV3dPrepareColorPass(*colorPass,@colorTargets[0])
+    If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
+    unwritten=avkV3dUnwrittenColorMask(*colorPass)
+  EndIf
   *first = *list\draws
   rc = avkBackendDrawSupported(*first\targetBase, *first\targetBytes, *first\width, *first\height, *first\pitch)
   If rc <> #VK_SUCCESS : avkV3dNative = rc : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
@@ -2354,6 +2384,9 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
       avkV3dNative = rc
       avkFault(rc, "the Pi 4 Vulkan backend refused a closed draw-list record during atomic preflight; no frame was begun and no primitive was submitted.")
       ProcedureReturn avkBackendRefuseBeforeLaunch(rc)
+    EndIf
+    If *colorPass And *d\kind<>#ANVIL_VK_RENDER_OP_DRAW
+      ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT)
     EndIf
     If *d\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT Or *d\sampleMask <> 0 : liveDraws = liveDraws + 1 : EndIf
     If *first\targetLayout\integerFormat
@@ -2491,10 +2524,26 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   ; Rectangle-only jobs replace raw 32-bit words with the byte-packed clear
   ; shader. Both layouts occupy identical storage, including UIF blocks.
   If integerRects : targetLayout\integerFormat = 0 : EndIf
-  rc = avkV3dBindTarget(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch,@targetLayout)
-  If rc = #NEON_OK
-    rc = NeonHardwareFrameBeginLoad(*first\clearBgra, Bool(resumePass Or *first\loadColor))
-    If rc = #NEON_OK : began = 1 : EndIf
+  If *colorPass
+    rc=avkV3dColorPassBegin(*colorPass,@colorTargets[0])
+    If rc=#V3D_OK
+      began=1
+      V3dClClipWindow(0,0,*first\width,*first\height)
+      V3dClPointSize($3F800000)
+      V3dClLineWidth($3F800000)
+      V3dClColorWriteMasks(0)
+      V3dClZeroAllFlatShadeFlags()
+      V3dClZeroAllNonperspFlags()
+      V3dClZeroAllCentroidFlags()
+      V3dClSampleState($3F80,$F)
+      V3dClVcmCacheSize(4,4)
+    EndIf
+  Else
+    rc = avkV3dBindTarget(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch,@targetLayout)
+    If rc = #NEON_OK
+      rc = NeonHardwareFrameBeginLoad(*first\clearBgra, Bool(resumePass Or *first\loadColor))
+      If rc = #NEON_OK : began = 1 : EndIf
+    EndIf
   EndIf
   If rc = #NEON_OK And liveDraws > 0
     ; NeonFrameBegin emitted the surface-wide clip. Track that exact initial
@@ -2538,7 +2587,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           nextBias=avkV3dDepthBiasWord(*d)
           If biasWord<>nextBias : V3dClDepthOffset(nextBias,0) : biasWord=nextBias : EndIf
         EndIf
-        nextMask=avkV3dColorWriteMask(*d)
+        nextMask=avkV3dColorWriteMask(*d) | unwritten
         If nextMask<>writeMask : V3dClColorWriteMasks(nextMask) : writeMask=nextMask : EndIf
         If *d\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : V3dClSampleState($3F80,*d\sampleMask) : EndIf
         If config <> avkV3dDrawConfig(*d)
@@ -2593,7 +2642,9 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   ; emitter error also clears Neon's in-frame latch so restoration is reliable.
   If began <> 0
     avkV3dProf[4] = Micros()
-    If avkV3dAsync <> 0 And synchronous=0 And rc = #NEON_OK
+    If *colorPass
+      If rc=#V3D_OK : endRc=avkV3dColorPassFinish() : EndIf
+    ElseIf avkV3dAsync <> 0 And synchronous=0 And rc = #NEON_OK
       endRc = NeonHardwareFrameKick()
       If endRc = #NEON_OK
         ; the render runs on; avkBackendPoll finishes it (the surface, the arena and the counts wait for it)

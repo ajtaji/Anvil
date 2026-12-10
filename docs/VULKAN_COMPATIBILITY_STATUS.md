@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 graphics draws with four color attachments
+
+A location-zero fragment shader can draw into a one-layer render pass with
+four normalized RGBA8 attachments and identical blend state. The Pi 4 verified
+1x and 4x draws, preservation of the other attachments, and four simultaneous
+resolves. The fragment compiler still emits one output. [Physical evidence](evidence/pi4-four-attachment-draw-20261209/)
+
 ## Pi 4 Vulkan color-target clears and resolves
 
 A one-layer Vulkan render pass can clear or load up to four normalized RGBA8

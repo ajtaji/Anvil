@@ -1,0 +1,5 @@
+Physical Raspberry Pi 4, build 549, capture 93
+Signed PMFBOOT SHA-256 e686aa28251434d9a2ee6643354a28ac345c56a9cfc12edea086ffc3df198602
+Test case 'dEQP-VK.renderpass.suballocation.multisample_resolve.r8g8b8a8_unorm.samples_4'..
+  Fail (vk.createShaderModule(device, pCreateInfo, pAllocator, &object): 0xffffffffffffb1db at vkRefUtilImpl.inl:239)
+Anvil V3D frame completions: 0 bin, 0 render

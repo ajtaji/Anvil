@@ -1,0 +1,7 @@
+Physical Raspberry Pi 4, build 549, capture 91
+Signed PMFBOOT SHA-256 e686aa28251434d9a2ee6643354a28ac345c56a9cfc12edea086ffc3df198602
+Test case 'dEQP-VK.pipeline.multisample.raster_samples.samples_4.primitive_triangle'..
+  Pass (Primitive rendered, unique colors within expected bounds)
+Test case 'dEQP-VK.pipeline.multisample.raster_samples.samples_4.primitive_line'..
+  Pass (Primitive rendered, unique colors within expected bounds)
+Anvil V3D frame completions: 4 bin, 4 render

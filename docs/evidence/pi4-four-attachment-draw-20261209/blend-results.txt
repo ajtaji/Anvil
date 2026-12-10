@@ -1,0 +1,6 @@
+Physical Raspberry Pi 4, build 549, capture 92
+Signed PMFBOOT SHA-256 e686aa28251434d9a2ee6643354a28ac345c56a9cfc12edea086ffc3df198602
+PROOF mismatched per-target blend state refused with independentBlend disabled
+PROOF samples=1 phase=0 location-zero draw, additive blending on location zero, 2048 pixels and 32 guards matched
+PROOF samples=1 phase=1 location-zero draw, additive blending on location zero, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 2 bin, 2 render
