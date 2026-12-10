@@ -1,0 +1,6 @@
+D16 linear=0000ce00 optimal=0000ce01
+end command buffer: -20004
+dec10-vulkan-d16-sample-proof: work/physical/dec10-vulkan-d16-sample-proof.c:46: finish: Assertion `result == VK_SUCCESS' failed.
+
+First board fault:
+vkCmdDraw was called with descriptor state whose immutable set and push-range compatibility signature differs from the pipeline's (Anvil code -20001, incompatible layout); rebind through a compatible pipeline layout.

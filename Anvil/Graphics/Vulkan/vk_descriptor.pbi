@@ -837,9 +837,6 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given the wrong information arm for a combined image sampler (Anvil code -20001, wrong descriptor arm); provide exactly one VkDescriptorImageInfo through pImageInfo and leave pBufferInfo and pTexelBufferView null.")
     EndIf
     *imageInfo = *pWrites\pImageInfo
-    If (*imageInfo\imageLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a combined image sampler whose imageLayout is not VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (Anvil code -20001, wrong sampled layout); transition the image with vkCmdPipelineBarrier and name that layout in VkDescriptorImageInfo.")
-    EndIf
     sampler = avkDsImmutableSampler[idx]
     If sampler = 0 : sampler = *imageInfo\sampler : EndIf
     view = *imageInfo\imageView
@@ -860,6 +857,9 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
     If avkImgDev[img] <> d
       ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkUpdateDescriptorSets reached an image from a different VkDevice (Anvil code -20003, wrong parent); create the image, view, sampler and descriptor set through one device.")
     EndIf
+    If avkSampledImageLayout(avkImgFormat[img],*imageInfo\imageLayout & $FFFFFFFF)=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The combined image sampler uses a layout unavailable for this format.")
+    EndIf
     If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given an image not created with VK_IMAGE_USAGE_SAMPLED_BIT (Anvil code -20001, missing sampled usage); image views do not add usage rights, so recreate the image with sampled usage.")
     EndIf
@@ -868,7 +868,7 @@ Procedure.i AnvilVkDescriptorSetWriteOne(device.i, *pWrites.VkWriteDescriptorSet
     avkDsRange[idx] = 0
     avkDsSampler[idx] = sampler
     avkDsView[idx] = view
-    avkDsImageLayout[idx] = #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    avkDsImageLayout[idx] = *imageInfo\imageLayout & $FFFFFFFF
     ProcedureReturn #VK_SUCCESS
   EndIf
 
@@ -1118,7 +1118,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   If img = 0 Or avkImgDev[img] <> avkDsDev[s] Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
   If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 : ProcedureReturn 0 : EndIf
   Define level.i,baseMip.i,layer.i,mips.i=avkDescImageViewRange(view,@baseMip,@layer)
-  If mips<1 Or avkDsImageLayout[idx]<>#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
+  If mips<1 Or avkSampledImageLayout(avkImgFormat[img],avkDsImageLayout[idx])=0 : ProcedureReturn 0 : EndIf
   For level=baseMip To baseMip+mips-1
     If avkQueueMipLayout(img,layer,level)<>avkDsImageLayout[idx] : ProcedureReturn 0 : EndIf
   Next
@@ -1134,7 +1134,7 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   *out\format = avkImageStorageFormat(avkImgFormat[img])
   *out\layout = avkDsImageLayout[idx]
   avkDescSamplerState(sampler,*out)
-  If *out\format=#VK_FORMAT_R32_SFLOAT And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
+  If (*out\format=#VK_FORMAT_R32_SFLOAT Or *out\format=#VK_FORMAT_D16_UNORM) And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
   *out\tiling = avkImgTiling[img]
   *out\backendLayout = avkImgBackendLayout[img]
   *out\paddedWidth = avkImgPaddedW[img]

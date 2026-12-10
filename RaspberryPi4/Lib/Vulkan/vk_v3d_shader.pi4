@@ -1532,7 +1532,7 @@ EndProcedure
 ; Patch one already-private fragment stream and its private texture/sampler
 ; records. The addresses are explicit rather than reconstructed from a common
 ; base, which is the property the split pipeline/draw ABI needs.
-Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBackendSampledImage)
+Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBackendSampledImage,textureOffset.i)
   Protected k.i
   ; Clear the whole state records before writing the bounded fields. This is
   ; per-draw state: no byte from a previous sampler can survive a rebinding.
@@ -1542,7 +1542,7 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
     avkqPoke32(samplerBase + (k * 4), 0)
     k = k + 1
   Wend
-  avkqPoke32(textureBase + 0, *sampled\base & $FFFFFFFF)
+  avkqPoke32(textureBase + 0, (*sampled\base + textureOffset) & $FFFFFFFF)
   ; Image Width is 14 bits split across words 1 and 2: the low six
   ; bits occupy word1[31:26], while the remaining eight occupy word2[7:0].
   ; Omitting the high part aliases widths 64..16383 to a narrow texture.
@@ -1564,6 +1564,8 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   ElseIf *sampled\format = #VK_FORMAT_R32_SFLOAT
     ; R32F uses X, zero, zero, one. The shader requests 32-bit TMU results.
     k = (#V3D_TEXFMT_R32F << 4) | (2 << 12) | (1 << 21)
+  ElseIf *sampled\format = #VK_FORMAT_D16_UNORM
+    k = (#V3D_TEXFMT_R16 << 4) | (2 << 12) | (1 << 21)
   EndIf
   If *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
     ; V3D 4.2 Texture Shader State: Extended is bit 107 (word 3,
@@ -1590,7 +1592,7 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   avkqPoke32(samplerBase + 4, k | (*sampled\lodBias & $FFFF))
 EndProcedure
 
-Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.i, samplerBase.i, *push, uniformBase.i, *sampled.AnvilVkBackendSampledImage)
+Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.i, samplerBase.i, *push, uniformBase.i, *sampled.AnvilVkBackendSampledImage, textureOffset.i)
   Define r.i
   Define g.i
   Define b.i
@@ -1616,7 +1618,7 @@ Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.
     Next
   EndIf
   If avkqDrawUsesSample[pipe] <> 0
-    avkqWriteTextureSampler(textureBase,samplerBase,*sampled)
+    avkqWriteTextureSampler(textureBase,samplerBase,*sampled,textureOffset)
     avkqPoke32(fragmentBase + (avkqFsTextureState[pipe] * 4), textureBase | $F)
     avkqPoke32(fragmentBase + (avkqFsSamplerState[pipe] * 4), samplerBase | 1)
   EndIf
@@ -1636,7 +1638,7 @@ Procedure.i avkqPatchFragmentUniforms(pipe.i, fragmentBase.i, textureBase.i, sam
   If avkqDrawUsesSample[pipe] <> 0 And (textureBase <= 0 Or samplerBase <= 0 Or (textureBase & 31) <> 0 Or (samplerBase & 31) <> 0)
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, fragmentBase, textureBase, samplerBase, *push, uniformBase, *sampled)
+  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, fragmentBase, textureBase, samplerBase, *push, uniformBase, *sampled, 0)
 EndProcedure
 
 ; The current single-draw backend still supplies one legacy pipeline base.
@@ -1742,14 +1744,14 @@ Procedure.i AnvilVkV3dPrepareDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *push,
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
-  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *push, uniformBase, *sampled)
+  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *push, uniformBase, *sampled, 0)
 EndProcedure
 
 ; Fast multi-draw entry. The portable list preflight has already closed all
 ; resource pointers and lengths in *d, so repeating semantic validation here
 ; would turn one list check into 4096 identical checks. Allocation identity,
 ; alignment and non-overlap remain local invariants and are still enforced.
-Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *d.AnvilVkBackendDraw)
+Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *d.AnvilVkBackendDraw, textureOffset.i)
   Define rc.i, uniformBase.i, i.i, value.i
   If *d = 0 Or pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES Or avkqDrawTemplateReady[pipe] = 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
@@ -1774,7 +1776,7 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
       avkqPoke32(uniformBase + i, value)
     Next
   EndIf
-  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *d\pushBase, uniformBase, *d\sampledImage)
+  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *d\pushBase, uniformBase, *d\sampledImage, textureOffset)
 EndProcedure
 
 ; ----------------------------------------------------------------------

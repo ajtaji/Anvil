@@ -463,6 +463,21 @@ Procedure.i avkImageStorageTiling(img.i)
   ProcedureReturn avkImagePlanTiling(avkImgType[img],avkImgTiling[img])
 EndProcedure
 
+Procedure.i avkD16Sampled(format.i,tiling.i)
+  Define plan.AnvilVkBackendImagePlan
+  CompilerIf #PMF_CHIP = 2711
+    If format=#VK_FORMAT_D16_UNORM And tiling=#VK_IMAGE_TILING_OPTIMAL And (avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER)
+      ProcedureReturn Bool(avkBackendImagePlan(1,1,format,tiling,#VK_IMAGE_USAGE_SAMPLED_BIT,@plan)=#VK_SUCCESS)
+    EndIf
+  CompilerEndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i avkSampledImageLayout(format.i,layout.i)
+  If layout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(format=#VK_FORMAT_D16_UNORM And (layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL Or layout=#VK_IMAGE_LAYOUT_GENERAL))
+EndProcedure
+
 Procedure.i avkImageCopyAlignment(img.i)
   ; Linear transfer rows use the buffer-copy engine. TFU input alignment applies only to tiled uploads.
   If avkImageStorageTiling(img)=#VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) : ProcedureReturn 4 : EndIf
@@ -526,7 +541,11 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
     ProcedureReturn #VK_SUCCESS
   EndIf
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And format<>#VK_FORMAT_D16_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If (format = #VK_FORMAT_D16_UNORM Or avkR32Integer(format) Or avkRgba8Integer(format)) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If usage & #VK_IMAGE_USAGE_SAMPLED_BIT
+    If (format=#VK_FORMAT_D16_UNORM And avkD16Sampled(format,tiling)=0) Or avkR32Integer(format) Or avkRgba8Integer(format)
+      ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+    EndIf
+  EndIf
   If avkColorAttachmentFormat(format)=0 And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) <> 0

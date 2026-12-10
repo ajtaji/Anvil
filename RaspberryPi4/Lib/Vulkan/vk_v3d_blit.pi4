@@ -169,7 +169,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
     sampled\baseMip=*src\mip : sampled\maxMip=*src\mip
   EndIf
   sampled\format=*src\format : sampled\magFilter=filter : sampled\minFilter=filter
-  avkqWriteTextureSampler(texture,sampler,@sampled)
+  avkqWriteTextureSampler(texture,sampler,@sampled,0)
   avkV3dBlitAxis(xTable,width,sx0,sx1,*src\width,x0,x1,Bool(*dst\tiling=#VK_IMAGE_TILING_OPTIMAL),*dst\pitch,(*dst\height+7) & ~7,0)
   avkV3dBlitAxis(yTable,height,sy0,sy1,*src\height,y0,y1,Bool(*dst\tiling=#VK_IMAGE_TILING_OPTIMAL),*dst\pitch,(*dst\height+7) & ~7,1)
   stride=16 : shift=4

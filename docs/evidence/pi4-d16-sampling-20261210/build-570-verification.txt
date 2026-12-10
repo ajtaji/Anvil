@@ -1,0 +1,8 @@
+build 570 date 20261210 time 030427
+Host image bytes: 7385936
+Host image SHA-256: f4e1e30896f39f40e469af1875169d2323b754a7ba9d1ec7e4248b5de4bb3bf8
+Card readback SHA-256: f4e1e30896f39f40e469af1875169d2323b754a7ba9d1ec7e4248b5de4bb3bf8
+Live image SHA-256: f4e1e30896f39f40e469af1875169d2323b754a7ba9d1ec7e4248b5de4bb3bf8
+Signed returning endpoint SHA-256: 16fb6d27d33b6f02719da3a00dec179b8726f5653f619536132a560386e41c29
+Catalog signer thumbprint: 87C124533A339D992796C7026901766D74FF1252
+Verified fallback: signed build 569

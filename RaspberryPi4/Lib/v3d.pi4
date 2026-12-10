@@ -895,6 +895,7 @@ CompilerEndIf
 ; mesa/v3d_packet.xml:1637-1678, which is the on-disk bit-exact
 ; packet specification and the same enum the texture unit uses.
 #V3D_TEXFMT_RGBA8 = 4  ; v3d_packet.xml:1646
+#V3D_TEXFMT_R16   = 10 ; V3D texture data format R16 UNORM
 #V3D_TEXFMT_R32F  = 29 ; v3d_packet.xml:1674 - "generic unfiltered
                        ; 32-bit sample"
 

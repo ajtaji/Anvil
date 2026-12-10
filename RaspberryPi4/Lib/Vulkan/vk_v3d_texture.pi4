@@ -190,7 +190,7 @@ EndProcedure
 
 ; UIF storage geometry is shared by texture transfers and render targets.
 ; Each caller supplies the bounds of the engine that will address the image.
-Procedure.i avkV3dUifPlanBuild(width.i, height.i, sourcePitch.i, limit.i, *plan.AvkV3dTexturePlan)
+Procedure.i avkV3dUifRasterPlan(width.i, height.i, sourcePitch.i, limit.i, d16.i, *plan.AvkV3dTexturePlan)
   Protected rowBytes.i
   Protected paddedW.i
   Protected paddedH.i
@@ -207,20 +207,27 @@ Procedure.i avkV3dUifPlanBuild(width.i, height.i, sourcePitch.i, limit.i, *plan.
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS
   EndIf
 
-  rowBytes = width * #ANVIL_V3D_TEXTURE_TEXEL_BYTES
-  If sourcePitch < rowBytes Or (sourcePitch % #ANVIL_V3D_TEXTURE_TEXEL_BYTES) <> 0
+  Protected cpp.i = #ANVIL_V3D_TEXTURE_TEXEL_BYTES
+  Protected widthAlign.i = #ANVIL_V3D_TEXTURE_WIDTH_ALIGN
+  Protected textureType.i = #ANVIL_V3D_TEXTURE_RAW32_TTYPE
+  If d16
+    ; A 16-bit utile is 8x4. Four columns of 16x8 UIF blocks form a group.
+    cpp = 2 : widthAlign = 64 : textureType = #V3D_TEXFMT_R16
+  EndIf
+  rowBytes = width * cpp
+  If sourcePitch < rowBytes Or (sourcePitch % cpp) <> 0
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS
   EndIf
   ; IIS is one 32-bit register. Keeping the byte pitch below the 32-bit GPU
-  ; address-space limit prevents silent truncation before division by four.
+  ; address-space limit prevents silent truncation before converting to texels.
   If sourcePitch >= #ANVIL_V3D_TEXTURE_GPU_LIMIT
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS
   EndIf
 
-  paddedW = ((width + #ANVIL_V3D_TEXTURE_WIDTH_ALIGN - 1) / #ANVIL_V3D_TEXTURE_WIDTH_ALIGN) * #ANVIL_V3D_TEXTURE_WIDTH_ALIGN
+  paddedW = ((width + widthAlign - 1) / widthAlign) * widthAlign
   paddedH = ((height + #ANVIL_V3D_TEXTURE_HEIGHT_ALIGN - 1) / #ANVIL_V3D_TEXTURE_HEIGHT_ALIGN) * #ANVIL_V3D_TEXTURE_HEIGHT_ALIGN
   readBytes = (sourcePitch * (height - 1)) + rowBytes
-  dstBytes = paddedW * paddedH * #ANVIL_V3D_TEXTURE_TEXEL_BYTES
+  dstBytes = paddedW * paddedH * cpp
 
   If readBytes < rowBytes Or readBytes >= #ANVIL_V3D_TEXTURE_GPU_LIMIT
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_RANGE
@@ -232,17 +239,21 @@ Procedure.i avkV3dUifPlanBuild(width.i, height.i, sourcePitch.i, limit.i, *plan.
   *plan\width = width
   *plan\height = height
   *plan\sourcePitch = sourcePitch
-  *plan\sourceStrideTexels = sourcePitch / #ANVIL_V3D_TEXTURE_TEXEL_BYTES
+  *plan\sourceStrideTexels = sourcePitch / cpp
   *plan\sourceReadBytes = readBytes
   *plan\paddedWidth = paddedW
   *plan\paddedHeight = paddedH
   *plan\destinationBytes = dstBytes
-  *plan\texelBytes = #ANVIL_V3D_TEXTURE_TEXEL_BYTES
-  *plan\rawTextureType = #ANVIL_V3D_TEXTURE_RAW32_TTYPE
+  *plan\texelBytes = cpp
+  *plan\rawTextureType = textureType
   *plan\tfuOutputFormat = #ANVIL_V3D_TEXTURE_TFU_UIF_NO_XOR
   *plan\textureMemoryFormat = #ANVIL_V3D_TEXTURE_MEM_UIF_NO_XOR
   *plan\outputPadBlocks = 0
   ProcedureReturn #ANVIL_V3D_TEXTURE_OK
+EndProcedure
+
+Procedure.i avkV3dUifPlanBuild(width.i, height.i, sourcePitch.i, limit.i, *plan.AvkV3dTexturePlan)
+  ProcedureReturn avkV3dUifRasterPlan(width,height,sourcePitch,limit,0,*plan)
 EndProcedure
 
 Procedure.i AnvilVkV3dTexturePlanBuild(width.i, height.i, sourcePitch.i, *plan.AvkV3dTexturePlan)
@@ -270,13 +281,13 @@ Procedure.i avkV3dTextureRangesOverlap(a.i, aBytes.i, b.i, bBytes.i)
 EndProcedure
 
 ; The queue can validate a whole ordered upload before the first TFU job.
-Procedure.i AnvilVkV3dTextureValidate(*transfer.AvkV3dTextureTransfer, *plan.AvkV3dTexturePlan)
+Procedure.i avkV3dRasterTransferValidate(*transfer.AvkV3dTextureTransfer, d16.i, *plan.AvkV3dTexturePlan)
   Protected rc.i
 
   If *plan <> 0 : avkV3dTexturePlanClear(*plan) : EndIf
   If *transfer = 0 Or *plan = 0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
 
-  rc = AnvilVkV3dTexturePlanBuild(*transfer\width, *transfer\height, *transfer\sourcePitch, *plan)
+  rc = avkV3dUifRasterPlan(*transfer\width,*transfer\height,*transfer\sourcePitch,#ANVIL_V3D_TEXTURE_MAX_DIM,d16,*plan)
   If rc <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn rc : EndIf
 
   If *transfer\timeoutUs < 1 Or *transfer\timeoutUs > #ANVIL_V3D_TEXTURE_MAX_TIMEOUT_US
@@ -307,10 +318,14 @@ Procedure.i AnvilVkV3dTextureValidate(*transfer.AvkV3dTextureTransfer, *plan.Avk
   ProcedureReturn #ANVIL_V3D_TEXTURE_OK
 EndProcedure
 
+Procedure.i AnvilVkV3dTextureValidate(*transfer.AvkV3dTextureTransfer, *plan.AvkV3dTexturePlan)
+  ProcedureReturn avkV3dRasterTransferValidate(*transfer,0,*plan)
+EndProcedure
+
 ; Issue the five low-level operations in Mesa's job order only after validation.
-Procedure.i AnvilVkV3dTextureConvert(*transfer.AvkV3dTextureTransfer, *plan.AvkV3dTexturePlan)
+Procedure.i avkV3dRasterTransferConvert(*transfer.AvkV3dTextureTransfer, d16.i, *plan.AvkV3dTexturePlan)
   Protected rc.i
-  rc = AnvilVkV3dTextureValidate(*transfer, *plan)
+  rc = avkV3dRasterTransferValidate(*transfer,d16,*plan)
   If rc <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn rc : EndIf
 
   rc = V3dTfuBegin(*plan\width, *plan\height, *plan\rawTextureType)
@@ -322,6 +337,10 @@ Procedure.i AnvilVkV3dTextureConvert(*transfer.AvkV3dTextureTransfer, *plan.AvkV
   rc = V3dTfuSubmit()
   If rc <> 0 : ProcedureReturn rc : EndIf
   ProcedureReturn V3dTfuWait(*transfer\timeoutUs)
+EndProcedure
+
+Procedure.i AnvilVkV3dTextureConvert(*transfer.AvkV3dTextureTransfer, *plan.AvkV3dTexturePlan)
+  ProcedureReturn avkV3dRasterTransferConvert(*transfer,0,*plan)
 EndProcedure
 
 ; A level-zero UIF_NO_XOR image can be copied to another compatible optimal
