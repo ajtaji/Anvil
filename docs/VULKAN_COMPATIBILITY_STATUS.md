@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Installed Pi 4 build 532
+
+The signed monitor with the core UINT32 index limit reproduced the
+same hash on the boot card and in running memory. The updated map
+retains the firmware tree and RAM staging address.
+[Boot verification](evidence/pi4-build532-20261209/)
+
 ## Installed Pi 4 build 531
 
 The boot-card readback and executing image matched the signed build.
