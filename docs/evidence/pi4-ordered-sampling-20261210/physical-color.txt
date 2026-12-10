@@ -1,0 +1,12 @@
+RESULT min=max 0 first pixel ff0000ff expected ff0000ff
+PROOF min=max 0 passed 256 pixels and 8 guards
+Anvil live query totals: 109 requests, 0 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 1 creates, 1 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 1 submits, 1 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 0 blits, 0 blit regions, 1 readbacks
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil board image totals: 1 uploads, 0 blits, 0 regions, 1 readbacks, 1 submits, 0 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 6 reads, 0 writes, 2 flushes, 1 invalidations

@@ -1,0 +1,7 @@
+build 571 date 20261210 time 031628
+Host image size: 7385488 bytes
+Signed host image SHA-256: c5483b234030de6f19a91c56ed746d0a62cc2f234b52a82eff449468b2f74b57
+Boot-card readback SHA-256: c5483b234030de6f19a91c56ed746d0a62cc2f234b52a82eff449468b2f74b57
+Running image SHA-256: c5483b234030de6f19a91c56ed746d0a62cc2f234b52a82eff449468b2f74b57
+Signed returning endpoint SHA-256: 91b8949afbeb4862856c44ddcab09b06008779a733a665a1598ba6d29bfac1ba
+Verified rollback: signed build 570

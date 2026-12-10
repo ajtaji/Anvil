@@ -200,6 +200,8 @@ Global Dim avkRefMip.a[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefSlot.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefEntry.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefCur.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
+Global Dim avkRefRenderLayout.l[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
+Global Dim avkCbRenderRefCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 
 ; ----------------------------------------------------------------------
 ;  THE RECORDED DRAW.
@@ -656,6 +658,29 @@ Declare.i avkFlightDispatch(deviceSlot.i, op.i)
 
 Procedure.i avkRefIndex(c.i, k.i)
   ProcedureReturn ((c - 1) * #ANVIL_VK_MAX_CB_REFS) + k
+EndProcedure
+
+Procedure avkCaptureRenderLayouts(c.i)
+  Define k.i, idx.i
+  avkCbRenderRefCount[c]=avkCbRefCount[c]
+  For k=0 To avkCbRenderRefCount[c]-1
+    idx=avkRefIndex(c,k)
+    avkRefRenderLayout[idx]=avkRefCur[idx]
+  Next
+EndProcedure
+
+Procedure.i avkRenderMipLayout(c.i,img.i,layer.i,level.i)
+  Define k.i, idx.i
+  If c<>0
+    For k=0 To avkCbRenderRefCount[c]-1
+      idx=avkRefIndex(c,k)
+      If avkRefSlot[idx]=img And avkRefLayer[idx]=layer And avkRefMip[idx]=level
+        If avkRefRenderLayout[idx]<>#ANVIL_VK_LAYOUT_UNKNOWN : ProcedureReturn avkRefRenderLayout[idx] : EndIf
+        Break
+      EndIf
+    Next
+  EndIf
+  ProcedureReturn avkQueueMipLayout(img,layer,level)
 EndProcedure
 
 Procedure avkOpsRelease(c.i)
@@ -2012,7 +2037,7 @@ Procedure.i avkCbClear(c.i)
     avkRefCur[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_UNKNOWN
     k = k + 1
   Wend
-  avkCbRefCount[c] = 0
+  avkCbRefCount[c] = 0 : avkCbRenderRefCount[c] = 0
   avkCbFailCode[c] = #ANVIL_VK_OK
   avkCbFailText[c] = 0
   avkCmdBeginFlags[c] = 0
@@ -3245,7 +3270,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define job.i
   Define clears.i, depthClears.i, resolvedDraws.i
   Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
-  Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i
+  Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i, mipUploads.i
   Define packedReadbacks.i, readbackBeforePass.i, colorBlitBeforePass.i, renderOpSeen.i
   Define copies.i
   Define copyOp.i
@@ -3482,6 +3507,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         packedReadbacks=packedReadbacks+1
         bufferCopies=bufferCopies+1
         If renderOpSeen=0 : readbackBeforePass=1 : EndIf
+      ElseIf avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_UPLOAD
+        mipUploads=mipUploads+1
       EndIf
     ElseIf avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
       If avkPackedResolve(c,o)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed transfer resources or ranges are unavailable.") : EndIf
@@ -3604,8 +3631,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And (colorBlitBeforePass Or orderedTransferCap=0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"A mixed image blit must follow the render pass on a backend with ordered render transfers.")
   EndIf
-  If copies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
+  If copies + mipUploads > 0 And (clears > 0 Or avkCbRpDone[c] <> 0) And orderedTransferCap=0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot order buffer-to-image uploads with a clear or render pass.")
   EndIf
   If imageCopies > orderedDepthCopies And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
@@ -3625,14 +3652,11 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If avkCbDrawCount[c] > 0 And clears > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot validate draws before an ordered color clear.")
   EndIf
-  If clears > 0 And copies > 0
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit was given both a clear and a buffer-to-image copy (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. Record each backend job in its own command buffer until ordered multi-job submission exists.")
-  EndIf
   If clears > 0 And bufferCopies > orderedPackedCopies And (bufferCopies > packedReadbacks + orderedPackedCopies Or avkCbRpDone[c] = 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a buffer transfer or fill with a clear in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit these jobs separately.")
   EndIf
   If avkCbRpDone[c] <> 0 And avkCbDrawCount[c] = 0
-    If copies > 0 Or imageCopies > orderedDepthCopies Or bufferCopies > packedReadbacks + orderedPackedCopies
+    If imageCopies > orderedDepthCopies Or bufferCopies > packedReadbacks + orderedPackedCopies
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a render-pass clear with a separate transfer in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit the jobs in separate command buffers.")
     EndIf
     job = avkRenderClearPreflight(c)
@@ -3644,7 +3668,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If avkCbDrawCount[c] > 0
     job = avkDrawListPreflight(c, @resolvedDraws)
     If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
-    If clears > 0 Or orderedDepthCopies > 0 Or orderedPackedCopies > 0
+    If copies + mipUploads + clears + orderedDepthCopies + orderedPackedCopies > 0
       job = avkRenderDrawsValidate(c)
       If job <> #VK_SUCCESS
         avkDrawListDiscard()

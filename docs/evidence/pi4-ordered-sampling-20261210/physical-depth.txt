@@ -1,0 +1,14 @@
+D16 linear=0000ce00 optimal=0000ce01
+PROOF layout 5 passed 1349 D16 samples and 8 guards
+PROOF layout 4 passed 1349 D16 samples and 8 guards
+PROOF layout 1 passed 1349 D16 samples and 8 guards
+Anvil live query totals: 289 requests, 1 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 1 creates, 1 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 3 submits, 3 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 2 uploads, 0 blits, 0 blit regions, 3 readbacks
+Anvil V3D frame completions: 3 bin, 3 render
+Anvil board image totals: 2 uploads, 0 blits, 0 regions, 3 readbacks, 3 submits, 0 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 39 reads, 106 writes, 4 flushes, 3 invalidations

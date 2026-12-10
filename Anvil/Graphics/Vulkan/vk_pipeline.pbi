@@ -3828,6 +3828,9 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBeginRenderPass was given a render area that is not the whole framebuffer (Anvil code -20005, unsupported render area); see above - the tile geometry covers the whole target.")
     ProcedureReturn
   EndIf
+  ; Keep the layouts left by commands before the pass. Later barriers
+  ; and render-pass final layouts update the submission's exit state.
+  avkCaptureRenderLayouts(c)
   If avkRpSignature[rp]\colorTargetCount>1
     Define rc.i=avkRecordColorPass(c,rp,fb,clearCount,*pClearValues)
     If rc<>#VK_SUCCESS
@@ -4626,8 +4629,8 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw was called with sampled descriptor state whose immutable set and push-range compatibility signature differs from the pipeline's (Anvil code -20001, incompatible layout); rebind through a compatible pipeline layout.")
       ProcedureReturn
     EndIf
-    If AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a combined image sampler that is unwritten, stale, unbound or no longer in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (Anvil code -20004, sampled descriptor not ready); update the binding and transition the live sampled image before drawing.")
+    If avkSampledImageSnapshot(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage, 0, #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED) = 0
+      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw was called with a combined image sampler that is unwritten, stale, unbound or unsupported (Anvil code -20004, sampled descriptor not ready).")
       ProcedureReturn
     EndIf
   EndIf
@@ -4859,8 +4862,8 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     EndIf
   EndIf
   If avkPipeUsesSample[p] <> 0
-    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 Or avkCbMatchesPipe(c, p) = 0 Or AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed has no compatible ready sampled-image descriptor (Anvil code -20004, sampled descriptor not ready); bind a live sampled image in SHADER_READ_ONLY_OPTIMAL.")
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 Or avkCbMatchesPipe(c, p) = 0 Or avkSampledImageSnapshot(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage, 0, #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED) = 0
+      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed has no compatible ready sampled-image descriptor (Anvil code -20004, sampled descriptor not ready).")
       ProcedureReturn
     EndIf
   EndIf
@@ -5190,7 +5193,7 @@ Procedure.i avkDrawPreflight(c.i)
     EndIf
   EndIf
   If avkPipeUsesSample[p] <> 0
-    If AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
+    If avkSampledImageSnapshot(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage, 0, c) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found the recorded combined-image-sampler descriptor unwritten or stale (Anvil code -20004, sampled descriptor not ready); nothing was submitted.")
     EndIf
   EndIf
@@ -5312,7 +5315,7 @@ Procedure.i avkDrawSubmit(c.i)
   EndIf
   avkDrawRecord\sampledImage = 0
   If avkPipeUsesSample[p] <> 0
-    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 Or AnvilVkDescriptorSetSampledImage(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage) = 0
+    If avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])] = 0 Or avkSampledImageSnapshot(avkCbDescSet[avkGraphicsSetSlot(c,avkPipeSampleSet[p])], avkPipeSampleBinding[p], @avkSampleStage, 0, c) = 0
       avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer whose combined image sampler, image view, sampler or sampled image is no longer live and ready (Anvil code -20004, stale sampled descriptor); re-record the command buffer against live objects in shader-read layout.")
       ProcedureReturn -1
     EndIf
@@ -6021,7 +6024,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     EndIf
 
     If avkPipeUsesSample[p] <> 0
-      If AnvilVkDescriptorSetSampledImageSnapshot(sampleSet, avkPipeSampleBinding[p], @avkFlightSample[draw], @sampleRefs) = 0
+      If avkSampledImageSnapshot(sampleSet, avkPipeSampleBinding[p], @avkFlightSample[draw], @sampleRefs, c) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded sampled descriptor unwritten, stale or in the wrong layout (Anvil code -20004, sampled descriptor not ready); nothing was submitted.")
       EndIf
       image = sampleRefs\image
