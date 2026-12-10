@@ -123,12 +123,18 @@ Procedure avkV3dBlitAxis(table.i,count.i,src0.i,src1.i,srcSize.i,dst0.i,dst1.i,t
   Next
 EndProcedure
 
-#AVK_V3D_NARROW_BLIT_ROWS = 16
+#AVK_V3D_BLIT_ROWS = 16
 
 Procedure.i avkV3dBlitDestinationValid(*image.AnvilVkBlitImage)
   If avkPackedUfloat(*image\format) : ProcedureReturn 0 : EndIf
   If avkTiledTransferBytes(*image\format) And avkNarrowUnormComponents(*image\format)=0 : ProcedureReturn 0 : EndIf
   ProcedureReturn avkV3dBlitImageValid(*image)
+EndProcedure
+
+Procedure.i avkV3dBlitRowBytes(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage)
+  If avkNarrowUnormComponents(*dst\format) : ProcedureReturn 6 : EndIf
+  If avkV3dCsdOverlap(*src\base,*src\bytes,*dst\base,*dst\bytes) : ProcedureReturn 4 : EndIf
+  ProcedureReturn 0
 EndProcedure
 
 Procedure.i avkV3dBlitScratchBytes(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage)
@@ -142,15 +148,11 @@ EndProcedure
 
 ; The existing scalar TMU program writes a float plane. Select one
 ; logical component at a time and quantize directly to the destination width.
-Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResult,*dst.AnvilVkBlitImage,texture.i,yTable.i,width.i,rows.i,firstRow.i,left.i,top.i)
-  Define components.i=avkNarrowUnormComponents(*dst\format),bytes.i=avkSmallColorTexelBytes(*dst\format)
+Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResult,format.i,texture.i,count.i)
+  Define components.i=avkNarrowUnormComponents(format)
   Define plane.i=*csd\outputBase,packed.i=plane+*csd\outputBytes
-  Define count.i=width*rows,swizzles.i=avkU32(texture+12)
-  Define c.i,part.i,maximum.i,shift.i,rc.i,i.i,x.i,y.i,addr.i
-  For y=0 To rows-1
-    avkqPoke32(yTable+16*(firstRow+y)+4,y*width*4)
-  Next
-  V3dCacheRange(yTable+16*firstRow,16*rows)
+  Define swizzles.i=avkU32(texture+12)
+  Define c.i,part.i,maximum.i,shift.i,rc.i,i.i,addr.i
   For i=0 To count-1 : PokeU(packed+2*i,0) : Next
   For c=0 To 3
     part=(components>>(8*c)) & 255
@@ -168,17 +170,26 @@ Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResul
     Next
   Next
   avkqPoke32(texture+12,swizzles)
+  ProcedureReturn #V3D_OK
+EndProcedure
+
+; Commit a completed batch after CSD has stopped reading from the image.
+; Legal self-blits keep the written texels disjoint from those sampled.
+Procedure avkV3dCommitBlitRows(*dst.AnvilVkBlitImage,words.i,left.i,top.i,width.i,rows.i,bytes.i,step.i)
   Define surface.AnvilVkColorCopySurface
-  surface\layout=*dst\backendLayout : surface\paddedHeight=*dst\paddedHeight
-  i=0
-  For y=top+firstRow To top+firstRow+rows-1
+  Define x.i,y.i,addr.i
+  surface\layout=*dst\backendLayout : surface\paddedHeight=*dst\paddedHeight : surface\pitch=*dst\pitch
+  For y=top To top+rows-1
     For x=left To left+width-1
       addr=*dst\base+avkV3dColorOffset(@surface,x,y,bytes)
-      If bytes=1 : PokeA(addr,PeekA(packed+2*i)) : Else : PokeU(addr,PeekU(packed+2*i)) : EndIf
-      i=i+1
+      Select bytes
+        Case 1 : PokeA(addr,PeekA(words))
+        Case 2 : PokeU(addr,PeekU(words))
+        Case 4 : PokeL(addr,PeekL(words))
+      EndSelect
+      words=words+step
     Next
   Next
-  ProcedureReturn #V3D_OK
 EndProcedure
 
 Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageBlit,filter.i,scratch.i,scratchBytes.i,*result.AnvilVkV3dCsdResult)
@@ -191,14 +202,11 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   If *src\format=#VK_FORMAT_R32_SFLOAT And filter=#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If filter<>#VK_FILTER_NEAREST And filter<>#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   Define narrow.i=Bool(avkNarrowUnormComponents(*dst\format)),destFormat.i=*dst\format
-  Define workBytes.i=avkV3dBlitScratchBytes(*src,*dst)
-  needed=workBytes
-  If narrow
-    destFormat=#VK_FORMAT_R32_SFLOAT
-    needed=needed+*dst\width*#AVK_V3D_NARROW_BLIT_ROWS*6
-  EndIf
+  Define workBytes.i=avkV3dBlitScratchBytes(*src,*dst),rowBytes.i=avkV3dBlitRowBytes(*src,*dst)
+  needed=workBytes+*dst\width*#AVK_V3D_BLIT_ROWS*rowBytes
+  If narrow : destFormat=#VK_FORMAT_R32_SFLOAT : EndIf
   If (scratch & 4095) Or scratchBytes<needed Or avkV3dCsdInside(scratch,scratchBytes)=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
-  If avkV3dCsdOverlap(scratch,scratchBytes,*src\base,*src\bytes) Or avkV3dCsdOverlap(scratch,scratchBytes,*dst\base,*dst\bytes) Or avkV3dCsdOverlap(*src\base,*src\bytes,*dst\base,*dst\bytes) : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
+  If avkV3dCsdOverlap(scratch,scratchBytes,*src\base,*src\bytes) Or avkV3dCsdOverlap(scratch,scratchBytes,*dst\base,*dst\bytes) : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   For i=0 To 1
     If *box\srcOffsets[i]\x<0 Or *box\srcOffsets[i]\x>*src\width Or *box\srcOffsets[i]\y<0 Or *box\srcOffsets[i]\y>*src\height Or *box\srcOffsets[i]\z<>i : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
     If *box\dstOffsets[i]\x<0 Or *box\dstOffsets[i]\x>*dst\width Or *box\dstOffsets[i]\y<0 Or *box\dstOffsets[i]\y>*dst\height Or *box\dstOffsets[i]\z<>i : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
@@ -239,7 +247,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   avkV3dBlitAxis(xTable,width,sx0,sx1,*src\width,x0,x1,Bool(*dst\tiling=#VK_IMAGE_TILING_OPTIMAL),*dst\pitch,(*dst\height+7) & ~7,0)
   avkV3dBlitAxis(yTable,height,sy0,sy1,*src\height,y0,y1,Bool(*dst\tiling=#VK_IMAGE_TILING_OPTIMAL),*dst\pitch,(*dst\height+7) & ~7,1)
   Define left.i=x0,top.i=y0
-  If narrow
+  If rowBytes
     If x1<left : left=x1 : EndIf
     If y1<top : top=y1 : EndIf
     For i=0 To width-1 : avkqPoke32(xTable+16*i+4,i*4) : Next
@@ -258,8 +266,8 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   csd\inputBase=sampled\base : csd\inputBytes=sampled\bytes
   If *src\mip : csd\inputBase=*src\base : EndIf
   csd\outputBase=*dst\base : csd\outputBytes=*dst\bytes : csd\outputWrittenBytes=*dst\bytes
-  If narrow
-    csd\outputBase=scratch+workBytes : csd\outputBytes=width*#AVK_V3D_NARROW_BLIT_ROWS*4
+  If rowBytes
+    csd\outputBase=scratch+workBytes : csd\outputBytes=width*#AVK_V3D_BLIT_ROWS*4
     csd\outputWrittenBytes=csd\outputBytes
     avkqPoke32(uniforms+20,csd\outputBase)
     V3dCacheRange(*dst\base,*dst\bytes)
@@ -268,18 +276,27 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   While firstRow<height
     rows=#AVK_V3D_CSD_MAX_WORKGROUPS/(stride/16)
     If rows>height-firstRow : rows=height-firstRow : EndIf
-    If narrow And rows>#AVK_V3D_NARROW_BLIT_ROWS : rows=#AVK_V3D_NARROW_BLIT_ROWS : EndIf
+    If rowBytes
+      If rows>#AVK_V3D_BLIT_ROWS : rows=#AVK_V3D_BLIT_ROWS : EndIf
+      For i=0 To rows-1 : avkqPoke32(yTable+16*(firstRow+i)+4,i*width*4) : Next
+      V3dCacheRange(yTable+16*firstRow,16*rows)
+    EndIf
     avkqPoke32(uniforms+28,firstRow) : csd\groupsX=rows*(stride/16)
     If narrow
-      rc=avkV3dPackBlitRows(@csd,*result,*dst,texture,yTable,width,rows,firstRow,left,top)
+      rc=avkV3dPackBlitRows(@csd,*result,*dst\format,texture,width*rows)
     Else
       rc=AnvilVkV3dCsdConfigure(@csd,*result)
       If rc=#V3D_OK : rc=AnvilVkV3dCsdSubmit(*result) : EndIf
     EndIf
     If rc<>#V3D_OK : ProcedureReturn rc : EndIf
+    If narrow
+      avkV3dCommitBlitRows(*dst,csd\outputBase+csd\outputBytes,left,top+firstRow,width,rows,avkSmallColorTexelBytes(*dst\format),2)
+    ElseIf rowBytes
+      avkV3dCommitBlitRows(*dst,csd\outputBase,left,top+firstRow,width,rows,4,4)
+    EndIf
     firstRow=firstRow+rows
   Wend
-  If narrow : V3dCacheRange(*dst\base,*dst\bytes) : EndIf
+  If rowBytes : V3dCacheRange(*dst\base,*dst\bytes) : EndIf
   ProcedureReturn #V3D_OK
 EndProcedure
 
@@ -397,15 +414,18 @@ Procedure.i avkV3dBlitValidate(*blit.AnvilVkBackendBlit)
   avkV3dBlitPhysical(*blit,@physical)
   If *blit\source\format=#VK_FORMAT_R32_SFLOAT And *blit\filter=#VK_FILTER_LINEAR : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If avkV3dBlitImageValid(@physical\source)=0 Or avkV3dBlitDestinationValid(@physical\destination)=0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
-  If avkV3dCsdOverlap(*blit\source\base,*blit\source\bytes,*blit\destination\base,*blit\destination\bytes) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_OVERLAP : EndIf
+  Define rowBytes.i=avkV3dBlitRowBytes(@physical\source,@physical\destination)
+  If rowBytes And (*blit\source\samples>#VK_SAMPLE_COUNT_1_BIT Or *blit\destination\samples>#VK_SAMPLE_COUNT_1_BIT)
+    ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_OVERLAP
+  EndIf
   If *blit\source\tiling=#VK_IMAGE_TILING_LINEAR And (*blit\source\base & 63) : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   *blit\scratchBytes=0
   If avkV3dFullResolve(*blit)=0
     *blit\scratchBytes=avkV3dBlitScratchBytes(@physical\source,@physical\destination)
     ; Lower mip tiling can couple X and Y. The CSD program still uses its
     ; existing separable tables by writing to a linear staging rectangle.
-    If avkNarrowUnormComponents(physical\destination\format)
-      *blit\scratchBytes=*blit\scratchBytes+physical\destination\width*#AVK_V3D_NARROW_BLIT_ROWS*6
+    If rowBytes
+      *blit\scratchBytes=*blit\scratchBytes+physical\destination\width*#AVK_V3D_BLIT_ROWS*rowBytes
     ElseIf physical\destination\mip
       *blit\scratchBytes=*blit\scratchBytes+physical\destination\width*physical\destination\height*4
     EndIf
@@ -424,7 +444,7 @@ Procedure.i avkV3dBlitSubmit(*blit.AnvilVkBackendBlit)
   EndIf
   avkV3dBlitPhysical(*blit,@physical)
   Define mipCopy.AnvilVkBackendColorCopy,stagingBytes.i
-  If physical\destination\mip And avkNarrowUnormComponents(physical\destination\format)=0
+  If physical\destination\mip And avkV3dBlitRowBytes(@physical\source,@physical\destination)=0
     mipCopy\kind=#ANVIL_VK_MIP_IMAGE_COPY : mipCopy\blockBytes=4
     Define x0.i=physical\region\dstOffsets[0]\x,x1.i=physical\region\dstOffsets[1]\x
     Define y0.i=physical\region\dstOffsets[0]\y,y1.i=physical\region\dstOffsets[1]\y

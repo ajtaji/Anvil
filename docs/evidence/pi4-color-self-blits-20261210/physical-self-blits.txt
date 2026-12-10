@@ -1,0 +1,12 @@
+PROOF color self-blit 37 tiling 1 mip 0 filter nearest, 3225 pixels and padding
+PROOF color self-blit 37 tiling 0 mip 0 filter linear, 3225 pixels and padding
+PROOF color self-blit 37 tiling 0 mip 1 filter nearest, 3225 pixels and padding
+PROOF color self-blit 9 tiling 0 mip 0 filter linear, 3225 pixels and padding
+Anvil live query totals: 1173 requests, 0 format queries
+Anvil allocation calls: 12 allocations, 12 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 8 creates, 8 destroys, 8 requirements, 8 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 16 submits, 16 fence waits
+Anvil image calls: 4 uploads, 4 blits, 4 blit regions, 4 readbacks
+Anvil board image totals: 4 uploads, 4 blits, 4 regions, 4 readbacks, 16 submits, 8 CSD completions
+Anvil mapping calls: 8 maps, 8 unmaps, 473 reads, 468 writes, 8 flushes, 4 invalidations

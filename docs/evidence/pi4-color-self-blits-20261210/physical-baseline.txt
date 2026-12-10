@@ -1,0 +1,9 @@
+Build 578 GENERAL color self-blit submission returned -20001
+Anvil live query totals: 250 requests, 0 format queries
+Anvil allocation calls: 3 allocations, 3 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 2 submits, 1 fence waits
+Anvil image calls: 1 uploads, 1 blits, 1 blit regions, 0 readbacks
+Anvil board image totals: 1 uploads, 1 blits, 1 regions, 0 readbacks, 2 submits, 0 CSD completions
+Anvil mapping calls: 2 maps, 2 unmaps, 52 reads, 150 writes, 2 flushes, 0 invalidations

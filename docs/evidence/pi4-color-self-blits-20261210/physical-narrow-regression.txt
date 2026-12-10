@@ -1,0 +1,18 @@
+PROOF destination 9 mip 0 filter 1 reversed 0 scalar 0 verified 4060 texels and padded buffer guards
+PROOF destination 9 mip 2 filter 0 reversed 1 scalar 1 verified 238 texels and padded buffer guards
+PROOF destination 16 mip 0 filter 1 reversed 1 scalar 0 verified 4060 texels and padded buffer guards
+PROOF destination 16 mip 2 filter 0 reversed 1 scalar 1 verified 238 texels and padded buffer guards
+PROOF destination 3 mip 0 filter 1 reversed 0 scalar 0 verified 4060 texels and padded buffer guards
+PROOF destination 3 mip 2 filter 0 reversed 1 scalar 1 verified 238 texels and padded buffer guards
+PROOF destination 4 mip 0 filter 1 reversed 1 scalar 0 verified 4060 texels and padded buffer guards
+PROOF destination 4 mip 2 filter 0 reversed 1 scalar 1 verified 238 texels and padded buffer guards
+PROOF destination 8 mip 0 filter 1 reversed 0 scalar 0 verified 4060 texels and padded buffer guards
+PROOF destination 8 mip 2 filter 0 reversed 1 scalar 1 verified 238 texels and padded buffer guards
+Anvil live query totals: 874 requests, 10 format queries
+Anvil allocation calls: 40 allocations, 40 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 20 creates, 20 destroys, 20 requirements, 20 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 10 submits, 10 fence waits
+Anvil image calls: 10 uploads, 10 blits, 10 blit regions, 10 readbacks
+Anvil board image totals: 10 uploads, 10 blits, 10 regions, 10 readbacks, 10 submits, 70 CSD completions
+Anvil mapping calls: 20 maps, 20 unmaps, 158 reads, 234 writes, 20 flushes, 10 invalidations

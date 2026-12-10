@@ -1,0 +1,10 @@
+Build 579, stamp 20261210 045941
+Pi 4 on Tweakers at 192.168.1.20
+Signed host image, boot-card readback and rebooted live image matched across 7410864 bytes
+SHA-256 559c1ed7c4adfe028aab405602ecdd0244e3ee9a920cfc34170e9629f0e6560f
+Live image 00200000..009114AF
+Payload stage 00A00000
+Vulkan heap 18000000..1BFFFFFF
+Firmware device tree 2EFF1000..2EFFFFFF
+Verified signed rollback build 578
+SHA-256 030a71cec852baf7f09e64683058d63248fc9ff515628f2db4826f0da6e879a5
