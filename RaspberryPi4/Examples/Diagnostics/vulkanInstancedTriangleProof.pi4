@@ -768,8 +768,13 @@ CompilerElse
 CompilerEndIf
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
-CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
-  binds[2]\binding = 2 : binds[2]\stride = 40
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant) Or Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
+  binds[2]\binding = 2
+  CompilerIf Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
+    binds[2]\stride = 0
+  CompilerElse
+    binds[2]\stride = 40
+  CompilerEndIf
   binds[2]\inputRate = #VK_VERTEX_INPUT_RATE_INSTANCE
   attrs[1]\binding = 2
   vi\vertexBindingDescriptionCount = 3
@@ -1002,6 +1007,8 @@ CompilerEndIf
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
 CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
   vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipShortInput, @vipOffsets[0])
+CompilerElseIf Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
+  vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipInstance, @vipOffsets[0])
 CompilerEndIf
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   vkCmdBindIndexBuffer(vipCmd, vipVertex, 160, #VK_INDEX_TYPE_UINT32)

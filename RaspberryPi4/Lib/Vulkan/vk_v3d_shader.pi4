@@ -1726,7 +1726,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   Define bidx.i
   Define vbase.i
   Define stride.i
-  Define attrMax.i, attrBase.i, encoding.i, divisor.i, byteOffset.i, lastBound.i
+  Define attrMax.i, attrBase.i, attrOffset.i, encoding.i, divisor.i, byteOffset.i, lastBound.i
   Define rate.i
   Define singleSegFs.i
   Define *bind.AnvilVkBackendBinding
@@ -1767,7 +1767,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     *bind = *d\bindings + (bidx * SizeOf(AnvilVkBackendBinding))
     vbase = *bind\base
     stride = *bind\stride
-    If vbase = 0 Or stride <= 0 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
+    If vbase = 0 Or stride < 0 : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
     rate = AnvilVkPipelineBindingRate(pipe, bidx)
     attrMax = maxIndex
     If rate = #VK_VERTEX_INPUT_RATE_INSTANCE
@@ -1775,15 +1775,22 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     ElseIf rate <> #VK_VERTEX_INPUT_RATE_VERTEX
       ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
+    encoding = AnvilVkPipelineAttrEncoding(pipe, a)
+    attrOffset = AnvilVkPipelineAttrOffset(pipe, a)
     lastBound = attrMax
     If *bind\availableBytes
-      lastBound = (*bind\availableBytes / stride) - 1
-      If lastBound > attrMax : lastBound = attrMax : EndIf
+      If stride = 0
+        If attrOffset + AnvilVkPipelineAttrComponents(pipe, a) * AnvilVkVertexComponentBytes(encoding) > *bind\availableBytes
+          lastBound = -1
+        EndIf
+      Else
+        lastBound = (*bind\availableBytes / stride) - 1
+        If lastBound > attrMax : lastBound = attrMax : EndIf
+      EndIf
       ; V3D 4.2 stores a 24-bit maximum in the attribute record.
       If lastBound > $FFFFFF : lastBound = $FFFFFF : EndIf
     EndIf
-    encoding = AnvilVkPipelineAttrEncoding(pipe, a)
-    attrBase = vbase + AnvilVkPipelineAttrOffset(pipe, a)
+    attrBase = vbase + attrOffset
     divisor = Bool(rate = #VK_VERTEX_INPUT_RATE_INSTANCE)
     c = 0
     While c < AnvilVkPipelineShaderInputComponents(pipe, a)

@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 zero-stride vertex input
+
+A vertex or instance binding with stride zero now fetches the same data
+for every index. The physical draw tested a constant instance color
+alongside advancing position and instance transforms.
+[Physical report](evidence/pi4-zero-stride-20261209/)
+
 ## Robust buffer access on Pi 4
 
 V3D advertises and accepts opt-in core robust buffer access. A vertex or

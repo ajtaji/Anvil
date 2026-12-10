@@ -223,6 +223,7 @@ Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeBindStride.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
+Global Dim avkPipeBindBytes.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
 Global Dim avkPipeBindAlignment.a[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
 Global Dim avkPipeBindRate.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BINDINGS]
 Global Dim avkPipeAttrBinding.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_ATTRS]
@@ -2311,6 +2312,15 @@ EndProcedure
 ; the location, the format, the offset - because a caller who has just
 ; split one buffer into two is looking at eight numbers and needs to be
 ; told which one is wrong, not that "the vertex input" is.
+Procedure.i AnvilVkVertexComponentBytes(encoding.i)
+  Select encoding
+    Case #ANVIL_VK_VERTEX_FLOAT32 : ProcedureReturn 4
+    Case #ANVIL_VK_VERTEX_UNORM16, #ANVIL_VK_VERTEX_SNORM16, #ANVIL_VK_VERTEX_FLOAT16
+      ProcedureReturn 2
+  EndSelect
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreateInfo)
   Define n.i
   Define nb.i
@@ -2319,7 +2329,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
   Define loc.i
   Define bidx.i
   Define fmt.i
-  Define comps.i, encoding.i, componentBytes.i
+  Define comps.i, encoding.i, componentBytes.i, attrEnd.i
   Define stride.i
   Define *bind.VkVertexInputBindingDescription
   Define *attr.VkVertexInputAttributeDescription
@@ -2343,6 +2353,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
   k = 0
   While k < #ANVIL_VK_MAX_BINDINGS
     avkPipeBindStride[bbase + k] = 0
+    avkPipeBindBytes[bbase + k] = 0
     avkPipeBindAlignment[bbase + k] = 1
     avkPipeBindRate[bbase + k] = #VK_VERTEX_INPUT_RATE_VERTEX
     k = k + 1
@@ -2363,8 +2374,8 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex input binding rate outside VK_VERTEX_INPUT_RATE_VERTEX or VK_VERTEX_INPUT_RATE_INSTANCE (Anvil code -20001, invalid binding rate).")
     EndIf
     stride = *bind\stride & $FFFFFFFF
-    If stride <= 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines requires a positive stride for this vertex input binding.")
+    If stride = 0 And (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE) = 0
+      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "This graphics backend does not support zero-stride vertex input bindings.")
     EndIf
     avkPipeBindStride[bbase + bidx] = stride
     avkPipeBindRate[bbase + bidx] = *bind\inputRate & $FFFFFFFF
@@ -2407,12 +2418,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     EndIf
     j = *attr\offset & $FFFFFFFF
     encoding = avkVertexEncoding(fmt)
-    componentBytes = 1
-    If encoding = #ANVIL_VK_VERTEX_FLOAT32
-      componentBytes = 4
-    ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16 Or encoding = #ANVIL_VK_VERTEX_FLOAT16
-      componentBytes = 2
-    EndIf
+    componentBytes = AnvilVkVertexComponentBytes(encoding)
     If componentBytes > avkPipeBindAlignment[bbase + bidx]
       avkPipeBindAlignment[bbase + bidx] = componentBytes
     EndIf
@@ -2420,9 +2426,12 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The vertex attribute offset and stride must be aligned to its component width.")
     EndIf
     avkPipeAttrEncoding[base + loc] = encoding
-    If (j + comps * componentBytes) > avkPipeBindStride[bbase + bidx]
+    stride = avkPipeBindStride[bbase + bidx]
+    attrEnd = j + comps * componentBytes
+    If stride > 0 And attrEnd > stride
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex attribute that runs past the end of one vertex of ITS OWN binding (Anvil code -20001, attribute outside the stride); the stride that has to cover an attribute is the stride of the binding that attribute names, which is not the same number once a pipeline has two bindings.")
     EndIf
+    If attrEnd > avkPipeBindBytes[bbase + bidx] : avkPipeBindBytes[bbase + bidx] = attrEnd : EndIf
     avkPipeShaderInputComp[base + loc] = avkShInComp[(vs * #ANVIL_SPV_MAX_ATTRS) + loc]
     avkPipeAttrComp[base + loc] = comps
     avkPipeAttrOffset[base + loc] = j
@@ -3021,6 +3030,12 @@ Procedure.i AnvilVkPipelineBindingStride(pipe.i, b.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   If b < 0 Or b >= #ANVIL_VK_MAX_BINDINGS : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeBindStride[(pipe * #ANVIL_VK_MAX_BINDINGS) + b]
+EndProcedure
+
+Procedure.i AnvilVkPipelineBindingBytes(pipe.i, b.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  If b < 0 Or b >= #ANVIL_VK_MAX_BINDINGS : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeBindBytes[(pipe * #ANVIL_VK_MAX_BINDINGS) + b]
 EndProcedure
 
 Procedure.i AnvilVkPipelineBindingRate(pipe.i, b.i)
@@ -3874,13 +3889,23 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
   Wend
 EndProcedure
 
+; A zero-stride binding addresses the same attributes at every index.
+Procedure.i avkVertexBindingFits(pipe.i, binding.i, available.i, records.i)
+  Define idx.i, stride.i
+  If available < 1 : ProcedureReturn 0 : EndIf
+  If avkDevRobustBuffers[avkPipeDev[pipe]] : ProcedureReturn 1 : EndIf
+  idx = (pipe * #ANVIL_VK_MAX_BINDINGS) + binding
+  stride = avkPipeBindStride[idx]
+  If stride = 0 : ProcedureReturn Bool(available >= avkPipeBindBytes[idx]) : EndIf
+  ProcedureReturn Bool(records <= (available / stride))
+EndProcedure
+
 Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i, indirectBuffer.i, indirectOffset.i)
   Define c.i
   Define p.i
   Define fb.i
   Define b.i
   Define k.i
-  Define stride.i
   Define available.i
   Define records.i
   Define sx.i
@@ -3998,14 +4023,13 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The vertex binding offset is unaligned for its attribute component width.")
       ProcedureReturn
     EndIf
-    stride = avkPipeBindStride[(p * #ANVIL_VK_MAX_BINDINGS) + k]
     If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
       records = firstInstance + instanceCount
     Else
       records = firstVertex + vertexCount
     EndIf
     available = avkBufSize[b] - avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k]
-    If stride <= 0 Or available < 1 Or (avkDevRobustBuffers[avkPipeDev[p]] = 0 And records > (available / stride))
+    If avkVertexBindingFits(p, k, available, records) = 0
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDraw names data past the end of a bound vertex or instance buffer (Anvil code -20001, input range outside the buffer).")
       ProcedureReturn
     EndIf
@@ -4120,7 +4144,6 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
   Define k.i
   Define indexBytes.i
   Define available.i
-  Define stride.i
   Define records.i
   Define sx.i
   Define sy.i
@@ -4214,11 +4237,10 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The vertex binding offset is unaligned for its attribute component width.")
       ProcedureReturn
     EndIf
-    stride = avkPipeBindStride[(p * #ANVIL_VK_MAX_BINDINGS) + k]
     If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
       records = firstInstance + instanceCount
       available = avkBufSize[b] - avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k]
-      If stride <= 0 Or available < 1 Or (avkDevRobustBuffers[avkPipeDev[p]] = 0 And records > (available / stride))
+      If avkVertexBindingFits(p, k, available, records) = 0
         avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdDrawIndexed names instance data past a bound buffer (Anvil code -20001, input range outside the buffer).")
         ProcedureReturn
       EndIf
@@ -5208,7 +5230,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       idx = baseIdx + k
       b = avkBufSlot(avkRecordedDraw[slot]\vertexBuffer[k])
       stride = avkPipeBindStride[(p * #ANVIL_VK_MAX_BINDINGS) + k]
-      If b = 0 Or avkBufDev[b] <> avkPipeDev[p] Or avkBufBound[b] = 0 Or stride < 1
+      If b = 0 Or avkBufDev[b] <> avkPipeDev[p] Or avkBufBound[b] = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded draw whose vertex buffer is stale, unbound or incompatible (Anvil code -20004, stale vertex binding); nothing was submitted.")
       EndIf
       If avkRecordedDraw[slot]\vertexOffset[k] < 0 Or avkRecordedDraw[slot]\vertexOffset[k] > avkBufSize[b]
@@ -5219,7 +5241,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
         maxInput = avkFlightDraw[draw]\firstInstance + avkFlightDraw[draw]\instanceCount - 1
       EndIf
-      If available < 1 Or (avkDevRobustBuffers[avkPipeDev[p]] = 0 And (available < stride Or maxInput > ((available / stride) - 1)))
+      If avkVertexBindingFits(p, k, available, maxInput + 1) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded vertex range outside its live buffer (Anvil code -20004, stale vertex range); nothing was submitted.")
       EndIf
       bindingMem = avkBufMemSlot[b]

@@ -1,0 +1,6 @@
+; Both translated instances read the first red color. The second green
+; record would be visible if the V3D attribute advanced by one element.
+#VIP_ZERO_COLOR_STRIDE = 1
+#VIP_FIRST_PIXEL = $FFFF0000
+#VIP_SECOND_PIXEL = $FFFF0000
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"
