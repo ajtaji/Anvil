@@ -21,7 +21,7 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
   Define k.i,entry.i,fromRef.i,toRef.i,src.i,dst.i,kind.i,i.i
   For k=0 To avkCbRefCount[child]-1
     fromRef=avkRefIndex(child,k)
-    refs[k]=avkCbLayerRef(parent,avkRefImage[fromRef],avkRefSlot[fromRef],avkRefLayer[fromRef])
+    refs[k]=avkCbMipRef(parent,avkRefImage[fromRef],avkRefSlot[fromRef],avkRefLayer[fromRef],avkRefMip[fromRef])
     If refs[k]<0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
     entry=avkRefEntry[fromRef]
     If entry<>#ANVIL_VK_LAYOUT_ANY
@@ -61,6 +61,8 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
       Case #ANVIL_VK_OP_DISPATCH
         avkCopyRecordedData(@avkDispatch[dst],@avkDispatch[src],SizeOf(AnvilVkRecordedCompute))
         avkCbComputeRecorded[parent]=1
+      Case #ANVIL_VK_OP_MIP_TRANSFER
+        avkCopyRecordedData(@avkOpMipTransfer[dst],@avkOpMipTransfer[src],SizeOf(AnvilVkBackendColorCopy))
       Case #ANVIL_VK_OP_PACKED_COPY,#ANVIL_VK_OP_CLEAR_DEPTH
         avkCopyRecordedData(@avkOpPacked[dst],@avkOpPacked[src],SizeOf(AnvilVkBackendPackedCopy))
       Case #ANVIL_VK_OP_BLIT_IMAGE

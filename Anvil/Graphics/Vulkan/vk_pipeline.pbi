@@ -176,6 +176,8 @@ Global Dim avkIvGen.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvDev.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvLayerCount.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvBaseLayer.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvBaseMip.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvMipCount.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImage.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImgSlot.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvInFlight.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
@@ -192,6 +194,10 @@ Global Dim avkSampGen.u[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampDev.a[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampMag.a[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampMin.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampMipFilter.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampMinLod.u[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampMaxLod.u[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampLodBias.w[#ANVIL_VK_MAX_SAMPLERS + 1]
 Structure AnvilVkSamplerAddress
   u.a
   v.a
@@ -459,6 +465,13 @@ Procedure.i avkDescImageViewImage(view.i)
   ProcedureReturn image
 EndProcedure
 
+Procedure.i avkDescImageViewRange(view.i,*baseMip,*layer)
+  Define s.i=avkIvSlot(view)
+  If s=0 : ProcedureReturn 0 : EndIf
+  PokeI(*baseMip,avkIvBaseMip[s]) : PokeI(*layer,avkIvBaseLayer[s])
+  ProcedureReturn avkIvMipCount[s]
+EndProcedure
+
 Procedure.i avkDescSamplerDevice(sampler.i)
   Define s.i
   s = avkSamplerSlot(sampler)
@@ -485,6 +498,10 @@ Procedure avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
   If s = 0 : ProcedureReturn : EndIf
   *out\magFilter = avkSampMag[s]
   *out\minFilter = avkSampMin[s]
+  *out\mipFilter = avkSampMipFilter[s]
+  *out\minLod = avkSampMinLod[s]
+  *out\maxLod = avkSampMaxLod[s]
+  *out\lodBias = avkSampLodBias[s]
   *out\hasAddressModes = 1
   *out\addressModeU = avkSampAddress[s]\u
   *out\addressModeV = avkSampAddress[s]\v
@@ -495,9 +512,19 @@ EndProcedure
 ; ======================================================================
 ;  SAMPLERS -- the object/lifecycle half of the sampled-image path
 ; ======================================================================
+; Convert binary32 to a magnitude in 8-bit fixed-point units, rounding to
+; nearest. Callers clamp this magnitude to the packet field width.
+Procedure.i avkLodMagnitude(bits.i)
+  Define exponent.i=((bits >> 23) & 255)-127
+  If exponent<-9 : ProcedureReturn 0 : EndIf
+  If exponent>7 : ProcedureReturn $8000 : EndIf
+  Define shift.i=15-exponent
+  ProcedureReturn (((bits & $7FFFFF) | $800000) + (1 << (shift-1))) >> shift
+EndProcedure
+
 Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   Define d.i
-  Define s.i, minLodBits.i, maxLodBits.i, usesBorder.i
+  Define s.i,minLodBits.i,maxLodBits.i,biasBits.i,usesBorder.i,nativeLod.i=avkNativeSamplerLod()
   If *ci = 0 Or *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
@@ -511,14 +538,28 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   If Not ((*ci\magFilter & $FFFFFFFF) = #VK_FILTER_NEAREST Or (*ci\magFilter & $FFFFFFFF) = #VK_FILTER_LINEAR) Or Not ((*ci\minFilter & $FFFFFFFF) = #VK_FILTER_NEAREST Or (*ci\minFilter & $FFFFFFFF) = #VK_FILTER_LINEAR)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler was given a minification or magnification filter outside VkFilter (Anvil code -20001, invalid filter); use VK_FILTER_NEAREST or VK_FILTER_LINEAR.")
   EndIf
-  If (*ci\mipmapMode & $FFFFFFFF) <> #VK_SAMPLER_MIPMAP_MODE_NEAREST Or (PeekL(@*ci\mipLodBias) & $7FFFFFFF) <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires nearest mip mode and zero LOD bias for single-level images.")
+  biasBits=avkU32(@*ci\mipLodBias)
+  If (*ci\mipmapMode & $FFFFFFFF)>#VK_SAMPLER_MIPMAP_MODE_LINEAR Or (biasBits & $7FFFFFFF)>=$7F800000
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"vkCreateSampler received an invalid mip filter or LOD bias.")
   EndIf
-  minLodBits = PeekL(@*ci\minLod) & $FFFFFFFF : maxLodBits = PeekL(@*ci\maxLod) & $FFFFFFFF
-  If (minLodBits & $7FFFFFFF) > $7F800000 Or (maxLodBits & $7FFFFFFF) > $7F800000
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler received a NaN LOD bound.")
+  If nativeLod=0 And (*ci\mipmapMode<>#VK_SAMPLER_MIPMAP_MODE_NEAREST Or (biasBits & $7FFFFFFF)<>0)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"This backend requires nearest mip mode and zero LOD bias.")
   EndIf
-  If (minLodBits & $7FFFFFFF) <> 0 Or (maxLodBits & $7FFFFFFF) <> 0
+  minLodBits=avkU32(@*ci\minLod) : maxLodBits=avkU32(@*ci\maxLod)
+  If (minLodBits & $7FFFFFFF)>$7F800000 Or (maxLodBits & $7FFFFFFF)>$7F800000
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"vkCreateSampler received a NaN LOD bound.")
+  EndIf
+  ; Compare IEEE-754 bounds by their ordered unsigned keys. This shared
+  ; validation also runs in integer-only monitor and software builds.
+  If (minLodBits & $7FFFFFFF)=0 : minLodBits=0 : EndIf
+  If (maxLodBits & $7FFFFFFF)=0 : maxLodBits=0 : EndIf
+  Define minKey.i=minLodBits ! $80000000,maxKey.i=maxLodBits ! $80000000
+  If minLodBits & $80000000 : minKey=(~minLodBits) & $FFFFFFFF : EndIf
+  If maxLodBits & $80000000 : maxKey=(~maxLodBits) & $FFFFFFFF : EndIf
+  If minKey>maxKey
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"vkCreateSampler requires minLod no greater than maxLod.")
+  EndIf
+  If nativeLod=0 And ((minLodBits & $7FFFFFFF)<>0 Or (maxLodBits & $7FFFFFFF)<>0)
     ; Every image view exposes level zero only. With identical filters and
     ; zero inside the range, both minification and magnification use that level.
     If *ci\magFilter <> *ci\minFilter Or (minLodBits > 0 And minLodBits < $80000000) Or maxLodBits > $80000000
@@ -554,7 +595,27 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   avkSampDev[s] = d
   avkDevSamplerCount[d] = avkDevSamplerCount[d] + 1
   avkSampMag[s] = *ci\magFilter & $FFFFFFFF
-  avkSampMin[s] = *ci\minFilter & $FFFFFFFF
+  avkSampMin[s] = *ci\minFilter
+  avkSampMipFilter[s]=*ci\mipmapMode
+  avkSampMinLod[s]=0 : avkSampMaxLod[s]=0 : avkSampLodBias[s]=0
+  If nativeLod
+    Define lod.i
+    If (minLodBits & $80000000)=0
+      lod=avkLodMagnitude(minLodBits) : If lod>3840 : lod=3840 : EndIf
+      avkSampMinLod[s]=lod
+    EndIf
+    If (maxLodBits & $80000000)=0
+      lod=avkLodMagnitude(maxLodBits) : If lod>3840 : lod=3840 : EndIf
+      avkSampMaxLod[s]=lod
+    EndIf
+    lod=avkLodMagnitude(biasBits)
+    If (biasBits & $80000000)
+      avkSampLodBias[s]=-lod
+    Else
+      If lod>$7FFF : lod=$7FFF : EndIf
+      avkSampLodBias[s]=lod
+    EndIf
+  EndIf
   avkSampAddress[s]\u = *ci\addressModeU
   avkSampAddress[s]\v = *ci\addressModeV
   avkSampAddress[s]\w = *ci\addressModeW
@@ -775,7 +836,7 @@ Procedure avkCopyBufferRetain(c.i)
   Define b.i
   o = avkCbOpHead[c]
   While o <> 0
-    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
+    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY Or avkOpKind[o]=#ANVIL_VK_OP_MIP_TRANSFER
       b = avkBufSlot(avkOpBuffer[o])
       If b <> 0
         avkBufInFlight[b] = avkBufInFlight[b] + 1
@@ -798,7 +859,7 @@ Procedure avkCopyBufferRelease(c.i)
   Define b.i
   o = avkCbOpHead[c]
   While o <> 0
-    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
+    If avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE Or avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_FILL_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_UPDATE_BUFFER Or avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER Or avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY Or avkOpKind[o]=#ANVIL_VK_OP_MIP_TRANSFER
       b = avkBufSlot(avkOpBuffer[o])
       If b <> 0
         If avkBufInFlight[b] > 0 : avkBufInFlight[b] = avkBufInFlight[b] - 1 : EndIf
@@ -2043,7 +2104,7 @@ EndProcedure
 ; ======================================================================
 ;  IMAGE VIEW and FRAMEBUFFER
 ; ======================================================================
-Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i,count.i)
+Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i,count.i,baseMip.i,mips.i)
   Define d.i
   Define s.i
   Define img.i
@@ -2074,6 +2135,9 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
     Default
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Unsupported image view type.")
   EndSelect
+  If baseMip<0 Or baseMip>=avkImgLevels[img] Or mips<1 Or mips>avkImgLevels[img]-baseMip
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The image view's mip range exceeds the image.")
+  EndIf
   If format<>avkImgFormat[img]
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image view must match the format of its image.")
   EndIf
@@ -2084,6 +2148,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
   avkIvLive[s] = 1
   avkIvDev[s] = d
   avkIvLayerCount[s]=count : avkIvBaseLayer[s]=layer
+  avkIvBaseMip[s]=baseMip : avkIvMipCount[s]=mips
   avkIvImage[s] = image
   avkIvImgSlot[s] = img
   avkIvInFlight[s] = 0
@@ -2092,7 +2157,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
 EndProcedure
 
 Procedure.i AnvilVkImageViewCreate(device.i,image.i,viewType.i,format.i,*out)
-  ProcedureReturn avkCreateLayerView(device,image,viewType,format,*out,0,1)
+  ProcedureReturn avkCreateLayerView(device,image,viewType,format,*out,0,1,0,1)
 EndProcedure
 
 Procedure.i avkViewAddress(iv.i)
@@ -2292,7 +2357,7 @@ Procedure.i avkPrivateColorFramebufferCreate(device.i,rp.i,depth.i,width.i,heigh
     If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X : samples=#VK_SAMPLE_COUNT_4_BIT : EndIf
   EndIf
   If samples=#VK_SAMPLE_COUNT_4_BIT : tiling=#VK_IMAGE_TILING_OPTIMAL : EndIf
-  rc=avkCreateImageSamples(device,width,height,#VK_FORMAT_B8G8R8A8_UNORM,tiling,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,#VK_IMAGE_LAYOUT_UNDEFINED,@image,samples,1,#VK_IMAGE_TYPE_2D)
+  rc=avkCreateImageSamples(device,width,height,#VK_FORMAT_B8G8R8A8_UNORM,tiling,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,#VK_IMAGE_LAYOUT_UNDEFINED,@image,samples,1,#VK_IMAGE_TYPE_2D,1)
   If rc=#VK_SUCCESS : rc=AnvilVkMemoryAllocate(device,AnvilVkImageSize(image),0,@mem) : EndIf
   If rc=#VK_SUCCESS : rc=AnvilVkImageBindMemory(device,image,mem,0) : EndIf
   If rc=#VK_SUCCESS : rc=AnvilVkImageViewCreate(device,image,#VK_IMAGE_VIEW_TYPE_2D,#VK_FORMAT_B8G8R8A8_UNORM,@view) : EndIf

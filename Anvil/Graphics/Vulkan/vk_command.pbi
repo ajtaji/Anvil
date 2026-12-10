@@ -118,6 +118,7 @@ EndStructure
 #ANVIL_VK_OP_BEGIN_QUERY = 23
 #ANVIL_VK_OP_END_QUERY = 24
 #ANVIL_VK_OP_RESOLVE_ATTACHMENT = 25
+#ANVIL_VK_OP_MIP_TRANSFER = 26
 Global Dim avkCbQueryPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryIndex.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryInPass.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -142,6 +143,7 @@ Global Dim avkOpEventAction.a[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_EVENT_WRITES_PER_O
 Global Dim avkOpEventCount.a[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpEvent.i[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_MAX_EVENTS]
 Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkOpMipTransfer.AnvilVkBackendColorCopy[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpResolveView.i[#ANVIL_VK_MAX_OPS+1]
 ; avkOpSourcePitch=1 marks the private CSD-write -> vertex-read barrier.
@@ -193,6 +195,7 @@ Global Dim avkCbFailText.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 ; Flattened [command buffer][reference] tables.
 Global Dim avkRefImage.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefLayer.w[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
+Global Dim avkRefMip.a[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefSlot.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefEntry.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefCur.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
@@ -331,6 +334,7 @@ Declare avkCopyBufferRelease(c.i)
 Declare avkCbFail(c.i, code.i, text.i)
 Declare.i avkCbRef(c.i,image.i,s.i)
 Declare.i avkCbLayerRef(c.i,image.i,s.i,layer.i)
+Declare.i avkCbMipRef(c.i,image.i,s.i,layer.i,level.i)
 Declare.i avkRefClaim(c.i, k.i, claim.i)
 Declare.i avkOpAppend(c.i, kind.i)
 Declare.i avkImageRowsOverlap(a.i, aPitch.i, aBytes.i, aRows.i, b.i, bPitch.i, bBytes.i, bRows.i)
@@ -573,16 +577,20 @@ Global avkBatchScratchBytes.i, avkBatchScratch.i
 Global Dim avkBatchLostDevice.i[#ANVIL_VK_MAX_DEVICES+1]
 Global Dim avkBatchCommands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
 Global Dim avkBatchRemaining.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
-Global Dim avkBatchLayouts.i[(#ANVIL_VK_MAX_IMAGES+1) * #ANVIL_VK_MAX_COLOR_LAYERS]
+Global Dim avkBatchLayouts.l[#ANVIL_VK_SUBRESOURCE_COUNT]
 Global avkQueuedCount.i
 Declare.i avkQueueAdvance()
 Declare avkQueueDiscard()
 Declare.i avkBatchAdvance()
 Declare.i avkBatchAbort(rc.i)
-Procedure.i avkQueueLayerLayout(s.i,layer.i)
-  s=avkLayerIndex(s,layer)
+Procedure.i avkQueueMipLayout(s.i,layer.i,level.i)
+  s=avkSubresourceIndex(s,layer,level)
   If avkBatchChecking : ProcedureReturn avkBatchLayouts[s] : EndIf
   ProcedureReturn avkImgLayout[s]
+EndProcedure
+
+Procedure.i avkQueueLayerLayout(s.i,layer.i)
+  ProcedureReturn avkQueueMipLayout(s,layer,0)
 EndProcedure
 
 Procedure.i avkQueueImageLayout(s.i)
@@ -860,7 +868,9 @@ EndProcedure
 ; and immutable region values here;
 ; the queue resolves and validates the live resources again before retaining
 ; them, as Vulkan lifetime belongs to submission rather than recording.
+Declare.i avkRefAddress(index.i)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_packed_depth_transfer.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_mip_transfer.pbi"
 
 Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstImageLayout.i, regionCount.i, *regions.VkBufferImageCopy)
   Define c.i
@@ -898,6 +908,9 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     ProcedureReturn
   EndIf
   s=avkImgSlot(dstImage)
+  If avkImgLevels[s]>1
+    avkRecordMipTransfer(c,#ANVIL_VK_MIP_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*regions) : ProcedureReturn
+  EndIf
   If avkPackedDepthFormat(avkImgFormat[s])
     avkPackedRecordCopy(c,#ANVIL_VK_PACKED_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
@@ -1221,24 +1234,30 @@ EndProcedure
 ; rectangles use guarded 2D DMA.
 ; The stream is preflighted before submission writes any image byte.
 Procedure.i avkRefAddress(index.i)
-  Protected base.i=AnvilVkImageAddress(avkRefImage[index])
-  If base=0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn base+avkRefLayer[index]*avkImgLayerStride[avkRefSlot[index]]
+  ProcedureReturn avkImageSubresourceAddress(avkRefImage[index],avkRefLayer[index],avkRefMip[index])
 EndProcedure
 
 Procedure avkBlitImageResolve(index.i,*out.AnvilVkBlitImage)
-  Protected s.i=avkRefSlot[index]
-  *out\base=avkRefAddress(index) : *out\bytes=avkImgLayerBytes[s]
-  *out\samples=avkImgSamples[s]
-  *out\width=avkImgW[s] : *out\height=avkImgH[s] : *out\pitch=avkImgPitch[s]
+  Protected s.i=avkRefSlot[index],mip.i=avkRefMip[index]
+  Protected *plan.AnvilVkBackendImagePlan=@avkImgMipPlan[avkMipIndex(s,mip)]
+  *out\base=avkRefAddress(index) : *out\bytes=*plan\bytes
+  *out\samples=avkImgSamples[s] : *out\mip=mip
+  *out\width=avkMipDimension(avkImgW[s],mip) : *out\height=avkMipDimension(avkImgH[s],mip)
+  *out\pitch=*plan\rowPitch : *out\backendLayout=*plan\backendLayout : *out\paddedHeight=*plan\paddedHeight
+  If mip
+    *out\textureBase=avkImageSubresourceAddress(avkRefImage[index],avkRefLayer[index],0)
+    *out\textureWidth=avkImgW[s] : *out\textureHeight=avkImgH[s]
+  EndIf
   *out\tiling=avkImagePlanTiling(avkImgType[s],avkImgTiling[s]) : *out\format=avkImageStorageFormat(avkImgFormat[s])
 EndProcedure
 
 Procedure.i avkBlitBoxValid(*sub.VkImageSubresourceLayers,*start.VkOffset3D,*stop.VkOffset3D,s.i)
-  If *sub\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or *sub\mipLevel<>0 Or (*sub\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *sub\layerCount<1 Or *sub\layerCount>avkImgLayers[s]-*sub\baseArrayLayer : ProcedureReturn 0 : EndIf
+  Define mip.i=avkU32(@*sub\mipLevel), w.i,h.i
+  If *sub\aspectMask<>#VK_IMAGE_ASPECT_COLOR_BIT Or mip>=avkImgLevels[s] Or (*sub\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *sub\layerCount<1 Or *sub\layerCount>avkImgLayers[s]-*sub\baseArrayLayer : ProcedureReturn 0 : EndIf
   If *start\z<>0 Or *stop\z<>1 : ProcedureReturn 0 : EndIf
-  If *start\x<0 Or *start\x>avkImgW[s] Or *stop\x<0 Or *stop\x>avkImgW[s] : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool(*start\y>=0 And *start\y<=avkImgH[s] And *stop\y>=0 And *stop\y<=avkImgH[s])
+  w=avkMipDimension(avkImgW[s],mip) : h=avkMipDimension(avkImgH[s],mip)
+  If *start\x<0 Or *start\x>w Or *stop\x<0 Or *stop\x>w : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(*start\y>=0 And *start\y<=h And *stop\y>=0 And *stop\y<=h)
 EndProcedure
 
 #ANVIL_VK_TRANSFER_BLIT = 0
@@ -1287,8 +1306,8 @@ Procedure avkRecordImageBlit(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,d
   For i=0 To count-1
     *r=*regions+i*SizeOf(VkImageBlit)
     For layer=0 To *r\srcSubresource\layerCount-1
-      srcRef=avkCbLayerRef(c,srcImage,src,*r\srcSubresource\baseArrayLayer+layer)
-      dstRef=avkCbLayerRef(c,dstImage,dst,*r\dstSubresource\baseArrayLayer+layer)
+      srcRef=avkCbMipRef(c,srcImage,src,*r\srcSubresource\baseArrayLayer+layer,*r\srcSubresource\mipLevel)
+      dstRef=avkCbMipRef(c,dstImage,dst,*r\dstSubresource\baseArrayLayer+layer,*r\dstSubresource\mipLevel)
       If srcRef<0 Or dstRef<0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The blit exceeded the image reference pool.") : ProcedureReturn : EndIf
       If avkRefClaim(c,srcRef,srcLayout)=0 Or avkRefClaim(c,dstRef,dstLayout)=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Blit layouts disagree with earlier commands.") : ProcedureReturn : EndIf
       o=avkOpAppend(c,#ANVIL_VK_OP_BLIT_IMAGE)
@@ -1372,6 +1391,9 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
+  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1
+    avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
+  EndIf
   If src And dst
     If avkImgSamples[src]<>avkImgSamples[dst]
       avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdCopyImage requires matching source and destination sample counts.") : ProcedureReturn
@@ -1729,6 +1751,9 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage)
+  If avkImgLevels[src]>1
+    avkRecordMipTransfer(c,#ANVIL_VK_MIP_READBACK,srcImage,srcLayout,0,0,dstBuffer,regionCount,*regions) : ProcedureReturn
+  EndIf
   If avkPackedDepthFormat(avkImgFormat[src])
     avkPackedRecordCopy(c,#ANVIL_VK_PACKED_READBACK,srcImage,srcLayout,0,0,dstBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
@@ -2001,17 +2026,18 @@ EndProcedure
 ; Find, or add, this command buffer's reference to an image. Returns the
 ; reference index, or -1 when the buffer already references as many
 ; images as it can hold.
-Procedure.i avkCbLayerRef(c.i,image.i,s.i,layer.i)
+Procedure.i avkCbMipRef(c.i,image.i,s.i,layer.i,level.i)
   Define k.i
   k = 0
   While k < avkCbRefCount[c]
-    If avkRefImage[avkRefIndex(c, k)] = image And avkRefLayer[avkRefIndex(c,k)]=layer : ProcedureReturn k : EndIf
+    If avkRefImage[avkRefIndex(c, k)] = image And avkRefLayer[avkRefIndex(c,k)]=layer And avkRefMip[avkRefIndex(c,k)]=level : ProcedureReturn k : EndIf
     k = k + 1
   Wend
   If avkCbRefCount[c] >= #ANVIL_VK_MAX_CB_REFS : ProcedureReturn -1 : EndIf
   k = avkCbRefCount[c]
   avkRefImage[avkRefIndex(c, k)] = image
   avkRefLayer[avkRefIndex(c,k)]=layer
+  avkRefMip[avkRefIndex(c,k)]=level
   avkRefSlot[avkRefIndex(c, k)] = s
   avkRefEntry[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_ANY
   avkRefCur[avkRefIndex(c, k)] = #ANVIL_VK_LAYOUT_UNKNOWN
@@ -2019,8 +2045,12 @@ Procedure.i avkCbLayerRef(c.i,image.i,s.i,layer.i)
   ProcedureReturn k
 EndProcedure
 
+Procedure.i avkCbLayerRef(c.i,image.i,s.i,layer.i)
+  ProcedureReturn avkCbMipRef(c,image,s,layer,0)
+EndProcedure
+
 Procedure.i avkCbRef(c.i,image.i,s.i)
-  ProcedureReturn avkCbLayerRef(c,image,s,0)
+  ProcedureReturn avkCbMipRef(c,image,s,0,0)
 EndProcedure
 
 Procedure.i avkOpAppend(c.i, kind.i)
@@ -2492,13 +2522,15 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     ProcedureReturn
   EndIf
   If layerCount=#VK_REMAINING_ARRAY_LAYERS : layerCount=avkImgLayers[s]-baseLayer : EndIf
-  If baseMip<>0 Or (levelCount<>1 And levelCount<>#VK_REMAINING_MIP_LEVELS) Or baseLayer>=avkImgLayers[s] Or layerCount<1 Or layerCount>avkImgLayers[s]-baseLayer
+  If levelCount=#VK_REMAINING_MIP_LEVELS : levelCount=avkImgLevels[s]-baseMip : EndIf
+  If baseMip>=avkImgLevels[s] Or levelCount<1 Or levelCount>avkImgLevels[s]-baseMip Or baseLayer>=avkImgLayers[s] Or layerCount<1 Or layerCount>avkImgLayers[s]-baseLayer
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The subresource range exceeds the image mip or layer count.")
     ProcedureReturn
   EndIf
-  Define layer.i
-  For layer=baseLayer To baseLayer+layerCount-1
-    k = avkCbLayerRef(c,image,s,layer)
+  Define layer.i, level.i
+  For level=baseMip To baseMip+levelCount-1
+    For layer=baseLayer To baseLayer+layerCount-1
+      k = avkCbMipRef(c,image,s,layer,level)
     If k < 0
       avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "one command buffer referenced more images than Anvil can retain for a submission (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); the command buffer has exhausted its image reference storage.")
       ProcedureReturn
@@ -2509,7 +2541,8 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
         ProcedureReturn
       EndIf
     EndIf
-    avkRefCur[avkRefIndex(c,k)]=newLayout
+      avkRefCur[avkRefIndex(c,k)]=newLayout
+    Next
   Next
   o = avkOpAppend(c, #ANVIL_VK_OP_BARRIER)
   If o = 0
@@ -2567,6 +2600,27 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage requires a color format.")
     ProcedureReturn
   EndIf
+  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
+    color=avkU32(*pColor)
+  ElseIf avkRgba8Integer(avkImgFormat[s])
+    color=avkPackRgba8Integer(*pColor)
+  ElseIf avkPackedUfloat(avkImgFormat[s])
+    color=avkPackUfloatColor(avkImgFormat[s],*pColor)
+  Else
+    red = avkUnorm8FromF32Bits(avkU32(*pColor))
+    green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
+    blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
+    alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
+    If avkImageStorageFormat(avkImgFormat[s]) = #VK_FORMAT_R8G8B8A8_UNORM
+      color=(alpha<<24) | (blue<<16) | (green<<8) | red
+    Else
+      color=(alpha<<24) | (red<<16) | (green<<8) | blue
+    EndIf
+  EndIf
+  If avkImgLevels[s]>1
+    avkRecordMipClearRanges(c,image,s,imageLayout,color,rangeCount,*pRanges)
+    ProcedureReturn
+  EndIf
   ; Mark range boundaries first. Overlapping ranges name the same color, so
   ; their union can be recorded without issuing duplicate clears.
   layers = avkImgLayers[s]
@@ -2587,23 +2641,6 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
   ; means an unsupported clear never reaches a queue at all.
   If avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) = 0
     avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The selected backend cannot clear tiled images.") : ProcedureReturn
-  EndIf
-  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
-    color=avkU32(*pColor)
-  ElseIf avkRgba8Integer(avkImgFormat[s])
-    color=avkPackRgba8Integer(*pColor)
-  ElseIf avkPackedUfloat(avkImgFormat[s])
-    color=avkPackUfloatColor(avkImgFormat[s],*pColor)
-  Else
-    red = avkUnorm8FromF32Bits(avkU32(*pColor))
-    green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
-    blue = avkUnorm8FromF32Bits(avkU32(*pColor + 8))
-    alpha = avkUnorm8FromF32Bits(avkU32(*pColor + 12))
-    If avkImageStorageFormat(avkImgFormat[s]) = #VK_FORMAT_R8G8B8A8_UNORM
-      color=(alpha<<24) | (blue<<16) | (green<<8) | red
-    Else
-      color=(alpha<<24) | (red<<16) | (green<<8) | blue
-    EndIf
   EndIf
   For layer = 0 To layers - 1
     active = active + layerEdges[layer]
@@ -2800,7 +2837,7 @@ Procedure avkFlightComplete(ok.i)
     While k < avkCbRefCount[c]
       s = avkRefSlot[avkRefIndex(c, k)]
       If avkRefCur[avkRefIndex(c, k)] <> #ANVIL_VK_LAYOUT_UNKNOWN
-        avkImgLayout[avkLayerIndex(s,avkRefLayer[avkRefIndex(c,k)])] = avkRefCur[avkRefIndex(c, k)]
+        avkImgLayout[avkSubresourceIndex(s,avkRefLayer[avkRefIndex(c,k)],avkRefMip[avkRefIndex(c,k)])] = avkRefCur[avkRefIndex(c, k)]
       EndIf
       k = k + 1
     Wend
@@ -3277,7 +3314,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that references an image which has since been destroyed, replaced or unbound (Anvil code -20004, stale resource reference); re-record the command buffer against the current live image generation.")
     EndIf
     If avkRefEntry[avkRefIndex(c, k)] <> #ANVIL_VK_LAYOUT_ANY
-      If avkQueueLayerLayout(s,avkRefLayer[avkRefIndex(c,k)]) <> avkRefEntry[avkRefIndex(c, k)]
+      If avkQueueMipLayout(s,avkRefLayer[avkRefIndex(c,k)],avkRefMip[avkRefIndex(c,k)]) <> avkRefEntry[avkRefIndex(c, k)]
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit was given a command buffer that expects one of its images to already be in a layout the image is not in (Anvil code -20004, layout mismatch at submit); either transition the image with a barrier whose oldLayout is VK_IMAGE_LAYOUT_UNDEFINED, or submit the command buffer that leaves it in the expected layout first.")
       EndIf
     EndIf
@@ -3403,6 +3440,13 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         readbackGroups = 1
       ElseIf avkOpCopyGroup[o] <> readbackGroup
         readbackGroups = readbackGroups + 1
+      EndIf
+    ElseIf avkOpKind[o]=#ANVIL_VK_OP_MIP_TRANSFER
+      If avkMipTransferResolve(c,o)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Recorded mip transfer resources are unavailable.") : EndIf
+      If avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_READBACK
+        packedReadbacks=packedReadbacks+1
+        bufferCopies=bufferCopies+1
+        If renderOpSeen=0 : readbackBeforePass=1 : EndIf
       EndIf
     ElseIf avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
       If avkPackedResolve(c,o)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed transfer resources or ranges are unavailable.") : EndIf

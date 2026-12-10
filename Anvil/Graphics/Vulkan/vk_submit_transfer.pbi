@@ -16,7 +16,15 @@ Procedure.i avkFlightTransfer(c.i,d.i,o.i)
   Define tiledRect.AnvilVkBackendTiledRectCopy
   Define linearTiledRect.AnvilVkBackendLinearTiledRectCopy
   Define tiledRead.AnvilVkBackendTiledReadback
-  If avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
+  If avkOpKind[o]=#ANVIL_VK_OP_MIP_TRANSFER
+    copy\colorCopy=@avkOpMipTransfer[o]
+    job=avkBackendSubmitImageCopy(@copy)
+    avkFlightBackendAttempted=1
+    If job<>#ANVIL_VK_JOB_DONE
+      avkFlightComplete(0)
+      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The mip transfer failed during execution.")
+    EndIf
+  ElseIf avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
     Define packedCopy.AnvilVkBackendImageCopy
     packedCopy\packed=@avkOpPacked[o]
     job=avkBackendSubmitImageCopy(@packedCopy)

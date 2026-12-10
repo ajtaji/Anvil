@@ -322,12 +322,21 @@ Procedure.i avkBackendSampledMaxDimension2D(tiling.i)
   ProcedureReturn #ANVIL_V3D_TEXTURE_MAX_DIM
 EndProcedure
 
+Declare avkV3dColorMipPlan(width.i,height.i,levels.i,*levelPlans.AnvilVkBackendImagePlan)
+
 Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, *plan.AnvilVkBackendImagePlan)
   Define vp.AvkV3dTexturePlan
   Define rc.i
   If *plan = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   *plan\bytes = 0 : *plan\alignment = 0 : *plan\rowPitch = 0
-  *plan\backendLayout = 0 : *plan\paddedWidth = 0 : *plan\paddedHeight = 0
+  *plan\backendLayout = 0 : *plan\paddedWidth = 0 : *plan\paddedHeight = 0 : *plan\offset=0
+  Define mips.i
+  If usage & #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN
+    usage=usage & (~#ANVIL_VK_IMAGE_PLAN_MIP_CHAIN)
+    mips=*plan\mipLevels
+    If tiling<>#VK_IMAGE_TILING_OPTIMAL Or (usage & #VK_IMAGE_USAGE_SAMPLED_BIT)=0 Or mips<2 Or mips>#ANVIL_VK_MAX_MIP_LEVELS Or mips>avkMipLevelCount(width,height) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If format<>#VK_FORMAT_R8G8B8A8_UNORM And format<>#VK_FORMAT_B8G8R8A8_UNORM And format<>#VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  EndIf
   If format <> #VK_FORMAT_B8G8R8A8_UNORM And format <> #VK_FORMAT_R8G8B8A8_UNORM And format <> #VK_FORMAT_R32_SFLOAT And avkPackedUfloat(format)=0 And avkR32Integer(format) = 0 And avkRgba8Integer(format) = 0 And format <> #VK_FORMAT_D16_UNORM And avkPackedDepthFormat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkRgba8Integer(format) And (usage & (~(#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If avkR32Integer(format) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
@@ -372,19 +381,77 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   *plan\backendLayout = vp\textureMemoryFormat
   *plan\paddedWidth = vp\paddedWidth
   *plan\paddedHeight = vp\paddedHeight
+  If mips : avkV3dColorMipPlan(width,height,mips,*plan) : EndIf
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; V3D derives the addresses of the smaller levels from the strictly UIF
+; level-zero base. Lower levels use the tile mode dictated by their padded
+; dimensions, including power-of-two padding derived from level one.
+Procedure.i avkV3dMipPaddedExtent(extent.i)
+  Define power.i=1
+  extent=avkMipDimension(extent,1)
+  While power<extent : power=power << 1 : Wend
+  ProcedureReturn power << 1
+EndProcedure
+
+Procedure avkV3dColorMipPlan(width.i,height.i,levels.i,*levelPlans.AnvilVkBackendImagePlan)
+  Define potW.i=avkV3dMipPaddedExtent(width), potH.i=avkV3dMipPaddedExtent(height)
+  Define level.i,w.i,h.i,rows.i,remainder.i,offset.i=0,shift.i
+  Define *slice.AnvilVkBackendImagePlan
+  For level=levels-1 To 1 Step -1
+    *slice=*levelPlans+level*SizeOf(AnvilVkBackendImagePlan)
+    w=avkMipDimension(width,level) : h=avkMipDimension(height,level)
+    If level>=2
+      w=avkMipDimension(potW,level) : h=avkMipDimension(potH,level)
+    EndIf
+    If w<=4 Or h<=4
+      *slice\backendLayout=#V3D_MEMFMT_LINEARTILE
+      w=(w+3) & (~3) : h=(h+3) & (~3)
+    ElseIf w<=16
+      w=(w+7) & (~7) : h=(h+7) & (~7)
+      *slice\backendLayout=#V3D_MEMFMT_UBLINEAR_1
+      If w=16 : *slice\backendLayout=#V3D_MEMFMT_UBLINEAR_2 : EndIf
+    Else
+      w=(w+31) & (~31) : rows=(h+7)/8
+      remainder=rows % 32
+      If remainder>0 And remainder<6 And rows>=32
+        rows=rows+6-remainder
+      ElseIf remainder>26
+        rows=rows+32-remainder
+      EndIf
+      h=rows*8
+      *slice\backendLayout=#V3D_MEMFMT_UIF_NO_XOR
+      If (rows % 32)=0 : *slice\backendLayout=#V3D_MEMFMT_UIF_XOR : EndIf
+    EndIf
+    *slice\paddedWidth=w : *slice\paddedHeight=h
+    *slice\bytes=w*h*4 : *slice\offset=offset : *slice\alignment=64 : *slice\rowPitch=0
+    If level=1 And w>32 And h>208
+      offset=offset+((*slice\bytes+4095) & (~4095))
+    Else
+      offset=offset+*slice\bytes
+    EndIf
+  Next
+  *levelPlans\offset=(offset+4095) & (~4095)
+  shift=*levelPlans\offset-offset
+  For level=1 To levels-1
+    *slice=*levelPlans+level*SizeOf(AnvilVkBackendImagePlan)
+    *slice\offset=*slice\offset+shift
+  Next
 EndProcedure
 
 Declare.i avkV3dBlitValidate(*blit.AnvilVkBackendBlit)
 Declare.i avkV3dBlitSubmit(*blit.AnvilVkBackendBlit)
 
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_packed_transfer.pbi"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_color_transfer.pbi"
 
 Procedure.i avkBackendImageCopyValidate(*copy.AnvilVkBackendImageCopy)
   Define t.AvkV3dTextureTransfer
   Define p.AvkV3dTexturePlan
   Define rc.i
   If *copy = 0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If *copy\colorCopy : ProcedureReturn avkV3dColorCopyValidate(*copy\colorCopy) : EndIf
   If *copy\packed : ProcedureReturn avkV3dPackedValidate(*copy\packed) : EndIf
   If *copy\blit : ProcedureReturn avkV3dBlitValidate(*copy\blit) : EndIf
   If *copy\destinationLayout <> #ANVIL_V3D_TEXTURE_MEM_UIF_NO_XOR
@@ -414,6 +481,7 @@ Procedure.i avkBackendSubmitImageCopy(*copy.AnvilVkBackendImageCopy)
   avkV3dNative = 0
   If *copy = 0 : avkV3dNative = #ANVIL_V3D_TEXTURE_ERR_ARGS : ProcedureReturn -1 : EndIf
   If *copy<>0
+    If *copy\colorCopy : ProcedureReturn avkV3dColorCopySubmit(*copy\colorCopy) : EndIf
     If *copy\packed : ProcedureReturn avkV3dPackedSubmit(*copy\packed) : EndIf
     If *copy\blit : ProcedureReturn avkV3dBlitSubmit(*copy\blit) : EndIf
   EndIf
@@ -2253,7 +2321,11 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; The QPU's texture request reads the application's mapped texel directly.
     ; Clean that exact range before the control list can launch the request.
     If *sampled <> 0
-      V3dCacheRange(*sampled\base, *sampled\bytes)
+      If *sampled\cacheBytes
+        V3dCacheRange(*sampled\cacheBase,*sampled\cacheBytes)
+      Else
+        V3dCacheRange(*sampled\base,*sampled\bytes)
+      EndIf
     EndIf
     ; One cache maintenance per binding: the processor wrote each of
     ; these buffers and the vertex fetcher reads all of them.
@@ -2614,7 +2686,11 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         EndIf
         *sampled = *d\sampledImage
         If *sampled <> 0
-          If avkV3dCacheIntervalAdd(*sampled\base, *sampled\bytes) = 0 : avkInternalFree(arenaMem) : avkV3dNative = #VK_ERROR_OUT_OF_DEVICE_MEMORY : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_OUT_OF_DEVICE_MEMORY) : EndIf
+          Define sampleBase.i=*sampled\base,sampleBytes.i=*sampled\bytes
+          If *sampled\cacheBytes
+            sampleBase=*sampled\cacheBase : sampleBytes=*sampled\cacheBytes
+          EndIf
+          If avkV3dCacheIntervalAdd(sampleBase,sampleBytes)=0 : avkInternalFree(arenaMem) : avkV3dNative=#VK_ERROR_OUT_OF_DEVICE_MEMORY : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_OUT_OF_DEVICE_MEMORY) : EndIf
           resourceCacheRanges = resourceCacheRanges + 1
         EndIf
         If *d\indexBase <> 0 : resourceCacheRanges = resourceCacheRanges + 1 : EndIf

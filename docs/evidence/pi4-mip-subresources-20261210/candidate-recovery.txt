@@ -1,0 +1,17 @@
+An intermediate shared-planner candidate completed transfers, then stopped at vkCreateSampler.
+The deadman returned control to resident build 563. The next candidate reserved all requested local
+slice-plan entries and passed the complete transfer and public LOD tests in captures 259 and 260.
+
+PROOF queried 13 levels for 4096-square sampled images
+PROOF created ten mip levels, allocation 476160 bytes
+PROOF ten mip readbacks, whole-array upload, nonzero clear, inter-level copy and blit, independent layouts
+Anvil CTS transport: timed out at request 123, operation 18
+Anvil live query totals: 123 requests, 0 format queries
+Anvil allocation calls: 5 allocations, 0 frees
+Anvil sampler calls: 1 creates, 0 destroys
+Anvil buffer calls: 3 creates, 0 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 2 submits, 2 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 1 blits, 1 blit regions, 1 readbacks
+Anvil V3D frame completions: 0 bin, 0 render
+Anvil mapping calls: 3 maps, 2 unmaps, 6 reads, 6 writes, 2 flushes, 1 invalidations

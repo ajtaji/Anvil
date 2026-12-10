@@ -105,6 +105,7 @@ EndProcedure
 ; Recording storage is acquired on begin and returned on reset or free.
 #ANVIL_VK_MAX_COMMAND_BUFFERS = 32
 #ANVIL_VK_MAX_EVENTS = 16
+#ANVIL_VK_MAX_MIP_LEVELS = 13
 
 ; Object-table room for sixteen separately owned sprite images and one
 ; replacement generation. This only raises handle ceilings. The backend
@@ -297,6 +298,7 @@ EndProcedure
 #ANVIL_VK_VERTEX_MAX_BINDING_STRIDE = 2048
 ; Internal image planner option above the 32-bit VkImageUsageFlags range.
 #ANVIL_VK_IMAGE_PLAN_4_SAMPLES = $100000000
+#ANVIL_VK_IMAGE_PLAN_MIP_CHAIN = $200000000
 
 ; Vertex fetch encodings passed to a graphics backend.
 #ANVIL_VK_VERTEX_FLOAT32 = 0
@@ -380,6 +382,14 @@ Structure AnvilVkBackendSampledImage Align #PB_Structure_AlignC
   addressModeV.a
   addressModeW.a
   borderColor.a
+  baseMip.a
+  maxMip.a
+  minLod.i
+  maxLod.i
+  lodBias.i
+  mipFilter.a
+  cacheBase.i
+  cacheBytes.i
 EndStructure
 
 ; Closed resource plan returned by the backend that owns the physical image
@@ -393,6 +403,11 @@ Structure AnvilVkBackendImagePlan Align #PB_Structure_AlignC
   backendLayout.i
   paddedWidth.i
   paddedHeight.i
+  offset.i
+  ; With IMAGE_PLAN_MIP_CHAIN, level zero supplies the requested count and
+  ; the following entries receive the smaller slices. Offset is zero for
+  ; an ordinary image and nonzero for a successfully planned mip chain.
+  mipLevels.i
 EndStructure
 
 ; One already-validated whole-image transfer. No Vulkan handles cross the
@@ -407,6 +422,12 @@ Structure AnvilVkBlitImage Align #PB_Structure_AlignC
   tiling.i
   format.i
   samples.i
+  mip.i
+  textureBase.i
+  textureWidth.i
+  textureHeight.i
+  backendLayout.i
+  paddedHeight.i
 EndStructure
 
 Structure AnvilVkBackendBlit Align #PB_Structure_AlignC
@@ -438,7 +459,32 @@ Structure AnvilVkBackendPackedCopy Align #PB_Structure_AlignC
   stencil.i
 EndStructure
 
+#ANVIL_VK_MIP_UPLOAD = 1
+#ANVIL_VK_MIP_READBACK = 2
+#ANVIL_VK_MIP_IMAGE_COPY = 3
+#ANVIL_VK_MIP_CLEAR = 4
+
+Structure AnvilVkColorCopySurface Align #PB_Structure_AlignC
+  base.i
+  bytes.i
+  pitch.i
+  layout.i
+  paddedHeight.i
+  x.i
+  y.i
+EndStructure
+
+Structure AnvilVkBackendColorCopy Align #PB_Structure_AlignC
+  source.AnvilVkColorCopySurface
+  destination.AnvilVkColorCopySurface
+  kind.i
+  width.i
+  height.i
+  color.i
+EndStructure
+
 Structure AnvilVkBackendImageCopy Align #PB_Structure_AlignC
+  *colorCopy.AnvilVkBackendColorCopy
   *blit.AnvilVkBackendBlit
   windowBase.i
   windowBytes.i

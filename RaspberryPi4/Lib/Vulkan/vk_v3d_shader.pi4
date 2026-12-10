@@ -1551,10 +1551,11 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
     k = k | (1 << 11)
     avkqPoke32(textureBase + 16, (1 << 6))
   EndIf
-  avkqPoke32(textureBase + 12, k)
-  ; V3D filter bits are one for nearest and zero for linear. Mip filtering
-  ; is fixed at level zero by the accepted VkSampler contract.
-  k = $80
+  ; Texture levels are absolute within the image. Sampler LOD is relative
+  ; to the view base, with the two clamps packed as unsigned 4.8 values.
+  avkqPoke32(textureBase + 12, k | (*sampled\maxMip << 24) | (*sampled\baseMip << 28))
+  k = $80 | (*sampled\minLod << 8) | (*sampled\maxLod << 20)
+  If *sampled\mipFilter=#VK_SAMPLER_MIPMAP_MODE_NEAREST : k=k | 4 : EndIf
   If *sampled\magFilter = #VK_FILTER_NEAREST : k = k | 1 : EndIf
   If *sampled\minFilter = #VK_FILTER_NEAREST : k = k | 2 : EndIf
   avkqPoke32(samplerBase + 0, k)
@@ -1564,7 +1565,7 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   If *sampled\hasAddressModes <> 0
     k = (avkqWrapMode(*sampled\addressModeU) << 16) | (avkqWrapMode(*sampled\addressModeV) << 19) | (avkqWrapMode(*sampled\addressModeW) << 22) | ((*sampled\borderColor >> 1) << 26)
   EndIf
-  avkqPoke32(samplerBase + 4, k)
+  avkqPoke32(samplerBase + 4, k | (*sampled\lodBias & $FFFF))
 EndProcedure
 
 Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.i, samplerBase.i, *push, uniformBase.i, *sampled.AnvilVkBackendSampledImage)

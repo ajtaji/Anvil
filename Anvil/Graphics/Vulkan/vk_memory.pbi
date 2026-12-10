@@ -108,7 +108,10 @@ Global Dim avkImgBound.a[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgLayers.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgLayerBytes.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgLayerStride.i[#ANVIL_VK_MAX_IMAGES + 1]
-Global Dim avkImgLayout.i[(#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_COLOR_LAYERS]
+Global Dim avkImgLevels.a[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgMipPlan.AnvilVkBackendImagePlan[(#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_MIP_LEVELS]
+#ANVIL_VK_SUBRESOURCE_COUNT = (#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_COLOR_LAYERS * #ANVIL_VK_MAX_MIP_LEVELS
+Global Dim avkImgLayout.l[#ANVIL_VK_SUBRESOURCE_COUNT]
 Global Dim avkImgOwnerQf.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgInFlight.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgBackendLayout.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -688,8 +691,41 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  IMAGES.
 ; ----------------------------------------------------------------------
-Procedure.i avkLayerIndex(s.i,layer.i)
-  ProcedureReturn layer * (#ANVIL_VK_MAX_IMAGES + 1) + s
+Procedure.i avkSubresourceIndex(s.i,layer.i,level.i)
+  ProcedureReturn (level * #ANVIL_VK_MAX_COLOR_LAYERS + layer) * (#ANVIL_VK_MAX_IMAGES + 1) + s
+EndProcedure
+
+Procedure.i avkMipIndex(s.i,level.i)
+  ProcedureReturn s * #ANVIL_VK_MAX_MIP_LEVELS + level
+EndProcedure
+
+Procedure.i avkMipDimension(extent.i,level.i)
+  extent=extent >> level
+  If extent<1 : ProcedureReturn 1 : EndIf
+  ProcedureReturn extent
+EndProcedure
+
+Procedure.i avkMipLevelCount(width.i,height.i)
+  Define extent.i=width, count.i=0
+  If height>extent : extent=height : EndIf
+  While extent>0
+    count=count+1 : extent=extent >> 1
+  Wend
+  ProcedureReturn count
+EndProcedure
+
+Procedure.i avkMipImageUsage(type.i,tiling.i,usage.i)
+  If type<>#VK_IMAGE_TYPE_2D Or tiling<>#VK_IMAGE_TILING_OPTIMAL Or (usage & #VK_IMAGE_USAGE_SAMPLED_BIT)=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool((usage & (~(#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT)))=0)
+EndProcedure
+
+Procedure.i avkNativeSamplerLod()
+  Define Dim levels.AnvilVkBackendImagePlan[2]
+  levels[0]\mipLevels=2 : levels[0]\offset=0
+  If avkBackendImagePlan(2,2,#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_SAMPLED_BIT | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN,@levels[0])<>#VK_SUCCESS
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn Bool(levels[0]\offset>0)
 EndProcedure
 
 Procedure.i avkImageLayerLimit(format.i,usage.i)
@@ -718,10 +754,11 @@ Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
   ProcedureReturn #VK_SAMPLE_COUNT_1_BIT
 EndProcedure
 
-Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i,layers.i,imageType.i)
+Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out, samples.i,layers.i,imageType.i,mips.i)
   Define d.i
   Define s.i
-  Define plan.AnvilVkBackendImagePlan
+  Define Dim levelPlan.AnvilVkBackendImagePlan[#ANVIL_VK_MAX_MIP_LEVELS]
+  Define *plan.AnvilVkBackendImagePlan=@levelPlan[0]
   Define rc.i
   If *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
@@ -766,19 +803,31 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
     planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES
   EndIf
   Define storageTiling.i=avkImagePlanTiling(imageType,tiling)
-  rc = avkBackendImagePlan(width, height, avkImageStorageFormat(format), storageTiling, planUsage, @plan)
-  If rc <> #VK_SUCCESS Or plan\bytes < 1 Or plan\alignment < 1
+  If mips<1 Or mips>#ANVIL_VK_MAX_MIP_LEVELS Or mips>avkMipLevelCount(width,height)
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The mip count exceeds the complete chain for the image extent.")
+  EndIf
+  If mips>1
+    If samples<>#VK_SAMPLE_COUNT_1_BIT Or avkMipImageUsage(imageType,tiling,usage)=0
+      ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image usage combination does not support a mip chain.")
+    EndIf
+    planUsage=planUsage | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN
+  EndIf
+  *plan\mipLevels=mips : *plan\offset=0
+  rc = avkBackendImagePlan(width,height,avkImageStorageFormat(format),storageTiling,planUsage,*plan)
+  If mips>1 And *plan\offset=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If rc <> #VK_SUCCESS Or *plan\bytes < 1 Or *plan\alignment < 1
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage could not obtain a complete physical layout plan for this format, tiling, usage and extent (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); no image was created. The backend must own the byte size and alignment before the allocation can be queried.")
   EndIf
-  If (storageTiling = #VK_IMAGE_TILING_LINEAR Or (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)) And plan\rowPitch < (width * avkImageTexelBytes(format))
+  If (storageTiling = #VK_IMAGE_TILING_LINEAR Or (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)) And *plan\rowPitch < (width * avkImageTexelBytes(format))
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend answered vkCreateImage with a row pitch narrower than one row of the image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. This is a backend layout defect.")
   EndIf
-  If storageTiling = #VK_IMAGE_TILING_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 And plan\rowPitch <> 0
+  If storageTiling = #VK_IMAGE_TILING_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 And *plan\rowPitch <> 0
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend exposed a linear row pitch for an optimal-tiled image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. Optimal image bytes have no public linear row layout.")
   EndIf
-  stride=((plan\bytes+plan\alignment-1)/plan\alignment)*plan\alignment
-  Define imageBytes.i=(layers-1)*stride+plan\bytes
-  If layers>1 And imageBytes>avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The complete image array exceeds the backend memory heap.") : EndIf
+  Define level.i,chainBytes.i=*plan\bytes+*plan\offset
+  stride=((chainBytes+*plan\alignment-1) / *plan\alignment) * *plan\alignment
+  Define imageBytes.i=(layers-1)*stride+chainBytes
+  If (layers>1 Or mips>1) And imageBytes>avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The complete image exceeds the backend memory heap.") : EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_IMAGES And avkImgLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_IMAGES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
@@ -791,22 +840,29 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   avkImgFormat[s] = format
   avkImgTiling[s] = tiling
   avkImgUsage[s] = usage
-  avkImgPitch[s] = plan\rowPitch
-  avkImgLayerBytes[s]=plan\bytes
+  avkImgPitch[s] = *plan\rowPitch
+  avkImgLayerBytes[s]=*plan\bytes
   avkImgLayerStride[s]=stride
   avkImgType[s]=imageType
   avkImgLayers[s]=layers
   avkImgSize[s]=imageBytes
-  avkImgAlign[s] = plan\alignment
-  avkImgBackendLayout[s] = plan\backendLayout
-  avkImgPaddedW[s] = plan\paddedWidth
-  avkImgPaddedH[s] = plan\paddedHeight
+  avkImgAlign[s] = *plan\alignment
+  avkImgBackendLayout[s] = *plan\backendLayout
+  avkImgPaddedW[s] = *plan\paddedWidth
+  avkImgPaddedH[s] = *plan\paddedHeight
   avkImgMemory[s] = #VK_NULL_HANDLE
   avkImgMemSlot[s] = 0
   avkImgMemOffset[s] = 0
   avkImgBound[s] = 0
-  For layer=0 To layers-1
-    avkImgLayout[avkLayerIndex(s,layer)]=initialLayout
+  avkImgLevels[s]=mips
+  For level=0 To mips-1
+    Define *saved.AnvilVkBackendImagePlan=@avkImgMipPlan[avkMipIndex(s,level)]
+    *saved\bytes=levelPlan[level]\bytes : *saved\alignment=levelPlan[level]\alignment : *saved\rowPitch=levelPlan[level]\rowPitch
+    *saved\backendLayout=levelPlan[level]\backendLayout : *saved\paddedWidth=levelPlan[level]\paddedWidth : *saved\paddedHeight=levelPlan[level]\paddedHeight
+    *saved\offset=levelPlan[level]\offset
+    For layer=0 To layers-1
+      avkImgLayout[avkSubresourceIndex(s,layer,level)]=initialLayout
+    Next
   Next
   avkImgOwnerQf[s] = #ANVIL_VK_QUEUE_FAMILY
   avkImgInFlight[s] = 0
@@ -815,7 +871,7 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
 EndProcedure
 
 Procedure.i AnvilVkImageCreate(device.i, width.i, height.i, format.i, tiling.i, usage.i, initialLayout.i, *out)
-  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT,1,#VK_IMAGE_TYPE_2D)
+  ProcedureReturn avkCreateImageSamples(device,width,height,format,tiling,usage,initialLayout,*out,#VK_SAMPLE_COUNT_1_BIT,1,#VK_IMAGE_TYPE_2D,1)
 EndProcedure
 
 Procedure.i AnvilVkImageSize(image.i)
@@ -903,6 +959,12 @@ Procedure.i AnvilVkImageBindMemory(device.i, image.i, memory.i, memoryOffset.i)
 EndProcedure
 
 ; vkDestroyImage returns void; a refusal is recorded and the image stays.
+Procedure.i avkImageSubresourceAddress(image.i,layer.i,level.i)
+  Define base.i=AnvilVkImageAddress(image), img.i=avkImgSlot(image)
+  If base=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn base+layer*avkImgLayerStride[img]+avkImgMipPlan[avkMipIndex(img,level)]\offset
+EndProcedure
+
 Procedure AnvilVkImageDestroy(device.i, image.i)
   Define d.i
   Define s.i

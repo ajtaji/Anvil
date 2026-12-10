@@ -65,6 +65,7 @@ Declare.i avkDescBufferAddress(buffer.i)
 Declare.i avkDescBufferDevice(buffer.i)
 Declare.i avkDescImageViewDevice(view.i)
 Declare.i avkDescImageViewImage(view.i)
+Declare.i avkDescImageViewRange(view.i,*baseMip,*layer)
 Declare.i avkDescSamplerDevice(sampler.i)
 Declare avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
 
@@ -1116,15 +1117,22 @@ Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.Anvi
   img = avkImgSlot(image)
   If img = 0 Or avkImgDev[img] <> avkDsDev[s] Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
   If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 : ProcedureReturn 0 : EndIf
-  If avkQueueImageLayout(img) <> avkDsImageLayout[idx] Or avkQueueImageLayout(img) <> #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
-  *out\base = AnvilVkImageAddress(image)
-  If *out\base = 0 : ProcedureReturn 0 : EndIf
-  *out\bytes = avkImgSize[img]
+  Define level.i,baseMip.i,layer.i,mips.i=avkDescImageViewRange(view,@baseMip,@layer)
+  If mips<1 Or avkDsImageLayout[idx]<>#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
+  For level=baseMip To baseMip+mips-1
+    If avkQueueMipLayout(img,layer,level)<>avkDsImageLayout[idx] : ProcedureReturn 0 : EndIf
+  Next
+  *out\base=avkImageSubresourceAddress(image,layer,0)
+  If *out\base=0 : ProcedureReturn 0 : EndIf
+  *out\bytes=avkImgLayerBytes[img]
+  *out\baseMip=baseMip : *out\maxMip=baseMip+mips-1
+  *out\cacheBase=avkImageSubresourceAddress(image,layer,*out\maxMip)
+  *out\cacheBytes=*out\base+*out\bytes-*out\cacheBase
   *out\width = avkImgW[img]
   *out\height = avkImgH[img]
   *out\pitch = avkImgPitch[img]
   *out\format = avkImageStorageFormat(avkImgFormat[img])
-  *out\layout = avkQueueImageLayout(img)
+  *out\layout = avkDsImageLayout[idx]
   avkDescSamplerState(sampler,*out)
   If *out\format=#VK_FORMAT_R32_SFLOAT And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
   *out\tiling = avkImgTiling[img]

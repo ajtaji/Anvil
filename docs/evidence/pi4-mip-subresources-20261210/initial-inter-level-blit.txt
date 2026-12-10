@@ -1,0 +1,36 @@
+Physical capture 257, resident 563
+Signed returning image 5b41634c08227d0c7ec49f088452eb00d5f5edd5f726a67673fa4056e31084ba
+
+PROOF queried 13 levels for 4096-square sampled images
+PROOF created ten mip levels, allocation 476160 bytes
+PROOF ten mip readbacks, whole-array upload, nonzero clear, inter-level copy and blit, independent layouts
+RESULT level 0 first pixel ff0000ff expected ff0000ff
+PROOF level 0 passed 256 pixels and 8 guards
+RESULT level 1 first pixel ff00ff00 expected ff00ff00
+PROOF level 1 passed 256 pixels and 8 guards
+RESULT level 2 first pixel ff00ff00 expected ff00ff00
+PROOF level 2 passed 256 pixels and 8 guards
+RESULT level 3 first pixel ff00ffff expected ff00ffff
+PROOF level 3 passed 256 pixels and 8 guards
+RESULT level 4 first pixel ffaf3800 expected ffaf3800
+PROOF level 4 passed 256 pixels and 8 guards
+RESULT level 5 first pixel ffffff00 expected ffffff00
+PROOF level 5 passed 256 pixels and 8 guards
+RESULT level 6 first pixel ff00acb8 expected ff00acb8
+PROOF level 6 passed 256 pixels and 8 guards
+RESULT level 7 first pixel ffaf3800 expected ffaf3800
+PROOF level 7 passed 256 pixels and 8 guards
+RESULT level 8 first pixel ff000088 expected ff000088
+PROOF level 8 passed 256 pixels and 8 guards
+RESULT level 9 first pixel ff8080ff expected ff8080ff
+PROOF level 9 passed 256 pixels and 8 guards
+Anvil live query totals: 433 requests, 0 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 10 creates, 10 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 12 submits, 12 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 1 blits, 1 blit regions, 11 readbacks
+Anvil V3D frame completions: 10 bin, 10 render
+Anvil board image totals: 1 uploads, 1 blits, 1 regions, 11 readbacks, 12 submits, 1 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 26 reads, 62 writes, 12 flushes, 11 invalidations

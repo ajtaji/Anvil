@@ -7,6 +7,17 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 sampled image mip chains
+
+The sampled optimal 2D paths support complete mip chains in RGBA8, BGRA8,
+R32_SFLOAT, RGB9E5, and R11G11B10F. The 4096-square configuration reports
+13 levels. Physical command streams verified per-level layout transitions,
+a region array upload and readback, a nonzero-mip clear, a copy between levels,
+a native V3D blit to a nonzero mip, and both fixed and derivative-driven
+sampling. Other image usage combinations still need mip qualification. The
+four stock packed-format filtering cases now reach shader creation and fail
+there. See `docs/evidence/pi4-mip-subresources-20261210`.
+
 ## Pi 4 packed floating-point textures
 
 Optimal 2D RGB9E5 and R11G11B10F support uploads, readback, clears,

@@ -291,6 +291,16 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\maxExtent\height = height
   *pImageFormatProperties\maxExtent\depth = 1
   *pImageFormatProperties\maxMipLevels = 1
+  If avkMipImageUsage(imageType,tiling,usage)
+    Define mipCount.i=avkMipLevelCount(limit,height)
+    Define Dim slices.AnvilVkBackendImagePlan[#ANVIL_VK_MAX_MIP_LEVELS]
+    slices[0]\mipLevels=mipCount : slices[0]\offset=0
+    If mipCount>1 And avkBackendImagePlan(limit,height,avkImageStorageFormat(format),tiling,usage | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN,@slices[0])=#VK_SUCCESS And slices[0]\offset>0
+      bytes=slices[0]\offset+slices[0]\bytes
+      If bytes>avkBackendHeapBytes() : bytes=avkBackendHeapBytes() : EndIf
+      *pImageFormatProperties\maxMipLevels=mipCount
+    EndIf
+  EndIf
   *pImageFormatProperties\maxArrayLayers = avkImageLayerLimit(format,usage)
   *pImageFormatProperties\sampleCounts = #VK_SAMPLE_COUNT_1_BIT
   If imageType = #VK_IMAGE_TYPE_2D
@@ -590,13 +600,10 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   If *pCreateInfo\extent\depth <> 1 Or (*pCreateInfo\imageType = #VK_IMAGE_TYPE_1D And *pCreateInfo\extent\height <> 1)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Unused image extent dimensions must equal one.")
   EndIf
-  If *pCreateInfo\mipLevels <> 1
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Only single-mip images are implemented.")
-  EndIf
   If *pCreateInfo\sharingMode <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); this device has one queue family, so an image can only ever be exclusive to it.")
   EndIf
-  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers,*pCreateInfo\imageType)
+  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers,*pCreateInfo\imageType,avkU32(@*pCreateInfo\mipLevels))
 EndProcedure
 
 Procedure vkGetImageMemoryRequirements(device.i, image.i, *pMemoryRequirements.VkMemoryRequirements)
@@ -2046,12 +2053,11 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   EndIf
   Define layer.i=*pCreateInfo\subresourceRange\baseArrayLayer & $FFFFFFFF
   Define layers.i=*pCreateInfo\subresourceRange\layerCount & $FFFFFFFF
-  Define levels.i=*pCreateInfo\subresourceRange\levelCount & $FFFFFFFF
-  If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[avkImgSlot(*pCreateInfo\image)]-layer : EndIf
-  If *pCreateInfo\subresourceRange\baseMipLevel<>0 Or (levels<>1 And levels<>#VK_REMAINING_MIP_LEVELS)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"This image view must cover mip zero.")
-  EndIf
-  ProcedureReturn avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers)
+  Define img.i=avkImgSlot(*pCreateInfo\image), baseMip.i=avkU32(@*pCreateInfo\subresourceRange\baseMipLevel)
+  Define levels.i=avkU32(@*pCreateInfo\subresourceRange\levelCount)
+  If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[img]-layer : EndIf
+  If levels=#VK_REMAINING_MIP_LEVELS : levels=avkImgLevels[img]-baseMip : EndIf
+  ProcedureReturn avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers,baseMip,levels)
 EndProcedure
 
 Procedure vkDestroyImageView(device.i, imageView.i, *pAllocator)

@@ -1,0 +1,26 @@
+Pi 4 capture 260, resident 563, signed RAM payload e81074d6c63f28531eba4389db6ea453d10bfa4a7fd68058d277b12eb1ce5cd5
+
+RESULT min=max 0 first pixel ff0000ff expected ff0000ff
+PROOF min=max 0 passed 256 pixels and 8 guards
+RESULT min=max 1 first pixel ff00ff00 expected ff00ff00
+PROOF min=max 1 passed 256 pixels and 8 guards
+RESULT nearest min=max 0.75 first pixel ff00ff00 expected ff00ff00
+PROOF nearest min=max 0.75 passed 256 pixels and 8 guards
+RESULT linear min=max 0.5 first pixel ff008080 expected ff008080
+PROOF linear min=max 0.5 passed 256 pixels and 8 guards
+RESULT base=2 max=2 relative clamp 0 first pixel ffff0000 expected ffff0000
+PROOF base=2 max=2 relative clamp 0 passed 256 pixels and 8 guards
+RESULT base=4 max=4 relative clamp 0 first pixel ffff00ff expected ffff00ff
+PROOF base=4 max=4 relative clamp 0 passed 256 pixels and 8 guards
+RESULT auto LOD 2 first pixel ffff0000 expected ffff0000
+PROOF auto LOD 2 passed 256 pixels and 8 guards
+Anvil live query totals: 305 requests, 0 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 7 creates, 7 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 8 submits, 8 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 0 blits, 0 blit regions, 7 readbacks
+Anvil V3D frame completions: 7 bin, 7 render
+Anvil board image totals: 1 uploads, 0 blits, 0 regions, 7 readbacks, 8 submits, 0 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 19 reads, 51 writes, 8 flushes, 7 invalidations
