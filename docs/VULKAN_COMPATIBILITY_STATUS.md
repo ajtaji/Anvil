@@ -28,11 +28,11 @@ and all 6,144 pixels in the uniform test. The device-query subset passed
 Required device limits, formats and broader shader coverage remain open.
 [Physical reports and upstream query results](evidence/pi4-robust-buffer-access-20261209/)
 
-## Pi 4 build 528 boot-card write
+## Verified Pi 4 build 528
 
 The board read back the signed build 528 image from its boot card and
-matched the SHA-256 before reset. The running version and memory map
-remain unconfirmed after the reset.
+matched the running SHA-256 after reboot. Its map still reports the
+firmware device tree and RAM staging address.
 [Build 528 boot-card evidence](evidence/pi4-build528-20261209/)
 
 ## Installed Pi 4 build 525
