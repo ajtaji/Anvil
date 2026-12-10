@@ -1084,7 +1084,7 @@ EndStructure
 ; slot to resolve the layout at its render pass, or zero for live queue state.
 #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED = -1
 
-Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences, layoutCommand.i)
+Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences, layoutCommand.i, renderOp.i)
   Define s.i
   Define idx.i
   Define sampler.i
@@ -1125,7 +1125,7 @@ Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampled
   If mips<1 Or avkSampledImageLayout(avkImgFormat[img],avkDsImageLayout[idx])=0 : ProcedureReturn 0 : EndIf
   If layoutCommand<>#ANVIL_VK_SAMPLE_LAYOUT_DEFERRED
     For level=baseMip To baseMip+mips-1
-      If avkRenderMipLayout(layoutCommand,img,layer,level)<>avkDsImageLayout[idx] : ProcedureReturn 0 : EndIf
+      If avkRenderMipLayout(layoutCommand,img,layer,level,renderOp)<>avkDsImageLayout[idx] : ProcedureReturn 0 : EndIf
     Next
   EndIf
   *out\base=avkImageSubresourceAddress(image,layer,0)
@@ -1152,7 +1152,7 @@ Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampled
 EndProcedure
 
 Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences)
-  ProcedureReturn avkSampledImageSnapshot(set,binding,*out,*refs,0)
+  ProcedureReturn avkSampledImageSnapshot(set,binding,*out,*refs,0,0)
 EndProcedure
 
 ; Preserve the properties-only API and its refusal behavior.

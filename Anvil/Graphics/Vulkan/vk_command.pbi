@@ -203,6 +203,25 @@ Global Dim avkRefCur.i[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkRefRenderLayout.l[#ANVIL_VK_MAX_COMMAND_BUFFERS * #ANVIL_VK_MAX_CB_REFS]
 Global Dim avkCbRenderRefCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 
+; Completed passes share the command operation pool and the draw pool.
+Structure AvkRecordedRenderPass Align #PB_Structure_AlignC
+  framebuffer.i
+  renderPass.i
+  clearWord.i
+  loadColor.i
+  depth.AnvilVkBackendDepthTarget
+  colorClear.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  drawHead.i
+  drawTail.i
+  drawCount.i
+  refCount.i
+  layout.l[#ANVIL_VK_MAX_CB_REFS]
+EndStructure
+
+Global Dim avkRecordedPass.AvkRecordedRenderPass[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkCbPassDrawStart.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+Global Dim avkCbPassPreviousDraw.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
+
 ; ----------------------------------------------------------------------
 ;  THE RECORDED DRAW.
 ;
@@ -330,19 +349,13 @@ Global avkRecordedDrawPoolReady.i = 0
 Declare.i avkPipeSlot(h.i)
 Declare.i AnvilVkPipelineBindingCount(pipe.i)
 Declare.i avkPipePublicBinding(pipe.i,binding.i)
-Declare.i avkDrawListPreflight(c.i, *resolvedCount)
-Declare.i avkRenderDrawsValidate(c.i)
+Declare.i avkRenderOpsPreflight(c.i,validateDraws.i)
 Declare.i avkResolveViewRef(view.i,deviceSlot.i,delta.i)
 Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
-Declare.i avkDrawListSubmit()
-Declare.i avkSubmitRenderSlice(c.i,kind.i,*more)
-Declare.i avkRenderClearPreflight(c.i)
-Declare avkRenderClearRetain(c.i)
-Declare avkRenderClearRelease()
-Declare avkRenderClearDiscard()
-Declare.i avkRenderClearSubmit()
+Declare.i avkSubmitRenderSlice(op.i,*more)
+Declare avkRenderPassRefs(c.i,delta.i)
 Declare.i avkCopyBufferResolve(buffer.i, deviceSlot.i, offset.i, bytes.i, *baseOut)
 Declare.i AnvilVkBufferSize(buffer.i)
 Declare.i avkTransferBufferResolve(buffer.i, deviceSlot.i, usage.i, offset.i, bytes.i, *baseOut)
@@ -592,7 +605,7 @@ EndProcedure
 Global avkFlightActive.i = 0
 Global avkFlightWaitingForEvents.i
 Global avkFlightClearLayerOffset.i
-Global avkFlightLayer.i, avkFlightLayerDrawIndex.i, avkFlightLayerStarted.i
+Global avkFlightRenderOp.i, avkFlightLayer.i, avkFlightLayerDrawIndex.i, avkFlightLayerStarted.i
 Global avkFlightNextOp.i
 Global avkFlightCb.i = 0
 Global avkFlightFence.i = 0
@@ -669,13 +682,23 @@ Procedure avkCaptureRenderLayouts(c.i)
   Next
 EndProcedure
 
-Procedure.i avkRenderMipLayout(c.i,img.i,layer.i,level.i)
-  Define k.i, idx.i
+Procedure.i avkRenderMipLayout(c.i,img.i,layer.i,level.i,renderOp.i)
+  Define k.i, idx.i, count.i, layout.i
   If c<>0
-    For k=0 To avkCbRenderRefCount[c]-1
+    If renderOp
+      count=avkRecordedPass[renderOp]\refCount
+    Else
+      count=avkCbRenderRefCount[c]
+    EndIf
+    For k=0 To count-1
       idx=avkRefIndex(c,k)
       If avkRefSlot[idx]=img And avkRefLayer[idx]=layer And avkRefMip[idx]=level
-        If avkRefRenderLayout[idx]<>#ANVIL_VK_LAYOUT_UNKNOWN : ProcedureReturn avkRefRenderLayout[idx] : EndIf
+        If renderOp
+          layout=avkRecordedPass[renderOp]\layout[k]
+        Else
+          layout=avkRefRenderLayout[idx]
+        EndIf
+        If layout<>#ANVIL_VK_LAYOUT_UNKNOWN : ProcedureReturn layout : EndIf
         Break
       EndIf
     Next
@@ -2038,6 +2061,7 @@ Procedure.i avkCbClear(c.i)
     k = k + 1
   Wend
   avkCbRefCount[c] = 0 : avkCbRenderRefCount[c] = 0
+  avkCbPassDrawStart[c]=0 : avkCbPassPreviousDraw[c]=0
   avkCbFailCode[c] = #ANVIL_VK_OK
   avkCbFailText[c] = 0
   avkCmdBeginFlags[c] = 0
@@ -2844,7 +2868,7 @@ Procedure avkFlightReleaseRefs(c.i)
   avkFlightSyncRefs(c,avkPoolDev[avkCmdPool[c]],-1)
   avkIndirectDrawReferences(c, -1)
   avkDrawListRelease(c)
-  avkRenderClearRelease()
+  avkRenderPassRefs(c,-1)
   avkCopyBufferRelease(c)
   k = 0
   While k < avkCbRefCount[c]
@@ -2991,7 +3015,7 @@ Procedure.i avkFlightAdvance()
         EndIf
       Case #ANVIL_VK_OP_RENDER_CLEAR, #ANVIL_VK_OP_DRAW_PASS
         avkBackendRefusalCode = 0
-        job = avkSubmitRenderSlice(avkFlightCb,avkOpKind[op],@more)
+        job = avkSubmitRenderSlice(op,@more)
         If job = #ANVIL_VK_JOB_REFUSED And avkBackendRefusalCode < 0
           job = avkBackendRefusalCode
           If avkFlightCancelAdmission() <> 0
@@ -3268,7 +3292,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define f.i
   Define o.i
   Define job.i
-  Define clears.i, depthClears.i, resolvedDraws.i
+  Define clears.i, depthClears.i
   Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
   Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i, mipUploads.i
   Define packedReadbacks.i, readbackBeforePass.i, colorBlitBeforePass.i, renderOpSeen.i
@@ -3341,7 +3365,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   ; refused a signalled fence or semaphore transaction before a flight owned
   ; that closure. Never let a later transfer/barrier submission inherit it.
   avkDrawListDiscard()
-  avkRenderClearDiscard()
   If commandBuffer = #VK_NULL_HANDLE : ProcedureReturn avkQueueFinishEmpty(d,fence,semaphoreReservation) : EndIf
   c = avkCmdSlot(commandBuffer)
   If c = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
@@ -3490,6 +3513,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         imageCopyGroups = imageCopyGroups + 1
       EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_DRAW_PASS Or avkOpKind[o] = #ANVIL_VK_OP_RENDER_CLEAR
+      If readbacks+packedReadbacks>0 : readbackBeforePass=1 : EndIf
       renderOpSeen = 1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER
       readbacks = readbacks + 1
@@ -3659,22 +3683,14 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     If imageCopies > orderedDepthCopies Or bufferCopies > packedReadbacks + orderedPackedCopies
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a render-pass clear with a separate transfer in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit the jobs in separate command buffers.")
     EndIf
-    job = avkRenderClearPreflight(c)
-    If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
   EndIf
   ; Resolve every generation-tagged draw dependency before the submission
   ; changes command/fence/resource state. A stale object is an application
   ; state error, not a device loss discovered after the flight has begun.
-  If avkCbDrawCount[c] > 0
-    job = avkDrawListPreflight(c, @resolvedDraws)
-    If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf
-    If copies + mipUploads + clears + orderedDepthCopies + orderedPackedCopies > 0
-      job = avkRenderDrawsValidate(c)
-      If job <> #VK_SUCCESS
-        avkDrawListDiscard()
-        ProcedureReturn avkFault(job, "The backend refused a render pass while validating the ordered transfer and draw submission.")
-      EndIf
-    EndIf
+  If avkCbRpDone[c]
+    Define validateRender.i=Bool(copies+mipUploads+clears+orderedDepthCopies+orderedPackedCopies>0 Or (avkCbRpDone[c]>1 And orderedTransferCap))
+    job=avkRenderOpsPreflight(c,validateRender)
+    If job<>#VK_SUCCESS : avkDrawListDiscard() : ProcedureReturn job : EndIf
   EndIf
   If copies > 0
     o = avkCbOpHead[c]
@@ -4181,14 +4197,14 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkFlightActive = 1
   avkFlightCb = c
   avkFlightClearLayerOffset=0
-  avkFlightLayer=0 : avkFlightLayerDrawIndex=0 : avkFlightLayerStarted=0
+  avkFlightRenderOp=0 : avkFlightLayer=0 : avkFlightLayerDrawIndex=0 : avkFlightLayerStarted=0
   avkFlightFence = f
   avkFlightSemaphoreReservation = semaphoreReservation
   avkFlightGpuLeaseHeld = leaseRequired : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0
   avkCmdState[c] = #ANVIL_VK_CB_PENDING
   avkFlightRetain(c)
   avkDrawListRetain(c)
-  avkRenderClearRetain(c)
+  avkRenderPassRefs(c,1)
   avkCopyBufferRetain(c)
   If avkBatchCount=0 And avkQueuePromoting=0 : avkSubmitCount = avkSubmitCount + 1 : EndIf
   avkFlightNextOp=avkCbOpHead[c]

@@ -45,13 +45,6 @@ Procedure avkBatchMemberRefs(c.i, delta.i)
     avkImgInFlight[img]=avkImgInFlight[img]+delta
     avkMemInFlight[mem]=avkMemInFlight[mem]+delta
   Next
-  fb=avkFbSlot(avkCbFbHandle[c]) : rp=avkRpSlot(avkCbRpHandle[c])
-  If fb
-    avkFbInFlight[fb]=avkFbInFlight[fb]+delta
-    avkBatchViewRefs(avkFbViewHandle[fb],delta)
-    avkBatchViewRefs(avkFbDepthView[fb],delta)
-  EndIf
-  If rp : avkRpInFlight[rp]=avkRpInFlight[rp]+delta : EndIf
   draw=avkCbDrawHead[c]
   While draw
     Define p.i=avkPipeSlot(avkRecordedDraw[draw]\pipeline),uniformSet.i=0,sampleSet.i=0
@@ -75,7 +68,19 @@ Procedure avkBatchMemberRefs(c.i, delta.i)
   Wend
   op=avkCbOpHead[c]
   While op
-    If avkOpKind[op]=#ANVIL_VK_OP_DISPATCH
+    If avkOpKind[op]=#ANVIL_VK_OP_DRAW_PASS Or avkOpKind[op]=#ANVIL_VK_OP_RENDER_CLEAR
+      fb=avkFbSlot(avkRecordedPass[op]\framebuffer) : rp=avkRpSlot(avkRecordedPass[op]\renderPass)
+      avkFbInFlight[fb]=avkFbInFlight[fb]+delta
+      avkRpInFlight[rp]=avkRpInFlight[rp]+delta
+      If avkRpSignature[rp]\colorTargetCount>1
+        For i=0 To avkFbColorViews[fb]\count-1
+          avkBatchViewRefs(avkFbColorViews[fb]\view[i],delta)
+        Next
+      Else
+        avkBatchViewRefs(avkFbViewHandle[fb],delta)
+        avkBatchViewRefs(avkFbDepthView[fb],delta)
+      EndIf
+    ElseIf avkOpKind[op]=#ANVIL_VK_OP_DISPATCH
       Define computePipe.i=avkPipeSlot(avkDispatch[op]\pipeline)
       If computePipe : avkPipeInFlight[computePipe]=avkPipeInFlight[computePipe]+delta : EndIf
       avkBatchDescriptorRefs(avkDispatch[op]\descriptorSet,delta)
@@ -189,7 +194,7 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
     Next
   Next
   avkBatchChecking=0
-  avkDrawListDiscard() : avkRenderClearDiscard()
+  avkDrawListDiscard()
   If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   If avkBatchScratchBytes
     rc=avkHeapBind()
