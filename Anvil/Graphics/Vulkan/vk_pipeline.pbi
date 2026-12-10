@@ -1802,7 +1802,7 @@ EndProcedure
 
 Procedure.i avkValidateRenderDepth(*depth.VkAttachmentDescription,*depthRef.VkAttachmentReference)
   If *depthRef\layout<>#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL And *depthRef\layout<>#VK_IMAGE_LAYOUT_GENERAL And *depthRef\layout<>#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If (avkImageAspect(*depth\format) & #VK_IMAGE_ASPECT_DEPTH_BIT)=0 Or avkImageFormatAvailable(*depth\format)=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  If AnvilVkImageFormatSupport(*depth\format,#VK_IMAGE_TYPE_2D,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,0)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If *depth\samples<>#VK_SAMPLE_COUNT_1_BIT And *depth\samples<>#VK_SAMPLE_COUNT_4_BIT : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If (avkImageSampleCounts(*depth\format,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) & *depth\samples)=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkU32(@*depth\loadOp)>#VK_ATTACHMENT_LOAD_OP_DONT_CARE Or avkU32(@*depth\storeOp)>#VK_ATTACHMENT_STORE_OP_DONT_CARE : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf

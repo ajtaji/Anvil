@@ -2781,6 +2781,10 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
   If (imageLayout<>#VK_IMAGE_LAYOUT_GENERAL And imageLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) Or *value=0 Or *ranges=0 Or count<1
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a writable layout, a clear value and subresource ranges.") : ProcedureReturn
   EndIf
+  If avkImgFormat[img]=#VK_FORMAT_D32_SFLOAT
+    avkRecordMipClearRanges(c,image,img,imageLayout,avkU32(*value),count,*ranges)
+    ProcedureReturn
+  EndIf
   For i=0 To count-1
     *range=*ranges+i*SizeOf(VkImageSubresourceRange)
     aspects=aspects | *range\aspectMask
@@ -3294,7 +3298,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define job.i
   Define clears.i, depthClears.i
   Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
-  Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i, mipUploads.i
+  Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i, mipWrites.i
   Define packedReadbacks.i, readbackBeforePass.i, colorBlitBeforePass.i, renderOpSeen.i
   Define copies.i
   Define copyOp.i
@@ -3486,7 +3490,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       srcref=avkRefIndex(c,avkOpRef[o]) : dstref=avkRefIndex(c,avkOpDstRef[o])
       avkBlitImageResolve(srcref,@avkOpBlit[o]\source)
       avkBlitImageResolve(dstref,@avkOpBlit[o]\destination)
-      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE And renderOpSeen=0 And avkImageAspect(avkOpBlit[o]\source\format)=#VK_IMAGE_ASPECT_COLOR_BIT
+      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE And renderOpSeen=0 And avkImageAspect(avkImgFormat[avkRefSlot[srcref]])=#VK_IMAGE_ASPECT_COLOR_BIT
         colorBlitBeforePass=1
       EndIf
       If avkOpBlit[o]\rawCopy : avkOpBlit[o]\destination\format=avkOpBlit[o]\source\format : EndIf
@@ -3531,8 +3535,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         packedReadbacks=packedReadbacks+1
         bufferCopies=bufferCopies+1
         If renderOpSeen=0 : readbackBeforePass=1 : EndIf
-      ElseIf avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_UPLOAD
-        mipUploads=mipUploads+1
+      ElseIf avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_UPLOAD Or avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_CLEAR
+        mipWrites=mipWrites+1
       EndIf
     ElseIf avkOpKind[o]=#ANVIL_VK_OP_PACKED_COPY
       If avkPackedResolve(c,o)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed transfer resources or ranges are unavailable.") : EndIf
@@ -3655,7 +3659,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And (colorBlitBeforePass Or orderedTransferCap=0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"A mixed image blit must follow the render pass on a backend with ordered render transfers.")
   EndIf
-  If copies + mipUploads > 0 And (clears > 0 Or avkCbRpDone[c] <> 0) And orderedTransferCap=0
+  If copies + mipWrites > 0 And (clears > 0 Or avkCbRpDone[c] <> 0) And orderedTransferCap=0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot order buffer-to-image uploads with a clear or render pass.")
   EndIf
   If imageCopies > orderedDepthCopies And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
@@ -3688,7 +3692,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   ; changes command/fence/resource state. A stale object is an application
   ; state error, not a device loss discovered after the flight has begun.
   If avkCbRpDone[c]
-    Define validateRender.i=Bool(copies+mipUploads+clears+orderedDepthCopies+orderedPackedCopies>0 Or (avkCbRpDone[c]>1 And orderedTransferCap))
+    Define validateRender.i=Bool(copies+mipWrites+clears+orderedDepthCopies+orderedPackedCopies>0 Or (avkCbRpDone[c]>1 And orderedTransferCap))
     job=avkRenderOpsPreflight(c,validateRender)
     If job<>#VK_SUCCESS : avkDrawListDiscard() : ProcedureReturn job : EndIf
   EndIf

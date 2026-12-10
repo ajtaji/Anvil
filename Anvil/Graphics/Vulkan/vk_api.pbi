@@ -225,6 +225,14 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     EndIf
     ProcedureReturn
   EndIf
+  If format=#VK_FORMAT_D32_SFLOAT And avkImageFormatAvailable(format)
+    *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | avkImageBlitFeatures(format)
+    *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
+    If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL)>0
+      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+    EndIf
+    ProcedureReturn
+  EndIf
   If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
     *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
     *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
