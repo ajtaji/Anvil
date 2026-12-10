@@ -282,6 +282,8 @@ EndProcedure
 #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE = $100000000000000
 #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER = $200000000000000
 #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT = $400000000000000
+#ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE = $800000000000000
+#ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
 #ANVIL_VK_VIEWPORT_UNITS = 1 << #ANVIL_VK_VIEWPORT_FRACTION_BITS
 #ANVIL_VK_INDEX_UINT32_CORE_MAX = $00FFFFFF
@@ -608,6 +610,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   viewportY.i
   viewportW.i
   viewportH.i
+  viewportDepth.q     ; binary32 minDepth in the low word, maxDepth in the high word
   ; The exact scissor captured for this draw. Offsets remain signed and
   ; extents remain the registry's uint32 values until the target-owning
   ; backend intersects them with the live framebuffer without overflow.

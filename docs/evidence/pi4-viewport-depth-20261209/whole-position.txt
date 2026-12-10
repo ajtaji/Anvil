@@ -1,0 +1,34 @@
+dec09-depth-final-tiny-zero
+Anvil live query totals: 114 requests, 0 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 3 submits, 3 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 0 uploads, 0 blits, 0 blit regions, 2 readbacks
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 2 readbacks, 3 submits, 0 CSD completions
+Anvil mapping calls: 2 maps, 2 unmaps, 17 reads, 0 writes, 0 flushes, 1 invalidations
+Checked 256 color and depth pixels for unequal W, near-plane intersections and fully clipped geometry (tiny reversed near zero range).
+
+dec09-depth-final-guard
+Anvil live query totals: 71 requests, 0 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 1 submits, 1 fence waits
+Anvil graphics pipeline creation: 1 submitted, 0 successful
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil mapping calls: 1 maps, 1 unmaps, 1 reads, 0 writes, 0 flushes, 0 invalidations
+Static flat variable clip Z was rejected at pipeline creation.
+
+dec09-depth-final-dynamic-guard
+Anvil live query totals: 83 requests, 0 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 2 submits, 1 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil V3D frame completions: 1 bin, 1 render
+Anvil mapping calls: 1 maps, 1 unmaps, 1 reads, 0 writes, 0 flushes, 0 invalidations
+Dynamic flat variable clip Z was rejected without signalling the fence.

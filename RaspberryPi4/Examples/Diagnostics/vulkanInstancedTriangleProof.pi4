@@ -129,6 +129,8 @@ CompilerElse
   CompilerEndIf
   CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) Or Defined(VIP_STENCIL, #PB_Constant)
     #VIP_DRAW_COUNT = 3
+  CompilerElseIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
+    #VIP_DRAW_COUNT = 2
   CompilerElse
     #VIP_DRAW_COUNT = 1
   CompilerEndIf
@@ -265,6 +267,20 @@ CompilerEndIf
   vipPut(37, first)
   ProcedureReturn count
 EndProcedure
+
+CompilerIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant) Or Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant)
+Procedure.i vipDepthViewportPackets(base.i, bytes.i, scale.i, offset.i, minBits.i, maxBits.i)
+  Define i.i, count.i
+  For i = 0 To bytes - 18
+    If PeekA(base+i) = #V3D_PKT_CLIPPER_Z_SCALE_OFF And vipLe32(base+i+1) = scale And vipLe32(base+i+5) = offset
+      If PeekA(base+i+9) = #V3D_PKT_CLIPPER_Z_MINMAX And vipLe32(base+i+10) = minBits And vipLe32(base+i+14) = maxBits
+        count = count + 1
+      EndIf
+    EndIf
+  Next
+  ProcedureReturn count
+EndProcedure
+CompilerEndIf
 
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
 ; Each indexed primitive must immediately follow its own signed base packet.
@@ -838,6 +854,11 @@ CompilerEndIf
   PokeL(@vp\x, 0) : PokeL(@vp\y, 0)
   PokeL(@vp\width, $43000000) : PokeL(@vp\height, $43000000)
   PokeL(@vp\minDepth, 0) : PokeL(@vp\maxDepth, $3F800000)
+CompilerIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant)
+  PokeL(@vp\minDepth, $3F000000) : PokeL(@vp\maxDepth, $3F000000)
+CompilerElseIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
+  PokeL(@vp\minDepth, $3EC00000) : PokeL(@vp\maxDepth, $3F400000)
+CompilerEndIf
 CompilerIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
   ; (-136,-136) + (256,256)/2 puts both viewport centres at -8.
   PokeL(@vp\x, $C3080000) : PokeL(@vp\y, $C3080000)
@@ -899,11 +920,18 @@ CompilerIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
   dynamic\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
   dynamic\dynamicStateCount=1 : dynamic\pDynamicStates=@blendState : gp\pDynamicState=@dynamic
 CompilerEndIf
-CompilerIf Defined(VIP_CLIPPED_VIEWPORT_DYNAMIC, #PB_Constant)
+CompilerIf Defined(VIP_CLIPPED_VIEWPORT_DYNAMIC, #PB_Constant) Or Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
   Define vpDynamic.VkPipelineDynamicStateCreateInfo, vpStateCode.l = #VK_DYNAMIC_STATE_VIEWPORT
   vpDynamic\sType = #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
   vpDynamic\dynamicStateCount = 1 : vpDynamic\pDynamicStates = @vpStateCode
   gp\pDynamicState = @vpDynamic : vpstate\pViewports = 0
+CompilerEndIf
+CompilerIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant) Or Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
+  Define viewportDepthState.VkPipelineDepthStencilStateCreateInfo
+  viewportDepthState\sType=#VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
+  viewportDepthState\depthTestEnable=#VK_TRUE : viewportDepthState\depthWriteEnable=#VK_TRUE
+  viewportDepthState\depthCompareOp=7 ; VK_COMPARE_OP_ALWAYS
+  gp\pDepthStencilState=@viewportDepthState
 CompilerEndIf
 CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
   Define depthState.VkPipelineDepthStencilStateCreateInfo
@@ -1145,7 +1173,17 @@ CompilerIf Defined(VIP_STENCIL, #PB_Constant)
       vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_FRONT_BIT,$A1)
       vkCmdSetStencilReference(vipCmd,#VK_STENCIL_FACE_BACK_BIT,$A9)
 CompilerEndIf
+CompilerIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
+      vkCmdSetViewport(vipCmd, 0, 1, @vp)
+      vkCmdDraw(vipCmd, 3, 1, 0, 0)
+      PokeL(@vp\minDepth, $3F600000) : PokeL(@vp\maxDepth, $3E000000)
+      vkCmdSetViewport(vipCmd, 0, 1, @vp)
+      vkCmdDraw(vipCmd, 3, 1, 0, 1)
+      PokeL(@vp\minDepth, 0) : PokeL(@vp\maxDepth, $3F800000)
+      vkCmdSetViewport(vipCmd, 0, 1, @vp)
+CompilerElse
       vkCmdDraw(vipCmd, 3, 2, 0, 0)
+CompilerEndIf
 CompilerIf Defined(VIP_STENCIL, #PB_Constant)
       vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipReverseStencilPipe)
       vkCmdDraw(vipCmd,3,2,0,0)
@@ -1295,7 +1333,15 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   CompilerEndIf
 CompilerElse
   CompilerIf #VIP_FB_LAYERS = 1
-    vipPut(36, vipInstancedPackets(bcl, bclBytes))
+    CompilerIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
+      vipPut(44, vipDepthViewportPackets(bcl,bclBytes,$3EC00000,$3EC00000,$3EC00000,$3F400000))
+      vipPut(45, vipDepthViewportPackets(bcl,bclBytes,$BF400000,$3F600000,$3E000000,$3F600000))
+      vipPut(36, Bool(vipWord(44)=1 And vipWord(45)=1))
+    CompilerElseIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant)
+      vipPut(36, vipDepthViewportPackets(bcl,bclBytes,$3A03126F,$3F000000,$3F000000,$3F0020C5))
+    CompilerElse
+      vipPut(36, vipInstancedPackets(bcl, bclBytes))
+    CompilerEndIf
   CompilerEndIf
 CompilerEndIf
   If Micros() - vipStart > #VIP_POST_FENCE_US
@@ -1366,8 +1412,9 @@ CompilerElseIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
     vertUniforms = vipLe32(vipWord(11) + 24)
     vipPut(54, vipLe32(coordUniforms + avkqCsUniformWords[drawPipeline] * 4 - 8))
     vipPut(55, vipLe32(coordUniforms + avkqCsUniformWords[drawPipeline] * 4 - 4))
-    vipPut(56, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - 8))
-    vipPut(57, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - 4))
+    Define vertexDepthTail.i = 8 * AnvilVkPipelineDynamicViewport(drawPipeline)
+    vipPut(56, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - vertexDepthTail - 8))
+    vipPut(57, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - vertexDepthTail - 4))
     For i = 54 To 57
       If vipWord(i) <> $46FF8000 : bad = bad + 1 : EndIf
     Next
@@ -1378,7 +1425,7 @@ CompilerElse
   If vipWord(18) <> #VIP_GREEN : bad = bad + 1 : EndIf
   If vipWord(19) <> #VIP_GREEN : bad = bad + 1 : EndIf
 CompilerEndIf
-CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant) Or Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant) Or Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
   vipPut(46,vipDiscardCheckDepth(imgAddr,pitch))
   If vipWord(46) : bad=bad+1 : EndIf
 CompilerEndIf

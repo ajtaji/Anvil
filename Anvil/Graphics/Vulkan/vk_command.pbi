@@ -69,6 +69,7 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   viewportY.i
   viewportW.i
   viewportH.i
+  viewportDepth.q
   scissorX.i
   scissorY.i
   scissorW.i
@@ -270,8 +271,7 @@ Global Dim avkCbDescImmutableSampler.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * #AN
 #ANVIL_VK_ALL_PUSH_WORDS = (1 << (#ANVIL_VK_PUSH_BYTES / 4)) - 1
 Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
-; Dynamic viewport is command-buffer state just like dynamic scissor. Only an
-; origin-zero, positive whole-pixel viewport with depth 0..1 is accepted.
+; Dynamic viewport geometry and depth are snapshotted together per draw.
 Global Dim avkCbStencil.AnvilVkDynamicStencil[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbDepthBoundsMin.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbDepthBoundsMax.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -287,6 +287,7 @@ Global Dim avkCbViewportX.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportY.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportW.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbViewportH.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbViewportDepth.q[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 ; Dynamic scissor is command-buffer state, independent of the pipeline bind.
 ; A reset clears the supplied bit; each non-empty dynamic-scissor draw copies
 ; these four values into its immutable recorded-draw slot.
@@ -425,6 +426,7 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   avkRecordedDraw[s]\viewportY = viewportY
   avkRecordedDraw[s]\viewportW = viewportW
   avkRecordedDraw[s]\viewportH = viewportH
+  avkRecordedDraw[s]\viewportDepth = #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT
   avkRecordedDraw[s]\scissorX = scissorX
   avkRecordedDraw[s]\scissorY = scissorY
   avkRecordedDraw[s]\scissorW = scissorW

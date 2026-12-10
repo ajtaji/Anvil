@@ -178,6 +178,7 @@ Global Dim avkqCsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqCsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqVsVariableClipDepth.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqReadsCentreW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsRegisterCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -296,6 +297,8 @@ EndProcedure
 ;  shader.
 ; ----------------------------------------------------------------------
 Declare avkqPatchViewportScale(base.i, bytes.i, width.i, height.i)
+Declare avkqPatchViewportDepth(base.i, bytes.i, depthRange.q)
+Declare.i avkqViewportDepthSupportsVariableZ(depthRange.q)
 
 Procedure.i avkqF32FromInt(n.i)
   Define e.i
@@ -1062,6 +1065,10 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   vertexTarget\vertexUniformCapacity = #AVKQ_OFF_UNIF_FS - #AVKQ_OFF_UNIF_VS
   vertexTarget\viewportWidth = (AnvilVkPipelineViewportWidth(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
   vertexTarget\viewportHeight = (AnvilVkPipelineViewportHeight(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
+  If vertexPlan\positionWholeVec4 <> 0 And AnvilVkPipelineDynamicViewport(pipe) = 0 And avkqViewportDepthSupportsVariableZ(AnvilVkPipelineViewportDepth(pipe)) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot preserve clipping with a flat or extremely narrow viewport depth range and shader-supplied clip Z.")
+  EndIf
+  vertexTarget\viewportDepthTransform = Bool(AnvilVkPipelineDynamicViewport(pipe) <> 0 Or AnvilVkPipelineViewportDepth(pipe) <> #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT)
   vertexTarget\inputCount = inputCount
   vertexTarget\inputs = @vertexInputs[0]
   avkqStage = 5
@@ -1080,7 +1087,10 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   ; The compiler takes an integral nominal extent. Replace the initial scale
   ; words with the exact fixed-point viewport size before publishing the code.
   avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_CS, avkqCsUniformWords[pipe] * 4, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
-  avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
+  avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4 - vertexTarget\viewportDepthTransform * 8, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
+  If vertexTarget\viewportDepthTransform <> 0
+    avkqPatchViewportDepth(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4, AnvilVkPipelineViewportDepth(pipe))
+  EndIf
   avkqStage = 7
   inputCount = 0
   i=0:valueId=0:outputVariableId=0
@@ -1172,6 +1182,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   avkqRecords[pipe] = inSlots
   avkqInSlots[pipe] = vertexResult\inputSlots
   avkqReadsVertexId[pipe] = vertexPlan\readsVertexId
+  avkqVsVariableClipDepth[pipe] = vertexPlan\positionWholeVec4
   avkqVaryComps[pipe] = varyComps
   avkqPosSlot[pipe] = positionSlot
   avkqHalfWidthFine[pipe] = AnvilVkPipelineViewportWidth(pipe)
@@ -1195,6 +1206,7 @@ Procedure AnvilVkV3dRelease(pipe.i)
   avkqRecords[pipe] = 0
   avkqCsUniformWords[pipe] = 0
   avkqVsUniformWords[pipe] = 0
+  avkqVsVariableClipDepth[pipe] = 0
   avkqHalfWidthFine[pipe] = 0
   avkqHalfHeightFine[pipe] = 0
   avkqDrawTemplateReady[pipe] = 0
@@ -1633,19 +1645,46 @@ Procedure avkqPatchViewportScale(base.i, bytes.i, width.i, height.i)
   avkqPoke32(base + bytes - 4, avkqF32FromInt(height))
 EndProcedure
 
-Procedure.i avkqCloneDynamicViewportUniforms(pipe.i, pipelineBase.i, drawBase.i, width.i, height.i)
+Procedure.i avkqViewportDepthScale(depthRange.q)
+  Define minDepth.f, maxDepth.f, scale.f
+  PokeL(@minDepth, depthRange & $FFFFFFFF)
+  PokeL(@maxDepth, (depthRange >> 32) & $FFFFFFFF)
+  scale = maxDepth - minDepth
+  ProcedureReturn PeekL(@scale) & $FFFFFFFF
+EndProcedure
+
+Procedure.i avkqViewportDepthSupportsVariableZ(depthRange.q)
+  ; A flat rasterizer depth loses Z clipping even with a nonzero
+  ; clipper scale. Keep the mapped depth distinct at binary32 precision.
+  ProcedureReturn Bool((avkqViewportDepthScale(depthRange) & $7FFFFFFF) >= $35000000)
+EndProcedure
+
+Procedure.i AnvilVkV3dValidateViewportDepth(pipe.i, depthRange.q)
+  If avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot preserve clipping with a flat or extremely narrow viewport depth range and shader-supplied clip Z.")
+  EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure avkqPatchViewportDepth(base.i, bytes.i, depthRange.q)
+  avkqPoke32(base + bytes - 8, avkqViewportDepthScale(depthRange))
+  avkqPoke32(base + bytes - 4, depthRange & $FFFFFFFF)
+EndProcedure
+
+Procedure.i avkqCloneDynamicViewportUniforms(pipe.i, pipelineBase.i, drawBase.i, width.i, height.i, depthRange.q)
   Define csBytes.i
   Define vsBytes.i
   If avkqDrawUsesDynamicViewport[pipe] = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   csBytes = avkqCsUniformWords[pipe] * 4
   vsBytes = avkqVsUniformWords[pipe] * 4
-  If width < 1 Or width > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or height < 1 Or height > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or csBytes < 16 Or csBytes > #AVKQ_DRAW_UNIF_CS_BYTES Or vsBytes < 16 Or vsBytes > #AVKQ_DRAW_UNIF_VS_BYTES
+  If width < 1 Or width > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or height < 1 Or height > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or csBytes < 16 Or csBytes > #AVKQ_DRAW_UNIF_CS_BYTES Or vsBytes < 24 Or vsBytes > #AVKQ_DRAW_UNIF_VS_BYTES
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   avkqCopyClosedUniformWords(drawBase + #AVKQ_DRAW_OFF_UNIF_CS, pipelineBase + #AVKQ_OFF_UNIF_CS, csBytes)
   avkqCopyClosedUniformWords(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, pipelineBase + #AVKQ_OFF_UNIF_VS, vsBytes)
   avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_CS, csBytes, width, height)
-  avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes, width, height)
+  avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes - 8, width, height)
+  avkqPatchViewportDepth(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes, depthRange)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -1665,7 +1704,7 @@ Procedure.i AnvilVkV3dPrepareDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *push,
   rc = avkqFragmentArgumentsValid(pipe, *push, uniformBase, *sampled)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
-  rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
+  rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe), AnvilVkPipelineViewportDepth(pipe))
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
@@ -1688,7 +1727,7 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
   If drawBase <= (pipelineBase + #AVKQ_BYTES - 1) And (drawBase + #AVKQ_DRAW_SLOT_BYTES - 1) >= pipelineBase
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, *d\viewportW, *d\viewportH)
+  rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, *d\viewportW, *d\viewportH, *d\viewportDepth)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
   uniformBase = *d\uniformBase

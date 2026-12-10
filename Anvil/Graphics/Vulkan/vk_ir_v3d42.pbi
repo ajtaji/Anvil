@@ -122,6 +122,7 @@ Structure AvkIrV3d42VertexPairTarget Align #PB_Structure_AlignC
   vertexUniformCapacity.i
   viewportWidth.i
   viewportHeight.i
+  viewportDepthTransform.i
   inputCount.i
   inputs.i
 EndStructure
@@ -2003,6 +2004,16 @@ Procedure.i avk42EmitVertexProgram(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.A
   Else
     If r = 0 : r = avk42EmitStvpm(0, temp) : EndIf
     If r = 0 : r = avk42EmitStvpm(1, temp + 1) : EndIf
+    If *t\viewportDepthTransform <> 0
+      ; XY is already exported, so its two registers can hold depth scale
+      ; and offset. The coordinate shader retains homogeneous clip Z and W.
+      If r = 0 : r = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, kcount + 2, 0) : EndIf
+      If r = 0 : r = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, kcount + 3, 0) : EndIf
+      If r = 0 : r = avk42VertexFmul(kcount + 2, screenZ, kcount + 2) : EndIf
+      If r = 0 : r = V3dQpuAdd2(#V3DQ_A_FADD, kcount + 2, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, kcount + 2, kcount + 3) : EndIf
+      screenZ = kcount + 2
+      If r = 0 : r = V3dQpuNop() : EndIf
+    EndIf
     If r = 0 : r = avk42EmitStvpm(2, screenZ) : EndIf
     If r = 0 : r = avk42EmitStvpm(3, reciprocalW) : EndIf
     slot = 4
@@ -2088,6 +2099,11 @@ Procedure.i AnvilVkIrV3d42LowerVertexPair(*m.AvkIrModule, *t.AvkIrV3d42VertexPai
   vsK = 4 + avk42VertexPlanPending\varyingComponents : If inputSlots > vsK : vsK = inputSlots : EndIf
   avk42VertexPairPending\vertexUniformWords = vsK + 4
   avk42VertexFillUniform(@avk42VertexVsUniform[0], avk42VertexPairPending\vertexUniformWords, halfW, halfH)
+  If *t\viewportDepthTransform <> 0
+    avk42VertexVsUniform[vsK + 4] = $3F800000
+    avk42VertexVsUniform[vsK + 5] = 0
+    avk42VertexPairPending\vertexUniformWords = vsK + 6
+  EndIf
   avk42VertexPairPending\inputSlots = inputSlots
   avk42VertexPairPending\varyingComponents = avk42VertexPlanPending\varyingComponents
   avk42VertexPairPending\halfWidthEighths = halfW : avk42VertexPairPending\halfHeightEighths = halfH

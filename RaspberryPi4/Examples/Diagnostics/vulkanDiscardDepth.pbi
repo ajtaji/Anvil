@@ -86,7 +86,17 @@ CompilerEndIf
 CompilerElse
       value=PeekW(vipDiscardAddr+y*pitch+x*2) & $FFFF
 CompilerEndIf
-CompilerIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
+CompilerIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant) Or Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
+      pixel=PeekL(color+y*colorPitch+x*4) & $FFFFFFFF
+      If pixel=#VIP_RED Or pixel=#VIP_GREEN
+        CompilerIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant)
+          expectedClear = $8000
+        CompilerElse
+          If pixel=#VIP_RED : expectedClear=$6000 : Else : expectedClear=$E000 : EndIf
+        CompilerEndIf
+      EndIf
+      If Abs(value - expectedClear) > 1 : errors=errors+1 : EndIf
+CompilerElseIf Defined(VIP_DEPTH_BIAS, #PB_Constant)
       pixel=PeekL(color+y*colorPitch+x*4) & $FFFFFFFF
       If pixel=#VIP_RED Or pixel=#VIP_GREEN
         If value<4095 Or value>4097 : errors=errors+1 : EndIf

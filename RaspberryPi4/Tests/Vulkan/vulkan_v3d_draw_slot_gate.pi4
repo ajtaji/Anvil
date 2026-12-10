@@ -9,6 +9,7 @@
 ; templates, private push/texture/sampler patches, the maximum shader-record
 ; boundary and exact live cache-maintenance ranges.
 
+EnableFloatingPoint
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
 XIncludeFile "RaspberryPi4/Lib/safety.pi4"
@@ -50,8 +51,11 @@ Procedure.i AnvilVkPipelineUsesPushConstants(pipe.i) : ProcedureReturn vdsgUses[
 Procedure.i AnvilVkPipelineUsesUniformBuffer(pipe.i) : ProcedureReturn vdsgUses[1] : EndProcedure
 Procedure.i AnvilVkPipelineUsesSampledImage(pipe.i) : ProcedureReturn vdsgUses[2] : EndProcedure
 Procedure.i AnvilVkPipelineUsesVarying(pipe.i) : ProcedureReturn vdsgUses[3] : EndProcedure
+Procedure.i AnvilVkVertexComponentBytes(encoding.i) : ProcedureReturn 4 : EndProcedure
 Procedure.i AnvilVkPipelineViewportWidth(pipe.i) : ProcedureReturn 64 : EndProcedure
 Procedure.i AnvilVkPipelineViewportHeight(pipe.i) : ProcedureReturn 64 : EndProcedure
+Procedure.i AnvilVkPipelineDynamicViewport(pipe.i) : ProcedureReturn 1 : EndProcedure
+Procedure.q AnvilVkPipelineViewportDepth(pipe.i) : ProcedureReturn #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT : EndProcedure
 
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 
@@ -105,7 +109,7 @@ Procedure.i Main()
   avkqRecords[1] = 16
   avkqVaryComps[1] = 0
   avkqCsUniformWords[1] = 10
-  avkqVsUniformWords[1] = 8
+  avkqVsUniformWords[1] = 10
   avkqDrawUsesDynamicViewport[1] = 1
   avkqFsUniformWords[1] = 7
   avkqFsPushFirst[1] = 0
@@ -155,6 +159,7 @@ Procedure.i Main()
   vdsgBinding[0]\base = $02200000 : vdsgBinding[0]\stride = 64
   vdsgDraw\bindingCount = 1 : vdsgDraw\bindings = @vdsgBinding[0]
   vdsgDraw\viewportX = 0 : vdsgDraw\viewportY = 0
+  vdsgDraw\viewportDepth = #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT
   vdsgPut(0, #VDSG_MAGIC)
   vdsgPut(1, AnvilVkV3dDrawSlotBytes())
   vdsgPut(2, AnvilVkV3dDrawRecordBytes())
@@ -239,7 +244,7 @@ Procedure.i Main()
   vdsgPut(58, AnvilVkV3dDrawCacheRangeOffset(1, 2))
   vdsgPut(59, PeekL(d0 + #AVKQ_DRAW_OFF_UNIF_CS + (avkqCsUniformWords[1] * 4) - 8) & $FFFFFFFF)
   vdsgPut(60, PeekL(d0 + #AVKQ_DRAW_OFF_UNIF_CS + (avkqCsUniformWords[1] * 4) - 4) & $FFFFFFFF)
-  vdsgPut(61, PeekL(d0 + #AVKQ_DRAW_OFF_UNIF_VS + (avkqVsUniformWords[1] * 4) - 8) & $FFFFFFFF)
+  vdsgPut(61, PeekL(d0 + #AVKQ_DRAW_OFF_UNIF_VS + (avkqVsUniformWords[1] * 4) - 16) & $FFFFFFFF)
   vdsgPut(62, PeekL(d1 + #AVKQ_DRAW_OFF_UNIF_CS + (avkqCsUniformWords[1] * 4) - 8) & $FFFFFFFF)
   vdsgPut(63, PeekL(d1 + #AVKQ_DRAW_OFF_UNIF_CS + (avkqCsUniformWords[1] * 4) - 4) & $FFFFFFFF)
   vdsgPut(64, PeekL(d0 + 24) & $FFFFFFFF)

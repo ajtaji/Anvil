@@ -243,6 +243,7 @@ Global Dim avkPipeViewX.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewY.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewH.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeViewDepth.q[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeDiscard.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeStencil.AnvilVkStencilState[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDynamicStencil.i[#ANVIL_VK_MAX_PIPELINES+1]
@@ -2483,6 +2484,7 @@ Structure AvkViewportRect
   y.i
   width.i
   height.i
+  depth.q
 EndStructure
 
 Procedure.i avkViewportOrigin(bits.i)
@@ -2509,7 +2511,14 @@ EndProcedure
 Procedure.i avkReadViewport(*v.VkViewport, *rect.AvkViewportRect)
   Define minOrigin.i = 0
   Define widthBits.i, heightBits.i
-  If (PeekL(@*v\minDepth) & $FFFFFFFF) <> 0 Or (PeekL(@*v\maxDepth) & $FFFFFFFF) <> $3F800000
+  Define minBits.i = PeekL(@*v\minDepth) & $FFFFFFFF
+  Define maxBits.i = PeekL(@*v\maxDepth) & $FFFFFFFF
+  ; Canonicalize signed zero before the unsigned finite [0,1] check.
+  If minBits = $80000000 : minBits = 0 : EndIf
+  If maxBits = $80000000 : maxBits = 0 : EndIf
+  If minBits > $3F800000 Or maxBits > $3F800000 : ProcedureReturn 0 : EndIf
+  *rect\depth = (maxBits << 32) | minBits
+  If *rect\depth <> #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT And (avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE) = 0
     ProcedureReturn 0
   EndIf
   If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
@@ -2564,6 +2573,7 @@ Procedure.i avkPipeViewport(pipe.i, *vp.VkPipelineViewportStateCreateInfo, dynam
   If dynamicScissor = 0 And *vp\pScissors = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines was given a null pScissors without enabling VK_DYNAMIC_STATE_SCISSOR (Anvil code -20005, missing static scissor); supply one scissor or make scissor dynamic.")
   EndIf
+  avkPipeViewDepth[pipe] = #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT
   If dynamicViewport <> 0
     avkPipeViewX[pipe] = 0 : avkPipeViewY[pipe] = 0
     avkPipeViewW[pipe] = 1 : avkPipeViewH[pipe] = 1
@@ -2572,10 +2582,11 @@ Procedure.i avkPipeViewport(pipe.i, *vp.VkPipelineViewportStateCreateInfo, dynam
     EndIf
   Else
     If avkReadViewport(*vp\pViewports, @rect) = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires a supported viewport and depth range zero through one.")
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires a supported viewport with depth endpoints in [0,1].")
     EndIf
     avkPipeViewX[pipe] = rect\x : avkPipeViewY[pipe] = rect\y
     avkPipeViewW[pipe] = rect\width : avkPipeViewH[pipe] = rect\height
+    avkPipeViewDepth[pipe] = rect\depth
   EndIf
   If dynamicScissor = 0
     *sc = *vp\pScissors
@@ -2867,6 +2878,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If discard
     avkPipeViewX[s]=0 : avkPipeViewY[s]=0 : avkPipeViewW[s]=1 : avkPipeViewH[s]=1
+    avkPipeViewDepth[s] = #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT
     If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
       avkPipeViewW[s] = #ANVIL_VK_VIEWPORT_UNITS : avkPipeViewH[s] = #ANVIL_VK_VIEWPORT_UNITS
     EndIf
@@ -3165,6 +3177,10 @@ EndProcedure
 Procedure.i AnvilVkPipelineViewportHeight(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeViewH[pipe]
+EndProcedure
+
+Procedure.q AnvilVkPipelineViewportDepth(pipe.i)
+  ProcedureReturn avkPipeViewDepth[pipe]
 EndProcedure
 
 Procedure.i AnvilVkPipelineDynamicViewport(pipe.i)
@@ -3746,11 +3762,12 @@ Procedure AnvilVkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.
     ProcedureReturn
   EndIf
   If avkReadViewport(*viewports, @rect) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires a supported viewport and depth range zero through one.")
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires a supported viewport with depth endpoints in [0,1].")
     ProcedureReturn
   EndIf
   avkCbViewportX[c] = rect\x : avkCbViewportY[c] = rect\y
   avkCbViewportW[c] = rect\width : avkCbViewportH[c] = rect\height
+  avkCbViewportDepth[c] = rect\depth
   avkCbViewportSet[c] = 1
 EndProcedure
 
@@ -3966,6 +3983,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
   Define sy.i
   Define sw.i
   Define sh.i
+  Define depthRange.q
   Define vx.i
   Define vy.i
   Define vw.i
@@ -4046,6 +4064,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     EndIf
     vx = avkCbViewportX[c] : vy = avkCbViewportY[c]
     vw = avkCbViewportW[c] : vh = avkCbViewportH[c]
+    depthRange = avkCbViewportDepth[c]
     If fb And (avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER) = 0 And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDraw used a dynamic viewport outside the active framebuffer (Anvil code -20005, unsupported viewport); use a nonnegative whole-pixel rectangle contained by the framebuffer.")
       ProcedureReturn
@@ -4053,6 +4072,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
   Else
     vx = avkPipeViewX[p] : vy = avkPipeViewY[p]
     vw = avkPipeViewW[p] : vh = avkPipeViewH[p]
+    depthRange = avkPipeViewDepth[p]
   EndIf
   If avkPipeDynamicScissor[p] <> 0
     If avkCbScissorSet[c] = 0
@@ -4133,6 +4153,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdDraw exhausted the shared recorded-draw pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); no partial draw was linked. Reset or free command buffers that own older draws before recording more.")
     ProcedureReturn
   EndIf
+  avkRecordedDraw[avkCbDrawTail[c]]\viewportDepth = depthRange
 EndProcedure
 
 Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
@@ -4203,6 +4224,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
   Define sy.i
   Define sw.i
   Define sh.i
+  Define depthRange.q
   Define vx.i
   Define vy.i
   Define vw.i
@@ -4319,6 +4341,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     EndIf
     vx = avkCbViewportX[c] : vy = avkCbViewportY[c]
     vw = avkCbViewportW[c] : vh = avkCbViewportH[c]
+    depthRange = avkCbViewportDepth[c]
     If fb And (avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER) = 0 And (vx > avkFbW[fb] Or vy > avkFbH[fb] Or vw > (avkFbW[fb] - vx) Or vh > (avkFbH[fb] - vy))
       avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdDrawIndexed used a dynamic viewport outside the active framebuffer (Anvil code -20005, unsupported viewport); use a nonnegative whole-pixel rectangle contained by the framebuffer.")
       ProcedureReturn
@@ -4326,6 +4349,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
   Else
     vx = avkPipeViewX[p] : vy = avkPipeViewY[p]
     vw = avkPipeViewW[p] : vh = avkPipeViewH[p]
+    depthRange = avkPipeViewDepth[p]
   EndIf
   If avkPipeDynamicScissor[p] <> 0
     If avkCbScissorSet[c] = 0
@@ -4360,7 +4384,9 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
   EndIf
   If avkRecordedDrawAppend(c, firstIndex, indexCount, vx, vy, vw, vh, sx, sy, sw, sh, avkCbIndexBuf[c], avkCbIndexOffset[c], avkCbIndexType[c], instanceCount, firstInstance, vertexOffset, indirectBuffer, indirectOffset) < 1
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdDrawIndexed exhausted the shared recorded-draw pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); no partial draw was linked.")
+    ProcedureReturn
   EndIf
+  avkRecordedDraw[avkCbDrawTail[c]]\viewportDepth = depthRange
 EndProcedure
 
 Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.i, firstInstance.i)
@@ -4710,6 +4736,7 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\viewportY = avkRecordedDraw[avkCbDrawHead[c]]\viewportY
   avkDrawRecord\viewportW = avkRecordedDraw[avkCbDrawHead[c]]\viewportW
   avkDrawRecord\viewportH = avkRecordedDraw[avkCbDrawHead[c]]\viewportH
+  avkDrawRecord\viewportDepth = avkRecordedDraw[avkCbDrawHead[c]]\viewportDepth
   If avkPipeDynamicScissor[p] <> 0
     avkDrawRecord\scissorX = avkCbScissorX[c] : avkDrawRecord\scissorY = avkCbScissorY[c]
     avkDrawRecord\scissorW = avkCbScissorW[c] : avkDrawRecord\scissorH = avkCbScissorH[c]
@@ -5146,6 +5173,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
     avkFlightDraw[draw]\viewportY = avkRecordedDraw[slot]\viewportY
     avkFlightDraw[draw]\viewportW = avkRecordedDraw[slot]\viewportW
     avkFlightDraw[draw]\viewportH = avkRecordedDraw[slot]\viewportH
+    avkFlightDraw[draw]\viewportDepth = avkRecordedDraw[slot]\viewportDepth
     avkFlightDraw[draw]\scissorX = avkRecordedDraw[slot]\scissorX
     avkFlightDraw[draw]\scissorY = avkRecordedDraw[slot]\scissorY
     avkFlightDraw[draw]\scissorW = avkRecordedDraw[slot]\scissorW

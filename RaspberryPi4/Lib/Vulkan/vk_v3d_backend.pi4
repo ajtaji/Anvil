@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1518,6 +1518,8 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If AnvilVkV3dCodeBase(pipe) = 0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If avkV3dPrimitiveMode(pipe) < 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  Define depthRc.i = AnvilVkV3dValidateViewportDepth(pipe, *d\viewportDepth)
+  If depthRc <> #VK_SUCCESS : ProcedureReturn depthRc : EndIf
   If *d\viewportX < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *d\viewportY < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *d\viewportW < 1 Or *d\viewportW > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or *d\viewportH < 1 Or *d\viewportH > 32767 * #ANVIL_VK_VIEWPORT_UNITS
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
@@ -1705,15 +1707,40 @@ Structure AvkV3dViewportState Align #PB_Structure_AlignC
   y.i
   w.i
   h.i
+  depth.q
 EndStructure
 
+Procedure avkV3dEmitViewportDepth(depthRange.q)
+  Define minBits.i = depthRange & $FFFFFFFF
+  Define maxBits.i = (depthRange >> 32) & $FFFFFFFF
+  Define scaleBits.i = avkqViewportDepthScale(depthRange)
+  Define origin.f, clipScale.f, clipEnd.f
+  ; V3D 4.2 loses guard-band depth clipping with very small scales.
+  ; Keep enough separation in the clipper's coordinate system to recover
+  ; the original clip planes. Vertex uniforms retain the exact transform.
+  If (scaleBits & $7FFFFFFF) < $3A03126F ; 0.0005 in binary32
+    scaleBits = (scaleBits & $80000000) | $3A03126F
+    PokeL(@origin, minBits)
+    PokeL(@clipScale, scaleBits)
+    clipEnd = origin + clipScale
+    maxBits = PeekL(@clipEnd) & $FFFFFFFF
+  EndIf
+  V3dClClipperZScaleOffset(scaleBits, minBits)
+  If (scaleBits & $80000000) = 0
+    V3dClClipperZMinMax(minBits, maxBits)
+  Else
+    V3dClClipperZMinMax(maxBits, minBits)
+  EndIf
+EndProcedure
+
 Procedure.i avkV3dViewportTransition(*d.AnvilVkBackendDraw, *state.AvkV3dViewportState)
-  If *state\valid <> 0 And *state\x = *d\viewportX And *state\y = *d\viewportY And *state\w = *d\viewportW And *state\h = *d\viewportH
+  If *state\valid <> 0 And *state\x = *d\viewportX And *state\y = *d\viewportY And *state\w = *d\viewportW And *state\h = *d\viewportH And *state\depth = *d\viewportDepth
     ProcedureReturn 0
   EndIf
   *state\valid = 1
   *state\x = *d\viewportX : *state\y = *d\viewportY
   *state\w = *d\viewportW : *state\h = *d\viewportH
+  *state\depth = *d\viewportDepth
   ProcedureReturn 1
 EndProcedure
 
@@ -1760,7 +1787,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         clipX = sc\x : clipY = sc\y : clipW = sc\w : clipH = sc\h
       EndIf
       If avkV3dViewportTransition(*d, @viewport) <> 0
-        bytes = bytes + 27
+        bytes = bytes + 36
       EndIf
       If *d\stencil\enabled : bytes=bytes+12 : EndIf
       If *d\depthBiasEnable
@@ -1869,6 +1896,11 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ProcedureReturn -1
   EndIf
 
+  rc = AnvilVkV3dValidateViewportDepth(pipe, *d\viewportDepth)
+  If rc <> #VK_SUCCESS
+    avkV3dNative = rc
+    ProcedureReturn -1
+  EndIf
   rc = avkBackendDrawSupported(*d\targetBase, *d\targetBytes, *d\width, *d\height, *d\pitch)
   If rc <> #VK_SUCCESS
     avkV3dNative = rc
@@ -2009,7 +2041,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; centre. For an odd extent the low eight bits are $80; reusing Neon's
     ; floor-centred value would shift every primitive by half a pixel.
     V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
-    V3dClClipperZMinMax(0,$3F800000)
+    avkV3dEmitViewportDepth(*d\viewportDepth)
     V3dClViewportOffset(avkV3dDrawViewportHalfWidthFine(*d), 0, avkV3dDrawViewportHalfHeightFine(*d), 0)
     ; NeonFrameBegin establishes its own source-over state. Replace it with
     ; the CLOSED Vulkan pipeline state every draw carries: disabled must clear
@@ -2432,7 +2464,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         EndIf
         If avkV3dViewportTransition(*d, @viewport) <> 0
           V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
-          V3dClClipperZMinMax(0,$3F800000)
+          avkV3dEmitViewportDepth(*d\viewportDepth)
           avkV3dEmitViewportOffset(avkV3dDrawViewportOffsetXFine(*d), avkV3dDrawViewportOffsetYFine(*d))
           viewportTransitions = viewportTransitions + 1
         EndIf
