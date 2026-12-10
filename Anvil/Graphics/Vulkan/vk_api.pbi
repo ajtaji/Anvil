@@ -1093,6 +1093,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   If avkBackendCaps() & #ANVIL_VK_CAP_RASTER_SUBPIXEL_4
     *pProperties\limits\subPixelPrecisionBits = 4
   EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_TEXTURE_SUBTEXEL_4) <> 0
+    *pProperties\limits\subTexelPrecisionBits = 4
+  EndIf
   *pProperties\limits\maxViewports = 1
   Define viewportDimension.i = dimension
   Define largeViewportCaps.i = #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER

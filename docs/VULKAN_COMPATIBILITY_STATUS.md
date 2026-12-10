@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 texture subtexel precision
+
+The Pi 4 reports four bits of subtexel precision for texture filtering.
+Physical draws sampled a BGRA8 texture at coordinates 1/32 texel apart
+and verified the resulting change in the two independently varied channels.
+[Physical evidence](evidence/pi4-texture-subtexel-20261210/)
+
 ## Pi 4 raster subpixel precision
 
 The Pi 4 reports four bits of raster subpixel precision. Physical draws
