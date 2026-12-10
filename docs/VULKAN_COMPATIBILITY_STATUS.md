@@ -27,6 +27,15 @@ The restarted monitor still reports its firmware device tree and RAM
 staging region.
 [Boot verification](evidence/pi4-build531-20261209/)
 
+## Pi 4 fractional viewports
+
+Static and dynamic viewports carry fractional origins and extents through
+the V3D transform. The physical draw tests checked edge coverage and the
+exact coordinate and vertex scale values. The device now reports seven
+viewport fractional bits and bounds from -8192 to 8191. The pinned
+device-properties test has 52 remaining limit failures.
+[Physical draws and CTS report](evidence/pi4-fractional-viewport-20261209/)
+
 ## Pi 4 viewport clipping
 
 Whole-pixel static and dynamic viewports can extend beyond the

@@ -281,6 +281,9 @@ EndProcedure
 #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET = $80000000000000
 #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE = $100000000000000
 #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER = $200000000000000
+#ANVIL_VK_CAP_FRACTIONAL_VIEWPORT = $400000000000000
+#ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
+#ANVIL_VK_VIEWPORT_UNITS = 1 << #ANVIL_VK_VIEWPORT_FRACTION_BITS
 #ANVIL_VK_INDEX_UINT32_CORE_MAX = $00FFFFFF
 #ANVIL_VK_VERTEX_MAX_ATTRIBUTE_OFFSET = 2047
 #ANVIL_VK_VERTEX_MAX_BINDING_STRIDE = 2048
@@ -599,6 +602,8 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   blendMode.i         ; #ANVIL_VK_BLEND_*, already validated and normalized
   ; One positive whole-pixel viewport captured for this draw, with a
   ; nonnegative origin and bounds inside the live target geometry.
+  ; Draw viewports use 1/128 pixel units with FRACTIONAL_VIEWPORT.
+  ; Attachment clear rectangles and other backends use whole pixels.
   viewportX.i
   viewportY.i
   viewportW.i

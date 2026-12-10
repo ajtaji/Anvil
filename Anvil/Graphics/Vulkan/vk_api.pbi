@@ -1096,6 +1096,11 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxViewports = 1
   *pProperties\limits\maxViewportDimensions[0] = dimension
   *pProperties\limits\maxViewportDimensions[1] = dimension
+  If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
+    *pProperties\limits\viewportSubPixelBits = #ANVIL_VK_VIEWPORT_FRACTION_BITS
+    PokeL(@*pProperties\limits\viewportBoundsRange[0], $C6000000) ; -8192
+    PokeL(@*pProperties\limits\viewportBoundsRange[1], $45FFF800) ; +8191
+  EndIf
   *pProperties\limits\maxFramebufferWidth = dimension
   *pProperties\limits\maxFramebufferHeight = dimension
   *pProperties\limits\maxFramebufferLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)

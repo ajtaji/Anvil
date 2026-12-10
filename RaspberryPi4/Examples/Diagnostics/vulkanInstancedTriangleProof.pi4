@@ -427,6 +427,16 @@ CompilerIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, #VK_ERROR_FEATURE_NOT_PRESENT)
   EndIf
 CompilerEndIf
+CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
+  Define viewportLimits.VkPhysicalDeviceProperties
+  vkGetPhysicalDeviceProperties(phys, @viewportLimits)
+  vipPut(51, viewportLimits\limits\viewportSubPixelBits)
+  vipPut(52, PeekL(@viewportLimits\limits\viewportBoundsRange[0]))
+  vipPut(53, PeekL(@viewportLimits\limits\viewportBoundsRange[1]))
+  If vipWord(51) <> 7 Or vipWord(52) <> $C6000000 Or vipWord(53) <> $45FFF800
+    ProcedureReturn vipFinish(#VIP_ERR_SETUP, #VK_ERROR_FEATURE_NOT_PRESENT)
+  EndIf
+CompilerEndIf
 CompilerIf Defined(VIP_CHECK_CORE_INDEX_LIMIT, #PB_Constant)
   Define indexFeatures.VkPhysicalDeviceFeatures, indexProperties.VkPhysicalDeviceProperties
   vkGetPhysicalDeviceFeatures(phys, @indexFeatures)
@@ -832,6 +842,11 @@ CompilerIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
   ; (-136,-136) + (256,256)/2 puts both viewport centres at -8.
   PokeL(@vp\x, $C3080000) : PokeL(@vp\y, $C3080000)
   PokeL(@vp\width, $43800000) : PokeL(@vp\height, $43800000)
+  CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
+    ; Origin (-135.375,-135.25), extent (255.5,255.5).
+    PokeL(@vp\x, $C3076000) : PokeL(@vp\y, $C3074000)
+    PokeL(@vp\width, $437F8000) : PokeL(@vp\height, $437F8000)
+  CompilerEndIf
 CompilerEndIf
   sc\extent\width = #VIP_W : sc\extent\height = #VIP_H
   vpstate\sType = #VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
@@ -1291,6 +1306,12 @@ CompilerIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
   vipPut(18, vipPixel(imgAddr, pitch, 52, 4)) : vipPut(19, vipPixel(imgAddr, pitch, 60, 4))
   vipPut(20, vipPixel(imgAddr, pitch, 20, 20)) : vipPut(21, vipPixel(imgAddr, pitch, 120, 4))
   vipPut(22, vipPixel(imgAddr, pitch, 56, 40)) : vipPut(23, vipPixel(imgAddr, pitch, 124, 124))
+  CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
+    ; The fractional transform covers pixel 64 on this row. The whole-pixel
+    ; control from the same fixture leaves it at the clear color.
+    vipPut(16, vipPixel(imgAddr, pitch, 64, 4))
+    vipPut(20, vipPixel(imgAddr, pitch, 65, 4))
+  CompilerEndIf
 CompilerElseIf Defined(VIP_LINES, #PB_Constant)
   vipPut(16,vipPixel(imgAddr,pitch,32,49)) : vipPut(17,vipPixel(imgAddr,pitch,42,78))
   vipPut(18,vipPixel(imgAddr,pitch,96,49)) : vipPut(19,vipPixel(imgAddr,pitch,106,78))
@@ -1322,12 +1343,35 @@ CompilerElseIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
   For i = 16 To 19
     If vipWord(i) <> #VIP_GREEN : bad = bad + 1 : EndIf
   Next
+  CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
+    Define expectedCentreX.i = $FFC03860, expectedCentreY.i = $FFC03880
+    For i = 0 To bclBytes - 9
+      If PeekA(bcl + i) = #V3D_PKT_CLIPPER_XY_SCALING And vipLe32(bcl + i + 1) = $46FF8000 And vipLe32(bcl + i + 5) = $46FF8000
+        vipPut(47, 1) : Break
+      EndIf
+    Next
+    If vipWord(47) <> 1 : bad = bad + 1 : EndIf
+  CompilerElse
+    Define expectedCentreX.i = $FFC03800, expectedCentreY.i = $FFC03800
+  CompilerEndIf
   For i = 0 To bclBytes - 9
-    If PeekA(bcl + i) = #V3D_PKT_VIEWPORT_OFFSET And vipLe32(bcl + i + 1) = $FFC03800 And vipLe32(bcl + i + 5) = $FFC03800
+    If PeekA(bcl + i) = #V3D_PKT_VIEWPORT_OFFSET And vipLe32(bcl + i + 1) = expectedCentreX And vipLe32(bcl + i + 5) = expectedCentreY
       vipPut(46, 1) : Break
     EndIf
   Next
   If vipWord(46) <> 1 : bad = bad + 1 : EndIf
+  CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
+    Define drawPipeline.i = avkPipeSlot(vipPipe), coordUniforms.i, vertUniforms.i
+    coordUniforms = vipLe32(vipWord(11) + 32)
+    vertUniforms = vipLe32(vipWord(11) + 24)
+    vipPut(54, vipLe32(coordUniforms + avkqCsUniformWords[drawPipeline] * 4 - 8))
+    vipPut(55, vipLe32(coordUniforms + avkqCsUniformWords[drawPipeline] * 4 - 4))
+    vipPut(56, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - 8))
+    vipPut(57, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - 4))
+    For i = 54 To 57
+      If vipWord(i) <> $46FF8000 : bad = bad + 1 : EndIf
+    Next
+  CompilerEndIf
 CompilerElse
   If vipWord(16) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(17) <> #VIP_RED : bad = bad + 1 : EndIf

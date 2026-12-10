@@ -1,0 +1,6 @@
+; Physically verify fractional viewport transform, edge coverage, and control lists.
+#VIP_CLIPPED_VIEWPORT = 1
+#VIP_FRACTIONAL_VIEWPORT = 1
+#VIP_CLIPPED_VIEWPORT_DYNAMIC = 1
+#VIP_INDEXED_BASE = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1518,10 +1518,10 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If AnvilVkV3dCodeBase(pipe) = 0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If avkV3dPrimitiveMode(pipe) < 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If *d\viewportX < -32768 Or *d\viewportY < -32768 Or *d\viewportX > 16383 Or *d\viewportY > 16383 Or *d\viewportW < 1 Or *d\viewportW > 32767 Or *d\viewportH < 1 Or *d\viewportH > 32767
+  If *d\viewportX < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *d\viewportY < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *d\viewportW < 1 Or *d\viewportW > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or *d\viewportH < 1 Or *d\viewportH > 32767 * #ANVIL_VK_VIEWPORT_UNITS
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
-  If (*d\viewportX * 256 + *d\viewportW * 128) > $3FFFFF Or (*d\viewportY * 256 + *d\viewportH * 128) > $3FFFFF
+  If (*d\viewportX * 2 + *d\viewportW) > $3FFFFF Or (*d\viewportY * 2 + *d\viewportH) > $3FFFFF
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   If AnvilVkPipelineDynamicViewport(pipe) = 0 And (AnvilVkPipelineViewportWidth(pipe) <> *d\viewportW Or AnvilVkPipelineViewportHeight(pipe) <> *d\viewportH)
@@ -1659,23 +1659,23 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
 EndProcedure
 
 Procedure.i avkV3dDrawViewportHalfWidthFine(*d.AnvilVkBackendDraw)
-  If *d = 0 Or *d\viewportW < 1 Or *d\viewportW > 32767 : ProcedureReturn 0 : EndIf
-  ProcedureReturn *d\viewportW * 128
+  If *d = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn *d\viewportW
 EndProcedure
 
 Procedure.i avkV3dDrawViewportHalfHeightFine(*d.AnvilVkBackendDraw)
-  If *d = 0 Or *d\viewportH < 1 Or *d\viewportH > 32767 : ProcedureReturn 0 : EndIf
-  ProcedureReturn *d\viewportH * 128
+  If *d = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn *d\viewportH
 EndProcedure
 
 Procedure.i avkV3dDrawViewportOffsetXFine(*d.AnvilVkBackendDraw)
   If *d = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn *d\viewportX * 256 + avkV3dDrawViewportHalfWidthFine(*d)
+  ProcedureReturn *d\viewportX * 2 + avkV3dDrawViewportHalfWidthFine(*d)
 EndProcedure
 
 Procedure.i avkV3dDrawViewportOffsetYFine(*d.AnvilVkBackendDraw)
   If *d = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn *d\viewportY * 256 + avkV3dDrawViewportHalfHeightFine(*d)
+  ProcedureReturn *d\viewportY * 2 + avkV3dDrawViewportHalfHeightFine(*d)
 EndProcedure
 
 ; The viewport centre has an unsigned fine field and a signed coarse
@@ -1874,7 +1874,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     avkV3dNative = rc
     ProcedureReturn -1
   EndIf
-  If AnvilVkPipelineViewportWidth(pipe) <> *d\width Or AnvilVkPipelineViewportHeight(pipe) <> *d\height
+  If AnvilVkPipelineViewportWidth(pipe) <> *d\width * #ANVIL_VK_VIEWPORT_UNITS Or AnvilVkPipelineViewportHeight(pipe) <> *d\height * #ANVIL_VK_VIEWPORT_UNITS
     avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 Vulkan backend was handed a draw whose viewport is not the framebuffer render geometry (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. This tranche requires one whole-frame viewport, so the pipeline viewport and framebuffer must be the same rectangle.")
     avkV3dNative = #VK_ERROR_FEATURE_NOT_PRESENT
     ProcedureReturn -1

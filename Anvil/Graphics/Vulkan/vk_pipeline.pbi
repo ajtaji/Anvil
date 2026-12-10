@@ -2493,8 +2493,42 @@ Procedure.i avkViewportOrigin(bits.i)
   ProcedureReturn magnitude
 EndProcedure
 
+; Quantize finite binary32 values to signed 1/128-pixel units.
+; The 24-bit significand requires at most 24 shift bits for rounding.
+Procedure.i avkViewportFine(bits.i)
+  Define exponent.i = (bits >> 23) & $FF
+  Define shift.i, magnitude.i
+  If exponent >= 143 : ProcedureReturn -$80000000 : EndIf
+  If exponent < 119 : ProcedureReturn 0 : EndIf
+  shift = 143 - exponent
+  magnitude = (($800000 | (bits & $7FFFFF)) + (1 << (shift - 1))) >> shift
+  If bits & $80000000 : ProcedureReturn -magnitude : EndIf
+  ProcedureReturn magnitude
+EndProcedure
+
 Procedure.i avkReadViewport(*v.VkViewport, *rect.AvkViewportRect)
   Define minOrigin.i = 0
+  Define widthBits.i, heightBits.i
+  If (PeekL(@*v\minDepth) & $FFFFFFFF) <> 0 Or (PeekL(@*v\maxDepth) & $FFFFFFFF) <> $3F800000
+    ProcedureReturn 0
+  EndIf
+  If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
+    widthBits = PeekL(@*v\width) & $FFFFFFFF
+    heightBits = PeekL(@*v\height) & $FFFFFFFF
+    If widthBits = 0 Or heightBits = 0 Or widthBits >= $80000000 Or heightBits >= $80000000
+      ProcedureReturn 0
+    EndIf
+    *rect\x = avkViewportFine(PeekL(@*v\x))
+    *rect\y = avkViewportFine(PeekL(@*v\y))
+    *rect\width = avkViewportFine(widthBits)
+    *rect\height = avkViewportFine(heightBits)
+    If *rect\width = 0 : *rect\width = 1 : EndIf
+    If *rect\height = 0 : *rect\height = 1 : EndIf
+    If *rect\x < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *rect\y < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *rect\width < 1 Or *rect\height < 1 Or *rect\width > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or *rect\height > 32767 * #ANVIL_VK_VIEWPORT_UNITS
+      ProcedureReturn 0
+    EndIf
+    ProcedureReturn Bool(*rect\x * 2 + *rect\width <= $3FFFFF And *rect\y * 2 + *rect\height <= $3FFFFF)
+  EndIf
   If avkBackendCaps() & #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER
     minOrigin = -32768
   EndIf
@@ -2508,7 +2542,7 @@ Procedure.i avkReadViewport(*v.VkViewport, *rect.AvkViewportRect)
   If *rect\x < minOrigin Or *rect\y < minOrigin Or *rect\x * 256 + *rect\width * 128 > $3FFFFF Or *rect\y * 256 + *rect\height * 128 > $3FFFFF
     ProcedureReturn 0
   EndIf
-  ProcedureReturn Bool((PeekL(@*v\minDepth) & $FFFFFFFF) = 0 And (PeekL(@*v\maxDepth) & $FFFFFFFF) = $3F800000)
+  ProcedureReturn 1
 EndProcedure
 
 ; Vulkan ignores the corresponding pointer when viewport or scissor is dynamic.
@@ -2533,9 +2567,12 @@ Procedure.i avkPipeViewport(pipe.i, *vp.VkPipelineViewportStateCreateInfo, dynam
   If dynamicViewport <> 0
     avkPipeViewX[pipe] = 0 : avkPipeViewY[pipe] = 0
     avkPipeViewW[pipe] = 1 : avkPipeViewH[pipe] = 1
+    If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
+      avkPipeViewW[pipe] = #ANVIL_VK_VIEWPORT_UNITS : avkPipeViewH[pipe] = #ANVIL_VK_VIEWPORT_UNITS
+    EndIf
   Else
     If avkReadViewport(*vp\pViewports, @rect) = 0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires a supported whole-pixel viewport and depth range zero through one.")
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateGraphicsPipelines requires a supported viewport and depth range zero through one.")
     EndIf
     avkPipeViewX[pipe] = rect\x : avkPipeViewY[pipe] = rect\y
     avkPipeViewW[pipe] = rect\width : avkPipeViewH[pipe] = rect\height
@@ -2830,6 +2867,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If discard
     avkPipeViewX[s]=0 : avkPipeViewY[s]=0 : avkPipeViewW[s]=1 : avkPipeViewH[s]=1
+    If avkBackendCaps() & #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT
+      avkPipeViewW[s] = #ANVIL_VK_VIEWPORT_UNITS : avkPipeViewH[s] = #ANVIL_VK_VIEWPORT_UNITS
+    EndIf
     avkPipeScissorX[s]=0 : avkPipeScissorY[s]=0 : avkPipeScissorW[s]=1 : avkPipeScissorH[s]=1
   Else
     rc = avkPipeViewport(s, *ci\pViewportState, dynamicViewport, dynamicScissor)
@@ -3706,7 +3746,7 @@ Procedure AnvilVkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.
     ProcedureReturn
   EndIf
   If avkReadViewport(*viewports, @rect) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires a supported whole-pixel viewport and depth range zero through one.")
+    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdSetViewport requires a supported viewport and depth range zero through one.")
     ProcedureReturn
   EndIf
   avkCbViewportX[c] = rect\x : avkCbViewportY[c] = rect\y

@@ -295,6 +295,8 @@ EndProcedure
 ;  bit pattern so no floating-point unit has to be enabled to build a
 ;  shader.
 ; ----------------------------------------------------------------------
+Declare avkqPatchViewportScale(base.i, bytes.i, width.i, height.i)
+
 Procedure.i avkqF32FromInt(n.i)
   Define e.i
   Define m.i
@@ -1045,7 +1047,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   ; VIEWPORT_OFFSET's fine field is unsigned u14.8.  Origin-zero extents up
   ; to 32767 fit exactly, including odd dimensions; 32768 would overflow the
   ; field rather than merely make a larger picture.
-  If AnvilVkPipelineViewportWidth(pipe) > 32767 Or AnvilVkPipelineViewportHeight(pipe) > 32767
+  If AnvilVkPipelineViewportWidth(pipe) > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or AnvilVkPipelineViewportHeight(pipe) > 32767 * #ANVIL_VK_VIEWPORT_UNITS
     avkqStage = 4
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler was given a viewport wider or taller than 32767 pixels (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created because V3D 4.2's origin-zero fine viewport offset is an unsigned u14.8 field.")
   EndIf
@@ -1058,8 +1060,8 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   vertexTarget\coordinateUniformCapacity = #AVKQ_OFF_UNIF_VS - #AVKQ_OFF_UNIF_CS
   vertexTarget\vertexUniformBase = base + #AVKQ_OFF_UNIF_VS
   vertexTarget\vertexUniformCapacity = #AVKQ_OFF_UNIF_FS - #AVKQ_OFF_UNIF_VS
-  vertexTarget\viewportWidth = AnvilVkPipelineViewportWidth(pipe)
-  vertexTarget\viewportHeight = AnvilVkPipelineViewportHeight(pipe)
+  vertexTarget\viewportWidth = (AnvilVkPipelineViewportWidth(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
+  vertexTarget\viewportHeight = (AnvilVkPipelineViewportHeight(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
   vertexTarget\inputCount = inputCount
   vertexTarget\inputs = @vertexInputs[0]
   avkqStage = 5
@@ -1075,6 +1077,10 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   avkqVsBytes[pipe] = vertexResult\vertexCodeBytes
   avkqCsUniformWords[pipe] = vertexResult\coordinateUniformWords
   avkqVsUniformWords[pipe] = vertexResult\vertexUniformWords
+  ; The compiler takes an integral nominal extent. Replace the initial scale
+  ; words with the exact fixed-point viewport size before publishing the code.
+  avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_CS, avkqCsUniformWords[pipe] * 4, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
+  avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
   avkqStage = 7
   inputCount = 0
   i=0:valueId=0:outputVariableId=0
@@ -1168,8 +1174,8 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   avkqReadsVertexId[pipe] = vertexPlan\readsVertexId
   avkqVaryComps[pipe] = varyComps
   avkqPosSlot[pipe] = positionSlot
-  avkqHalfWidthFine[pipe] = vertexResult\halfWidthEighths
-  avkqHalfHeightFine[pipe] = vertexResult\halfHeightEighths
+  avkqHalfWidthFine[pipe] = AnvilVkPipelineViewportWidth(pipe)
+  avkqHalfHeightFine[pipe] = AnvilVkPipelineViewportHeight(pipe)
   avkqColourSrc[pipe] = AnvilVkPipelineColourSource(pipe)
   r = avkqCloseDrawTemplate(pipe)
   If r <> #VK_SUCCESS
@@ -1620,28 +1626,26 @@ EndProcedure
 ; live words and patch the final two half-extent words in each private stream;
 ; validation precedes every write so a refused viewport leaves the slot byte
 ; for byte unchanged.
+; The shader expects half of the viewport extent in 1/256-pixel units.
+; That is the same integer as the decoded full extent in 1/128 pixels.
+Procedure avkqPatchViewportScale(base.i, bytes.i, width.i, height.i)
+  avkqPoke32(base + bytes - 8, avkqF32FromInt(width))
+  avkqPoke32(base + bytes - 4, avkqF32FromInt(height))
+EndProcedure
+
 Procedure.i avkqCloneDynamicViewportUniforms(pipe.i, pipelineBase.i, drawBase.i, width.i, height.i)
-  Define i.i
   Define csBytes.i
   Define vsBytes.i
-  Define halfW.i
-  Define halfH.i
-  Define halfWBits.i
-  Define halfHBits.i
   If avkqDrawUsesDynamicViewport[pipe] = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   csBytes = avkqCsUniformWords[pipe] * 4
   vsBytes = avkqVsUniformWords[pipe] * 4
-  If width < 1 Or width > 32767 Or height < 1 Or height > 32767 Or csBytes < 16 Or csBytes > #AVKQ_DRAW_UNIF_CS_BYTES Or vsBytes < 16 Or vsBytes > #AVKQ_DRAW_UNIF_VS_BYTES
+  If width < 1 Or width > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or height < 1 Or height > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or csBytes < 16 Or csBytes > #AVKQ_DRAW_UNIF_CS_BYTES Or vsBytes < 16 Or vsBytes > #AVKQ_DRAW_UNIF_VS_BYTES
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  halfW = width * 128 : halfH = height * 128
-  halfWBits = avkqF32FromInt(halfW) : halfHBits = avkqF32FromInt(halfH)
   avkqCopyClosedUniformWords(drawBase + #AVKQ_DRAW_OFF_UNIF_CS, pipelineBase + #AVKQ_OFF_UNIF_CS, csBytes)
   avkqCopyClosedUniformWords(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, pipelineBase + #AVKQ_OFF_UNIF_VS, vsBytes)
-  avkqPoke32(drawBase + #AVKQ_DRAW_OFF_UNIF_CS + csBytes - 8, halfWBits)
-  avkqPoke32(drawBase + #AVKQ_DRAW_OFF_UNIF_CS + csBytes - 4, halfHBits)
-  avkqPoke32(drawBase + #AVKQ_DRAW_OFF_UNIF_VS + vsBytes - 8, halfWBits)
-  avkqPoke32(drawBase + #AVKQ_DRAW_OFF_UNIF_VS + vsBytes - 4, halfHBits)
+  avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_CS, csBytes, width, height)
+  avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes, width, height)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
