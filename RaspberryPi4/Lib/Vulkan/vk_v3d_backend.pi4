@@ -294,11 +294,15 @@ Procedure.i avkBackendRowPitchFor(width.i)
   ProcedureReturn width * 4
 EndProcedure
 
+#ANVIL_V3D_FRAMEBUFFER_MAX_DIM = 4096
+#ANVIL_V3D_RENDER_STORAGE_MAX_DIM = 2 * #ANVIL_V3D_FRAMEBUFFER_MAX_DIM
+
 Procedure.i avkBackendMaxImageDimension2D()
-  Define n.i
-  n = Neon_CapacityPhysicalW()
-  If Neon_CapacityPhysicalH() < n : n = Neon_CapacityPhysicalH() : EndIf
-  ProcedureReturn n
+  ProcedureReturn #ANVIL_V3D_FRAMEBUFFER_MAX_DIM
+EndProcedure
+
+Procedure.i avkV3dOutsideDisplay(w.i,h.i)
+  ProcedureReturn Bool(w>Neon_CapacityPhysicalW() Or h>Neon_CapacityPhysicalH())
 EndProcedure
 
 ; One 32-bpp colour target without MSAA uses 64x64 V3D 4.2 tiles.
@@ -362,7 +366,7 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
   If usage = 0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
-  rc = AnvilVkV3dTexturePlanBuild(width, height, width * 4, @vp)
+  rc = avkV3dUifPlanBuild(width,height,width*4,#ANVIL_V3D_RENDER_STORAGE_MAX_DIM,@vp)
   If rc <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   *plan\bytes = vp\destinationBytes
   *plan\backendLayout = vp\textureMemoryFormat
@@ -437,7 +441,7 @@ Procedure.i avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
   If base < avkV3dWindowBase Or bytes > avkV3dWindowBytes : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If (base - avkV3dWindowBase) > (avkV3dWindowBytes - bytes) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If w < 1 Or h < 1 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If w > #ANVIL_V3D_TEXTURE_MAX_DIM Or h > #ANVIL_V3D_TEXTURE_MAX_DIM : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If w > #ANVIL_V3D_FRAMEBUFFER_MAX_DIM Or h > #ANVIL_V3D_FRAMEBUFFER_MAX_DIM : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If pitch <> (w * 4) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If bytes < (pitch * h) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   ; This backend is offscreen. The buffer the engine is currently
@@ -494,13 +498,24 @@ Procedure.i avkV3dBindDepth(*depth.AnvilVkBackendDepthTarget,w.i,h.i,samples.i)
   ProcedureReturn V3dRenderDepthStencil(*depth\base,*depth\bytes,*depth\pitch,format,load,store,*depth\clearBits,*depth\stencilClear)
 EndProcedure
 
-; Run the clear. The engine's previous target is saved and restored even
-; when the frame fails, because leaving the console pointed at a Vulkan
-; image would be a far worse failure than the one that caused it.
-Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVkBackendTargetLayout)
+Procedure.i avkV3dTargetFormat(format.i)
+  Select format
+    Case 0 : ProcedureReturn #V3D_OFMT_RGBA8
+    Case #VK_FORMAT_R32_SINT : ProcedureReturn #V3D_OFMT_R32I
+    Case #VK_FORMAT_R32_UINT : ProcedureReturn #V3D_OFMT_R32UI
+    Case #VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32 : ProcedureReturn #V3D_OFMT_RGBA8I
+    Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32 : ProcedureReturn #V3D_OFMT_RGBA8UI
+  EndSelect
+  ProcedureReturn -1
+EndProcedure
+
+Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVkBackendTargetLayout, offscreen.i)
   Define strideOrHeight.i = pitch
   Define plan.AvkV3dTexturePlan
   Define rc.i, *depth.AnvilVkBackendDepthTarget=*target\depth, depthSpan.i
+  Define msaa.i=Bool(*target\samples=#VK_SAMPLE_COUNT_4_BIT), scale.i=1+msaa
+  Define format.i=avkV3dTargetFormat(*target\integerFormat)
+  If format<0 : ProcedureReturn #NEON_ERR_ARGS : EndIf
   If *depth
     depthSpan=avkV3dDepthSpan(*depth,w,h,*target\samples)
     If depthSpan=0 Or (base<*depth\base+depthSpan And *depth\base<base+bytes) : ProcedureReturn #NEON_ERR_SURFACE : EndIf
@@ -508,35 +523,23 @@ Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVk
   If *target\swapRedBlue < 0 Or *target\swapRedBlue > 1 : ProcedureReturn #NEON_ERR_ARGS : EndIf
   If *target\memoryFormat <> #V3D_MEMFMT_RASTER
     If *target\memoryFormat <> #V3D_MEMFMT_UIF_NO_XOR : ProcedureReturn #NEON_ERR_ARGS : EndIf
-    Define scale.i=1
-    If *target\samples=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
-    If AnvilVkV3dTexturePlanBuild(w*scale,h*scale,pitch*scale,@plan) <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn #NEON_ERR_ARGS : EndIf
+    If avkV3dUifPlanBuild(w*scale,h*scale,pitch*scale,#ANVIL_V3D_RENDER_STORAGE_MAX_DIM,@plan)<>#ANVIL_V3D_TEXTURE_OK : ProcedureReturn #NEON_ERR_ARGS : EndIf
     If *target\paddedHeight <> plan\paddedHeight Or bytes < plan\destinationBytes Or (base & 255) <> 0 : ProcedureReturn #NEON_ERR_ARGS : EndIf
     strideOrHeight = plan\paddedHeight / #ANVIL_V3D_TEXTURE_UIF_BLOCK_H
   EndIf
-  rc = NeonHardwareRebindSurface(base,w,h,pitch,bytes,#V3D_OFMT_RGBA8,0)
-  If rc <> #NEON_OK : ProcedureReturn rc : EndIf
-  If *target\samples=#VK_SAMPLE_COUNT_4_BIT
-    If V3dRenderBeginSamples(w,h,#V3D_OFMT_RGBA8,1)<>#V3D_OK Or v3d_havePool=0 : ProcedureReturn #NEON_ERR_GEOMETRY : EndIf
+  If offscreen=0
+    rc=NeonHardwareRebindSurface(base,w,h,pitch,bytes,#V3D_OFMT_RGBA8,0)
+    If rc<>#NEON_OK : ProcedureReturn rc : EndIf
   EndIf
-  ; Integer targets use the same tile geometry and registered pools as RGBA8.
-  ; Set the typed load and store format before installing the actual surface.
-  If *target\integerFormat
-    Define outputFormat.i
-    Select *target\integerFormat
-      Case #VK_FORMAT_R32_SINT : outputFormat=#V3D_OFMT_R32I
-      Case #VK_FORMAT_R32_UINT : outputFormat=#V3D_OFMT_R32UI
-      Case #VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32 : outputFormat=#V3D_OFMT_RGBA8I
-      Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32 : outputFormat=#V3D_OFMT_RGBA8UI
-      Default : ProcedureReturn #NEON_ERR_ARGS
-    EndSelect
-    If V3dRenderBegin(w,h,outputFormat) <> #V3D_OK : ProcedureReturn #NEON_ERR_GEOMETRY : EndIf
+  If offscreen Or msaa Or *target\integerFormat
+    If V3dRenderBeginSamples(w,h,format,msaa)<>#V3D_OK : ProcedureReturn #NEON_ERR_GEOMETRY : EndIf
+    If offscreen=0 And v3d_havePool=0 : ProcedureReturn #NEON_ERR_GEOMETRY : EndIf
   EndIf
-  If *target\integerFormat Or *target\memoryFormat<>#V3D_MEMFMT_RASTER Or *target\swapRedBlue
-    If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue) <> #V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  If offscreen Or *target\integerFormat Or *target\memoryFormat<>#V3D_MEMFMT_RASTER Or *target\swapRedBlue
+    If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue)<>#V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
   EndIf
-  If *target\depth
-    If avkV3dBindDepth(*target\depth,w,h,*target\samples)<>#V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  If *depth
+    If avkV3dBindDepth(*depth,w,h,*target\samples)<>#V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
   EndIf
   ProcedureReturn #NEON_OK
 EndProcedure
@@ -548,50 +551,31 @@ EndProcedure
 
 Declare.i avkV3dColorPassFinish()
 
-; The texture engine admits images larger than the display's tile pools.
-; A whole-image clear uses a Vulkan-owned set of tile buffers and lists.
-Procedure.i avkV3dLargeTextureClear(base.i,bytes.i,w.i,h.i,pitch.i,color.i,*target.AnvilVkBackendTargetLayout)
-  Define texture.AvkV3dTexturePlan, render.V3dRenderPlan
-  If neon_hwInFrame Or v3d_owner=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If *target\samples Or *target\depth Or *target\integerFormat Or *target\memoryFormat<>#V3D_MEMFMT_UIF_NO_XOR
-    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
-  EndIf
-  If AnvilVkV3dTexturePlanBuild(w,h,pitch,@texture)<>#ANVIL_V3D_TEXTURE_OK
-    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
-  EndIf
-  If *target\paddedHeight<>texture\paddedHeight Or bytes<texture\destinationBytes Or (base & 255)
-    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
-  EndIf
-  Define rc.i=V3dRenderPlanBuild(w,h,#V3D_OFMT_RGBA8,1,0,0,@render)
+; All command lists, tile state and overflow storage belong to the Vulkan
+; submission when its target exceeds the display's geometry.
+Procedure.i avkV3dPrivateLists(w.i,h.i,format.i,count.i,msaa.i,bclBytes.i,*allocation)
+  Define plan.V3dRenderPlan
+  Define rc.i=V3dRenderPlanBuild(w,h,format,count,msaa,0,@plan)
   If rc<>#V3D_OK : ProcedureReturn rc : EndIf
-  Define stateOffset.i=(render\tileAllocBytes+4095) & (~4095)
-  Define listOffset.i=(stateOffset+render\tileStateBytes+4095) & (~4095)
-  Define scratch.i=avkInternalAlloc(listOffset+2*4096+65536)
-  If scratch=0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
-  Define addr.i=avkInternalBase(scratch), attempted.i, restoreRc.i
-  rc=V3dRenderBegin(w,h,#V3D_OFMT_RGBA8)
-  If rc=#V3D_OK
-    rc=V3dRenderTarget(base,bytes,*target\memoryFormat,texture\paddedHeight/8,0)
-  EndIf
-  If rc=#V3D_OK
-    rc=V3dRenderPool(addr,render\tileAllocBytes,addr+stateOffset,render\tileStateBytes)
-  EndIf
-  If rc=#V3D_OK
-    V3dRenderClear(color,0,0)
-    rc=V3dRclBuild(addr+listOffset,4096,addr+listOffset+8192,65536)
-  EndIf
-  If rc=#V3D_OK : rc=V3dBclBegin(addr+listOffset+4096,4096) : EndIf
-  If rc=#V3D_OK
-    attempted=1
-    rc=avkV3dColorPassFinish()
-  EndIf
-  ; The flight retains the target and GPU lease on uncertain completion.
-  ; Keep the scratch allocation too and leave the hardware state alone.
-  If attempted And rc<>#V3D_OK : ProcedureReturn rc : EndIf
-  restoreRc=NeonHardwareRebindSurface(Neon_SurfaceBase(),Neon_SurfaceW(),Neon_SurfaceH(),Neon_SurfacePitch(),Neon_SurfaceBytes(),Neon_SurfaceFormat(),Neon_SurfaceRotation())
-  avkInternalFree(scratch)
+  Define stateOffset.i=(plan\tileAllocBytes+4095) & (~4095)
+  Define listsOffset.i=(stateOffset+plan\tileStateBytes+4095) & (~4095)
+  Define overflowOffset.i=(listsOffset+4096+65536+bclBytes+4095) & (~4095)
+  Define scratchSlot.i=avkInternalAlloc(overflowOffset+262144)
+  If scratchSlot=0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+  PokeI(*allocation,scratchSlot)
+  Define base.i=avkInternalBase(scratchSlot)
+  rc=V3dRenderPool(base,plan\tileAllocBytes,base+stateOffset,plan\tileStateBytes)
+  If rc=#V3D_OK : rc=V3dBinOverflow(base+overflowOffset,262144) : EndIf
+  If rc=#V3D_OK : rc=V3dRclBuild(base+listsOffset,4096,base+listsOffset+4096,65536) : EndIf
+  If rc=#V3D_OK : rc=V3dBclBegin(base+listsOffset+4096+65536,bclBytes) : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i avkV3dBeginTargetLists(w.i,h.i,color.i,load.i,*target.AnvilVkBackendTargetLayout,bclBytes.i,*allocation)
+  V3dRenderClear(color,#NEON_F_ONE,0)
+  Define rc.i=V3dRenderLoadColor(load)
   If rc<>#V3D_OK : ProcedureReturn rc : EndIf
-  ProcedureReturn restoreRc
+  ProcedureReturn avkV3dPrivateLists(w,h,avkV3dTargetFormat(*target\integerFormat),1,Bool(*target\samples=#VK_SAMPLE_COUNT_4_BIT),bclBytes,*allocation)
 EndProcedure
 
 Procedure.i avkV3dTileColorJob(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout, *resolve.AnvilVkBlitImage)
@@ -613,13 +597,8 @@ Procedure.i avkV3dTileColorJob(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadC
     ProcedureReturn -1
   EndIf
 
-  If w>Neon_CapacityPhysicalW() Or h>Neon_CapacityPhysicalH()
-    If loadColor Or *resolve : ProcedureReturn #ANVIL_VK_JOB_REFUSED : EndIf
-    rc=avkV3dLargeTextureClear(base,bytes,w,h,pitch,bgra,*target)
-    If rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
-    avkV3dJobs=avkV3dJobs+1
-    ProcedureReturn #ANVIL_VK_JOB_DONE
-  EndIf
+  Define offscreen.i=avkV3dOutsideDisplay(w,h), scratch.i
+  If offscreen And (neon_hwInFrame Or v3d_owner=0) : ProcedureReturn #ANVIL_VK_JOB_REFUSED : EndIf
 
   oldBase = Neon_SurfaceBase()
   oldBytes = Neon_SurfaceBytes()
@@ -629,7 +608,7 @@ Procedure.i avkV3dTileColorJob(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadC
   oldFormat = Neon_SurfaceFormat()
   oldRotation = Neon_SurfaceRotation()
 
-  rc = avkV3dBindTarget(base,bytes,w,h,pitch,*target)
+  rc = avkV3dBindTarget(base,bytes,w,h,pitch,*target,offscreen)
   If rc=#NEON_OK And *resolve
     Define destinationFormat.i=#V3D_MEMFMT_RASTER, destinationStride.i=*resolve\pitch
     If *resolve\tiling=#VK_IMAGE_TILING_OPTIMAL
@@ -637,18 +616,26 @@ Procedure.i avkV3dTileColorJob(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadC
     EndIf
     rc=V3dRenderResolveTo(*resolve\base,*resolve\bytes,destinationFormat,destinationStride,0)
   EndIf
-  If rc = #NEON_OK
-    rc = NeonHardwareFrameBeginLoad(bgra, loadColor)
-  EndIf
-  If rc = #NEON_OK
-    rc = NeonHardwareFrameEnd()
-    If rc<>#NEON_OK And *resolve
-      avkV3dNative=rc : ProcedureReturn -1
+  If rc=#NEON_OK
+    If offscreen
+      rc=avkV3dBeginTargetLists(w,h,bgra,loadColor,*target,4096,@scratch)
+      If rc=#V3D_OK
+        rc=avkV3dColorPassFinish()
+        ; Submission can still hold the tile buffers after a failed wait.
+        If rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
+      EndIf
+    Else
+      rc=NeonHardwareFrameBeginLoad(bgra,loadColor)
+      If rc=#NEON_OK
+        rc=NeonHardwareFrameEnd()
+        If rc<>#NEON_OK And *resolve : avkV3dNative=rc : ProcedureReturn -1 : EndIf
+      EndIf
     EndIf
   EndIf
   If rc <> #NEON_OK : avkV3dNative = rc : EndIf
 
   restoreRc = NeonHardwareRebindSurface(oldBase, oldW, oldH, oldPitch, oldBytes, oldFormat, oldRotation)
+  If scratch : avkInternalFree(scratch) : EndIf
   If restoreRc <> #NEON_OK And avkV3dNative = 0
     avkV3dNative = restoreRc
   EndIf
@@ -678,12 +665,9 @@ Procedure.i avkV3dPrepareColorPass(*pass.AnvilVkBackendColorPass,*targets.V3dCol
   Define plan.V3dRenderPlan,*native.V3dColorTarget,*target.AnvilVkBackendColorTarget
   If NeonHardwareReady()=0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If neon_hwInFrame Or v3d_owner=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If w>Neon_CapacityPhysicalW() Or h>Neon_CapacityPhysicalH()
-    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
-  EndIf
   If *pass\samples<>#VK_SAMPLE_COUNT_1_BIT And msaa=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   rc=V3dRenderPlanBuild(w,h,#V3D_OFMT_RGBA8,count,msaa,0,@plan)
-  If rc<>#V3D_OK Or plan\tileAllocBytes>neon_tallocBytes Or plan\tileStateBytes>neon_tstateBytes
+  If rc<>#V3D_OK Or (avkV3dOutsideDisplay(w,h)=0 And (plan\tileAllocBytes>neon_tallocBytes Or plan\tileStateBytes>neon_tstateBytes))
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
   For i=0 To count-1
@@ -714,10 +698,13 @@ Procedure.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
   ProcedureReturn avkV3dPrepareColorPass(*pass,@targets[0])
 EndProcedure
 
-Procedure.i avkV3dColorPassBegin(*pass.AnvilVkBackendColorPass,*targets.V3dColorTarget)
+Procedure.i avkV3dColorPassBegin(*pass.AnvilVkBackendColorPass,*targets.V3dColorTarget,bclBytes.i,*allocation)
   Define rc.i
   rc=V3dRenderBeginColorTargets(*pass\width,*pass\height,Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),*pass\count,*targets)
   If rc=#V3D_OK And *pass\depth : rc=avkV3dBindDepth(*pass\depth,*pass\width,*pass\height,*pass\samples) : EndIf
+  If rc=#V3D_OK And avkV3dOutsideDisplay(*pass\width,*pass\height)
+    ProcedureReturn avkV3dPrivateLists(*pass\width,*pass\height,#V3D_OFMT_RGBA8,*pass\count,Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),bclBytes,*allocation)
+  EndIf
   If rc=#V3D_OK : rc=V3dRenderPool(neon_talloc,neon_tallocBytes,neon_tstate,neon_tstateBytes) : EndIf
   If rc=#V3D_OK : rc=V3dRclBuild(neon_tilelist,neon_tilelistBytes,neon_rcl,neon_rclBytes) : EndIf
   If rc=#V3D_OK : rc=V3dBclBegin(neon_bcl,gNeonBclBytes) : EndIf
@@ -736,15 +723,19 @@ EndProcedure
 
 Procedure.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
   Define Dim targets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
-  Define rc.i,restoreRc.i
+  Define rc.i,restoreRc.i,scratch.i
   avkV3dNative=0
   rc=avkV3dPrepareColorPass(*pass,@targets[0])
   If rc<>#VK_SUCCESS : avkV3dNative=rc : ProcedureReturn -1 : EndIf
 
-  rc=avkV3dColorPassBegin(*pass,@targets[0])
-  If rc=#V3D_OK : rc=avkV3dColorPassFinish() : EndIf
+  rc=avkV3dColorPassBegin(*pass,@targets[0],4096,@scratch)
+  If rc=#V3D_OK
+    rc=avkV3dColorPassFinish()
+    If scratch And rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
+  EndIf
 
   restoreRc=NeonHardwareRebindSurface(Neon_SurfaceBase(),Neon_SurfaceW(),Neon_SurfaceH(),Neon_SurfacePitch(),Neon_SurfaceBytes(),Neon_SurfaceFormat(),Neon_SurfaceRotation())
+  If scratch : avkInternalFree(scratch) : EndIf
   If rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
   If restoreRc<>#NEON_OK : avkV3dNative=restoreRc : ProcedureReturn -1 : EndIf
   avkV3dJobs=avkV3dJobs+1
@@ -1471,12 +1462,8 @@ Procedure avkBackendPipelineRelease(pipe.i)
 EndProcedure
 
 Procedure.i avkBackendDrawSupported(base.i, bytes.i, w.i, h.i, pitch.i)
-  ; The rules are the clear's, in the same order and for the same
-  ; reasons: the render target is configured once at NeonInit and this
-  ; backend is offscreen by contract.
-  If w>Neon_CapacityPhysicalW() Or h>Neon_CapacityPhysicalH()
-    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
-  EndIf
+  ; Draws and clears share the same guarded range and geometry checks.
+  ; The submission chooses the tile buffers after validation.
   ProcedureReturn avkBackendClearSupported(base, bytes, w, h, pitch)
 EndProcedure
 
@@ -2228,7 +2215,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
   oldFormat = Neon_SurfaceFormat()
   oldRotation = Neon_SurfaceRotation()
 
-  rc = avkV3dBindTarget(*d\targetBase,*d\targetBytes,*d\width,*d\height,*d\pitch,@*d\targetLayout)
+  rc = avkV3dBindTarget(*d\targetBase,*d\targetBytes,*d\width,*d\height,*d\pitch,@*d\targetLayout,0)
   If rc = #NEON_OK
     rc = NeonHardwareFrameBeginLoad(*d\clearBgra, *d\loadColor)
   EndIf
@@ -2507,6 +2494,8 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     unwritten=avkV3dUnwrittenColorMask(*colorPass)
   EndIf
   *first = *list\draws
+  Define offscreen.i=avkV3dOutsideDisplay(*first\width,*first\height), scratch.i
+  If offscreen And (neon_hwInFrame Or v3d_owner=0) : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
   rc = avkBackendDrawSupported(*first\targetBase, *first\targetBytes, *first\width, *first\height, *first\pitch)
   If rc <> #VK_SUCCESS : avkV3dNative = rc : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
 
@@ -2540,7 +2529,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   *list = avkV3dCompactDraws(*list)
   If *list = 0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#ANVIL_VK_ERR_STATE) : EndIf
   packetBytes = avkV3dListPacketBytes(*list)
-  If packetBytes < 0 Or Neon_BclBytes() <= 8192 Or packetBytes > (Neon_BclBytes() - 8192)
+  If packetBytes<0 Or (offscreen=0 And (Neon_BclBytes()<=8192 Or packetBytes>Neon_BclBytes()-8192))
     avkV3dNative = #VK_ERROR_OUT_OF_DEVICE_MEMORY
     avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY, "the Pi 4 Vulkan backend's bin control list cannot hold this draw list's exact state transitions and primitives; no frame was begun.")
     ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_OUT_OF_DEVICE_MEMORY)
@@ -2660,7 +2649,14 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   ; shader. Both layouts occupy identical storage, including UIF blocks.
   If integerRects : targetLayout\integerFormat = 0 : EndIf
   If *colorPass
-    rc=avkV3dColorPassBegin(*colorPass,@colorTargets[0])
+    rc=avkV3dColorPassBegin(*colorPass,@colorTargets[0],packetBytes+8192,@scratch)
+  ElseIf offscreen
+    rc=avkV3dBindTarget(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch,@targetLayout,1)
+    If rc=#V3D_OK
+      rc=avkV3dBeginTargetLists(*first\width,*first\height,*first\clearBgra,Bool(resumePass Or *first\loadColor),@targetLayout,packetBytes+8192,@scratch)
+    EndIf
+  EndIf
+  If *colorPass Or offscreen
     If rc=#V3D_OK
       began=1
       V3dClClipWindow(0,0,*first\width,*first\height)
@@ -2674,7 +2670,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
       V3dClVcmCacheSize(4,4)
     EndIf
   Else
-    rc = avkV3dBindTarget(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch,@targetLayout)
+    rc = avkV3dBindTarget(*first\targetBase,*first\targetBytes,*first\width,*first\height,*first\pitch,@targetLayout,0)
     If rc = #NEON_OK
       rc = NeonHardwareFrameBeginLoad(*first\clearBgra, Bool(resumePass Or *first\loadColor))
       If rc = #NEON_OK : began = 1 : EndIf
@@ -2777,8 +2773,12 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   ; emitter error also clears Neon's in-frame latch so restoration is reliable.
   If began <> 0
     avkV3dProf[4] = Micros()
-    If *colorPass
-      If rc=#V3D_OK : endRc=avkV3dColorPassFinish() : EndIf
+    If *colorPass Or offscreen
+      If rc=#V3D_OK
+        endRc=avkV3dColorPassFinish()
+        ; Keep both allocations live if hardware may still be reading them.
+        If scratch And endRc<>#V3D_OK : avkV3dNative=endRc : ProcedureReturn -1 : EndIf
+      EndIf
     ElseIf avkV3dAsync <> 0 And synchronous=0 And rc = #NEON_OK
       endRc = NeonHardwareFrameKick()
       If endRc = #NEON_OK
@@ -2799,6 +2799,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   If rc <> #NEON_OK : avkV3dNative = rc : EndIf
 
   restoreRc = NeonHardwareRebindSurface(oldBase, oldW, oldH, oldPitch, oldBytes, oldFormat, oldRotation)
+  If scratch : avkInternalFree(scratch) : EndIf
   If restoreRc <> #NEON_OK And avkV3dNative = 0 : avkV3dNative = restoreRc : EndIf
   avkInternalFree(arenaMem)
   If rc <> #NEON_OK Or restoreRc <> #NEON_OK : ProcedureReturn -1 : EndIf

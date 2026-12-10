@@ -3174,7 +3174,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define clears.i, depthClears.i, resolvedDraws.i
   Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
   Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i
-  Define packedReadbacks.i, readbackBeforePass.i, renderOpSeen.i
+  Define packedReadbacks.i, readbackBeforePass.i, blitBeforePass.i, renderOpSeen.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -3360,7 +3360,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         copyGroups = copyGroups + 1
       EndIf
     ElseIf avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE Or avkOpKind[o]=#ANVIL_VK_OP_RESOLVE_ATTACHMENT
-      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE : blits=blits+1 : EndIf
+      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE
+        blits=blits+1
+        If renderOpSeen=0 : blitBeforePass=1 : EndIf
+      EndIf
       srcref=avkRefIndex(c,avkOpRef[o]) : dstref=avkRefIndex(c,avkOpDstRef[o])
       avkBlitImageResolve(srcref,@avkOpBlit[o]\source)
       avkBlitImageResolve(dstref,@avkOpBlit[o]\destination)
@@ -3517,7 +3520,9 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
-  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"This backend executes blits in transfer command buffers.") : EndIf
+  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And (blitBeforePass Or orderedTransferCap=0)
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"A mixed image blit must follow the render pass on a backend with ordered render transfers.")
+  EndIf
   If copies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf

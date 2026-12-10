@@ -1,0 +1,13 @@
+PROOF reported image format 4096x4096, framebuffer 4096x4096
+PROOF 16x4096 1x attachment with static viewport matched 256 pixels and 8 guards
+PROOF 16x4096 1x attachment with dynamic viewport matched 256 pixels and 8 guards
+Anvil live query totals: 111 requests, 0 format queries
+Anvil allocation calls: 3 allocations, 3 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 2 submits, 2 fence waits
+Anvil graphics pipeline creation: 2 submitted, 2 successful
+Anvil image calls: 0 uploads, 0 blits, 0 blit regions, 2 readbacks
+Anvil V3D frame completions: 2 bin, 2 render
+Anvil board image totals: 0 uploads, 0 blits, 0 regions, 2 readbacks, 2 submits, 0 CSD completions
+Anvil mapping calls: 2 maps, 2 unmaps, 6 reads, 8 writes, 2 flushes, 2 invalidations

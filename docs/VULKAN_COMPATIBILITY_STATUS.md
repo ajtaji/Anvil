@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 4096-pixel framebuffers
+
+Vulkan-owned V3D tile buffers and control lists enable 4096×4096
+framebuffers on the Pi 4. Physical tests drew at the far edge of wide,
+tall and square RGBA8 targets at one and four samples. The queue admits
+explicit resolves after a render pass in the same command buffer.
+[Physical evidence](evidence/pi4-large-framebuffers-20261210/)
+
 ## Pi 4 texture subtexel precision
 
 The Pi 4 reports four bits of subtexel precision for texture filtering.
@@ -25,9 +33,9 @@ side of the sample centers, through static and dynamic viewport paths.
 
 Optimal sampled textures with transfer usage report an image-format extent
 of 4096×4096 on the Pi 4. Physical tests verified full clears, far-edge
-uploads, sampling and direct readback. The maximum device image extent
-and framebuffer dimensions are still 1280. The 4096×4096 allocation
-was tested in a returning diagnostic with an 80 MiB Vulkan heap.
+uploads, sampling and direct readback. Build 559 kept the separate device
+image and framebuffer limits at 1280. The 4096×4096 texture allocation
+used a returning diagnostic with an 80 MiB Vulkan heap.
 [Physical evidence](evidence/pi4-large-sampled-textures-20261210/)
 
 ## Pi 4 4096-pixel viewport limit

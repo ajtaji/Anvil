@@ -188,10 +188,9 @@ Procedure avkV3dTexturePlanClear(*plan.AvkV3dTexturePlan)
   *plan\outputPadBlocks = 0
 EndProcedure
 
-; Pure, side-effect-free layout planning. The 4096 bound is this component's
-; supported subset, not a claim that IOS's 16-bit dimensions are exhausted.
-; It also makes every multiplication below provably fit a signed 64-bit .i.
-Procedure.i AnvilVkV3dTexturePlanBuild(width.i, height.i, sourcePitch.i, *plan.AvkV3dTexturePlan)
+; UIF storage geometry is shared by texture transfers and render targets.
+; Each caller supplies the bounds of the engine that will address the image.
+Procedure.i avkV3dUifPlanBuild(width.i, height.i, sourcePitch.i, limit.i, *plan.AvkV3dTexturePlan)
   Protected rowBytes.i
   Protected paddedW.i
   Protected paddedH.i
@@ -201,10 +200,10 @@ Procedure.i AnvilVkV3dTexturePlanBuild(width.i, height.i, sourcePitch.i, *plan.A
   If *plan = 0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   avkV3dTexturePlanClear(*plan)
 
-  If width < 1 Or width > #ANVIL_V3D_TEXTURE_MAX_DIM
+  If width < 1 Or width > limit
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS
   EndIf
-  If height < 1 Or height > #ANVIL_V3D_TEXTURE_MAX_DIM
+  If height < 1 Or height > limit
     ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS
   EndIf
 
@@ -244,6 +243,10 @@ Procedure.i AnvilVkV3dTexturePlanBuild(width.i, height.i, sourcePitch.i, *plan.A
   *plan\textureMemoryFormat = #ANVIL_V3D_TEXTURE_MEM_UIF_NO_XOR
   *plan\outputPadBlocks = 0
   ProcedureReturn #ANVIL_V3D_TEXTURE_OK
+EndProcedure
+
+Procedure.i AnvilVkV3dTexturePlanBuild(width.i, height.i, sourcePitch.i, *plan.AvkV3dTexturePlan)
+  ProcedureReturn avkV3dUifPlanBuild(width,height,sourcePitch,#ANVIL_V3D_TEXTURE_MAX_DIM,*plan)
 EndProcedure
 
 ; True only when [address, address+bytes) lies wholly in the declared mapped
