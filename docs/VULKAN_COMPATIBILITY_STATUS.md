@@ -23,6 +23,11 @@ as deterministic unsupported. The source and lookup gate passed 295 checks.
 These counts describe the API surface. Behavioral qualification is tracked
 by the physical tests and CTS results.
 
+On build 552, the pinned Vulkan CTS 1.0.2.6 query subset passed 139 of 190
+cases. The open failures are 50 format-property cases and the device-properties
+case, which recorded 52 failed limit checks.
+[Query baseline](evidence/pi4-core-query-baseline-20261209/)
+
 ## Pi 4 graphics draws with four color attachments
 
 A location-zero fragment shader can draw into a one-layer render pass with
