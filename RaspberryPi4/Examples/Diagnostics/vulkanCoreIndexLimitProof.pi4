@@ -1,0 +1,7 @@
+; Draw with the highest core UINT32 index and a signed base vertex.
+; The distinct UINT32 restart token and UINT16 control share the render pass.
+#VIP_INDEXED_BASE = 1
+#VIP_RESTART = 1
+#VIP_INDEX_ORIGIN = $00FFFFFD
+#VIP_CHECK_CORE_INDEX_LIMIT = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

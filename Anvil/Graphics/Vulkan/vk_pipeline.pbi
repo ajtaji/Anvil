@@ -4892,7 +4892,7 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
   Define indexBytes.i
   Define indexAddress.i
   Define indexCursor.i
-  Define indexRemaining.i
+  Define indexRemaining.i, indexLimit.i
   Define indexPair.i
   Define indexValue.i, restartIndex.i
   Define maxVertex.i
@@ -5139,6 +5139,10 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
       maxVertex = 0
       indexCursor = indexAddress + (avkFlightDraw[draw]\firstVertex * indexBytes)
       indexRemaining = avkFlightDraw[draw]\vertexCount
+      indexLimit = $FFFFFFFF
+      If indexBytes = 4 And (avkBackendCaps() & #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE)
+        indexLimit = #ANVIL_VK_INDEX_UINT32_CORE_MAX
+      EndIf
       ; The selected span was checked above. Read two indices per load and
       ; keep the type branch outside the loop; the odd tail reads one element.
       If avkFlightDraw[draw]\baseVertex <> 0 Or avkPipeRestart[p]
@@ -5153,6 +5157,10 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
             indexValue = PeekL(indexCursor) & $FFFFFFFF
           EndIf
           If indexValue <> restartIndex
+            ; The limit applies to the raw value before adding the base vertex.
+            If indexValue > indexLimit
+              ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkQueueSubmit found an index above maxDrawIndexedIndexValue.")
+            EndIf
             indexValue = indexValue + avkFlightDraw[draw]\baseVertex
             If indexValue < 0 Or indexValue > $FFFFFFFF
               If avkDevRobustBuffers[avkPipeDev[p]] = 0
@@ -5217,6 +5225,11 @@ Procedure.i avkDrawListPreflight(c.i, *resolvedCount)
         If indexRemaining <> 0
           indexValue = PeekL(indexCursor) & $FFFFFFFF
           If indexValue > maxVertex : maxVertex = indexValue : EndIf
+        EndIf
+        ; Without a bias or restart the maximum fetched vertex is also
+        ; the highest raw index. Check it once after the paired loads.
+        If maxVertex > indexLimit
+          ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkQueueSubmit found an index above maxDrawIndexedIndexValue.")
         EndIf
       EndIf
       avkFlightIndexBuf[draw] = b

@@ -1062,6 +1062,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     PokeL(@*pProperties\limits\timestampPeriod,$447A0000) ; 1000 ns per timer tick
   EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0 : *pProperties\limits\maxDrawIndirectCount = 1 : EndIf
+  If avkBackendCaps() & #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE
+    *pProperties\limits\maxDrawIndexedIndexValue = #ANVIL_VK_INDEX_UINT32_CORE_MAX
+  EndIf
   *pProperties\limits\maxSamplerAllocationCount = #ANVIL_VK_DEVICE_SAMPLER_LIMIT
   *pProperties\limits\bufferImageGranularity = avkBackendImageAlignment()
   *pProperties\limits\maxBoundDescriptorSets = 1

@@ -14,6 +14,14 @@ The restarted monitor still reports its firmware device tree and RAM
 staging region.
 [Boot verification](evidence/pi4-build531-20261209/)
 
+## Pi 4 core UINT32 index limit
+
+The Pi 4 reports the core maximum 32-bit index of 16,777,215. The
+physical draw combined a signed base vertex with the boundary index
+and the distinct primitive restart token. Submission rejected the
+next raw index without launching work or signaling its fence.
+[Physical index report](evidence/pi4-core-index-limit-20261209/)
+
 ## Pi 4 vertex attribute ranges
 
 The V3D backend accepts attributes that cross an element's stride. The

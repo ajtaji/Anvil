@@ -104,6 +104,7 @@ CompilerIf Defined(VIP_PACKED_BYTES, #PB_Constant)
 CompilerEndIf
 #VIP_GUARD = $A55A3CC3
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
+  CompilerIf Not Defined(VIP_INDEX_ORIGIN, #PB_Constant) : #VIP_INDEX_ORIGIN = 16 : CompilerEndIf
   CompilerIf Defined(VIP_RESTART, #PB_Constant)
     #VIP_VERTEX_BYTES = 192
     #VIP_INDEX_COUNT = 7
@@ -426,6 +427,15 @@ CompilerIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
     ProcedureReturn vipFinish(#VIP_ERR_SETUP, #VK_ERROR_FEATURE_NOT_PRESENT)
   EndIf
 CompilerEndIf
+CompilerIf Defined(VIP_CHECK_CORE_INDEX_LIMIT, #PB_Constant)
+  Define indexFeatures.VkPhysicalDeviceFeatures, indexProperties.VkPhysicalDeviceProperties
+  vkGetPhysicalDeviceFeatures(phys, @indexFeatures)
+  vkGetPhysicalDeviceProperties(phys, @indexProperties)
+  vipPut(52, indexProperties\limits\maxDrawIndexedIndexValue)
+  If vipWord(52) <> #VIP_INDEX_ORIGIN + 2 Or indexFeatures\fullDrawIndexUint32 <> #VK_FALSE
+    ProcedureReturn vipFinish(#VIP_ERR_SETUP, #VK_ERROR_FEATURE_NOT_PRESENT)
+  EndIf
+CompilerEndIf
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
@@ -587,7 +597,7 @@ CompilerIf Defined(VIP_COMPONENT_DEFAULTS, #PB_Constant)
   For i = 0 To 2 : PokeL(mapped + 16 * i + 12, 0) : Next
 CompilerEndIf
 CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-  ; Red fetches vertices 0..2 with UINT32 indices and bias -16.
+  ; Red fetches vertices 0..2 with UINT32 indices and a negative base vertex.
   ; Green fetches a second copy at 6..8 with UINT16 indices and bias +5.
   For i = 0 To 44 Step 4 : PokeL(mapped + 96 + i, PeekL(mapped + i)) : Next
   CompilerIf Defined(VIP_VERTEX_INDEX, #PB_Constant)
@@ -600,7 +610,7 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
     For i = 154 To 158 Step 2 : PokeW(mapped + i, 0) : Next
   CompilerEndIf
-  PokeL(mapped + 164, 16) : PokeL(mapped + 168, 17) : PokeL(mapped + 172, 18)
+  PokeL(mapped + 164, #VIP_INDEX_ORIGIN) : PokeL(mapped + 168, #VIP_INDEX_ORIGIN + 1) : PokeL(mapped + 172, #VIP_INDEX_ORIGIN + 2)
   CompilerIf Defined(VIP_RESTART, #PB_Constant)
     ; Vertex 5 would join the first triangle to the degenerate tail if a
     ; renderer simply discarded the marker without restarting assembly.
@@ -608,7 +618,11 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     PokeW(mapped + 152, $FFFF)
     PokeW(mapped + 154, 0) : PokeW(mapped + 156, 0) : PokeW(mapped + 158, 0)
     PokeL(mapped + 176, $FFFFFFFF)
-    PokeL(mapped + 180, 21) : PokeL(mapped + 184, 21) : PokeL(mapped + 188, 21)
+    CompilerIf Defined(VIP_CHECK_CORE_INDEX_LIMIT, #PB_Constant)
+      PokeL(mapped + 180, #VIP_INDEX_ORIGIN) : PokeL(mapped + 184, #VIP_INDEX_ORIGIN) : PokeL(mapped + 188, #VIP_INDEX_ORIGIN)
+    CompilerElse
+      PokeL(mapped + 180, 21) : PokeL(mapped + 184, 21) : PokeL(mapped + 188, 21)
+    CompilerEndIf
     CompilerIf Defined(VIP_LINES, #PB_Constant)
       ; Two horizontal segments at distinct heights. The strip restarts at
       ; UINT32_MAX and the UINT16 list implicitly starts its second segment.
@@ -1057,7 +1071,7 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
       vkCmdDrawIndexed(vipCmd,5,1,1,-16,0)
       vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipLineList)
     CompilerElse
-      vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, -16, 0)
+      vkCmdDrawIndexed(vipCmd, #VIP_INDEX_COUNT, 1, 1, -#VIP_INDEX_ORIGIN, 0)
     CompilerEndIf
     vkCmdBindIndexBuffer(vipCmd, vipVertex, 144, #VK_INDEX_TYPE_UINT16)
     CompilerIf Defined(VIP_LINES, #PB_Constant)
@@ -1173,6 +1187,23 @@ CompilerEndIf
   cmdHandle = vipCmd
   si\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
   si\commandBufferCount = 1 : si\pCommandBuffers = @cmdHandle
+CompilerIf Defined(VIP_CHECK_CORE_INDEX_LIMIT, #PB_Constant)
+  ; The next raw index still fits after bias, but exceeds the device limit.
+  ; Submit must refuse it before either draw consumes the fence or runs.
+  rc = vkMapMemory(vipDev, vipVertexMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
+  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
+  PokeL(mapped + 172, #VIP_INDEX_ORIGIN + 3)
+  vkUnmapMemory(vipDev, vipVertexMem)
+  rc = vkQueueSubmit(queue, 1, @si, vipFence)
+  vipPut(53, rc) : vipPut(54, vkGetFenceStatus(vipDev, vipFence))
+  If rc <> #ANVIL_VK_ERR_ARGS Or vipWord(54) <> #VK_NOT_READY Or V3dBinJobs() <> bin0 Or V3dRenderJobs() <> render0
+    ProcedureReturn vipFinish(#VIP_ERR_SUBMIT, rc)
+  EndIf
+  rc = vkMapMemory(vipDev, vipVertexMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
+  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
+  PokeL(mapped + 172, #VIP_INDEX_ORIGIN + 2)
+  vkUnmapMemory(vipDev, vipVertexMem)
+CompilerEndIf
 CompilerIf #VIP_FB_LAYERS > 1
   ; Return after kicking the draw so its BCL can be inspected before the
   ; remaining framebuffer layers reuse the command-list memory.
@@ -1221,7 +1252,7 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     vipPut(44,vipBasePackets(bcl,bclBytes,-16,0,$80 | #V3D_PRIM_LINE_STRIP,4,$80000005))
     vipPut(45,vipBasePackets(bcl,bclBytes,5,1,$40 | #V3D_PRIM_LINES,2,4))
   CompilerElse
-  vipPut(44, vipBasePackets(bcl, bclBytes, -16, 0, $80 | #VIP_PACKET_MODE, 4, #VIP_PACKET_LENGTH))
+  vipPut(44, vipBasePackets(bcl, bclBytes, -#VIP_INDEX_ORIGIN, 0, $80 | #VIP_PACKET_MODE, 4, #VIP_PACKET_LENGTH))
   CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
     vipPut(45, vipBasePackets(bcl, bclBytes, 5, 0, $40 | #VIP_PACKET_MODE, 2, #VIP_PACKET_LENGTH))
   CompilerElse
