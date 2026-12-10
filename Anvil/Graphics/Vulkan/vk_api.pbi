@@ -1076,6 +1076,10 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxDescriptorSetSampledImages = 1
   *pProperties\limits\maxVertexInputAttributes = #ANVIL_SPV_MAX_ATTRS
   *pProperties\limits\maxVertexInputBindings = #ANVIL_VK_MAX_BINDINGS
+  If avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET
+    *pProperties\limits\maxVertexInputAttributeOffset = #ANVIL_VK_VERTEX_MAX_ATTRIBUTE_OFFSET
+    *pProperties\limits\maxVertexInputBindingStride = #ANVIL_VK_VERTEX_MAX_BINDING_STRIDE
+  EndIf
   *pProperties\limits\maxFragmentOutputAttachments = 1
   If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
     *pProperties\limits\maxComputeWorkGroupCount[0] = 65535

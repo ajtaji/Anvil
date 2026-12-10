@@ -1717,6 +1717,13 @@ EndProcedure
 ;  same number in both programs, which is the property the emitter's
 ;  register assignment is built on.
 ; ----------------------------------------------------------------------
+; Core robust vertex access may round the readable range down to a
+; whole number of strides. Zero stride keeps the original byte range.
+Procedure.i avkV3dVertexBoundBytes(available.i, stride.i)
+  If stride = 0 : ProcedureReturn available : EndIf
+  ProcedureReturn available - (available % stride)
+EndProcedure
+
 Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUniformBase.i, vertexUniformBase.i, fragmentUniformBase.i, *d.AnvilVkBackendDraw, maxIndex.i, varyComps.i)
   Define r.i
   Define k.i
@@ -1726,7 +1733,8 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   Define bidx.i
   Define vbase.i
   Define stride.i
-  Define attrMax.i, attrBase.i, attrOffset.i, encoding.i, divisor.i, byteOffset.i, lastBound.i
+  Define attrMax.i, attrBase.i, attrOffset.i, attrEnd.i, encoding.i, divisor.i, byteOffset.i
+  Define lastBound.i, available.i
   Define rate.i
   Define singleSegFs.i
   Define *bind.AnvilVkBackendBinding
@@ -1779,12 +1787,12 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     attrOffset = AnvilVkPipelineAttrOffset(pipe, a)
     lastBound = attrMax
     If *bind\availableBytes
-      If stride = 0
-        If attrOffset + AnvilVkPipelineAttrComponents(pipe, a) * AnvilVkVertexComponentBytes(encoding) > *bind\availableBytes
-          lastBound = -1
-        EndIf
-      Else
-        lastBound = (*bind\availableBytes / stride) - 1
+      available = avkV3dVertexBoundBytes(*bind\availableBytes, stride)
+      attrEnd = attrOffset + AnvilVkPipelineAttrComponents(pipe, a) * AnvilVkVertexComponentBytes(encoding)
+      If attrEnd > available
+        lastBound = -1
+      ElseIf stride > 0
+        lastBound = (available - attrEnd) / stride
         If lastBound > attrMax : lastBound = attrMax : EndIf
       EndIf
       ; V3D 4.2 stores a 24-bit maximum in the attribute record.

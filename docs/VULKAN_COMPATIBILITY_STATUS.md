@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 vertex attribute ranges
+
+The V3D backend accepts attributes that cross an element's stride. The
+physical draw used the core minima of 2,047 bytes for attribute offset
+and 2,048 bytes for binding stride. Its last color ended at the buffer
+boundary. A separate robust draw confirmed zero out-of-range input.
+[Physical reports](evidence/pi4-vertex-offset-20261209/)
+
 ## Pi 4 zero-stride vertex input
 
 A vertex or instance binding with stride zero now fetches the same data

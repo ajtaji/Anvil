@@ -1,0 +1,4 @@
+; Exercise the Vulkan core offset and stride minima with two packed colors.
+#VIP_LARGE_COLOR_OFFSET = 2047
+#VIP_LARGE_COLOR_STRIDE = 2048
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

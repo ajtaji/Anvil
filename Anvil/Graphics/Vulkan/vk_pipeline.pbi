@@ -2428,7 +2428,7 @@ Procedure.i avkPipeVertexInput(pipe.i, vs.i, *vi.VkPipelineVertexInputStateCreat
     avkPipeAttrEncoding[base + loc] = encoding
     stride = avkPipeBindStride[bbase + bidx]
     attrEnd = j + comps * componentBytes
-    If stride > 0 And attrEnd > stride
+    If stride > 0 And attrEnd > stride And (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex attribute that runs past the end of one vertex of ITS OWN binding (Anvil code -20001, attribute outside the stride); the stride that has to cover an attribute is the stride of the binding that attribute names, which is not the same number once a pipeline has two bindings.")
     EndIf
     If attrEnd > avkPipeBindBytes[bbase + bidx] : avkPipeBindBytes[bbase + bidx] = attrEnd : EndIf
@@ -3889,15 +3889,23 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
   Wend
 EndProcedure
 
-; A zero-stride binding addresses the same attributes at every index.
+; The last element only needs enough bytes for the attributes it actually fetches.
+; A zero-stride binding addresses those same bytes at every index.
 Procedure.i avkVertexBindingFits(pipe.i, binding.i, available.i, records.i)
-  Define idx.i, stride.i
+  Define idx.i, stride.i, extent.i
   If available < 1 : ProcedureReturn 0 : EndIf
   If avkDevRobustBuffers[avkPipeDev[pipe]] : ProcedureReturn 1 : EndIf
   idx = (pipe * #ANVIL_VK_MAX_BINDINGS) + binding
   stride = avkPipeBindStride[idx]
-  If stride = 0 : ProcedureReturn Bool(available >= avkPipeBindBytes[idx]) : EndIf
-  ProcedureReturn Bool(records <= (available / stride))
+  ; A recorded indirect draw supplies its actual counts at submission.
+  If stride > 0 And records = 0 : ProcedureReturn 1 : EndIf
+  extent = avkPipeBindBytes[idx]
+  If stride > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET) = 0
+    extent = stride
+  EndIf
+  If available < extent : ProcedureReturn 0 : EndIf
+  If stride = 0 : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(records - 1 <= (available - extent) / stride)
 EndProcedure
 
 Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i, indirectBuffer.i, indirectOffset.i)

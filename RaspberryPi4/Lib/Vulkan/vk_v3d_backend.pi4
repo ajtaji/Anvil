@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -1481,7 +1481,7 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   Define indexOffset.i
   Define firstInput.i
   Define maxInput.i
-  Define boundRecords.i
+  Define extent.i
   Define rate.i
   Define *bind.AnvilVkBackendBinding
   Define *sampled.AnvilVkBackendSampledImage
@@ -1586,24 +1586,28 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
       firstInput = *d\firstVertex
     EndIf
     If *bind\availableBytes < 0 Or *bind\availableBytes > available : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    extent = AnvilVkPipelineBindingBytes(pipe, b)
+    If extent < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     off = 0 : bytes = 0
+    If *bind\availableBytes
+      available = avkV3dVertexBoundBytes(*bind\availableBytes, *bind\stride)
+    EndIf
     If *bind\stride = 0
-      bytes = AnvilVkPipelineBindingBytes(pipe, b)
-      If bytes < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      If *bind\availableBytes And bytes > *bind\availableBytes : bytes = *bind\availableBytes : EndIf
+      bytes = extent
+      If *bind\availableBytes And bytes > available : bytes = available : EndIf
       If bytes > available : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     Else
-      boundRecords = available / *bind\stride
       If *bind\availableBytes
-        boundRecords = *bind\availableBytes / *bind\stride
-        If maxInput >= boundRecords : maxInput = boundRecords - 1 : EndIf
-      ElseIf maxInput >= boundRecords
+        ; Every attribute end is positive. Clamp to the last possible
+        ; starting record before multiplying an application index by stride.
+        If maxInput >= available / *bind\stride : maxInput = available / *bind\stride - 1 : EndIf
+      ElseIf available < extent Or maxInput > (available - extent) / *bind\stride
         ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
       EndIf
-      ; Limit indices before converting the touched records to byte offsets.
       If firstInput <= maxInput
         off = firstInput * *bind\stride
-        bytes = (maxInput - firstInput + 1) * *bind\stride
+        bytes = (maxInput - firstInput) * *bind\stride + extent
+        If bytes > available - off : bytes = available - off : EndIf
       EndIf
     EndIf
     If bytes > 0

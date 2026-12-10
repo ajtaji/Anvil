@@ -132,7 +132,11 @@ CompilerElse
     #VIP_DRAW_COUNT = 1
   CompilerEndIf
 CompilerEndIf
-#VIP_INSTANCE_BYTES = 80
+CompilerIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
+  #VIP_INSTANCE_BYTES = #VIP_LARGE_COLOR_OFFSET + #VIP_LARGE_COLOR_STRIDE + 4
+CompilerElse
+  #VIP_INSTANCE_BYTES = 80
+CompilerEndIf
 #VIP_PRE_SUBMIT_US = 7000000
 #VIP_POST_FENCE_US = 11000000
 
@@ -160,7 +164,7 @@ CompilerEndIf
 ; 41 fault text, 42 Vulkan device idle result, 43 unsafe-in-flight flag.
 Global Dim vipReport.l[64]
 Global Dim vipClear.l[4]
-CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
+CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant) Or Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
 Global vipArgs.i, vipArgsMem.i
 CompilerEndIf
 Global Dim vipBuffers.i[2]
@@ -325,7 +329,7 @@ CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   vipDiscardDestroyDepth()
 CompilerEndIf
   If vipView <> 0 : vkDestroyImageView(vipDev, vipView, 0) : EndIf
-CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
+CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant) Or Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
   If vipArgs <> 0 : vkDestroyBuffer(vipDev,vipArgs,0) : EndIf
   If vipArgsMem <> 0 : vkFreeMemory(vipDev,vipArgsMem,0) : EndIf
 CompilerEndIf
@@ -413,6 +417,15 @@ CompilerEndIf
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_R32_SFLOAT, @fp)
   vipPut(55, fp\bufferFeatures) : vipPut(56, fp\linearTilingFeatures | fp\optimalTilingFeatures)
   vipPut(62, 2) ; Format report includes BGRA vertex fetch and the current image masks.
+CompilerIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
+  Define limits.VkPhysicalDeviceProperties
+  vkGetPhysicalDeviceProperties(phys, @limits)
+  vipPut(44, limits\limits\maxVertexInputAttributeOffset)
+  vipPut(45, limits\limits\maxVertexInputBindingStride)
+  If vipWord(44) < #VIP_LARGE_COLOR_OFFSET Or vipWord(45) < #VIP_LARGE_COLOR_STRIDE
+    ProcedureReturn vipFinish(#VIP_ERR_SETUP, #VK_ERROR_FEATURE_NOT_PRESENT)
+  EndIf
+CompilerEndIf
   qci\sType = #VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount = 1
   qci\pQueuePriorities = @prio
   dci\sType = #VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount = 1
@@ -677,6 +690,14 @@ CompilerEndIf
 CompilerIf Defined(VIP_FLOAT16, #PB_Constant)
   vipFillHalfInstances(mapped)
 CompilerEndIf
+CompilerIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
+  ; These RGBA8 attributes cross the end of their respective strides.
+  ; The second alpha byte is the final byte of the bound buffer.
+  addr = mapped + #VIP_LARGE_COLOR_OFFSET
+  PokeA(addr, 255) : PokeA(addr + 1, 0) : PokeA(addr + 2, 0) : PokeA(addr + 3, 255)
+  addr = addr + #VIP_LARGE_COLOR_STRIDE
+  PokeA(addr, 0) : PokeA(addr + 1, 255) : PokeA(addr + 2, 0) : PokeA(addr + 3, 255)
+CompilerEndIf
   vkUnmapMemory(vipDev, vipInstanceMem)
 CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
   ; The same allocation contains two initialized color records. The short
@@ -768,9 +789,13 @@ CompilerElse
 CompilerEndIf
   vi\sType = #VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
   vi\vertexBindingDescriptionCount = 2 : vi\pVertexBindingDescriptions = @binds[0]
-CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant) Or Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant) Or Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant) Or Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
   binds[2]\binding = 2
-  CompilerIf Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
+  CompilerIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
+    binds[2]\stride = #VIP_LARGE_COLOR_STRIDE
+    attrs[1]\offset = #VIP_LARGE_COLOR_OFFSET
+    attrs[1]\format = #VK_FORMAT_R8G8B8A8_UNORM
+  CompilerElseIf Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
     binds[2]\stride = 0
   CompilerElse
     binds[2]\stride = 40
@@ -890,7 +915,7 @@ CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant) And Not Defined(VIP_DYN
   If rc : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE,rc) : EndIf
 CompilerEndIf
 
-CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
+CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant) Or Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
   bufci\usage = #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : bufci\size = 64
   rc = vkCreateBuffer(vipDev,@bufci,0,@vipArgs)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP,rc) : EndIf
@@ -1007,6 +1032,13 @@ CompilerEndIf
   vkCmdBindVertexBuffers(vipCmd, 0, 2, @vipBuffers[0], @vipOffsets[0])
 CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
   vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipShortInput, @vipOffsets[0])
+CompilerElseIf Defined(VIP_LARGE_COLOR_OFFSET, #PB_Constant)
+  Define tailOffset.q = #VIP_INSTANCE_BYTES - 1
+  ; The indirect command reads zero vertices. A binding with one byte left
+  ; is legal for recording and the no-op must issue no hardware draw.
+  vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipInstance, @tailOffset)
+  vkCmdDrawIndirect(vipCmd, vipArgs, 0, 1, 16)
+  vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipInstance, @vipOffsets[0])
 CompilerElseIf Defined(VIP_ZERO_COLOR_STRIDE, #PB_Constant)
   vkCmdBindVertexBuffers(vipCmd, 2, 1, @vipInstance, @vipOffsets[0])
 CompilerEndIf
@@ -1279,7 +1311,7 @@ CompilerEndIf
   vipPut(25, bad)
   If bad <> 0 : ProcedureReturn vipFinish(#VIP_ERR_GUARD, bad) : EndIf
   bad = 0
-  For i = #VIP_INSTANCE_BYTES To vipWord(9) - 4 Step 4
+  For i = (#VIP_INSTANCE_BYTES + 3) & ~3 To vipWord(9) - 4 Step 4
     If (PeekL(vipWord(7) + i) & $FFFFFFFF) <> #VIP_GUARD : bad = bad + 1 : EndIf
   Next
   vipPut(26, bad)
