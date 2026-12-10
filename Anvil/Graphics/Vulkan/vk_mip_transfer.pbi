@@ -55,6 +55,26 @@ Procedure.i avkMipTransferRef(c.i,image.i,img.i,*sub.VkImageSubresourceLayers,la
   ProcedureReturn ref
 EndProcedure
 
+; Region geometry has already been checked. Compare the source and
+; destination unions so an earlier write cannot overwrite a later read.
+Procedure.i avkMipSameImageCopyDisjoint(*regions.VkImageCopy,count.i)
+  Define i.i,j.i,*source.VkImageCopy,*dest.VkImageCopy
+  For i=0 To count-1
+    *source=*regions+i*SizeOf(VkImageCopy)
+    For j=0 To count-1
+      *dest=*regions+j*SizeOf(VkImageCopy)
+      If *source\srcSubresource\mipLevel<>*dest\dstSubresource\mipLevel : Continue : EndIf
+      If *source\srcSubresource\baseArrayLayer>=*dest\dstSubresource\baseArrayLayer+*dest\dstSubresource\layerCount : Continue : EndIf
+      If *dest\dstSubresource\baseArrayLayer>=*source\srcSubresource\baseArrayLayer+*source\srcSubresource\layerCount : Continue : EndIf
+      If *source\srcOffset\x>=*dest\dstOffset\x+*dest\extent\width Or *dest\dstOffset\x>=*source\srcOffset\x+*source\extent\width : Continue : EndIf
+      If *source\srcOffset\y<*dest\dstOffset\y+*dest\extent\height And *dest\dstOffset\y<*source\srcOffset\y+*source\extent\height
+        ProcedureReturn 0
+      EndIf
+    Next
+  Next
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,buffer.i,count.i,*regions)
   Define src.i=avkImgSlot(srcImage),dst.i=avkImgSlot(dstImage),d.i=avkPoolDev[avkCmdPool[c]]
   Define *srcSub.VkImageSubresourceLayers,*dstSub.VkImageSubresourceLayers,*size.VkExtent3D
@@ -141,6 +161,9 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
       If avkMipTransferResolve(c,op)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     Next
   Next
+  If kind=#ANVIL_VK_MIP_IMAGE_COPY And srcImage=dstImage And count>1
+    If avkMipSameImageCopyDisjoint(*regions,count)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

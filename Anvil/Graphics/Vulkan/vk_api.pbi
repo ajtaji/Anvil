@@ -1248,11 +1248,15 @@ Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*
   EndIf
 EndProcedure
 
-Procedure.i avkUseOptimalBufferRegions(img.i,regionCount.i,*first.VkBufferImageCopy,upload.i)
-  If img=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+Procedure.i avkSingleSampleColorWord(img.i)
+  If img=0 Or avkImgSamples[img]<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn 0 : EndIf
   Define format.i=avkImgFormat[img]
-  If avkImageStorageTiling(img)<>#VK_IMAGE_TILING_OPTIMAL Or avkImgSamples[img]<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn 0 : EndIf
-  If avkImageAspect(format)<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageTexelBytes(format)<>4 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(avkImageAspect(format)=#VK_IMAGE_ASPECT_COLOR_BIT And avkImageTexelBytes(format)=4)
+EndProcedure
+
+Procedure.i avkUseOptimalBufferRegions(img.i,regionCount.i,*first.VkBufferImageCopy,upload.i)
+  If avkSingleSampleColorWord(img)=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+  If avkImageStorageTiling(img)<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn 0 : EndIf
 
   ; A whole level with a compatible buffer uses the existing TFU or DMA
   ; path. Other public Vulkan regions use the per-subresource recorder.
@@ -2012,6 +2016,20 @@ Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,
   AnvilVkCmdBlitImage(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,filter)
 EndProcedure
 
+Procedure.i avkUseOptimalImageRegions(src.i,dst.i,regionCount.i,*first.VkImageCopy)
+  If avkSingleSampleColorWord(src)=0 Or avkSingleSampleColorWord(dst)=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+  If avkImgType[src]<>#VK_IMAGE_TYPE_2D Or avkImgType[dst]<>#VK_IMAGE_TYPE_2D : ProcedureReturn 0 : EndIf
+  Define srcOptimal.i=Bool(avkImageStorageTiling(src)=#VK_IMAGE_TILING_OPTIMAL)
+  Define dstOptimal.i=Bool(avkImageStorageTiling(dst)=#VK_IMAGE_TILING_OPTIMAL)
+  If (srcOptimal | dstOptimal)=0 : ProcedureReturn 0 : EndIf
+
+  ; The whole-image hardware paths require a single compatible surface pair.
+  If regionCount>1 Or src=dst Or avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkImgLayers[src]>1 Or avkImgLayers[dst]>1 : ProcedureReturn 1 : EndIf
+  If avkImgFormat[src]<>avkImgFormat[dst] Or avkImgW[src]<>avkImgW[dst] Or avkImgH[src]<>avkImgH[dst] : ProcedureReturn 1 : EndIf
+  If *first\srcOffset\x Or *first\srcOffset\y Or *first\dstOffset\x Or *first\dstOffset\y Or *first\extent\width<>avkImgW[src] Or *first\extent\height<>avkImgH[src] : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(srcOptimal<>dstOptimal And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)=0)
+EndProcedure
+
 Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkImageCopy)
   Define c.i
   c = avkCmdSlot(commandBuffer)
@@ -2021,6 +2039,10 @@ Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage
   EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
+    ProcedureReturn
+  EndIf
+  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalImageRegions(avkImgSlot(srcImage),avkImgSlot(dstImage),regionCount,*pRegions)
+    avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcImageLayout,dstImage,dstImageLayout,0,regionCount,*pRegions)
     ProcedureReturn
   EndIf
   AnvilVkCmdCopyImage(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions)
