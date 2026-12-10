@@ -2056,7 +2056,7 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
   EndIf
   If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpColors[rp]\targets[0]\resolveAttachment>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   color=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\attachment*SizeOf(.i))
-  If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+(1-avkRpColors[rp]\targets[0]\attachment)*SizeOf(.i)) : EndIf
+  If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+avkRpDepthIndex[rp]*SizeOf(.i)) : EndIf
   If avkRpColors[rp]\targets[0]\resolveAttachment>=0 : resolve=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\resolveAttachment*SizeOf(.i)) : EndIf
   ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,resolve,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
 EndProcedure

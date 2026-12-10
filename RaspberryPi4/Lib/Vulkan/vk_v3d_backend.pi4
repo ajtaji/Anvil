@@ -201,7 +201,7 @@ Procedure.i avkBackendCaps()
   Define caps.i
   If avkV3dWindowBase <= 0 Or avkV3dWindowBytes <= 0 : ProcedureReturn 0 : EndIf
   If NeonHardwareReady() = 0 : ProcedureReturn 0 : EndIf
-  caps = #ANVIL_VK_CAP_COLOR_TARGET_PASS | #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS | #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
+  caps = #ANVIL_VK_CAP_DEPTH_ATTACHMENT_4X | #ANVIL_VK_CAP_COLOR_TARGET_PASS | #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS | #ANVIL_VK_CAP_FRACTIONAL_VIEWPORT | #ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE | #ANVIL_VK_CAP_VIEWPORT_OUTSIDE_FRAMEBUFFER | #ANVIL_VK_CAP_INDEX_UINT32_CORE_RANGE | #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET | #ANVIL_VK_CAP_VERTEX_ZERO_STRIDE | #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS | #ANVIL_VK_CAP_COLOR_ARRAY | #ANVIL_VK_CAP_COLOR_RESOLVE_4X | #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER | #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT | #ANVIL_VK_CAP_RASTERIZER_DISCARD | #ANVIL_VK_CAP_COLOR_WRITE_MASK | #ANVIL_VK_CAP_BLEND_EQUATION | #ANVIL_VK_CAP_DEPTH_BIAS | #ANVIL_VK_CAP_LINES | #ANVIL_VK_CAP_PRIMITIVE_RESTART | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_R32_INTEGER_TARGET | #ANVIL_VK_CAP_RGBA_COLOR_ATTACHMENT | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLIT_R32_SFLOAT | #ANVIL_VK_CAP_IMAGE_BLIT | #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES | #ANVIL_VK_CAP_COMPUTE | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT | #ANVIL_VK_CAP_TRIANGLE_FAN | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_VERTEX_COMPONENT_DEFAULTS | #ANVIL_VK_CAP_VERTEX_NORM8 | #ANVIL_VK_CAP_VERTEX_PACKED_NORM8 | #ANVIL_VK_CAP_VERTEX_NORM16 | #ANVIL_VK_CAP_VERTEX_FLOAT16
   CompilerIf #DSP_DMA_LINKED = 1
     ; A linked DMA driver is not an initialized DMA channel. Atlas prewarm
     ; selects the full-image TFU upload until DmaInit has actually succeeded.
@@ -454,8 +454,46 @@ Procedure.i avkV3dNativeDepthFormat(format.i)
   ProcedureReturn #V3D_OFMT_D16
 EndProcedure
 
-Procedure.i avkV3dBindDepth(*depth.AnvilVkBackendDepthTarget)
-  ProcedureReturn V3dRenderDepthStencil(*depth\base,*depth\bytes,*depth\pitch,avkV3dNativeDepthFormat(*depth\format),*depth\load | (*depth\stencilLoad<<1),*depth\store | (*depth\stencilStore<<1),*depth\clearBits,*depth\stencilClear)
+Procedure.i avkV3dDepthSpan(*depth.AnvilVkBackendDepthTarget,w.i,h.i,samples.i)
+  Define scale.i=1
+  If samples=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
+  If *depth\base<avkV3dWindowBase Or *depth\bytes<1 Or *depth\bytes>avkV3dWindowBytes : ProcedureReturn 0 : EndIf
+  If *depth\base-avkV3dWindowBase>avkV3dWindowBytes-*depth\bytes : ProcedureReturn 0 : EndIf
+  ProcedureReturn V3dDepthStencilSpan(w*scale,h*scale,*depth\base,*depth\bytes,*depth\pitch,avkV3dNativeDepthFormat(*depth\format),*depth\load | (*depth\stencilLoad<<1),*depth\store | (*depth\stencilStore<<1))
+EndProcedure
+
+Procedure avkV3dWritePackedDepthRect(base.i,pitch.i,w.i,h.i,mask.i,bits.i)
+  Define length.i=(h-1)*pitch+4*w, x.i,y.i,addr.i
+  V3dCacheRange(base,length)
+  For y=0 To h-1
+    addr=base+y*pitch
+    For x=0 To w-1
+      PokeL(addr,(PeekL(addr) & (~mask)) | bits) : addr=addr+4
+    Next
+  Next
+  V3dCacheRange(base,length)
+EndProcedure
+
+Procedure.i avkV3dBindDepth(*depth.AnvilVkBackendDepthTarget,w.i,h.i,samples.i)
+  Define format.i=avkV3dNativeDepthFormat(*depth\format)
+  Define load.i=*depth\load | (*depth\stencilLoad<<1), store.i=*depth\store | (*depth\stencilStore<<1)
+  Define both.i=#V3D_DEPTH_ASPECT | #V3D_STENCIL_ASPECT
+  If format=#V3D_OFMT_D24S8
+    ; A mixed packed load and clear needs an explicit clear of the other
+    ; aspect before the combined tile load (V3D GFXH-1461).
+    If load And load<>both
+      Define scale.i=1
+      If samples=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
+      If load=#V3D_DEPTH_ASPECT
+        avkV3dWritePackedDepthRect(*depth\base,*depth\pitch,w*scale,h*scale,$FF,*depth\stencilClear & $FF)
+      Else
+        avkV3dWritePackedDepthRect(*depth\base,*depth\pitch,w*scale,h*scale,$FFFFFF00,avkUnormFromF32Bits(avkU32(@*depth\clearBits),$FFFFFF)<<8)
+      EndIf
+      load=both
+    EndIf
+    If samples=#VK_SAMPLE_COUNT_4_BIT And store : store=both : EndIf
+  EndIf
+  ProcedureReturn V3dRenderDepthStencil(*depth\base,*depth\bytes,*depth\pitch,format,load,store,*depth\clearBits,*depth\stencilClear)
 EndProcedure
 
 ; Run the clear. The engine's previous target is saved and restored even
@@ -464,7 +502,11 @@ EndProcedure
 Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVkBackendTargetLayout)
   Define strideOrHeight.i = pitch
   Define plan.AvkV3dTexturePlan
-  Define rc.i
+  Define rc.i, *depth.AnvilVkBackendDepthTarget=*target\depth, depthSpan.i
+  If *depth
+    depthSpan=avkV3dDepthSpan(*depth,w,h,*target\samples)
+    If depthSpan=0 Or (base<*depth\base+depthSpan And *depth\base<base+bytes) : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+  EndIf
   If *target\swapRedBlue < 0 Or *target\swapRedBlue > 1 : ProcedureReturn #NEON_ERR_ARGS : EndIf
   If *target\memoryFormat <> #V3D_MEMFMT_RASTER
     If *target\memoryFormat <> #V3D_MEMFMT_UIF_NO_XOR : ProcedureReturn #NEON_ERR_ARGS : EndIf
@@ -496,7 +538,7 @@ Procedure.i avkV3dBindTarget(base.i, bytes.i, w.i, h.i, pitch.i, *target.AnvilVk
     If V3dRenderTarget(base,bytes,*target\memoryFormat,strideOrHeight,*target\swapRedBlue) <> #V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
   EndIf
   If *target\depth
-    If avkV3dBindDepth(*target\depth)<>#V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
+    If avkV3dBindDepth(*target\depth,w,h,*target\samples)<>#V3D_OK : ProcedureReturn #NEON_ERR_SURFACE : EndIf
   EndIf
   ProcedureReturn #NEON_OK
 EndProcedure
@@ -603,9 +645,7 @@ Procedure.i avkV3dPrepareColorPass(*pass.AnvilVkBackendColorPass,*targets.V3dCol
   If V3dColorTargetsValidate(w,h,msaa,count,*targets)<>#V3D_OK : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   Define *depth.AnvilVkBackendDepthTarget=*pass\depth, span.i
   If *depth
-    If msaa Or *depth\base<avkV3dWindowBase Or *depth\bytes>avkV3dWindowBytes : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    If (*depth\base-avkV3dWindowBase)>(avkV3dWindowBytes-*depth\bytes) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    span=V3dDepthStencilSpan(w,h,*depth\base,*depth\bytes,*depth\pitch,avkV3dNativeDepthFormat(*depth\format),*depth\load | (*depth\stencilLoad<<1),*depth\store | (*depth\stencilStore<<1))
+    span=avkV3dDepthSpan(*depth,w,h,*pass\samples)
     If span=0 Or V3dColorTargetsOverlap(*targets,count,*depth\base,span) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   EndIf
   ProcedureReturn #VK_SUCCESS
@@ -620,7 +660,7 @@ EndProcedure
 Procedure.i avkV3dColorPassBegin(*pass.AnvilVkBackendColorPass,*targets.V3dColorTarget)
   Define rc.i
   rc=V3dRenderBeginColorTargets(*pass\width,*pass\height,Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),*pass\count,*targets)
-  If rc=#V3D_OK And *pass\depth : rc=avkV3dBindDepth(*pass\depth) : EndIf
+  If rc=#V3D_OK And *pass\depth : rc=avkV3dBindDepth(*pass\depth,*pass\width,*pass\height,*pass\samples) : EndIf
   If rc=#V3D_OK : rc=V3dRenderPool(neon_talloc,neon_tallocBytes,neon_tstate,neon_tstateBytes) : EndIf
   If rc=#V3D_OK : rc=V3dRclBuild(neon_tilelist,neon_tilelistBytes,neon_rcl,neon_rclBytes) : EndIf
   If rc=#V3D_OK : rc=V3dBclBegin(neon_bcl,gNeonBclBytes) : EndIf
@@ -1593,10 +1633,7 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
     If *d\kind=#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT
       Define *depth.AnvilVkBackendDepthTarget=*d\targetLayout\depth
       If *depth=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      Define texelBytes.i=2
-      If avkPackedDepthFormat(*depth\format) : texelBytes=4 : EndIf
-      If *depth\pitch<*d\width*texelBytes Or (*depth\pitch & 15) Or (*depth\base & 15) Or *depth\pitch>$FFFFF Or *depth\bytes<*depth\pitch * *d\height : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      If *depth\base<avkV3dWindowBase Or *depth\bytes>avkV3dWindowBytes Or *depth\base-avkV3dWindowBase>avkV3dWindowBytes-*depth\bytes : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      If avkV3dDepthSpan(*depth,*d\width,*d\height,*d\targetLayout\samples)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     ElseIf (*d\width % 2) <> 0 Or (*d\height % 2) <> 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
     EndIf
     If *d\clearRectX < 0 Or *d\clearRectY < 0 Or *d\clearRectW < 1 Or *d\clearRectH < 1 Or *d\clearRectW > *d\width Or *d\clearRectH > *d\height Or *d\clearRectX > *d\width - *d\clearRectW Or *d\clearRectY > *d\height - *d\clearRectH
@@ -2723,33 +2760,29 @@ EndProcedure
 
 Procedure avkV3dWriteDepthRect(*draw.AnvilVkBackendDraw)
   Define *depth.AnvilVkBackendDepthTarget=*draw\targetLayout\depth
+  Define scale.i=1
+  If *draw\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
+  Define rectX.i=*draw\clearRectX*scale,rectY.i=*draw\clearRectY*scale
+  Define rectW.i=*draw\clearRectW*scale,rectH.i=*draw\clearRectH*scale
   If avkPackedDepthFormat(*depth\format)
-    Define bits.i, mask.i, x.i, y.i, addr.i
+    Define bits.i, mask.i
     If *draw\clearRectAspects & #VK_IMAGE_ASPECT_DEPTH_BIT
       mask=$FFFFFF00 : bits=avkUnormFromF32Bits(*draw\clearRectBgra,$FFFFFF)<<8
     EndIf
     If *draw\clearRectAspects & #VK_IMAGE_ASPECT_STENCIL_BIT
       mask=mask | 255 : bits=bits | (*draw\clearRectStencil & 255)
     EndIf
-    Define base.i=*depth\base+*draw\clearRectY * *depth\pitch+4 * *draw\clearRectX
-    Define length.i=(*draw\clearRectH-1)* *depth\pitch+4 * *draw\clearRectW
-    V3dCacheRange(base,length)
-    For y=0 To *draw\clearRectH-1
-      addr=base+y * *depth\pitch
-      For x=0 To *draw\clearRectW-1
-        PokeL(addr,(PeekL(addr) & (~mask)) | bits) : addr=addr+4
-      Next
-    Next
-    V3dCacheRange(base,length)
+    Define base.i=*depth\base+rectY * *depth\pitch+4 * rectX
+    avkV3dWritePackedDepthRect(base,*depth\pitch,rectW,rectH,mask,bits)
     ProcedureReturn
   EndIf
   Define value.i=avkUnormFromF32Bits(*draw\clearRectBgra,65535)
   Define pair.i=value | (value<<16), pattern.i=pair | (pair<<32)
-  Define first.i=*depth\base+*draw\clearRectY * *depth\pitch+2 * *draw\clearRectX
-  Define bytes.i=2 * *draw\clearRectW, span.i=(*draw\clearRectH-1) * *depth\pitch+bytes
+  Define first.i=*depth\base+rectY * *depth\pitch+2 * rectX
+  Define bytes.i=2 * rectW, span.i=(rectH-1) * *depth\pitch+bytes
   Define row.i,at.i,stop.i
   V3dCacheRange(first,span)
-  For row=0 To *draw\clearRectH-1
+  For row=0 To rectH-1
     at=first+row * *depth\pitch : stop=at+bytes
     While at<stop And (at & 7) : PokeW(at,value) : at=at+2 : Wend
     While at+8<=stop : PokeI(at,pattern) : at=at+8 : Wend
@@ -2781,6 +2814,7 @@ EndProcedure
 Procedure.i avkV3dClearColorInPass(*pass.AnvilVkBackendColorPass,*clear.AnvilVkBackendDraw,validateOnly.i)
   Define target.i=*clear\clearRectColorAttachment
   If target<0 Or target>=*pass\count : ProcedureReturn avkBackendRefuseBeforeLaunch(#ANVIL_VK_ERR_ARGS) : EndIf
+  If *pass\samples<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
   Define *surface.AnvilVkBackendColorSurface=@*pass\targets[target]\color
   Define rect.AnvilVkBackendDraw, run.AnvilVkBackendDrawList
   rect\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
@@ -2807,7 +2841,6 @@ Procedure.i avkBackendSubmitDraw(*payload)
   Next
   If splitAtClear=0 : ProcedureReturn avkV3dSubmitDrawRun(*list,0,0,0) : EndIf
   If *colorPass
-    If *colorPass\samples<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
     rc=avkBackendColorPassValidate(*colorPass)
     If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
   EndIf

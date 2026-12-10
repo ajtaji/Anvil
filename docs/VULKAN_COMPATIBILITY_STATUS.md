@@ -7,11 +7,18 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 Vulkan four-sample depth and stencil attachments
+
+D16, D24/S8 and X8/D24 optimal attachment images now support 4× render
+passes, including depth-only passes and ordered depth rectangles. Mixed
+packed clears and loads preserve the other aspect. Stock CTS 1.1.3.0
+passed its three 4× depth and stencil raster sample cases on the Pi 4.
+[Physical evidence](evidence/pi4-vulkan-msaa-depth-20261209/)
+
 ## Pi 4 native four-sample depth and stencil storage
 
 On the Pi 4, native V3D cleared, loaded and stored D16 and combined D24/S8
 raster surfaces at four samples and repeated the one-sample controls.
-Vulkan 4× depth/stencil activation and mixed packed-aspect clears are open.
 [Physical evidence](evidence/pi4-native-msaa-depth-20261209/)
 
 ## Pi 4 ordered clears and depth/stencil with four attachments

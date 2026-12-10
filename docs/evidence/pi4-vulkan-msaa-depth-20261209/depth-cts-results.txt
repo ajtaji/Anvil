@@ -1,0 +1,3 @@
+dEQP-VK.pipeline.multisample.raster_samples.samples_4.depth  Pass
+dEQP-VK.pipeline.multisample.raster_samples.samples_4.stencil  Pass
+dEQP-VK.pipeline.multisample.raster_samples.samples_4.depth_stencil  Pass

@@ -632,6 +632,11 @@ Procedure.i avkImageLayerLimit(format.i,usage.i)
 EndProcedure
 
 Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
+  If tiling=#VK_IMAGE_TILING_OPTIMAL And usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+    If (usage & (~(#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))=0 And (avkBackendCaps() & #ANVIL_VK_CAP_DEPTH_ATTACHMENT_4X)
+      If format=#VK_FORMAT_D16_UNORM Or avkPackedDepthFormat(format) : ProcedureReturn #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT : EndIf
+    EndIf
+  EndIf
   If tiling=#VK_IMAGE_TILING_OPTIMAL And usage And (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))=0
     If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
       format=avkImageStorageFormat(format)
