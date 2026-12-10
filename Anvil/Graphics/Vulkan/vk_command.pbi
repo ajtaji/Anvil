@@ -2637,6 +2637,65 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
   avkOpColor[o] = 0
 EndProcedure
 
+; Each threshold is the least binary32 value at or above the sRGB decoding
+; of (code + 0.5)/255. Search in linear light to round to the nearest code.
+DataSection
+avkSrgbThresholds:
+  Data.l $391F22B4,$39EEB40E,$3A46EB61,$3A8B3E5E,$3AB3070B,$3ADACFB8,$3B014C33,$3B153089
+  Data.l $3B2914DF,$3B3CF936,$3B50F2D1,$3B65FB9B,$3B7C3403,$3B89D060,$3B962333,$3BA314BD
+  Data.l $3BB0A731,$3BBEDCB7,$3BCDB76D,$3BDD3967,$3BED64AF,$3BFE3B46,$3C07DF91,$3C10F91B
+  Data.l $3C1A6B32,$3C2436C8,$3C2E5CC7,$3C38DE1A,$3C43BBA4,$3C4EF648,$3C5A8EE4,$3C668654
+  Data.l $3C72DD71,$3C7F950F,$3C865702,$3C8D148F,$3C940396,$3C9B247C,$3CA277A6,$3CA9FD78
+  Data.l $3CB1B653,$3CB9A298,$3CC1C2A9,$3CCA16E3,$3CD29FA4,$3CDB5D4B,$3CE45032,$3CED78B5
+  Data.l $3CF6D72E,$3D0035FC,$3D051BB4,$3D0A1CEC,$3D0F39D0,$3D14728A,$3D19C745,$3D1F382C
+  Data.l $3D24C567,$3D2A6F22,$3D303584,$3D3618B7,$3D3C18E4,$3D423632,$3D4870CA,$3D4EC8D2
+  Data.l $3D553E73,$3D5BD1D3,$3D628318,$3D69526A,$3D703FEE,$3D774BCA,$3D7E7624,$3D82DF90
+  Data.l $3D869372,$3D8A56CB,$3D8E29AB,$3D920C27,$3D95FE4F,$3D9A0035,$3D9E11EC,$3DA23384
+  Data.l $3DA66510,$3DAAA6A0,$3DAEF847,$3DB35A15,$3DB7CC1B,$3DBC4E6B,$3DC0E114,$3DC58429
+  Data.l $3DCA37B9,$3DCEFBD6,$3DD3D08F,$3DD8B5F5,$3DDDAC19,$3DE2B30A,$3DE7CAD9,$3DECF395
+  Data.l $3DF22D50,$3DF77817,$3DFCD3FC,$3E012087,$3E03DFAE,$3E06A77B,$3E0977F6,$3E0C5126
+  Data.l $3E0F3314,$3E121DC5,$3E151143,$3E180D95,$3E1B12C2,$3E1E20D1,$3E2137CB,$3E2457B6
+  Data.l $3E278099,$3E2AB27D,$3E2DED68,$3E313161,$3E347E70,$3E37D49C,$3E3B33EC,$3E3E9C67
+  Data.l $3E420E15,$3E4588FB,$3E490D22,$3E4C9A90,$3E50314C,$3E53D15D,$3E577ACA,$3E5B2D9A
+  Data.l $3E5EE9D4,$3E62AF7E,$3E667E9F,$3E6A573E,$3E6E3962,$3E722511,$3E761A52,$3E7A192C
+  Data.l $3E7E21A5,$3E8119E2,$3E8327C7,$3E853A86,$3E875222,$3E896E9D,$3E8B8FFC,$3E8DB641
+  Data.l $3E8FE170,$3E92118B,$3E944696,$3E968095,$3E98BF89,$3E9B0377,$3E9D4C62,$3E9F9A4C
+  Data.l $3EA1ED38,$3EA4452B,$3EA6A226,$3EA9042E,$3EAB6B44,$3EADD76D,$3EB048AA,$3EB2BF00
+  Data.l $3EB53A71,$3EB7BB00,$3EBA40B1,$3EBCCB85,$3EBF5B81,$3EC1F0A7,$3EC48AF9,$3EC72A7C
+  Data.l $3EC9CF32,$3ECC791E,$3ECF2842,$3ED1DCA2,$3ED49641,$3ED75521,$3EDA1946,$3EDCE2B2
+  Data.l $3EDFB168,$3EE2856A,$3EE55EBD,$3EE83D63,$3EEB215D,$3EEE0AB1,$3EF0F95F,$3EF3ED6B
+  Data.l $3EF6E6D8,$3EF9E5A8,$3EFCE9DE,$3EFFF37E,$3F018145,$3F030B82,$3F049877,$3F062827
+  Data.l $3F07BA92,$3F094FB9,$3F0AE79F,$3F0C8244,$3F0E1FAA,$3F0FBFD2,$3F1162BE,$3F13086E
+  Data.l $3F14B0E4,$3F165C22,$3F180A29,$3F19BAFA,$3F1B6E96,$3F1D24FF,$3F1EDE36,$3F209A3C
+  Data.l $3F225913,$3F241ABC,$3F25DF38,$3F27A689,$3F2970AF,$3F2B3DAD,$3F2D0D83,$3F2EE032
+  Data.l $3F30B5BD,$3F328E24,$3F346968,$3F36478B,$3F38288F,$3F3A0C73,$3F3BF33A,$3F3DDCE5
+  Data.l $3F3FC975,$3F41B8EB,$3F43AB48,$3F45A08F,$3F4798BF,$3F4993DB,$3F4B91E3,$3F4D92D8
+  Data.l $3F4F96BD,$3F519D92,$3F53A758,$3F55B411,$3F57C3BE,$3F59D65F,$3F5BEBF7,$3F5E0486
+  Data.l $3F60200E,$3F623E90,$3F64600C,$3F668485,$3F68ABFB,$3F6AD670,$3F6D03E5,$3F6F345A
+  Data.l $3F7167D2,$3F739E4D,$3F75D7CC,$3F781451,$3F7A53DD,$3F7C9671,$3F7EDC0E
+EndDataSection
+
+Procedure.i avkSrgbFromF32Bits(bits.i)
+  If (bits & $80000000) Or bits>$7F800000 : ProcedureReturn 0 : EndIf
+  Define first.i=0,last.i=255,middle.i
+  While first<last
+    middle=(first+last)/2
+    If bits<avkU32(?avkSrgbThresholds+4*middle)
+      last=middle
+    Else
+      first=middle+1
+    EndIf
+  Wend
+  ProcedureReturn first
+EndProcedure
+
+Procedure.i avkSrgbClearWord(format.i,*color)
+  Define r.i=avkSrgbFromF32Bits(avkU32(*color)),b.i=avkSrgbFromF32Bits(avkU32(*color+8))
+  Define g.i=avkSrgbFromF32Bits(avkU32(*color+4)),a.i=avkUnorm8FromF32Bits(avkU32(*color+12))
+  If format=#VK_FORMAT_B8G8R8A8_SRGB : Swap r,b : EndIf
+  ProcedureReturn r | (g<<8) | (b<<16) | (a<<24)
+EndProcedure
+
 Procedure.i avkSnorm8FromF32Bits(bits.i)
   Define magnitude.i=avkUnormFromF32Bits(bits & $7FFFFFFF,127)
   If bits & $80000000 : magnitude=-magnitude : EndIf
@@ -2713,7 +2772,9 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage requires a color format.")
     ProcedureReturn
   EndIf
-  If avkSmallColorTexelBytes(avkImgFormat[s])
+  If avkColorSrgb(avkImgFormat[s])
+    color=avkSrgbClearWord(avkImgFormat[s],*pColor)
+  ElseIf avkSmallColorTexelBytes(avkImgFormat[s])
     color=avkSmallColorFill(avkImgFormat[s],*pColor)
   ElseIf avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
     color=avkU32(*pColor)
@@ -2732,7 +2793,7 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
       color=(alpha<<24) | (red<<16) | (green<<8) | blue
     EndIf
   EndIf
-  If avkImgLevels[s]>1 Or avkSmallColorTexelBytes(avkImgFormat[s])
+  If avkImgLevels[s]>1 Or avkSmallColorTexelBytes(avkImgFormat[s]) Or avkColorSrgb(avkImgFormat[s])
     avkRecordMipClearRanges(c,image,s,imageLayout,color,rangeCount,*pRanges)
     ProcedureReturn
   EndIf

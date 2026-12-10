@@ -609,6 +609,10 @@ Procedure.i avkEtc2BlockBytes(format.i)
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i avkColorSrgb(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_R8G8B8A8_SRGB Or format=#VK_FORMAT_B8G8R8A8_SRGB Or format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32)
+EndProcedure
+
 Procedure.i avkSmallColorTexelBytes(format.i)
   Select format
     Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8_SNORM
@@ -634,6 +638,7 @@ EndProcedure
 
 ; Zero means the format uses its regular image transfer path.
 Procedure.i avkTiledTransferBytes(format.i)
+  If avkColorSrgb(format) : ProcedureReturn 4 : EndIf
   ProcedureReturn avkSmallColorTexelBytes(format) | avkEtc2BlockBytes(format)
 EndProcedure
 

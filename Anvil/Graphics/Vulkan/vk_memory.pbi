@@ -353,6 +353,7 @@ EndProcedure
 ; Keep the original VkFormat on the image for view and render pass matching.
 Procedure.i avkImageStorageFormat(format.i)
   If format = #VK_FORMAT_A8B8G8R8_UNORM_PACK32 : ProcedureReturn #VK_FORMAT_R8G8B8A8_UNORM : EndIf
+  If format = #VK_FORMAT_A8B8G8R8_SRGB_PACK32 : ProcedureReturn #VK_FORMAT_R8G8B8A8_SRGB : EndIf
   ; This depth format shares the UIF and TMU representation of R32F.
   If format = #VK_FORMAT_D32_SFLOAT : ProcedureReturn #VK_FORMAT_R32_SFLOAT : EndIf
   ProcedureReturn format
@@ -427,7 +428,7 @@ Procedure.i avkImageBlitFeatures(format.i)
   If (caps & #ANVIL_VK_CAP_IMAGE_BLIT)=0 : ProcedureReturn 0 : EndIf
   If avkTiledTransferBytes(format) And avkNativeTiledSamplingAvailable()
     Define features.i=#VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
-    If avkNarrowUnormComponents(format) : features=features | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
+    If avkNarrowUnormComponents(format) Or avkColorSrgb(format) : features=features | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
     ProcedureReturn features
   EndIf
   Select avkImageStorageFormat(format)

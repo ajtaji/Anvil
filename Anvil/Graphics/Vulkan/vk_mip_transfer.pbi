@@ -93,7 +93,11 @@ Procedure.i avkMipTransferRegions(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,d
     If dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   EndIf
   If kind=#ANVIL_VK_MIP_IMAGE_COPY
-    If srcBytes<>dstBytes : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If srcBytes<>dstBytes
+      If blockExtent<>1 Or avkImageTexelBytes(avkImgFormat[src])<>avkImageTexelBytes(avkImgFormat[dst])
+        ProcedureReturn #ANVIL_VK_ERR_ARGS
+      EndIf
+    EndIf
     If (avkImageAspect(avkImgFormat[src])<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[dst])<>#VK_IMAGE_ASPECT_COLOR_BIT) And avkImgFormat[src]<>avkImgFormat[dst]
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf

@@ -1558,11 +1558,12 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
     avkqPoke32(samplerBase + (k * 4), 0)
     k = k + 1
   Wend
-  Define textureAddress.i=(*sampled\base+textureOffset) & $FFFFFFFF,srgb.i=0
+  Define textureAddress.i=(*sampled\base+textureOffset) & $FFFFFFFF,srgb.i=avkColorSrgb(*sampled\format)
   Select *sampled\format
     Case #VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK,#VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK,#VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
-      textureAddress=textureAddress | 8 : srgb=1
+      srgb=1
   EndSelect
+  If srgb : textureAddress=textureAddress | 8 : EndIf
   avkqPoke32(textureBase+0,textureAddress)
   ; Image Width is 14 bits split across words 1 and 2: the low six
   ; bits occupy word1[31:26], while the remaining eight occupy word2[7:0].
@@ -1576,7 +1577,7 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
   ; 4,3,2,5. XYZW here is not an equivalent byte-order choice: silicon
   ; returns B,G,R,A to the shader and reverses red and blue.
   k = (4 << 4) | (4 << 12) | (3 << 15) | (2 << 18) | (5 << 21)
-  If *sampled\format = #VK_FORMAT_R8G8B8A8_UNORM
+  If *sampled\format = #VK_FORMAT_R8G8B8A8_UNORM Or *sampled\format=#VK_FORMAT_R8G8B8A8_SRGB Or *sampled\format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32
     k = (#V3D_TEXFMT_RGBA8 << 4) | (2 << 12) | (3 << 15) | (4 << 18) | (5 << 21)
   ElseIf avkPackedUfloat(*sampled\format)
     Define textureType.i=#V3D_TEXFMT_RGB9_E5

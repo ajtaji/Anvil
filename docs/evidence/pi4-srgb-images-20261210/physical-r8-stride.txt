@@ -1,0 +1,12 @@
+Physical Pi 4, signed RAM diagnostic, capture 372
+Stage SHA-256 4af56b3db1494edff129339a047892997ffaf582a740cfda9df1b2d75048783f, returned x0 0000000006800000
+
+PROOF destination 9 mip 0 filter 1 reversed 1 scalar 0 verified 4060 texels and padded buffer guards
+Anvil live query totals: 101 requests, 1 format queries
+Anvil allocation calls: 4 allocations, 4 frees
+Anvil sampler calls: 0 creates, 0 destroys
+Anvil buffer calls: 2 creates, 2 destroys, 2 requirements, 2 binds
+Anvil compute calls: 0 shader modules, 0 pipelines, 0 indirect commands, 1 submits, 1 fence waits
+Anvil image calls: 1 uploads, 1 blits, 1 blit regions, 1 readbacks
+Anvil board image totals: 1 uploads, 1 blits, 1 regions, 1 readbacks, 1 submits, 4 CSD completions
+Anvil mapping calls: 2 maps, 2 unmaps, 17 reads, 25 writes, 2 flushes, 1 invalidations

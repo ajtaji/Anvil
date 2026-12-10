@@ -1,0 +1,51 @@
+Physical Pi 4, signed RAM diagnostic, capture 370
+Stage SHA-256 df91641e4f94fa0487ade2502a37f2332650bfaa2cb66975d36e0aa1f863a4d5, returned x0 0000000006800000
+
+PROOF sRGB color format 43 sampled, linear filtered and blit source and destination
+PROOF native upload, image copy and readback preserved 16 bytes across 1 layer(s), with padding and guards intact
+PROOF format 43 filter 0 mip 0 trial 0 decoded 49860d40 in 256 pixels
+PROOF format 43 filter 0 mip 0 trial 1 decoded 49860d40 in 256 pixels
+PROOF format 43 filter 0 mip 0 blit decoded 49860d40 in 256 pixels
+PROOF format 43 mip 0 clear packed 80e100bc across 1 layer(s)
+PROOF sRGB color format 43 sampled, linear filtered and blit source and destination
+PROOF native upload, image copy and readback preserved 32 bytes across 2 layer(s), with padding and guards intact
+PROOF format 43 filter 1 mip 2 trial 0 decoded 49860d40 in 256 pixels
+PROOF format 43 filter 1 mip 2 trial 1 decoded 49860d40 in 256 pixels
+PROOF format 43 filter 1 mip 2 trial 2 decoded 6e444420 in 256 pixels
+PROOF format 43 filter 0 mip 2 blit decoded 49860d40 in 256 pixels
+PROOF format 43 mip 2 clear packed 80e100bc across 2 layer(s)
+PROOF sRGB color format 50 sampled, linear filtered and blit source and destination
+PROOF native upload, image copy and readback preserved 16 bytes across 1 layer(s), with padding and guards intact
+PROOF format 50 filter 0 mip 0 trial 0 decoded 49860d40 in 256 pixels
+PROOF format 50 filter 0 mip 0 trial 1 decoded 49860d40 in 256 pixels
+PROOF format 50 filter 0 mip 0 blit decoded 49860d40 in 256 pixels
+PROOF format 50 mip 0 clear packed 80bc00e1 across 1 layer(s)
+PROOF sRGB color format 50 sampled, linear filtered and blit source and destination
+PROOF native upload, image copy and readback preserved 32 bytes across 2 layer(s), with padding and guards intact
+PROOF format 50 filter 1 mip 2 trial 0 decoded 49860d40 in 256 pixels
+PROOF format 50 filter 1 mip 2 trial 1 decoded 49860d40 in 256 pixels
+PROOF format 50 filter 1 mip 2 trial 2 decoded 6e444420 in 256 pixels
+PROOF format 50 filter 0 mip 2 blit decoded 49860d40 in 256 pixels
+PROOF format 50 mip 2 clear packed 80bc00e1 across 2 layer(s)
+PROOF sRGB color format 57 sampled, linear filtered and blit source and destination
+PROOF native upload, image copy and readback preserved 16 bytes across 1 layer(s), with padding and guards intact
+PROOF format 57 filter 0 mip 0 trial 0 decoded 49860d40 in 256 pixels
+PROOF format 57 filter 0 mip 0 trial 1 decoded 49860d40 in 256 pixels
+PROOF format 57 filter 0 mip 0 blit decoded 49860d40 in 256 pixels
+PROOF format 57 mip 0 clear packed 80e100bc across 1 layer(s)
+PROOF sRGB color format 57 sampled, linear filtered and blit source and destination
+PROOF native upload, image copy and readback preserved 32 bytes across 2 layer(s), with padding and guards intact
+PROOF format 57 filter 1 mip 2 trial 0 decoded 49860d40 in 256 pixels
+PROOF format 57 filter 1 mip 2 trial 1 decoded 49860d40 in 256 pixels
+PROOF format 57 filter 1 mip 2 trial 2 decoded 6e444420 in 256 pixels
+PROOF format 57 filter 0 mip 2 blit decoded 49860d40 in 256 pixels
+PROOF format 57 mip 2 clear packed 80e100bc across 2 layer(s)
+Anvil live query totals: 1309 requests, 6 format queries
+Anvil allocation calls: 36 allocations, 36 frees
+Anvil sampler calls: 6 creates, 6 destroys
+Anvil buffer calls: 18 creates, 18 destroys, 18 requirements, 18 binds
+Anvil compute calls: 12 shader modules, 0 pipelines, 0 indirect commands, 39 submits, 39 fence waits
+Anvil graphics pipeline creation: 6 submitted, 6 successful
+Anvil image calls: 6 uploads, 6 blits, 6 blit regions, 33 readbacks
+Anvil board image totals: 6 uploads, 6 blits, 6 regions, 33 readbacks, 39 submits, 6 CSD completions
+Anvil mapping calls: 18 maps, 18 unmaps, 90 reads, 157 writes, 39 flushes, 33 invalidations

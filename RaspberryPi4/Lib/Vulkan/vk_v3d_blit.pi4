@@ -127,11 +127,12 @@ EndProcedure
 
 Procedure.i avkV3dBlitDestinationValid(*image.AnvilVkBlitImage)
   If avkPackedUfloat(*image\format) : ProcedureReturn 0 : EndIf
-  If avkTiledTransferBytes(*image\format) And avkNarrowUnormComponents(*image\format)=0 : ProcedureReturn 0 : EndIf
+  If avkTiledTransferBytes(*image\format) And avkNarrowUnormComponents(*image\format)=0 And avkColorSrgb(*image\format)=0 : ProcedureReturn 0 : EndIf
   ProcedureReturn avkV3dBlitImageValid(*image)
 EndProcedure
 
 Procedure.i avkV3dBlitRowBytes(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage)
+  If avkColorSrgb(*dst\format) : ProcedureReturn 8 : EndIf
   If avkNarrowUnormComponents(*dst\format) : ProcedureReturn 6 : EndIf
   If avkV3dCsdOverlap(*src\base,*src\bytes,*dst\base,*dst\bytes) : ProcedureReturn 4 : EndIf
   ProcedureReturn 0
@@ -152,12 +153,23 @@ Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResul
   Define components.i=avkNarrowUnormComponents(format)
   Define plane.i=*csd\outputBase,packed.i=plane+*csd\outputBytes
   Define swizzles.i=avkU32(texture+12)
-  Define c.i,part.i,maximum.i,shift.i,rc.i,i.i,addr.i
-  For i=0 To count-1 : PokeU(packed+2*i,0) : Next
+  Define srgb.i=avkColorSrgb(format),bytes.i=2
+  Define c.i,part.i,maximum.i,shift.i,rc.i,i.i,addr.i,bits.i
+  If srgb
+    bytes=4
+    For i=0 To count-1 : PokeL(packed+4*i,0) : Next
+  Else
+    For i=0 To count-1 : PokeU(packed+2*i,0) : Next
+  EndIf
   For c=0 To 3
-    part=(components>>(8*c)) & 255
-    If part=0 : Continue : EndIf
-    maximum=(1<<(part & 15))-1 : shift=part>>4
+    If srgb
+      shift=8*c
+      If format=#VK_FORMAT_B8G8R8A8_SRGB And c<3 : shift=8*(2-c) : EndIf
+    Else
+      part=(components>>(8*c)) & 255
+      If part=0 : Continue : EndIf
+      maximum=(1<<(part & 15))-1 : shift=part>>4
+    EndIf
     avkqPoke32(texture+12,(swizzles & (~$7000)) | (((swizzles>>(12+3*c)) & 7)<<12))
     V3dCacheRange(texture,32)
     rc=AnvilVkV3dCsdConfigure(*csd,*result)
@@ -165,8 +177,13 @@ Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResul
     rc=AnvilVkV3dCsdSubmit(*result)
     If rc<>#V3D_OK : ProcedureReturn rc : EndIf
     For i=0 To count-1
-      addr=packed+2*i
-      PokeU(addr,PeekU(addr) | (avkUnormFromF32Bits(avkU32(plane+4*i),maximum)<<shift))
+      addr=packed+bytes*i : bits=avkU32(plane+4*i)
+      If srgb
+        If c<3 : bits=avkSrgbFromF32Bits(bits) : Else : bits=avkUnorm8FromF32Bits(bits) : EndIf
+        PokeL(addr,PeekL(addr) | (bits<<shift))
+      Else
+        PokeU(addr,PeekU(addr) | (avkUnormFromF32Bits(bits,maximum)<<shift))
+      EndIf
     Next
   Next
   avkqPoke32(texture+12,swizzles)
@@ -201,10 +218,12 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   If avkV3dBlitImageValid(*src)=0 Or avkV3dBlitDestinationValid(*dst)=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If *src\format=#VK_FORMAT_R32_SFLOAT And filter=#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If filter<>#VK_FILTER_NEAREST And filter<>#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
-  Define narrow.i=Bool(avkNarrowUnormComponents(*dst\format)),destFormat.i=*dst\format
+  Define packBytes.i=avkSmallColorTexelBytes(*dst\format),destFormat.i=*dst\format
+  If avkNarrowUnormComponents(*dst\format)=0 : packBytes=0 : EndIf
+  If avkColorSrgb(*dst\format) : packBytes=4 : EndIf
   Define workBytes.i=avkV3dBlitScratchBytes(*src,*dst),rowBytes.i=avkV3dBlitRowBytes(*src,*dst)
   needed=workBytes+*dst\width*#AVK_V3D_BLIT_ROWS*rowBytes
-  If narrow : destFormat=#VK_FORMAT_R32_SFLOAT : EndIf
+  If packBytes : destFormat=#VK_FORMAT_R32_SFLOAT : EndIf
   If (scratch & 4095) Or scratchBytes<needed Or avkV3dCsdInside(scratch,scratchBytes)=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If avkV3dCsdOverlap(scratch,scratchBytes,*src\base,*src\bytes) Or avkV3dCsdOverlap(scratch,scratchBytes,*dst\base,*dst\bytes) : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   For i=0 To 1
@@ -282,15 +301,15 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
       V3dCacheRange(yTable+16*firstRow,16*rows)
     EndIf
     avkqPoke32(uniforms+28,firstRow) : csd\groupsX=rows*(stride/16)
-    If narrow
+    If packBytes
       rc=avkV3dPackBlitRows(@csd,*result,*dst\format,texture,width*rows)
     Else
       rc=AnvilVkV3dCsdConfigure(@csd,*result)
       If rc=#V3D_OK : rc=AnvilVkV3dCsdSubmit(*result) : EndIf
     EndIf
     If rc<>#V3D_OK : ProcedureReturn rc : EndIf
-    If narrow
-      avkV3dCommitBlitRows(*dst,csd\outputBase+csd\outputBytes,left,top+firstRow,width,rows,avkSmallColorTexelBytes(*dst\format),2)
+    If packBytes
+      avkV3dCommitBlitRows(*dst,csd\outputBase+csd\outputBytes,left,top+firstRow,width,rows,packBytes,rowBytes-4)
     ElseIf rowBytes
       avkV3dCommitBlitRows(*dst,csd\outputBase,left,top+firstRow,width,rows,4,4)
     EndIf
