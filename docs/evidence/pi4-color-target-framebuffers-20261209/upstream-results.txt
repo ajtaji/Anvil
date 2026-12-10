@@ -1,0 +1,5 @@
+Physical Raspberry Pi 4, build 547, capture 72
+Signed PMFBOOT SHA-256 819442c41ebdebf960a195a9a9f3e4db72961b8ebfa8990b2370511cdf283ec4
+Test case 'dEQP-VK.renderpass.suballocation.multisample_resolve.r8g8b8a8_unorm.samples_4'..
+Anvil CTS transport: unsupported pipeline layout
+Anvil V3D frame completions: 0 bin, 0 render

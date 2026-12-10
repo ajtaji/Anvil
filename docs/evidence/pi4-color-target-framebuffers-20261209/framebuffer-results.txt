@@ -1,0 +1,8 @@
+Physical Raspberry Pi 4, build 547, capture 71
+Signed PMFBOOT SHA-256 819442c41ebdebf960a195a9a9f3e4db72961b8ebfa8990b2370511cdf283ec4
+PROOF four color targets and four resolves created with permuted indices and mixed formats
+PROOF eight framebuffer views matched their roles, and wrong-sample and stale views were refused
+PROOF multiple-target recording returned VK_ERROR_FEATURE_NOT_PRESENT before submission
+PROOF duplicate resolve indices, a bad layout and a bad sample count were refused
+PROOF two single-sampled color targets created without resolve references
+Anvil V3D frame completions: 0 bin, 0 render

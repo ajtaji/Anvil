@@ -64,6 +64,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 ; exactly on refuses the next honest use of it.
 #ANVIL_VK_MAX_LAYOUTS = 8
 #ANVIL_VK_MAX_RENDER_PASSES = 4
+#ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_MAX_IMAGE_VIEWS = 4 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
 #ANVIL_VK_MAX_FRAMEBUFFERS = 4 + #ANVIL_VK_RENDER_TARGET_SLOTS
 ; Chrome keeps three ordinary pipelines and lazily adds indexed outline/fill.
@@ -131,6 +132,7 @@ Global Dim avkRpFormat.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 ; between compatible passes. Dependencies are retained in declaration order.
 #ANVIL_VK_MAX_SUBPASS_DEPENDENCIES = 32
 Structure AvkRenderPassSignature
+  colorTargetCount.i
   samples.i
   depthFormat.i
   depthFlags.i
@@ -149,12 +151,17 @@ Structure AvkRenderPassColorAttachment Align #PB_Structure_AlignC
   initialLayout.i
   finalLayout.i
   loadOp.i
+  storeOp.i
+  format.i
   resolveAttachment.i
   resolveInitialLayout.i
   resolveFinalLayout.i
   resolveClear.a
 EndStructure
-Global Dim avkRpColor.AvkRenderPassColorAttachment[#ANVIL_VK_MAX_RENDER_PASSES + 1]
+Structure AvkRenderPassColors Align #PB_Structure_AlignC
+  targets.AvkRenderPassColorAttachment[#ANVIL_VK_MAX_COLOR_TARGETS]
+EndStructure
+Global Dim avkRpColors.AvkRenderPassColors[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpDepthLoad.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpDepthStore.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
 Global Dim avkRpStencilLoad.i[#ANVIL_VK_MAX_RENDER_PASSES + 1]
@@ -193,6 +200,11 @@ EndStructure
 Global Dim avkSampAddress.AnvilVkSamplerAddress[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampInFlight.l[#ANVIL_VK_MAX_SAMPLERS + 1]
 
+Structure AvkFramebufferColorViews Align #PB_Structure_AlignC
+  color.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  resolve.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+EndStructure
+Global Dim avkFbColorViews.AvkFramebufferColorViews[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbLive.a[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbGen.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
 Global Dim avkFbDev.i[#ANVIL_VK_MAX_FRAMEBUFFERS + 1]
@@ -1578,6 +1590,7 @@ EndProcedure
 ;  RENDER PASS
 ; ======================================================================
 Procedure avkRenderPassSignatureCopy(*dst.AvkRenderPassSignature, *src.AvkRenderPassSignature)
+  *dst\colorTargetCount = *src\colorTargetCount
   *dst\samples = *src\samples
   *dst\depthFormat = *src\depthFormat
   *dst\depthFlags = *src\depthFlags
@@ -1591,7 +1604,7 @@ EndProcedure
 
 Procedure.i avkRenderPassSignatureEqual(*a.AvkRenderPassSignature, *b.AvkRenderPassSignature)
   Define i.i
-  If *a\subpassCount<>*b\subpassCount Or *a\dependencyCount<>*b\dependencyCount : ProcedureReturn 0 : EndIf
+  If *a\colorTargetCount<>*b\colorTargetCount Or *a\subpassCount<>*b\subpassCount Or *a\dependencyCount<>*b\dependencyCount : ProcedureReturn 0 : EndIf
   For i=0 To *a\dependencyCount*7-1
     If *a\dependencies[i]<>*b\dependencies[i] : ProcedureReturn 0 : EndIf
   Next
@@ -1612,6 +1625,81 @@ Procedure.i avkResolveAttachmentLayout(layout.i)
       ProcedureReturn 1
   EndSelect
   ProcedureReturn 0
+EndProcedure
+
+Procedure.i avkValidateRenderColor(*att.VkAttachmentDescription,*resolve.VkAttachmentDescription,hasDepth.i)
+  If *resolve
+    If *att\samples<>#VK_SAMPLE_COUNT_4_BIT Or *att\format<>*resolve\format : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  EndIf
+  If avkColorAttachmentFormat(*att\format & $FFFFFFFF) = 0
+    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected backend cannot render into this attachment format.")
+  EndIf
+  If *att\samples<>#VK_SAMPLE_COUNT_1_BIT
+    If hasDepth Or *att\samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(*att\format,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) & #VK_SAMPLE_COUNT_4_BIT)=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The attachment sample count is unavailable for this render pass.")
+    EndIf
+  EndIf
+  Select avkU32(@*att\loadOp)
+    Case #VK_ATTACHMENT_LOAD_OP_CLEAR, #VK_ATTACHMENT_LOAD_OP_DONT_CARE
+      ; An unspecified initial color can use the tile clear path.
+    Case #VK_ATTACHMENT_LOAD_OP_LOAD
+      If (avkBackendCaps() & #ANVIL_VK_CAP_ATTACHMENT_LOAD) = 0
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend cannot load a color attachment.")
+      EndIf
+    Default
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Unknown color attachment load operation.")
+  EndSelect
+  ; The backend may store the attachment when its final contents are unspecified.
+  If (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_STORE And (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_DONT_CARE
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The colour attachment requires a Vulkan 1.0 store operation.")
+  EndIf
+  If (*att\loadOp & $FFFFFFFF) = #VK_ATTACHMENT_LOAD_OP_LOAD
+    If (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass LOAD requires a defined supported initial image layout; discarded contents cannot be preserved.")
+    EndIf
+  ElseIf (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_UNDEFINED And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The color attachment initial layout must be UNDEFINED or a supported color image layout.")
+  EndIf
+  If (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass requires a supported final colour layout: GENERAL, TRANSFER_SRC_OPTIMAL or COLOR_ATTACHMENT_OPTIMAL. No render pass was created.")
+  EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure avkSnapshotRenderColor(*target.AvkRenderPassColorAttachment,index.i,*att.VkAttachmentDescription,resolveIndex.i,*resolve.VkAttachmentDescription)
+  *target\attachment=index : *target\resolveAttachment=resolveIndex
+  *target\format=avkU32(@*att\format)
+  *target\loadOp=avkU32(@*att\loadOp) : *target\storeOp=avkU32(@*att\storeOp)
+  *target\initialLayout=avkU32(@*att\initialLayout) : *target\finalLayout=avkU32(@*att\finalLayout)
+  *target\resolveClear=0
+  If *resolve
+    *target\resolveInitialLayout=avkU32(@*resolve\initialLayout) : *target\resolveFinalLayout=avkU32(@*resolve\finalLayout)
+    *target\resolveClear=Bool(*resolve\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR)
+  EndIf
+EndProcedure
+
+Procedure.i avkClaimRenderPass(deviceSlot.i)
+  Define s.i=1
+  While s<=#ANVIL_VK_MAX_RENDER_PASSES And avkRpLive[s] : s=s+1 : Wend
+  If s>#ANVIL_VK_MAX_RENDER_PASSES : ProcedureReturn 0 : EndIf
+  avkRpGen[s]=avkNextGen(avkRpGen[s]) : avkRpDev[s]=deviceSlot
+  avkRpSignature[s]\subpassCount=1 : avkRpSignature[s]\dependencyCount=0
+  avkRpLive[s]=1
+  ProcedureReturn s
+EndProcedure
+
+Procedure.i avkValidateRenderResolve(*resolve.VkAttachmentDescription)
+  If *resolve\samples<>#VK_SAMPLE_COUNT_1_BIT Or avkU32(@*resolve\loadOp)>#VK_ATTACHMENT_LOAD_OP_DONT_CARE Or avkU32(@*resolve\storeOp)>#VK_ATTACHMENT_STORE_OP_DONT_CARE
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  If *resolve\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD And *resolve\initialLayout=#VK_IMAGE_LAYOUT_UNDEFINED
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  If *resolve\initialLayout<>#VK_IMAGE_LAYOUT_UNDEFINED And avkResolveAttachmentLayout(*resolve\initialLayout)=0
+    ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
+  EndIf
+  If avkResolveAttachmentLayout(*resolve\finalLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentDescription, *sub.VkSubpassDescription, *out)
@@ -1645,16 +1733,8 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
     *resolve=*att+resolveIndex*SizeOf(VkAttachmentDescription)
-    If *resolve\samples<>#VK_SAMPLE_COUNT_1_BIT Or avkU32(@*resolve\loadOp)>#VK_ATTACHMENT_LOAD_OP_DONT_CARE Or avkU32(@*resolve\storeOp)>#VK_ATTACHMENT_STORE_OP_DONT_CARE
-      ProcedureReturn #ANVIL_VK_ERR_ARGS
-    EndIf
-    If *resolve\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD And *resolve\initialLayout=#VK_IMAGE_LAYOUT_UNDEFINED
-      ProcedureReturn #ANVIL_VK_ERR_ARGS
-    EndIf
-    If *resolve\initialLayout<>#VK_IMAGE_LAYOUT_UNDEFINED And avkResolveAttachmentLayout(*resolve\initialLayout)=0
-      ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
-    EndIf
-    If avkResolveAttachmentLayout(*resolve\finalLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+    Define resolveRc.i=avkValidateRenderResolve(*resolve)
+    If resolveRc<>#VK_SUCCESS : ProcedureReturn resolveRc : EndIf
   ElseIf count=2
     If *depthRef=0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
     depthIndex=avkU32(*depthRef)
@@ -1676,41 +1756,8 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   *att=*att+colorIndex*SizeOf(VkAttachmentDescription)
-  If *resolve
-    If *att\samples<>#VK_SAMPLE_COUNT_4_BIT Or *att\format<>*resolve\format : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  EndIf
-  If avkColorAttachmentFormat(*att\format & $FFFFFFFF) = 0
-    ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected backend cannot render into this attachment format.")
-  EndIf
-  If *att\samples<>#VK_SAMPLE_COUNT_1_BIT
-    If *depth Or *att\samples<>#VK_SAMPLE_COUNT_4_BIT Or (avkImageSampleCounts(*att\format,#VK_IMAGE_TILING_OPTIMAL,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) & #VK_SAMPLE_COUNT_4_BIT)=0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The attachment sample count is unavailable for this render pass.")
-    EndIf
-  EndIf
-  Select avkU32(@*att\loadOp)
-    Case #VK_ATTACHMENT_LOAD_OP_CLEAR, #VK_ATTACHMENT_LOAD_OP_DONT_CARE
-      ; An unspecified initial color can use the tile clear path.
-    Case #VK_ATTACHMENT_LOAD_OP_LOAD
-      If (avkBackendCaps() & #ANVIL_VK_CAP_ATTACHMENT_LOAD) = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend cannot load a color attachment.")
-      EndIf
-    Default
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Unknown color attachment load operation.")
-  EndSelect
-  ; The backend may store the attachment when its final contents are unspecified.
-  If (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_STORE And (*att\storeOp & $FFFFFFFF) <> #VK_ATTACHMENT_STORE_OP_DONT_CARE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The colour attachment requires a Vulkan 1.0 store operation.")
-  EndIf
-  If (*att\loadOp & $FFFFFFFF) = #VK_ATTACHMENT_LOAD_OP_LOAD
-    If (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass LOAD requires a defined supported initial image layout; discarded contents cannot be preserved.")
-    EndIf
-  ElseIf (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_UNDEFINED And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\initialLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "The color attachment initial layout must be UNDEFINED or a supported color image layout.")
-  EndIf
-  If (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_GENERAL And (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL And (*att\finalLayout & $FFFFFFFF) <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass requires a supported final colour layout: GENERAL, TRANSFER_SRC_OPTIMAL or COLOR_ATTACHMENT_OPTIMAL. No render pass was created.")
-  EndIf
+  Define rc.i=avkValidateRenderColor(*att,*resolve,Bool(*depth))
+  If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   If (*sub\pipelineBindPoint & $FFFFFFFF) <> #VK_PIPELINE_BIND_POINT_GRAPHICS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a subpass whose bind point is not VK_PIPELINE_BIND_POINT_GRAPHICS (Anvil code -20005, unsupported bind point); there is no compute pipeline in this implementation.")
   EndIf
@@ -1724,18 +1771,10 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
   If ref <> #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL And ref <> #VK_IMAGE_LAYOUT_GENERAL
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateRenderPass was given a colour attachment reference in a layout a colour attachment may not be used in (Anvil code -20001, wrong layout); the specification permits VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL and VK_IMAGE_LAYOUT_GENERAL here.")
   EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_RENDER_PASSES And avkRpLive[s] <> 0 : s = s + 1 : Wend
-  If s > #ANVIL_VK_MAX_RENDER_PASSES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  avkRpGen[s] = avkNextGen(avkRpGen[s])
-  avkRpLive[s] = 1
-  avkRpDev[s] = d
-  avkRpSignature[s]\subpassCount=1 : avkRpSignature[s]\dependencyCount=0
-  avkRpColor[s]\attachment=colorIndex : avkRpColor[s]\resolveAttachment=resolveIndex
-  If *resolve
-    avkRpColor[s]\resolveInitialLayout=*resolve\initialLayout : avkRpColor[s]\resolveFinalLayout=*resolve\finalLayout
-    avkRpColor[s]\resolveClear=Bool(*resolve\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR)
-  EndIf
+  s=avkClaimRenderPass(d)
+  If s=0 : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  avkRpSignature[s]\colorTargetCount=1
+  avkSnapshotRenderColor(@avkRpColors[s]\targets[0],colorIndex,*att,resolveIndex,*resolve)
   avkRpSignature[s]\depthFormat=0 : avkRpSignature[s]\depthFlags=0
   If *depth
     avkRpSignature[s]\depthFormat=*depth\format : avkRpSignature[s]\depthFlags=*depth\flags
@@ -1751,10 +1790,71 @@ Procedure.i avkRenderPassCreateAttachments(device.i, count.i, *att.VkAttachmentD
   avkRpSignature[s]\format = avkRpFormat[s]
   avkRpSignature[s]\attachmentFlags = *att\flags & $FFFFFFFF
   avkRpSignature[s]\subpassFlags = *sub\flags & $FFFFFFFF
-  avkRpColor[s]\finalLayout = *att\finalLayout & $FFFFFFFF
-  avkRpColor[s]\initialLayout = *att\initialLayout & $FFFFFFFF
-  avkRpColor[s]\loadOp = avkU32(@*att\loadOp)
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_RENDER_PASS, s, avkRpGen[s]))
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i avkRenderPassCreateColorTargets(device.i,count.i,*attachments.VkAttachmentDescription,*sub.VkSubpassDescription,*out)
+  Define d.i=avkDevSlot(device)
+  Define targetCount.i=avkU32(@*sub\colorAttachmentCount)
+  Define staged.AvkRenderPassColors
+  Define used.i,i.i,index.i,resolveIndex.i,samples.i,rc.i,s.i
+  Define *colorRef.VkAttachmentReference,*resolveRef.VkAttachmentReference,*depthRef.VkAttachmentReference=*sub\pDepthStencilAttachment
+  Define *color.VkAttachmentDescription,*resolve.VkAttachmentDescription
+  If d=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If (avkBackendCaps() & #ANVIL_VK_CAP_COLOR_TARGET_PASS)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If *out=0 Or *attachments=0 Or *sub\pColorAttachments=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *sub\pipelineBindPoint<>#VK_PIPELINE_BIND_POINT_GRAPHICS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *sub\inputAttachmentCount Or *sub\preserveAttachmentCount : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If *depthRef
+    If avkU32(*depthRef)<>$FFFFFFFF : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  EndIf
+  If targetCount<2 Or targetCount>#ANVIL_VK_MAX_COLOR_TARGETS Or count<targetCount Or count>2*targetCount
+    ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  For i=0 To targetCount-1
+    *colorRef=*sub\pColorAttachments+i*SizeOf(VkAttachmentReference)
+    index=avkU32(*colorRef)
+    If index=$FFFFFFFF : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If index>=count Or (used & (1<<index)) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *colorRef\layout<>#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL And *colorRef\layout<>#VK_IMAGE_LAYOUT_GENERAL
+      ProcedureReturn #ANVIL_VK_ERR_ARGS
+    EndIf
+    used=used | (1<<index)
+    *color=*attachments+index*SizeOf(VkAttachmentDescription)
+    If avkIntegerColorClass(*color\format) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    If i=0 : samples=*color\samples : EndIf
+    If *color\samples<>samples : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+
+    *resolve=0 : resolveIndex=-1
+    If *sub\pResolveAttachments
+      *resolveRef=*sub\pResolveAttachments+i*SizeOf(VkAttachmentReference)
+      If avkU32(*resolveRef)<>$FFFFFFFF
+        If *resolveRef\layout<>#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL And *resolveRef\layout<>#VK_IMAGE_LAYOUT_GENERAL
+          ProcedureReturn #ANVIL_VK_ERR_ARGS
+        EndIf
+        resolveIndex=avkU32(*resolveRef)
+        If resolveIndex>=count Or (used & (1<<resolveIndex)) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        used=used | (1<<resolveIndex)
+        *resolve=*attachments+resolveIndex*SizeOf(VkAttachmentDescription)
+        rc=avkValidateRenderResolve(*resolve)
+        If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+      EndIf
+    EndIf
+    rc=avkValidateRenderColor(*color,*resolve,0)
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+    avkSnapshotRenderColor(@staged\targets[i],index,*color,resolveIndex,*resolve)
+  Next
+  If used<>((1<<count)-1) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  s=avkClaimRenderPass(d)
+  If s=0 : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  avkRpSignature[s]\colorTargetCount=targetCount
+  avkCopyRecordedData(@avkRpColors[s],@staged,SizeOf(AvkRenderPassColors))
+  avkRpFormat[s]=staged\targets[0]\format
+  avkRpSignature[s]\format=avkRpFormat[s] : avkRpSignature[s]\samples=samples
+  avkRpSignature[s]\subpassFlags=avkU32(@*sub\flags)
+  avkRpSignature[s]\depthFormat=0 : avkRpSignature[s]\depthFlags=0 : avkRpSignature[s]\attachmentFlags=0
+  PokeI(*out,avkToken(#ANVIL_VK_TYPE_RENDER_PASS,s,avkRpGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -1780,7 +1880,7 @@ Procedure.i avkDepthOnlyRenderPassCreate(device.i,*depth.VkAttachmentDescription
   section\colorAttachmentCount=1 : section\pColorAttachments=@color : section\pDepthStencilAttachment=*sub\pDepthStencilAttachment
   rc=avkRenderPassCreateAttachments(device,2,@deps[0],@section,*out)
   If rc=#VK_SUCCESS
-    rp=avkRpSlot(PeekI(*out)) : avkRpSignature[rp]\format=0 : avkRpColor[rp]\attachment=-1
+    rp=avkRpSlot(PeekI(*out)) : avkRpSignature[rp]\format=0 : avkRpSignature[rp]\colorTargetCount=0 : avkRpColors[rp]\targets[0]\attachment=-1
   EndIf
   ProcedureReturn rc
 EndProcedure
@@ -1796,7 +1896,8 @@ Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
   d=avkDevSlot(device) : s=avkRpSlot(renderPass)
   If d=0 Or s=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkRpDev[s]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkRpColor[s]\attachment<0
+  If avkRpSignature[s]\colorTargetCount>1 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If avkRpColors[s]\targets[0]\attachment<0
     If avkRpDepthStore[s]<>#VK_ATTACHMENT_STORE_OP_STORE : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
     desc[0]\format=avkRpSignature[s]\depthFormat : desc[0]\flags=avkRpSignature[s]\depthFlags : desc[0]\samples=1
     desc[0]\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : desc[0]\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
@@ -1809,12 +1910,12 @@ Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
     sub\flags=avkRpSignature[s]\subpassFlags
     ProcedureReturn avkDepthOnlyRenderPassCreate(device,@desc[0],@sub,*out)
   EndIf
-  ref\attachment=avkRpColor[s]\attachment
-  *att=@desc[avkRpColor[s]\attachment]
+  ref\attachment=avkRpColors[s]\targets[0]\attachment
+  *att=@desc[avkRpColors[s]\targets[0]\attachment]
   If avkRpSignature[s]\depthFormat
     If avkRpDepthStore[s]<>#VK_ATTACHMENT_STORE_OP_STORE : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
-    count=2 : depthRef\attachment=1-avkRpColor[s]\attachment : depthRef\layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-    *depth=@desc[1-avkRpColor[s]\attachment]
+    count=2 : depthRef\attachment=1-avkRpColors[s]\targets[0]\attachment : depthRef\layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+    *depth=@desc[1-avkRpColors[s]\targets[0]\attachment]
     *depth\flags=avkRpSignature[s]\depthFlags : *depth\format=avkRpSignature[s]\depthFormat : *depth\samples=#VK_SAMPLE_COUNT_1_BIT
     *depth\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : *depth\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
     *depth\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : *depth\stencilStoreOp=avkRpStencilStore[s]
@@ -1826,7 +1927,7 @@ Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
   *att\format=avkRpFormat[s] : *att\samples=avkRpSignature[s]\samples
   *att\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : *att\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
   *att\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : *att\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
-  *att\initialLayout=avkRpColor[s]\finalLayout : *att\finalLayout=avkRpColor[s]\finalLayout
+  *att\initialLayout=avkRpColors[s]\targets[0]\finalLayout : *att\finalLayout=avkRpColors[s]\targets[0]\finalLayout
   ref\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
   sub\flags=avkRpSignature[s]\subpassFlags
   sub\pipelineBindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS : sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
@@ -1946,6 +2047,68 @@ Procedure AnvilVkImageViewDestroy(device.i, view.i)
   avkIvLive[s] = 0
 EndProcedure
 
+Procedure.i avkClaimFramebuffer(deviceSlot.i,rp.i,renderPass.i,width.i,height.i,layers.i)
+  Define s.i=1
+  While s<=#ANVIL_VK_MAX_FRAMEBUFFERS And avkFbLive[s] : s=s+1 : Wend
+  If s>#ANVIL_VK_MAX_FRAMEBUFFERS : ProcedureReturn 0 : EndIf
+  avkFbGen[s]=avkNextGen(avkFbGen[s]) : avkFbDev[s]=deviceSlot
+  avkFbRp[s]=rp : avkFbRpHandle[s]=renderPass
+  avkRenderPassSignatureCopy(@avkFbSignature[s],@avkRpSignature[rp])
+  avkFbW[s]=width : avkFbH[s]=height : avkFbLayers[s]=layers
+  avkFbView[s]=0 : avkFbViewHandle[s]=0 : avkFbDepthView[s]=0
+  avkFbResolveView[s]=0 : avkFbResolveIndex[s]=-1
+  avkFbLive[s]=1
+  ProcedureReturn s
+EndProcedure
+
+Procedure.i avkFramebufferColorViewCheck(view.i,d.i,format.i,samples.i,width.i,height.i,layers.i)
+  Define iv.i=avkIvSlot(view),img.i
+  If iv=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkIvDev[iv]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  img=avkImgSlot(avkIvImage[iv])
+  If img=0 Or img<>avkIvImgSlot[iv] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  If avkImgFormat[img]<>format Or avkImgSamples[img]<>samples : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkImgW[img]<>width Or avkImgH[img]<>height Or avkIvLayerCount[iv]<layers : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If (avkImgUsage[img] & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i avkFramebufferCreateColorViews(device.i,renderPass.i,count.i,*views,width.i,height.i,layers.i,*out)
+  Define d.i=avkDevSlot(device),rp.i=avkRpSlot(renderPass),i.i,s.i,needed.i,rc.i
+  Define view.i,resolveView.i,targetCount.i,samples.i,staged.AvkFramebufferColorViews
+  Define *color.AvkRenderPassColorAttachment
+  If *out=0 Or *views=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  PokeI(*out,#VK_NULL_HANDLE)
+  If d=0 Or rp=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkRpDev[rp]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  If width<1 Or height<1 Or layers<1 Or layers>#ANVIL_VK_MAX_COLOR_LAYERS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  targetCount=avkRpSignature[rp]\colorTargetCount : samples=avkRpSignature[rp]\samples
+  If targetCount<2 Or count<targetCount Or count>2*targetCount : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  needed=targetCount
+  For i=0 To targetCount-1
+    *color=@avkRpColors[rp]\targets[i]
+    If *color\attachment>=count : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    view=PeekI(*views+*color\attachment*SizeOf(.i))
+    rc=avkFramebufferColorViewCheck(view,d,*color\format,samples,width,height,layers)
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+    staged\color[i]=view
+    If *color\resolveAttachment>=0
+      If *color\resolveAttachment>=count : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      needed=needed+1
+      resolveView=PeekI(*views+*color\resolveAttachment*SizeOf(.i))
+      rc=avkFramebufferColorViewCheck(resolveView,d,*color\format,#VK_SAMPLE_COUNT_1_BIT,width,height,layers)
+      If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+      staged\resolve[i]=resolveView
+    EndIf
+  Next
+  If needed<>count : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  s=avkClaimFramebuffer(d,rp,renderPass,width,height,layers)
+  If s=0 : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  avkCopyRecordedData(@avkFbColorViews[s],@staged,SizeOf(AvkFramebufferColorViews))
+  PokeI(*out,avkToken(#ANVIL_VK_TYPE_FRAMEBUFFER,s,avkFbGen[s]))
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.i, resolveView.i, width.i, height.i, layers.i, *out)
   Define d.i
   Define s.i
@@ -1958,6 +2121,7 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   rp = avkRpSlot(renderPass)
   iv = avkIvSlot(view)
   If d = 0 Or rp = 0 Or iv = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkRpSignature[rp]\colorTargetCount>1 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   Define dv.i, di.i
   If avkRpSignature[rp]\depthFormat
     dv=avkIvSlot(depthView)
@@ -1969,7 +2133,7 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   ElseIf depthView
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  If avkRpColor[rp]\resolveAttachment>=0
+  If avkRpColors[rp]\targets[0]\resolveAttachment>=0
     Define rv.i=avkIvSlot(resolveView), ri.i
     If rv=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     If avkIvDev[rv]<>d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
@@ -2001,22 +2165,12 @@ Procedure.i avkFramebufferCreateViews(device.i, renderPass.i, view.i, depthView.
   If (avkImgUsage[img] & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateFramebuffer was given an attachment image that was not created with VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT (Anvil code -20001, missing usage); rendering through a framebuffer writes a colour attachment, while transfer usages authorize only transfer commands.")
   EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_FRAMEBUFFERS And avkFbLive[s] <> 0 : s = s + 1 : Wend
-  If s > #ANVIL_VK_MAX_FRAMEBUFFERS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  avkFbGen[s] = avkNextGen(avkFbGen[s])
-  avkFbDev[s] = d
-  avkFbRp[s] = rp
-  avkFbRpHandle[s] = renderPass
-  avkRenderPassSignatureCopy(@avkFbSignature[s], @avkRpSignature[rp])
+  s=avkClaimFramebuffer(d,rp,renderPass,width,height,layers)
+  If s=0 : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkFbView[s] = iv
   avkFbDepthView[s] = depthView
-  avkFbResolveView[s] = resolveView : avkFbResolveIndex[s] = avkRpColor[rp]\resolveAttachment
+  avkFbResolveView[s] = resolveView : avkFbResolveIndex[s] = avkRpColors[rp]\targets[0]\resolveAttachment
   avkFbViewHandle[s] = view
-  avkFbW[s] = width
-  avkFbLayers[s]=layers
-  avkFbH[s] = height
-  avkFbLive[s] = 1
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_FRAMEBUFFER, s, avkFbGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -2052,6 +2206,7 @@ Procedure.i AnvilVkFramebufferTargetCheck(device.i, renderPass.i, framebuffer.i,
   If width < 1 Or height < 1 Or pitch < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   d = avkDevSlot(device) : rp = avkRpSlot(renderPass) : fb = avkFbSlot(framebuffer)
   If d = 0 Or rp = 0 Or fb = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkFbSignature[fb]\colorTargetCount>1 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkFbDepthView[fb] : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If avkFbDev[fb] <> d Or avkRpDev[rp] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
   If avkIvSlot(avkFbViewHandle[fb]) <> avkFbView[fb]
@@ -2719,6 +2874,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If rp = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkCreateGraphicsPipelines was given a stale or foreign VkRenderPass (Anvil code -20002, invalid render-pass handle); create a live render pass on this device before building the pipeline.")
   EndIf
+  If avkRpSignature[rp]\colorTargetCount>1 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If (*ci\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"Pipeline subpass index exceeds the render pass.")
   EndIf
@@ -2783,7 +2939,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     rc = avkPipeDepthState(*ci\pDepthStencilState,avkRpSignature[rp]\depthFormat,@depthCompare,@depthWrite,@stencil)
     If rc<>#VK_SUCCESS : ProcedureReturn avkFault(rc,"The depth/stencil pipeline state cannot be represented for this subpass.") : EndIf
     rc=#VK_SUCCESS : blendMode=#ANVIL_VK_BLEND_DISABLED
-    If avkRpColor[rp]\attachment>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor) : EndIf
+    If avkRpColors[rp]\targets[0]\attachment>=0 : rc = avkPipeCheckColorBlend(*ci\pColorBlendState, @blendMode, @disabledColor) : EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
     Define attachmentClass.i=avkIntegerColorClass(avkRpFormat[rp])
@@ -3379,6 +3535,10 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBeginRenderPass was given a VkRenderPass or VkFramebuffer handle that is not live (Anvil code -20002, stale or foreign handle); the command buffer is now invalid and vkEndCommandBuffer will say so.")
     ProcedureReturn
   EndIf
+  If avkRpSignature[rp]\colorTargetCount>1
+    avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"Recording passes with multiple color targets is unavailable.")
+    ProcedureReturn
+  EndIf
   If avkRenderPassSignatureEqual(@avkFbSignature[fb], @avkRpSignature[rp]) = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass was given a framebuffer that was not created for this render pass (Anvil code -20001, incompatible framebuffer); the attachment compatibility descriptions must match, while load/store operations and layouts may differ.")
     ProcedureReturn
@@ -3403,17 +3563,17 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   EndIf
   ; Clear values are indexed by attachment. A resolve fills the render
   ; area, so only the multisampled attachment needs a physical load clear.
-  If avkRpColor[rp]\resolveAttachment>=0
-    If avkFbResolveIndex[fb]<>avkRpColor[rp]\resolveAttachment Or avkIvSlot(avkFbResolveView[fb])=0
+  If avkRpColors[rp]\targets[0]\resolveAttachment>=0
+    If avkFbResolveIndex[fb]<>avkRpColors[rp]\targets[0]\resolveAttachment Or avkIvSlot(avkFbResolveView[fb])=0
       avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"The framebuffer does not provide the resolve attachment view.")
       ProcedureReturn
     EndIf
-    If avkRpColor[rp]\resolveClear And (clearCount<=avkRpColor[rp]\resolveAttachment Or *pClearValues=0)
+    If avkRpColors[rp]\targets[0]\resolveClear And (clearCount<=avkRpColors[rp]\targets[0]\resolveAttachment Or *pClearValues=0)
       avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Missing resolve attachment clear value.")
       ProcedureReturn
     EndIf
   EndIf
-  If avkRpColor[rp]\attachment>=0 And avkRpColor[rp]\loadOp = #VK_ATTACHMENT_LOAD_OP_CLEAR And (clearCount <= avkRpColor[rp]\attachment Or *pClearValues = 0)
+  If avkRpColors[rp]\targets[0]\attachment>=0 And avkRpColors[rp]\targets[0]\loadOp = #VK_ATTACHMENT_LOAD_OP_CLEAR And (clearCount <= avkRpColors[rp]\targets[0]\attachment Or *pClearValues = 0)
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass requires a clear value for attachment zero (Anvil code -20001, missing clear value); supply at least one value and a non-null array for VK_ATTACHMENT_LOAD_OP_CLEAR.")
     ProcedureReturn
   EndIf
@@ -3431,14 +3591,14 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   For layer=0 To avkFbLayers[fb]-1
     k=avkCbLayerRef(c,avkIvImage[iv],img,avkIvBaseLayer[iv]+layer)
     If k<0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command buffer cannot retain all framebuffer layers.") : ProcedureReturn : EndIf
-    If avkRpColor[rp]\initialLayout<>#VK_IMAGE_LAYOUT_UNDEFINED
-      If avkRefClaim(c,k,avkRpColor[rp]\initialLayout)=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"An attachment layer disagrees with the render pass initial layout.") : ProcedureReturn : EndIf
+    If avkRpColors[rp]\targets[0]\initialLayout<>#VK_IMAGE_LAYOUT_UNDEFINED
+      If avkRefClaim(c,k,avkRpColors[rp]\targets[0]\initialLayout)=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"An attachment layer disagrees with the render pass initial layout.") : ProcedureReturn : EndIf
     EndIf
-    avkRefCur[avkRefIndex(c,k)]=avkRpColor[rp]\finalLayout
+    avkRefCur[avkRefIndex(c,k)]=avkRpColors[rp]\targets[0]\finalLayout
   Next
   If avkRpSignature[rp]\depthFormat
-    Define dv.i=avkIvSlot(avkFbDepthView[fb]), di.i, dr.i, depthIndex.i=1-avkRpColor[rp]\attachment
-    If avkRpColor[rp]\attachment<0 : depthIndex=0 : EndIf
+    Define dv.i=avkIvSlot(avkFbDepthView[fb]), di.i, dr.i, depthIndex.i=1-avkRpColors[rp]\targets[0]\attachment
+    If avkRpColors[rp]\targets[0]\attachment<0 : depthIndex=0 : EndIf
     If dv=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"The framebuffer depth view is stale.") : ProcedureReturn : EndIf
     di=avkImgSlot(avkIvImage[dv])
     If di=0 Or di<>avkIvImgSlot[dv] Or avkImgBound[di]=0 : avkCbFail(c,#ANVIL_VK_ERR_STATE,"The framebuffer depth image must be live and bound.") : ProcedureReturn : EndIf
@@ -3458,16 +3618,16 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
     EndIf
     avkRefCur[avkRefIndex(c,dr)]=avkRpDepthFinal[rp]
     avkCbDepthTarget[c]\load=Bool(avkRpDepthLoad[rp]=#VK_ATTACHMENT_LOAD_OP_LOAD)
-    avkCbDepthTarget[c]\depthOnly=Bool(avkRpColor[rp]\attachment<0)
+    avkCbDepthTarget[c]\depthOnly=Bool(avkRpColors[rp]\targets[0]\attachment<0)
     avkCbDepthTarget[c]\store=Bool(avkRpDepthStore[rp]=#VK_ATTACHMENT_STORE_OP_STORE)
   EndIf
-  If *pClearValues And avkRpColor[rp]\attachment>=0 : *pClearValues=*pClearValues+avkRpColor[rp]\attachment*16 : EndIf
-  If avkRpColor[rp]\attachment<0 Or avkRpColor[rp]\loadOp <> #VK_ATTACHMENT_LOAD_OP_CLEAR
+  If *pClearValues And avkRpColors[rp]\targets[0]\attachment>=0 : *pClearValues=*pClearValues+avkRpColors[rp]\targets[0]\attachment*16 : EndIf
+  If avkRpColors[rp]\targets[0]\attachment<0 Or avkRpColors[rp]\targets[0]\loadOp <> #VK_ATTACHMENT_LOAD_OP_CLEAR
     avkCbClearWord[c] = 0
   Else
     avkCbClearWord[c] = avkRenderAttachmentClearWord(avkRpFormat[rp],*pClearValues)
   EndIf
-  avkCbLoadColor[c] = Bool(avkRpColor[rp]\loadOp = #VK_ATTACHMENT_LOAD_OP_LOAD)
+  avkCbLoadColor[c] = Bool(avkRpColors[rp]\targets[0]\loadOp = #VK_ATTACHMENT_LOAD_OP_LOAD)
   avkCbFb[c] = fb
   avkCbFbHandle[c] = framebuffer
   avkCbSubpass[c] = 0
@@ -4489,7 +4649,7 @@ Procedure.i avkRecordAttachmentResolve(c.i,rp.i)
   Protected fb.i=avkCbFb[c], color.i=avkFbView[fb], targetView.i=avkFbResolveView[fb]
   Protected rv.i=avkIvSlot(targetView), source.i, target.i, fromRef.i, toRef.i, layer.i, op.i
   Protected box.VkImageBlit
-  If rv=0 Or avkIvSlot(avkFbViewHandle[fb])<>color Or avkFbResolveIndex[fb]<>avkRpColor[rp]\resolveAttachment
+  If rv=0 Or avkIvSlot(avkFbViewHandle[fb])<>color Or avkFbResolveIndex[fb]<>avkRpColors[rp]\targets[0]\resolveAttachment
     ProcedureReturn #ANVIL_VK_ERR_HANDLE
   EndIf
   source=avkImgSlot(avkIvImage[color]) : target=avkImgSlot(avkIvImage[rv])
@@ -4504,10 +4664,10 @@ Procedure.i avkRecordAttachmentResolve(c.i,rp.i)
     fromRef=avkCbLayerRef(c,avkIvImage[color],source,avkIvBaseLayer[color]+layer)
     toRef=avkCbLayerRef(c,avkIvImage[rv],target,avkIvBaseLayer[rv]+layer)
     If fromRef<0 Or toRef<0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-    If avkRpColor[rp]\resolveInitialLayout<>#VK_IMAGE_LAYOUT_UNDEFINED
-      If avkRefClaim(c,toRef,avkRpColor[rp]\resolveInitialLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+    If avkRpColors[rp]\targets[0]\resolveInitialLayout<>#VK_IMAGE_LAYOUT_UNDEFINED
+      If avkRefClaim(c,toRef,avkRpColors[rp]\targets[0]\resolveInitialLayout)=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
     EndIf
-    avkRefCur[avkRefIndex(c,toRef)]=avkRpColor[rp]\resolveFinalLayout
+    avkRefCur[avkRefIndex(c,toRef)]=avkRpColors[rp]\targets[0]\resolveFinalLayout
     op=avkOpAppend(c,#ANVIL_VK_OP_RESOLVE_ATTACHMENT)
     If op=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
     avkOpRef[op]=fromRef : avkOpDstRef[op]=toRef : avkOpResolveView[op]=targetView
@@ -4550,7 +4710,7 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
     avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the render pass.")
     ProcedureReturn
   EndIf
-  If avkRpColor[rp]\resolveAttachment>=0
+  If avkRpColors[rp]\targets[0]\resolveAttachment>=0
     Define rc.i=avkRecordAttachmentResolve(c,rp)
     If rc<>#VK_SUCCESS
       avkCbFail(c,rc,"The render-pass resolve attachment is stale, incompatible or unavailable.")
@@ -4980,7 +5140,7 @@ Procedure.i avkRenderClearSubmit()
   If avkRenderClearRetained = 0
     ProcedureReturn -1
   EndIf
-  If avkRpColor[avkRenderClearRp]\attachment<0 And avkPackedDepthFormat(avkRpSignature[avkRenderClearRp]\depthFormat) And (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)
+  If avkRpColors[avkRenderClearRp]\targets[0]\attachment<0 And avkPackedDepthFormat(avkRpSignature[avkRenderClearRp]\depthFormat) And (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)
     ; The private RT0 is unobservable. Only write stored aspects that did not load.
     Define *targetDepth.AnvilVkBackendDepthTarget=@avkCbDepthTarget[avkRenderClearPreparedCb]
     Define packed.AnvilVkBackendPackedCopy, copy.AnvilVkBackendImageCopy
@@ -4993,7 +5153,7 @@ Procedure.i avkRenderClearSubmit()
     packed\depth24=avkUnormFromF32Bits(avkU32(@*targetDepth\clearBits),$FFFFFF) : packed\stencil=*targetDepth\stencilClear
     copy\packed=@packed : ProcedureReturn avkBackendSubmitImageCopy(@copy)
   EndIf
-  If avkRpColor[avkRenderClearRp]\attachment<0 And avkPackedDepthFormat(avkRpSignature[avkRenderClearRp]\depthFormat)=0
+  If avkRpColors[avkRenderClearRp]\targets[0]\attachment<0 And avkPackedDepthFormat(avkRpSignature[avkRenderClearRp]\depthFormat)=0
     ; An empty depth-only pass needs no rasterization. LOAD preserves its
     ; contents, and a discarded store has no externally observable result.
     Define *depth.AnvilVkBackendDepthTarget=@avkCbDepthTarget[avkRenderClearPreparedCb]
