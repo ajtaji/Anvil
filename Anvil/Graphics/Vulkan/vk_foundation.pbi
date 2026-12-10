@@ -285,6 +285,7 @@ EndProcedure
 #ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE = $800000000000000
 #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS = $1000000000000000
 #ANVIL_VK_CAP_COLOR_TARGET_PASS = $2000000000000000
+#ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
 #ANVIL_VK_VIEWPORT_UNITS = 1 << #ANVIL_VK_VIEWPORT_FRACTION_BITS
@@ -573,6 +574,31 @@ Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   *depth.AnvilVkBackendDepthTarget
 EndStructure
 
+Structure AnvilVkBackendColorSurface Align #PB_Structure_AlignC
+  base.i
+  bytes.i
+  pitch.i
+  paddedHeight.i
+  memoryFormat.i
+  swapRedBlue.i
+EndStructure
+
+Structure AnvilVkBackendColorTarget Align #PB_Structure_AlignC
+  color.AnvilVkBackendColorSurface
+  resolve.AnvilVkBackendColorSurface
+  clearBgra.i
+  load.i
+  store.i
+EndStructure
+
+Structure AnvilVkBackendColorPass Align #PB_Structure_AlignC
+  width.i
+  height.i
+  samples.i
+  count.i
+  targets.AnvilVkBackendColorTarget[#ANVIL_VK_MAX_COLOR_TARGETS]
+EndStructure
+
 Structure AnvilVkStencilState Align #PB_Structure_AlignC
   enabled.i
   face.VkStencilOpState[2]
@@ -737,6 +763,8 @@ Declare.i avkBackendSubmitBufferCopyRows(source.i, sourcePitch.i, destination.i,
 Declare.i avkBackendSubmitBufferFill(destination.i, bytes.i, data.i)
 Declare.i avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
 Declare.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
+Declare.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
+Declare.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
 Declare.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
 Declare.i avkBackendPoll()
 Declare.i avkBackendLastNativeError()

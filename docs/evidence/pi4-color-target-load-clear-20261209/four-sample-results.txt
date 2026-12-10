@@ -1,0 +1,4 @@
+Physical Raspberry Pi 4, build 547, capture 75
+Signed PMFBOOT SHA-256 abb46e795d50189338168a25bbf57b3dee914fb04a382ce09592d70fb61b940b
+PROOF samples=4 phase=0 four outputs, 2048 pixels and 32 guards matched
+Anvil V3D frame completions: 1 bin, 1 render

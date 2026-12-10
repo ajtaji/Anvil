@@ -1,0 +1,5 @@
+Build 548 on physical Raspberry Pi 4
+Signed host image, boot-card readback and live image SHA-256 b566b6a4964ebfcba7f735028fa63fda18e9ae77ac4df8711e3ccdef6a94f5b0
+Monitor 00200000..008F897F (7309696 bytes), firmware tree 2EFF1000..2EFFFFFF, stage 00900000
+Capture 79, signed endpoint SHA-256 abb46e795d50189338168a25bbf57b3dee914fb04a382ce09592d70fb61b940b
+PROOF samples=4 phase=0 four outputs, 2048 pixels and 32 guards matched

@@ -7826,9 +7826,8 @@ Procedure.i v3d_ColorSurfaceValid(*surface.V3dColorSurface,w.i,h.i)
 EndProcedure
 
 ; Each RGBA8 target owns its tile load, store, clear color, and optional resolve.
-; The records are copied before the control lists can use them.
-Procedure.i V3dRenderBeginColorTargets(width.i,height.i,msaa.i,count.i,*targets.V3dColorTarget)
-  Protected i.i,j.i,total.i,rc.i,scale.i=1
+Procedure.i V3dColorTargetsValidate(width.i,height.i,msaa.i,count.i,*targets.V3dColorTarget)
+  Protected i.i,j.i,total.i,scale.i=1
   Protected *target.V3dColorTarget, *a.V3dColorSurface, *b.V3dColorSurface
   Protected Dim spans.i[2*#V3D_MAX_COLOR_TARGETS]
   If *targets=0 Or count<2 Or count>#V3D_MAX_COLOR_TARGETS : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
@@ -7854,6 +7853,14 @@ Procedure.i V3dRenderBeginColorTargets(width.i,height.i,msaa.i,count.i,*targets.
       If *a\addr<*b\addr+*b\bytes And *b\addr<*a\addr+*a\bytes : ProcedureReturn #V3D_ERR_CL_ARGS : EndIf
     Next
   Next
+  ProcedureReturn #V3D_OK
+EndProcedure
+
+; The records are copied before the control lists can use them.
+Procedure.i V3dRenderBeginColorTargets(width.i,height.i,msaa.i,count.i,*targets.V3dColorTarget)
+  Protected i.i,rc.i
+  rc=V3dColorTargetsValidate(width,height,msaa,count,*targets)
+  If rc<>#V3D_OK : ProcedureReturn rc : EndIf
   rc=v3d_RenderBegin(width,height,#V3D_OFMT_RGBA8,msaa,count)
   If rc<>#V3D_OK : ProcedureReturn rc : EndIf
   For i=0 To count*SizeOf(V3dColorTarget)-8 Step 8

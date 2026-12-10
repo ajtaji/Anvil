@@ -563,6 +563,71 @@ Procedure.i avkV3dTileColorJob(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadC
   ProcedureReturn #ANVIL_VK_JOB_DONE
 EndProcedure
 
+Procedure avkV3dColorSurface(*native.V3dColorSurface,*surface.AnvilVkBackendColorSurface)
+  *native\addr=*surface\base : *native\bytes=*surface\bytes
+  *native\memFmt=*surface\memoryFormat : *native\rbSwap=*surface\swapRedBlue
+  *native\stride=*surface\pitch
+  If *surface\memoryFormat=#V3D_MEMFMT_UIF_NO_XOR : *native\stride=*surface\paddedHeight/8 : EndIf
+EndProcedure
+
+Procedure.i avkV3dPrepareColorPass(*pass.AnvilVkBackendColorPass,*targets.V3dColorTarget)
+  Define w.i=*pass\width,h.i=*pass\height,count.i=*pass\count
+  Define msaa.i=Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),i.i,rc.i
+  Define plan.V3dRenderPlan,*native.V3dColorTarget,*target.AnvilVkBackendColorTarget
+  If NeonHardwareReady()=0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  If neon_hwInFrame Or v3d_owner=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If *pass\samples<>#VK_SAMPLE_COUNT_1_BIT And msaa=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  rc=V3dRenderPlanBuild(w,h,#V3D_OFMT_RGBA8,count,msaa,0,@plan)
+  If rc<>#V3D_OK Or plan\tileAllocBytes>neon_tallocBytes Or plan\tileStateBytes>neon_tstateBytes
+    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+  EndIf
+  For i=0 To count-1
+    *target=@*pass\targets[i] : *native=*targets+i*SizeOf(V3dColorTarget)
+    rc=avkBackendClearSupported(*target\color\base,*target\color\bytes,w,h,*target\color\pitch)
+    If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+    avkV3dColorSurface(@*native\surface,@*target\color)
+    *native\resolve\addr=0
+    If *target\resolve\base
+      rc=avkBackendClearSupported(*target\resolve\base,*target\resolve\bytes,w,h,*target\resolve\pitch)
+      If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+      avkV3dColorSurface(@*native\resolve,@*target\resolve)
+    EndIf
+    *native\load=*target\load : *native\store=*target\store : *native\clear=*target\clearBgra
+  Next
+  If V3dColorTargetsValidate(w,h,msaa,count,*targets)<>#V3D_OK : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
+  Define Dim targets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
+  If *pass=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  ProcedureReturn avkV3dPrepareColorPass(*pass,@targets[0])
+EndProcedure
+
+Procedure.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
+  Define Dim targets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
+  Define rc.i,restoreRc.i
+  avkV3dNative=0
+  rc=avkV3dPrepareColorPass(*pass,@targets[0])
+  If rc<>#VK_SUCCESS : avkV3dNative=rc : ProcedureReturn -1 : EndIf
+
+  rc=V3dRenderBeginColorTargets(*pass\width,*pass\height,Bool(*pass\samples=#VK_SAMPLE_COUNT_4_BIT),*pass\count,@targets[0])
+  If rc=#V3D_OK : rc=V3dRenderPool(neon_talloc,neon_tallocBytes,neon_tstate,neon_tstateBytes) : EndIf
+  If rc=#V3D_OK : rc=V3dRclBuild(neon_tilelist,neon_tilelistBytes,neon_rcl,neon_rclBytes) : EndIf
+  If rc=#V3D_OK : rc=V3dBclBegin(neon_bcl,gNeonBclBytes) : EndIf
+  If rc=#V3D_OK : rc=V3dBclFinish() : EndIf
+  If rc=#V3D_OK : rc=V3dBinSubmit() : EndIf
+  If rc=#V3D_OK : rc=V3dBinWait(1000000) : EndIf
+  If rc=#V3D_OK : rc=V3dRenderSubmit() : EndIf
+  If rc=#V3D_OK : rc=V3dRenderWait(1000000) : EndIf
+
+  restoreRc=NeonHardwareRebindSurface(Neon_SurfaceBase(),Neon_SurfaceW(),Neon_SurfaceH(),Neon_SurfacePitch(),Neon_SurfaceBytes(),Neon_SurfaceFormat(),Neon_SurfaceRotation())
+  If rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
+  If restoreRc<>#NEON_OK : avkV3dNative=restoreRc : ProcedureReturn -1 : EndIf
+  avkV3dJobs=avkV3dJobs+1
+  ProcedureReturn #ANVIL_VK_JOB_DONE
+EndProcedure
+
 Procedure.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
   ProcedureReturn avkV3dTileColorJob(base,bytes,w,h,pitch,bgra,loadColor,*target,0)
 EndProcedure

@@ -1,0 +1,4 @@
+Physical Raspberry Pi 4, build 547, capture 77
+Signed PMFBOOT SHA-256 abb46e795d50189338168a25bbf57b3dee914fb04a382ce09592d70fb61b940b
+PROOF stale-view framebuffer refused before GPU work with fence unsignalled
+Anvil V3D frame completions: 0 bin, 0 render
