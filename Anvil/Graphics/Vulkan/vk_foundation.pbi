@@ -988,6 +988,10 @@ EndProcedure
 ; Read a uint32_t member without the sign of PeekL's signed 32-bit load
 ; leaking into a 64-bit comparison. VK_QUEUE_FAMILY_IGNORED is $FFFFFFFF
 ; and must compare equal to the constant of the same name.
+Procedure.i avkPackedUfloat(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 Or format=#VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+EndProcedure
+
 Procedure.i avkRgba8Integer(format.i)
   Select format
     Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32

@@ -7,6 +7,14 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 packed floating-point textures
+
+Optimal 2D RGB9E5 and R11G11B10F support uploads, readback, clears,
+filtered sampling and use as blit sources. The physical Pi decoded
+the packed words, retained the source alpha convention and clamped
+HDR values when blitting into RGBA8.
+[Physical evidence](evidence/pi4-packed-ufloat-textures-20261210/)
+
 ## Pi 4 4096-pixel framebuffers
 
 Vulkan-owned V3D tile buffers and control lists enable 4096×4096

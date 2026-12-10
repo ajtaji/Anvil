@@ -353,6 +353,56 @@ Procedure.i avkImageStorageFormat(format.i)
   ProcedureReturn format
 EndProcedure
 
+; Convert binary32 to an unsigned 5-bit exponent with five or six fraction
+; bits. Round once, including subnormals and the carry into the exponent.
+Procedure.i avkPackSmallUfloat(bits.i,fractionBits.i)
+  If bits & $80000000 : ProcedureReturn 0 : EndIf
+  Define exponent.i=(bits>>23) & 255
+  Define fraction.i=bits & $7FFFFF
+  If exponent=255 And fraction
+    ProcedureReturn (31<<fractionBits) | (1<<(fractionBits-1))
+  EndIf
+  If exponent>=143 : ProcedureReturn 31<<fractionBits : EndIf
+  Define shift.i=23-fractionBits, encodedExponent.i
+  If exponent<113
+    shift=shift+113-exponent
+  Else
+    encodedExponent=exponent-113
+  EndIf
+  If shift>24 : ProcedureReturn 0 : EndIf
+  Define significand.i=$800000 | fraction
+  Define rounded.i=(significand+(1<<(shift-1))-1+((significand>>shift) & 1))>>shift
+  ProcedureReturn (encodedExponent<<fractionBits)+rounded
+EndProcedure
+
+Procedure.i avkRgb9e5Clamp(bits.i)
+  If (bits & $80000000) Or bits>$7F800000 : ProcedureReturn 0 : EndIf
+  If bits>$477F8000 : ProcedureReturn $477F8000 : EndIf ; 65408
+  ProcedureReturn bits
+EndProcedure
+
+; RGB9E5 represents each mantissa times 2^(exponent - 24).
+Procedure.i avkRgb9e5Mantissa(bits.i,exponent.i)
+  Define shift.i=126+exponent-(bits>>23)
+  If shift>24 : ProcedureReturn 0 : EndIf
+  ProcedureReturn (($800000 | (bits & $7FFFFF))+(1<<(shift-1)))>>shift
+EndProcedure
+
+Procedure.i avkPackUfloatColor(format.i,*color)
+  Define red.i=avkU32(*color), green.i=avkU32(*color+4), blue.i=avkU32(*color+8)
+  If format=#VK_FORMAT_B10G11R11_UFLOAT_PACK32
+    ProcedureReturn avkPackSmallUfloat(red,6) | (avkPackSmallUfloat(green,6)<<11) | (avkPackSmallUfloat(blue,5)<<22)
+  EndIf
+  red=avkRgb9e5Clamp(red) : green=avkRgb9e5Clamp(green) : blue=avkRgb9e5Clamp(blue)
+  Define largest.i=red
+  If green>largest : largest=green : EndIf
+  If blue>largest : largest=blue : EndIf
+  Define exponent.i=(largest>>23)-111
+  If exponent<0 : exponent=0 : EndIf
+  If avkRgb9e5Mantissa(largest,exponent)=512 : exponent=exponent+1 : EndIf
+  ProcedureReturn (exponent<<27) | (avkRgb9e5Mantissa(blue,exponent)<<18) | (avkRgb9e5Mantissa(green,exponent)<<9) | avkRgb9e5Mantissa(red,exponent)
+EndProcedure
+
 ; One owner for the creation combination shared by vkCreateImage and
 ; vkGetPhysicalDeviceImageFormatProperties.  The public create path keeps its
 ; more specific diagnostic sentences, then must still pass this closed answer;
@@ -365,6 +415,12 @@ Procedure.i avkImageBlitFeatures(format.i)
       ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
     Case #VK_FORMAT_R32_SFLOAT
       If caps & #ANVIL_VK_CAP_BLIT_R32_SFLOAT : ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
+    CompilerIf Defined(PMF_CHIP,#PB_Constant)
+      CompilerIf #PMF_CHIP = 2711
+        Case #VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, #VK_FORMAT_B10G11R11_UFLOAT_PACK32
+          ProcedureReturn #VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+      CompilerEndIf
+    CompilerEndIf
   EndSelect
   ProcedureReturn 0
 EndProcedure
@@ -453,6 +509,7 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
   If avkImageFormatAvailable(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If avkPackedUfloat(format) And tiling<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage & #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
     usage=usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
     If usage=0 Or (usage & (~(#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf

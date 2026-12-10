@@ -1,0 +1,19 @@
+PROOF packed float format 123 sampled, linear filtered and blit source
+PROOF packed upload and readback preserved 16 words and 248 guards
+PROOF centered bilinear sample rgba ffbf6080, 256 pixels and 8 guards
+PROOF shifted by 1/32 texel bilinear sample rgba ffbf5c83, 256 pixels and 8 guards
+PROOF packed clear HDR word 88808100 in 16 readback texels
+PROOF packed HDR blit clamped red to 255 with rgba ff4080ff in 16 texels
+PROOF rounding test 0 packed clear word 88000100
+PROOF rounding test 1 packed clear word f80001ff
+PROOF rounding test 2 packed clear word 00800000
+Anvil live query totals: 264 requests, 1 format queries
+Anvil allocation calls: 5 allocations, 5 frees
+Anvil sampler calls: 1 creates, 1 destroys
+Anvil buffer calls: 3 creates, 3 destroys, 3 requirements, 3 binds
+Anvil compute calls: 2 shader modules, 0 pipelines, 0 indirect commands, 13 submits, 13 fence waits
+Anvil graphics pipeline creation: 1 submitted, 1 successful
+Anvil image calls: 1 uploads, 1 blits, 1 blit regions, 8 readbacks
+Anvil V3D frame completions: 6 bin, 6 render
+Anvil board image totals: 1 uploads, 1 blits, 1 regions, 8 readbacks, 13 submits, 1 CSD completions
+Anvil mapping calls: 3 maps, 3 unmaps, 24 reads, 22 writes, 6 flushes, 8 invalidations

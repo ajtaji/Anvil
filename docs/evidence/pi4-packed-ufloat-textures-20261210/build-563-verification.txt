@@ -1,0 +1,6 @@
+Signed build 563, 7335792 bytes, catalog signature and file membership valid
+build 563 date 20261210 time 010024
+Host SHA-256 b1d6f5b9292c00370c3c3b91c23265f8b886bde9bf163763a5c69363277aa6ed
+Boot-card SHA-256 b1d6f5b9292c00370c3c3b91c23265f8b886bde9bf163763a5c69363277aa6ed
+Running SHA-256 b1d6f5b9292c00370c3c3b91c23265f8b886bde9bf163763a5c69363277aa6ed
+Signed rollback 562 SHA-256 b02fc5aed999a2e8288fd805906c8390f4f968902de2005fad931c26cddf5da1

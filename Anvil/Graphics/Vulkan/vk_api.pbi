@@ -200,6 +200,13 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
+  If avkPackedUfloat(format)
+    Define packedBlitFeatures.i=avkImageBlitFeatures(format)
+    If packedBlitFeatures
+      *pFormatProperties\optimalTilingFeatures=packedBlitFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    EndIf
+    ProcedureReturn
+  EndIf
   If avkRgba8Integer(format) And avkImageFormatAvailable(format)
     *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
     *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures

@@ -2592,6 +2592,8 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
     color=avkU32(*pColor)
   ElseIf avkRgba8Integer(avkImgFormat[s])
     color=avkPackRgba8Integer(*pColor)
+  ElseIf avkPackedUfloat(avkImgFormat[s])
+    color=avkPackUfloatColor(avkImgFormat[s],*pColor)
   Else
     red = avkUnorm8FromF32Bits(avkU32(*pColor))
     green = avkUnorm8FromF32Bits(avkU32(*pColor + 4))
