@@ -17,6 +17,7 @@ PREFIX=r'''XIncludeFile "Zentaji/Board/console.pbi"
 XIncludeFile "Anvil/Hal/hal.pbi"
 XIncludeFile "Anvil/Core/format.pbi"
 XIncludeFile "Zentaji/Board/memory.pbi"
+XIncludeFile "Anvil/Core/state.pbi"
 XIncludeFile "Anvil/Core/memrange.pbi"
 XIncludeFile "Zentaji/Board/graphics_queue.pbi"
 XIncludeFile "Zentaji/Board/graphics_display.pbi"
@@ -119,14 +120,14 @@ def main():
         assert image.read_bytes()==zexpack.header(org,org,data)+data
         wrapped,meta,_,_=B.pack(image.read_bytes(),zt/'zasm.exe',source_map=json.loads(Path(str(image)+'.zmap').read_text(encoding='utf-8-sig')))
         for phase in (0,1,2):
-            m=F.Fixture(ram_size=32<<20,cores=2,display_modes=[(33,17,60000)]);m.load_image(wrapped)
+            m=F.Fixture(ram_size=64<<20,cores=2,display_modes=[(33,17,60000)]);m.load_image(wrapped)
             struct.pack_into('<q',m.ram,ref.sym['GLOBAL_WRITERPHASE'],phase);m.write(td)
             output=run([zt/'zenemu.exe',td/'machine.txt','--max','30000000','--ram',td/'final.bin'])
             (td/f'native-{phase}.txt').write_text(output)
             ram=(td/'final.bin').read_bytes();report=struct.unpack_from('<32q',ram,ref.sym['GLOBAL_REPORT'])
             end=next(line for line in output.splitlines() if line.startswith('END '))
             assert ' exit=2A ' in end,(phase,end,report)
-            arena=(((32<<20)-(1<<20)-meta['stack_bytes'])&-4096)-0x400000
+            arena=(((64<<20)-(1<<20)-meta['stack_bytes'])&-4096)-0x400000
             p0,p1=report[21:23];assert (p0,p1)==(arena+0x3fd000,arena+0x3fe000),report
             assert report[4]==0x3fc000 and report[8]==arena+4096,report
             assert ram[p0:p0+2244]==struct.pack('<I',0x803380B2)*561

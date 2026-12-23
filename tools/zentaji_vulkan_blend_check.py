@@ -23,7 +23,7 @@ def source(software):
     s = replace_once(DRAW_SOURCE, 'Global phase.i',
                      'Global phase.i,blendAlpha.i,legacyAlpha.i\nGlobal Dim blendReport.q[8]')
     s = replace_once(s, ' Protected ici.VkInstanceCreateInfo',
-                     ' Protected blendProperties.VkFormatProperties,closedMode.i\n Protected ici.VkInstanceCreateInfo')
+                     ' Protected blendProperties.VkFormatProperties,closedMode.i, blendDisabled.i\n Protected ici.VkInstanceCreateInfo')
     s = replace_once(s, ' cba\\colorWriteMask=15', r'''
  cba\colorWriteMask=15 : cba\blendEnable=#VK_TRUE
  cba\srcColorBlendFactor=#VK_BLEND_FACTOR_SRC_ALPHA : cba\dstColorBlendFactor=#VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
@@ -39,10 +39,10 @@ def source(software):
  blendReport[2]=blendProperties\linearTilingFeatures
  ; Asking for a different factor must never silently select the native mode.
  cba\srcAlphaBlendFactor=#VK_BLEND_FACTOR_SRC_ALPHA
- blendReport[3]=avkPipeCheckColorBlend(@cb,@closedMode)
+ blendReport[3]=avkPipeCheckColorBlend(@cb, @closedMode, @blendDisabled, 1)
  blendReport[4]=closedMode
  cba\srcAlphaBlendFactor=#VK_BLEND_FACTOR_ZERO
- blendReport[5]=avkPipeCheckColorBlend(@cb,@closedMode)
+ blendReport[5]=avkPipeCheckColorBlend(@cb, @closedMode, @blendDisabled, 1)
  blendReport[6]=closedMode
  vkDeviceWaitIdle(device) : vkDestroyFence(device,fence,0)''')
     if software:
@@ -132,7 +132,7 @@ def main():
             cases += [(bits, byte, 0, 1) for bits, byte in alphas]
             cases.append((0x3F000000, 128, 6, 1))
         for index, (bits, byte, phase, legacy) in enumerate(cases):
-            m = F.Fixture(ram_size=(128 if software else 32) << 20, cores=2, display_modes=[(16, 16, 60000)])
+            m = F.Fixture(ram_size=(128 if software else 64) << 20, cores=2, display_modes=[(16, 16, 60000)])
             m.load_image(executable)
             if software:
                 m.cores[0].r[255] = (128 << 20)-65536

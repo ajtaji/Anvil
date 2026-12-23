@@ -115,10 +115,10 @@ def main():
         assert image.read_bytes()==zexpack.header(org,org,data)+data
         for tiling in (0,1,2):
             if args.case is not None and args.case!=tiling:continue
-            m=F.Fixture(ram_size=32<<20,cores=2);m.load_image(image.read_bytes());c=m.cores[0]
+            m=F.Fixture(ram_size=64<<20,cores=2);m.load_image(image.read_bytes());c=m.cores[0]
             arena=(org+len(data)+8191)&-4096
-            assert arena+0x400000<0x1EF0000,('fixture RAM too small',hex(arena))
-            c.r[1]=tiling;c.r[2]=arena;c.r[255]=0x1F00000
+            assert arena+0x400000<0x3EF0000,('fixture RAM too small',hex(arena))
+            c.r[1]=tiling;c.r[2]=arena;c.r[255]=0x3F00000
             for r in range(128,253):c.r[r]=0x10000+r*13
             kept=list(c.r[128:253])
             m.ram[arena-16:arena+0x400010]=b'\xA5'*0x400020
@@ -132,7 +132,7 @@ def main():
             ram=result.ram;registers=result.registers[0]
             report=native_report
             assert result.states==[3,0] and result.exit_code==42,(tiling,result.states,result.exit_code,report)
-            assert registers[128:253]==kept and registers[255]==0x1F00000,tiling
+            assert registers[128:253]==kept and registers[255]==0x3F00000,tiling
             assert report[:8]==(0,-20001,0x1C001EF,arena+4096,0x3FF000,-8,-2,0),report
             width,height=(512,2000) if tiling==2 else (33,17)
             size=width*height*4

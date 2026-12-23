@@ -17,6 +17,7 @@ SOURCE=(r'''XIncludeFile "Zentaji/Board/console.pbi"
 XIncludeFile "Anvil/Hal/hal.pbi"
 XIncludeFile "Anvil/Core/format.pbi"
 XIncludeFile "Zentaji/Board/memory.pbi"
+XIncludeFile "Anvil/Core/state.pbi"
 XIncludeFile "Anvil/Core/memrange.pbi"
 XIncludeFile "Zentaji/Board/graphics_queue.pbi"
 XIncludeFile "Zentaji/Board/graphics_display.pbi"
@@ -60,13 +61,13 @@ def main():
         assert image.read_bytes()==zexpack.header(org,org,data)+data
         print('Verified independent assembly and image bytes',flush=True)
         wrapped,meta,_,_=B.pack(image.read_bytes(),zt/'zasm.exe',source_map=json.loads(Path(str(image)+'.zmap').read_text(encoding='utf-8-sig')))
-        m=F.Fixture(ram_size=32<<20,cores=2,display_modes=[(33,17,60000)]);m.load_image(wrapped)
+        m=F.Fixture(ram_size=64<<20,cores=2,display_modes=[(33,17,60000)]);m.load_image(wrapped)
         assert not F.capture(m,str(td))
         out=run([zt/'zenemu.exe',td/'machine.txt','--max','20000000','--ram',td/'final.bin'])
         end=next(x for x in out.splitlines() if x.startswith('END '))
         final=(td/'final.bin').read_bytes();report=struct.unpack_from('<32q',final,ref.sym['GLOBAL_REPORT'])
         assert ' exit=2A ' in end,(end,report)
-        arena=(((32<<20)-(1<<20)-meta['stack_bytes'])&-4096)-0x400000
+        arena=(((64<<20)-(1<<20)-meta['stack_bytes'])&-4096)-0x400000
         assert report[:5]==(0,-20001,0x1C001EF,arena+4096,0x3ff000),report
         assert report[8:12]==(arena+4096,33*17*4,4096,33*4),report
         assert report[12:20]==(1,0,0,0,0,0,0,0) and report[21:24]==(1,1,1),report

@@ -209,7 +209,7 @@ def main():
         executable, _, _, _ = B.pack(image.read_bytes(), zt/'zasm.exe', source_map=json.loads(Path(str(image)+'.zmap').read_text(encoding='utf-8-sig')))
         receipts = []
         for phase, mode in [(p, 0) for p in range(4)]+[(0, 1), (2, 1)]:
-            m = F.Fixture(ram_size=32 << 20, cores=2, display_modes=[(16, 16, 60000)])
+            m = F.Fixture(ram_size=64 << 20, cores=2, display_modes=[(16, 16, 60000)])
             m.load_image(executable)
             struct.pack_into('<q', m.ram, ref.sym['GLOBAL_SAMPLEPHASE'], phase)
             struct.pack_into('<q', m.ram, ref.sym['GLOBAL_UPLOADMODE'], mode)

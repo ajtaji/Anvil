@@ -39,11 +39,11 @@ def main():
         for name,source in [('layout',(ROOT/'Anvil/Graphics/Vulkan/Tests/vulkan_alignc_abi.pbi').read_text(encoding='utf-8')),('api',API)]:
             if a.case and a.case!=name:continue
             src=td/'probe.zentaji';out=td/'probe.zex';src.write_bytes(source.replace('\r\n','\n').replace('\n','\r\n').encode('utf-8'))
-            run([cc,'--compile',src,'--stack-addr','0x1F00000','-o',out])
+            run([cc,'--compile',src,'--stack-addr','0x3F00000','-o',out])
             assert out.is_file(),name
             ref=A.Asm();origin,data=ref.assemble(Path(str(out)+'.asm').read_text(encoding='utf-8-sig'))
-            assert out.read_bytes()==zexpack.header(origin,origin,data,stack=0x1F00000)+data
-            m=F.Fixture(ram_size=32<<20,cores=2);m.load_image(out.read_bytes())
+            assert out.read_bytes()==zexpack.header(origin,origin,data,stack=0x3F00000)+data
+            m=F.Fixture(ram_size=64<<20,cores=2);m.load_image(out.read_bytes())
             assert not F.capture(m,str(td))
             native=run([F.EXE,td/'machine.txt','--max','2000000','--ram',td/'final.bin','--dump'])
             result=F.parse_result(native,(td/'final.bin').read_bytes())

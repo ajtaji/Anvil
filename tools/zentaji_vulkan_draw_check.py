@@ -17,6 +17,7 @@ XIncludeFile "Zentaji/Board/console.pbi"
 XIncludeFile "Anvil/Hal/hal.pbi"
 XIncludeFile "Anvil/Core/format.pbi"
 XIncludeFile "Zentaji/Board/memory.pbi"
+XIncludeFile "Anvil/Core/state.pbi"
 XIncludeFile "Anvil/Core/memrange.pbi"
 XIncludeFile "Zentaji/Board/graphics_queue.pbi"
 XIncludeFile "Zentaji/Board/graphics_display.pbi"
@@ -255,7 +256,7 @@ def main():
         wrapped,meta,_,_=B.pack(image.read_bytes(),zt/'zasm.exe',source_map=json.loads(Path(str(image)+'.zmap').read_text(encoding='utf-8-sig')))
         print('Verified independent assembly and owned startup wrapper',flush=True)
         for phase in range(7):
-            m=F.Fixture(ram_size=32<<20,cores=2,display_modes=[(16,16,60000)]);m.load_image(wrapped)
+            m=F.Fixture(ram_size=64<<20,cores=2,display_modes=[(16,16,60000)]);m.load_image(wrapped)
             struct.pack_into('<q',m.ram,ref.sym['GLOBAL_PHASE'],phase)
             assert not F.capture(m,str(td))
             out=run([zt/'zenemu.exe',td/'machine.txt','--max','100000000','--ram',td/'final.bin'])
