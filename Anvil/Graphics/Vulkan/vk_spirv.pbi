@@ -280,6 +280,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; Image operands used by the one bounded combined-sampler shape.
 #SpvDim2D = 1
 #SpvDimBuffer = 5
+#SpvImageOperandsBias = 1
 #SpvImageFormatUnknown = 0
 
 ; Capabilities (3.31).
@@ -1397,8 +1398,8 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       id = avkSpvWord(*words, at + 2)
       b = avkSpvWord(*words, at + 3)
       k = avkSpvWord(*words, at + 4)
-      If count <> 5
-        ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpImageSampleImplicitLod with image operands (Anvil code -20005, unsupported sampling operands); this tranche samples implicit level zero with the descriptor's fixed sampler state and no bias, offset, projection or sparse result.")
+      If count <> 5 And (irMode = 0 Or count <> 7 Or avkSpvWord(*words, at + 5) <> #SpvImageOperandsBias)
+        ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpImageSampleImplicitLod with image operands other than Bias (Anvil code -20005, unsupported sampling operands); a shader may add its own level-of-detail bias, and offsets, projection and sparse results are not lowered.")
       EndIf
       If avkSpvIdOk(id) = 0 Or avkSpvIdOk(a) = 0 Or avkSpvIdOk(b) = 0 Or avkSpvIdOk(k) = 0
         ProcedureReturn avkSpvMalformed("a SPIR-V OpImageSampleImplicitLod named an id outside the module's own bound (Anvil code -20001, malformed module); its result type, result, sampled image and coordinate must all be declared ids.")
@@ -1408,6 +1409,13 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       EndIf
       If spvValueSrc[b] <> #ANVIL_SPV_V_SAMPLED Or spvValueA[b] <> spvSampleVar Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_SAMPLED_IMAGE Or avkSpvBufferImage(spvValueType[b])
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpImageSampleImplicitLod whose sampled-image operand is not a load of the declared combined sampler (Anvil code -20005, unsupported sampled value); separate image/sampler composition is not implemented.")
+      EndIf
+      If count = 7
+        n = avkSpvWord(*words, at + 6)
+        If avkSpvIdOk(n) = 0 : ProcedureReturn avkSpvMalformed("A SPIR-V OpImageSampleImplicitLod named a Bias outside the module's own bound (Anvil code -20001, malformed module).") : EndIf
+        If avkSpvIsFloatish(spvValueType[n]) = 0 Or avkSpvComponents(spvValueType[n]) <> 1
+          ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end refused a level-of-detail bias that is not one binary32 value (Anvil code -20005, unsupported bias).")
+        EndIf
       EndIf
       If avkSpvIsFloatish(spvValueType[k]) = 0 Or avkSpvComponents(spvValueType[k]) <> 2
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused a sample coordinate that is not binary32 vec2 (Anvil code -20005, unsupported texture coordinate); projected and non-two-dimensional coordinates are not represented.")
@@ -2772,6 +2780,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
       Wend
     Case #SpvOpImageSampleImplicitLod, #SpvOpImageFetch
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=2:*r\id0=avkSpvWord(*words,at+3):*r\id1=avkSpvWord(*words,at+4)
+      If count = 7 : *r\idCount=3 : *r\id2=avkSpvWord(*words,at+6) : EndIf     ; the Bias operand
     Case #SpvOpFAdd
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=2:*r\id0=avkSpvWord(*words,at+3):*r\id1=avkSpvWord(*words,at+4)
     Case #SpvOpFSub

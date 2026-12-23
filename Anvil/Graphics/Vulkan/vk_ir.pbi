@@ -1321,7 +1321,9 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
       EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD
-      If *n\sourceId = 0 Or *n\operandCount <> 2 Or *n\literalCount <> 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i) : EndIf
+      ; A third operand is the shader's own level-of-detail bias.
+      If *n\sourceId = 0 Or *n\operandCount < 2 Or *n\operandCount > 3 Or *n\literalCount <> 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i) : EndIf
+      If *n\operandCount = 3 And avkIrFloatLanes(*m, avkIrValueType(*m, *n\operand2)) <> 1 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand2, *n\sourceOpcode, i) : EndIf
       *t = avkIrFindType(*m, avkIrValueType(*m, *n\operand0))
       If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_SAMPLED_IMAGE : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand0, *n\sourceOpcode, i) : EndIf
       *baseNode = avkIrFindNode(*m, *n\operand0)

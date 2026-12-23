@@ -1,0 +1,74 @@
+; A shader's own level-of-detail bias, alone and added to the sampler's. Every
+; mip level has one color, so the drawn color names the level that was read.
+; vulkanShaderLodBiasProofCheck.py judges the stored colors.
+XIncludeFile "vulkanFormatProofBody.pbi"
+
+#W = 32
+#LEVELS = 4
+#TAG_LIMIT = 1 : #TAG_DRAW = 2
+DataSection
+vlbCode:
+  Data.l $07230203,$00010000,$00000000,$00000014,$00000000,$00020011,$00000001,$0003000E
+  Data.l $00000000,$00000001,$0007000F,$00000004,$00000001,$6E69616D,$00000000,$00000002
+  Data.l $00000003,$00030010,$00000001,$00000007,$00040047,$00000002,$0000001E,$00000000
+  Data.l $00040047,$00000003,$0000001E,$00000000,$00040047,$00000004,$00000022,$00000000
+  Data.l $00040047,$00000004,$00000021,$00000000,$00020013,$00000005,$00030021,$00000006
+  Data.l $00000005,$00030016,$00000007,$00000020,$00040017,$00000008,$00000007,$00000002
+  Data.l $00040017,$00000009,$00000007,$00000004,$00090019,$0000000A,$00000007,$00000001
+  Data.l $00000000,$00000000,$00000000,$00000001,$00000000,$0003001B,$0000000B,$0000000A
+  Data.l $00040020,$0000000C,$00000000,$0000000B,$00040020,$0000000D,$00000001,$00000008
+  Data.l $00040020,$0000000E,$00000003,$00000009,$0004002B,$00000007,$0000000F,$00000000
+  Data.l $0004003B,$0000000C,$00000004,$00000000,$0004003B,$0000000D,$00000002,$00000001
+  Data.l $0004003B,$0000000E,$00000003,$00000003,$00050036,$00000005,$00000001,$00000000
+  Data.l $00000006,$000200F8,$00000010,$0004003D,$0000000B,$00000011,$00000004,$0004003D
+  Data.l $00000008,$00000012,$00000002,$00070057,$00000009,$00000013,$00000011,$00000012
+  Data.l $00000001,$0000000F,$0003003E,$00000003,$00000013,$000100FD,$00010038
+EndDataSection
+#VLB_WORDS = 119
+#VLB_BIAS_WORD = 79      ; the constant the shader passes as its bias
+
+Global Dim shaderBias.l[11]
+Global Dim samplerBias.l[11]
+Global Dim color.l[4]
+Global Dim code.l[#VLB_WORDS]
+
+Procedure.i prove()
+  Define i.i,k.i,x.i,rc.i,image.i,memory.i,size.i,sampler.i,sc.VkSamplerCreateInfo,props.VkPhysicalDeviceProperties
+  Define usage.i=#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  ; 0, 1, 2, 3, 1+1, 2-1, -1+2, 14, -14, and half a level twice
+  shaderBias[1]=$3F800000 : shaderBias[2]=$40000000 : shaderBias[3]=$40400000 : shaderBias[4]=$3F800000 : shaderBias[5]=$40000000
+  shaderBias[6]=$BF800000 : shaderBias[7]=$41600000 : shaderBias[8]=$C1600000 : shaderBias[9]=$3F000000 : shaderBias[10]=$3FC00000
+  samplerBias[4]=$3F800000 : samplerBias[5]=$BF800000 : samplerBias[6]=$40000000
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen(#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) : If rc : ProcedureReturn rc : EndIf
+  vkGetPhysicalDeviceProperties(vfpPhys,@props)
+  vfpStore(#TAG_LIMIT,0,0,0,0,vfpUploadBase,0,PeekL(@props\limits\maxSamplerLodBias))
+  rc=vfpImage(#VK_FORMAT_R8G8B8A8_SNORM,#W,#W,#LEVELS,usage,@image,@memory) : If rc : ProcedureReturn rc : EndIf
+  For k=0 To #LEVELS-1
+    size=#W>>k
+    For i=0 To (size+#VFP_ROW_EXTRA)*size-1 : PokeL(vfpUploadBase+#VFP_GUARD+4*i,$7F000000 | (20*(k+1)) | ((100-20*k)<<8) | ((8<<k)<<16)) : Next
+    rc=vfpSend(0,image,#VK_FORMAT_R8G8B8A8_SNORM,k,size,size) : If rc : ProcedureReturn rc : EndIf
+  Next
+  For i=0 To #VLB_WORDS-1 : code[i]=PeekL(?vlbCode+4*i) : Next
+  For i=0 To 10
+    vfpPut(8,i)
+    code[#VLB_BIAS_WORD]=shaderBias[i]
+    If vfpShader(@code[0],4*#VLB_WORDS,@vfpFs)<>0 : ProcedureReturn vfpFail(100,i) : EndIf
+    sc\sType=#VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO : sc\mipmapMode=#VK_SAMPLER_MIPMAP_MODE_NEAREST
+    If i>8 : sc\mipmapMode=#VK_SAMPLER_MIPMAP_MODE_LINEAR : EndIf
+    PokeL(@sc\mipLodBias,samplerBias[i]) : PokeL(@sc\maxLod,$41200000)
+    sc\addressModeU=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : sc\addressModeV=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : sc\addressModeW=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+    rc=vkCreateSampler(vfpDev,@sc,0,@sampler) : If rc : ProcedureReturn vfpFail(101,rc) : EndIf
+    rc=vfpDraw(#TAG_DRAW,image,#VK_FORMAT_R8G8B8A8_SNORM,sampler,#VK_FORMAT_R16G16B16A16_SFLOAT,#W,#W,0,0,15,@color[0],0,i) : If rc : ProcedureReturn rc : EndIf
+    vkDestroySampler(vfpDev,sampler,0) : vkDestroyShaderModule(vfpDev,vfpFs,0)
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(4)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

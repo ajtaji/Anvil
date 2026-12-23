@@ -1147,6 +1147,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   EndIf
   If avkNativeSamplerLod()
     *pProperties\limits\mipmapPrecisionBits = 4
+    PokeL(@*pProperties\limits\maxSamplerLodBias, $41600000)     ; 14.0, two below the sampler field's own end
   EndIf
   *pProperties\limits\maxViewports = 1
   Define viewportDimension.i = dimension

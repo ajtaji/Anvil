@@ -399,7 +399,7 @@ Procedure.i vfpDraw(tag.i,texture.i,texFormat.i,sampler.i,targetFormat.i,w.i,h.i
   rc=vkCreateImageView(vfpDev,@iv,0,@view) : If rc : ProcedureReturn vfpFail(60,rc) : EndIf
   wr\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : wr\dstSet=vfpSet : wr\descriptorCount=1
   If sampler
-    iv\image=texture : iv\format=texFormat
+    iv\image=texture : iv\format=texFormat : iv\subresourceRange\levelCount=#VK_REMAINING_MIP_LEVELS
     rc=vkCreateImageView(vfpDev,@iv,0,@texView) : If rc : ProcedureReturn vfpFail(61,rc) : EndIf
     di\sampler=sampler : di\imageView=texView : di\imageLayout=#VK_IMAGE_LAYOUT_GENERAL
     wr\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : wr\pImageInfo=@di

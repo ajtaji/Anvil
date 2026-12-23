@@ -846,6 +846,13 @@ Procedure.i avk42EmitSample(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *
     rc = avk42EmitConstant(*m, coord)
     If rc <> 0 : ProcedureReturn rc : EndIf
   EndIf
+  Protected bias.i = 0
+  If fetch = 0 And *n\operandCount = 3 : bias = *n\operand2 : EndIf
+  If bias <> 0 And avk42Count[bias] = 0
+    rc = avk42EmitConstant(*m, bias)
+    If rc <> 0 : ProcedureReturn rc : EndIf
+  EndIf
+  If bias <> 0 And avk42Count[bias] <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, bias, *n\sourceOpcode, 5) : EndIf
   If avk42Count[coord] <> 2 - fetch : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, coord, *n\sourceOpcode, 5) : EndIf
   If *t\textureStateAddress <= 0 Or *t\textureStateAddress > $FFFFFFFF Or (*t\textureStateAddress & 31) <> 0
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *n\sourceId, *n\sourceOpcode, 5)
@@ -865,6 +872,8 @@ Procedure.i avk42EmitSample(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *
     rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUSF, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[coord * 4], 0)
   Else
     rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUT, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[(coord * 4) + 1], 0)
+    ; The unit adds the shader's bias to the sampler's. S starts the lookup.
+    If rc = 0 And bias <> 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUB, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[bias * 4], 0) : EndIf
     If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUS, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[coord * 4], 0) : EndIf
   EndIf
   If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_THRSW, 0, 0) : EndIf
