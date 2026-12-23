@@ -182,6 +182,17 @@ Global Dim avkqVsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqCsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsVariableClipDepth.a[#ANVIL_VK_MAX_PIPELINES + 1]
+; A flat viewport depth range (minDepth = maxDepth) with clip Z from the
+; shader. The rasterizer loses near and far clipping when every depth is
+; equal, so such a draw is rasterized over 0..1 and its fragment program
+; writes the one depth itself. That program is a second one, and only for a
+; pipeline that can meet the case: every other draw keeps the depth, one per
+; sample, that the hardware interpolates.
+#AVKQ_FLAT_REFUSED = 0     ; no such draw
+#AVKQ_FLAT_NO_DEPTH = 1    ; depth is neither tested nor written: the plain program
+#AVKQ_FLAT_PROGRAM = 2     ; the second program, at avkqFlatCode
+Global Dim avkqFlatMode.a[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqFlatCode.i[#ANVIL_VK_MAX_PIPELINES + 1]    ; its offset in the pipeline's memory
 Global Dim avkqFsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqReadsCentreW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsRegisterCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -943,6 +954,86 @@ EndProcedure
 ; writes memory; the engine is not consulted and no register is read.
 ; Whether a device exists at all was settled by avkBackendPrepare long
 ; before any pipeline could be created.
+Procedure.i avkqViewportDepthScale(depthRange.q)
+  Define minDepth.f, maxDepth.f, scale.f
+  PokeL(@minDepth, depthRange & $FFFFFFFF)
+  PokeL(@maxDepth, (depthRange >> 32) & $FFFFFFFF)
+  scale = maxDepth - minDepth
+  ProcedureReturn PeekL(@scale) & $FFFFFFFF
+EndProcedure
+
+Procedure.i avkqViewportDepthSupportsVariableZ(depthRange.q)
+  ; A flat rasterizer depth loses Z clipping even with a nonzero
+  ; clipper scale. Keep the mapped depth distinct at binary32 precision.
+  ProcedureReturn Bool((avkqViewportDepthScale(depthRange) & $7FFFFFFF) >= $35000000)
+EndProcedure
+
+Procedure.i AnvilVkV3dValidateViewportDepth(pipe.i, depthRange.q)
+  If avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0
+    If (avkqViewportDepthScale(depthRange) & $7FFFFFFF) = 0 And avkqFlatMode[pipe] <> #AVKQ_FLAT_REFUSED : ProcedureReturn #VK_SUCCESS : EndIf
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot draw with shader-supplied clip Z over an extremely narrow viewport depth range, nor over a flat one when the pipeline biases depth or its fragment shader reads FragCoord.z.")
+  EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; The range the vertex program and the clipper work with.
+Procedure.q avkqRasterDepthRange(pipe.i, depthRange.q)
+  If avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0
+    ProcedureReturn #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT
+  EndIf
+  ProcedureReturn depthRange
+EndProcedure
+
+Procedure.i avkqWritesFlatDepth(pipe.i, depthRange.q)
+  ProcedureReturn Bool(avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM And avkqViewportDepthSupportsVariableZ(depthRange) = 0)
+EndProcedure
+
+; Compile the second program into what the vertex programs left of their code
+; slots. Its uniforms are the plain program's with two words more in front of
+; the last one, so every other recorded index holds for both.
+Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Target, *plainResult.AvkIrV3d42Result)
+  Define target.AvkIrV3d42Target, result.AvkIrV3d42Result
+  Dim scratch.l[#AVKQ_DRAW_UNIF_FS_BYTES / 4]
+  Define slot.i, used.i
+  If avkqVsVariableClipDepth[pipe] = 0 : ProcedureReturn : EndIf
+  If AnvilVkPipelineDynamicViewport(pipe) = 0 And avkqViewportDepthSupportsVariableZ(AnvilVkPipelineViewportDepth(pipe)) <> 0 : ProcedureReturn : EndIf
+  If AnvilVkPipelineTestsDepth(pipe) = 0 : avkqFlatMode[pipe] = #AVKQ_FLAT_NO_DEPTH : ProcedureReturn : EndIf
+  If AnvilVkPipelineDepthBias(pipe) <> 0 Or *plainResult\tlbConfigWord <> *plainResult\uniformWords - 1 : ProcedureReturn : EndIf
+  avkCopyStateWords(*plain, @target, SizeOf(AvkIrV3d42Target))
+  target\flatDepth = 1
+  target\uniformBase = @scratch[0]
+  target\uniformCapacity = #AVKQ_DRAW_UNIF_FS_BYTES
+  For slot = 0 To 2
+    If slot = 0
+      used = #AVKQ_OFF_CS_CODE + avkqCsBytes[pipe]
+    ElseIf slot = 1
+      used = #AVKQ_OFF_VS_CODE + avkqVsBytes[pipe]
+    Else
+      used = #AVKQ_OFF_FS_CODE + avkqFsBytes[pipe]
+    EndIf
+    used = (used + 63) & (-64)
+    target\codeBase = base + used
+    target\codeCapacity = (slot + 1) * #AVKQ_CODE_SLOT - used
+    If target\codeCapacity > 0 And AnvilVkIrV3d42Lower(*ir, @target, @result) = #ANVIL_IR_V3D42_OK
+      If result\flatDepthWord = *plainResult\tlbConfigWord And result\tlbConfigWord = result\flatDepthWord + 2 And result\uniformWords = *plainResult\uniformWords + 2
+        avkqFsRegisterCount[pipe] = result\registerCount
+        avkqFlatCode[pipe] = used : avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM
+      EndIf
+      ProcedureReturn
+    EndIf
+  Next
+EndProcedure
+
+Procedure avkqPatchFlatDepth(pipe.i, uniformBase.i, depthRange.q)
+  Define at.i, colorWord.i
+  If avkqWritesFlatDepth(pipe, depthRange) = 0 : ProcedureReturn : EndIf
+  at = uniformBase + avkqFsTlbConfig[pipe] * 4
+  colorWord = PeekL(at) & $FFFFFFFF
+  avkqPoke32(at, depthRange & $FFFFFFFF)
+  avkqPoke32(at + 4, #AVK42_TLB_DEPTH)
+  avkqPoke32(at + 8, colorWord)
+EndProcedure
+
 Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   Define r.i
   Define pipe.i
@@ -996,6 +1087,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   EndIf
   avkqClearFragmentMetadata(pipe)
   avkqDrawUsesDynamicViewport[pipe] = Bool(*build\dynamicViewport <> 0)
+  avkqFlatMode[pipe] = #AVKQ_FLAT_REFUSED : avkqFlatCode[pipe] = 0
 
   ; The canonical typed plan is the authority.  The portable summaries still
   ; feed Vulkan interface checks and attribute records, so prove every one of
@@ -1066,6 +1158,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler was given a viewport wider or taller than 32767 pixels (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created because V3D 4.2's origin-zero fine viewport offset is an unsigned u14.8 field.")
   EndIf
 
+  avkqVsVariableClipDepth[pipe] = vertexPlan\positionWholeVec4
   vertexTarget\coordinateCodeBase = base + #AVKQ_OFF_CS_CODE
   vertexTarget\coordinateCodeCapacity = #AVKQ_CODE_SLOT
   vertexTarget\vertexCodeBase = base + #AVKQ_OFF_VS_CODE
@@ -1076,9 +1169,6 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   vertexTarget\vertexUniformCapacity = #AVKQ_OFF_UNIF_FS - #AVKQ_OFF_UNIF_VS
   vertexTarget\viewportWidth = (AnvilVkPipelineViewportWidth(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
   vertexTarget\viewportHeight = (AnvilVkPipelineViewportHeight(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
-  If vertexPlan\positionWholeVec4 <> 0 And AnvilVkPipelineDynamicViewport(pipe) = 0 And avkqViewportDepthSupportsVariableZ(AnvilVkPipelineViewportDepth(pipe)) = 0
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot preserve clipping with a flat or extremely narrow viewport depth range and shader-supplied clip Z.")
-  EndIf
   vertexTarget\viewportDepthTransform = Bool(AnvilVkPipelineDynamicViewport(pipe) <> 0 Or AnvilVkPipelineViewportDepth(pipe) <> #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT)
   vertexTarget\inputCount = inputCount
   vertexTarget\inputs = @vertexInputs[0]
@@ -1100,7 +1190,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_CS, avkqCsUniformWords[pipe] * 4, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
   avkqPatchViewportScale(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4 - vertexTarget\viewportDepthTransform * 8, AnvilVkPipelineViewportWidth(pipe), AnvilVkPipelineViewportHeight(pipe))
   If vertexTarget\viewportDepthTransform <> 0
-    avkqPatchViewportDepth(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4, AnvilVkPipelineViewportDepth(pipe))
+    avkqPatchViewportDepth(base + #AVKQ_OFF_UNIF_VS, avkqVsUniformWords[pipe] * 4, avkqRasterDepthRange(pipe, AnvilVkPipelineViewportDepth(pipe)))
   EndIf
   avkqStage = 7
   inputCount = 0
@@ -1189,6 +1279,12 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the Pi 4 QPU compiler returned an inconsistent fragment uniform layout (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no pipeline was created. Every required patch index must be distinct and inside the retained stream, and absent resources must own no patch index.")
   EndIf
 
+  avkqPlanFlatDepth(pipe, base, *ir, @target, @result)
+  If AnvilVkPipelineDynamicViewport(pipe) = 0
+    r = AnvilVkV3dValidateViewportDepth(pipe, AnvilVkPipelineViewportDepth(pipe))
+    If r <> #VK_SUCCESS : ProcedureReturn r : EndIf
+  EndIf
+
   ; Shared by the shader record and the zero-stride fetches for missing lanes.
   avkqPoke32(base + #AVKQ_OFF_DEFAULTS + 0, #AVKQ_F_ZERO)
   avkqPoke32(base + #AVKQ_OFF_DEFAULTS + 4, #AVKQ_F_ZERO)
@@ -1199,7 +1295,6 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   avkqRecords[pipe] = inSlots
   avkqInSlots[pipe] = vertexResult\inputSlots
   avkqReadsVertexId[pipe] = vertexPlan\readsVertexId
-  avkqVsVariableClipDepth[pipe] = vertexPlan\positionWholeVec4
   avkqVaryComps[pipe] = varyComps
   avkqPosSlot[pipe] = positionSlot
   avkqHalfWidthFine[pipe] = AnvilVkPipelineViewportWidth(pipe)
@@ -1224,6 +1319,7 @@ Procedure AnvilVkV3dRelease(pipe.i)
   avkqCsUniformWords[pipe] = 0
   avkqVsUniformWords[pipe] = 0
   avkqVsVariableClipDepth[pipe] = 0
+  avkqFlatMode[pipe] = #AVKQ_FLAT_REFUSED : avkqFlatCode[pipe] = 0
   avkqHalfWidthFine[pipe] = 0
   avkqHalfHeightFine[pipe] = 0
   avkqDrawTemplateReady[pipe] = 0
@@ -1490,6 +1586,8 @@ Procedure.i avkqCloseDrawTemplate(pipe.i)
 
   rounded = (recordBytes + (#AVKQ_DRAW_SLOT_ALIGN - 1)) & (0 - #AVKQ_DRAW_SLOT_ALIGN)
   avkqDrawCacheAppend(pipe, #AVKQ_DRAW_OFF_SHREC, rounded)
+  ; A flat depth puts two more words in front of the color's.
+  If avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM : templateBytes = templateBytes + 8 : EndIf
   rounded = (templateBytes + (#AVKQ_DRAW_SLOT_ALIGN - 1)) & (0 - #AVKQ_DRAW_SLOT_ALIGN)
   avkqDrawCacheAppend(pipe, #AVKQ_DRAW_OFF_UNIF_FS, rounded)
   If avkqDrawUsesSample[pipe] <> 0
@@ -1757,27 +1855,6 @@ Procedure avkqPatchViewportScale(base.i, bytes.i, width.i, height.i)
   avkqPoke32(base + bytes - 4, avkqF32FromInt(height))
 EndProcedure
 
-Procedure.i avkqViewportDepthScale(depthRange.q)
-  Define minDepth.f, maxDepth.f, scale.f
-  PokeL(@minDepth, depthRange & $FFFFFFFF)
-  PokeL(@maxDepth, (depthRange >> 32) & $FFFFFFFF)
-  scale = maxDepth - minDepth
-  ProcedureReturn PeekL(@scale) & $FFFFFFFF
-EndProcedure
-
-Procedure.i avkqViewportDepthSupportsVariableZ(depthRange.q)
-  ; A flat rasterizer depth loses Z clipping even with a nonzero
-  ; clipper scale. Keep the mapped depth distinct at binary32 precision.
-  ProcedureReturn Bool((avkqViewportDepthScale(depthRange) & $7FFFFFFF) >= $35000000)
-EndProcedure
-
-Procedure.i AnvilVkV3dValidateViewportDepth(pipe.i, depthRange.q)
-  If avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot preserve clipping with a flat or extremely narrow viewport depth range and shader-supplied clip Z.")
-  EndIf
-  ProcedureReturn #VK_SUCCESS
-EndProcedure
-
 Procedure avkqPatchViewportDepth(base.i, bytes.i, depthRange.q)
   avkqPoke32(base + bytes - 8, avkqViewportDepthScale(depthRange))
   avkqPoke32(base + bytes - 4, depthRange & $FFFFFFFF)
@@ -1796,7 +1873,7 @@ Procedure.i avkqCloneDynamicViewportUniforms(pipe.i, pipelineBase.i, drawBase.i,
   avkqCopyClosedUniformWords(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, pipelineBase + #AVKQ_OFF_UNIF_VS, vsBytes)
   avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_CS, csBytes, width, height)
   avkqPatchViewportScale(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes - 8, width, height)
-  avkqPatchViewportDepth(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes, depthRange)
+  avkqPatchViewportDepth(drawBase + #AVKQ_DRAW_OFF_UNIF_VS, vsBytes, avkqRasterDepthRange(pipe, depthRange))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -1820,6 +1897,7 @@ Procedure.i AnvilVkV3dPrepareDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *push,
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
+  avkqPatchFlatDepth(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, AnvilVkPipelineViewportDepth(pipe))
   ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *push, uniformBase, *sampled, 0)
 EndProcedure
 
@@ -1842,6 +1920,7 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
   rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, *d\viewportW, *d\viewportH, *d\viewportDepth)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
+  avkqPatchFlatDepth(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, *d\viewportDepth)
   uniformBase = *d\uniformBase
   Define needed.i=AnvilVkPipelineUniformReadBytes(pipe)
   If avkqDrawUsesUniform[pipe] And *d\uniformBytes<needed
@@ -1900,11 +1979,13 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   r = V3dShaderRecordBegin(recordBase, avkqRecords[pipe])
   If r <> #V3D_OK : ProcedureReturn r : EndIf
 
-  ; enable clipping, no fragment Z writes, do not turn off early Z, no
+  ; enable clipping, fragment Z writes and no early Z for a flat depth, no
   ; scoreboard wait on the first thread switch, no implicit point and
   ; line varyings, and the number of varying COMPONENTS the fragment
   ; shader reads.
-  V3dShaderRecordFlagsWithIds(1, 0, 0, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
+  Define flatDepth.i = avkqWritesFlatDepth(pipe, *d\viewportDepth), fragmentCode.i = #AVKQ_OFF_FS_CODE
+  If flatDepth : fragmentCode = avkqFlatCode[pipe] : EndIf
+  V3dShaderRecordFlagsWithIds(1, flatDepth, flatDepth, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
   If avkqReadsCentreW[pipe] : V3dShaderRecordEnableCentreW() : EndIf
   V3dShaderRecordVpm(avkqSharedOutSeg(avkqInSlots[pipe], 6 + varyComps, varyComps), 0, 1, 1, avkqSharedOutSeg(avkqInSlots[pipe], 4 + varyComps, varyComps), 0, 1, 1)
   V3dShaderRecordDefaults(pipelineBase + #AVKQ_OFF_DEFAULTS)
@@ -1919,7 +2000,7 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   If avkqFsRegisterCount[pipe] < 1 Or avkqFsRegisterCount[pipe] > 64
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
-  V3dShaderRecordFragment(pipelineBase + #AVKQ_OFF_FS_CODE, fragmentUniformBase, Bool(avkqFsRegisterCount[pipe] <= 32), singleSegFs, 1)
+  V3dShaderRecordFragment(pipelineBase + fragmentCode, fragmentUniformBase, Bool(avkqFsRegisterCount[pipe] <= 32), singleSegFs, 1)
   V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
   V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
 

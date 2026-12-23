@@ -3660,6 +3660,17 @@ Procedure.q AnvilVkPipelineViewportDepth(pipe.i)
   ProcedureReturn avkPipeViewDepth[pipe]
 EndProcedure
 
+; Does the draw compare or write depth, and is that depth biased?
+Procedure.i AnvilVkPipelineTestsDepth(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(avkPipeDepthCompare[pipe] <> 0)
+EndProcedure
+
+Procedure.i AnvilVkPipelineDepthBias(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeDepthBias[pipe]
+EndProcedure
+
 Procedure.i AnvilVkPipelineDynamicViewport(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeDynamicViewport[pipe]

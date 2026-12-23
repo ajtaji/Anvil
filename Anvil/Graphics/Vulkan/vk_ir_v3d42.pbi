@@ -63,6 +63,7 @@ Structure AvkIrV3d42Target Align #PB_Structure_AlignC
   samplerStateAddress.i    ; V3D bus address, zero when unused
   tlbConfig.i              ; exact TLBU configuration word
   redFirst.i               ; write the color red first instead of blue first
+  flatDepth.i              ; write one depth for the draw in place of the rasterizer's
 EndStructure
 
 Structure AvkIrV3d42Result Align #PB_Structure_AlignC
@@ -81,6 +82,7 @@ Structure AvkIrV3d42Result Align #PB_Structure_AlignC
   textureStateWord.i
   samplerStateWord.i
   tlbConfigWord.i
+  flatDepthWord.i          ; the depth of a flatDepth program, followed by its TLBU word
   registerCount.i          ; RF high-water mark, including fixed TMU registers
   readsCentreW.i
 EndStructure
@@ -187,6 +189,9 @@ Global avk42HasSample.i = 0
 ; Keep live fragment payloads above the fixed TMU registers rf0..13.
 #AVK42_FRAG_Z = 14
 #AVK42_FRAG_RECIP_W = 15
+; A depth from the QPU, one per pixel. Mesa v3d_compiler.h: TLB_TYPE_DEPTH,
+; TLB_V42_DEPTH_TYPE_PER_PIXEL and TLB_SAMPLE_MODE_PER_PIXEL.
+#AVK42_TLB_DEPTH = $FFFFFF8C
 Global avk42DirectValue.i = 0
 Global avk42DirectKind.i = 0
 
@@ -211,7 +216,7 @@ Procedure avk42ClearResult(*r.AvkIrV3d42Result)
   *r\codeBytes = 0 : *r\uniformWords = 0 : *r\pushFirstWord = -1
   *r\pushRWord = -1 : *r\pushGWord = -1 : *r\pushBWord = -1 : *r\pushAWord = -1
   *r\uniformAddressWord = -1 : *r\uniformConfigWord = -1 : *r\uniformLoadCount=0
-  *r\textureStateWord = -1 : *r\samplerStateWord = -1 : *r\tlbConfigWord = -1
+  *r\textureStateWord = -1 : *r\samplerStateWord = -1 : *r\tlbConfigWord = -1 : *r\flatDepthWord = -1
 EndProcedure
 
 Procedure.i avk42IoAt(base.i, index.i)
@@ -1160,6 +1165,10 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If liveSamples > 1
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD, 4)
   EndIf
+  ; FragCoord.z would be the rasterizer's depth, not the one written.
+  If readsDepth And *t\flatDepth
+    ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_LOAD, 4)
+  EndIf
   ; TMU resource paths own fixed physical registers. Reserve them before
   ; emitting any live SSA node, regardless of source order, so an earlier
   ; push or constant cannot be allocated into registers a later load writes.
@@ -1286,7 +1295,23 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   Else
     Define scalarInt.i = Bool(avkIrNumericLanes(*m,avkIrValueType(*m,valueId),#ANVIL_IR_TYPE_INT) = 1)
     If (*io\components <> 4 And scalarInt = 0) Or *t\outputCount <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
-    rc = V3dQpuLastThrsw()
+    rc = 0
+    If *t\flatDepth
+      ; Any register that holds no lane of the color can carry the depth. It is
+      ; loaded before the last thread switch, after which none may be written.
+      Define depthReg.i = 0
+      k = 0
+      While k < *io\components
+        If avk42Reg[(valueId * 4) + k] = depthReg : depthReg = depthReg + 1 : k = 0 : Else : k = k + 1 : EndIf
+      Wend
+      If depthReg >= avk42NextReg : avk42NextReg = depthReg + 1 : EndIf
+      *r\flatDepthWord = avk42AppendUniform(0)
+      If *r\flatDepthWord < 0 Or avk42AppendUniform(#AVK42_TLB_DEPTH) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, variableId, *n\sourceOpcode, 6) : EndIf
+      rc = V3dQpuNop()
+      If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, depthReg, 0) : EndIf
+    EndIf
+    If rc = 0 : rc = V3dQpuLastThrsw() : EndIf
+    If *t\flatDepth And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, depthReg, 0) : EndIf
     If scalarInt
       ; V3D 4.2 uses the same raw 32-bit TLB write for signed and unsigned
       ; color. RT0, per pixel, one component (Mesa nir_to_vir.c).
@@ -1373,6 +1398,7 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   *r\textureStateWord = avk42PendingResult\textureStateWord
   *r\samplerStateWord = avk42PendingResult\samplerStateWord
   *r\tlbConfigWord = avk42PendingResult\tlbConfigWord
+  *r\flatDepthWord = avk42PendingResult\flatDepthWord
   ProcedureReturn 0
 EndProcedure
 

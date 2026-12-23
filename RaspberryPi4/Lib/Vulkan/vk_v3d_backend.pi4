@@ -2071,7 +2071,8 @@ Structure AvkV3dViewportState Align #PB_Structure_AlignC
   depth.q
 EndStructure
 
-Procedure avkV3dEmitViewportDepth(depthRange.q)
+Procedure avkV3dEmitViewportDepth(*d.AnvilVkBackendDraw)
+  Define depthRange.q = avkqRasterDepthRange(*d\pipeline, *d\viewportDepth)
   Define minBits.i = depthRange & $FFFFFFFF
   Define maxBits.i = (depthRange >> 32) & $FFFFFFFF
   Define scaleBits.i = avkqViewportDepthScale(depthRange)
@@ -2095,13 +2096,14 @@ Procedure avkV3dEmitViewportDepth(depthRange.q)
 EndProcedure
 
 Procedure.i avkV3dViewportTransition(*d.AnvilVkBackendDraw, *state.AvkV3dViewportState)
-  If *state\valid <> 0 And *state\x = *d\viewportX And *state\y = *d\viewportY And *state\w = *d\viewportW And *state\h = *d\viewportH And *state\depth = *d\viewportDepth
+  Define depthRange.q = avkqRasterDepthRange(*d\pipeline, *d\viewportDepth)
+  If *state\valid <> 0 And *state\x = *d\viewportX And *state\y = *d\viewportY And *state\w = *d\viewportW And *state\h = *d\viewportH And *state\depth = depthRange
     ProcedureReturn 0
   EndIf
   *state\valid = 1
   *state\x = *d\viewportX : *state\y = *d\viewportY
   *state\w = *d\viewportW : *state\h = *d\viewportH
-  *state\depth = *d\viewportDepth
+  *state\depth = depthRange
   ProcedureReturn 1
 EndProcedure
 
@@ -2270,6 +2272,11 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     avkV3dNative = rc
     ProcedureReturn -1
   EndIf
+  ; This path reads the pipeline's own uniforms, which hold no draw's depth.
+  If avkqWritesFlatDepth(pipe, *d\viewportDepth)
+    avkV3dNative = #VK_ERROR_FEATURE_NOT_PRESENT
+    ProcedureReturn -1
+  EndIf
   rc = avkTargetSupported(*d\targetBase,*d\targetBytes,*d\width,*d\height,*d\pitch,*d\targetLayout\nativeFormat,1)
   If rc <> #VK_SUCCESS
     avkV3dNative = rc
@@ -2416,7 +2423,7 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; centre. For an odd extent the low eight bits are $80; reusing Neon's
     ; floor-centred value would shift every primitive by half a pixel.
     V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
-    avkV3dEmitViewportDepth(*d\viewportDepth)
+    avkV3dEmitViewportDepth(*d)
     V3dClViewportOffset(avkV3dDrawViewportHalfWidthFine(*d), 0, avkV3dDrawViewportHalfHeightFine(*d), 0)
     ; NeonFrameBegin establishes its own source-over state. Replace it with
     ; the CLOSED Vulkan pipeline state every draw carries: disabled must clear
@@ -2932,7 +2939,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
         EndIf
         If avkV3dViewportTransition(*d, @viewport) <> 0
           V3dClClipperXyScaling(avkV3dDrawViewportHalfWidthBits(*d), avkV3dDrawViewportHalfHeightBits(*d))
-          avkV3dEmitViewportDepth(*d\viewportDepth)
+          avkV3dEmitViewportDepth(*d)
           avkV3dEmitViewportOffset(avkV3dDrawViewportOffsetXFine(*d), avkV3dDrawViewportOffsetYFine(*d))
           viewportTransitions = viewportTransitions + 1
         EndIf

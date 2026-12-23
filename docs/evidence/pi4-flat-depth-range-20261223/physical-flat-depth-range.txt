@@ -1,0 +1,16 @@
+static range at 0.25: 3072 colors
+static range at 0.25: 3072 depths
+static range at 0: 3072 colors
+static range at 0: 3072 depths
+static range at 1: 3072 colors
+static range at 1: 3072 depths
+static range at 0.5, w = 2: 3072 colors
+static range at 0.5, w = 2: 3072 depths
+dynamic ranges 0.6, 0.7, 0 to 1 and 0.3: 3072 colors
+dynamic ranges 0.6, 0.7, 0 to 1 and 0.3: 3072 depths
+four samples, dynamic ranges 0.25, 0.26 and 0.2: 3072 colors
+static range at 0.25 without a depth test: 3072 colors
+static range at 0.25 without a depth test: 3072 depths
+a range that is narrow but not flat: refused
+a flat range with depth bias: refused
+Pi 4 Vulkan flat depth range PASS
