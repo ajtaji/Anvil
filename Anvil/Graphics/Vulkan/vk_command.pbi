@@ -361,6 +361,7 @@ Declare avkDrawListRetain(c.i)
 Declare avkDrawListRelease(c.i)
 Declare avkDrawListDiscard()
 Declare.i avkSubmitRenderSlice(op.i,*more)
+Declare.i avkCloseLatePass(c.i,op.i)
 Declare avkRenderPassRefs(c.i,delta.i)
 Declare.i avkCopyBufferResolve(buffer.i, deviceSlot.i, offset.i, bytes.i, *baseOut)
 Declare.i AnvilVkBufferSize(buffer.i)
@@ -3078,9 +3079,13 @@ EndProcedure
 
 ; Undo only an explicitly unlaunched draw admission. No image layouts,
 ; semaphore signals, fence completion or completion counters are published.
+; Whether a command of this flight other than a barrier has run or started.
+; Only a flight that has done nothing can be taken back and offered again.
+Global avkFlightRan.i
+
 Procedure.i avkFlightCancelAdmission()
   Define c.i
-  If avkFlightActive = 0 Or avkFlightQuarantined <> 0 Or avkFlightBackendAttempted <> 0 : ProcedureReturn 0 : EndIf
+  If avkFlightActive = 0 Or avkFlightQuarantined <> 0 Or avkFlightBackendAttempted <> 0 Or avkFlightRan <> 0 : ProcedureReturn 0 : EndIf
   If avkFlightGpuLeaseHeld <> 0
     If avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE) = 0
       avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_QUEUE)
@@ -3132,6 +3137,8 @@ Procedure.i avkFlightAdvance()
           If more = 0 : avkFlightClearLayerOffset = 0 : EndIf
         EndIf
       Case #ANVIL_VK_OP_RENDER_CLEAR, #ANVIL_VK_OP_DRAW_PASS
+        job = avkCloseLatePass(avkFlightCb,op)
+        If job <> #VK_SUCCESS : ProcedureReturn job : EndIf
         avkBackendRefusalCode = 0
         job = avkSubmitRenderSlice(op,@more)
         If job = #ANVIL_VK_JOB_REFUSED And avkBackendRefusalCode < 0
@@ -3139,8 +3146,10 @@ Procedure.i avkFlightAdvance()
           If avkFlightCancelAdmission() <> 0
             ProcedureReturn avkFault(job, "the graphics backend refused draw admission before launch; reservations were rolled back, the fence remains unsignalled and the command buffer may be retried.")
           EndIf
-          avkFlightComplete(0)
-          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The queued render operation could not complete after GPU admission.")
+          ; Refused before launch, and the commands ahead of it have completed:
+          ; nothing is outstanding, so the flight's resources can be released.
+          avkFlightBackendAttempted=0 : avkFlightComplete(0)
+          ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The backend refused a render pass after earlier commands of its submission had run.")
         EndIf
         If job < 0
           avkFlightBackendAttempted = 1
@@ -3180,6 +3189,7 @@ Procedure.i avkFlightAdvance()
         If job<0 : ProcedureReturn job : EndIf
     EndSelect
     If more=0 : avkFlightNextOp=avkOpNext[op] : EndIf
+    If avkOpKind[op]<>#ANVIL_VK_OP_BARRIER And avkOpKind[op]<>#ANVIL_VK_OP_BUFFER_BARRIER And avkOpKind[op]<>#ANVIL_VK_OP_MEMORY_BARRIER : avkFlightRan=1 : EndIf
     If job=#ANVIL_VK_JOB_PENDING : ProcedureReturn #VK_SUCCESS : EndIf
     If job<>#ANVIL_VK_JOB_DONE
       avkFlightBackendAttempted=1 : avkFlightComplete(0)
@@ -3386,7 +3396,7 @@ Procedure.i avkQueueSubmitRecordedCompute(deviceSlot.i, commandSlot.i, fence.i, 
   EndIf
   avkFlightActive = 1 : avkFlightCb = commandSlot : avkFlightFence = f
   avkFlightSemaphoreReservation = semaphoreReservation
-  avkFlightGpuLeaseHeld = lease : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0
+  avkFlightGpuLeaseHeld = lease : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0 : avkFlightRan = 0
   avkFlightComputeScratch = scratch
   avkFlightSyncRefs(commandSlot,deviceSlot,1)
   avkComputeFlightRefs(commandSlot,1)
@@ -3412,8 +3422,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   Define job.i
   Define clears.i, depthClears.i
   Define orderedTransferCap.i = avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS
-  Define orderedDepthClears.i, orderedDepthCopies.i, orderedPackedCopies.i, mipWrites.i
-  Define packedReadbacks.i, readbackBeforePass.i, colorBlitBeforePass.i, renderOpSeen.i
+  Define mipWrites.i, packedReadbacks.i
   Define copies.i
   Define copyOp.i
   Define copyGroup.i
@@ -3551,7 +3560,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       clears = clears + 1
       depthClears = depthClears + 1
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
-      If orderedTransferCap : orderedDepthClears = orderedDepthClears + 1 : EndIf
       If avkPackedDepthFormat(avkImgFormat[target])
         If (avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
         Define packedClear.AnvilVkBackendImageCopy
@@ -3608,9 +3616,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       srcref=avkRefIndex(c,avkOpRef[o]) : dstref=avkRefIndex(c,avkOpDstRef[o])
       avkBlitImageResolve(srcref,@avkOpBlit[o]\source)
       avkBlitImageResolve(dstref,@avkOpBlit[o]\destination)
-      If avkOpKind[o]=#ANVIL_VK_OP_BLIT_IMAGE And renderOpSeen=0 And avkImageAspect(avkImgFormat[avkRefSlot[srcref]])=#VK_IMAGE_ASPECT_COLOR_BIT
-        colorBlitBeforePass=1
-      EndIf
       If avkOpBlit[o]\rawCopy : avkOpBlit[o]\destination\format=avkOpBlit[o]\source\format : EndIf
       blitCopy\blit=@avkOpBlit[o]
       If avkBackendImageCopyValidate(@blitCopy)<>0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The backend refused the blit image spans before submission.") : EndIf
@@ -3618,9 +3623,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE
       imageCopies = imageCopies + 1
       target = avkRefSlot[avkRefIndex(c, avkOpDstRef[o])]
-      If orderedTransferCap And avkImgFormat[target] = #VK_FORMAT_D16_UNORM
-        orderedDepthCopies = orderedDepthCopies + 1
-      EndIf
       If avkOpRows[o] = 1 : tiledRectCount = tiledRectCount + 1 : EndIf
       If avkOpRows[o] = 6 : tiledEdgeTailCount = tiledEdgeTailCount + 1 : EndIf
       If avkOpRows[o] = 3 : tiledMicroCount = tiledMicroCount + 1 : EndIf
@@ -3634,12 +3636,8 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       ElseIf avkOpCopyGroup[o] <> imageCopyGroup
         imageCopyGroups = imageCopyGroups + 1
       EndIf
-    ElseIf avkOpKind[o] = #ANVIL_VK_OP_DRAW_PASS Or avkOpKind[o] = #ANVIL_VK_OP_RENDER_CLEAR
-      If readbacks+packedReadbacks>0 : readbackBeforePass=1 : EndIf
-      renderOpSeen = 1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_IMAGE_BUFFER
       readbacks = readbacks + 1
-      If renderOpSeen = 0 : readbackBeforePass = 1 : EndIf
       If avkOpRows[o] = 1 : microReadbackCount = microReadbackCount + 1 : EndIf
       If readbackGroup = 0
         readbackGroup = avkOpCopyGroup[o]
@@ -3652,7 +3650,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       If avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_READBACK
         packedReadbacks=packedReadbacks+1
         bufferCopies=bufferCopies+1
-        If renderOpSeen=0 : readbackBeforePass=1 : EndIf
       ElseIf avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_UPLOAD Or avkOpMipTransfer[o]\kind=#ANVIL_VK_MIP_CLEAR
         mipWrites=mipWrites+1
       EndIf
@@ -3661,9 +3658,6 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       bufferCopies=bufferCopies+1
       If avkOpPacked[o]\kind=#ANVIL_VK_PACKED_READBACK
         packedReadbacks=packedReadbacks+1
-        If renderOpSeen=0 : readbackBeforePass=1 : EndIf
-      ElseIf orderedTransferCap And avkOpPacked[o]\kind = #ANVIL_VK_PACKED_IMAGE_COPY
-        orderedPackedCopies = orderedPackedCopies + 1
       EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_BUFFER_BARRIER
       If avkBufferBarrierResolve(avkOpBuffer[o], d, avkOpBufferOffset[o], avkOpSourceBytes[o], 0) = 0
@@ -3774,35 +3768,31 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       o = avkOpNext[o]
     Wend
   EndIf
-  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And (colorBlitBeforePass Or orderedTransferCap=0)
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"A mixed image blit must follow the render pass on a backend with ordered render transfers.")
+  If blits And (avkCbDrawCount[c] Or avkCbRpDone[c]) And orderedTransferCap=0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"Mixing image blits and render passes needs a backend with ordered render transfers.")
   EndIf
   If copies + mipWrites > 0 And (clears > 0 Or avkCbRpDone[c] <> 0) And orderedTransferCap=0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot order buffer-to-image uploads with a clear or render pass.")
   EndIf
-  If imageCopies > orderedDepthCopies And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
+  ; A backend with ordered render transfers runs each command after the one
+  ; before it. Passes whose inputs an earlier command writes are closed late.
+  If orderedTransferCap = 0 And imageCopies > 0 And (clears > 0 Or avkCbDrawCount[c] > 0 Or avkCbRpDone[c] <> 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires image transfers outside clear and render jobs (VkResult -8); no partial command stream was submitted.")
   EndIf
-  If readbacks + packedReadbacks > 0 And avkCbRpDone[c] <> 0
-    ; Draw preparation can read indirect and index data on the CPU. A
-    ; readback that produces those data must have finished before preparation.
-    If readbackBeforePass Or (avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS) = 0
-      ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires mixed image readbacks to follow the render pass on a backend with ordered render transfers.")
-    EndIf
+  If orderedTransferCap = 0 And readbacks + packedReadbacks > 0 And avkCbRpDone[c] <> 0
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires a backend with ordered render transfers to mix image readbacks and render passes.")
   EndIf
-  ; Depth image transfers can execute in the ordered flight before draws.
-  ; Draw preflight still requires any earlier index and indirect data transfers to finish.
-  If avkCbDrawCount[c] > 0 And (depthClears > orderedDepthClears Or bufferCopies > packedReadbacks + orderedPackedCopies)
+  If orderedTransferCap = 0 And avkCbDrawCount[c] > 0 And (depthClears > 0 Or bufferCopies > packedReadbacks)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit requires depth-image clears and buffer transfers outside a command buffer with draws.")
   EndIf
   If avkCbDrawCount[c] > 0 And clears > 0 And (avkBackendCaps() & #ANVIL_VK_CAP_ORDERED_RENDER_TRANSFERS) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The backend cannot validate draws before an ordered color clear.")
   EndIf
-  If clears > 0 And bufferCopies > orderedPackedCopies And (bufferCopies > packedReadbacks + orderedPackedCopies Or avkCbRpDone[c] = 0)
+  If orderedTransferCap = 0 And clears > 0 And bufferCopies > 0 And (bufferCopies > packedReadbacks Or avkCbRpDone[c] = 0)
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a buffer transfer or fill with a clear in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit these jobs separately.")
   EndIf
-  If avkCbRpDone[c] <> 0 And avkCbDrawCount[c] = 0
-    If imageCopies > orderedDepthCopies Or bufferCopies > packedReadbacks + orderedPackedCopies
+  If orderedTransferCap = 0 And avkCbRpDone[c] <> 0 And avkCbDrawCount[c] = 0
+    If imageCopies > 0 Or bufferCopies > packedReadbacks
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit cannot mix a render-pass clear with a separate transfer in one backend job (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); submit the jobs in separate command buffers.")
     EndIf
   EndIf
@@ -3810,7 +3800,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   ; changes command/fence/resource state. A stale object is an application
   ; state error, not a device loss discovered after the flight has begun.
   If avkCbRpDone[c]
-    Define validateRender.i=Bool(copies+mipWrites+clears+orderedDepthCopies+orderedPackedCopies>0 Or (avkCbRpDone[c]>1 And orderedTransferCap))
+    Define validateRender.i=Bool(copies+mipWrites+clears+imageCopies+bufferCopies+readbacks+blits>0 Or (avkCbRpDone[c]>1 And orderedTransferCap))
     job=avkRenderOpsPreflight(c,validateRender)
     If job<>#VK_SUCCESS : avkDrawListDiscard() : ProcedureReturn job : EndIf
   EndIf
@@ -4322,7 +4312,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
   avkFlightRenderOp=0 : avkFlightLayer=0 : avkFlightLayerDrawIndex=0 : avkFlightLayerStarted=0
   avkFlightFence = f
   avkFlightSemaphoreReservation = semaphoreReservation
-  avkFlightGpuLeaseHeld = leaseRequired : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0
+  avkFlightGpuLeaseHeld = leaseRequired : avkFlightBackendAttempted = 0 : avkFlightQuarantined = 0 : avkFlightRan = 0
   avkCmdState[c] = #ANVIL_VK_CB_PENDING
   avkFlightRetain(c)
   avkDrawListRetain(c)

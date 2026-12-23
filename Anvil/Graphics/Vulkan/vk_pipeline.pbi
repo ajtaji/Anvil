@@ -358,6 +358,7 @@ Structure AvkPreparedRenderPass Align #PB_Structure_AlignC
   views.i[#ANVIL_VK_MAX_COLOR_TARGETS*2+1]
   viewCount.i
   drawFirst.i
+  late.i                ; closed again from memory when its turn comes
   list.AnvilVkBackendDrawList
 EndStructure
 Global Dim avkPreparedPass.AvkPreparedRenderPass[#ANVIL_VK_MAX_OPS+1]
@@ -609,7 +610,12 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires a core Vulkan 1.0 address mode on each axis.")
   EndIf
   If *ci\addressModeU <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or *ci\addressModeV <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or *ci\addressModeW <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-    If (avkBackendCaps() & #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES) = 0
+    If avkBackendMoreCaps() & #ANVIL_VK_MORE_EQUAL_ADDRESS_MODES
+      ; Images have two dimensions here, so W addresses nothing.
+      If *ci\addressModeU <> *ci\addressModeV Or *ci\addressModeU = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend needs one address mode for U and V, and has no clamp to border.")
+      EndIf
+    ElseIf (avkBackendCaps() & #ANVIL_VK_CAP_SAMPLER_ADDRESS_MODES) = 0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend supports clamp-to-edge on all three sampler axes.")
     EndIf
   EndIf
@@ -3062,6 +3068,9 @@ Procedure.i avkReadViewport(*v.VkViewport, *rect.AvkViewportRect)
     If *rect\height = 0 : *rect\height = 1 : EndIf
     If *rect\x < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *rect\y < -32768 * #ANVIL_VK_VIEWPORT_UNITS Or *rect\width < 1 Or *rect\height < 1 Or *rect\width > 32767 * #ANVIL_VK_VIEWPORT_UNITS Or *rect\height > 32767 * #ANVIL_VK_VIEWPORT_UNITS
       ProcedureReturn 0
+    EndIf
+    If avkBackendMoreCaps() & #ANVIL_VK_MORE_WIDE_VIEWPORT
+      ProcedureReturn Bool(*rect\x + *rect\width <= 32767 * #ANVIL_VK_VIEWPORT_UNITS And *rect\y + *rect\height <= 32767 * #ANVIL_VK_VIEWPORT_UNITS)
     EndIf
     ProcedureReturn Bool(*rect\x * 2 + *rect\width <= $3FFFFF And *rect\y * 2 + *rect\height <= $3FFFFF)
   EndIf
@@ -5754,6 +5763,8 @@ Procedure.i avkDrawSetMatchesPipe(set.i,p.i,setNumber.i)
   ProcedureReturn 1
 EndProcedure
 
+XIncludeFile "Anvil/Graphics/Vulkan/vk_late_inputs.pbi"
+
 ; Close every recorded draw before the submission acquires or commits
 ; anything. This procedure only writes private staging. Every public lifetime
 ; counter, fence, semaphore, command state and backend job remains untouched
@@ -5807,6 +5818,9 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
   If count<1 Or count>#ANVIL_VK_MAX_RECORDED_DRAWS-*pass\drawFirst
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded draw range exceeds the shared draw pool.")
   EndIf
+  Define late.i, lateDraw.i
+  If avkLateOp<>op : late=avkPassIsLate(c,op) : EndIf
+  *pass\late=late
   fb=*pass\framebuffer : rp=*pass\renderPass
   iv=*pass\colorView : img=*pass\colorImage : image=avkIvImage[iv]
   mem = avkImgMemSlot[img]
@@ -5880,23 +5894,25 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       If avkTransferBufferResolve(avkRecordedDraw[slot]\indirectBuffer,avkFbDev[fb],#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,avkRecordedDraw[slot]\indirectOffset,argumentBytes,@argumentAddress) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The indirect draw buffer or its recorded range is no longer valid.")
       EndIf
-      ; Earlier command buffers can produce these arguments. Validate their
-      ; storage now and close the actual draw when this buffer starts.
-      If avkBatchChecking And avkBatchCheckIndex>0 : slot=nextSlot : Continue : EndIf
       *args = argumentAddress
-      avkFlightDraw[draw]\vertexCount = *args\vertexCount & $FFFFFFFF
-      avkFlightDraw[draw]\instanceCount = *args\instanceCount & $FFFFFFFF
+      avkFlightDraw[draw]\vertexCount = 1 : avkFlightDraw[draw]\instanceCount = 1
+      If late = 0
+        avkFlightDraw[draw]\vertexCount = *args\vertexCount & $FFFFFFFF
+        avkFlightDraw[draw]\instanceCount = *args\instanceCount & $FFFFFFFF
+      EndIf
       If avkFlightDraw[draw]\vertexCount = 0 Or avkFlightDraw[draw]\instanceCount = 0
         slot = nextSlot : Continue
       EndIf
-      avkFlightDraw[draw]\firstVertex = *args\firstVertex & $FFFFFFFF
-      If avkRecordedDraw[slot]\indexBuffer <> 0
-        *indexedArgs = argumentAddress
-        avkFlightDraw[draw]\baseVertex = *indexedArgs\vertexOffset
-        avkFlightDraw[draw]\firstInstance = *indexedArgs\firstInstance & $FFFFFFFF
-      Else
-        avkFlightDraw[draw]\baseVertex = 0
-        avkFlightDraw[draw]\firstInstance = *args\firstInstance & $FFFFFFFF
+      avkFlightDraw[draw]\firstVertex = 0 : avkFlightDraw[draw]\baseVertex = 0 : avkFlightDraw[draw]\firstInstance = 0
+      If late = 0
+        avkFlightDraw[draw]\firstVertex = *args\firstVertex & $FFFFFFFF
+        If avkRecordedDraw[slot]\indexBuffer <> 0
+          *indexedArgs = argumentAddress
+          avkFlightDraw[draw]\baseVertex = *indexedArgs\vertexOffset
+          avkFlightDraw[draw]\firstInstance = *indexedArgs\firstInstance & $FFFFFFFF
+        Else
+          avkFlightDraw[draw]\firstInstance = *args\firstInstance & $FFFFFFFF
+        EndIf
       EndIf
       If avkFlightDraw[draw]\firstInstance <> 0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"Nonzero firstInstance requires drawIndirectFirstInstance.")
@@ -5997,6 +6013,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
     avkFlightDraw[draw]\clearRectW = 0 : avkFlightDraw[draw]\clearRectH = 0
     avkFlightDraw[draw]\clearRectBgra = 0 : avkFlightDraw[draw]\clearRectHigh = 0
 
+    lateDraw = Bool(late And (avkRecordedDraw[slot]\indexBuffer Or avkRecordedDraw[slot]\indirectBuffer))
     ; Close indexed input from the live buffer generation. This CPU read is
     ; validation only: pixels and primitives remain exclusively GPU work. It
     ; is repeated for every submission because mapped coherent index bytes may
@@ -6031,7 +6048,10 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       EndIf
       ; The selected span was checked above. Read two indices per load and
       ; keep the type branch outside the loop; the odd tail reads one element.
-      If avkFlightDraw[draw]\baseVertex <> 0 Or avkPipeRestart[p]
+      If lateDraw
+        ; Its values do not exist yet. avkCloseLatePass() reads them.
+        maxVertex = 0
+      ElseIf avkFlightDraw[draw]\baseVertex <> 0 Or avkPipeRestart[p]
         restartIndex=-1
         If avkPipeRestart[p]
           restartIndex=$FFFFFFFF : If indexBytes=2 : restartIndex=$FFFF : EndIf
@@ -6148,7 +6168,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       If avkPipeBindRate[(p * #ANVIL_VK_MAX_BINDINGS) + k] = #VK_VERTEX_INPUT_RATE_INSTANCE
         maxInput = avkFlightDraw[draw]\firstInstance + avkFlightDraw[draw]\instanceCount - 1
       EndIf
-      If avkVertexBindingFits(p, k, available, maxInput + 1) = 0
+      If lateDraw = 0 And avkVertexBindingFits(p, k, available, maxInput + 1) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded vertex range outside its live buffer (Anvil code -20004, stale vertex range); nothing was submitted.")
       EndIf
       bindingMem = avkBufMemSlot[b]
@@ -6231,55 +6251,58 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
   ProcedureReturn #ANVIL_VK_OK
 EndProcedure
 
-Procedure avkDrawListRetain(c.i)
+Procedure.i avkLedgerStep(count.i,delta.i)
+  count=count+delta
+  If count<0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn count
+EndProcedure
+
+Procedure avkLedgerBuffer(b.i,mem.i,delta.i)
+  If b<1 : ProcedureReturn : EndIf
+  avkBufInFlight[b]=avkLedgerStep(avkBufInFlight[b],delta)
+  avkMemInFlight[mem]=avkLedgerStep(avkMemInFlight[mem],delta)
+EndProcedure
+
+; Count the captured slots of closed draws in or out.
+Procedure avkDrawLedger(first.i,count.i,delta.i)
+  Define draw.i, k.i, idx.i, s.i
+  For draw=first To first+count-1
+    s=avkFlightPipe[draw] : If s>0 : avkPipeInFlight[s]=avkLedgerStep(avkPipeInFlight[s],delta) : EndIf
+    s=avkFlightSet[draw] : If s>0 : avkDsInFlight[s]=avkLedgerStep(avkDsInFlight[s],delta) : EndIf
+    s=avkFlightSampleSet[draw] : If s>0 : avkDsInFlight[s]=avkLedgerStep(avkDsInFlight[s],delta) : EndIf
+    For k=0 To avkFlightDraw[draw]\bindingCount-1
+      idx=draw*#ANVIL_VK_MAX_BINDINGS+k
+      avkLedgerBuffer(avkFlightVertexBuf[idx],avkFlightVertexMem[idx],delta)
+    Next
+    avkLedgerBuffer(avkFlightIndexBuf[draw],avkFlightIndexMem[draw],delta)
+    avkLedgerBuffer(avkFlightUniformBuf[draw],avkFlightUniformMem[draw],delta)
+    avkLedgerBuffer(avkFlightSampleBuf[draw],avkFlightSampleMem[draw],delta)
+    s=avkFlightSampleImage[draw]
+    If s>0
+      avkImgInFlight[s]=avkLedgerStep(avkImgInFlight[s],delta)
+      avkMemInFlight[avkFlightSampleMem[draw]]=avkLedgerStep(avkMemInFlight[avkFlightSampleMem[draw]],delta)
+    EndIf
+    s=avkFlightSampler[draw] : If s>0 : avkSampInFlight[s]=avkLedgerStep(avkSampInFlight[s],delta) : EndIf
+    s=avkFlightSampleView[draw] : If s>0 : avkIvInFlight[s]=avkLedgerStep(avkIvInFlight[s],delta) : EndIf
+  Next
+EndProcedure
+
+; Draws that own nothing, so that counting them changes nothing.
+Procedure avkDrawLedgerForget(first.i,count.i)
   Define draw.i
-  Define k.i
-  Define idx.i
-  Define baseIdx.i
-  Define s.i
+  For draw=first To first+count-1
+    avkFlightPipe[draw]=0 : avkFlightSet[draw]=0 : avkFlightSampleSet[draw]=0
+    avkFlightDraw[draw]\bindingCount=0
+    avkFlightIndexBuf[draw]=0 : avkFlightUniformBuf[draw]=0 : avkFlightSampleBuf[draw]=0
+    avkFlightSampleImage[draw]=0 : avkFlightSampler[draw]=0 : avkFlightSampleView[draw]=0
+  Next
+EndProcedure
+
+Procedure avkDrawListRetain(c.i)
   If avkFlightDrawCount < 1 Or avkFlightLedgerCommitted <> 0 Or avkFlightDrawPreparedCb <> c Or avkFlightActive = 0 Or avkFlightCb <> c
     ProcedureReturn
   EndIf
-  draw = 0
-  While draw < avkFlightDrawCount
-    s = avkFlightPipe[draw] : If s > 0 : avkPipeInFlight[s] = avkPipeInFlight[s] + 1 : EndIf
-    s = avkFlightSet[draw] : If s > 0 : avkDsInFlight[s] = avkDsInFlight[s] + 1 : EndIf
-    s = avkFlightSampleSet[draw] : If s > 0 : avkDsInFlight[s] = avkDsInFlight[s] + 1 : EndIf
-    baseIdx = draw * #ANVIL_VK_MAX_BINDINGS
-    k = 0
-    While k < avkFlightDraw[draw]\bindingCount
-      idx = baseIdx + k
-      s = avkFlightVertexBuf[idx]
-      If s > 0
-        avkBufInFlight[s] = avkBufInFlight[s] + 1
-        avkMemInFlight[avkFlightVertexMem[idx]] = avkMemInFlight[avkFlightVertexMem[idx]] + 1
-      EndIf
-      k = k + 1
-    Wend
-    s = avkFlightIndexBuf[draw]
-    If s > 0
-      avkBufInFlight[s] = avkBufInFlight[s] + 1
-      avkMemInFlight[avkFlightIndexMem[draw]] = avkMemInFlight[avkFlightIndexMem[draw]] + 1
-    EndIf
-    s = avkFlightUniformBuf[draw]
-    If s > 0
-      avkBufInFlight[s] = avkBufInFlight[s] + 1
-      avkMemInFlight[avkFlightUniformMem[draw]] = avkMemInFlight[avkFlightUniformMem[draw]] + 1
-    EndIf
-    s = avkFlightSampleImage[draw]
-    If s > 0
-      avkImgInFlight[s] = avkImgInFlight[s] + 1
-      avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] + 1
-    EndIf
-    s = avkFlightSampleBuf[draw]
-    If s > 0
-      avkBufInFlight[s] = avkBufInFlight[s] + 1
-      avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] + 1
-    EndIf
-    s = avkFlightSampler[draw] : If s > 0 : avkSampInFlight[s] = avkSampInFlight[s] + 1 : EndIf
-    s = avkFlightSampleView[draw] : If s > 0 : avkIvInFlight[s] = avkIvInFlight[s] + 1 : EndIf
-    draw = draw + 1
-  Wend
+  avkDrawLedger(0,avkFlightDrawCount,1)
   avkFlightDrawOwnerCb = c
   avkFlightDrawPreparedCb = 0
   avkFlightLedgerCommitted = 1
@@ -6289,54 +6312,10 @@ EndProcedure
 ; this procedure: completion cannot follow a rewritten set to a replacement
 ; buffer, image, view or sampler generation.
 Procedure avkDrawListRelease(c.i)
-  Define draw.i
-  Define k.i
-  Define idx.i
-  Define baseIdx.i
-  Define s.i
   If avkFlightLedgerCommitted = 0 Or avkFlightDrawOwnerCb <> c Or avkFlightActive = 0 Or avkFlightCb <> c
     ProcedureReturn
   EndIf
-  draw = 0
-  While draw < avkFlightDrawCount
-    s = avkFlightPipe[draw] : If s > 0 And avkPipeInFlight[s] > 0 : avkPipeInFlight[s] = avkPipeInFlight[s] - 1 : EndIf
-    s = avkFlightSet[draw] : If s > 0 And avkDsInFlight[s] > 0 : avkDsInFlight[s] = avkDsInFlight[s] - 1 : EndIf
-    s = avkFlightSampleSet[draw] : If s > 0 And avkDsInFlight[s] > 0 : avkDsInFlight[s] = avkDsInFlight[s] - 1 : EndIf
-    baseIdx = draw * #ANVIL_VK_MAX_BINDINGS
-    k = 0
-    While k < avkFlightDraw[draw]\bindingCount
-      idx = baseIdx + k
-      s = avkFlightVertexBuf[idx]
-      If s > 0
-        If avkBufInFlight[s] > 0 : avkBufInFlight[s] = avkBufInFlight[s] - 1 : EndIf
-        If avkMemInFlight[avkFlightVertexMem[idx]] > 0 : avkMemInFlight[avkFlightVertexMem[idx]] = avkMemInFlight[avkFlightVertexMem[idx]] - 1 : EndIf
-      EndIf
-      k = k + 1
-    Wend
-    s = avkFlightIndexBuf[draw]
-    If s > 0
-      If avkBufInFlight[s] > 0 : avkBufInFlight[s] = avkBufInFlight[s] - 1 : EndIf
-      If avkMemInFlight[avkFlightIndexMem[draw]] > 0 : avkMemInFlight[avkFlightIndexMem[draw]] = avkMemInFlight[avkFlightIndexMem[draw]] - 1 : EndIf
-    EndIf
-    s = avkFlightUniformBuf[draw]
-    If s > 0
-      If avkBufInFlight[s] > 0 : avkBufInFlight[s] = avkBufInFlight[s] - 1 : EndIf
-      If avkMemInFlight[avkFlightUniformMem[draw]] > 0 : avkMemInFlight[avkFlightUniformMem[draw]] = avkMemInFlight[avkFlightUniformMem[draw]] - 1 : EndIf
-    EndIf
-    s = avkFlightSampleImage[draw]
-    If s > 0
-      If avkImgInFlight[s] > 0 : avkImgInFlight[s] = avkImgInFlight[s] - 1 : EndIf
-      If avkMemInFlight[avkFlightSampleMem[draw]] > 0 : avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] - 1 : EndIf
-    EndIf
-    s = avkFlightSampleBuf[draw]
-    If s > 0
-      If avkBufInFlight[s] > 0 : avkBufInFlight[s] = avkBufInFlight[s] - 1 : EndIf
-      If avkMemInFlight[avkFlightSampleMem[draw]] > 0 : avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] - 1 : EndIf
-    EndIf
-    s = avkFlightSampler[draw] : If s > 0 And avkSampInFlight[s] > 0 : avkSampInFlight[s] = avkSampInFlight[s] - 1 : EndIf
-    s = avkFlightSampleView[draw] : If s > 0 And avkIvInFlight[s] > 0 : avkIvInFlight[s] = avkIvInFlight[s] - 1 : EndIf
-    draw = draw + 1
-  Wend
+  avkDrawLedger(0,avkFlightDrawCount,-1)
   avkFlightLedgerCommitted = 0
   avkFlightDrawOwnerCb = 0
   avkFlightDrawPreparedCb = 0
@@ -6344,6 +6323,27 @@ Procedure avkDrawListRelease(c.i)
   avkFlightDrawList\drawCount = 0
   avkFlightDrawList\draws = 0
   avkFlightDrawList\colorPass = 0
+EndProcedure
+
+; Close a late pass from memory. The commands ahead of it have completed. An
+; indirect draw may turn out empty, so the pass can end with fewer draws than
+; it reserved; those own nothing.
+Procedure.i avkCloseLatePass(c.i,op.i)
+  Define *pass.AvkPreparedRenderPass=@avkPreparedPass[op]
+  Define first.i=*pass\drawFirst,count.i=*pass\list\drawCount,total.i=avkFlightDrawCount,rc.i
+  If *pass\late=0 : ProcedureReturn #VK_SUCCESS : EndIf
+  avkDrawLedger(first,count,-1) : avkDrawLedgerForget(first,count)
+  *pass\list\drawCount=0 : *pass\list\draws=0
+  avkLateOp=op : rc=avkDrawListPreflight(c,op) : avkLateOp=0
+  avkFlightDrawCount=total : avkFlightDrawPreparedCb=0
+  If rc=#VK_SUCCESS
+    avkDrawLedger(first,*pass\list\drawCount,1)
+    ProcedureReturn #VK_SUCCESS
+  EndIf
+  avkDrawLedgerForget(first,count)
+  ; Nothing is outstanding, so the flight can be released.
+  avkFlightBackendAttempted=0 : avkFlightComplete(0)
+  ProcedureReturn #VK_ERROR_DEVICE_LOST
 EndProcedure
 
 ; Drop only an uncommitted closure. Once retain has committed the ledger, the
@@ -6430,7 +6430,7 @@ Procedure.i avkRenderOpsPreflight(c.i,validateDraws.i)
         rc=avkClearPassValidate(*pass)
       EndIf
       If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
-      If validateDraws And *pass\list\drawCount
+      If validateDraws And *pass\list\drawCount And *pass\late=0
         rc=avkRenderDrawsValidate(*pass)
         If rc<>#VK_SUCCESS
           ProcedureReturn avkFault(rc,"The backend refused a prepared draw before the ordered submission began.")

@@ -147,7 +147,7 @@ def main():
             end = next(x for x in out.splitlines() if x.startswith('END '))
             assert ' exit=2A ' in end, (a.backend, index, end, report, br)
             assert report[1:7] == (0,)*6, (a.backend, index, report)
-            assert br[:3] == (1 if legacy else 2, 1, 0x181), (a.backend, index, br)
+            assert br[:3] == (1 if legacy else 2, 1, 0x181 if software else 0x1181), (a.backend, index, br)
             assert br[3:7] == ((0, 1, -20005, 0) if software else (-8, 0, -20005, 0)), (a.backend, index, br)
             assert report[8] == (1 if software else 2), (a.backend, index, 'expected diagnostic count', report)
             pixels = expected_pixels(byte, phase == 6, not legacy,

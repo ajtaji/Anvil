@@ -628,7 +628,7 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
   EndIf
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And avkDepthAttachmentFormat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage & #VK_IMAGE_USAGE_SAMPLED_BIT
-    If (format=#VK_FORMAT_D16_UNORM And avkD16Sampled(format,tiling)=0) Or (format=#VK_FORMAT_D32_SFLOAT And (tiling<>#VK_IMAGE_TILING_OPTIMAL Or avkD32Attachment())) Or avkR32Integer(format) Or avkRgba8Integer(format) Or avkRasterColor(format)
+    If (format=#VK_FORMAT_D16_UNORM And avkD16Sampled(format,tiling)=0) Or (format=#VK_FORMAT_D32_SFLOAT And (tiling<>#VK_IMAGE_TILING_OPTIMAL Or avkD32Attachment())) Or avkR32Integer(format) Or avkRgba8Integer(format)
       ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
     EndIf
   EndIf

@@ -193,6 +193,8 @@ Since 2026-12-23 the targets of a pass may differ in format, with one sample
 or four, and partial clears are drawn inside the pass. [Mixed targets](evidence/pi4-mixed-color-targets-20261223/).
 Colors of 32-bit floats are targets too, and the device reports four color
 attachments. [32-bit floats](evidence/pi4-float32-color-targets-20261223/).
+Transfers, blits, clears and passes run in recorded order within a submission,
+with index values and indirect arguments it writes itself. [Ordered commands](evidence/pi4-ordered-commands-20261223/).
 
 ## Pi 4 Vulkan color-target clears and resolves
 

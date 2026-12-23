@@ -264,11 +264,13 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
   EndIf
   If avkImageFormatAvailable(format)
-    If avkR32Integer(format) = 0 And avkRasterColor(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
-      *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+    Define sampledFeatures.i = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+    If avkBackendMoreCaps() & #ANVIL_VK_MORE_SAMPLED_LINEAR : sampledFeatures = sampledFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
+    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
+      *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | sampledFeatures
     EndIf
-    If avkR32Integer(format) = 0 And avkRasterColor(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
-      *pFormatProperties\optimalTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
+      *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | sampledFeatures
     EndIf
     If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
@@ -1170,6 +1172,10 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\viewportSubPixelBits = #ANVIL_VK_VIEWPORT_FRACTION_BITS
     PokeL(@*pProperties\limits\viewportBoundsRange[0], $C6000000) ; -8192
     PokeL(@*pProperties\limits\viewportBoundsRange[1], $45FFF800) ; +8191
+    If avkBackendMoreCaps() & #ANVIL_VK_MORE_WIDE_VIEWPORT
+      PokeL(@*pProperties\limits\viewportBoundsRange[0], $C7000000) ; -32768
+      PokeL(@*pProperties\limits\viewportBoundsRange[1], $46FFFE00) ; +32767
+    EndIf
   EndIf
   *pProperties\limits\maxFramebufferWidth = dimension
   *pProperties\limits\maxFramebufferHeight = dimension

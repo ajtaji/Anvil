@@ -12,13 +12,16 @@ Global Dim avkZenPipelines.AvkZenPipeline[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkZenAttributes.AvkZenShaderAttribute[#ANVIL_SPV_MAX_ATTRS]
 Global avkZenShaderTarget.AvkZenShaderTarget,avkZenVertex.AvkZenShaderResult,avkZenFragment.AvkZenShaderResult
 
-Procedure.i avkZenU32Float(value.i)
- Protected exponent.i=127,shift.i,n.i=value
- ; Exact IEEE binary32 encoding of a nonnegative whole viewport coordinate.
- ; Values are bounded to 16384; no rounding or host float mode is involved.
+Procedure.i avkZenViewportFloat(value.i)
+ Protected sign.i,exponent.i=127-#ANVIL_VK_VIEWPORT_FRACTION_BITS,shift.i,n.i
+ ; Exact IEEE binary32 encoding of a viewport number in the portable layer's
+ ; units of 1/128 pixel. Magnitudes stay below 2^24 units, so nothing is
+ ; rounded and no host float mode is involved.
  If value=0 : ProcedureReturn 0 : EndIf
+ If value<0 : sign=$80000000 : value=-value : EndIf
+ n=value
  While n>1 : n=n>>1 : exponent=exponent+1 : shift=shift+1 : Wend
- ProcedureReturn (exponent<<23)|((value<<(23-shift))&$7FFFFF)
+ ProcedureReturn sign|(exponent<<23)|((value<<(23-shift))&$7FFFFF)
 EndProcedure
 Procedure.i avkBackendPipelineBytes()
  ProcedureReturn 2*#AVK_ZEN_SHADER_CODE_BYTES
@@ -82,24 +85,42 @@ EndProcedure
 ; the native backend independently bounds every byte the ROM may read. Optimal
 ; images use this backend's tightly packed row-major layout. The ROM has one
 ; non-mipmapped filter, so differing min/mag filters are
-; explicitly refused rather than choosing one silently.
+; explicitly refused rather than choosing one silently. It reads RGB565 by
+; repeating the high bits of each channel, and wraps U and V alike.
+Procedure.i avkZenSampleTexel(*s.AnvilVkBackendSampledImage)
+ If *s\format=#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 4 : EndIf
+ If *s\format=#VK_FORMAT_R5G6B5_UNORM_PACK16 : ProcedureReturn 2 : EndIf
+ ProcedureReturn 0
+EndProcedure
+; The ROM's wrap byte: 0 repeat, 1 clamp, 2 mirror. Minus one if it has none.
+Procedure.i avkZenSampleWrap(*s.AnvilVkBackendSampledImage)
+ If *s\hasAddressModes=0 : ProcedureReturn 1 : EndIf
+ If *s\addressModeU<>*s\addressModeV : ProcedureReturn -1 : EndIf
+ Select *s\addressModeU
+  Case #VK_SAMPLER_ADDRESS_MODE_REPEAT : ProcedureReturn 0
+  Case #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : ProcedureReturn 1
+  Case #VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : ProcedureReturn 2
+ EndSelect
+ ProcedureReturn -1
+EndProcedure
 Procedure.i avkZenSamplePitch(*s.AnvilVkBackendSampledImage)
- Protected pitch.i,span.i
+ Protected pitch.i,span.i,texel.i
  If avkZenClientRange(*s,SizeOf(AnvilVkBackendSampledImage))=0 : ProcedureReturn 0 : EndIf
  If *s\width<1 Or *s\width>16384 Or *s\height<1 Or *s\height>16384 : ProcedureReturn 0 : EndIf
- If *s\format<>#VK_FORMAT_B8G8R8A8_UNORM Or *s\layout<>#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
+ texel=avkZenSampleTexel(*s)
+ If texel=0 Or avkZenSampleWrap(*s)<0 Or *s\layout<>#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn 0 : EndIf
  If *s\magFilter<>*s\minFilter Or (*s\minFilter<>#VK_FILTER_NEAREST And *s\minFilter<>#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
  If *s\paddedWidth<>*s\width Or *s\paddedHeight<>*s\height : ProcedureReturn 0 : EndIf
  pitch=*s\pitch
  If *s\tiling=#VK_IMAGE_TILING_OPTIMAL
-  If *s\backendLayout<>#AVK_ZEN_IMAGE_LAYOUT Or pitch<>*s\width*4 : ProcedureReturn 0 : EndIf
+  If *s\backendLayout<>#AVK_ZEN_IMAGE_LAYOUT Or pitch<>*s\width*texel : ProcedureReturn 0 : EndIf
  ElseIf *s\tiling=#VK_IMAGE_TILING_LINEAR
   If *s\backendLayout<>0 : ProcedureReturn 0 : EndIf
  Else
   ProcedureReturn 0
  EndIf
- If pitch<*s\width*4 Or pitch>$FFFFFFFF Or (pitch&3)<>0 Or (*s\base&3)<>0 : ProcedureReturn 0 : EndIf
- span=(*s\height-1)*pitch+*s\width*4
+ If pitch<*s\width*texel Or pitch>$FFFFFFFF Or (pitch&(texel-1))<>0 Or (*s\base&3)<>0 : ProcedureReturn 0 : EndIf
+ span=(*s\height-1)*pitch+*s\width*texel
  If *s\bytes<span Or avkZenHeapRange(*s\base,*s\bytes)=0 : ProcedureReturn 0 : EndIf
  If avkZenOffscreen(*s\base,span)=0 : ProcedureReturn 0 : EndIf
  ProcedureReturn pitch
@@ -174,11 +195,14 @@ Procedure.i avkZenDrawPreflight(*d.AnvilVkBackendDraw)
  If avkZenPipelines[pipe]\sampledBinding>=0
   *sample=*d\sampledImage : pitch=avkZenSamplePitch(*sample)
   If pitch=0 Or avkZenTargetTouches(*d,*sample,SizeOf(AnvilVkBackendSampledImage))<>0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If avkZenTargetTouches(*d,*sample\base,(*sample\height-1)*pitch+*sample\width*4)<>0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  If avkZenTargetTouches(*d,*sample\base,(*sample\height-1)*pitch+*sample\width*avkZenSampleTexel(*sample))<>0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
  ElseIf *d\sampledImage<>0
   ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
  EndIf
- If *d\viewportX<0 Or *d\viewportY<0 Or *d\viewportW<1 Or *d\viewportH<1 Or *d\viewportW>*d\width Or *d\viewportH>*d\height Or *d\viewportX>*d\width-*d\viewportW Or *d\viewportY>*d\height-*d\viewportH : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+ ; The unit clips to the view volume and draws only pixels of the target, so a
+ ; viewport may start and end anywhere in the unit's own range.
+ If *d\viewportX<-32768*#ANVIL_VK_VIEWPORT_UNITS Or *d\viewportX>32767*#ANVIL_VK_VIEWPORT_UNITS Or *d\viewportW<1 Or *d\viewportW>32767*#ANVIL_VK_VIEWPORT_UNITS : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+ If *d\viewportY<-32768*#ANVIL_VK_VIEWPORT_UNITS Or *d\viewportY>32767*#ANVIL_VK_VIEWPORT_UNITS Or *d\viewportH<1 Or *d\viewportH>32767*#ANVIL_VK_VIEWPORT_UNITS : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
  If *d\scissorW<0 Or *d\scissorW>$FFFFFFFF Or *d\scissorH<0 Or *d\scissorH>$FFFFFFFF Or *d\scissorX<-$80000000 Or *d\scissorX>$7FFFFFFF Or *d\scissorY<-$80000000 Or *d\scissorY>$7FFFFFFF : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
  If *d\vertexCount<1 Or *d\vertexCount>$1000000 Or *d\instanceCount<1 Or *d\instanceCount>$1000000/ *d\vertexCount Or *d\firstVertex<0 Or *d\firstVertex>$FFFFFFFF-*d\vertexCount Or *d\firstInstance<0 Or *d\firstInstance>$FFFFFFFF : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
  If AnvilVkPipelineTopology(pipe)<#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST Or AnvilVkPipelineTopology(pipe)>#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
@@ -194,6 +218,9 @@ Procedure.i avkZenDrawPreflight(*d.AnvilVkBackendDraw)
   maxIndex=0
   For n=*d\firstVertex To last-1
    If width=2 : value=PeekU(*d\indexBase+n*2) : Else : value=PeekL(*d\indexBase+n*4)&$FFFFFFFF : EndIf
+   ; The base vertex is added to the index, and may be negative.
+   value=value+*d\baseVertex
+   If value<0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
    If value>maxIndex : maxIndex=value : EndIf
   Next
   If maxIndex<>*d\maxVertex : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
@@ -244,18 +271,25 @@ Procedure.i avkZenSubmitOne(*d.AnvilVkBackendDraw,preserve.i)
   For n=0 To 3 : PokeQ(texture+n*8,0) : Next
   PokeQ(texture,*sample\base) : PokeW(texture+8,*sample\width) : PokeW(texture+10,*sample\height)
   PokeL(texture+12,avkZenSamplePitch(*sample))
-  PokeA(texture+16,2) : PokeA(texture+17,1) : PokeA(texture+18,*sample\minFilter)
+  PokeA(texture+16,2) : If avkZenSampleTexel(*sample)=2 : PokeA(texture+16,1) : EndIf
+  PokeA(texture+17,avkZenSampleWrap(*sample)) : PokeA(texture+18,*sample\minFilter)
  EndIf
  For n=0 To *d\bindingCount-1
   *bind=*d\bindings+n*SizeOf(AnvilVkBackendBinding)
+  ; The unit knows neither a first instance nor a base vertex: both move the
+  ; address from which its instance numbers and indices count.
   x=*bind\base
-  If AnvilVkPipelineBindingRate(pipe,n)=#VK_VERTEX_INPUT_RATE_INSTANCE : x=x+*d\firstInstance* *bind\stride : EndIf
+  If AnvilVkPipelineBindingRate(pipe,n)=#VK_VERTEX_INPUT_RATE_INSTANCE
+   x=x+*d\firstInstance* *bind\stride
+  ElseIf *d\indexBase<>0
+   x=x+*d\baseVertex* *bind\stride
+  EndIf
   PokeQ(meta+32+n*8,x)
  Next
  If avkZenBeginItem(*d,preserve)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
  avkZenBlankCommand() : avkZenCommand[0]=3
- PokeL(@avkZenCommand[0]+8,avkZenU32Float(*d\viewportX)) : PokeL(@avkZenCommand[0]+12,avkZenU32Float(*d\viewportY))
- PokeL(@avkZenCommand[0]+16,avkZenU32Float(*d\viewportW)) : PokeL(@avkZenCommand[0]+20,avkZenU32Float(*d\viewportH))
+ PokeL(@avkZenCommand[0]+8,avkZenViewportFloat(*d\viewportX)) : PokeL(@avkZenCommand[0]+12,avkZenViewportFloat(*d\viewportY))
+ PokeL(@avkZenCommand[0]+16,avkZenViewportFloat(*d\viewportW)) : PokeL(@avkZenCommand[0]+20,avkZenViewportFloat(*d\viewportH))
  PokeL(@avkZenCommand[0]+24,*d\viewportDepth) : PokeL(@avkZenCommand[0]+28,*d\viewportDepth>>32)
  If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
  x=*d\scissorX : y=*d\scissorY : right=x+*d\scissorW : bottom=y+*d\scissorH

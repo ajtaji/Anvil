@@ -225,13 +225,21 @@ This holds for every viewport depth range and also for draws without depth.
 
 R5G6B5_UNORM_PACK16 is a color target and transfer format, stored as rows of 16-bit
 texels in both tilings. The unit keeps the high bits of each 8-bit result. Clears go
-to it as ARGB8888, so a cleared and a drawn color become the same texel. It is not a
-sampled format yet.
+to it as ARGB8888, so a cleared and a drawn color become the same texel. It is a
+texture format too.
+
+Viewports lie anywhere from -32768 to 32767, in steps of 1/128 pixel, also outside the
+target. Indexed draws have a base vertex.
+
+Transfers, clears and render passes may share a command buffer and run in recorded
+order. A draw's index values and indirect arguments may come from the same submission:
+`Anvil/Graphics/Vulkan/vk_late_inputs.pbi` closes such a pass again when its turn comes.
+The Pi 4 does the same.
 
 tools/zentaji_vulkan_scene.py runs described scenes through public calls in one boot
 and computes every stored texel and depth from Vulkan's rules in exact fractions.
-tools/zentaji_vulkan_depth_check.py, tools/zentaji_vulkan_rgb565_check.py and
-tools/zentaji_vulkan_blend_modes_check.py use it. Each also proves that deliberately
+The depth, rgb565, blend_modes, texture, ordered and viewport checks of
+tools/zentaji_vulkan_*_check.py use it. Each also proves that deliberately
 wrong expectations are refused, and checks the device's own answers about formats.
 
 tools/zentaji_vulkan_draw_check.py qualifies seven public API cases: actual
@@ -245,8 +253,8 @@ but is not claimed as qualified by the instance-count case.
 Public combined-image descriptors now resolve to a frozen ROM texture table in
 its own region of the protected command page. Pipeline publication checks the
 fragment binding against the portable descriptor contract. Sampling supports
-BGRA8, normalized clamp-to-edge coordinates and equal nearest or linear min/mag
-filters. Different min/mag filters are refused before launch. Linear images use
+BGRA8 and R5G6B5, normalized coordinates, equal nearest or linear min/mag filters,
+and repeat, mirrored repeat or clamp to edge, the same for U and V. Different min/mag filters are refused before launch. Linear images use
 their validated row pitch; native optimal images are tightly packed rows. The portable image-format query and creation
 both require the explicit OPTIMAL_COLOR_ATTACHMENT backend capability before
 accepting optimal render targets; texture-only backends retain their refusals.
@@ -416,6 +424,9 @@ python tools/zentaji_vulkan_blend_check.py --backend software --compiler <Forge 
 python tools/zentaji_vulkan_depth_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_vulkan_rgb565_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_vulkan_blend_modes_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
+python tools/zentaji_vulkan_texture_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
+python tools/zentaji_vulkan_ordered_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
+python tools/zentaji_vulkan_viewport_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_neon_pipeline_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_v3d_blend_packets_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_v3d_list_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>

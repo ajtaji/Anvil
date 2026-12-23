@@ -294,12 +294,19 @@ EndProcedure
 ; avkBackendCaps() has no free bit left. avkBackendMoreCaps() answers these.
 ; D32_SFLOAT depth attachments, stored as rows of binary32 in both tilings.
 #ANVIL_VK_MORE_D32_ATTACHMENT = 1
-; R5G6B5 color targets, stored as rows of 16-bit texels in both tilings.
+; R5G6B5 color targets and textures, rows of 16-bit texels in both tilings.
 #ANVIL_VK_MORE_R5G6B5_TARGET = 2
 ; Optimal images are rows as well, so every copy takes the linear path.
 #ANVIL_VK_MORE_RASTER_IMAGES = 4
 ; The additive, multiply and premultiplied alpha equations, without the rest.
 #ANVIL_VK_MORE_NAMED_BLENDS = 8
+; Every sampled format is filtered linearly on request.
+#ANVIL_VK_MORE_SAMPLED_LINEAR = 16
+; Repeat, mirrored repeat and clamp to edge, if U and V have the same one.
+#ANVIL_VK_MORE_EQUAL_ADDRESS_MODES = 32
+; Fractional viewports lie anywhere from -32768 to 32767. Without this bit
+; their centers have the range of the V3D's clipper registers.
+#ANVIL_VK_MORE_WIDE_VIEWPORT = 64
 #ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7

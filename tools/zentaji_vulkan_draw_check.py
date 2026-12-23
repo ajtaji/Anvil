@@ -191,7 +191,7 @@ Procedure.i Main(table.i,source.i,context.i)
   report[11]=avkZenDrawPreflight(@snapshot)
   sequence=avkZenQueue\sequence
   snapshot\pushBytes=15 : report[12]=avkZenDrawPreflight(@snapshot)
-  snapshot\pushBytes=16 : snapshot\viewportX=17 : report[13]=avkZenDrawPreflight(@snapshot)
+  snapshot\pushBytes=16 : snapshot\viewportX=-32769*#ANVIL_VK_VIEWPORT_UNITS : report[13]=avkZenDrawPreflight(@snapshot)
   report[14]=Bool(avkZenQueue\sequence=sequence And avkZenPending=0)
   If report[11]<>0 Or report[12]<>#VK_ERROR_FEATURE_NOT_PRESENT Or report[13]<>#VK_ERROR_FEATURE_NOT_PRESENT Or report[14]<>1 : ProcedureReturn 34 : EndIf
  EndIf

@@ -41,8 +41,17 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
 #ANVIL_VULKAN_BACKEND=3
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_select.pbi"
 Global sceneCount.i,vertexWords.i,vsBytes.i,at.i
-Global gPhysical.i,gDevice.i,gQueue.i,gPool.i,gCmd.i,gFence.i,gVs.i,gFs.i,gEmptyFs.i,emptyBytes.i,gLayout.i,gVb.i,gStage.i,gStageAddress.i
-Global gLastResult.i
+Global gPhysical.i,gDevice.i,gQueue.i,gPool.i,gCmd.i,gFence.i,gVs.i,gFs.i,gEmptyFs.i,emptyBytes.i,gTexVs.i,gTexFs.i,gTexLayout.i,gTexSet.i,imageWidth.i=16,imageHeight.i=16,gLayout.i,gVb.i,gStage.i,gStageAddress.i
+Global gLastResult.i,gBack.i,gBackAddress.i,gIndex.i,gIndexAddress.i,gArgs.i,gArgsAddress.i
+; How a scene is submitted: 0 step by step, 1 in one command buffer, 2 in two
+; command buffers of one submission, the second beginning at the first pass.
+Global gDynamic.i
+Global gMode.i,gOpen.i,gSecond.i,gDeadPipes.i,gDeadPasses.i
+Global Dim gCmds.i[2]
+Global Dim deadPipes.i[5]
+Global Dim deadPasses.i[4]
+Global Dim deadFramebuffers.i[4]
+Global Dim words.l[16]
 Global Dim scene.l[16384]
 Global Dim sceneStart.l[64]
 Global Dim vertexData.l[8192]
@@ -68,18 +77,26 @@ Procedure.i ScNext()
  at=at+1
  ProcedureReturn scene[at-1]
 EndProcedure
-Procedure.i ScOpen()
+Procedure.i ScBegin()
  Protected bi.VkCommandBufferBeginInfo
  If vkResetCommandBuffer(gCmd,0)<>0 : ProcedureReturn 1 : EndIf
  bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
  gLastResult=vkBeginCommandBuffer(gCmd,@bi)
  ProcedureReturn gLastResult
 EndProcedure
-Procedure.i ScRun()
+Procedure.i ScOpen()
+ If gOpen<>0 : ProcedureReturn 0 : EndIf
+ gOpen=1
+ ProcedureReturn ScBegin()
+EndProcedure
+Procedure.i ScFinish()
  Protected submit.VkSubmitInfo
+ If gOpen=0 : ProcedureReturn 0 : EndIf
+ gOpen=0
  gLastResult=vkEndCommandBuffer(gCmd)
  If gLastResult<>0 : ProcedureReturn gLastResult : EndIf
- submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1 : submit\pCommandBuffers=@gCmd
+ submit\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : submit\commandBufferCount=1+gSecond : submit\pCommandBuffers=@gCmds[0]
+ gCmd=gCmds[0] : gSecond=0
  gLastResult=vkQueueSubmit(gQueue,1,@submit,gFence)
  If gLastResult<>0 : ProcedureReturn gLastResult : EndIf
  gLastResult=vkWaitForFences(gDevice,1,@gFence,1,250000000)
@@ -87,10 +104,16 @@ Procedure.i ScRun()
  gLastResult=vkResetFences(gDevice,1,@gFence)
  ProcedureReturn gLastResult
 EndProcedure
+; The end of a step. A scene of one submission runs with its last step.
+Procedure.i ScRun()
+ If gMode<>0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn ScFinish()
+EndProcedure
 Procedure.i ScAccess(layout.i)
  Select layout
   Case #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : ProcedureReturn #VK_ACCESS_TRANSFER_WRITE_BIT
   Case #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : ProcedureReturn #VK_ACCESS_TRANSFER_READ_BIT
+  Case #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : ProcedureReturn #VK_ACCESS_SHADER_READ_BIT
   Case #VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : ProcedureReturn #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
   Case #VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : ProcedureReturn #VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
  EndSelect
@@ -111,7 +134,7 @@ EndProcedure
 Procedure.i ScCreateImage(format.i,tiling.i,usage.i,samples.i,*image)
  Protected ii.VkImageCreateInfo
  ii\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ii\imageType=#VK_IMAGE_TYPE_2D : ii\format=format
- ii\extent\width=16 : ii\extent\height=16 : ii\extent\depth=1 : ii\mipLevels=1 : ii\arrayLayers=1 : ii\samples=samples
+ ii\extent\width=imageWidth : ii\extent\height=imageHeight : ii\extent\depth=1 : ii\mipLevels=1 : ii\arrayLayers=1 : ii\samples=samples
  ii\tiling=tiling : ii\usage=usage : ii\sharingMode=#VK_SHARING_MODE_EXCLUSIVE : ii\initialLayout=#VK_IMAGE_LAYOUT_UNDEFINED
  gLastResult=vkCreateImage(gDevice,@ii,0,*image)
  ProcedureReturn gLastResult
@@ -131,13 +154,17 @@ EndProcedure
 ; One draw's pipeline, from the scene words of that draw. Leaves the cursor at
 ; the draw's push color.
 Procedure.i ScPipeline(renderPass.i,useColor.i,useDepth.i,*pipeline)
- Protected binding.VkVertexInputBindingDescription,attribute.VkVertexInputAttributeDescription,vi.VkPipelineVertexInputStateCreateInfo
+ Protected dyn.VkPipelineDynamicStateCreateInfo
+ Protected Dim states.l[2]
+ Protected Dim attributes.VkVertexInputAttributeDescription[2]
+ Protected binding.VkVertexInputBindingDescription,vi.VkPipelineVertexInputStateCreateInfo
  Protected ia.VkPipelineInputAssemblyStateCreateInfo,vp.VkViewport,sc.VkRect2D,vps.VkPipelineViewportStateCreateInfo
  Protected rs.VkPipelineRasterizationStateCreateInfo,ms.VkPipelineMultisampleStateCreateInfo,cba.VkPipelineColorBlendAttachmentState
- Protected fragment.i,cb.VkPipelineColorBlendStateCreateInfo,ds.VkPipelineDepthStencilStateCreateInfo,gp.VkGraphicsPipelineCreateInfo
- binding\stride=16 : binding\inputRate=#VK_VERTEX_INPUT_RATE_VERTEX : attribute\format=#VK_FORMAT_R32G32B32A32_SFLOAT
+ Protected vertex.i,fragment.i,layout.i,kind.i,cb.VkPipelineColorBlendStateCreateInfo,ds.VkPipelineDepthStencilStateCreateInfo,gp.VkGraphicsPipelineCreateInfo
+ binding\stride=16 : binding\inputRate=#VK_VERTEX_INPUT_RATE_VERTEX
+ attributes[0]\format=#VK_FORMAT_R32G32B32A32_SFLOAT
  vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@binding
- vi\vertexAttributeDescriptionCount=1 : vi\pVertexAttributeDescriptions=@attribute
+ vi\vertexAttributeDescriptionCount=1 : vi\pVertexAttributeDescriptions=@attributes[0]
  ia\sType=#VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO : ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
  ds\sType=#VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
  ds\depthTestEnable=ScNext() : ds\depthCompareOp=ScNext() : ds\depthWriteEnable=ScNext()
@@ -147,27 +174,67 @@ Procedure.i ScPipeline(renderPass.i,useColor.i,useDepth.i,*pipeline)
  cb\sType=#VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO : cb\attachmentCount=useColor : cb\pAttachments=@cba
  rs\sType=#VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO : rs\polygonMode=#VK_POLYGON_MODE_FILL
  rs\cullMode=ScNext() : rs\frontFace=ScNext() : PokeL(@rs\lineWidth,$3F800000)
- fragment=gFs : If ScNext()<>0 : fragment=gEmptyFs : EndIf
+ vertex=gVs : fragment=gFs : layout=gLayout : kind=ScNext()
+ ScNext()
+ If kind=1 : fragment=gEmptyFs : EndIf
+ If kind=2
+  ; The same sixteen bytes a vertex: its position, then its place in the texture.
+  vertex=gTexVs : fragment=gTexFs : layout=gTexLayout : vi\vertexAttributeDescriptionCount=2
+  attributes[0]\format=#VK_FORMAT_R32G32_SFLOAT : attributes[1]\format=#VK_FORMAT_R32G32_SFLOAT
+  attributes[1]\location=1 : attributes[1]\offset=8
+ EndIf
  PokeL(@vp\x,ScNext()) : PokeL(@vp\y,ScNext()) : PokeL(@vp\width,ScNext()) : PokeL(@vp\height,ScNext())
  PokeL(@vp\minDepth,ScNext()) : PokeL(@vp\maxDepth,ScNext())
  sc\offset\x=ScNext() : sc\offset\y=ScNext() : sc\extent\width=ScNext() : sc\extent\height=ScNext()
  vps\sType=#VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO : vps\viewportCount=1 : vps\pViewports=@vp : vps\scissorCount=1 : vps\pScissors=@sc
+ states[0]=#VK_DYNAMIC_STATE_VIEWPORT : states[1]=#VK_DYNAMIC_STATE_SCISSOR
+ dyn\sType=#VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO : dyn\dynamicStateCount=2 : dyn\pDynamicStates=@states[0]
  ms\sType=#VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples=#VK_SAMPLE_COUNT_1_BIT
  PokeL(@entry[0],$6E69616D)
- stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=gVs : stages[0]\pName=@entry[0]
+ stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vertex : stages[0]\pName=@entry[0]
  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=fragment : stages[1]\pName=@entry[0]
  gp\sType=#VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO : gp\stageCount=2 : gp\pStages=@stages[0]
  gp\pVertexInputState=@vi : gp\pInputAssemblyState=@ia : gp\pViewportState=@vps : gp\pRasterizationState=@rs : gp\pMultisampleState=@ms
  gp\pColorBlendState=@cb
  If useDepth<>0 : gp\pDepthStencilState=@ds : EndIf
- gp\layout=gLayout : gp\renderPass=renderPass : gp\basePipelineIndex=-1
+ If gDynamic<>0 : gp\pDynamicState=@dyn : EndIf
+ gp\layout=layout : gp\renderPass=renderPass : gp\basePipelineIndex=-1
  gLastResult=vkCreateGraphicsPipelines(gDevice,0,1,@gp,0,*pipeline)
  ProcedureReturn gLastResult
+EndProcedure
+; Write the index values and arguments that the pass's draws name, by commands
+; ahead of the pass and over whatever an earlier pass had there.
+Procedure ScDrawInputs(items.i)
+ Protected n.i,i.i,k.i,draws.i,first.i,count.i,via.i,wide.i,b.VkMemoryBarrier
+ For n=1 To items
+  If ScNext()=0
+   first=ScNext() : count=ScNext() : via=scene[at+13] : at=at+28 : wide=draws&1
+   If via=1 Or via=3 Or via=5
+    k=first : If via=3 : k=0 : EndIf : If via=5 : k=first+7 : EndIf
+    For i=0 To count-1
+     If wide<>0 : words[i]=k+i : Else : PokeW(@words[0]+i*2,k+i) : EndIf
+    Next
+    vkCmdUpdateBuffer(gCmd,gIndex,draws*64,(count*(2+wide*2)+3)&-4,@words[0])
+   EndIf
+   If via>=2 And via<=4
+    words[0]=count : words[1]=1 : If via=4 : words[1]=0 : EndIf
+    words[2]=first : words[3]=0 : words[4]=0
+    If via=3 : words[2]=0 : words[3]=first : EndIf
+    vkCmdUpdateBuffer(gCmd,gArgs,draws*32,20,@words[0])
+   EndIf
+   draws=draws+1
+  Else
+   at=at+9
+  EndIf
+ Next
+ b\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER : b\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT
+ b\dstAccessMask=#VK_ACCESS_INDEX_READ_BIT|#VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+ vkCmdPipelineBarrier(gCmd,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|#VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,1,@b,0,0,0,0)
 EndProcedure
 Procedure.i ScPass(colorView.i,colorFormat.i,*colorLayout,depthView.i,*depthLayout)
  Protected aref.VkAttachmentReference,dref.VkAttachmentReference,sub.VkSubpassDescription,rpci.VkRenderPassCreateInfo
  Protected fbci.VkFramebufferCreateInfo,rpbi.VkRenderPassBeginInfo,ca.VkClearAttachment,cr.VkClearRect
- Protected useColor.i,useDepth.i,n.i,items.i,draws.i,first.i,count.i,start.i,rp.i,fb.i,rc.i,kind.i,offset.q=0,slot.i
+ Protected useColor.i,useDepth.i,n.i,items.i,draws.i,first.i,count.i,start.i,rp.i,fb.i,rc.i,kind.i,offset.q=0,slot.i,shader.i,via.i
  useColor=ScNext() : useDepth=ScNext()
  For n=0 To 7 : clears[n]=0 : Next
  sub\pipelineBindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS
@@ -212,6 +279,11 @@ Procedure.i ScPass(colorView.i,colorFormat.i,*colorLayout,depthView.i,*depthLayo
  Next
  at=start : draws=0
  If ScOpen()<>0 : ProcedureReturn 23 : EndIf
+ ScDrawInputs(items) : at=start
+ If gMode=2 And gSecond=0
+  gLastResult=vkEndCommandBuffer(gCmd) : If gLastResult<>0 : ProcedureReturn 25 : EndIf
+  gSecond=1 : gCmd=gCmds[1] : If ScBegin()<>0 : ProcedureReturn 26 : EndIf
+ EndIf
  rpbi\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : rpbi\renderPass=rp : rpbi\framebuffer=fb
  rpbi\renderArea\extent\width=16 : rpbi\renderArea\extent\height=16 : rpbi\clearValueCount=useColor+useDepth : rpbi\pClearValues=@clears[0]
  vkCmdBeginRenderPass(gCmd,@rpbi,#VK_SUBPASS_CONTENTS_INLINE)
@@ -219,11 +291,26 @@ Procedure.i ScPass(colorView.i,colorFormat.i,*colorLayout,depthView.i,*depthLayo
  For n=1 To items
   kind=ScNext()
   If kind=0
-   first=ScNext() : count=ScNext() : at=at+23
+   first=ScNext() : count=ScNext() : shader=scene[at+12] : via=scene[at+13] : slot=at+14 : at=at+24
+   If gDynamic<>0
+    vkCmdSetViewport(gCmd,0,1,@scene[slot]) : vkCmdSetScissor(gCmd,0,1,@scene[slot+6])
+   EndIf
    For slot=0 To 3 : push[slot]=ScNext() : Next
    vkCmdBindPipeline(gCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,pipes[draws]) : draws=draws+1
-   vkCmdPushConstants(gCmd,gLayout,#VK_SHADER_STAGE_FRAGMENT_BIT,0,16,@push[0])
-   vkCmdDraw(gCmd,count,1,first,0)
+   If shader=2
+    vkCmdBindDescriptorSets(gCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,gTexLayout,0,1,@gTexSet,0,0)
+   Else
+    vkCmdPushConstants(gCmd,gLayout,#VK_SHADER_STAGE_FRAGMENT_BIT,0,16,@push[0])
+   EndIf
+   ; Each draw has its own place; odd ones have indices of 32 bits.
+   If via=1 Or via=3 Or via=5 : vkCmdBindIndexBuffer(gCmd,gIndex,(draws-1)*64,(draws-1)&1) : EndIf
+   Select via
+    Case 0 : vkCmdDraw(gCmd,count,1,first,0)
+    Case 1 : vkCmdDrawIndexed(gCmd,count,1,0,0,0)
+    Case 5 : vkCmdDrawIndexed(gCmd,count,1,0,-7,0)
+    Case 3 : vkCmdDrawIndexedIndirect(gCmd,gArgs,(draws-1)*32,1,20)
+    Default : vkCmdDrawIndirect(gCmd,gArgs,(draws-1)*32,1,16)
+   EndSelect
   Else
    ca\aspectMask=ScNext() : ca\colorAttachment=0
    cr\rect\offset\x=ScNext() : cr\rect\offset\y=ScNext() : cr\rect\extent\width=ScNext() : cr\rect\extent\height=ScNext() : cr\layerCount=1
@@ -233,17 +320,54 @@ Procedure.i ScPass(colorView.i,colorFormat.i,*colorLayout,depthView.i,*depthLayo
  Next
  vkCmdEndRenderPass(gCmd)
  rc=ScRun()
- For n=0 To draws-1 : vkDestroyPipeline(gDevice,pipes[n],0) : Next
- vkDestroyFramebuffer(gDevice,fb,0) : vkDestroyRenderPass(gDevice,rp,0)
+ If gMode=0
+  For n=0 To draws-1 : vkDestroyPipeline(gDevice,pipes[n],0) : Next
+  vkDestroyFramebuffer(gDevice,fb,0) : vkDestroyRenderPass(gDevice,rp,0)
+ Else
+  For n=0 To draws-1 : deadPipes[gDeadPipes]=pipes[n] : gDeadPipes=gDeadPipes+1 : Next
+  deadPasses[gDeadPasses]=rp : deadFramebuffers[gDeadPasses]=fb : gDeadPasses=gDeadPasses+1
+ EndIf
  If rc<>0 : ProcedureReturn 24 : EndIf
+ ProcedureReturn 0
+EndProcedure
+; The scene's texture: uploaded from its rows, then bound with its sampler.
+Procedure.i ScTexture(*image,*mem,*view,*sampler)
+ Protected format.i,tiling.i,filter.i,modeU.i,modeV.i,n.i,region.VkBufferImageCopy
+ Protected sci.VkSamplerCreateInfo,di.VkDescriptorImageInfo,write.VkWriteDescriptorSet
+ format=ScNext() : tiling=ScNext() : imageWidth=ScNext() : imageHeight=ScNext()
+ filter=ScNext() : modeU=ScNext() : modeV=ScNext()
+ n=0
+ If format<>0 : n=ScImage(format,tiling,#VK_IMAGE_USAGE_SAMPLED_BIT|#VK_IMAGE_USAGE_TRANSFER_DST_BIT,#VK_IMAGE_ASPECT_COLOR_BIT,*image,*mem,*view) : EndIf
+ region\imageExtent\width=imageWidth : region\imageExtent\height=imageHeight : region\imageExtent\depth=1
+ imageWidth=16 : imageHeight=16
+ If n<>0 Or format=0 : ProcedureReturn n : EndIf
+ For n=0 To 255 : PokeL(gStageAddress+n*4,upload[n]) : Next
+ region\imageSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : region\imageSubresource\layerCount=1
+ If ScOpen()<>0 : ProcedureReturn 5 : EndIf
+ ScBarrier(PeekI(*image),#VK_IMAGE_ASPECT_COLOR_BIT,#VK_IMAGE_LAYOUT_UNDEFINED,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+ vkCmdCopyBufferToImage(gCmd,gStage,PeekI(*image),#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@region)
+ ScBarrier(PeekI(*image),#VK_IMAGE_ASPECT_COLOR_BIT,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+ If ScRun()<>0 : ProcedureReturn 6 : EndIf
+ sci\sType=#VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO : sci\minFilter=filter : sci\magFilter=filter
+ sci\addressModeU=modeU : sci\addressModeV=modeV
+ gLastResult=vkCreateSampler(gDevice,@sci,0,*sampler) : If gLastResult<>0 : ProcedureReturn 7 : EndIf
+ di\sampler=PeekI(*sampler) : di\imageView=PeekI(*view) : di\imageLayout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+ write\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : write\dstSet=gTexSet : write\descriptorCount=1
+ write\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : write\pImageInfo=@di
+ vkUpdateDescriptorSets(gDevice,1,@write,0,0)
  ProcedureReturn 0
 EndProcedure
 Procedure.i ScScene(index.i)
  Protected format.i,depth.i,colorTiling.i,depthTiling.i,pre.i,value.i,passes.i,n.i,rc.i,base.i
- Protected colorPre.i,colorAt.i
+ Protected colorPre.i,colorAt.i,texImage.i,texMem.i,texView.i,sampler.i
  Protected colorImage.i,colorMem.i,colorView.i,colorLayout.i,depthImage.i,depthMem.i,depthView.i,depthLayout.i
  Protected ds.VkClearDepthStencilValue,range.VkImageSubresourceRange,region.VkBufferImageCopy
  at=sceneStart[index]
+ gMode=ScNext() : gDynamic=ScNext()
+ For n=0 To 255 : PokeL(gBackAddress+n*4,$DEADBEEF) : PokeL(gBackAddress+2048+n*4,$DEADBEEF) : Next
+ For n=0 To 79 : PokeL(gIndexAddress+n*4,$FFFFFFFF) : Next
+ For n=0 To 39 : PokeL(gArgsAddress+n*4,$FFFFFFFF) : Next
+ rc=ScTexture(@texImage,@texMem,@texView,@sampler) : If rc<>0 : ProcedureReturn 30+rc : EndIf
  colorPre=ScNext() : colorAt=at : at=at+10
  format=ScNext() : colorTiling=ScNext() : depth=ScNext() : depthTiling=ScNext() : pre=ScNext() : value=ScNext() : passes=ScNext()
  If format<>0
@@ -295,37 +419,65 @@ Procedure.i ScScene(index.i)
   rc=ScPass(colorView,format,@colorLayout,depthView,@depthLayout)
   If rc<>0 : ProcedureReturn rc : EndIf
  Next
+ ; The stored texels through copies, R5G6B5 at a buffer offset of one texel.
+ If format<>0
+  If ScOpen()<>0 : ProcedureReturn 9 : EndIf
+  ScBarrier(colorImage,#VK_IMAGE_ASPECT_COLOR_BIT,colorLayout,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+  ScRegion(@region,#VK_IMAGE_ASPECT_COLOR_BIT)
+  If format=#VK_FORMAT_R5G6B5_UNORM_PACK16 : region\bufferOffset=2 : EndIf
+  vkCmdCopyImageToBuffer(gCmd,colorImage,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,gBack,1,@region)
+  If ScRun()<>0 : ProcedureReturn 9 : EndIf
+ EndIf
+ If depth<>0
+  If ScOpen()<>0 : ProcedureReturn 17 : EndIf
+  ScBarrier(depthImage,#VK_IMAGE_ASPECT_DEPTH_BIT,depthLayout,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+  ScRegion(@region,#VK_IMAGE_ASPECT_DEPTH_BIT) : region\bufferOffset=2048
+  vkCmdCopyImageToBuffer(gCmd,depthImage,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,gBack,1,@region)
+  If ScRun()<>0 : ProcedureReturn 18 : EndIf
+ EndIf
+ rc=ScFinish() : gMode=0
+ If rc<>0 : ProcedureReturn 19 : EndIf
+ While gDeadPipes>0 : gDeadPipes=gDeadPipes-1 : vkDestroyPipeline(gDevice,deadPipes[gDeadPipes],0) : Wend
+ While gDeadPasses>0
+  gDeadPasses=gDeadPasses-1
+  vkDestroyFramebuffer(gDevice,deadFramebuffers[gDeadPasses],0) : vkDestroyRenderPass(gDevice,deadPasses[gDeadPasses],0)
+ Wend
  If format<>0
   base=AnvilVkImageAddress(colorImage)
   For n=0 To 255
-   If format=#VK_FORMAT_R5G6B5_UNORM_PACK16 : outColor[index*256+n]=PeekU(base+n*2) : Else : outColor[index*256+n]=PeekL(base+n*4) : EndIf
-  Next
-  ; The same texels again through a copy, R5G6B5 at a buffer offset of one texel.
-  For n=0 To 255 : PokeL(gStageAddress+n*4,$DEADBEEF) : Next
-  If ScOpen()<>0 : ProcedureReturn 9 : EndIf
-  ScBarrier(colorImage,#VK_IMAGE_ASPECT_COLOR_BIT,colorLayout,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
-  ScRegion(@region,#VK_IMAGE_ASPECT_COLOR_BIT) : base=gStageAddress
-  If format=#VK_FORMAT_R5G6B5_UNORM_PACK16 : region\bufferOffset=2 : base=base+2 : EndIf
-  vkCmdCopyImageToBuffer(gCmd,colorImage,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,gStage,1,@region)
-  If ScRun()<>0 : ProcedureReturn 9 : EndIf
-  region\bufferOffset=0
-  For n=0 To 255
-   If format=#VK_FORMAT_R5G6B5_UNORM_PACK16 : outColorRead[index*256+n]=PeekU(base+n*2) : Else : outColorRead[index*256+n]=PeekL(base+n*4) : EndIf
+   If format=#VK_FORMAT_R5G6B5_UNORM_PACK16
+    outColor[index*256+n]=PeekU(base+n*2) : outColorRead[index*256+n]=PeekU(gBackAddress+2+n*2)
+   Else
+    outColor[index*256+n]=PeekL(base+n*4) : outColorRead[index*256+n]=PeekL(gBackAddress+n*4)
+   EndIf
   Next
  EndIf
  If depth<>0
   base=AnvilVkImageAddress(depthImage)
-  For n=0 To 255 : outDepth[index*256+n]=PeekL(base+n*4) : Next
-  For n=0 To 255 : PokeL(gStageAddress+n*4,$DEADBEEF) : Next
-  If ScOpen()<>0 : ProcedureReturn 17 : EndIf
-  ScBarrier(depthImage,#VK_IMAGE_ASPECT_DEPTH_BIT,depthLayout,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
-  ScRegion(@region,#VK_IMAGE_ASPECT_DEPTH_BIT)
-  vkCmdCopyImageToBuffer(gCmd,depthImage,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,gStage,1,@region)
-  If ScRun()<>0 : ProcedureReturn 18 : EndIf
-  For n=0 To 255 : outRead[index*256+n]=PeekL(gStageAddress+n*4) : Next
+  For n=0 To 255 : outDepth[index*256+n]=PeekL(base+n*4) : outRead[index*256+n]=PeekL(gBackAddress+2048+n*4) : Next
   vkDestroyImageView(gDevice,depthView,0) : vkDestroyImage(gDevice,depthImage,0) : vkFreeMemory(gDevice,depthMem,0)
  EndIf
  If format<>0 : vkDestroyImageView(gDevice,colorView,0) : vkDestroyImage(gDevice,colorImage,0) : vkFreeMemory(gDevice,colorMem,0) : EndIf
+ If texImage<>0 : vkDestroySampler(gDevice,sampler,0) : vkDestroyImageView(gDevice,texView,0) : vkDestroyImage(gDevice,texImage,0) : vkFreeMemory(gDevice,texMem,0) : EndIf
+ ProcedureReturn 0
+EndProcedure
+Procedure.i ScTextureSetup()
+ Protected smci.VkShaderModuleCreateInfo,dsb.VkDescriptorSetLayoutBinding,dlci.VkDescriptorSetLayoutCreateInfo,plci.VkPipelineLayoutCreateInfo
+ Protected dpci.VkDescriptorPoolCreateInfo,dps.VkDescriptorPoolSize,dsai.VkDescriptorSetAllocateInfo,dsl.i,pool.i
+ smci\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : smci\codeSize=vtpBuildVsD() : smci\pCode=@vtpVsD[0]
+ If vkCreateShaderModule(gDevice,@smci,0,@gTexVs)<>0 : ProcedureReturn 1 : EndIf
+ smci\codeSize=vtpBuildFsD() : smci\pCode=@vtpFsD[0]
+ If vkCreateShaderModule(gDevice,@smci,0,@gTexFs)<>0 : ProcedureReturn 2 : EndIf
+ dsb\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : dsb\descriptorCount=1 : dsb\stageFlags=#VK_SHADER_STAGE_FRAGMENT_BIT
+ dlci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : dlci\bindingCount=1 : dlci\pBindings=@dsb
+ If vkCreateDescriptorSetLayout(gDevice,@dlci,0,@dsl)<>0 : ProcedureReturn 3 : EndIf
+ plci\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : plci\setLayoutCount=1 : plci\pSetLayouts=@dsl
+ If vkCreatePipelineLayout(gDevice,@plci,0,@gTexLayout)<>0 : ProcedureReturn 4 : EndIf
+ dps\type=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : dps\descriptorCount=1
+ dpci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : dpci\maxSets=1 : dpci\poolSizeCount=1 : dpci\pPoolSizes=@dps
+ If vkCreateDescriptorPool(gDevice,@dpci,0,@pool)<>0 : ProcedureReturn 5 : EndIf
+ dsai\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : dsai\descriptorPool=pool : dsai\descriptorSetCount=1 : dsai\pSetLayouts=@dsl
+ If vkAllocateDescriptorSets(gDevice,@dsai,@gTexSet)<>0 : ProcedureReturn 6 : EndIf
  ProcedureReturn 0
 EndProcedure
 Procedure.i ScBuffer(bytes.i,usage.i,*buffer)
@@ -366,7 +518,7 @@ Procedure.i ScCopyMismatches(format.i,aspect.i,sourceTiling.i,destinationTiling.
  copy\dstSubresource\aspectMask=aspect : copy\dstSubresource\layerCount=1 : copy\dstOffset\x=6 : copy\dstOffset\y=5
  copy\extent\width=9 : copy\extent\height=7 : copy\extent\depth=1
  vkCmdCopyImage(gCmd,a,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,b,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,@copy)
- If ScRun()<>0 : ProcedureReturn -7 : EndIf
+ If ScFinish()<>0 : ProcedureReturn -7 : EndIf
  background=$0000FF00
  If format=#VK_FORMAT_R5G6B5_UNORM_PACK16 : texel=2 : background=$07E0 : EndIf
  If format=#VK_FORMAT_D32_SFLOAT : background=$3F800000 : EndIf
@@ -407,15 +559,19 @@ Procedure.i Main(table.i,source.i,context.i)
  vkGetDeviceQueue(gDevice,0,0,@gQueue)
  pci\sType=#VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : pci\flags=#VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
  If vkCreateCommandPool(gDevice,@pci,0,@gPool)<>0 : ProcedureReturn 7 : EndIf
- cbai\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cbai\commandPool=gPool : cbai\level=#VK_COMMAND_BUFFER_LEVEL_PRIMARY : cbai\commandBufferCount=1
- If vkAllocateCommandBuffers(gDevice,@cbai,@gCmd)<>0 : ProcedureReturn 8 : EndIf
+ cbai\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cbai\commandPool=gPool : cbai\level=#VK_COMMAND_BUFFER_LEVEL_PRIMARY : cbai\commandBufferCount=2
+ If vkAllocateCommandBuffers(gDevice,@cbai,@gCmds[0])<>0 : ProcedureReturn 8 : EndIf
+ gCmd=gCmds[0]
  fci\sType=#VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
  If vkCreateFence(gDevice,@fci,0,@gFence)<>0 : ProcedureReturn 9 : EndIf
  address=ScBuffer(vertexWords*4,#VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,@gVb)
  If address=0 : ProcedureReturn 10 : EndIf
  For n=0 To vertexWords-1 : PokeL(address+n*4,vertexData[n]) : Next
  gStageAddress=ScBuffer(1024,#VK_BUFFER_USAGE_TRANSFER_SRC_BIT|#VK_BUFFER_USAGE_TRANSFER_DST_BIT,@gStage)
- If gStageAddress=0 : ProcedureReturn 11 : EndIf
+ gBackAddress=ScBuffer(4096,#VK_BUFFER_USAGE_TRANSFER_DST_BIT,@gBack)
+ gIndexAddress=ScBuffer(320,#VK_BUFFER_USAGE_TRANSFER_DST_BIT|#VK_BUFFER_USAGE_INDEX_BUFFER_BIT,@gIndex)
+ gArgsAddress=ScBuffer(160,#VK_BUFFER_USAGE_TRANSFER_DST_BIT|#VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,@gArgs)
+ If gStageAddress=0 Or gBackAddress=0 Or gIndexAddress=0 Or gArgsAddress=0 : ProcedureReturn 11 : EndIf
  smci\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : smci\codeSize=vsBytes : smci\pCode=@vsWords[0]
  If vkCreateShaderModule(gDevice,@smci,0,@gVs)<>0 : ProcedureReturn 12 : EndIf
  smci\codeSize=vtpBuildFsA() : smci\pCode=@vtpFsA[0]
@@ -425,9 +581,10 @@ Procedure.i Main(table.i,source.i,context.i)
  pcr\stageFlags=#VK_SHADER_STAGE_FRAGMENT_BIT : pcr\size=16
  plci\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : plci\pushConstantRangeCount=1 : plci\pPushConstantRanges=@pcr
  If vkCreatePipelineLayout(gDevice,@plci,0,@gLayout)<>0 : ProcedureReturn 14 : EndIf
+ n=ScTextureSetup() : If n<>0 : report[62]=n : report[63]=AnvilVkFaultText() : ProcedureReturn 18 : EndIf
  For n=0 To sceneCount-1
   gLastResult=0 : outCode[n]=ScScene(n) : outResult[n]=gLastResult : outFaults[n]=AnvilVkFaultCount()
-  If outCode[n]<>0 : report[63]=avkBackendLastNativeError() : ProcedureReturn 15 : EndIf
+  If outCode[n]<>0 : report[62]=avkBackendLastNativeError() : report[63]=AnvilVkFaultText() : ProcedureReturn 15 : EndIf
  Next
  ScAnswers()
  vkDeviceWaitIdle(gDevice)
@@ -512,11 +669,21 @@ class Scenes:
         order = (a, c, b, b, c, d) if turn else (a, b, c, c, b, d)
         return self.triangle(*order), 6
 
+    def textured(self, x0, y0, x1, y1, u0, v0, u1, v1):
+        """The same rectangle for a textured draw; a vertex is x, y, u, v."""
+        def p(x, y):
+            return Q(2 * x, W) - 1, Q(2 * y, H) - 1, Q(u0 if x == x0 else u1), Q(v0 if y == y0 else v1)
+        a, b, c, d = p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1)
+        return self.triangle(a, b, c, c, b, d), 6
+
     def words(self):
         out, starts = [], []
         for s in self.scenes:
             starts.append(len(out))
             passes = s['passes']
+            out += [s.get('submit', 0), s.get('dynamic', 0)]
+            t = s.get('texture')
+            out += [0] * 7 if t is None else [t['format'], t.get('tiling', 0), t['width'], t['height'], t['filter'], *t['modes']]
             pre, rgba, region = s.get('color_pre', (0, (0, 0, 0, 0), (0, 0, 0, 0, 0, 0)))
             out += [pre, *(f32(c) for c in rgba), *region]
             out += [s.get('format', BGRA8), s.get('color_tiling', 1), s.get('depth', 1), s.get('depth_tiling', 0),
@@ -530,11 +697,20 @@ class Scenes:
         return out, starts
 
 
-# A color of None draws with a fragment shader that writes nothing.
+# A color of None draws with a fragment shader that writes nothing, and TEXTURE
+# with one that returns the sampled texel.
+TEXTURE = 'texture'
+# How a draw gets its vertices; an EMPTY indirect draw has no instances.
+# BASED indices are seven too high, and the draw's base vertex is minus seven.
+DIRECT, INDEXED, INDIRECT, INDEXED_INDIRECT, EMPTY, BASED = range(6)
+# How a scene is submitted.
+STEPS, ONE_BUFFER, TWO_BUFFERS = range(3)
+
+
 def draw(quad, color, test=None, write=1, blend=None, cull=0, front=0,
-         viewport=(0, 0, W, H, 0, 1), scissor=(0, 0, W, H)):
+         viewport=(0, 0, W, H, 0, 1), scissor=(0, 0, W, H), via=0):
     return dict(kind='draw', first=quad[0], count=quad[1], color=color, test=test, write=write, blend=blend,
-                cull=cull, front=front, viewport=viewport, scissor=scissor)
+                cull=cull, front=front, viewport=viewport, scissor=scissor, via=via)
 
 
 def clear_rect(aspect, rect, value):
@@ -547,8 +723,8 @@ def item_words(i):
         return [1, i['aspect'], *i['rect'], *(f32(c) for c in value)]
     blend = i['blend'] or (0, 0, 0, 0, 0, 0)
     return [0, i['first'], i['count'], int(i['test'] is not None), i['test'] or 0, i['write'],
-            int(i['blend'] is not None), *blend, i['cull'], i['front'], int(i['color'] is None),
-            *(f32(c) for c in i['viewport']), *i['scissor'], *(f32(c) for c in i['color'] or (0, 0, 0, 0))]
+            int(i['blend'] is not None), *blend, i['cull'], i['front'], 2 if i['color'] is TEXTURE else int(i['color'] is None), i['via'],
+            *(f32(c) for c in i['viewport']), *i['scissor'], *(f32(c) for c in ((0, 0, 0, 0) if i['color'] in (None, TEXTURE) else i['color']))]
 
 
 def clip(polygon):
@@ -570,15 +746,19 @@ def clip(polygon):
 
 
 def fragments(vertices, d):
-    """(x, y, depth) of every covered pixel, in primitive order."""
-    vx, vy, vw, vh, near, far = (Q(c) for c in d['viewport'])
+    """(x, y, depth, uv) of every covered pixel, in primitive order."""
+    textured = d['color'] is TEXTURE
+    # Vulkan lets a device place viewports on a grid of its own; this one is 1/128 pixel.
+    vx, vy, vw, vh = (Q(round(Q(nearest32(Q(c))) * 128), 128) for c in d['viewport'][:4])
+    near, far = (Q(c) for c in d['viewport'][4:])
     sx, sy, sw, sh = d['scissor']
     for t in range(d['first'], d['first'] + d['count'], 3):
         window = []
-        for x, y, z, w in clip(list(vertices[t:t + 3])):
+        corners = [(x, y, Q(0), Q(1), u, v) for x, y, u, v in vertices[t:t + 3]] if textured else list(vertices[t:t + 3])
+        for x, y, z, w, *uv in clip(corners):
             p = (vx + (x / w + 1) * vw / 2, vy + (y / w + 1) * vh / 2, near + z / w * (far - near))
             assert all((c * 256).denominator == 1 for c in p[:2]), 'a scene vertex must lie on the 1/256 pixel grid'
-            window.append(p)
+            window.append((*p, *uv))
         for n in range(1, len(window) - 1):
             a, b, c = window[0], window[n], window[n + 1]
             area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
@@ -593,16 +773,47 @@ def fragments(vertices, d):
             for y in range(max(0, sy), min(H, sy + sh)):
                 for x in range(max(0, sx), min(W, sx + sw)):
                     px, py = x + Q(1, 2), y + Q(1, 2)
-                    depth, inside = Q(0), True
+                    values, inside = [Q(0)] * (len(a) - 2), True
                     for p, q, r in ((b, c, a), (c, a, b), (a, b, c)):
                         dx, dy = q[0] - p[0], q[1] - p[1]
                         e = dx * (py - p[1]) - dy * (px - p[0])
                         if e < 0 or (e == 0 and not (dy < 0 or (dy == 0 and dx > 0))):
                             inside = False
                             break
-                        depth += e / area * r[2]
+                        values = [v + e / area * w for v, w in zip(values, r[2:])]
                     if inside:
-                        yield x, y, f32(depth)
+                        yield x, y, f32(values[0]), values[1:]
+
+
+def texel(t, x, y):
+    """One texel as B, G, R, A in 0..255, by the wrap mode of each axis: 0 repeat, 1 mirror, 2 clamp."""
+    def wrap(i, n, mode):
+        if mode == 2:
+            return min(max(i, 0), n - 1)
+        if mode == 0:
+            return i % n
+        i %= 2 * n
+        return i if i < n else 2 * n - 1 - i
+    at = wrap(y, t['height'], t['modes'][1]) * t['width'] + wrap(x, t['width'], t['modes'][0])
+    data = struct.pack('<256I', *t['data'])
+    if t['format'] != RGB565:
+        return tuple(data[at * 4:at * 4 + 4])
+    word = data[at * 2] | data[at * 2 + 1] << 8
+    r, g, b = word >> 11, word >> 5 & 63, word & 31
+    return b << 3 | b >> 2, g << 2 | g >> 4, r << 3 | r >> 2, 255
+
+
+def sample(t, u, v):
+    """The texture as RGBA in 0..1: nearest, or linear with weights of 8 bits."""
+    x, y = u * t['width'], v * t['height']
+    if t['filter'] == 0:
+        b, g, r, a = texel(t, x.__floor__(), y.__floor__())
+    else:
+        fx, fy = ((x - Q(1, 2)) * 256).__floor__(), ((y - Q(1, 2)) * 256).__floor__()
+        x, y, wx, wy = fx >> 8, fy >> 8, fx & 255, fy & 255
+        taps = [(texel(t, x + i, y + j), (wx if i else 256 - wx) * (wy if j else 256 - wy)) for j in (0, 1) for i in (0, 1)]
+        b, g, r, a = (sum(c[k] * w for c, w in taps) + 32768 >> 16 for k in range(4))
+    return Q(r, 255), Q(g, 255), Q(b, 255), Q(a, 255)
 
 
 COMPARE = (lambda f, s: False, lambda f, s: f < s, lambda f, s: f == s, lambda f, s: f <= s,
@@ -666,15 +877,16 @@ def expect(scenes, scene, shade=None):
                         else:
                             depth[y * W + x] = f32(i['value'])
                 continue
-            for x, y, z in fragments(scenes.vertices, i):
+            for x, y, z, uv in () if i['via'] == EMPTY else fragments(scenes.vertices, i):
                 at = y * W + x
+                pixel = dict(i, color=sample(scene['texture'], *uv)) if i['color'] is TEXTURE else i
                 if use_depth and i['test'] is not None:
                     if not COMPARE[i['test']](bits32(z), bits32(depth[at])):
                         continue
                     if i['write']:
                         depth[at] = z
                 if use_color and i['color'] is not None:
-                    color[at] = shade(format, i, color[at])
+                    color[at] = shade(format, pixel, color[at])
     return color, depth
 
 
@@ -734,6 +946,7 @@ def run(description, scenes, answers, shade=None, wrong=(), prefix='anvil-vulkan
         put('EMPTYWORDS', empty)
         uploads = [[f32(v) for v in s['upload']] for s in scenes.scenes if 'upload' in s]
         uploads += [s['raw_upload'] for s in scenes.scenes if 'raw_upload' in s]
+        uploads += [s['texture']['data'] for s in scenes.scenes if 'texture' in s]
         assert all(u == uploads[0] for u in uploads), 'one upload pattern a check'
         if uploads:
             put('UPLOAD', uploads[0])
@@ -748,7 +961,9 @@ def run(description, scenes, answers, shade=None, wrong=(), prefix='anvil-vulkan
     codes = words_of('OUTCODE', 0, len(starts), 'q')
     if ' exit=2A ' not in end:
         bad = next((n for n, c in enumerate(codes) if c), None)
-        raise AssertionError((end, None if bad is None else (scenes.names[bad], 'step %d' % codes[bad], words_of('OUTRESULT', bad, 1, 'q'))))
+        native, text = words_of('REPORT', 62, 2, 'q')
+        text = final[text:final.index(b'\0', text)].decode('ascii', 'replace') if text else ''
+        raise AssertionError((end, None if bad is None else (scenes.names[bad], 'step %d' % codes[bad], words_of('OUTRESULT', bad, 1, 'q')), native, text))
     got = {}
     for n, name in enumerate(scenes.names):
         scene = scenes.scenes[n]

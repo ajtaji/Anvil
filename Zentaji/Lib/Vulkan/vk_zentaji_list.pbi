@@ -79,6 +79,13 @@ EndProcedure
 
 Procedure.i avkBackendSubmitDraw(*list.AnvilVkBackendDrawList)
  Protected rc.i
+ If avkZenClientRange(*list,SizeOf(AnvilVkBackendDrawList))=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#ANVIL_VK_ERR_ARGS) : EndIf
+ If *list\validateOnly<>0
+  ; Asked before the queue owns the GPU: would this list be accepted?
+  rc=avkZenListPreflight(*list)
+  If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
+  ProcedureReturn #ANVIL_VK_JOB_DONE
+ EndIf
  If avkZenListActive<>0 Or avkZenPending<>0 Or avkZenLease<>#ANVIL_VK_GPU_LEASE_QUEUE Or avkZenQueue\state<>1 Or ZentajiGraphicsOwned(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
  rc=avkZenListPreflight(*list)
  If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf

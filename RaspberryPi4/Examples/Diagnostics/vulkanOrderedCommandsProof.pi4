@@ -1,0 +1,261 @@
+; Transfers, clears and render passes in one submission, each after the one
+; before it. The vertices, index values and indirect arguments are written by
+; the same command buffer that draws with them, over memory that holds no valid
+; ones, and the second pass writes its indices and arguments where the first
+; had its own. An image copy, a scaled copy and readbacks run between and after
+; the passes. The same commands run step by step, in one command buffer, and in
+; two command buffers of one submission.
+; vulkanOrderedCommandsProofCheck.py judges the stored results.
+XIncludeFile "vulkanFormatProofBody.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
+
+#S = 64
+#SMALL = 32
+#RED = 1 : #GREEN = 2 : #BLUE = 4
+#STEPS = 0 : #ONE = 1 : #TWO = 2
+Global Dim quads.l[32]
+Global Dim values.l[8]
+Global Dim push.l[4]
+Global Dim clears.l[4]
+Global Dim vocCmds.i[2]
+Global vocMode.i,vocSecond.i,vocOpen.i
+Global vocVertices.i,vocVerticesBase.i,vocIndices.i,vocIndicesBase.i,vocArgs.i,vocArgsBase.i
+Global vocLayout.i,vocPass.i,vocFb.i,vocPipe.i
+
+Procedure.i vocBegin()
+  If vocOpen : ProcedureReturn 0 : EndIf
+  vocOpen=1 : ProcedureReturn vfpBegin()
+EndProcedure
+
+Procedure.i vocRun(place.i)
+  Define si.VkSubmitInfo,rc.i
+  vocOpen=0
+  rc=vkEndCommandBuffer(vfpCmd) : If rc : ProcedureReturn vfpFail(place,rc) : EndIf
+  vfpCmd=vocCmds[0]
+  si\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : si\commandBufferCount=1+vocSecond : si\pCommandBuffers=@vocCmds[0]
+  rc=vkQueueSubmit(vfpQueue,1,@si,vfpFence) : If rc : ProcedureReturn vfpFail(place+1,rc) : EndIf
+  rc=vkWaitForFences(vfpDev,1,@vfpFence,1,-1) : If rc : ProcedureReturn vfpFail(place+2,rc) : EndIf
+  If vkResetFences(vfpDev,1,@vfpFence)<>0 Or vkResetCommandBuffer(vocCmds[0],0)<>0 Or vkResetCommandBuffer(vocCmds[1],0)<>0 : ProcedureReturn vfpFail(place+3,0) : EndIf
+  vocSecond=0
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i vocStep(place.i)
+  If vocMode<>#STEPS : ProcedureReturn 0 : EndIf
+  ProcedureReturn vocRun(place)
+EndProcedure
+
+; Continue in the second command buffer of the submission.
+Procedure.i vocSplit()
+  Define rc.i
+  If vocMode<>#TWO : ProcedureReturn 0 : EndIf
+  rc=vkEndCommandBuffer(vfpCmd) : If rc : ProcedureReturn vfpFail(60,rc) : EndIf
+  vfpCmd=vocCmds[1] : vocSecond=1
+  ProcedureReturn vfpBegin()
+EndProcedure
+
+; Every earlier write is visible to every later command.
+Procedure vocWait()
+  Define b.VkMemoryBarrier
+  b\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER : b\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+  b\dstAccessMask=#VK_ACCESS_INDEX_READ_BIT | #VK_ACCESS_INDIRECT_COMMAND_READ_BIT | #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+  vkCmdPipelineBarrier(vfpCmd,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,@b,0,0,0,0)
+EndProcedure
+
+; Corners left top, right top, left bottom, right bottom make two triangles.
+DataSection
+vocCorners:
+  Data.l 0,1,2, 2,1,3
+EndDataSection
+
+; The six indices of quad n, at one of two places, as 16 or 32 bits.
+Procedure vocWriteIndices(place.i,quad.i,wide.i,lift.i)
+  Define k.i,v.i
+  For k=0 To 5
+    v=PeekL(?vocCorners+k*4)+quad*4+lift
+    If wide : values[k]=v : Else : PokeW(@values[0]+k*2,v) : EndIf
+  Next
+  vkCmdUpdateBuffer(vfpCmd,vocIndices,place*64,12+wide*12,@values[0])
+EndProcedure
+
+Procedure vocWriteArgs(place.i,count.i,instances.i,vertexOffset.i)
+  values[0]=count : values[1]=instances : values[2]=0 : values[3]=vertexOffset : values[4]=0
+  vkCmdUpdateBuffer(vfpCmd,vocArgs,place*32,20,@values[0])
+EndProcedure
+
+Procedure vocOpenPass()
+  Define bi.VkRenderPassBeginInfo,offset.q
+  bi\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : bi\renderPass=vocPass : bi\framebuffer=vocFb
+  bi\renderArea\extent\width=#S : bi\renderArea\extent\height=#S
+  vkCmdBeginRenderPass(vfpCmd,@bi,#VK_SUBPASS_CONTENTS_INLINE)
+  vkCmdBindPipeline(vfpCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vocPipe)
+  vkCmdBindVertexBuffers(vfpCmd,0,1,@vocVertices,@offset)
+EndProcedure
+
+Procedure vocColor(color.i)
+  push[0]=$3F800000*(color & 1) : push[1]=$3F800000*((color>>1) & 1) : push[2]=$3F800000*(color>>2) : push[3]=$3F800000
+  vkCmdPushConstants(vfpCmd,vocLayout,#VK_SHADER_STAGE_FRAGMENT_BIT,0,16,@push[0])
+EndProcedure
+
+Procedure.i vocPipeline(view.i)
+  Define at.VkAttachmentDescription,ref.VkAttachmentReference,sp.VkSubpassDescription,rpi.VkRenderPassCreateInfo,fc.VkFramebufferCreateInfo
+  Define Dim stages.VkPipelineShaderStageCreateInfo[2]
+  Define attr.VkVertexInputAttributeDescription,bind.VkVertexInputBindingDescription,vi.VkPipelineVertexInputStateCreateInfo,ia.VkPipelineInputAssemblyStateCreateInfo
+  Define vs.VkPipelineViewportStateCreateInfo,vp.VkViewport,sc.VkRect2D,rs.VkPipelineRasterizationStateCreateInfo
+  Define ms.VkPipelineMultisampleStateCreateInfo,ba.VkPipelineColorBlendAttachmentState,cb.VkPipelineColorBlendStateCreateInfo,gp.VkGraphicsPipelineCreateInfo
+  Define pcr.VkPushConstantRange,pl.VkPipelineLayoutCreateInfo,vsModule.i,fsModule.i,rc.i
+  If vfpShader(@vtpVsA[0],vtpBuildVsA(),@vsModule)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
+  If vfpShader(@vtpFsA[0],vtpBuildFsA(),@fsModule)<>0 : ProcedureReturn vfpFail(21,0) : EndIf
+  pcr\stageFlags=#VK_SHADER_STAGE_FRAGMENT_BIT : pcr\size=16
+  pl\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : pl\pushConstantRangeCount=1 : pl\pPushConstantRanges=@pcr
+  If vkCreatePipelineLayout(vfpDev,@pl,0,@vocLayout)<>0 : ProcedureReturn vfpFail(22,0) : EndIf
+  at\format=#VK_FORMAT_R8G8B8A8_UNORM : at\samples=#VK_SAMPLE_COUNT_1_BIT : at\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD : at\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+  at\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : at\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
+  at\initialLayout=#VK_IMAGE_LAYOUT_GENERAL : at\finalLayout=#VK_IMAGE_LAYOUT_GENERAL
+  ref\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+  sp\pipelineBindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS : sp\colorAttachmentCount=1 : sp\pColorAttachments=@ref
+  rpi\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : rpi\attachmentCount=1 : rpi\pAttachments=@at : rpi\subpassCount=1 : rpi\pSubpasses=@sp
+  rc=vkCreateRenderPass(vfpDev,@rpi,0,@vocPass) : If rc : ProcedureReturn vfpFail(23,rc) : EndIf
+  fc\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fc\renderPass=vocPass : fc\attachmentCount=1 : fc\pAttachments=@view
+  fc\width=#S : fc\height=#S : fc\layers=1
+  rc=vkCreateFramebuffer(vfpDev,@fc,0,@vocFb) : If rc : ProcedureReturn vfpFail(24,rc) : EndIf
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vsModule
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=fsModule
+  bind\stride=8 : attr\format=#VK_FORMAT_R32G32_SFLOAT
+  vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind
+  vi\vertexAttributeDescriptionCount=1 : vi\pVertexAttributeDescriptions=@attr
+  ia\sType=#VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO : ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+  PokeL(@vp\width,$42800000) : PokeL(@vp\height,$42800000) : PokeL(@vp\maxDepth,$3F800000)    ; 64 by 64
+  sc\extent\width=#S : sc\extent\height=#S
+  vs\sType=#VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO : vs\viewportCount=1 : vs\pViewports=@vp : vs\scissorCount=1 : vs\pScissors=@sc
+  rs\sType=#VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO : PokeL(@rs\lineWidth,$3F800000)
+  ms\sType=#VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples=#VK_SAMPLE_COUNT_1_BIT
+  ba\colorWriteMask=15 : cb\sType=#VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO : cb\attachmentCount=1 : cb\pAttachments=@ba
+  gp\sType=#VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO : gp\stageCount=2 : gp\pStages=@stages[0]
+  gp\pVertexInputState=@vi : gp\pInputAssemblyState=@ia : gp\pViewportState=@vs : gp\pRasterizationState=@rs : gp\pMultisampleState=@ms : gp\pColorBlendState=@cb
+  gp\layout=vocLayout : gp\renderPass=vocPass : gp\basePipelineIndex=-1
+  rc=vkCreateGraphicsPipelines(vfpDev,0,1,@gp,0,@vocPipe) : If rc : ProcedureReturn vfpFail(25,rc) : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+; Corners of the quads in pixels, left, top, right and bottom.
+DataSection
+vocRects:
+  Data.l 4,4,28,20, 20,12,44,36, 40,2,62,30, 6,34,26,60
+EndDataSection
+
+Procedure.i sequence(mode.i,big.i,copied.i,small.i)
+  Define rc.i,k.i,range.VkImageSubresourceRange,region.VkBufferImageCopy,whole.VkImageCopy,box.VkImageBlit
+  vocMode=mode
+  For k=0 To 31 : PokeL(vocVerticesBase+k*4,$7FC00000) : PokeL(vocIndicesBase+k*4,-1) : Next
+  For k=0 To 15 : PokeL(vocArgsBase+k*4,-1) : Next
+  For k=0 To #S*#S*3-1 : PokeL(vfpReadBase+k*4,#VFP_SENTINEL) : Next
+  ; What the draws need, and what the first pass draws over.
+  If vocBegin()<>0 : ProcedureReturn vfpFail(100,0) : EndIf
+  vkCmdUpdateBuffer(vfpCmd,vocVertices,0,128,@quads[0])
+  vocWriteIndices(0,0,0,0) : vocWriteIndices(1,1,1,9)
+  vocWriteArgs(0,6,1,0) : vocWriteArgs(1,6,0,0)
+  rc=vocStep(101) : If rc : ProcedureReturn rc : EndIf
+  If vocBegin()<>0 : ProcedureReturn vfpFail(105,0) : EndIf
+  clears[0]=$3E800000 : clears[1]=$3F000000 : clears[2]=$3F400000 : clears[3]=$3F800000    ; 0.25, 0.5, 0.75, 1
+  range\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : range\levelCount=1 : range\layerCount=1
+  vkCmdClearColorImage(vfpCmd,big,#VK_IMAGE_LAYOUT_GENERAL,@clears[0],1,@range)
+  rc=vocStep(106) : If rc : ProcedureReturn rc : EndIf
+  If vocBegin()<>0 : ProcedureReturn vfpFail(110,0) : EndIf
+  region\imageSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : region\imageSubresource\layerCount=1
+  region\imageOffset\x=8 : region\imageOffset\y=8 : region\imageExtent\width=16 : region\imageExtent\height=32 : region\imageExtent\depth=1
+  vkCmdCopyBufferToImage(vfpCmd,vfpUpload,big,#VK_IMAGE_LAYOUT_GENERAL,1,@region)
+  rc=vocStep(111) : If rc : ProcedureReturn rc : EndIf
+  If vocSplit()<>0 : ProcedureReturn vfpFail(115,0) : EndIf
+
+  If vocBegin()<>0 : ProcedureReturn vfpFail(116,0) : EndIf
+  vocWait() : vocOpenPass()
+  vocColor(#RED) : vkCmdBindIndexBuffer(vfpCmd,vocIndices,0,#VK_INDEX_TYPE_UINT16) : vkCmdDrawIndexedIndirect(vfpCmd,vocArgs,0,1,20)
+  vocColor(#GREEN) : vkCmdBindIndexBuffer(vfpCmd,vocIndices,64,#VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(vfpCmd,6,1,0,-9,0)
+  vocColor(#BLUE) : vkCmdDrawIndexedIndirect(vfpCmd,vocArgs,32,1,20)    ; no instances
+  vkCmdEndRenderPass(vfpCmd)
+  rc=vocStep(117) : If rc : ProcedureReturn rc : EndIf
+
+  ; The same places now name the third quad.
+  If vocBegin()<>0 : ProcedureReturn vfpFail(121,0) : EndIf
+  vocWait() : vocWriteIndices(0,0,0,0) : vocWriteArgs(0,6,1,8)
+  vocWait() : vocOpenPass()
+  vocColor(#BLUE) : vkCmdBindIndexBuffer(vfpCmd,vocIndices,0,#VK_INDEX_TYPE_UINT16) : vkCmdDrawIndexedIndirect(vfpCmd,vocArgs,0,1,20)
+  vkCmdEndRenderPass(vfpCmd)
+  rc=vocStep(122) : If rc : ProcedureReturn rc : EndIf
+
+  ; Two copies of the picture so far, one at half the size.
+  If vocBegin()<>0 : ProcedureReturn vfpFail(126,0) : EndIf
+  vocWait()
+  whole\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : whole\srcSubresource\layerCount=1
+  whole\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : whole\dstSubresource\layerCount=1
+  whole\extent\width=#S : whole\extent\height=#S : whole\extent\depth=1
+  vkCmdCopyImage(vfpCmd,big,#VK_IMAGE_LAYOUT_GENERAL,copied,#VK_IMAGE_LAYOUT_GENERAL,1,@whole)
+  rc=vocStep(127) : If rc : ProcedureReturn rc : EndIf
+  If vocBegin()<>0 : ProcedureReturn vfpFail(131,0) : EndIf
+  box\srcSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\srcSubresource\layerCount=1
+  box\dstSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : box\dstSubresource\layerCount=1
+  box\srcOffsets[1]\x=#S : box\srcOffsets[1]\y=#S : box\srcOffsets[1]\z=1
+  box\dstOffsets[1]\x=#SMALL : box\dstOffsets[1]\y=#SMALL : box\dstOffsets[1]\z=1
+  vkCmdBlitImage(vfpCmd,big,#VK_IMAGE_LAYOUT_GENERAL,small,#VK_IMAGE_LAYOUT_GENERAL,1,@box,#VK_FILTER_NEAREST)
+  rc=vocStep(132) : If rc : ProcedureReturn rc : EndIf
+
+  ; A pass after the copies must not reach them.
+  If vocBegin()<>0 : ProcedureReturn vfpFail(136,0) : EndIf
+  vocWait() : vocWriteIndices(1,3,1,0) : vocWait() : vocOpenPass()
+  vocColor(#RED | #GREEN) : vkCmdBindIndexBuffer(vfpCmd,vocIndices,64,#VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(vfpCmd,6,1,0,0,0)
+  vkCmdEndRenderPass(vfpCmd)
+  rc=vocStep(137) : If rc : ProcedureReturn rc : EndIf
+
+  If vocBegin()<>0 : ProcedureReturn vfpFail(141,0) : EndIf
+  vocWait()
+  region\imageOffset\x=0 : region\imageOffset\y=0 : region\imageExtent\width=#S : region\imageExtent\height=#S
+  vkCmdCopyImageToBuffer(vfpCmd,big,#VK_IMAGE_LAYOUT_GENERAL,vfpRead,1,@region)
+  region\bufferOffset=#S*#S*4
+  vkCmdCopyImageToBuffer(vfpCmd,copied,#VK_IMAGE_LAYOUT_GENERAL,vfpRead,1,@region)
+  region\bufferOffset=#S*#S*8 : region\imageExtent\width=#SMALL : region\imageExtent\height=#SMALL
+  vkCmdCopyImageToBuffer(vfpCmd,small,#VK_IMAGE_LAYOUT_GENERAL,vfpRead,1,@region)
+  rc=vocRun(142) : If rc : ProcedureReturn rc : EndIf
+  vfpStore(1,mode,#S,#S,#S*4,vfpReadBase,#S*#S*4,0)
+  vfpStore(2,mode,#S,#S,#S*4,vfpReadBase+#S*#S*4,#S*#S*4,0)
+  vfpStore(3,mode,#SMALL,#SMALL,#SMALL*4,vfpReadBase+#S*#S*8,#SMALL*#SMALL*4,0)
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Define rc.i,big.i,bigMemory.i,copied.i,copiedMemory.i,small.i,smallMemory.i,view.i,k.i,usage.i
+  Define iv.VkImageViewCreateInfo,cai.VkCommandBufferAllocateInfo
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  cai\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cai\commandPool=vfpPool : cai\commandBufferCount=1
+  vocCmds[0]=vfpCmd
+  If vkAllocateCommandBuffers(vfpDev,@cai,@vocCmds[1])<>0 : ProcedureReturn vfpFail(12,0) : EndIf
+  If vfpBuffer(128,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,@vocVertices,@vocVerticesBase)<>0 : ProcedureReturn vfpFail(13,0) : EndIf
+  If vfpBuffer(128,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT,@vocIndices,@vocIndicesBase)<>0 : ProcedureReturn vfpFail(14,0) : EndIf
+  If vfpBuffer(64,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,@vocArgs,@vocArgsBase)<>0 : ProcedureReturn vfpFail(15,0) : EndIf
+  usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  If vfpImage(#VK_FORMAT_R8G8B8A8_UNORM,#S,#S,1,usage | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,@big,@bigMemory)<>0 : ProcedureReturn vfpFail(16,0) : EndIf
+  If vfpImage(#VK_FORMAT_R8G8B8A8_UNORM,#S,#S,1,usage,@copied,@copiedMemory)<>0 : ProcedureReturn vfpFail(17,0) : EndIf
+  If vfpImage(#VK_FORMAT_R8G8B8A8_UNORM,#SMALL,#SMALL,1,usage,@small,@smallMemory)<>0 : ProcedureReturn vfpFail(18,0) : EndIf
+  iv\sType=#VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO : iv\viewType=#VK_IMAGE_VIEW_TYPE_2D : iv\image=big : iv\format=#VK_FORMAT_R8G8B8A8_UNORM
+  iv\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : iv\subresourceRange\levelCount=1 : iv\subresourceRange\layerCount=1
+  rc=vkCreateImageView(vfpDev,@iv,0,@view) : If rc : ProcedureReturn vfpFail(19,rc) : EndIf
+  rc=vocPipeline(view) : If rc : ProcedureReturn rc : EndIf
+  ; Clip coordinate (pixel - 32) / 32.
+  For k=0 To 15
+    quads[k*2]=GraphicsF32RatioBits(PeekL(?vocRects+(k>>2)*16+(k & 1)*8)-32,32)
+    quads[k*2+1]=GraphicsF32RatioBits(PeekL(?vocRects+(k>>2)*16+4+((k>>1) & 1)*8)-32,32)
+  Next
+  For k=0 To 511 : PokeL(vfpUploadBase+k*4,$FF000000 | ((k & 15)*9) | ((k>>4)*7<<8) | ((k & 255)<<16)) : Next
+  For k=#STEPS To #TWO
+    vfpPut(8,k) : rc=sequence(k,big,copied,small) : If rc : ProcedureReturn rc : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(9)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure
