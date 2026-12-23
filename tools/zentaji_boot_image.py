@@ -21,6 +21,7 @@ ROOT=Path(__file__).resolve().parents[1]
 STARTUP=ROOT/'Anvil/Kernel/Zentaji/startup.zen'
 MAGIC=b'ZENTAJI1'
 MAX_BYTES=64<<20
+MAX_MAP_ROWS=1<<24  # the compiler's own limit
 
 
 def inspect(image):
@@ -98,7 +99,7 @@ def pack(image,zasm,stack_bytes=65536,source_map=None):
         row=dict(row,source=startup_path,line=row['line']-h['startup_line_offset'])
         if not 1<=row['line']<=len(STARTUP.read_text(encoding='utf-8').splitlines()):raise ValueError('startup source line is outside its source')
         rows.append(row)
-    if not 1<=len(sources)<=4096 or len(rows)>1000000:raise ValueError('combined source map exceeds the supported entry limit')
+    if not 1<=len(sources)<=4096 or len(rows)>MAX_MAP_ROWS:raise ValueError('combined source map exceeds the supported entry limit')
     rows.sort(key=lambda row:int(row['pc'],16))
     previous=h['load']
     for row in rows:
