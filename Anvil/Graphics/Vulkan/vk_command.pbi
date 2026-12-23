@@ -78,7 +78,8 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   vertexBuffer.i[4]
   vertexOffset.i[4]
   pushWord.l[4]
-  clearValue.i         ; a clear rectangle's color as one native texel, up to eight bytes
+  clearValue.i         ; a clear rectangle's color as one native texel, its first eight bytes
+  clearValueHigh.i     ; and the last eight of a sixteen-byte texel
   instanceCount.i
   firstInstance.i
   indirectBuffer.i
@@ -209,9 +210,11 @@ Structure AvkRecordedRenderPass Align #PB_Structure_AlignC
   framebuffer.i
   renderPass.i
   clearWord.i
+  clearHigh.i
   loadColor.i
   depth.AnvilVkBackendDepthTarget
   colorClear.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  colorClearHigh.i[#ANVIL_VK_MAX_COLOR_TARGETS]
   drawHead.i
   drawTail.i
   drawCount.i
@@ -279,6 +282,7 @@ Global Dim avkCbFb.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbFbHandle.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbRpHandle.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbClearWord.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
+Global Dim avkCbClearHigh.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbLoadColor.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDrawCount.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbDrawFirst.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -541,7 +545,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearVal
     avkRecordedDraw[s]\pushWord[k] = 0
     k = k + 1
   Wend
-  avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF : avkRecordedDraw[s]\clearValue = clearValue
+  avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF : avkRecordedDraw[s]\clearValue = clearValue : avkRecordedDraw[s]\clearValueHigh = 0
   avkRecordedDraw[s]\pushWord[1] = aspects : avkRecordedDraw[s]\pushWord[2] = stencil & 255
   avkRecordedDraw[s]\pushWord[3] = colorAttachment
   avkRecordedDrawFreeHead = nextFree
@@ -2080,7 +2084,7 @@ Procedure.i avkCbClear(c.i)
   avkCbFb[c] = 0
   avkCbFbHandle[c] = 0
   avkCbRpHandle[c] = 0
-  avkCbClearWord[c] = 0
+  avkCbClearWord[c] = 0 : avkCbClearHigh[c] = 0
   avkCbLoadColor[c] = 0
   avkCbDrawCount[c] = 0
   avkCbDrawFirst[c] = 0

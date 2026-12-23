@@ -8,7 +8,7 @@ from pathlib import Path
 MAGIC, GUARD = 0x31504656, 64
 SENTINEL = struct.pack("<I", 0x2A59D7ED)
 BLEND, MASK, LOAD, CLEARS, INT_A, INT_B, CORNER, FOUR, COMMANDS = (1 << i for i in range(9))
-NAMES = {9: 'R8', 16: 'RG8', 37: 'RGBA8', 44: 'BGRA8', 43: 'SRGB', 50: 'BSRGB', 3: 'B4', 4: 'R565', 8: 'A1', 64: 'A2', 76: 'R16F', 83: 'RG16F', 97: 'RGBA16F', 98: 'R32U', 99: 'R32I', 41: 'RGBA8U', 42: 'RGBA8I'}
+NAMES = {9: 'R8', 16: 'RG8', 37: 'RGBA8', 44: 'BGRA8', 43: 'SRGB', 50: 'BSRGB', 3: 'B4', 4: 'R565', 8: 'A1', 64: 'A2', 76: 'R16F', 83: 'RG16F', 97: 'RGBA16F', 98: 'R32U', 99: 'R32I', 100: 'R32F', 103: 'RG32F', 109: 'RGBA32F', 41: 'RGBA8U', 42: 'RGBA8I'}
 CASES = (
     ('red-only formats', 64, 48, ('R8', 'RG8', 'A2', 'RGBA16F'), 0),
     ('every order of colors', 64, 48, ('RGBA8', 'BGRA8', 'R565', 'SRGB'), 0),
@@ -45,6 +45,7 @@ UNORM = {
     "R565": ((5, 11), (6, 5), (5, 0)), "A1": ((5, 10), (5, 5), (5, 0), (1, 15)), "A2": ((10, 0), (10, 10), (10, 20), (2, 30)),
 }
 HALVES = {"R16F": 1, "RG16F": 2, "RGBA16F": 4}
+FLOATS = {"R32F": 1, "RG32F": 2, "RGBA32F": 4}
 INTEGERS = {"R32U": (1, 4, False), "R32I": (1, 4, True), "RGBA8U": (4, 1, False), "RGBA8I": (4, 1, True)}
 INPUT = (0.8, 0.4, 0.2, 0.6)
 HALF = tuple(v / 2 for v in INPUT)
@@ -98,6 +99,9 @@ def matches(fmt: str, raw: bytes, want: tuple[float, ...], drawn: bool) -> bool:
     if fmt in INTEGERS:
         count, size, sign = INTEGERS[fmt]
         return raw == b"".join((v & ((1 << 8 * size) - 1)).to_bytes(size, "little") for v in want[:count])
+    if fmt in FLOATS:
+        exact = struct.pack(f"<{FLOATS[fmt]}f", *want[: FLOATS[fmt]])
+        return raw == exact or drawn and all(abs(g - v) <= 1e-5 for g, v in zip(struct.unpack(f"<{FLOATS[fmt]}f", raw), want))
     if fmt in HALVES:
         got = struct.unpack(f"<{HALVES[fmt]}e", raw)
         if not drawn:
@@ -113,6 +117,8 @@ def matches(fmt: str, raw: bytes, want: tuple[float, ...], drawn: bool) -> bool:
 
 def stored(fmt: str, color: tuple[float, ...]) -> tuple[float, ...]:
     """What blending reads back of a clear color."""
+    if fmt in FLOATS:
+        return tuple(color)
     if fmt in HALVES:
         return tuple(color[: HALVES[fmt]]) + (0.0, 0.0, 0.0, 1.0)[HALVES[fmt]:]
     got = [c / ((1 << bits) - 1) for c, (bits, _) in zip(codes(fmt, color), UNORM[fmt])]
@@ -126,9 +132,9 @@ def average(fmt: str, first: tuple[float, ...], rest: tuple[float, ...]) -> tupl
     return first if fmt in INTEGERS else tuple((a + 3 * b) / 4 for a, b in zip(stored(fmt, first), stored(fmt, rest)))
 
 
-def samples(case: int, target: int, x: int, y: int) -> tuple[tuple[float, ...], tuple[float, ...], bool]:
+def samples(row: tuple, target: int, x: int, y: int) -> tuple[tuple[float, ...], tuple[float, ...], bool]:
     """After the passes: the first sample, the other three, and whether anything was drawn."""
-    _, width, height, formats, flags = CASES[case]
+    formats, flags = row[3:]
     fmt = formats[target]
     source = OUTPUTS[flags & (INT_A | INT_B)][target]
     clears = CLEAR_INTEGERS if fmt in INTEGERS else CLEAR
@@ -160,12 +166,12 @@ def samples(case: int, target: int, x: int, y: int) -> tuple[tuple[float, ...], 
     return first, rest, drawn
 
 
-def expected(case: int, target: int, x: int, y: int) -> tuple[tuple[float, ...], bool]:
-    _, _, _, formats, flags = CASES[case]
+def expected(row: tuple, target: int, x: int, y: int) -> tuple[tuple[float, ...], bool]:
+    formats, flags = row[3:]
     fmt = formats[target]
     clears = CLEAR_INTEGERS if fmt in INTEGERS else CLEAR
     if not flags & FOUR:
-        first, _, drawn = samples(case, target, x, y)
+        first, _, drawn = samples(row, target, x, y)
         return first, drawn
     if flags & COMMANDS:
         if not inside((5, 6, 40, 37), x, y):
@@ -174,17 +180,19 @@ def expected(case: int, target: int, x: int, y: int) -> tuple[tuple[float, ...],
         if not inside((6, 7, 30, 25), x, y):
             return clears[1][target], False
         x, y = x - 6 + 8, y - 7 + 4
-    first, rest, drawn = samples(case, target, x, y)
+    first, rest, drawn = samples(row, target, x, y)
     return (average(fmt, first, rest), True) if drawn else (first, False)
 
 
-def validate(data: bytes) -> list[str]:
+def validate(data: bytes, cases: tuple = CASES) -> list[str]:
     w = struct.unpack_from("<16I", data)
     assert w[0] == MAGIC and w[15] == MAGIC and w[2] == 9, "wrong report markers"
+    assert w[9:11] == (4, 4), f"the device reports {w[9]} color attachments and {w[10]} fragment outputs"
+    assert w[11] & 0x180 == 0x80, f"R32G32B32A32_SFLOAT reports the features {w[11]:#x}"
     lines, seen, faults = [], set(), []
     for tag, name, width, height, pitch, offset, size, fmt in (struct.unpack_from("<8I", data, 64 + 32 * i) for i in range(w[6])):
         case, target = name >> 4, name & 15
-        title, cw, ch, formats, flags = CASES[case]
+        title, cw, ch, formats, flags = cases[case]
         assert tag == 1 and NAMES[fmt] == formats[target], f"{title}: format {fmt} of target {target}"
         assert (width, height) == ((67, 45) if flags & CORNER else (cw, ch)), f"{title}: {width} by {height}"
         seen.add((case, target))
@@ -195,26 +203,26 @@ def validate(data: bytes) -> list[str]:
         for y in range(height):
             for x in range(width):
                 got = raw[GUARD + y * pitch + x * texel:][:texel]
-                want, drawn = expected(case, target, x, y)
+                want, drawn = expected(cases[case], target, x, y)
                 if not matches(formats[target], got, want, drawn):
                     bad.append((x, y, got.hex(), tuple(round(v, 4) for v in want)))
         if bad:
             faults.append(f"{title}, target {target} ({formats[target]}): {len(bad)} of {width * height} texels wrong, the first {bad[:2]}")
         lines.append(f"{title}: target {target}, {formats[target]}, {width * height} texels")
     if w[1]:
-        faults.append(f"the program stopped at step {w[1]}, result {w[3] - (w[3] >> 31 << 32)}, fault {w[4] - (w[4] >> 31 << 32)}, {CASES[w[8]][0]}")
+        faults.append(f"the program stopped at step {w[1]}, result {w[3] - (w[3] >> 31 << 32)}, fault {w[4] - (w[4] >> 31 << 32)}, {cases[w[8]][0]}")
     assert not faults, "\n".join(faults)
-    want = {(c, t) for c, row in enumerate(CASES) for t in range(len(row[3]))}
+    want = {(c, t) for c, row in enumerate(cases) for t in range(len(row[3]))}
     assert seen == want, f"missing {sorted(want - seen)}"
     return lines
 
 
-def main() -> None:
+def main(cases: tuple = CASES, what: str = "color targets of mixed formats") -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("report", type=Path)
-    for line in validate(ap.parse_args().report.read_bytes()):
+    for line in validate(ap.parse_args().report.read_bytes(), cases):
         print(line)
-    print("Pi 4 Vulkan color targets of mixed formats PASS")
+    print(f"Pi 4 Vulkan {what} PASS")
 
 
 if __name__ == "__main__":

@@ -345,6 +345,7 @@ Global avkFlightDrawPreparedCb.i = 0
 Global avkFlightDrawOwnerCb.i = 0
 Structure AvkRecordedColorClears Align #PB_Structure_AlignC
   value.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  high.i[#ANVIL_VK_MAX_COLOR_TARGETS]
 EndStructure
 Global Dim avkCbColorClears.AvkRecordedColorClears[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Structure AvkPreparedRenderPass Align #PB_Structure_AlignC
@@ -3251,6 +3252,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
         If outputClass <> attachmentClass Or blendMode <> #ANVIL_VK_BLEND_DISABLED
           ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
         EndIf
+      ElseIf blendMode <> #ANVIL_VK_BLEND_DISABLED And avkFloat32Target(targetFormat)
+        ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Colors of 32-bit floats have no VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT; draw into them with blending off.")
       EndIf
     Next
 
@@ -3856,15 +3859,22 @@ EndProcedure
 ; The tile clear takes a BGRA word for normalized targets. Integer tiles
 ; take the original integer components in the target's packed representation.
 ; Natively stored colors give their own texel, eight bytes for the widest.
+; A clear color as one texel of its format: the first eight bytes here, the
+; rest of a sixteen-byte one from avkRenderAttachmentClearHigh.
+Procedure.i avkRenderAttachmentClearHigh(format.i,*value)
+  If avkTiledColorTexelBytes(format)=16 : ProcedureReturn PeekQ(*value+8) : EndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkRenderAttachmentClearWord(format.i,*value)
   If avkTiledColorTexelBytes(format)
     Protected Dim pattern.l[4]
     avkTiledColorPattern(format,*value,@pattern[0])
-    If avkTiledColorTexelBytes(format)=8 : ProcedureReturn PeekQ(@pattern[0]) : EndIf
+    If avkTiledColorTexelBytes(format)>=8 : ProcedureReturn PeekQ(@pattern[0]) : EndIf
     ProcedureReturn avkU32(@pattern[0])
   EndIf
   If avkRgba8Integer(format) : ProcedureReturn avkPackRgba8Integer(*value) : EndIf
-  If avkR32Integer(format) : ProcedureReturn avkU32(*value) : EndIf
+  If avkR32Integer(format) Or avkFloat32Target(format) : ProcedureReturn avkU32(*value) : EndIf
   Define red.i=avkUnorm8FromF32Bits(avkU32(*value))
   Define green.i=avkUnorm8FromF32Bits(avkU32(*value+4))
   Define blue.i=avkUnorm8FromF32Bits(avkU32(*value+8))
@@ -3893,10 +3903,11 @@ Procedure.i avkRecordColorPass(c.i,rp.i,fb.i,clearCount.i,*values)
   For i=0 To targetCount-1
     *target=@avkRpColors[rp]\targets[i]
     If *target\attachment>=count : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    avkCbColorClears[c]\value[i]=0
+    avkCbColorClears[c]\value[i]=0 : avkCbColorClears[c]\high[i]=0
     If *target\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR
       If *values=0 Or clearCount<=*target\attachment : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       avkCbColorClears[c]\value[i]=avkRenderAttachmentClearWord(*target\format,*values+*target\attachment*16)
+      avkCbColorClears[c]\high[i]=avkRenderAttachmentClearHigh(*target\format,*values+*target\attachment*16)
     EndIf
     rc=avkRecordColorView(c,avkFbColorViews[fb]\view[*target\attachment],*target\initialLayout,*target\finalLayout)
     If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
@@ -4051,9 +4062,10 @@ Procedure AnvilVkCmdBeginRenderPass(commandBuffer.i, renderPass.i, framebuffer.i
   EndIf
   If *pClearValues And avkRpColors[rp]\targets[0]\attachment>=0 : *pClearValues=*pClearValues+avkRpColors[rp]\targets[0]\attachment*16 : EndIf
   If avkRpColors[rp]\targets[0]\attachment<0 Or avkRpColors[rp]\targets[0]\loadOp <> #VK_ATTACHMENT_LOAD_OP_CLEAR
-    avkCbClearWord[c] = 0
+    avkCbClearWord[c] = 0 : avkCbClearHigh[c] = 0
   Else
     avkCbClearWord[c] = avkRenderAttachmentClearWord(avkRpFormat[rp],*pClearValues)
+    avkCbClearHigh[c] = avkRenderAttachmentClearHigh(avkRpFormat[rp],*pClearValues)
   EndIf
   avkCbLoadColor[c] = Bool(avkRpColors[rp]\targets[0]\loadOp = #VK_ATTACHMENT_LOAD_OP_LOAD)
   avkOpenRenderPass(c,fb,framebuffer,renderPass)
@@ -4108,7 +4120,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
     EndIf
     If whole
       If kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
-        avkCbLoadColor[parent]=0 : avkCbClearWord[parent]=avkRecordedDraw[src]\clearValue
+        avkCbLoadColor[parent]=0 : avkCbClearWord[parent]=avkRecordedDraw[src]\clearValue : avkCbClearHigh[parent]=avkRecordedDraw[src]\clearValueHigh
       Else
         aspects=avkRecordedDraw[src]\pushWord[1]
         If aspects & #VK_IMAGE_ASPECT_DEPTH_BIT : avkCbDepthTarget[parent]\load=0 : avkCbDepthTarget[parent]\clearBits=avkRecordedDraw[src]\pushWord[0] : EndIf
@@ -4183,8 +4195,9 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The clear must name a color or depth attachment of this subpass.") : ProcedureReturn
   EndIf
   bgra = avkRenderAttachmentClearWord(avkRpColors[rp]\targets[colorAttachment]\format,@*attachment\clearValue[0])
+  Define clearHigh.i = avkRenderAttachmentClearHigh(avkRpColors[rp]\targets[colorAttachment]\format,@*attachment\clearValue[0])
   If targetCount=1 And inherited=0 And baseLayer=0 And layerCount=avkFbLayers[fb] And avkCbDrawCount[c]=avkCbPassDrawStart[c] And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
-    avkCbClearWord[c] = bgra
+    avkCbClearWord[c] = bgra : avkCbClearHigh[c] = clearHigh
     avkCbLoadColor[c] = 0
     ProcedureReturn
   EndIf
@@ -4198,6 +4211,7 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdClearAttachments exhausted the bounded ordered render-command pool (VkResult -1); reset the invalid command buffer.")
   Else
     avkRecordedDraw[slot]\clearBaseLayer=baseLayer : avkRecordedDraw[slot]\clearLayerCount=layerCount
+    avkRecordedDraw[slot]\clearValueHigh=clearHigh
   EndIf
 EndProcedure
 
@@ -5155,10 +5169,10 @@ Procedure AnvilVkCmdEndRenderPass(commandBuffer.i)
   EndIf
   Define *pass.AvkRecordedRenderPass=@avkRecordedPass[op], i.i, previousDraw.i=avkCbPassPreviousDraw[c]
   *pass\framebuffer=avkCbFbHandle[c] : *pass\renderPass=avkCbRpHandle[c]
-  *pass\clearWord=avkCbClearWord[c] : *pass\loadColor=avkCbLoadColor[c]
+  *pass\clearWord=avkCbClearWord[c] : *pass\clearHigh=avkCbClearHigh[c] : *pass\loadColor=avkCbLoadColor[c]
   avkCopyRecordedData(@*pass\depth,@avkCbDepthTarget[c],SizeOf(AnvilVkBackendDepthTarget))
   For i=0 To avkRpSignature[rp]\colorTargetCount-1
-    *pass\colorClear[i]=avkCbColorClears[c]\value[i]
+    *pass\colorClear[i]=avkCbColorClears[c]\value[i] : *pass\colorClearHigh[i]=avkCbColorClears[c]\high[i]
   Next
   *pass\drawCount=drawCount : *pass\drawHead=0 : *pass\drawTail=0
   If drawCount
@@ -5439,7 +5453,7 @@ Procedure.i avkDrawSubmit(c.i)
   avkDrawRecord\height = avkImgH[img]
   avkDrawRecord\pitch = avkTargetPitch(img)
   avkTargetLayout(img,@avkDrawRecord\targetLayout)
-  avkDrawRecord\clearBgra = avkCbClearWord[c]
+  avkDrawRecord\clearBgra = avkCbClearWord[c] : avkDrawRecord\targetLayout\clearHigh = avkCbClearHigh[c]
   avkDrawRecord\loadColor = avkCbLoadColor[c]
   avkDrawRecord\bindingCount = avkPipeBindCount[p]
   avkDrawRecord\bindings = @avkBindStage[0]
@@ -5573,7 +5587,7 @@ Procedure.i avkColorPassPreflight(op.i,rp.i,fb.i)
     If *target\attachment>=count : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     rc=avkPrepareColorSurface(*pass,@*dst\color,avkFbColorViews[fb]\view[*target\attachment],fb,*target\format,*pass\colorPass\samples)
     If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
-    *dst\clearBgra=*record\colorClear[i]
+    *dst\clearBgra=*record\colorClear[i] : *dst\clearHigh=*record\colorClearHigh[i]
     *dst\load=Bool(*target\loadOp=#VK_ATTACHMENT_LOAD_OP_LOAD)
     *dst\store=Bool(*target\storeOp=#VK_ATTACHMENT_STORE_OP_STORE)
     *dst\resolve\base=0
@@ -5683,7 +5697,7 @@ Procedure.i avkRenderClearSubmit(op.i)
   EndIf
   img = *pass\colorImage
   Define target.AnvilVkBackendTargetLayout
-  avkTargetLayout(img,@target)
+  avkTargetLayout(img,@target) : target\clearHigh=*record\clearHigh
   If avkFbDepthView[*pass\framebuffer] : target\depth=@*pass\depth : EndIf
   ProcedureReturn avkBackendSubmitTargetClear(avkViewAddress(*pass\colorView),avkImgLayerBytes[img], avkImgW[img], avkImgH[img], avkTargetPitch(img), *record\clearWord, *record\loadColor,@target)
 EndProcedure
@@ -5814,8 +5828,8 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       avkFlightDraw[draw]\pitch = avkTargetPitch(img)
       avkTargetLayout(img,@avkFlightDraw[draw]\targetLayout)
       If avkRpSignature[rp]\depthFormat : avkFlightDraw[draw]\targetLayout\depth=@*pass\depth : EndIf
-      avkFlightDraw[draw]\clearBgra = *record\clearWord
-    avkFlightDraw[draw]\loadColor = *record\loadColor
+      avkFlightDraw[draw]\clearBgra = *record\clearWord : avkFlightDraw[draw]\targetLayout\clearHigh = *record\clearHigh
+      avkFlightDraw[draw]\loadColor = *record\loadColor
       avkFlightDraw[draw]\bindingCount = 0 : avkFlightDraw[draw]\bindings = 0
       avkFlightDraw[draw]\instanceCount = 0 : avkFlightDraw[draw]\firstInstance = 0 : avkFlightDraw[draw]\baseVertex = 0
       avkFlightDraw[draw]\sampleMask = 0 : avkFlightDraw[draw]\sampledImage = 0
@@ -5823,7 +5837,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       avkFlightDraw[draw]\clearRectY = avkRecordedDraw[slot]\viewportY
       avkFlightDraw[draw]\clearRectW = avkRecordedDraw[slot]\viewportW
       avkFlightDraw[draw]\clearRectH = avkRecordedDraw[slot]\viewportH
-      avkFlightDraw[draw]\clearRectBgra = avkRecordedDraw[slot]\clearValue
+      avkFlightDraw[draw]\clearRectBgra = avkRecordedDraw[slot]\clearValue : avkFlightDraw[draw]\clearRectHigh = avkRecordedDraw[slot]\clearValueHigh
       avkFlightDraw[draw]\clearRectAspects=avkRecordedDraw[slot]\pushWord[1]
       avkFlightDraw[draw]\clearRectStencil=avkRecordedDraw[slot]\pushWord[2]
       avkFlightDraw[draw]\clearRectColorAttachment=avkRecordedDraw[slot]\pushWord[3]
@@ -5925,7 +5939,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
     EndIf
     If avkRpSignature[rp]\depthFormat : avkFlightDraw[draw]\targetLayout\depth=@*pass\depth : EndIf
-    avkFlightDraw[draw]\clearBgra = *record\clearWord
+    avkFlightDraw[draw]\clearBgra = *record\clearWord : avkFlightDraw[draw]\targetLayout\clearHigh = *record\clearHigh
     avkFlightDraw[draw]\loadColor = *record\loadColor
     avkFlightDraw[draw]\bindingCount = avkPipeBindCount[p]
     baseIdx = draw * #ANVIL_VK_MAX_BINDINGS
@@ -5955,7 +5969,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
     avkFlightDraw[draw]\sampledImage = 0
     avkFlightDraw[draw]\clearRectX = 0 : avkFlightDraw[draw]\clearRectY = 0
     avkFlightDraw[draw]\clearRectW = 0 : avkFlightDraw[draw]\clearRectH = 0
-    avkFlightDraw[draw]\clearRectBgra = 0
+    avkFlightDraw[draw]\clearRectBgra = 0 : avkFlightDraw[draw]\clearRectHigh = 0
 
     ; Close indexed input from the live buffer generation. This CPU read is
     ; validation only: pixels and primitives remain exclusively GPU work. It
@@ -6434,6 +6448,7 @@ Procedure.i avkSubmitRenderSlice(op.i,*more)
       avkLayerDraw\targetBase=base
       If avkFlightLayerStarted : avkLayerDraw\loadColor=1 : EndIf
       If avkLayerDraw\kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And avkFullLayerRect(fb,avkLayerDraw\clearRectW,avkLayerDraw\clearRectH)
+        avkLayerDraw\targetLayout\clearHigh=avkLayerDraw\clearRectHigh
         job=avkBackendSubmitTargetClear(base,avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img),avkLayerDraw\clearRectBgra,0,@avkLayerDraw\targetLayout)
       Else
         avkLayerList\drawCount=1 : avkLayerList\draws=@avkLayerDraw
@@ -6446,7 +6461,7 @@ Procedure.i avkSubmitRenderSlice(op.i,*more)
     Wend
     job=#ANVIL_VK_JOB_DONE
     If avkFlightLayerStarted=0 And *record\loadColor=0
-      avkTargetLayout(img,@layout)
+      avkTargetLayout(img,@layout) : layout\clearHigh=*record\clearHigh
       job=avkBackendSubmitTargetClear(base,avkImgLayerBytes[img],avkImgW[img],avkImgH[img],avkTargetPitch(img),*record\clearWord,0,@layout)
       If job=#ANVIL_VK_JOB_DONE Or job=#ANVIL_VK_JOB_PENDING : avkFlightBackendAttempted=1 : EndIf
     EndIf

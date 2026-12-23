@@ -1300,6 +1300,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   For i = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
     If i > 0 And i >= AnvilVkPipelineTargetCount(pipe) : Break : EndIf
     target\outputTargets = target\outputTargets | (1 << i)
+    If avkFloat32Target(AnvilVkPipelineTargetFormat(pipe, i)) : target\rawTargets = target\rawTargets | (1 << i) : EndIf
   Next
   If AnvilVkPipelineRedFirst(pipe) : target\redFirst = target\outputTargets : EndIf
   r = AnvilVkIrV3d42Lower(*ir, @target, @result)

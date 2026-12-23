@@ -1,0 +1,30 @@
+32-bit floats beside others: target 0, R32F, 3072 texels
+32-bit floats beside others: target 1, RG32F, 3072 texels
+32-bit floats beside others: target 2, RGBA32F, 3072 texels
+32-bit floats beside others: target 3, RGBA8, 3072 texels
+32-bit floats, red and alpha only: target 0, RG32F, 3072 texels
+32-bit floats, red and alpha only: target 1, RGBA32F, 3072 texels
+32-bit floats, red and alpha only: target 2, R32F, 3072 texels
+32-bit floats, red and alpha only: target 3, BGRA8, 3072 texels
+32-bit floats, a second pass and clears: target 0, RGBA32F, 3015 texels
+32-bit floats, a second pass and clears: target 1, R32F, 3015 texels
+32-bit floats, a second pass and clears: target 2, RG32F, 3015 texels
+32-bit floats, a second pass and clears: target 3, SRGB, 3015 texels
+one 128-bit target, odd size: target 0, RGBA32F, 1785 texels
+four 128-bit targets: target 0, RGBA32F, 1785 texels
+four 128-bit targets: target 1, RGBA32F, 1785 texels
+four 128-bit targets: target 2, RGBA32F, 1785 texels
+four 128-bit targets: target 3, RGBA32F, 1785 texels
+four samples, 32-bit floats: target 0, R32F, 3072 texels
+four samples, 32-bit floats: target 1, RG32F, 3072 texels
+four samples, 32-bit floats: target 2, RGBA32F, 3072 texels
+four samples, 32-bit floats: target 3, R8, 3072 texels
+four samples, one 128-bit target: target 0, RGBA32F, 3015 texels
+four samples, four 128-bit targets: target 0, RGBA32F, 1785 texels
+four samples, four 128-bit targets: target 1, RGBA32F, 1785 texels
+four samples, four 128-bit targets: target 2, RGBA32F, 1785 texels
+four samples, four 128-bit targets: target 3, RGBA32F, 1785 texels
+four samples, 32-bit floats, by commands: target 0, RGBA32F, 3015 texels
+four samples, 32-bit floats, by commands: target 1, RG32F, 3015 texels
+four samples, 32-bit floats, by commands: target 2, R32F, 3015 texels
+Pi 4 Vulkan color targets of 32-bit floats PASS

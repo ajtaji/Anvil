@@ -208,7 +208,7 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
       *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
       If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw()
         *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-        If AnvilVkBackendCanBlendSourceOver()
+        If AnvilVkBackendCanBlendSourceOver() And avkFloat32Target(format)=0
           *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
         EndIf
       EndIf
@@ -267,12 +267,12 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
       If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
         *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-        If avkR32Integer(format) = 0 And AnvilVkBackendCanBlendSourceOver() <> 0
+        If avkR32Integer(format) = 0 And avkFloat32Target(format) = 0 And AnvilVkBackendCanBlendSourceOver() <> 0
           *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
         EndIf
       EndIf
     EndIf
-    If avkR32Integer(format) = 0 And avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
+    If avkR32Integer(format) = 0 And avkFloat32Target(format) = 0 And avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
       *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
     EndIf
     Define blitFeatures.i=avkImageBlitFeatures(format)
@@ -1129,7 +1129,9 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\maxVertexInputAttributeOffset = #ANVIL_VK_VERTEX_MAX_ATTRIBUTE_OFFSET
     *pProperties\limits\maxVertexInputBindingStride = #ANVIL_VK_VERTEX_MAX_BINDING_STRIDE
   EndIf
-  *pProperties\limits\maxFragmentOutputAttachments = 1
+  Define colorTargets.i = 1
+  If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_TARGET_PASS : colorTargets = #ANVIL_VK_MAX_COLOR_TARGETS : EndIf
+  *pProperties\limits\maxFragmentOutputAttachments = colorTargets
   If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
     *pProperties\limits\maxComputeWorkGroupCount[0] = 65535
     *pProperties\limits\maxComputeWorkGroupCount[1] = 1
@@ -1187,7 +1189,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   ; All supported rasterization sample counts fit in one VkSampleMask word.
   *pProperties\limits\maxSampleMaskWords = 1
   *pProperties\limits\discreteQueuePriorities = 1
-  *pProperties\limits\maxColorAttachments = 1
+  *pProperties\limits\maxColorAttachments = colorTargets
   *pProperties\limits\sampledImageColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
   *pProperties\limits\minMemoryMapAlignment = 1
   If avkBackendHeapBase() <> 0 And avkBackendHeapBase() % 64 = 0 And avkBackendImageAlignment() % 64 = 0

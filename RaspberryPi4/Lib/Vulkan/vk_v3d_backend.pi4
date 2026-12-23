@@ -404,7 +404,6 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
     ProcedureReturn #VK_SUCCESS
   EndIf
   If tiling <> #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  If format = #VK_FORMAT_R32_SFLOAT And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) <> 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage = 0 Or (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) <> 0
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
   EndIf
@@ -615,6 +614,9 @@ Procedure.i avkV3dTargetFormat(format.i)
     Case #VK_FORMAT_R16G16B16A16_SFLOAT : ProcedureReturn #V3D_OFMT_RGBA16F
     Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16 : ProcedureReturn #V3D_OFMT_ABGR4444
     Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16 : ProcedureReturn #V3D_OFMT_RGBA5551
+    Case #VK_FORMAT_R32_SFLOAT : ProcedureReturn #V3D_OFMT_R32F
+    Case #VK_FORMAT_R32G32_SFLOAT : ProcedureReturn #V3D_OFMT_RG32F
+    Case #VK_FORMAT_R32G32B32A32_SFLOAT : ProcedureReturn #V3D_OFMT_RGBA32F
     Case #VK_FORMAT_R32_SINT : ProcedureReturn #V3D_OFMT_R32I
     Case #VK_FORMAT_R32_UINT : ProcedureReturn #V3D_OFMT_R32UI
     Case #VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32 : ProcedureReturn #V3D_OFMT_RGBA8I
@@ -696,7 +698,7 @@ EndProcedure
 Procedure.i avkV3dBeginTargetLists(w.i,h.i,color.i,load.i,*target.AnvilVkBackendTargetLayout,bclBytes.i,*allocation)
   Define clear.AvkV3dTileClear,plan.V3dRenderPlan
   V3dRenderClear(0,#NEON_F_ONE,0)
-  avkV3dTileClear(@clear,*target\nativeFormat,color,0,avkRedFirstTarget(*target\nativeFormat))
+  avkV3dTileClear(@clear,*target\nativeFormat,color,*target\clearHigh,avkRedFirstTarget(*target\nativeFormat))
   V3dRenderClearColor(clear\low,clear\high)
   Define rc.i=V3dRenderLoadColor(load)
   If rc=#V3D_OK : rc=V3dRenderPlanBuild(w,h,avkV3dTargetFormat(*target\nativeFormat),1,Bool(*target\samples=#VK_SAMPLE_COUNT_4_BIT),0,@plan) : EndIf
@@ -802,7 +804,7 @@ Procedure.i avkV3dColorSurface(*native.V3dColorSurface,*surface.AnvilVkBackendCo
   ; An image that keeps blue first exchanges the colors of a pass that writes red first.
   *native\rbSwap=*surface\swapRedBlue
   If redFirst : *native\rbSwap=1-*surface\swapRedBlue : EndIf
-  If avkIntegerColorClass(format) Or avkRedFirstTarget(format) : *native\rbSwap=0 : EndIf
+  If avkIntegerColorClass(format) Or avkFloat32Target(format) Or avkRedFirstTarget(format) : *native\rbSwap=0 : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -813,17 +815,19 @@ Procedure.i avkV3dPrepareColorPass(*pass.AnvilVkBackendColorPass,*targets.V3dCol
   If NeonHardwareReady()=0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If neon_hwInFrame Or v3d_owner=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If *pass\samples<>#VK_SAMPLE_COUNT_1_BIT And msaa=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+  Define resolveLater.i    ; samples of 32-bit floats are averaged after the pass, from the stored image
   For i=0 To count-1
-    *target=@*pass\targets[i] : *native=*targets+i*SizeOf(V3dColorTarget)
+    *target=@*pass\targets[i] : *native=*targets+i*SizeOf(V3dColorTarget) : resolveLater=0
     rc=avkV3dColorSurface(@*native\surface,@*target\color,w,h,redFirst)
     If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
     *native\resolve\addr=0
     If *target\resolve\base
       rc=avkV3dColorSurface(@*native\resolve,@*target\resolve,w,h,redFirst)
       If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+      If avkFloat32Target(*target\resolve\nativeFormat) : *native\resolve\addr=0 : resolveLater=1 : EndIf
     EndIf
-    avkV3dTileClear(@clear,*target\color\nativeFormat,*target\clearBgra,0,redFirst)
-    *native\load=*target\load : *native\store=*target\store : *native\clear=clear\low : *native\clearHigh=clear\high
+    avkV3dTileClear(@clear,*target\color\nativeFormat,*target\clearBgra,*target\clearHigh,redFirst)
+    *native\load=*target\load : *native\store=Bool(*target\store Or resolveLater) : *native\clear=clear\low : *native\clearHigh=clear\high
   Next
   If V3dColorTargetsValidate(w,h,msaa,count,*targets)<>#V3D_OK : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   If V3dColorTargetsPlan(w,h,msaa,count,*targets,*plan)<>#V3D_OK : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
@@ -833,6 +837,40 @@ Procedure.i avkV3dPrepareColorPass(*pass.AnvilVkBackendColorPass,*targets.V3dCol
     If span=0 Or V3dColorTargetsOverlap(*targets,count,*depth\base,span) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   EndIf
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; The average of the four samples of each texel, component by component.
+Procedure avkV3dResolveFloats(*source.AnvilVkColorCopySurface,*destination.AnvilVkColorCopySurface,width.i,height.i,texelBytes.i)
+  Define x.i,y.i,byte.i,sample.i,out.i,sum.f,value.f
+  Define Dim from.i[4]
+  V3dCacheRange(*source\base,*source\bytes) : V3dCacheRange(*destination\base,*destination\bytes)
+  For y=0 To height-1
+    For x=0 To width-1
+      For sample=0 To 3
+        from[sample]=*source\base+avkV3dColorOffset(*source,2*(*source\x+x)+(sample & 1),2*(*source\y+y)+(sample>>1),texelBytes)
+      Next
+      out=*destination\base+avkV3dColorOffset(*destination,*destination\x+x,*destination\y+y,texelBytes)
+      For byte=0 To texelBytes-4 Step 4
+        sum=0.0
+        For sample=0 To 3 : PokeL(@value,PeekL(from[sample]+byte)) : sum=sum+value : Next
+        sum=sum*0.25 : PokeL(out+byte,PeekL(@sum))
+      Next
+    Next
+  Next
+  V3dCacheRange(*destination\base,*destination\bytes)
+EndProcedure
+
+Procedure avkV3dResolveFloatTargets(*pass.AnvilVkBackendColorPass)
+  Define i.i,*target.AnvilVkBackendColorTarget,source.AnvilVkColorCopySurface,destination.AnvilVkColorCopySurface
+  For i=0 To *pass\count-1
+    *target=@*pass\targets[i]
+    If *target\resolve\base=0 Or avkFloat32Target(*target\color\nativeFormat)=0 : Continue : EndIf
+    source\base=*target\color\base : source\bytes=*target\color\bytes : source\layout=*target\color\memoryFormat
+    source\paddedHeight=*target\color\paddedHeight : source\pitch=*target\color\pitch
+    destination\base=*target\resolve\base : destination\bytes=*target\resolve\bytes : destination\layout=*target\resolve\memoryFormat
+    destination\paddedHeight=*target\resolve\paddedHeight : destination\pitch=*target\resolve\pitch
+    avkV3dResolveFloats(@source,@destination,*pass\width,*pass\height,avkImageTexelBytes(*target\color\nativeFormat))
+  Next
 EndProcedure
 
 ; The display's lists and tile memory serve a pass they are large enough for.
@@ -880,6 +918,7 @@ Procedure.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
   If rc=#V3D_OK
     rc=avkV3dColorPassFinish()
     If scratch And rc<>#V3D_OK : avkV3dNative=rc : ProcedureReturn -1 : EndIf
+    If rc=#V3D_OK : avkV3dResolveFloatTargets(*pass) : EndIf
   EndIf
 
   restoreRc=NeonHardwareRebindSurface(Neon_SurfaceBase(),Neon_SurfaceW(),Neon_SurfaceH(),Neon_SurfacePitch(),Neon_SurfaceBytes(),Neon_SurfaceFormat(),Neon_SurfaceRotation())
@@ -1519,11 +1558,11 @@ EndProcedure
 ; of AnvilVkPipelineRedFirst. The render target's
 ; R/B swap is applied later during tile load/store. R32 has one logical lane.
 Procedure.i avkV3dLaneMask(format.i, m.i, redFirst.i)
-  If avkR32Integer(format)
+  If avkR32Integer(format) Or format=#VK_FORMAT_R32_SFLOAT
     If m & #VK_COLOR_COMPONENT_R_BIT : ProcedureReturn 15 : EndIf
     ProcedureReturn 0
   EndIf
-  If avkRgba8Integer(format) Or redFirst : ProcedureReturn m : EndIf
+  If avkRgba8Integer(format) Or avkFloat32Target(format) Or redFirst : ProcedureReturn m : EndIf
   ProcedureReturn (m & 10) | ((m & 1)<<2) | ((m & 4)>>2)
 EndProcedure
 
@@ -2978,6 +3017,7 @@ Procedure.i avkBackendSubmitDraw(*payload)
         endRc=avkV3dColorPassFinish()
         ; Keep both allocations live if hardware may still be reading them.
         If scratch And endRc<>#V3D_OK : avkV3dNative=endRc : ProcedureReturn -1 : EndIf
+        If endRc=#V3D_OK And *colorPass : avkV3dResolveFloatTargets(*colorPass) : EndIf
       EndIf
     ElseIf avkV3dAsync <> 0 And rc = #NEON_OK
       endRc = NeonHardwareFrameKick()

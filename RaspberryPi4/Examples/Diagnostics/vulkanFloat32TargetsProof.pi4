@@ -1,0 +1,17 @@
+; Color targets of 32-bit floats, alone, together and beside other formats.
+; vulkanFloat32TargetsProofCheck.py judges the stored results.
+#CASES = 9
+DataSection
+; width, height, targets, their formats, flags
+vmtCases:
+  Data.l 64,48,4,100,103,109,37,0 ; 0 32-bit floats beside others
+  Data.l 64,48,4,103,109,100,44,2 ; 1 32-bit floats, red and alpha only
+  Data.l 67,45,4,109,100,103,43,12 ; 2 32-bit floats, a second pass and clears
+  Data.l 35,51,1,109,0,0,0,8 ; 3 one 128-bit target, odd size
+  Data.l 35,51,4,109,109,109,109,8 ; 4 four 128-bit targets
+  Data.l 64,48,4,100,103,109,9,132 ; 5 four samples, 32-bit floats
+  Data.l 67,45,1,109,0,0,0,136 ; 6 four samples, one 128-bit target
+  Data.l 35,51,4,109,109,109,109,128 ; 7 four samples, four 128-bit targets
+  Data.l 67,45,3,109,103,100,0,384 ; 8 four samples, 32-bit floats, by commands
+EndDataSection
+XIncludeFile "vulkanMixedTargetsBody.pbi"

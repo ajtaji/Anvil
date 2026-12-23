@@ -708,6 +708,12 @@ Procedure.i avkRedFirstTarget(format.i)
   ProcedureReturn 0
 EndProcedure
 
+; Colors of 32-bit floats. Shaders write them as they are, red first, and
+; neither the blender nor a resolving tile store takes them.
+Procedure.i avkFloat32Target(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_R32_SFLOAT Or format=#VK_FORMAT_R32G32_SFLOAT Or format=#VK_FORMAT_R32G32B32A32_SFLOAT)
+EndProcedure
+
 ; Vulkan 1.0 requires blits into every one of these but the signed
 ; normalized formats.
 Procedure.i avkTiledBlitDestination(format.i)
@@ -752,6 +758,7 @@ Structure AnvilVkBackendTargetLayout Align #PB_Structure_AlignC
   samples.a            ; zero or one for ordinary single-sample targets
   swapRedBlue.a        ; swap attachment load and store channels
   nativeFormat.a       ; zero for the common RGBA8 tile path, otherwise the VkFormat
+  clearHigh.i          ; a clear color's bits past 64, for formats of 128
   *depth.AnvilVkBackendDepthTarget
 EndStructure
 
@@ -769,6 +776,7 @@ Structure AnvilVkBackendColorTarget Align #PB_Structure_AlignC
   color.AnvilVkBackendColorSurface
   resolve.AnvilVkBackendColorSurface
   clearBgra.i
+  clearHigh.i
   load.i
   store.i
 EndStructure
@@ -846,6 +854,7 @@ Structure AnvilVkBackendDraw Align #PB_Structure_AlignC
   clearRectW.i
   clearRectH.i
   clearRectBgra.i
+  clearRectHigh.i
   instanceCount.i      ; positive for a draw; zero for a clear entry
   firstInstance.i      ; Vulkan's firstInstance, before the instance divisor
   targetLayout.AnvilVkBackendTargetLayout

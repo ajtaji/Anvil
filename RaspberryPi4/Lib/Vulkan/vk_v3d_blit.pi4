@@ -417,7 +417,7 @@ EndProcedure
 ; level, takes the way over an image of its own in the scratch memory.
 Procedure.i avkV3dTileResolve(*blit.AnvilVkBackendBlit)
   If *blit\source\samples<>#VK_SAMPLE_COUNT_4_BIT Or *blit\destination\samples<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool(avkTiledColorTarget(*blit\source\format) Or avkIntegerColorClass(*blit\source\format))
+  ProcedureReturn Bool(avkTiledColorTarget(*blit\source\format) Or avkIntegerColorClass(*blit\source\format) Or avkFloat32Target(*blit\source\format))
 EndProcedure
 
 Procedure.i avkV3dResolveInPlace(*blit.AnvilVkBackendBlit)
@@ -441,6 +441,10 @@ Procedure.i avkV3dTileResolveValidate(*blit.AnvilVkBackendBlit)
   If *blit\destination\format<>format Or *blit\source\mip Or avkV3dTargetFormat(format)<0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If *from\x<0 Or *from\y<0 Or *last\x<=*from\x Or *last\y<=*from\y Or *last\x>*blit\source\width Or *last\y>*blit\source\height : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
   If avkTargetSupported(*blit\source\base,*blit\source\bytes,*blit\source\width,*blit\source\height,*blit\source\width*avkImageTexelBytes(format),format,0)<>#VK_SUCCESS : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+  If avkFloat32Target(format)
+    If avkV3dCsdInside(*blit\destination\base,*blit\destination\bytes)=0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
+    ProcedureReturn 0
+  EndIf
   If avkV3dResolveInPlace(*blit)
     If *blit\destination\tiling<>#VK_IMAGE_TILING_OPTIMAL Or avkV3dCsdInside(*blit\destination\base,*blit\destination\bytes)=0 : ProcedureReturn #ANVIL_V3D_TEXTURE_ERR_ARGS : EndIf
     ProcedureReturn 0
@@ -453,6 +457,13 @@ EndProcedure
 Procedure.i avkV3dTileResolveSubmit(*blit.AnvilVkBackendBlit)
   Define target.AnvilVkBackendTargetLayout,whole.AnvilVkBlitImage,plan.AnvilVkBackendImagePlan,copy.AnvilVkBackendColorCopy
   Define *destination.AnvilVkBlitImage=@*blit\destination,format.i=*blit\source\format,texelBytes.i=avkImageTexelBytes(format),rc.i
+  If avkFloat32Target(format)
+    plan\bytes=*blit\source\bytes : plan\backendLayout=*blit\source\backendLayout : plan\paddedHeight=*blit\source\paddedHeight
+    avkV3dResolveCopy(@copy,*blit,@plan) : copy\source\base=*blit\source\base
+    avkV3dResolveFloats(@copy\source,@copy\destination,copy\width,copy\height,texelBytes)
+    avkV3dJobs=avkV3dJobs+1
+    ProcedureReturn #ANVIL_VK_JOB_DONE
+  EndIf
   target\samples=#VK_SAMPLE_COUNT_4_BIT : target\memoryFormat=*blit\source\backendLayout
   target\paddedHeight=*blit\source\paddedHeight : target\nativeFormat=format
   If avkV3dResolveInPlace(*blit)=0

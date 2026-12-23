@@ -521,7 +521,7 @@ Procedure.i avkImageFormatAvailable(format.i)
 EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
-  If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16 Or avkColorSrgb(format) Or avkRedFirstTarget(format)
+  If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16 Or avkColorSrgb(format) Or avkRedFirstTarget(format) Or avkFloat32Target(format)
     ProcedureReturn Bool(avkNativeTiledSamplingAvailable() And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT))
   EndIf
   If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET) : EndIf
@@ -565,8 +565,8 @@ EndProcedure
 Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
   *target\samples = 0
   If avkImgSamples[img]>#VK_SAMPLE_COUNT_1_BIT : *target\samples=avkImgSamples[img] : EndIf
-  *target\depth = 0 : *target\nativeFormat = 0
-  If avkIntegerColorClass(avkImgFormat[img]) Or avkTiledColorTarget(avkImgFormat[img]) : *target\nativeFormat = avkImgFormat[img] : EndIf
+  *target\depth = 0 : *target\nativeFormat = 0 : *target\clearHigh = 0
+  If avkIntegerColorClass(avkImgFormat[img]) Or avkTiledColorTarget(avkImgFormat[img]) Or avkFloat32Target(avkImgFormat[img]) : *target\nativeFormat = avkImgFormat[img] : EndIf
   *target\memoryFormat = avkImgBackendLayout[img]
   *target\paddedHeight = avkImgPaddedH[img]
   Define storageFormat.i=avkImageStorageFormat(avkImgFormat[img])

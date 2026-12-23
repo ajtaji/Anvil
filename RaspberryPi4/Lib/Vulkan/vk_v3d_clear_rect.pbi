@@ -53,7 +53,7 @@ Procedure.i avkV3dPrepareClearRect(slot.i,*d.AnvilVkBackendDraw,*pass.AnvilVkBac
     words[0]=*d\clearRectBgra
   Else
     If *pass : format=*pass\targets[*d\clearRectColorAttachment]\color\nativeFormat : redFirst=avkV3dPassRedFirst(*pass) : EndIf
-    count=avkV3dRectColorWords(@words[0],format,*d\clearRectBgra,0,redFirst)
+    count=avkV3dRectColorWords(@words[0],format,*d\clearRectBgra,*d\clearRectHigh,redFirst)
     config=#AVK_V3D_RECT_F16_WRITE
     If V3dInternalTypeFor(avkV3dTargetFormat(format))<>#V3D_ITYPE_8 And V3dInternalTypeFor(avkV3dTargetFormat(format))<>#V3D_ITYPE_16F
       config=#AVK_V3D_RECT_RAW_WRITE | (count-1)
