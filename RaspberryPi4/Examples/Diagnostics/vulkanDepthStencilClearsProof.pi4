@@ -1,0 +1,189 @@
+; Rectangles of depth, of stencil and of both, cleared around a draw in one
+; pass, with one and four samples, beside one and four color targets.
+; vulkanDepthStencilClearsProofCheck.py judges the stored depth images.
+XIncludeFile "vulkanFormatProofBody.pbi"
+
+#W = 64
+#H = 48
+#F0 = 0 : #F025 = $3E800000 : #F05 = $3F000000 : #F07 = $3F333333 : #F1 = $3F800000
+DataSection
+vdsVertexCode:
+  Data.l $07230203,$00010000,$00000000,$00000014,$00000000,$00020011,$00000001,$0003000E
+  Data.l $00000000,$00000001,$0009000F,$00000000,$00000001,$6E69616D,$00000000,$00000002
+  Data.l $00000003,$00000004,$00000005,$00050048,$0000000A,$00000000,$0000000B,$00000000
+  Data.l $00030047,$0000000A,$00000002,$00040047,$00000002,$0000001E,$00000000,$00040047
+  Data.l $00000003,$0000001E,$00000001,$00040047,$00000005,$0000001E,$00000000,$00020013
+  Data.l $00000006,$00030021,$00000007,$00000006,$00030016,$00000008,$00000020,$00040017
+  Data.l $00000009,$00000008,$00000004,$0003001E,$0000000A,$00000009,$00040020,$0000000B
+  Data.l $00000003,$0000000A,$00040020,$0000000C,$00000001,$00000009,$00040020,$0000000D
+  Data.l $00000003,$00000009,$00040015,$0000000E,$00000020,$00000001,$0004002B,$0000000E
+  Data.l $0000000F,$00000000,$0004003B,$0000000C,$00000002,$00000001,$0004003B,$0000000C
+  Data.l $00000003,$00000001,$0004003B,$0000000B,$00000004,$00000003,$0004003B,$0000000D
+  Data.l $00000005,$00000003,$00050036,$00000006,$00000001,$00000000,$00000007,$000200F8
+  Data.l $00000010,$0004003D,$00000009,$00000011,$00000002,$00050041,$0000000D,$00000013
+  Data.l $00000004,$0000000F,$0003003E,$00000013,$00000011,$0004003D,$00000009,$00000012
+  Data.l $00000003,$0003003E,$00000005,$00000012,$000100FD,$00010038
+vdsFragmentCode:
+  Data.l $07230203,$00010000,$00000000,$0000001B,$00000000,$00020011,$00000001,$0003000E
+  Data.l $00000000,$00000001,$000A000F,$00000004,$00000001,$6E69616D,$00000000,$00000002
+  Data.l $00000003,$00000004,$00000005,$00000006,$00030010,$00000001,$00000007,$00040047
+  Data.l $00000002,$0000001E,$00000000,$00040047,$00000003,$0000001E,$00000000,$00040047
+  Data.l $00000004,$0000001E,$00000001,$00040047,$00000005,$0000001E,$00000002,$00040047
+  Data.l $00000006,$0000001E,$00000003,$00020013,$00000007,$00030021,$00000008,$00000007
+  Data.l $00030016,$00000009,$00000020,$00040017,$0000000A,$00000009,$00000004,$00040020
+  Data.l $0000000B,$00000001,$0000000A,$00040020,$0000000C,$00000003,$0000000A,$0004002B
+  Data.l $00000009,$0000000D,$3E4CCCCD,$0004002B,$00000009,$0000000E,$3F800000,$0004002B
+  Data.l $00000009,$0000000F,$3F19999A,$0004002B,$00000009,$00000010,$3ECCCCCD,$0004002B
+  Data.l $00000009,$00000011,$3F000000,$0007002C,$0000000A,$00000012,$0000000D,$0000000E
+  Data.l $0000000F,$00000010,$0004003B,$0000000B,$00000002,$00000001,$0004003B,$0000000C
+  Data.l $00000003,$00000003,$0004003B,$0000000C,$00000004,$00000003,$0004003B,$0000000C
+  Data.l $00000005,$00000003,$0004003B,$0000000C,$00000006,$00000003,$00050036,$00000007
+  Data.l $00000001,$00000000,$00000008,$000200F8,$00000013,$0004003D,$0000000A,$00000014
+  Data.l $00000002,$00050051,$00000009,$00000015,$00000014,$00000000,$00050051,$00000009
+  Data.l $00000016,$00000014,$00000001,$00050051,$00000009,$00000017,$00000014,$00000002
+  Data.l $00050051,$00000009,$00000018,$00000014,$00000003,$00070050,$0000000A,$00000019
+  Data.l $00000017,$00000016,$00000015,$00000018,$0005008E,$0000000A,$0000001A,$00000014
+  Data.l $00000011,$0003003E,$00000003,$00000014,$0003003E,$00000004,$00000012,$0003003E
+  Data.l $00000005,$00000019,$0003003E,$00000006,$0000001A,$000100FD,$00010038
+EndDataSection
+#VDS_VERTEX_BYTES = 472
+#VDS_FRAGMENT_BYTES = 668
+
+Global vdsFragment.i
+Global Dim vdsImage.i[5]
+Global Dim vdsMemory.i[5]
+Global Dim vdsView.i[5]
+Global Dim vdsClear.l[20]
+
+Procedure.i attachment(i.i,format.i,samples.i,usage.i,aspect.i)
+  Define ci.VkImageCreateInfo,req.VkMemoryRequirements,ai.VkMemoryAllocateInfo,iv.VkImageViewCreateInfo,rc.i
+  ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=#VK_IMAGE_TYPE_2D : ci\format=format : ci\usage=usage : ci\samples=samples
+  ci\extent\width=#W : ci\extent\height=#H : ci\extent\depth=1 : ci\mipLevels=1 : ci\arrayLayers=1 : ci\tiling=#VK_IMAGE_TILING_OPTIMAL
+  rc=vkCreateImage(vfpDev,@ci,0,@vdsImage[i]) : If rc : ProcedureReturn rc : EndIf
+  vkGetImageMemoryRequirements(vfpDev,vdsImage[i],@req)
+  ai\sType=#VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : ai\allocationSize=req\size
+  rc=vkAllocateMemory(vfpDev,@ai,0,@vdsMemory[i]) : If rc : ProcedureReturn rc : EndIf
+  rc=vkBindImageMemory(vfpDev,vdsImage[i],vdsMemory[i],0) : If rc : ProcedureReturn rc : EndIf
+  iv\sType=#VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO : iv\viewType=#VK_IMAGE_VIEW_TYPE_2D : iv\image=vdsImage[i] : iv\format=format
+  iv\subresourceRange\aspectMask=aspect : iv\subresourceRange\levelCount=1 : iv\subresourceRange\layerCount=1
+  ProcedureReturn vkCreateImageView(vfpDev,@iv,0,@vdsView[i])
+EndProcedure
+
+Procedure clearRectangle(aspects.i,depth.i,stencil.i,x.i,y.i,w.i,h.i)
+  Define at.VkClearAttachment,area.VkClearRect
+  at\aspectMask=aspects : at\clearValue[0]=depth : at\clearValue[1]=stencil
+  area\rect\offset\x=x : area\rect\offset\y=y : area\rect\extent\width=w : area\rect\extent\height=h : area\layerCount=1
+  vkCmdClearAttachments(vfpCmd,1,@at,1,@area)
+EndProcedure
+
+Procedure.i pass(format.i,samples.i,targets.i)
+  Define Dim at.VkAttachmentDescription[5]
+  Define Dim color.VkAttachmentReference[4]
+  Define Dim stages.VkPipelineShaderStageCreateInfo[2]
+  Define Dim attr.VkVertexInputAttributeDescription[2]
+  Define Dim ba.VkPipelineColorBlendAttachmentState[4]
+  Define depth.VkAttachmentReference,sp.VkSubpassDescription,rpi.VkRenderPassCreateInfo,fc.VkFramebufferCreateInfo,bi.VkRenderPassBeginInfo
+  Define bind.VkVertexInputBindingDescription,vi.VkPipelineVertexInputStateCreateInfo,ia.VkPipelineInputAssemblyStateCreateInfo
+  Define vs.VkPipelineViewportStateCreateInfo,vp.VkViewport,sc.VkRect2D,rs.VkPipelineRasterizationStateCreateInfo
+  Define ms.VkPipelineMultisampleStateCreateInfo,cb.VkPipelineColorBlendStateCreateInfo,ds.VkPipelineDepthStencilStateCreateInfo,gp.VkGraphicsPipelineCreateInfo
+  Define i.i,rc.i,rp.i,fb.i,pipe.i,offset.q,mask.l=1,aspects.i=#VK_IMAGE_ASPECT_DEPTH_BIT,texel.i=avkImageTexelBytes(format),scale.i=1,pitch.i
+  If format=#VK_FORMAT_D24_UNORM_S8_UINT : aspects=aspects | #VK_IMAGE_ASPECT_STENCIL_BIT : EndIf
+  If samples=4 : scale=2 : EndIf
+  For i=0 To targets
+    at[i]\format=#VK_FORMAT_R8G8B8A8_UNORM : at[i]\finalLayout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    If i=targets
+      rc=attachment(i,format,samples,#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,aspects)
+      at[i]\format=format : at[i]\finalLayout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+    Else
+      rc=attachment(i,#VK_FORMAT_R8G8B8A8_UNORM,samples,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,#VK_IMAGE_ASPECT_COLOR_BIT)
+      color[i]\attachment=i : color[i]\layout=#VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    EndIf
+    If rc : ProcedureReturn vfpFail(100+i,rc) : EndIf
+    at[i]\samples=samples : at[i]\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR : at[i]\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
+    at[i]\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR : at[i]\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_STORE : at[i]\initialLayout=#VK_IMAGE_LAYOUT_UNDEFINED
+  Next
+  depth\attachment=targets : depth\layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+  sp\pipelineBindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS : sp\colorAttachmentCount=targets : sp\pColorAttachments=@color[0] : sp\pDepthStencilAttachment=@depth
+  rpi\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : rpi\attachmentCount=targets+1 : rpi\pAttachments=@at[0] : rpi\subpassCount=1 : rpi\pSubpasses=@sp
+  rc=vkCreateRenderPass(vfpDev,@rpi,0,@rp) : If rc : ProcedureReturn vfpFail(110,rc) : EndIf
+  fc\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fc\renderPass=rp : fc\attachmentCount=targets+1 : fc\pAttachments=@vdsView[0] : fc\width=#W : fc\height=#H : fc\layers=1
+  rc=vkCreateFramebuffer(vfpDev,@fc,0,@fb) : If rc : ProcedureReturn vfpFail(111,rc) : EndIf
+
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vfpVs
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vdsFragment
+  bind\stride=32 : attr[0]\format=#VK_FORMAT_R32G32B32A32_SFLOAT : attr[1]\location=1 : attr[1]\format=#VK_FORMAT_R32G32B32A32_SFLOAT : attr[1]\offset=16
+  vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind
+  vi\vertexAttributeDescriptionCount=2 : vi\pVertexAttributeDescriptions=@attr[0]
+  ia\sType=#VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO : ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+  PokeL(@vp\width,GraphicsF32RatioBits(#W,1)) : PokeL(@vp\height,GraphicsF32RatioBits(#H,1)) : PokeL(@vp\minDepth,#F0) : PokeL(@vp\maxDepth,#F1)
+  sc\offset\x=5 : sc\offset\y=3 : sc\extent\width=25 : sc\extent\height=29
+  vs\sType=#VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO : vs\viewportCount=1 : vs\pViewports=@vp : vs\scissorCount=1 : vs\pScissors=@sc
+  rs\sType=#VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO : PokeL(@rs\lineWidth,#F1)
+  ms\sType=#VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples=samples
+  If samples=4 : ms\pSampleMask=@mask : EndIf
+  ds\sType=#VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO : ds\depthTestEnable=1 : ds\depthWriteEnable=1 : ds\depthCompareOp=7    ; VK_COMPARE_OP_ALWAYS
+  If aspects & #VK_IMAGE_ASPECT_STENCIL_BIT
+    ds\stencilTestEnable=1 : ds\front\compareOp=7 : ds\front\passOp=#VK_STENCIL_OP_REPLACE : ds\front\compareMask=255 : ds\front\writeMask=255 : ds\front\reference=$77
+    ds\back\compareOp=7 : ds\back\passOp=#VK_STENCIL_OP_REPLACE : ds\back\compareMask=255 : ds\back\writeMask=255 : ds\back\reference=$77
+  EndIf
+  For i=0 To 3 : ba[i]\colorWriteMask=15 : Next
+  cb\sType=#VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO : cb\attachmentCount=targets : cb\pAttachments=@ba[0]
+  gp\sType=#VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO : gp\stageCount=2 : gp\pStages=@stages[0] : gp\pDepthStencilState=@ds
+  gp\pVertexInputState=@vi : gp\pInputAssemblyState=@ia : gp\pViewportState=@vs : gp\pRasterizationState=@rs : gp\pMultisampleState=@ms
+  gp\pColorBlendState=@cb : gp\layout=vfpLayout : gp\renderPass=rp : gp\basePipelineIndex=-1
+  rc=vkCreateGraphicsPipelines(vfpDev,0,1,@gp,0,@pipe) : If rc : ProcedureReturn vfpFail(105,rc) : EndIf
+
+  For i=0 To 19 : vdsClear[i]=0 : Next
+  vdsClear[4*targets]=#F07 : vdsClear[4*targets+1]=$5A
+  If vfpBegin()<>0 : ProcedureReturn vfpFail(106,0) : EndIf
+  bi\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO : bi\renderPass=rp : bi\framebuffer=fb : bi\renderArea\extent\width=#W : bi\renderArea\extent\height=#H
+  bi\clearValueCount=targets+1 : bi\pClearValues=@vdsClear[0]
+  vkCmdBeginRenderPass(vfpCmd,@bi,#VK_SUBPASS_CONTENTS_INLINE)
+  clearRectangle(#VK_IMAGE_ASPECT_DEPTH_BIT,#F025,0,3,1,19,33)
+  vkCmdBindPipeline(vfpCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,pipe)
+  vkCmdBindVertexBuffers(vfpCmd,0,1,@vfpUpload,@offset)
+  vkCmdDraw(vfpCmd,3,1,0,0)
+  If aspects & #VK_IMAGE_ASPECT_STENCIL_BIT : clearRectangle(#VK_IMAGE_ASPECT_STENCIL_BIT,0,$33,17,9,18,11) : EndIf
+  clearRectangle(aspects,#F07,$C1,25,15,16,20)    ; the depth the pass began with
+  vkCmdEndRenderPass(vfpCmd)
+  rc=vfpFinish(107) : If rc : ProcedureReturn rc : EndIf
+  ; The image itself, every sample of it: rows of texels, two by two for four samples.
+  pitch=(#W*scale*texel+15) & ~15
+  V3dCacheRange(AnvilVkImageAddress(vdsImage[targets]),pitch*#H*scale)
+  vfpStore(targets,format,#W*scale,#H*scale,pitch,AnvilVkImageAddress(vdsImage[targets]),pitch*#H*scale,samples)
+  vkDestroyPipeline(vfpDev,pipe,0) : vkDestroyFramebuffer(vfpDev,fb,0) : vkDestroyRenderPass(vfpDev,rp,0)
+  For i=0 To targets : vkDestroyImageView(vfpDev,vdsView[i],0) : vfpDrop(vdsImage[i],vdsMemory[i]) : Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Define rc.i,i.i,at.i,samples.i,targets.i
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen(#VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) : If rc : ProcedureReturn rc : EndIf    ; for its pipeline layout
+  rc=vfpShader(?vdsVertexCode,#VDS_VERTEX_BYTES,@vfpVs) : If rc : ProcedureReturn vfpFail(95,rc) : EndIf
+  rc=vfpShader(?vdsFragmentCode,#VDS_FRAGMENT_BYTES,@vdsFragment) : If rc : ProcedureReturn vfpFail(96,rc) : EndIf
+  ; One triangle over the whole target at z = 0.5.
+  For i=0 To 2
+    at=vfpUploadBase+i*32
+    PokeL(at,$BF800000) : If i=1 : PokeL(at,$40400000) : EndIf
+    PokeL(at+4,$BF800000) : If i=2 : PokeL(at+4,$40400000) : EndIf
+    PokeL(at+8,#F05) : PokeL(at+12,#F1) : PokeL(at+16,#F05) : PokeL(at+20,#F05) : PokeL(at+24,#F05) : PokeL(at+28,#F1)
+  Next
+  For samples=1 To 4 Step 3
+    For targets=1 To 4 Step 3
+      vfpPut(8,samples*16+targets)
+      rc=pass(#VK_FORMAT_D16_UNORM,samples,targets) : If rc : ProcedureReturn rc : EndIf
+      rc=pass(#VK_FORMAT_X8_D24_UNORM_PACK32,samples,targets) : If rc : ProcedureReturn rc : EndIf
+      rc=pass(#VK_FORMAT_D24_UNORM_S8_UINT,samples,targets) : If rc : ProcedureReturn rc : EndIf
+    Next
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(10)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

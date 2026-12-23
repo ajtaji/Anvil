@@ -724,13 +724,12 @@ Procedure.i NeonSurfaceOriented(base.i, w.i, h.i, pitch.i, rot.i)
   If ph > maxDim : maxDim = ph : EndIf
   If neon_capPhysW < maxDim : neon_capPhysW = maxDim : EndIf
   If neon_capPhysH < maxDim : neon_capPhysH = maxDim : EndIf
-  neon_cx        = pw / 2
-  neon_cy        = ph / 2
-  ; A one-pixel axis uses an enclosing two-pixel viewport for the native
-  ; coordinate transform. Clipping/scissor and tile stores keep the true
-  ; extent. Matching nonzero centre/scale preserves x -> x without /0.
-  If neon_cx=0 : neon_cx=1 : EndIf
-  If neon_cy=0 : neon_cy=1 : EndIf
+  neon_cx        = (pw + 1) / 2
+  neon_cy        = (ph + 1) / 2
+  ; An odd axis uses an enclosing viewport one pixel wider for the native
+  ; coordinate transform, or its last column would be clipped away.
+  ; Clipping/scissor and tile stores keep the true extent, and the matching
+  ; centre and scale preserve x -> x.
   gNeonReady     = 0
   neon_coordActiveW = 0 : neon_coordActiveH = 0
   neon_coordSpareW = 0 : neon_coordSpareH = 0
@@ -1059,10 +1058,8 @@ Procedure.i NeonHardwareRebindSurface(base.i, w.i, h.i, pitch.i, bytes.i, outFmt
     ProcedureReturn #NEON_ERR_GEOMETRY
   EndIf
 
-  cx = pw / 2
-  cy = ph / 2
-  If cx=0 : cx=1 : EndIf
-  If cy=0 : cy=1 : EndIf
+  cx = (pw + 1) / 2
+  cy = (ph + 1) / 2
   neon_SelectCoordinateTables(pw, ph, cx, cy)
   neon_fb = base
   neon_w = w

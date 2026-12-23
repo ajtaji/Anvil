@@ -698,7 +698,8 @@ EndProcedure
 ; A shader's color leaves for the tile buffer blue first, the order of the
 ; display's texels, and the tile store exchanges the two where the image
 ; needs it. The store cannot do that for a format without a blue byte in
-; the same place, so the shader writes red first for these.
+; the same place, so the shaders of a pass with one of these write red first
+; into every target of it.
 Procedure.i avkRedFirstTarget(format.i)
   Select format
     Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R5G6B5_UNORM_PACK16,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
@@ -761,6 +762,7 @@ Structure AnvilVkBackendColorSurface Align #PB_Structure_AlignC
   paddedHeight.i
   memoryFormat.i
   swapRedBlue.i
+  nativeFormat.i
 EndStructure
 
 Structure AnvilVkBackendColorTarget Align #PB_Structure_AlignC

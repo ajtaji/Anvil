@@ -34,7 +34,7 @@ EndProcedure
 Procedure.i avkV3dColorCopyValidate(*p.AnvilVkBackendColorCopy)
   Define blockBytes.i=*p\blockBytes
   If blockBytes<>1 And blockBytes<>2 And blockBytes<>4 And blockBytes<>8 And blockBytes<>16 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If *p\width<1 Or *p\height<1 Or *p\width>#ANVIL_V3D_TEXTURE_MAX_DIM Or *p\height>#ANVIL_V3D_TEXTURE_MAX_DIM : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If *p\width<1 Or *p\height<1 Or *p\width>#ANVIL_V3D_RENDER_STORAGE_MAX_DIM Or *p\height>#ANVIL_V3D_RENDER_STORAGE_MAX_DIM : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkV3dColorSurfaceValid(@*p\destination,*p\width,*p\height,blockBytes)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If *p\kind=#ANVIL_VK_MIP_CLEAR : ProcedureReturn #VK_SUCCESS : EndIf
   If avkV3dColorSurfaceValid(@*p\source,*p\width,*p\height,blockBytes)=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf

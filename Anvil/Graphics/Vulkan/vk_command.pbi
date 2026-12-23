@@ -1365,13 +1365,14 @@ Procedure avkRecordImageBlit(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,d
   If (avkImgUsage[src] & #VK_IMAGE_USAGE_TRANSFER_SRC_BIT)=0 Or (avkImgUsage[dst] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT)=0 Or (srcLayout<>#VK_IMAGE_LAYOUT_GENERAL And srcLayout<>#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) Or (dstLayout<>#VK_IMAGE_LAYOUT_GENERAL And dstLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The blit images need transfer usage and matching transfer or GENERAL layouts.") : ProcedureReturn
   EndIf
-  If (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_BLIT_SRC_BIT) = 0 Or (avkImageBlitFeatures(avkImgFormat[dst]) & #VK_FORMAT_FEATURE_BLIT_DST_BIT) = 0
+  ; Resolves and copies need no blit support.
+  If transferMode=#ANVIL_VK_TRANSFER_BLIT And ((avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_BLIT_SRC_BIT) = 0 Or (avkImageBlitFeatures(avkImgFormat[dst]) & #VK_FORMAT_FEATURE_BLIT_DST_BIT) = 0)
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The selected source or destination format lacks blit support.") : ProcedureReturn
   EndIf
   If (avkImageAspect(avkImgFormat[src])<>#VK_IMAGE_ASPECT_COLOR_BIT Or avkImageAspect(avkImgFormat[dst])<>#VK_IMAGE_ASPECT_COLOR_BIT) And avkImgFormat[src]<>avkImgFormat[dst]
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"A depth/stencil blit requires matching formats.") : ProcedureReturn
   EndIf
-  If filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
+  If transferMode=#ANVIL_VK_TRANSFER_BLIT And filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The source image format does not support linear blit filtering.") : ProcedureReturn
   EndIf
   For o=1 To #ANVIL_VK_MAX_OPS : If avkOpLive[o]=0 : freeOps=freeOps+1 : EndIf : Next
@@ -1472,7 +1473,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
     ProcedureReturn
   EndIf
   src=avkImgSlot(srcImage) : dst=avkImgSlot(dstImage)
-  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkTiledTransferBytes(avkImgFormat[src]) Or avkTiledTransferBytes(avkImgFormat[dst])
+  If avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkTiledTransferBytes(avkImgFormat[src]) Or avkTiledTransferBytes(avkImgFormat[dst]) Or (avkImgSamples[src]=#VK_SAMPLE_COUNT_4_BIT And avkIntegerColorClass(avkImgFormat[src]))
     avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcLayout,dstImage,dstLayout,0,regionCount,*regions) : ProcedureReturn
   EndIf
   If src And dst

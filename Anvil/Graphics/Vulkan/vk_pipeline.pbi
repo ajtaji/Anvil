@@ -1312,8 +1312,10 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
         Define *pointer.AvkIrType = avkIrFindType(*m, *v\pointerType)
         If *pointer = 0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
         Define *scalar.AvkIrType = avkIrFindType(*m, *pointer\pointeeType)
-        If *scalar And *scalar\kind = #ANVIL_IR_TYPE_INT And *scalar\width = 32
-          comps = 1
+        Define integerLanes.i = avkIrNumericLanes(*m, *pointer\pointeeType, #ANVIL_IR_TYPE_INT)
+        If integerLanes
+          comps = integerLanes
+          If *scalar\kind = #ANVIL_IR_TYPE_VECTOR : *scalar = avkIrFindType(*m, *scalar\componentType) : EndIf
           avkShIntegerFormat[slot * #ANVIL_VK_MAX_COLOR_TARGETS + location] = #VK_FORMAT_R32_UINT
           If *scalar\signedness : avkShIntegerFormat[slot * #ANVIL_VK_MAX_COLOR_TARGETS + location] = #VK_FORMAT_R32_SINT : EndIf
         EndIf
@@ -2014,7 +2016,6 @@ Procedure.i avkRenderPassCreateColorTargets(device.i,count.i,*attachments.VkAtta
     EndIf
     used=used | (1<<index)
     *color=*attachments+index*SizeOf(VkAttachmentDescription)
-    If avkIntegerColorClass(*color\format) Or avkTiledColorTarget(*color\format) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     If i=0
       samples=*color\samples
       If *depth
@@ -3690,6 +3691,16 @@ Procedure.i AnvilVkPipelineTargetFormat(pipe.i, target.i)
   ProcedureReturn avkPipeSignature[pipe]\extraColorFormat[target - 1]
 EndProcedure
 
+; Whether the shaders of the pipeline's subpass write red first: one order for
+; every target, because one set of blend constants serves them all.
+Procedure.i AnvilVkPipelineRedFirst(pipe.i)
+  Define i.i
+  For i = 0 To AnvilVkPipelineTargetCount(pipe) - 1
+    If avkRedFirstTarget(AnvilVkPipelineTargetFormat(pipe, i)) : ProcedureReturn 1 : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i AnvilVkPipelineSamples(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 1 : EndIf
   ProcedureReturn avkPipeRasterSamples[pipe]
@@ -4087,7 +4098,6 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
       EndIf
       If avkRecordedDraw[src]\clearBaseLayer>=avkFbLayers[fb] Or avkRecordedDraw[src]\clearLayerCount>avkFbLayers[fb]-avkRecordedDraw[src]\clearBaseLayer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       whole=Bool((kind<>#ANVIL_VK_RENDER_OP_CLEAR_RECT Or avkRpSignature[rp]\colorTargetCount<=1) And avkRecordedDraw[src]\clearBaseLayer=0 And avkRecordedDraw[src]\clearLayerCount=avkFbLayers[fb] And avkCbDrawCount[parent]=avkCbPassDrawStart[parent] And avkRecordedDraw[src]\viewportW=avkFbW[fb] And avkRecordedDraw[src]\viewportH=avkFbH[fb])
-      If whole=0 And kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkTiledColorTarget(avkRpColors[rp]\targets[avkRecordedDraw[src]\pushWord[3]]\format)=0 And avkFullLayerRect(fb,avkRecordedDraw[src]\viewportW,avkRecordedDraw[src]\viewportH)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
     If kind=#ANVIL_VK_RENDER_OP_DRAW
       pipe=avkPipeSlot(avkRecordedDraw[src]\pipeline)
@@ -4176,11 +4186,6 @@ Procedure AnvilVkCmdClearAttachments(commandBuffer.i, *attachment.VkClearAttachm
   If targetCount=1 And inherited=0 And baseLayer=0 And layerCount=avkFbLayers[fb] And avkCbDrawCount[c]=avkCbPassDrawStart[c] And *rect\rect\offset\x=0 And *rect\rect\offset\y=0 And *rect\rect\extent\width=avkFbW[fb] And *rect\rect\extent\height=avkFbH[fb]
     avkCbClearWord[c] = bgra
     avkCbLoadColor[c] = 0
-    ProcedureReturn
-  EndIf
-  ; A secondary full clear may fold into the parent load operation on an odd target.
-  If inherited=0 And ((avkFbW[fb] | avkFbH[fb]) & 1) And avkTiledColorTarget(avkRpColors[rp]\targets[colorAttachment]\format)=0 And avkFullLayerRect(fb,*rect\rect\extent\width,*rect\rect\extent\height)=0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires even framebuffer dimensions for an ordered rectangle clear (Anvil code -20005); no clear was recorded.")
     ProcedureReturn
   EndIf
   caps = avkBackendCaps()
@@ -5542,16 +5547,17 @@ Procedure.i avkFramebufferDepthPreflight(*depth.AnvilVkBackendDepthTarget,rp.i,f
 EndProcedure
 
 Procedure.i avkPrepareColorSurface(*pass.AvkPreparedRenderPass,*surface.AnvilVkBackendColorSurface,view.i,fb.i,format.i,samples.i)
-  Define rc.i,iv.i,img.i
+  Define rc.i,iv.i,img.i,layout.AnvilVkBackendTargetLayout
   rc=avkFramebufferColorViewCheck(view,avkFbDev[fb],format,samples,avkFbW[fb],avkFbH[fb],1)
   If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   iv=avkIvSlot(view) : img=avkIvImgSlot[iv]
   If avkImgBound[img]=0 Or avkMemSlot(avkImgMemory[img])<>avkImgMemSlot[img] : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   *surface\base=avkViewAddress(iv)
   If *surface\base=0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
+  avkTargetLayout(img,@layout)
   *surface\bytes=avkImgLayerBytes[img] : *surface\pitch=avkTargetPitch(img)
-  *surface\paddedHeight=avkImgPaddedH[img] : *surface\memoryFormat=avkImgBackendLayout[img]
-  *surface\swapRedBlue=Bool(avkImageStorageFormat(format)=#VK_FORMAT_R8G8B8A8_UNORM)
+  *surface\paddedHeight=layout\paddedHeight : *surface\memoryFormat=layout\memoryFormat
+  *surface\swapRedBlue=layout\swapRedBlue : *surface\nativeFormat=layout\nativeFormat
   *pass\views[*pass\viewCount]=iv : *pass\viewCount=*pass\viewCount+1
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -5789,9 +5795,6 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
     If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT Or avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT
       If (avkBackendCaps() & #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT) = 0
         ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear without backend rectangle support (VkResult -8); nothing was submitted.")
-      EndIf
-      If avkRecordedDraw[slot]\kind = #ANVIL_VK_RENDER_OP_CLEAR_RECT And ((avkFbW[fb] % 2) <> 0 Or (avkFbH[fb] % 2) <> 0) And avkTiledColorTarget(avkImgFormat[img])=0 And avkFullLayerRect(fb,avkRecordedDraw[slot]\viewportW,avkRecordedDraw[slot]\viewportH)=0
-        ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkQueueSubmit found an ordered attachment clear with unsupported odd framebuffer dimensions (VkResult -8); nothing was submitted.")
       EndIf
       If avkRecordedDraw[slot]\viewportX < 0 Or avkRecordedDraw[slot]\viewportY < 0 Or avkRecordedDraw[slot]\viewportW < 1 Or avkRecordedDraw[slot]\viewportH < 1 Or avkRecordedDraw[slot]\viewportX > avkFbW[fb] - avkRecordedDraw[slot]\viewportW Or avkRecordedDraw[slot]\viewportY > avkFbH[fb] - avkRecordedDraw[slot]\viewportH
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found an invalid ordered attachment-clear rectangle (Anvil code -20004); nothing was submitted.")

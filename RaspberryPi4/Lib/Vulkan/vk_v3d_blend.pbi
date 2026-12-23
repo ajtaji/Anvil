@@ -55,7 +55,7 @@ Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw,*pass.AnvilVkBackendColorPass)
     If *eq\usesConstants
       ; The constants follow the lanes the shader writes.
       Define firstLane.i=GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23)),thirdLane.i=GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01))
-      If avkRedFirstTarget(*d\targetLayout\nativeFormat) : Swap firstLane,thirdLane : EndIf
+      If AnvilVkPipelineRedFirst(*d\pipeline) : Swap firstLane,thirdLane : EndIf
       V3dClBlendConstantColor(firstLane,GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01+4)),thirdLane,GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23+4)))
     EndIf
     ; V3D 4.2 and Vulkan use identical encodings for single-source factors

@@ -63,6 +63,7 @@ Structure AvkIrV3d42Target Align #PB_Structure_AlignC
   samplerStateAddress.i    ; V3D bus address, zero when unused
   tlbConfig.i              ; exact TLBU configuration word
   redFirst.i               ; a bit per output: write its color red first instead of blue first
+  rawTargets.i             ; a bit per output: its target holds 32-bit floats, written as they are
   outputTargets.i          ; a bit per output: it has a color target. Zero stands for output 0 alone
   perspective.i            ; W varies over a primitive: smooth inputs are multiplied by it
   sampleLimit.i            ; the bits of gl_SampleMask that count: 1, or 15 at four samples
@@ -1195,10 +1196,11 @@ EndProcedure
 ; then every color, each into the tile buffer of its Location. All values are in registers before the last
 ; thread switch, after which none may be written.
 Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d42Result)
-  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, config.i, maskId.i, maskReg.i, coverReg.i, wanted.i = *t\outputTargets
+  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, config.i, maskId.i, maskReg.i, coverReg.i, lane.i, wanted.i = *t\outputTargets
+  Dim lanes.i[4]
   Define *n.AvkIrNode, *io.AvkIrV3d42Io
   Dim value.i[#ANVIL_VK_MAX_COLOR_TARGETS]
-  Dim integer.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  Dim raw.i[#ANVIL_VK_MAX_COLOR_TARGETS]    ; the output's 32-bit words, or 0 when it is written as binary16
   Dim used.a[64]
   If wanted = 0 : wanted = 1 : EndIf
   For i = 0 To *m\nodeCount - 1
@@ -1225,8 +1227,9 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
     EndIf
     location = avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_LOCATION)
     If location < 0 Or location >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
-    integer[location] = Bool(avkIrNumericLanes(*m, avkIrValueType(*m, valueId), #ANVIL_IR_TYPE_INT) = 1)
-    If avk42Count[valueId] <> *io\components Or value[location] <> 0 Or (*io\components <> 4 And integer[location] = 0)
+    raw[location] = avkIrNumericLanes(*m, avkIrValueType(*m, valueId), #ANVIL_IR_TYPE_INT)
+    If raw[location] = 0 And (*t\rawTargets & (1 << location)) : raw[location] = avkIrFloatLanes(*m, avkIrValueType(*m, valueId)) : EndIf
+    If avk42Count[valueId] <> *io\components Or value[location] <> 0
       ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, valueId, *n\sourceOpcode, 5)
     EndIf
     value[location] = valueId
@@ -1267,21 +1270,28 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
     If (written & (1 << location)) = 0 : Continue : EndIf
     valueId = value[location]
     ; Bits 5..3 of the configuration are seven less the render target. V3D 4.2
-    ; uses the same raw 32-bit write for signed and unsigned color, one
-    ; component per pixel (Mesa nir_to_vir.c).
+    ; has one raw 32-bit write for signed, unsigned and float colors; bits 1..0
+    ; are its components less one (Mesa nir_to_vir.c).
     config = *t\tlbConfig
-    If integer[location] : config = $FFFFFF3C : EndIf
+    If raw[location] : config = $FFFFFF3C | (raw[location] - 1) : EndIf
     config = avk42AppendUniform(config - (location << 3))
     If config < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, valueId, #ANVIL_IR_SPV_STORE, 6) : EndIf
     If *r\tlbConfigWord < 0 : *r\tlbConfigWord = config : EndIf
-    If integer[location]
-      If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[valueId * 4], 0) : EndIf
+    If raw[location]
+      For k = 0 To raw[location] - 1
+        lane = #V3DQ_WADDR_TLB : If k = 0 : lane = #V3DQ_WADDR_TLBU : EndIf
+        If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, lane, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[(valueId * 4) + k], 0) : EndIf
+      Next
     Else
       ; Two pairs of binary16: lanes 0 and 1, then lanes 2 and 3 of the target.
-      Define firstLane.i = avk42Reg[(valueId * 4) + 2], thirdLane.i = avk42Reg[valueId * 4]
+      ; A component the output does not have may hold anything: its first one.
+      For k = 0 To 3
+        lanes[k] = avk42Reg[valueId * 4] : If k < avk42Count[valueId] : lanes[k] = avk42Reg[(valueId * 4) + k] : EndIf
+      Next
+      Define firstLane.i = lanes[2], thirdLane.i = lanes[0]
       If *t\redFirst & (1 << location) : Swap firstLane, thirdLane : EndIf
-      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, firstLane, avk42Reg[(valueId * 4) + 1]) : EndIf
-      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, avk42Reg[(valueId * 4) + 3]) : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, firstLane, lanes[1]) : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, lanes[3]) : EndIf
     EndIf
   Next
   ; Without a color its words would begin where the stream ends.

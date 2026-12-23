@@ -831,10 +831,8 @@ Procedure.i avkImageSampleCounts(format.i,tiling.i,usage.i)
   EndIf
   If tiling=#VK_IMAGE_TILING_OPTIMAL And usage And (usage & (~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)))=0
     If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
-      format=avkImageStorageFormat(format)
-      If format=#VK_FORMAT_R8G8B8A8_UNORM Or format=#VK_FORMAT_B8G8R8A8_UNORM
-        ProcedureReturn #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT
-      EndIf
+      ; Whatever a pass can draw into, it can draw into with four samples.
+      If avkColorAttachmentFormat(format) : ProcedureReturn #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT : EndIf
     EndIf
   EndIf
   ProcedureReturn #VK_SAMPLE_COUNT_1_BIT

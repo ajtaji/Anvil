@@ -1,0 +1,5 @@
+vulkanClearAttachmentsProof on the physical board, from its report of 64 words
+status 0
+exact pixels 4096, wrong pixels 0, wrong padding 0
+bin jobs 1, render jobs 1, ordered operations 4
+guards before and after equal: True

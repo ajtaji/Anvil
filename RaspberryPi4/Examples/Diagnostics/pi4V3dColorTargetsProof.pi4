@@ -41,7 +41,7 @@ Procedure.i mrtClear(target.i)
 EndProcedure
 
 Procedure mrtSetupSurface(*surface.V3dColorSurface,base.i,w.i,h.i,tiled.i,pad.i,swap.i)
-  *surface\addr=base : *surface\rbSwap=swap
+  *surface\addr=base : *surface\rbSwap=swap : *surface\outFmt=#V3D_OFMT_RGBA8
   If tiled
     *surface\memFmt=#V3D_MEMFMT_UIF_NO_XOR
     *surface\stride=(h+7)/8+pad

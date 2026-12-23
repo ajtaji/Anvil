@@ -259,7 +259,9 @@ Procedure.i avkqIrVariableComponents(*m.AvkIrModule, *v.AvkIrVariable)
   If *v = 0 : ProcedureReturn 0 : EndIf
   *p = avkIrFindType(*m, *v\pointerType)
   If *p = 0 Or *p\kind <> #ANVIL_IR_TYPE_POINTER : ProcedureReturn 0 : EndIf
-  If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And avkIrNumericLanes(*m, *p\pointeeType, #ANVIL_IR_TYPE_INT) = 1 : ProcedureReturn 1 : EndIf
+  If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And avkIrNumericLanes(*m, *p\pointeeType, #ANVIL_IR_TYPE_INT)
+    ProcedureReturn avkIrNumericLanes(*m, *p\pointeeType, #ANVIL_IR_TYPE_INT)
+  EndIf
   ProcedureReturn avkIrFloatLanes(*m, *p\pointeeType)
 EndProcedure
 
@@ -1298,12 +1300,8 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   For i = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
     If i > 0 And i >= AnvilVkPipelineTargetCount(pipe) : Break : EndIf
     target\outputTargets = target\outputTargets | (1 << i)
-    If avkRedFirstTarget(AnvilVkPipelineTargetFormat(pipe, i)) : target\redFirst = target\redFirst | (1 << i) : EndIf
   Next
-  If AnvilVkPipelineBlendUsesConstants(pipe) And target\redFirst <> 0 And target\redFirst <> target\outputTargets
-    ; One set of constants serves every target, in one order of colors.
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot use blend constants for color targets that differ in the order of their colors.")
-  EndIf
+  If AnvilVkPipelineRedFirst(pipe) : target\redFirst = target\outputTargets : EndIf
   r = AnvilVkIrV3d42Lower(*ir, @target, @result)
   avkqFsBytes[pipe] = result\codeBytes
   If r <> #ANVIL_IR_V3D42_OK

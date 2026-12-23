@@ -1,0 +1,13 @@
+D16, 1 samples, 1 color targets: 3072 samples, 0.25 is 0x4000, 0.5 is 0x8000, 0.7 is 0xb333
+X8_D24, 1 samples, 1 color targets: 3072 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D24_S8, 1 samples, 1 color targets: 3072 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D16, 1 samples, 4 color targets: 3072 samples, 0.25 is 0x4000, 0.5 is 0x8000, 0.7 is 0xb333
+X8_D24, 1 samples, 4 color targets: 3072 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D24_S8, 1 samples, 4 color targets: 3072 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D16, 4 samples, 1 color targets: 12288 samples, 0.25 is 0x4000, 0.5 is 0x8000, 0.7 is 0xb333
+X8_D24, 4 samples, 1 color targets: 12288 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D24_S8, 4 samples, 1 color targets: 12288 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D16, 4 samples, 4 color targets: 12288 samples, 0.25 is 0x4000, 0.5 is 0x8000, 0.7 is 0xb333
+X8_D24, 4 samples, 4 color targets: 12288 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+D24_S8, 4 samples, 4 color targets: 12288 samples, 0.25 is 0x400000, 0.5 is 0x800000, 0.7 is 0xb33333
+Pi 4 Vulkan depth and stencil clears PASS

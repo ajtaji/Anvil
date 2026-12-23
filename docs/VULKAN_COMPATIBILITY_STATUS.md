@@ -189,6 +189,8 @@ four normalized RGBA8 attachments and identical blend state. The Pi 4 verified
 1x and 4x draws, preservation of the other attachments, and four simultaneous
 resolves. A fragment shader writes up to four outputs since 2026-12-23.
 [Four outputs](evidence/pi4-four-fragment-outputs-20261223/). [Physical evidence](evidence/pi4-four-attachment-draw-20261209/)
+Since 2026-12-23 the targets of a pass may differ in format, with one sample
+or four, and partial clears are drawn inside the pass. [Mixed targets](evidence/pi4-mixed-color-targets-20261223/).
 
 ## Pi 4 Vulkan color-target clears and resolves
 
@@ -202,7 +204,7 @@ still expose one color output. [Physical evidence](evidence/pi4-color-target-loa
 
 V3D can clear, load and store four independent RGBA8 targets and resolve four
 multisample targets in one job. The physical probe checked pixels, memory guards
-and the original single-target path. The Vulkan shader path still exposes one color target. [Physical evidence](evidence/pi4-v3d-color-targets-20261209/)
+and the original single-target path. [Physical evidence](evidence/pi4-v3d-color-targets-20261209/)
 
 ## Installed Pi 4 build 534
 

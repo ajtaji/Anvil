@@ -1,0 +1,91 @@
+red-only formats: target 0, R8, 3072 texels
+red-only formats: target 1, RG8, 3072 texels
+red-only formats: target 2, A2, 3072 texels
+red-only formats: target 3, RGBA16F, 3072 texels
+every order of colors: target 0, RGBA8, 3072 texels
+every order of colors: target 1, BGRA8, 3072 texels
+every order of colors: target 2, R565, 3072 texels
+every order of colors: target 3, SRGB, 3072 texels
+packed and sRGB: target 0, B4, 3072 texels
+packed and sRGB: target 1, A1, 3072 texels
+packed and sRGB: target 2, R16F, 3072 texels
+packed and sRGB: target 3, BSRGB, 3072 texels
+blend constants, every order: target 0, RGBA8, 3072 texels
+blend constants, every order: target 1, RG16F, 3072 texels
+blend constants, every order: target 2, BGRA8, 3072 texels
+blend constants, every order: target 3, A1, 3072 texels
+blend constants, sRGB and packed: target 0, BSRGB, 3072 texels
+blend constants, sRGB and packed: target 1, R565, 3072 texels
+blend constants, sRGB and packed: target 2, A2, 3072 texels
+blend constants, sRGB and packed: target 3, R8, 3072 texels
+red and alpha only: target 0, RGBA8, 3072 texels
+red and alpha only: target 1, RG16F, 3072 texels
+red and alpha only: target 2, BGRA8, 3072 texels
+red and alpha only: target 3, A1, 3072 texels
+integers beside colors: target 0, BGRA8, 3072 texels
+integers beside colors: target 1, R32U, 3072 texels
+integers beside colors: target 2, RGBA8I, 3072 texels
+integers beside colors: target 3, RGBA16F, 3072 texels
+integers first: target 0, R32I, 3072 texels
+integers first: target 1, RGBA8U, 3072 texels
+integers first: target 2, R8, 3072 texels
+integers first: target 3, RGBA8, 3072 texels
+a second pass that loads: target 0, RG8, 3072 texels
+a second pass that loads: target 1, BGRA8, 3072 texels
+a second pass that loads: target 2, A2, 3072 texels
+a second pass that loads: target 3, B4, 3072 texels
+a second pass that loads, integers: target 0, RGBA16F, 3072 texels
+a second pass that loads, integers: target 1, R32U, 3072 texels
+a second pass that loads, integers: target 2, RGBA8I, 3072 texels
+a second pass that loads, integers: target 3, SRGB, 3072 texels
+clears between draws: target 0, BGRA8, 3072 texels
+clears between draws: target 1, A2, 3072 texels
+clears between draws: target 2, RGBA8, 3072 texels
+clears between draws: target 3, R8, 3072 texels
+clears between draws, odd size, integers: target 0, RGBA8, 3015 texels
+clears between draws, odd size, integers: target 1, R32U, 3015 texels
+clears between draws, odd size, integers: target 2, RGBA8I, 3015 texels
+clears between draws, odd size, integers: target 3, RG16F, 3015 texels
+odd size, one target: target 0, BGRA8, 1785 texels
+odd size, one 16-bit float target: target 0, RGBA16F, 1785 texels
+more tiles than the display has: target 0, RGBA16F, 3015 texels
+more tiles than the display has: target 1, SRGB, 3015 texels
+more tiles than the display has: target 2, A2, 3015 texels
+more tiles than the display has: target 3, RGBA8, 3015 texels
+larger than the display, one target: target 0, RGBA8, 3015 texels
+four samples, red-only formats: target 0, R8, 3072 texels
+four samples, red-only formats: target 1, RG8, 3072 texels
+four samples, red-only formats: target 2, A2, 3072 texels
+four samples, red-only formats: target 3, RGBA16F, 3072 texels
+four samples, every order: target 0, RGBA8, 3015 texels
+four samples, every order: target 1, BGRA8, 3015 texels
+four samples, every order: target 2, R565, 3015 texels
+four samples, every order: target 3, SRGB, 3015 texels
+four samples, packed and sRGB: target 0, B4, 3072 texels
+four samples, packed and sRGB: target 1, A1, 3072 texels
+four samples, packed and sRGB: target 2, R16F, 3072 texels
+four samples, packed and sRGB: target 3, BSRGB, 3072 texels
+four samples, integers: target 0, BGRA8, 3015 texels
+four samples, integers: target 1, R32U, 3015 texels
+four samples, integers: target 2, RGBA8I, 3015 texels
+four samples, integers: target 3, RG16F, 3015 texels
+four samples, one sRGB target: target 0, SRGB, 1785 texels
+four samples, one float target: target 0, RGBA16F, 3072 texels
+four samples, one integer target: target 0, R32I, 3072 texels
+four samples, more tiles than the display has: target 0, RGBA16F, 3015 texels
+four samples, more tiles than the display has: target 1, SRGB, 3015 texels
+four samples, more tiles than the display has: target 2, A2, 3015 texels
+four samples, more tiles than the display has: target 3, RGBA8, 3015 texels
+four samples, copied and resolved by commands: target 0, R8, 3072 texels
+four samples, copied and resolved by commands: target 1, RGBA8, 3072 texels
+four samples, copied and resolved by commands: target 2, A2, 3072 texels
+four samples, copied and resolved by commands: target 3, RGBA16F, 3072 texels
+four samples, packed, by commands: target 0, B4, 3015 texels
+four samples, packed, by commands: target 1, A1, 3015 texels
+four samples, packed, by commands: target 2, R565, 3015 texels
+four samples, packed, by commands: target 3, SRGB, 3015 texels
+four samples, integers, by commands: target 0, BGRA8, 3015 texels
+four samples, integers, by commands: target 1, R32U, 3015 texels
+four samples, integers, by commands: target 2, RGBA8I, 3015 texels
+four samples, integers, by commands: target 3, RG16F, 3015 texels
+Pi 4 Vulkan color targets of mixed formats PASS
