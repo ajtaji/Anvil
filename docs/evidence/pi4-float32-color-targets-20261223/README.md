@@ -19,4 +19,9 @@ A pipeline that blends into one is refused.
 A tile store of the hardware cannot average samples of 32-bit floats either.
 The driver stores the four samples and averages them after the pass.
 
+Signed build 587 on the board contains this and the
+[mixed color targets](../pi4-mixed-color-targets-20261223/):
+[verification](build-587-verification.txt),
+[memory map](build-587-map.txt).
+
 The upstream CTS was not run for this change.
