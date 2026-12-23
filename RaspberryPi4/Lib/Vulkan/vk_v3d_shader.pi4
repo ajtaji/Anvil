@@ -1053,7 +1053,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     avkqStage = 3
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler was given a pipeline whose vertex shader writes a varying its fragment shader does not read (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. An interpolated varying that nothing consumes would be written into the VPM and thrown away.")
   EndIf
-  If AnvilVkPipelineUsesSampledImage(pipe) <> 0 And varyComps <> 2
+  If AnvilVkPipelineUsesSampledImage(pipe) <> 0 And AnvilVkPipelineUsesTexelBuffer(pipe) = 0 And varyComps <> 2
     avkqStage = 3
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler was given a sampled-image fragment graph without exactly one vec2 varying coordinate (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. This bounded texture path consumes one whole two-component input.")
   EndIf
@@ -1976,6 +1976,17 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
       ElseIf encoding = #ANVIL_VK_VERTEX_UNORM16 Or encoding = #ANVIL_VK_VERTEX_SNORM16
         V3dAttrRecord(n, attrBase + c * 2, stride, lastBound, 1, 1)
         V3dAttrRecordType(n, 1, #V3D_ATTR_SHORT, Bool(encoding = #ANVIL_VK_VERTEX_SNORM16), 1, 0, divisor)
+      ElseIf encoding = #ANVIL_VK_VERTEX_UNORM10
+        ; The fetch unpacks a whole word at once. The first record delivers
+        ; every component the shader reads into the consecutive slots that
+        ; single records would fill; the rest deliver nothing.
+        Define fields.i = 0
+        If c = 0
+          fields = AnvilVkPipelineShaderInputComponents(pipe, a)
+          If fields > 4 : fields = 4 : EndIf
+        EndIf
+        V3dAttrRecord(n, attrBase, stride, lastBound, fields, fields)
+        V3dAttrRecordType(n, 0, #V3D_ATTR_INT2_10_10_10, 0, 1, 0, divisor)
       Else
         byteOffset = c
         ; BGRA stores B in byte zero, but the shader consumes R first.

@@ -392,6 +392,7 @@
 #V3DQ_WADDR_RSQRT2 = 24
 #V3DQ_WADDR_TMUC  = 32
 #V3DQ_WADDR_TMUS  = 33
+#V3DQ_WADDR_TMUSF = 41 ; texel fetch: an integer S starts the lookup
 #V3DQ_WADDR_TMUT  = 34
 #V3DQ_WADDR_TMUR  = 35
 #V3DQ_WADDR_TMUI  = 36

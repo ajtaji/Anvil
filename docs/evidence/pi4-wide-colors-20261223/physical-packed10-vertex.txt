@@ -1,0 +1,4 @@
+status 0 phase 8 detail 0
+pixels FFBF2040 FFBF2040 AA309F60 AA309F60 FF000000 FF000000 FF000000 FF000000
+guards (0, 0, 0, 0) instanced packets 1 MMU faults 0 unsafe 0
+Pi 4 Vulkan packed ten-bit vertex PASS

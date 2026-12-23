@@ -171,6 +171,8 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #SpvOpCompositeExtract = 81
 #SpvOpSampledImage = 86
 #SpvOpImageSampleImplicitLod = 87
+#SpvOpImageFetch = 95
+#SpvOpImage = 100
 #SpvOpConvertFToU = 109
 #SpvOpConvertFToS = 110
 #SpvOpConvertSToF = 111
@@ -277,10 +279,12 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 
 ; Image operands used by the one bounded combined-sampler shape.
 #SpvDim2D = 1
+#SpvDimBuffer = 5
 #SpvImageFormatUnknown = 0
 
 ; Capabilities (3.31).
 #SpvCapabilityMatrix = 0
+#SpvCapabilitySampledBuffer = 46
 #SpvCapabilityShader = 1
 #SpvCapabilityGeometry = 2
 #SpvCapabilityTessellation = 3
@@ -635,6 +639,13 @@ Procedure.i avkSpvRefuseOpcode(op.i)
   ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an opcode it does not implement (Anvil code -20005, unsupported instruction); AnvilVkSpirvLastOpcode() returns its numeric value, which the SPIR-V specification's instruction table names. The accepted subset is a pass-through vertex shader and a flat or interpolated fragment shader, and nothing else is lowered.")
 EndProcedure
 
+; A uniform texel buffer is an image type of dimension Buffer, bare or
+; inside the sampled-image type a GLSL samplerBuffer compiles to.
+Procedure.i avkSpvBufferImage(typeId.i)
+  If spvTypeClass[typeId] = #ANVIL_SPV_T_SAMPLED_IMAGE : typeId = spvTypeComp[typeId] : EndIf
+  ProcedureReturn Bool(spvTypeClass[typeId] = #ANVIL_SPV_T_IMAGE And spvTypeCount[typeId] = #SpvDimBuffer)
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  THE HEADER.
 ; ----------------------------------------------------------------------
@@ -802,6 +813,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       a = avkSpvWord(*words, at + 1)
       If a = #SpvCapabilityShader : ProcedureReturn #ANVIL_VK_OK : EndIf
       If a = #SpvCapabilityMatrix : ProcedureReturn #ANVIL_VK_OK : EndIf
+      If a = #SpvCapabilitySampledBuffer And irMode <> 0 : ProcedureReturn #ANVIL_VK_OK : EndIf
       If a = #SpvCapabilityGeometry Or a = #SpvCapabilityTessellation
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused the capability Geometry or Tessellation declared by OpCapability (Anvil code -20005, unsupported capability); the only pipeline stages this implementation runs are vertex and fragment, so a module that declares another stage's capability cannot be executed.")
       EndIf
@@ -931,7 +943,8 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       If avkSpvIsFloatish(a) = 0 Or avkSpvComponents(a) <> 1
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an OpTypeImage whose sampled type is not a 32-bit float (Anvil code -20005, unsupported sampled type); VK_FORMAT_B8G8R8A8_UNORM is returned to the shader as four normalized binary32 components.")
       EndIf
-      If avkSpvWord(*words, at + 3) <> #SpvDim2D Or avkSpvWord(*words, at + 4) <> 0 Or avkSpvWord(*words, at + 5) <> 0 Or avkSpvWord(*words, at + 6) <> 0
+      k = avkSpvWord(*words, at + 3)
+      If (k <> #SpvDim2D And (k <> #SpvDimBuffer Or irMode = 0)) Or avkSpvWord(*words, at + 4) <> 0 Or avkSpvWord(*words, at + 5) <> 0 Or avkSpvWord(*words, at + 6) <> 0
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an OpTypeImage that is not a non-depth, non-arrayed, non-multisampled two-dimensional image (Anvil code -20005, unsupported image type); this tranche lowers exactly sampler2D over one colour image.")
       EndIf
       If avkSpvWord(*words, at + 7) <> 1 Or avkSpvWord(*words, at + 8) <> #SpvImageFormatUnknown
@@ -940,6 +953,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       spvKind[id] = #ANVIL_SPV_K_TYPE
       spvTypeClass[id] = #ANVIL_SPV_T_IMAGE
       spvTypeComp[id] = a
+      spvTypeCount[id] = k          ; its dimensionality
       ProcedureReturn #ANVIL_VK_OK
 
     Case #SpvOpTypeSampledImage
@@ -1186,7 +1200,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
         If spvSampleVar <> 0
           ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused a second UniformConstant sampled-image variable (Anvil code -20005, unsupported module shape); one combined sampler reaches one fragment shader in this tranche.")
         EndIf
-        If spvTypeClass[spvValueType[id]] <> #ANVIL_SPV_T_SAMPLED_IMAGE
+        If spvTypeClass[spvValueType[id]] <> #ANVIL_SPV_T_SAMPLED_IMAGE And avkSpvBufferImage(spvValueType[id]) = 0
           ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused a UniformConstant variable that is not a combined OpTypeSampledImage (Anvil code -20005, unsupported descriptor kind); separate images and samplers are not lowered in this tranche.")
         EndIf
         If spvDecSet[id] < 0 Or spvDecBinding[id] < 0
@@ -1237,7 +1251,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
           ProcedureReturn #ANVIL_VK_OK
         EndIf
         If spvTypeStorage[b] = #SpvStorageClassUniformConstant And b = spvSampleVar
-          If a <> spvValueType[b] Or spvTypeClass[a] <> #ANVIL_SPV_T_SAMPLED_IMAGE
+          If a <> spvValueType[b]
             ProcedureReturn avkSpvMalformed("a SPIR-V OpLoad of the combined sampled image names a result type different from its variable's pointee type (Anvil code -20001, malformed module); the loaded object must retain the OpTypeSampledImage type.")
           EndIf
           spvValueSrc[id] = #ANVIL_SPV_V_SAMPLED
@@ -1332,6 +1346,52 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       spvValueB[id] = n
       ProcedureReturn #ANVIL_VK_OK
 
+    Case #SpvOpImage
+      ; The image inside a loaded samplerBuffer. It names the same descriptor.
+      a = avkSpvWord(*words, at + 1)
+      id = avkSpvWord(*words, at + 2)
+      b = avkSpvWord(*words, at + 3)
+      If irMode = 0 : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      If count <> 4 Or avkSpvIdOk(id) = 0 Or avkSpvIdOk(a) = 0 Or avkSpvIdOk(b) = 0
+        ProcedureReturn avkSpvMalformed("A SPIR-V OpImage requires a result type, a result and one loaded sampled image inside the module's bound (Anvil code -20001, malformed module).")
+      EndIf
+      If spvValueSrc[b] <> #ANVIL_SPV_V_SAMPLED Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_SAMPLED_IMAGE Or spvTypeComp[spvValueType[b]] <> a Or avkSpvBufferImage(a) = 0
+        ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end takes OpImage only from a loaded samplerBuffer, with that buffer's own image type (Anvil code -20005, unsupported image value). Images of other dimensions are sampled through their combined sampler.")
+      EndIf
+      spvKind[id] = #ANVIL_SPV_K_VALUE
+      spvValueType[id] = a
+      spvValueSrc[id] = #ANVIL_SPV_V_SAMPLED
+      spvValueA[id] = spvValueA[b]
+      ProcedureReturn #ANVIL_VK_OK
+
+    Case #SpvOpImageFetch
+      a = avkSpvWord(*words, at + 1)
+      id = avkSpvWord(*words, at + 2)
+      b = avkSpvWord(*words, at + 3)
+      k = avkSpvWord(*words, at + 4)
+      If irMode = 0 : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      If count <> 5
+        ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end refused OpImageFetch with image operands (Anvil code -20005, unsupported fetch operands). A texel buffer has one level and one sample, so its fetch takes none.")
+      EndIf
+      If avkSpvIdOk(id) = 0 Or avkSpvIdOk(a) = 0 Or avkSpvIdOk(b) = 0 Or avkSpvIdOk(k) = 0
+        ProcedureReturn avkSpvMalformed("A SPIR-V OpImageFetch named an id outside the module's own bound (Anvil code -20001, malformed module).")
+      EndIf
+      If avkSpvIsFloatish(a) = 0 Or avkSpvComponents(a) <> 4
+        ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end refused OpImageFetch whose result is not a four-component binary32 vector (Anvil code -20005, unsupported fetch result).")
+      EndIf
+      If spvValueSrc[b] <> #ANVIL_SPV_V_SAMPLED Or spvValueA[b] <> spvSampleVar Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_IMAGE Or avkSpvBufferImage(spvValueType[b]) = 0
+        ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end fetches texels only from the declared uniform texel buffer (Anvil code -20005, unsupported fetch source). A fetch from a two-dimensional image is not lowered.")
+      EndIf
+      If avkSpvNumericLanes(spvValueType[k], #ANVIL_SPV_T_INT) <> 1
+        ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end refused a texel buffer index that is not one 32-bit integer (Anvil code -20005, unsupported texel index).")
+      EndIf
+      spvKind[id] = #ANVIL_SPV_K_VALUE
+      spvValueType[id] = a
+      spvValueSrc[id] = #ANVIL_SPV_V_IMAGE_SAMPLE
+      spvValueA[id] = b
+      spvValueB[id] = k
+      ProcedureReturn #ANVIL_VK_OK
+
     Case #SpvOpImageSampleImplicitLod
       a = avkSpvWord(*words, at + 1)
       id = avkSpvWord(*words, at + 2)
@@ -1346,7 +1406,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       If avkSpvIsFloatish(a) = 0 Or avkSpvComponents(a) <> 4
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpImageSampleImplicitLod whose result is not a four-component binary32 vector (Anvil code -20005, unsupported sample result); the BGRA8 image produces normalized RGBA.")
       EndIf
-      If spvValueSrc[b] <> #ANVIL_SPV_V_SAMPLED Or spvValueA[b] <> spvSampleVar
+      If spvValueSrc[b] <> #ANVIL_SPV_V_SAMPLED Or spvValueA[b] <> spvSampleVar Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_SAMPLED_IMAGE Or avkSpvBufferImage(spvValueType[b])
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused OpImageSampleImplicitLod whose sampled-image operand is not a load of the declared combined sampler (Anvil code -20005, unsupported sampled value); separate image/sampler composition is not implemented.")
       EndIf
       If avkSpvIsFloatish(spvValueType[k]) = 0 Or avkSpvComponents(spvValueType[k]) <> 2
@@ -2254,7 +2314,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
       If op = #SpvOpLabel And (inFunction = 0 Or inBlock <> 0)
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V IR walk refused a label outside the entry function or after its sole block began (Anvil code -20005, unsupported block order); exactly one entry block is representable.")
       EndIf
-      If (op = #SpvOpLoad Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or op = #SpvOpConvertFToS Or op = #SpvOpConvertFToU Or avkSpvLogicalOp(op) Or op = #SpvOpReturn) And (inBlock = 0 Or blockReturned <> 0)
+      If (op = #SpvOpLoad Or op = #SpvOpImage Or op = #SpvOpImageFetch Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or op = #SpvOpConvertFToS Or op = #SpvOpConvertFToU Or avkSpvLogicalOp(op) Or op = #SpvOpReturn) And (inBlock = 0 Or blockReturned <> 0)
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V IR walk refused an SSA operation outside the sole entry block or after its terminator (Anvil code -20005, unsupported instruction order); ordered operands must be defined in the block before use and OpReturn must end it.")
       EndIf
       If op = #SpvOpFunctionEnd And (inFunction = 0 Or inBlock = 0 Or blockReturned = 0)
@@ -2570,7 +2630,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
   If op = #SpvOpDecorate Or op = #SpvOpMemberDecorate : section = #ANVIL_SPV_REC_DECORATION : EndIf
   If op = #SpvOpFunction : section = #ANVIL_SPV_REC_FUNCTION : EndIf
   If op = #SpvOpLabel : section = #ANVIL_SPV_REC_BLOCK : EndIf
-  If op = #SpvOpLoad Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or op = #SpvOpConvertFToS Or op = #SpvOpConvertFToU Or avkSpvLogicalOp(op) Or op = #SpvOpReturn : section = #ANVIL_SPV_REC_NODE : EndIf
+  If op = #SpvOpLoad Or op = #SpvOpImage Or op = #SpvOpImageFetch Or op = #SpvOpStore Or op = #SpvOpAccessChain Or op = #SpvOpCompositeExtract Or op = #SpvOpCompositeConstruct Or op = #SpvOpImageSampleImplicitLod Or op = #SpvOpFAdd Or op = #SpvOpFSub Or op = #SpvOpFMul Or op = #SpvOpDot Or op = #SpvOpVectorTimesScalar Or op = #SpvOpExtInst Or op = #SpvOpConvertSToF Or op = #SpvOpConvertFToS Or op = #SpvOpConvertFToU Or avkSpvLogicalOp(op) Or op = #SpvOpReturn : section = #ANVIL_SPV_REC_NODE : EndIf
   If op = #SpvOpFunctionEnd : section = #ANVIL_SPV_REC_END : EndIf
   *r = avkSpvRecordStart(at, count, op, section)
   If *r = 0
@@ -2696,7 +2756,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
       *r\idCount=1 : *r\id0=avkSpvWord(*words,at+1)
     Case #SpvOpLabel
       *r\sourceId=avkSpvWord(*words,at+1)
-    Case #SpvOpLoad, #SpvOpConvertSToF, #SpvOpConvertFToS, #SpvOpConvertFToU
+    Case #SpvOpLoad, #SpvOpImage, #SpvOpConvertSToF, #SpvOpConvertFToS, #SpvOpConvertFToU
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=1:*r\id0=avkSpvWord(*words,at+3)
     Case #SpvOpStore
       *r\idCount=2:*r\id0=avkSpvWord(*words,at+1):*r\id1=avkSpvWord(*words,at+2)
@@ -2710,7 +2770,7 @@ Procedure.i avkSpvRetain(*words, at.i, count.i, op.i)
         If k=0:*r\id0=avkSpvWord(*words,at+3+k):EndIf:If k=1:*r\id1=avkSpvWord(*words,at+3+k):EndIf
         If k=2:*r\id2=avkSpvWord(*words,at+3+k):EndIf:If k=3:*r\id3=avkSpvWord(*words,at+3+k):EndIf:k=k+1
       Wend
-    Case #SpvOpImageSampleImplicitLod
+    Case #SpvOpImageSampleImplicitLod, #SpvOpImageFetch
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=2:*r\id0=avkSpvWord(*words,at+3):*r\id1=avkSpvWord(*words,at+4)
     Case #SpvOpFAdd
       *r\resultType=avkSpvWord(*words,at+1):*r\sourceId=avkSpvWord(*words,at+2):*r\idCount=2:*r\id0=avkSpvWord(*words,at+3):*r\id1=avkSpvWord(*words,at+4)

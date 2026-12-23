@@ -1078,7 +1078,10 @@ Structure AnvilVkSampledImageReferences Align #PB_Structure_AlignC
   image.i
   sampler.i
   view.i
+  buffer.i             ; instead of the three above for a texel buffer
 EndStructure
+
+Declare.i avkTexelBufferSnapshot(view.i, deviceSlot.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences)
 
 ; A recorded draw cannot know the execution layout yet. Use a command
 ; slot to resolve the layout at its render pass, or zero for live queue state.
@@ -1092,7 +1095,7 @@ Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampled
   Define image.i
   Define img.i
   If *refs <> 0
-    *refs\image = 0 : *refs\sampler = 0 : *refs\view = 0
+    *refs\image = 0 : *refs\sampler = 0 : *refs\view = 0 : *refs\buffer = 0
   EndIf
   If *out = 0 : ProcedureReturn 0 : EndIf
   *out\base = 0
@@ -1110,10 +1113,14 @@ Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampled
   *out\backendLayout = 0
   *out\paddedWidth = 0
   *out\paddedHeight = 0
+  *out\texels = 0
   s = avkDsSlot(set)
   If s = 0 Or binding < 0 Or binding >= avkDsCount[s] : ProcedureReturn 0 : EndIf
-  If avkDsType[(s * #ANVIL_VK_MAX_SET_BINDINGS) + binding] <> #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : ProcedureReturn 0 : EndIf
   idx = (s * #ANVIL_VK_MAX_SET_BINDINGS) + binding
+  If avkDsType[idx] = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+    ProcedureReturn avkTexelBufferSnapshot(avkDsView[idx], avkDsDev[s], *out, *refs)
+  EndIf
+  If avkDsType[idx] <> #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : ProcedureReturn 0 : EndIf
   sampler = avkDsSampler[idx]
   view = avkDsView[idx]
   If avkDescSamplerDevice(sampler) <> avkDsDev[s] Or avkDescImageViewDevice(view) <> avkDsDev[s] : ProcedureReturn 0 : EndIf

@@ -1,0 +1,11 @@
+R8_UNORM: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+R8_SNORM: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108
+R8G8_UNORM: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+R8G8_SNORM: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108
+B4G4R4A4_UNORM_PACK16: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+R5G6B5_UNORM_PACK16: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+A1R5G5B5_UNORM_PACK16: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+R8G8B8A8_SRGB: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+B8G8R8A8_SRGB: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+A8B8G8R8_SRGB_PACK32: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+Pi 4 Vulkan packed color formats PASS

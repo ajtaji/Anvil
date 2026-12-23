@@ -310,6 +310,7 @@ EndProcedure
 #ANVIL_VK_VERTEX_SNORM16 = 4
 #ANVIL_VK_VERTEX_FLOAT16 = 5
 #ANVIL_VK_VERTEX_BGRA8_UNORM = 6
+#ANVIL_VK_VERTEX_UNORM10 = 7      ; three ten-bit fields and one of two bits in a word
 
 ; Target-neutral closed-draw blend semantics. A backend maps these values to
 ; its own packet vocabulary; V3D blend-factor numbers never cross this seam.
@@ -392,6 +393,7 @@ Structure AnvilVkBackendSampledImage Align #PB_Structure_AlignC
   mipFilter.a
   cacheBase.i
   cacheBytes.i
+  texels.i             ; the elements of a uniform texel buffer, zero for an image
 EndStructure
 
 ; Closed resource plan returned by the backend that owns the physical image
@@ -629,6 +631,18 @@ Procedure.i avkTiledColorTexelBytes(format.i)
       ProcedureReturn 8
     Case #VK_FORMAT_R32G32B32A32_SFLOAT
       ProcedureReturn 16
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+; The formats a uniform texel buffer can hold: what the texture unit decodes
+; as float from plain consecutive texels. Zero means the format is not one.
+Procedure.i avkUniformTexelBytes(format.i)
+  Select format
+    Case #VK_FORMAT_R8G8B8A8_UNORM,#VK_FORMAT_B8G8R8A8_UNORM,#VK_FORMAT_A8B8G8R8_UNORM_PACK32,#VK_FORMAT_R32_SFLOAT,#VK_FORMAT_B10G11R11_UFLOAT_PACK32
+      ProcedureReturn 4
+    Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8_SNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R8G8_SNORM,#VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT,#VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT
+      ProcedureReturn avkTiledColorTexelBytes(format)
   EndSelect
   ProcedureReturn 0
 EndProcedure

@@ -1,0 +1,50 @@
+; Instance colors from A2B10G10R10_UNORM_PACK32, with half-float positions.
+; The packed fields sit in one 32-bit word, so the vertex fetch must unpack
+; them itself; every other vertex format here is read a component at a time.
+XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
+#VIP_SCALAR_TRANSLATION = 1
+#VIP_FLOAT16 = 1
+#VIP_PACKED_BYTES = 2
+#VIP_PACKED_POSITION_FORMAT = #VK_FORMAT_R16G16B16A16_SFLOAT
+#VIP_PACKED_COLOR_FORMAT = #VK_FORMAT_A2B10G10R10_UNORM_PACK32
+#VIP_PACKED_X_FORMAT = #VK_FORMAT_R16_SFLOAT
+#VIP_PACKED_Y_FORMAT = #VK_FORMAT_R16G16_SFLOAT
+; The packed color needs a 32-bit aligned address in both instances.
+#VIP_VERTEX_STRIDE_UNITS = 5
+#VIP_INSTANCE_STRIDE_UNITS = 12
+#VIP_BIND_OFFSET_UNITS = 1
+#VIP_Y_OFFSET_UNITS = 7
+#VIP_PACKED_FIRST_PIXEL = $FFBF2040
+#VIP_PACKED_SECOND_PIXEL = $AA309F60
+
+Procedure vipFillHalfVertices(base.i)
+  Protected i.i, addr.i
+  For i = 0 To 2
+    addr = base + 4 + i * 10
+    PokeW(addr + 4, $3C00) : PokeW(addr + 6, $3C00) ; Z and W = 1
+    Select i
+      Case 0 : PokeW(addr, $B800) : PokeW(addr + 2, $B800) ; (-0.5,-0.5)
+      Case 1 : PokeW(addr, $3800) : PokeW(addr + 2, $B800) ; ( 0.5,-0.5)
+      Case 2 : PokeW(addr, 0) : PokeW(addr + 2, $3800)     ; ( 0.0, 0.5)
+    EndSelect
+  Next
+EndProcedure
+
+Procedure vipFillHalfInstances(base.i)
+  Protected i.i, addr.i
+  For i = 0 To 1
+    addr = base + 2 + i * 24
+    ; Ten bits each of R, G and B from bit zero up, then two of alpha: one in
+    ; the first instance and two thirds in the second.
+    If i = 0
+      PokeL(addr + 2, 767 | (128 << 10) | (256 << 20) | (3 << 30))   ; (0.75, 0.125, 0.25)
+      PokeW(addr + 10, $B800)
+    Else
+      PokeL(addr + 2, 192 | (639 << 10) | (384 << 20) | (2 << 30))   ; (0.1875, 0.625, 0.375)
+      PokeW(addr + 10, $3800)
+    EndIf
+    PokeW(addr + 14, 0) : PokeW(addr + 16, $3733) ; Y scale about 0.45
+  Next
+EndProcedure
+
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

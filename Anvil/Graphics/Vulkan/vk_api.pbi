@@ -200,6 +200,9 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
     *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
   EndIf
+  If avkUniformTexelBytes(format) And avkNativeTiledSamplingAvailable() And AnvilVkBackendCanDraw() <> 0
+    *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT
+  EndIf
   If avkTiledTransferBytes(format)
     If avkNativeTiledSamplingAvailable()
       *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
@@ -1712,7 +1715,9 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
     Case #VK_FORMAT_B8G8R8A8_UNORM
       If avkBufUsage[b] & #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
       texelBytes = 4
-    Default : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+    Default
+      texelBytes = avkUniformTexelBytes(*ci\format)
+      If texelBytes = 0 Or avkNativeTiledSamplingAvailable() = 0 Or (avkBufUsage[b] & #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   EndSelect
   If *ci\offset < 0 Or *ci\offset >= avkBufSize[b] Or *ci\offset % #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS

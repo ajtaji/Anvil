@@ -1,6 +1,6 @@
 ; Shared body of the texture format proofs: one device, an upload and a
-; readback buffer, images in GENERAL layout and one full-target textured
-; draw. The program stores raw results for the checker on the host, which
+; readback buffer, images in GENERAL layout and one full-target draw that
+; samples an image or fetches from a texel buffer. The program stores raw results for the checker on the host, which
 ; decodes and encodes every format by itself.
 EnableFloatingPoint
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
@@ -27,7 +27,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VFP_DATA_END = $06A00000
 #VFP_HEAP = $06A00000
 #VFP_HEAP_BYTES = $01000000
-#VFP_STAGE_BYTES = 65536
+#VFP_STAGE_BYTES = 262144
 #VFP_GUARD = 64          ; bytes before and after a readback's texels
 #VFP_ROW_EXTRA = 3       ; unused texels at the end of each buffer row
 #VFP_SENTINEL = $2A59D7ED
@@ -75,7 +75,74 @@ vfpFragmentCode:
   Data.l $00000007,$00000010,$0000000B,$0004003D,$00000004,$00000011,$0000000C,$00050057
   Data.l $00000005,$00000012,$00000010,$00000011,$0003003E,$0000000D,$00000012,$000100FD
   Data.l $00010038
+vfpPositionCode:
+  Data.l $07230203,$00010000,$00000000,$00000017,$00000000,$00020011,$00000001,$0003000E
+  Data.l $00000000,$00000001,$0007000F,$00000000,$00000001,$6E69616D,$00000000,$00000002
+  Data.l $00000003,$00050048,$00000009,$00000000,$0000000B,$00000000,$00030047,$00000009
+  Data.l $00000002,$00040047,$00000002,$0000001E,$00000000,$00020013,$00000004,$00030021
+  Data.l $00000005,$00000004,$00030016,$00000006,$00000020,$00040017,$00000007,$00000006
+  Data.l $00000002,$00040017,$00000008,$00000006,$00000004,$0003001E,$00000009,$00000008
+  Data.l $00040020,$0000000A,$00000003,$00000009,$00040020,$0000000B,$00000001,$00000007
+  Data.l $00040020,$0000000C,$00000003,$00000008,$00040015,$0000000D,$00000020,$00000001
+  Data.l $0004002B,$0000000D,$0000000E,$00000000,$0004002B,$00000006,$0000000F,$00000000
+  Data.l $0004002B,$00000006,$00000010,$3F800000,$0004003B,$0000000B,$00000002,$00000001
+  Data.l $0004003B,$0000000A,$00000003,$00000003,$00050036,$00000004,$00000001,$00000000
+  Data.l $00000005,$000200F8,$00000011,$0004003D,$00000007,$00000012,$00000002,$00050051
+  Data.l $00000006,$00000013,$00000012,$00000000,$00050051,$00000006,$00000014,$00000012
+  Data.l $00000001,$00070050,$00000008,$00000015,$00000013,$00000014,$0000000F,$00000010
+  Data.l $00050041,$0000000C,$00000016,$00000003,$0000000E,$0003003E,$00000016,$00000015
+  Data.l $000100FD,$00010038
+; int(FragCoord.x) + 64 * int(FragCoord.y) names the texel: from a
+; samplerBuffer and from a textureBuffer.
+vfpSamplerBufferCode:
+  Data.l $07230203,$00010000,$00000000,$0000001F,$00000000,$00020011,$00000001,$00020011
+  Data.l $0000002E,$0003000E,$00000000,$00000001,$0007000F,$00000004,$00000001,$6E69616D
+  Data.l $00000000,$00000002,$00000003,$00030010,$00000001,$00000007,$00040047,$00000002
+  Data.l $0000000B,$0000000F,$00040047,$00000003,$0000001E,$00000000,$00040047,$00000004
+  Data.l $00000022,$00000000,$00040047,$00000004,$00000021,$00000000,$00020013,$00000005
+  Data.l $00030021,$00000006,$00000005,$00030016,$00000007,$00000020,$00040017,$00000008
+  Data.l $00000007,$00000002,$00040017,$00000009,$00000007,$00000004,$00040015,$0000000A
+  Data.l $00000020,$00000001,$00090019,$0000000B,$00000007,$00000005,$00000000,$00000000
+  Data.l $00000000,$00000001,$00000000,$0003001B,$00000013,$0000000B,$00040020,$0000000C
+  Data.l $00000000,$00000013,$00040020,$0000000D,$00000001,$00000009,$00040020,$0000000E
+  Data.l $00000003,$00000009,$0004002B,$00000007,$0000000F,$3F800000,$0004002B,$00000007
+  Data.l $00000010,$42800000,$0004002B,$00000007,$00000011,$42000000,$0005002C,$00000008
+  Data.l $00000012,$0000000F,$00000010,$0004003B,$0000000C,$00000004,$00000000,$0004003B
+  Data.l $0000000D,$00000002,$00000001,$0004003B,$0000000E,$00000003,$00000003,$00050036
+  Data.l $00000005,$00000001,$00000000,$00000006,$000200F8,$00000014,$0004003D,$00000009
+  Data.l $00000015,$00000002,$00050051,$00000007,$00000016,$00000015,$00000000,$00050051
+  Data.l $00000007,$00000017,$00000015,$00000001,$00050050,$00000008,$00000018,$00000016
+  Data.l $00000017,$00050094,$00000007,$00000019,$00000018,$00000012,$00050083,$00000007
+  Data.l $0000001A,$00000019,$00000011,$0004006E,$0000000A,$0000001B,$0000001A,$0004003D
+  Data.l $00000013,$0000001C,$00000004,$00040064,$0000000B,$0000001E,$0000001C,$0005005F
+  Data.l $00000009,$0000001D,$0000001E,$0000001B,$0003003E,$00000003,$0000001D,$000100FD
+  Data.l $00010038
+vfpTextureBufferCode:
+  Data.l $07230203,$00010000,$00000000,$0000001D,$00000000,$00020011,$00000001,$00020011
+  Data.l $0000002E,$0003000E,$00000000,$00000001,$0007000F,$00000004,$00000001,$6E69616D
+  Data.l $00000000,$00000002,$00000003,$00030010,$00000001,$00000007,$00040047,$00000002
+  Data.l $0000000B,$0000000F,$00040047,$00000003,$0000001E,$00000000,$00040047,$00000004
+  Data.l $00000022,$00000000,$00040047,$00000004,$00000021,$00000000,$00020013,$00000005
+  Data.l $00030021,$00000006,$00000005,$00030016,$00000007,$00000020,$00040017,$00000008
+  Data.l $00000007,$00000002,$00040017,$00000009,$00000007,$00000004,$00040015,$0000000A
+  Data.l $00000020,$00000001,$00090019,$0000000B,$00000007,$00000005,$00000000,$00000000
+  Data.l $00000000,$00000001,$00000000,$00040020,$0000000C,$00000000,$0000000B,$00040020
+  Data.l $0000000D,$00000001,$00000009,$00040020,$0000000E,$00000003,$00000009,$0004002B
+  Data.l $00000007,$0000000F,$3F800000,$0004002B,$00000007,$00000010,$42800000,$0004002B
+  Data.l $00000007,$00000011,$42000000,$0005002C,$00000008,$00000012,$0000000F,$00000010
+  Data.l $0004003B,$0000000C,$00000004,$00000000,$0004003B,$0000000D,$00000002,$00000001
+  Data.l $0004003B,$0000000E,$00000003,$00000003,$00050036,$00000005,$00000001,$00000000
+  Data.l $00000006,$000200F8,$00000013,$0004003D,$00000009,$00000014,$00000002,$00050051
+  Data.l $00000007,$00000015,$00000014,$00000000,$00050051,$00000007,$00000016,$00000014
+  Data.l $00000001,$00050050,$00000008,$00000017,$00000015,$00000016,$00050094,$00000007
+  Data.l $00000018,$00000017,$00000012,$00050083,$00000007,$00000019,$00000018,$00000011
+  Data.l $0004006E,$0000000A,$0000001A,$00000019,$0004003D,$0000000B,$0000001B,$00000004
+  Data.l $0005005F,$00000009,$0000001C,$0000001B,$0000001A,$0003003E,$00000003,$0000001C
+  Data.l $000100FD,$00010038
 EndDataSection
+#VFP_POSITION_BYTES = 488
+#VFP_SAMPLER_BUFFER_BYTES = 676
+#VFP_TEXTURE_BUFFER_BYTES = 648
 #VFP_VERTEX_BYTES = 620
 #VFP_FRAGMENT_BYTES = 452
 
@@ -234,14 +301,61 @@ Procedure.i vfpFetch(tag.i,image.i,layout.i,format.i,level.i,w.i,h.i,value.i)
   ProcedureReturn 0
 EndProcedure
 
+; Floats keep a bounded exponent, so a filtered value can be checked against
+; its neighbours. The first row holds the edges of the range.
+Procedure.i halfBits(x.i,y.i)
+  If y=0
+    Select x & 7
+      Case 0 : ProcedureReturn 0
+      Case 1 : ProcedureReturn $0001     ; the smallest subnormal
+      Case 2 : ProcedureReturn $83FF     ; the largest negative subnormal
+      Case 3 : ProcedureReturn $7BFF     ; 65504
+      Case 4 : ProcedureReturn $FC00     ; minus infinity
+      Case 5 : ProcedureReturn $3C00
+    EndSelect
+  EndIf
+  ProcedureReturn ((vfpRandom() & 1)<<15) | ((9+(vfpRandom() & 15))<<10) | (vfpRandom() & 1023)
+EndProcedure
+
+Procedure.i floatBits()
+  ProcedureReturn ((vfpRandom() & 1)<<31) | ((118+(vfpRandom() & 15))<<23) | ((vfpRandom() & 127)<<16) | vfpRandom()
+EndProcedure
+
+Procedure fillTexels(format.i,w.i,h.i)
+  Define x.i,y.i,k.i,bytes.i=avkImageTexelBytes(format),pitch.i=vfpRowBytes(format,w),base.i=vfpUploadBase+#VFP_GUARD,texel.i
+  For k=0 To pitch*h-4 Step 4 : PokeL(base+k,$EEEEEEEE) : Next
+  For y=0 To h-1
+    For x=0 To w-1
+      texel=base+y*pitch+x*bytes
+      Select format
+        Case #VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
+          For k=0 To bytes-2 Step 2 : PokeU(texel+k,halfBits(x+k,y)) : Next
+        Case #VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT
+          For k=0 To bytes-4 Step 4 : PokeL(texel+k,floatBits()) : Next
+        Default
+          For k=0 To bytes-1 : PokeA(texel+k,vfpRandom() & 255) : Next
+      EndSelect
+    Next
+  Next
+  ; Every code of the most negative value, zero and one appears once.
+  If format=#VK_FORMAT_R8G8B8A8_SNORM Or format=#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : PokeL(base,$7F008180) : EndIf
+EndProcedure
+
 Global vfpSetLayout.i,vfpSet.i,vfpLayout.i,vfpVs.i,vfpFs.i,vfpNearest.i,vfpLinear.i
 
-; What every textured draw shares: descriptors, layout, shaders, samplers
-; and a triangle whose texture coordinates run from 0 to 1 over the target.
-Procedure.i vfpDrawOpen()
+Procedure.i vfpShader(code.i,bytes.i,*module)
+  Define sm.VkShaderModuleCreateInfo
+  sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=code : sm\codeSize=bytes
+  ProcedureReturn vkCreateShaderModule(vfpDev,@sm,0,*module)
+EndProcedure
+
+; What every draw shares: one descriptor of the given type, its layout, the
+; shaders, two samplers for images and a triangle over the whole target whose
+; texture coordinates run from 0 to 1.
+Procedure.i vfpDrawOpen(descriptorType.i)
   Define b.VkDescriptorSetLayoutBinding,lci.VkDescriptorSetLayoutCreateInfo,ps.VkDescriptorPoolSize,pci.VkDescriptorPoolCreateInfo
-  Define ai.VkDescriptorSetAllocateInfo,pl.VkPipelineLayoutCreateInfo,sm.VkShaderModuleCreateInfo,sc.VkSamplerCreateInfo,pool.i
-  b\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : b\descriptorCount=1 : b\stageFlags=#VK_SHADER_STAGE_FRAGMENT_BIT
+  Define ai.VkDescriptorSetAllocateInfo,pl.VkPipelineLayoutCreateInfo,sc.VkSamplerCreateInfo,pool.i
+  b\descriptorType=descriptorType : b\descriptorCount=1 : b\stageFlags=#VK_SHADER_STAGE_FRAGMENT_BIT
   lci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : lci\bindingCount=1 : lci\pBindings=@b
   If vkCreateDescriptorSetLayout(vfpDev,@lci,0,@vfpSetLayout)<>0 : ProcedureReturn vfpFail(50,0) : EndIf
   ps\type=b\descriptorType : ps\descriptorCount=1
@@ -251,10 +365,12 @@ Procedure.i vfpDrawOpen()
   If vkAllocateDescriptorSets(vfpDev,@ai,@vfpSet)<>0 : ProcedureReturn vfpFail(52,0) : EndIf
   pl\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : pl\setLayoutCount=1 : pl\pSetLayouts=@vfpSetLayout
   If vkCreatePipelineLayout(vfpDev,@pl,0,@vfpLayout)<>0 : ProcedureReturn vfpFail(53,0) : EndIf
-  sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=?vfpVertexCode : sm\codeSize=#VFP_VERTEX_BYTES
-  If vkCreateShaderModule(vfpDev,@sm,0,@vfpVs)<>0 : ProcedureReturn vfpFail(54,0) : EndIf
-  sm\pCode=?vfpFragmentCode : sm\codeSize=#VFP_FRAGMENT_BYTES
-  If vkCreateShaderModule(vfpDev,@sm,0,@vfpFs)<>0 : ProcedureReturn vfpFail(55,0) : EndIf
+  If descriptorType<>#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    If vfpShader(?vfpPositionCode,#VFP_POSITION_BYTES,@vfpVs)<>0 : ProcedureReturn vfpFail(58,0) : EndIf
+    ProcedureReturn 0
+  EndIf
+  If vfpShader(?vfpVertexCode,#VFP_VERTEX_BYTES,@vfpVs)<>0 : ProcedureReturn vfpFail(54,0) : EndIf
+  If vfpShader(?vfpFragmentCode,#VFP_FRAGMENT_BYTES,@vfpFs)<>0 : ProcedureReturn vfpFail(55,0) : EndIf
   sc\sType=#VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO : sc\mipmapMode=#VK_SAMPLER_MIPMAP_MODE_NEAREST
   sc\addressModeU=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : sc\addressModeV=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : sc\addressModeW=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
   If vkCreateSampler(vfpDev,@sc,0,@vfpNearest)<>0 : ProcedureReturn vfpFail(56,0) : EndIf
@@ -263,7 +379,7 @@ Procedure.i vfpDrawOpen()
   ProcedureReturn 0
 EndProcedure
 
-; Draw the image over a cleared target of its own size and format and store
+; Draw the image, or without a sampler the buffer view, over a cleared target of its own size and format and store
 ; the target. A nonzero source factor turns blending on with the constants
 ; 0.25, 0.5, 0.75 and 1. A second color clears an inner rectangle after it.
 Procedure.i vfpDraw(tag.i,texture.i,texFormat.i,sampler.i,targetFormat.i,w.i,h.i,srcFactor.i,dstFactor.i,mask.i,*clear,*second,value.i)
@@ -281,11 +397,15 @@ Procedure.i vfpDraw(tag.i,texture.i,texFormat.i,sampler.i,targetFormat.i,w.i,h.i
   iv\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : iv\subresourceRange\levelCount=1 : iv\subresourceRange\layerCount=1
   iv\image=target : iv\format=targetFormat
   rc=vkCreateImageView(vfpDev,@iv,0,@view) : If rc : ProcedureReturn vfpFail(60,rc) : EndIf
-  iv\image=texture : iv\format=texFormat
-  rc=vkCreateImageView(vfpDev,@iv,0,@texView) : If rc : ProcedureReturn vfpFail(61,rc) : EndIf
-  di\sampler=sampler : di\imageView=texView : di\imageLayout=#VK_IMAGE_LAYOUT_GENERAL
   wr\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : wr\dstSet=vfpSet : wr\descriptorCount=1
-  wr\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : wr\pImageInfo=@di
+  If sampler
+    iv\image=texture : iv\format=texFormat
+    rc=vkCreateImageView(vfpDev,@iv,0,@texView) : If rc : ProcedureReturn vfpFail(61,rc) : EndIf
+    di\sampler=sampler : di\imageView=texView : di\imageLayout=#VK_IMAGE_LAYOUT_GENERAL
+    wr\descriptorType=#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : wr\pImageInfo=@di
+  Else
+    wr\descriptorType=#VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER : wr\pTexelBufferView=@texture
+  EndIf
   vkUpdateDescriptorSets(vfpDev,1,@wr,0,0)
   at\format=targetFormat : at\samples=#VK_SAMPLE_COUNT_1_BIT : at\loadOp=#VK_ATTACHMENT_LOAD_OP_CLEAR : at\storeOp=#VK_ATTACHMENT_STORE_OP_STORE
   at\stencilLoadOp=#VK_ATTACHMENT_LOAD_OP_DONT_CARE : at\stencilStoreOp=#VK_ATTACHMENT_STORE_OP_DONT_CARE
@@ -302,7 +422,8 @@ Procedure.i vfpDraw(tag.i,texture.i,texFormat.i,sampler.i,targetFormat.i,w.i,h.i
   bind\stride=16
   attrs[0]\format=#VK_FORMAT_R32G32_SFLOAT : attrs[1]\location=1 : attrs[1]\format=#VK_FORMAT_R32G32_SFLOAT : attrs[1]\offset=8
   vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind
-  vi\vertexAttributeDescriptionCount=2 : vi\pVertexAttributeDescriptions=@attrs[0]
+  vi\vertexAttributeDescriptionCount=2 : If sampler=0 : vi\vertexAttributeDescriptionCount=1 : EndIf
+  vi\pVertexAttributeDescriptions=@attrs[0]
   ia\sType=#VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO : ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
   PokeL(@vp\width,GraphicsF32RatioBits(w,1)) : PokeL(@vp\height,GraphicsF32RatioBits(h,1)) : PokeL(@vp\maxDepth,$3F800000)
   sc\extent\width=w : sc\extent\height=h
@@ -342,7 +463,8 @@ Procedure.i vfpDraw(tag.i,texture.i,texFormat.i,sampler.i,targetFormat.i,w.i,h.i
   rc=vfpFinish(66) : If rc : ProcedureReturn rc : EndIf
   rc=vfpFetch(tag,target,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,targetFormat,0,w,h,value) : If rc : ProcedureReturn rc : EndIf
   vkDestroyPipeline(vfpDev,pipe,0) : vkDestroyFramebuffer(vfpDev,fb,0) : vkDestroyRenderPass(vfpDev,pass,0)
-  vkDestroyImageView(vfpDev,texView,0) : vkDestroyImageView(vfpDev,view,0)
+  If texView : vkDestroyImageView(vfpDev,texView,0) : EndIf
+  vkDestroyImageView(vfpDev,view,0)
   vfpDrop(target,memory)
   ProcedureReturn 0
 EndProcedure

@@ -43,7 +43,8 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_VK_MAX_BUFFERS = 8
 #ANVIL_VK_MAX_BUFFER_VIEWS = 32
 #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS = 65536
-#ANVIL_VK_TEXEL_BUFFER_ALIGNMENT = 4
+; The texture unit takes the first texel's address in units of 64 bytes.
+#ANVIL_VK_TEXEL_BUFFER_ALIGNMENT = 64
 
 Structure AnvilVkBufferView
   generation.i

@@ -840,11 +840,13 @@ Procedure.i avk42EmitSample(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *
   Protected k.i
   Protected rc.i
   Protected coord.i = *n\operand1
+  ; A texel buffer is fetched by one integer; an image takes S and T.
+  Protected fetch.i = Bool(*n\kind = #ANVIL_IR_OP_IMAGE_FETCH)
   If avk42Count[coord] = 0
     rc = avk42EmitConstant(*m, coord)
     If rc <> 0 : ProcedureReturn rc : EndIf
   EndIf
-  If avk42Count[coord] <> 2 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, coord, *n\sourceOpcode, 5) : EndIf
+  If avk42Count[coord] <> 2 - fetch : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, coord, *n\sourceOpcode, 5) : EndIf
   If *t\textureStateAddress <= 0 Or *t\textureStateAddress > $FFFFFFFF Or (*t\textureStateAddress & 31) <> 0
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *n\sourceId, *n\sourceOpcode, 5)
   EndIf
@@ -859,8 +861,12 @@ Procedure.i avk42EmitSample(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *
     If *r\samplerStateWord < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD, 4) : EndIf
     If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_WRTMUC, 0, 0) : EndIf
     If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD, 4) : EndIf
-  rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUT, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[(coord * 4) + 1], 0)
-  If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUS, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[coord * 4], 0) : EndIf
+  If fetch
+    rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUSF, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[coord * 4], 0)
+  Else
+    rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUT, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[(coord * 4) + 1], 0)
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TMUS, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[coord * 4], 0) : EndIf
+  EndIf
   If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_THRSW, 0, 0) : EndIf
   If rc = 0 : rc = V3dQpuNop() : EndIf : If rc = 0 : rc = V3dQpuNop() : EndIf
   first = 0
@@ -1120,7 +1126,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   While i < *m\nodeCount
     *n = avkIrNodeAt(*m, i)
     If *n\sourceId > 0 And avk42Live[*n\sourceId] <> 0
-      If *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : avk42HasSample = 1 : liveSamples = liveSamples + 1 : EndIf
+      If *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD Or *n\kind = #ANVIL_IR_OP_IMAGE_FETCH : avk42HasSample = 1 : liveSamples = liveSamples + 1 : EndIf
       If *n\kind = #ANVIL_IR_OP_LOAD
         dynamicVariable = 0 : dynamicMember = -1
         If avk42PointerSelection(*m, *n\operand0, @dynamicVariable, @dynamicMember) <> 0
@@ -1225,7 +1231,9 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
       rc=avk42EmitSin(*m,*n)
     ElseIf *n\kind = #ANVIL_IR_OP_DOT
       rc = avk42EmitDot(*m, *n)
-    ElseIf *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD
+    ElseIf *n\kind = #ANVIL_IR_OP_IMAGE
+      rc = 0                ; the descriptor itself, no register holds it
+    ElseIf *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD Or *n\kind = #ANVIL_IR_OP_IMAGE_FETCH
       rc = avk42EmitSample(*m, *t, *n, *r)
     ElseIf *n\kind = #ANVIL_IR_OP_STORE
       If avk42StoreNode >= 0 : rc = avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\operand0, *n\sourceOpcode, 5) : Else : avk42StoreNode = i : rc = 0 : EndIf

@@ -1,0 +1,9 @@
+R8G8B8A8_SNORM: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108
+A8B8G8R8_SNORM_PACK32: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108
+A2B10G10R10_UNORM_PACK32: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3108, blit into 777
+R16_SFLOAT: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3080, blit into 777
+R16G16_SFLOAT: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 3050, blit into 777
+R16G16B16A16_SFLOAT: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear 2048, filtered draw 2998, blit into 777
+R32G32_SFLOAT: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear refused 1, blit into 777
+R32G32B32A32_SFLOAT: features 1, raw 777, nearest 777, clear 957, draw 3108, mip 180, linear refused 1, blit into 777
+Pi 4 Vulkan wide color formats PASS

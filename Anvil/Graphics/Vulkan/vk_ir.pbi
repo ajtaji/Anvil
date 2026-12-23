@@ -194,6 +194,12 @@ EndProcedure
 #ANVIL_IR_SPV_LOGICAL_EQUAL = 164
 #ANVIL_IR_OP_LOGICAL_NOT_EQUAL = 29
 #ANVIL_IR_SPV_LOGICAL_NOT_EQUAL = 165
+#ANVIL_IR_OP_IMAGE = 30          ; the image inside a loaded sampled image
+#ANVIL_IR_SPV_IMAGE = 100
+#ANVIL_IR_OP_IMAGE_FETCH = 31    ; one texel of a buffer by its index
+#ANVIL_IR_SPV_IMAGE_FETCH = 95
+#ANVIL_IR_DIM_2D = 1
+#ANVIL_IR_DIM_BUFFER = 5
 #ANVIL_IR_SPV_CONVERT_F_TO_S = 110
 #ANVIL_IR_SPV_CONVERT_F_TO_U = 109
 #ANVIL_IR_SPV_CONVERT_S_TO_F = 111
@@ -535,6 +541,8 @@ Procedure.i avkIrExpectedNodeOpcode(kind.i)
   If kind = #ANVIL_IR_OP_ACCESS_CHAIN : ProcedureReturn #ANVIL_IR_SPV_ACCESS_CHAIN : EndIf
   If kind = #ANVIL_IR_OP_COMPOSITE_EXTRACT : ProcedureReturn #ANVIL_IR_SPV_COMPOSITE_EXTRACT : EndIf
   If kind = #ANVIL_IR_OP_COMPOSITE_CONSTRUCT : ProcedureReturn #ANVIL_IR_SPV_COMPOSITE_CONSTRUCT : EndIf
+  If kind = #ANVIL_IR_OP_IMAGE : ProcedureReturn #ANVIL_IR_SPV_IMAGE : EndIf
+  If kind = #ANVIL_IR_OP_IMAGE_FETCH : ProcedureReturn #ANVIL_IR_SPV_IMAGE_FETCH : EndIf
   If kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : ProcedureReturn #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD : EndIf
   If kind = #ANVIL_IR_OP_STORE : ProcedureReturn #ANVIL_IR_SPV_STORE : EndIf
   If kind = #ANVIL_IR_OP_RETURN : ProcedureReturn #ANVIL_IR_SPV_RETURN : EndIf
@@ -903,7 +911,7 @@ Procedure.i avkIrCheckTypes(*m.AvkIrModule)
     ElseIf *t\kind = #ANVIL_IR_TYPE_IMAGE
       *u = avkIrFindType(*m, *t\componentType)
       If *u = 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_UNDEFINED, *t\componentType, *t\sourceOpcode, i) : EndIf
-      If *u\kind <> #ANVIL_IR_TYPE_FLOAT Or *u\width <> 32 Or *t\imageDim <> 1 Or *t\imageDepth <> 0 Or *t\imageArrayed <> 0 Or *t\imageMultisampled <> 0 Or *t\imageSampled <> 1 Or *t\imageFormat <> 0
+      If *u\kind <> #ANVIL_IR_TYPE_FLOAT Or *u\width <> 32 Or (*t\imageDim <> #ANVIL_IR_DIM_2D And *t\imageDim <> #ANVIL_IR_DIM_BUFFER) Or *t\imageDepth <> 0 Or *t\imageArrayed <> 0 Or *t\imageMultisampled <> 0 Or *t\imageSampled <> 1 Or *t\imageFormat <> 0
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i)
       EndIf
     ElseIf *t\kind = #ANVIL_IR_TYPE_SAMPLED_IMAGE
@@ -1292,6 +1300,24 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
       EndIf
       If *t\componentType <> avkIrValueType(*m, *n\operand1)
+        ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
+      EndIf
+    ElseIf *n\kind = #ANVIL_IR_OP_IMAGE
+      If *n\sourceId = 0 Or *n\operandCount <> 1 Or *n\literalCount <> 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i) : EndIf
+      *t = avkIrFindType(*m, avkIrValueType(*m, *n\operand0))
+      If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_SAMPLED_IMAGE Or *t\componentType <> *n\resultType : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand0, *n\sourceOpcode, i) : EndIf
+      *baseNode = avkIrFindNode(*m, *n\operand0)
+      If *baseNode = 0 Or *baseNode\kind <> #ANVIL_IR_OP_LOAD : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand0, *n\sourceOpcode, i) : EndIf
+    ElseIf *n\kind = #ANVIL_IR_OP_IMAGE_FETCH
+      If *n\sourceId = 0 Or *n\operandCount <> 2 Or *n\literalCount <> 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i) : EndIf
+      *t = avkIrFindType(*m, avkIrValueType(*m, *n\operand0))
+      If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_IMAGE Or *t\imageDim <> #ANVIL_IR_DIM_BUFFER : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand0, *n\sourceOpcode, i) : EndIf
+      *baseNode = avkIrFindNode(*m, *n\operand0)
+      If *baseNode <> 0 And *baseNode\kind = #ANVIL_IR_OP_IMAGE : *baseNode = avkIrFindNode(*m, *baseNode\operand0) : EndIf
+      If *baseNode = 0 Or *baseNode\kind <> #ANVIL_IR_OP_LOAD : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\operand0, *n\sourceOpcode, i) : EndIf
+      *v = avkIrFindVariable(*m, *baseNode\operand0)
+      If *v = 0 Or *v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM_CONSTANT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_STORAGE, *baseNode\operand0, *n\sourceOpcode, i) : EndIf
+      If avkIrNumericLanes(*m, avkIrValueType(*m, *n\operand1), #ANVIL_IR_TYPE_INT) <> 1 Or avkIrFloatLanes(*m, *n\resultType) <> 4
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *n\sourceId, *n\sourceOpcode, i)
       EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD

@@ -32,7 +32,7 @@ Procedure.i prove()
   color[0]=$3F400000 : color[1]=$3E800000 : color[2]=$3F000000 : color[3]=$3F400000    ; 0.75, 0.25, 0.5, 0.75
   second[0]=$3E000000 : second[1]=$3F600000 : second[2]=$3EC00000 : second[3]=$3F800000 ; 0.125, 0.875, 0.375, 1
   rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
-  rc=vfpDrawOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen(#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) : If rc : ProcedureReturn rc : EndIf
   rc=vfpImage(#VK_FORMAT_R32G32B32A32_SFLOAT,#W,#H,1,usage,@floats,@memory) : If rc : ProcedureReturn rc : EndIf
   For i=0 To #H*(#W+#VFP_ROW_EXTRA)*4-1
     PokeL(vfpUploadBase+#VFP_GUARD+4*i,colorFloat(i+(i>>5)))

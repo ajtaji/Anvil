@@ -1,0 +1,8 @@
+R8_UNORM: draw and clear 777, mask 777, source over 777, destination alpha and constants 777
+R8G8_UNORM: draw and clear 1554, mask 1554, source over 1554, destination alpha and constants 1554
+R5G6B5_UNORM_PACK16: draw and clear 2331, mask 2331, source over 2331, destination alpha and constants 2331
+A2B10G10R10_UNORM_PACK32: draw and clear 3108, mask 3108, source over 3108, destination alpha and constants 3108
+R16_SFLOAT: draw and clear 777, mask 777, source over 777, destination alpha and constants 777
+R16G16_SFLOAT: draw and clear 1554, mask 1554, source over 1554, destination alpha and constants 1554
+R16G16B16A16_SFLOAT: draw and clear 3108, mask 3108, source over 3108, destination alpha and constants 3108
+Pi 4 Vulkan native color targets PASS

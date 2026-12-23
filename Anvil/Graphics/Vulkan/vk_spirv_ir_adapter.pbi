@@ -1001,6 +1001,8 @@ Procedure.i avkSpvIrNodeKind(op.i)
   If op = #SpvOpAccessChain : ProcedureReturn #ANVIL_IR_OP_ACCESS_CHAIN : EndIf
   If op = #SpvOpCompositeExtract : ProcedureReturn #ANVIL_IR_OP_COMPOSITE_EXTRACT : EndIf
   If op = #SpvOpCompositeConstruct : ProcedureReturn #ANVIL_IR_OP_COMPOSITE_CONSTRUCT : EndIf
+  If op = #SpvOpImage : ProcedureReturn #ANVIL_IR_OP_IMAGE : EndIf
+  If op = #SpvOpImageFetch : ProcedureReturn #ANVIL_IR_OP_IMAGE_FETCH : EndIf
   If op = #SpvOpImageSampleImplicitLod : ProcedureReturn #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD : EndIf
   If op = #SpvOpStore : ProcedureReturn #ANVIL_IR_OP_STORE : EndIf
   If op = #SpvOpReturn : ProcedureReturn #ANVIL_IR_OP_RETURN : EndIf

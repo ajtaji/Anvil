@@ -1,5 +1,6 @@
-; Eight wider color formats through upload, readback, clear, nearest and
-; linear source blits, destination blits, a lower mip and a textured draw.
+; Color formats of the shared texel table through upload, readback, clear, nearest and
+; linear source blits, destination blits, a lower mip and a textured draw:
+; the eight wider ones, or with #WCP_PACKED the ten byte and packed ones.
 ; vulkanWideColorProofCheck.py judges the stored bytes.
 XIncludeFile "vulkanFormatProofBody.pbi"
 
@@ -8,48 +9,13 @@ XIncludeFile "vulkanFormatProofBody.pbi"
 #TAG_FEATURES = 1 : #TAG_SOURCE = 2 : #TAG_RAW = 3 : #TAG_NEAREST = 4 : #TAG_LINEAR = 5 : #TAG_CLEAR = 6
 #TAG_DRAW = 7 : #TAG_FLOATS = 8 : #TAG_PACKED = 9 : #TAG_REFUSED = 10 : #TAG_MIP = 11 : #TAG_FILTERED = 12
 
-Global Dim wide.i[8]
+CompilerIf Defined(WCP_PACKED, #PB_Constant)
+  #FORMATS = 10
+CompilerElse
+  #FORMATS = 8
+CompilerEndIf
+Global Dim wide.i[#FORMATS]
 Global Dim color.l[4]
-
-; Floats keep a bounded exponent, so a filtered value can be checked against
-; its neighbours. The first row holds the edges of the range.
-Procedure.i halfBits(x.i,y.i)
-  If y=0
-    Select x & 7
-      Case 0 : ProcedureReturn 0
-      Case 1 : ProcedureReturn $0001     ; the smallest subnormal
-      Case 2 : ProcedureReturn $83FF     ; the largest negative subnormal
-      Case 3 : ProcedureReturn $7BFF     ; 65504
-      Case 4 : ProcedureReturn $FC00     ; minus infinity
-      Case 5 : ProcedureReturn $3C00
-    EndSelect
-  EndIf
-  ProcedureReturn ((vfpRandom() & 1)<<15) | ((9+(vfpRandom() & 15))<<10) | (vfpRandom() & 1023)
-EndProcedure
-
-Procedure.i floatBits()
-  ProcedureReturn ((vfpRandom() & 1)<<31) | ((118+(vfpRandom() & 15))<<23) | ((vfpRandom() & 127)<<16) | vfpRandom()
-EndProcedure
-
-Procedure fillTexels(format.i,w.i,h.i)
-  Define x.i,y.i,k.i,bytes.i=avkImageTexelBytes(format),pitch.i=vfpRowBytes(format,w),base.i=vfpUploadBase+#VFP_GUARD,texel.i
-  For k=0 To pitch*h-4 Step 4 : PokeL(base+k,$EEEEEEEE) : Next
-  For y=0 To h-1
-    For x=0 To w-1
-      texel=base+y*pitch+x*bytes
-      Select format
-        Case #VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
-          For k=0 To bytes-2 Step 2 : PokeU(texel+k,halfBits(x+k,y)) : Next
-        Case #VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT
-          For k=0 To bytes-4 Step 4 : PokeL(texel+k,floatBits()) : Next
-        Default
-          PokeL(texel,vfpRandom() | (vfpRandom()<<16))
-      EndSelect
-    Next
-  Next
-  ; Every code of the most negative value, zero and one appears once.
-  If format=#VK_FORMAT_R8G8B8A8_SNORM Or format=#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : PokeL(base,$7F008180) : EndIf
-EndProcedure
 
 ; Values around every rounding and clamping edge of the packed formats.
 Procedure.i edgeFloat(n.i)
@@ -116,14 +82,20 @@ EndProcedure
 
 Procedure.i prove()
   Define i.i,k.i,rc.i,floats.i,memory.i,count.i,usage.i=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  CompilerIf Defined(WCP_PACKED, #PB_Constant)
+  wide[0]=#VK_FORMAT_R8_UNORM : wide[1]=#VK_FORMAT_R8_SNORM : wide[2]=#VK_FORMAT_R8G8_UNORM : wide[3]=#VK_FORMAT_R8G8_SNORM
+  wide[4]=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 : wide[5]=#VK_FORMAT_R5G6B5_UNORM_PACK16 : wide[6]=#VK_FORMAT_A1R5G5B5_UNORM_PACK16
+  wide[7]=#VK_FORMAT_R8G8B8A8_SRGB : wide[8]=#VK_FORMAT_B8G8R8A8_SRGB : wide[9]=#VK_FORMAT_A8B8G8R8_SRGB_PACK32
+  CompilerElse
   wide[0]=#VK_FORMAT_R8G8B8A8_SNORM : wide[1]=#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : wide[2]=#VK_FORMAT_A2B10G10R10_UNORM_PACK32
   wide[3]=#VK_FORMAT_R16_SFLOAT : wide[4]=#VK_FORMAT_R16G16_SFLOAT : wide[5]=#VK_FORMAT_R16G16B16A16_SFLOAT
   wide[6]=#VK_FORMAT_R32G32_SFLOAT : wide[7]=#VK_FORMAT_R32G32B32A32_SFLOAT
+  CompilerEndIf
   color[0]=$3F400000 : color[1]=$BE800000 : color[2]=$3FC00000 : color[3]=$3F000000   ; 0.75, -0.25, 1.5, 0.5
   rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
-  rc=vfpDrawOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen(#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) : If rc : ProcedureReturn rc : EndIf
   rc=vfpImage(#VK_FORMAT_R32G32B32A32_SFLOAT,#W,#H,1,usage,@floats,@memory) : If rc : ProcedureReturn rc : EndIf
-  For i=0 To 7
+  For i=0 To #FORMATS-1
     vfpPut(8,wide[i])
     rc=sourceSide(wide[i],floats) : If rc : ProcedureReturn rc : EndIf
   Next
@@ -131,7 +103,8 @@ Procedure.i prove()
     PokeL(vfpUploadBase+#VFP_GUARD+4*i,edgeFloat(i+(i>>5)))
   Next
   rc=vfpSend(#TAG_FLOATS,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W,#H) : If rc : ProcedureReturn rc : EndIf
-  For i=2 To 7
+  For i=0 To #FORMATS-1
+    If avkTiledBlitDestination(wide[i])=0 : Continue : EndIf
     vfpPut(8,$100+wide[i])
     rc=destinationSide(wide[i],floats) : If rc : ProcedureReturn rc : EndIf
   Next

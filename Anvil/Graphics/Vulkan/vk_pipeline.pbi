@@ -103,6 +103,7 @@ Global Dim avkShUniformBinding.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSample.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSampleSet.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSampleBinding.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+Global Dim avkShSampleType.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]     ; the VkDescriptorType behind it
 Global Dim avkShSampleCoord.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShUsesVarying.a[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShInComp.i[(#ANVIL_VK_MAX_SHADER_MODULES + 1) * #ANVIL_SPV_MAX_ATTRS]
@@ -272,6 +273,7 @@ Global Dim avkPipeUniformBytes.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeUniformSet.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeSampleSet.i[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeSampleBinding.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeSampleType.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeSampleCoord.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewX.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeViewY.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -369,6 +371,7 @@ Global Dim avkFlightIndexMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightUniformBuf.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightUniformMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightSampleImage.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+Global Dim avkFlightSampleBuf.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightSampleMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightSampler.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
 Global Dim avkFlightSampleView.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
@@ -407,6 +410,28 @@ Procedure.i avkResolveTexelView(view.i, deviceSlot.i, descriptorType.i)
   EndIf
   If (avkBufUsage[b] & usage) = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   ProcedureReturn s
+EndProcedure
+
+; The live texel range behind a buffer view, in the record a sampled image
+; uses. A one-dimensional texture carries its length in the width field and,
+; above 14 bits, in the height field.
+Procedure.i avkTexelBufferSnapshot(view.i, deviceSlot.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences)
+  Define s.i = avkResolveTexelView(view, deviceSlot, #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER), bytes.i, texels.i
+  If s < 1 : ProcedureReturn 0 : EndIf
+  bytes = avkUniformTexelBytes(avkBufferViews[s]\format)
+  If bytes = 0 : ProcedureReturn 0 : EndIf
+  texels = avkBufferViews[s]\bytes / bytes
+  If texels < 1 Or texels > #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS : ProcedureReturn 0 : EndIf
+  *out\base = AnvilVkBufferAddress(avkBufferViews[s]\buffer) + avkBufferViews[s]\offset
+  If *out\base = avkBufferViews[s]\offset Or *out\base % #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT : ProcedureReturn 0 : EndIf
+  *out\bytes = texels * bytes : *out\texels = texels
+  *out\cacheBase = *out\base : *out\cacheBytes = *out\bytes
+  *out\width = texels & $3FFF : *out\height = texels >> 14
+  *out\format = avkImageStorageFormat(avkBufferViews[s]\format) : *out\tiling = #VK_IMAGE_TILING_LINEAR
+  *out\layout = #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+  *out\baseMip = 0 : *out\maxMip = 0 : *out\minLod = 0 : *out\maxLod = 0 : *out\lodBias = 0 : *out\mipFilter = 0
+  If *refs : *refs\buffer = avkBufferViews[s]\buffer : EndIf
+  ProcedureReturn 1
 EndProcedure
 
 Procedure.i avkShSlot(h.i)
@@ -1214,6 +1239,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   avkShSample[slot] = 0
   avkShSampleSet[slot] = -1
   avkShSampleBinding[slot] = -1
+  avkShSampleType[slot] = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
   avkShSampleCoord[slot] = -1
   avkShUsesVarying[slot] = 0
   base = slot * #ANVIL_SPV_MAX_ATTRS
@@ -1307,9 +1333,11 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
           EndIf
         EndIf
       EndIf
-    ElseIf *n\sourceId > 0 And avkShIrLive[*n\sourceId] <> 0 And *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD
+    ElseIf *n\sourceId > 0 And avkShIrLive[*n\sourceId] <> 0 And (*n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD Or *n\kind = #ANVIL_IR_OP_IMAGE_FETCH)
       avkShSample[slot] = 1
+      If *n\kind = #ANVIL_IR_OP_IMAGE_FETCH : avkShSampleType[slot] = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER : EndIf
       *load = avkIrFindNode(*m, *n\operand0)
+      If *load <> 0 And *load\kind = #ANVIL_IR_OP_IMAGE : *load = avkIrFindNode(*m, *load\operand0) : EndIf
       If *load = 0 Or *load\kind <> #ANVIL_IR_OP_LOAD
         ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED
       EndIf
@@ -1436,6 +1464,7 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
   avkShSample[s] = AnvilVkSpirvUsesSampledImage()
   avkShSampleSet[s] = AnvilVkSpirvSampleSet()
   avkShSampleBinding[s] = AnvilVkSpirvSampleBinding()
+  avkShSampleType[s] = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
   avkShSampleCoord[s] = AnvilVkSpirvSampleCoordInput()
   base = s * #ANVIL_SPV_MAX_ATTRS
   k = 0
@@ -2483,6 +2512,8 @@ Procedure.i avkVertexEncoding(fmt.i)
       ProcedureReturn #ANVIL_VK_VERTEX_UNORM8
     Case #VK_FORMAT_B8G8R8A8_UNORM
       ProcedureReturn #ANVIL_VK_VERTEX_BGRA8_UNORM
+    Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
+      ProcedureReturn #ANVIL_VK_VERTEX_UNORM10
     Case #VK_FORMAT_R8_SNORM, #VK_FORMAT_R8G8_SNORM, #VK_FORMAT_R8G8B8A8_SNORM, #VK_FORMAT_A8B8G8R8_SNORM_PACK32
       ProcedureReturn #ANVIL_VK_VERTEX_SNORM8
     Case #VK_FORMAT_R16_UNORM, #VK_FORMAT_R16G16_UNORM, #VK_FORMAT_R16G16B16A16_UNORM
@@ -2506,6 +2537,9 @@ Procedure.i avkFormatComponents(fmt.i)
   If (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_PACKED_NORM8) <> 0
     Select fmt
       Case #VK_FORMAT_B8G8R8A8_UNORM, #VK_FORMAT_A8B8G8R8_UNORM_PACK32, #VK_FORMAT_A8B8G8R8_SNORM_PACK32 : ProcedureReturn 4
+      Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
+        ; Only the V3D 4.2 vertex fetch here unpacks the fields.
+        If avkNativeTiledSamplingAvailable() : ProcedureReturn 4 : EndIf
     EndSelect
   EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_NORM16) <> 0
@@ -3189,8 +3223,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     If avkShUniform[fs] And avkLayHasBinding(lay,avkShUniformSet[fs],avkShUniformBinding[fs],#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)=0
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The pipeline layout lacks the fragment shader's uniform descriptor.")
     EndIf
-    If avkShSample[fs] And avkLayHasBinding(lay,avkShSampleSet[fs],avkShSampleBinding[fs],#VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)=0
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The pipeline layout lacks the fragment shader's combined image sampler.")
+    If avkShSample[fs] And avkLayHasBinding(lay,avkShSampleSet[fs],avkShSampleBinding[fs],avkShSampleType[fs])=0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The pipeline layout lacks the fragment shader's combined image sampler or uniform texel buffer.")
     EndIf
 
   EndIf
@@ -3239,6 +3273,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeUsesVarying[s] = avkShUsesVarying[fs]
   avkPipeUniformBinding[s] = avkShUniformBinding[fs]
   avkPipeSampleBinding[s] = avkShSampleBinding[fs]
+  avkPipeSampleType[s] = avkShSampleType[fs]
   avkPipeUniformSet[s]=avkShUniformSet[fs] : avkPipeSampleSet[s]=avkShSampleSet[fs]
   avkPipeSampleCoord[s] = avkShSampleCoord[fs]
   avkPipeSampleMask[s] = sampleMask
@@ -3571,6 +3606,12 @@ EndProcedure
 Procedure.i AnvilVkPipelineUsesSampledImage(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeUsesSample[pipe]
+EndProcedure
+
+; The fragment shader fetches from a texel buffer instead of sampling an image.
+Procedure.i AnvilVkPipelineUsesTexelBuffer(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(avkPipeUsesSample[pipe] <> 0 And avkPipeSampleType[pipe] = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
 EndProcedure
 
 Procedure.i AnvilVkPipelineUsesVarying(pipe.i)
@@ -5644,7 +5685,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       avkFlightTargetImage[draw] = img : avkFlightTargetMem[draw] = mem
       avkFlightUniformBuf[draw] = 0 : avkFlightUniformMem[draw] = 0
       avkFlightIndexBuf[draw] = 0 : avkFlightIndexMem[draw] = 0
-      avkFlightSampleImage[draw] = 0 : avkFlightSampleMem[draw] = 0
+      avkFlightSampleImage[draw] = 0 : avkFlightSampleBuf[draw] = 0 : avkFlightSampleMem[draw] = 0
       avkFlightSampler[draw] = 0 : avkFlightSampleView[draw] = 0
       avkFlightDraw[draw]\occlusionCounter = 0
       avkFlightDraw[draw]\kind = avkRecordedDraw[slot]\kind
@@ -5742,6 +5783,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
     avkFlightIndexBuf[draw] = 0
     avkFlightIndexMem[draw] = 0
     avkFlightSampleImage[draw] = 0
+    avkFlightSampleBuf[draw] = 0
     avkFlightSampleMem[draw] = 0
     avkFlightSampler[draw] = 0
     avkFlightSampleView[draw] = 0
@@ -6000,12 +6042,14 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       simg = avkImgSlot(image)
       samp = avkSamplerSlot(sampler)
       siv = avkIvSlot(view)
-      If simg = 0 Or samp = 0 Or siv = 0
+      Define texelBuf.i = avkBufSlot(sampleRefs\buffer)
+      If texelBuf = 0 And (simg = 0 Or samp = 0 Or siv = 0)
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit could not capture every generation behind a sampled descriptor (Anvil code -20004, stale sampled dependency); nothing was submitted.")
       EndIf
       avkFlightDraw[draw]\sampledImage = @avkFlightSample[draw]
       avkFlightSampleImage[draw] = simg
       avkFlightSampleMem[draw] = avkImgMemSlot[simg]
+      If texelBuf : avkFlightSampleBuf[draw] = texelBuf : avkFlightSampleMem[draw] = avkBufMemSlot[texelBuf] : EndIf
       avkFlightSampler[draw] = samp
       avkFlightSampleView[draw] = siv
     EndIf
@@ -6069,6 +6113,11 @@ Procedure avkDrawListRetain(c.i)
       avkImgInFlight[s] = avkImgInFlight[s] + 1
       avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] + 1
     EndIf
+    s = avkFlightSampleBuf[draw]
+    If s > 0
+      avkBufInFlight[s] = avkBufInFlight[s] + 1
+      avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] + 1
+    EndIf
     s = avkFlightSampler[draw] : If s > 0 : avkSampInFlight[s] = avkSampInFlight[s] + 1 : EndIf
     s = avkFlightSampleView[draw] : If s > 0 : avkIvInFlight[s] = avkIvInFlight[s] + 1 : EndIf
     draw = draw + 1
@@ -6119,6 +6168,11 @@ Procedure avkDrawListRelease(c.i)
     s = avkFlightSampleImage[draw]
     If s > 0
       If avkImgInFlight[s] > 0 : avkImgInFlight[s] = avkImgInFlight[s] - 1 : EndIf
+      If avkMemInFlight[avkFlightSampleMem[draw]] > 0 : avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] - 1 : EndIf
+    EndIf
+    s = avkFlightSampleBuf[draw]
+    If s > 0
+      If avkBufInFlight[s] > 0 : avkBufInFlight[s] = avkBufInFlight[s] - 1 : EndIf
       If avkMemInFlight[avkFlightSampleMem[draw]] > 0 : avkMemInFlight[avkFlightSampleMem[draw]] = avkMemInFlight[avkFlightSampleMem[draw]] - 1 : EndIf
     EndIf
     s = avkFlightSampler[draw] : If s > 0 And avkSampInFlight[s] > 0 : avkSampInFlight[s] = avkSampInFlight[s] - 1 : EndIf

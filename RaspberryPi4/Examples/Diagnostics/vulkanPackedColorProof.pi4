@@ -1,0 +1,4 @@
+; The byte and packed color formats of earlier builds through the same steps
+; as the wider ones: they share the table that clears and blits encode with.
+#WCP_PACKED = 1
+XIncludeFile "vulkanWideColorProof.pi4"

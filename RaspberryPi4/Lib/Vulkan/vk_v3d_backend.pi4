@@ -1778,6 +1778,14 @@ Procedure.i avkV3dPrimitiveMode(pipe.i)
   ProcedureReturn -1
 EndProcedure
 
+; A texel buffer is plain consecutive texels from an address the texture
+; state can name, wholly inside the window the page table maps.
+Procedure.i avkV3dTexelBufferValid(*sampled.AnvilVkBackendSampledImage)
+  If *sampled\texels < 1 Or *sampled\width | (*sampled\height << 14) <> *sampled\texels Or *sampled\tiling <> #VK_IMAGE_TILING_LINEAR : ProcedureReturn 0 : EndIf
+  If (*sampled\base & 63) Or *sampled\bytes <> *sampled\texels * avkUniformTexelBytes(*sampled\format) : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkV3dCsdInside(*sampled\base, *sampled\bytes)
+EndProcedure
+
 Procedure.i avkV3dSamplerValid(*sampled.AnvilVkBackendSampledImage)
   If (*sampled\magFilter <> #VK_FILTER_NEAREST And *sampled\magFilter <> #VK_FILTER_LINEAR) Or (*sampled\minFilter <> #VK_FILTER_NEAREST And *sampled\minFilter <> #VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
   If *sampled\hasAddressModes = 0 : ProcedureReturn 1 : EndIf
@@ -1968,6 +1976,10 @@ Procedure.i avkV3dValidateClosedDraw(*d.AnvilVkBackendDraw, *first.AnvilVkBacken
   If AnvilVkPipelineUsesSampledImage(pipe) <> 0
     *sampled = *d\sampledImage
     If *sampled = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If AnvilVkPipelineUsesTexelBuffer(pipe)
+      If avkV3dTexelBufferValid(*sampled) = 0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      ProcedureReturn #VK_SUCCESS
+    EndIf
     If avkSampledImageLayout(*sampled\format,*sampled\layout)=0 Or avkV3dSamplerValid(*sampled)=0
       ProcedureReturn #ANVIL_VK_ERR_ARGS
     EndIf
@@ -2333,7 +2345,12 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
       avkFault(#ANVIL_VK_ERR_ARGS, "the Pi 4 Vulkan backend was handed a sampled pipeline without its closed sampled-image record (Anvil code -20001, missing sampled image); nothing was submitted.")
       ProcedureReturn -1
     EndIf
-    If *sampled\tiling = #VK_IMAGE_TILING_LINEAR
+    If *sampled\texels
+      If avkV3dTexelBufferValid(*sampled) = 0
+        avkV3dNative = #VK_ERROR_FEATURE_NOT_PRESENT
+        ProcedureReturn -1
+      EndIf
+    ElseIf *sampled\tiling = #VK_IMAGE_TILING_LINEAR
       If *sampled\width <> 1 Or *sampled\height <> 1 Or *sampled\pitch <> 4 Or *sampled\bytes < 4
         avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 Vulkan backend was handed a linear sampled image outside its one-texel contract (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); nothing was submitted. Larger sampled images must use the optimal UIF layout produced by vkCmdCopyBufferToImage.")
         avkV3dNative = #VK_ERROR_FEATURE_NOT_PRESENT

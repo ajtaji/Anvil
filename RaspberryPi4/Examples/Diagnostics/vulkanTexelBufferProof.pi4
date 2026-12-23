@@ -1,0 +1,62 @@
+; Uniform texel buffers: every texel of a buffer in each format fetched by a
+; fragment shader, from a view that starts inside the buffer, and one view
+; longer than the 14 bits of a texture's width.
+; vulkanTexelBufferProofCheck.py judges the stored colors.
+XIncludeFile "vulkanFormatProofBody.pbi"
+
+#W = 64
+#H = 32
+#TAG_FEATURES = 1 : #TAG_TEXELS = 2 : #TAG_FETCHED = 3
+#OFFSET = 192            ; a multiple of the reported alignment, not zero
+
+Global Dim texel.i[17]
+Global Dim color.l[4]
+Global vtbBuffer.i,vtbBase.i,vtbSampler.i,vtbTexture.i
+
+Procedure.i fetchAll(index.i,h.i,target.i)
+  Define format.i=texel[index],bytes.i=avkUniformTexelBytes(format),count.i=#W*h,i.i,rc.i,view.i
+  Define ci.VkBufferViewCreateInfo
+  fillTexels(format,#W-#VFP_ROW_EXTRA,h)          ; rows of 64 texels, the unused ones filled too
+  For i=0 To count*bytes-4 Step 4
+    If PeekL(vfpUploadBase+#VFP_GUARD+i)=$EEEEEEEE : PokeL(vfpUploadBase+#VFP_GUARD+i,0) : EndIf
+  Next
+  For i=0 To #OFFSET-4 Step 4 : PokeL(vtbBase+i,$7E7E7E7E) : PokeL(vtbBase+#OFFSET+count*bytes+i,$7E7E7E7E) : Next
+  For i=0 To count*bytes-4 Step 4 : PokeL(vtbBase+#OFFSET+i,PeekL(vfpUploadBase+#VFP_GUARD+i)) : Next
+  vfpStore(#TAG_TEXELS,format,#W,h,#W*bytes,vtbBase+#OFFSET,count*bytes,0)
+  ci\sType=#VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO : ci\buffer=vtbBuffer : ci\format=format : ci\offset=#OFFSET : ci\range=count*bytes
+  rc=vkCreateBufferView(vfpDev,@ci,0,@view) : If rc : ProcedureReturn vfpFail(100,rc) : EndIf
+  vfpFs=vtbSampler : If index & 1 : vfpFs=vtbTexture : EndIf
+  rc=vfpDraw(#TAG_FETCHED,view,format,0,target,#W,h,0,0,15,@color[0],0,format) : If rc : ProcedureReturn rc : EndIf
+  vkDestroyBufferView(vfpDev,view,0)
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Define i.i,rc.i,props.VkFormatProperties
+  texel[0]=#VK_FORMAT_R8_UNORM : texel[1]=#VK_FORMAT_R8_SNORM : texel[2]=#VK_FORMAT_R8G8_UNORM : texel[3]=#VK_FORMAT_R8G8_SNORM
+  texel[4]=#VK_FORMAT_R8G8B8A8_UNORM : texel[5]=#VK_FORMAT_R8G8B8A8_SNORM : texel[6]=#VK_FORMAT_B8G8R8A8_UNORM : texel[7]=#VK_FORMAT_A8B8G8R8_UNORM_PACK32
+  texel[8]=#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : texel[9]=#VK_FORMAT_A2B10G10R10_UNORM_PACK32 : texel[10]=#VK_FORMAT_R16_SFLOAT : texel[11]=#VK_FORMAT_R16G16_SFLOAT
+  texel[12]=#VK_FORMAT_R16G16B16A16_SFLOAT : texel[13]=#VK_FORMAT_R32_SFLOAT : texel[14]=#VK_FORMAT_R32G32_SFLOAT : texel[15]=#VK_FORMAT_R32G32B32A32_SFLOAT
+  texel[16]=#VK_FORMAT_B10G11R11_UFLOAT_PACK32
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen(#VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) : If rc : ProcedureReturn rc : EndIf
+  If vfpShader(?vfpSamplerBufferCode,#VFP_SAMPLER_BUFFER_BYTES,@vtbSampler)<>0 : ProcedureReturn vfpFail(101,0) : EndIf
+  If vfpShader(?vfpTextureBufferCode,#VFP_TEXTURE_BUFFER_BYTES,@vtbTexture)<>0 : ProcedureReturn vfpFail(102,0) : EndIf
+  If vfpBuffer(#VFP_STAGE_BYTES,#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,@vtbBuffer,@vtbBase)<>0 : ProcedureReturn vfpFail(103,0) : EndIf
+  For i=0 To 16
+    vfpPut(8,texel[i])
+    vkGetPhysicalDeviceFormatProperties(vfpPhys,texel[i],@props)
+    vfpStore(#TAG_FEATURES,texel[i],0,0,0,vfpUploadBase,0,props\bufferFeatures)
+    rc=fetchAll(i,#H,#VK_FORMAT_R16G16B16A16_SFLOAT) : If rc : ProcedureReturn rc : EndIf
+  Next
+  vfpPut(8,$100)
+  ProcedureReturn fetchAll(0,300,#VK_FORMAT_R8G8B8A8_UNORM)
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(3)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure
