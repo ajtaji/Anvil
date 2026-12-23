@@ -723,6 +723,7 @@ SETTINGS THAT SURVIVE A POWER CYCLE
                   first, so it kicks the board while nobody listens.
   wifi iovar <name>  read one 32-bit firmware variable as the radio holds
                   it now (bcn_timeout, roam_off, assoc_listen ...).
+  wifi switch <name>  join a saved network and prefer it on reboot.
   wifi scan       bring the radio up and list the stored networks that
                   are on the air now (needs BRCMFW.BIN, BRCMNV.TXT and
                   BRCMCLM.BLB on the stick).
