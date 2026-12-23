@@ -1,0 +1,12 @@
+Physical Raspberry Pi 4, signed build 586, stamp 20261223 144524.
+The host catalog signature and member SHA-256 passed verification.
+Staging, boot-stick readback and the running image matched SHA-256
+f878a4c77185bf47568dfaecacc228a6739c79ffd93a8db113e79aea7bdea7aa
+for all 7,480,976 bytes.
+The running image occupied 00200000 through 0092268F.
+The Wi-Fi monitor console answered after restart. Signed build 585,
+read back from the stick with its own SHA-256, is the rollback.
+Ten judged programs passed on the same driver source: empty fragment
+shader, flat depth range, four fragment outputs, sample mask, stage
+interface, native color targets, shader LOD bias, wide and packed
+colors, and uniform texel buffers.

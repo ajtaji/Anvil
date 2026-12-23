@@ -21,6 +21,10 @@ interpolation formula of the specification, W running from 1 to 3:
 
 No pixel was off by more than 0.56 of 255. [Result](physical-stage-interface.txt)
 
+Signed build 586 on the board contains this:
+[verification](build-586-verification.txt),
+[memory map](build-586-map.txt).
+
 The checker refused deliberately wrong expectations. Integer inputs and
 outputs between the stages are not supported yet. The upstream CTS was
 not run for this change.
