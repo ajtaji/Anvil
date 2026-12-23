@@ -279,6 +279,28 @@ Procedure.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, lo
  ProcedureReturn #ANVIL_VK_JOB_PENDING
 EndProcedure
 
+; The clear of a render pass. This controller draws into one linear B8G8R8A8
+; surface with one sample; the layout may ask for nothing else. An optimal image
+; is that same surface under avkBackendImagePlan()'s own mark.
+Procedure.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
+ If *target
+  If (*target\memoryFormat<>0 And *target\memoryFormat<>#AVK_ZEN_IMAGE_LAYOUT) Or *target\swapRedBlue<>0 Or *target\nativeFormat<>0 Or *target\samples>1 Or *target\depth<>0
+   ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT)
+  EndIf
+ EndIf
+ ProcedureReturn avkBackendSubmitClear(base,bytes,w,h,pitch,bgra,loadColor)
+EndProcedure
+
+; Several color targets, and #ANVIL_VK_CAP_COLOR_TARGET_PASS with them, are
+; not offered by avkBackendCaps(): the controller has one.
+Procedure.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
+ ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+EndProcedure
+
+Procedure.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
+ ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT)
+EndProcedure
+
 Procedure.i avkZenPollOne()
  Protected result.i
  If avkZenPending=0 : ProcedureReturn 1 : EndIf
