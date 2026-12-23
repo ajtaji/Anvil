@@ -78,6 +78,7 @@ Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC
   vertexBuffer.i[4]
   vertexOffset.i[4]
   pushWord.l[4]
+  clearValue.i         ; a clear rectangle's color as one native texel, up to eight bytes
   instanceCount.i
   firstInstance.i
   indirectBuffer.i
@@ -539,7 +540,7 @@ Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearVal
     avkRecordedDraw[s]\pushWord[k] = 0
     k = k + 1
   Wend
-  avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF
+  avkRecordedDraw[s]\pushWord[0] = clearValue & $FFFFFFFF : avkRecordedDraw[s]\clearValue = clearValue
   avkRecordedDraw[s]\pushWord[1] = aspects : avkRecordedDraw[s]\pushWord[2] = stencil & 255
   avkRecordedDraw[s]\pushWord[3] = colorAttachment
   avkRecordedDrawFreeHead = nextFree
@@ -2689,39 +2690,42 @@ Procedure.i avkSrgbFromF32Bits(bits.i)
   ProcedureReturn first
 EndProcedure
 
-Procedure.i avkSrgbClearWord(format.i,*color)
-  Define r.i=avkSrgbFromF32Bits(avkU32(*color)),b.i=avkSrgbFromF32Bits(avkU32(*color+8))
-  Define g.i=avkSrgbFromF32Bits(avkU32(*color+4)),a.i=avkUnorm8FromF32Bits(avkU32(*color+12))
-  If format=#VK_FORMAT_B8G8R8A8_SRGB : Swap r,b : EndIf
-  ProcedureReturn r | (g<<8) | (b<<16) | (a<<24)
-EndProcedure
-
-Procedure.i avkSnorm8FromF32Bits(bits.i)
-  Define magnitude.i=avkUnormFromF32Bits(bits & $7FFFFFFF,127)
+; Signed normalized codes are symmetric: -1.0 is the code after the lowest.
+Procedure.i avkSnormFromF32Bits(bits.i,width.i)
+  Define magnitude.i=avkUnormFromF32Bits(bits & $7FFFFFFF,(1<<(width-1))-1)
   If bits & $80000000 : magnitude=-magnitude : EndIf
-  ProcedureReturn magnitude & 255
+  ProcedureReturn magnitude & ((1<<width)-1)
 EndProcedure
 
-; Replicate the packed texel across the fill word used for a complete mip.
-Procedure.i avkSmallColorFill(format.i,*color)
-  Define r.i=avkU32(*color),g.i=avkU32(*color+4),b.i=avkU32(*color+8),a.i=avkU32(*color+12),texel.i
-  Select format
-    Case #VK_FORMAT_R8_UNORM
-      ProcedureReturn avkUnorm8FromF32Bits(r)*$01010101
-    Case #VK_FORMAT_R8_SNORM
-      ProcedureReturn avkSnorm8FromF32Bits(r)*$01010101
-    Case #VK_FORMAT_R8G8_UNORM
-      texel=avkUnorm8FromF32Bits(r) | (avkUnorm8FromF32Bits(g)<<8)
-    Case #VK_FORMAT_R8G8_SNORM
-      texel=avkSnorm8FromF32Bits(r) | (avkSnorm8FromF32Bits(g)<<8)
-    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
-      texel=(avkUnormFromF32Bits(b,15)<<12) | (avkUnormFromF32Bits(g,15)<<8) | (avkUnormFromF32Bits(r,15)<<4) | avkUnormFromF32Bits(a,15)
-    Case #VK_FORMAT_R5G6B5_UNORM_PACK16
-      texel=(avkUnormFromF32Bits(r,31)<<11) | (avkUnormFromF32Bits(g,63)<<5) | avkUnormFromF32Bits(b,31)
-    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
-      texel=(avkUnormFromF32Bits(a,1)<<15) | (avkUnormFromF32Bits(r,31)<<10) | (avkUnormFromF32Bits(g,31)<<5) | avkUnormFromF32Bits(b,31)
+; Binary16 has the exponent of the small unsigned floats, ten fraction bits
+; and a sign.
+Procedure.i avkF16FromF32Bits(bits.i)
+  ProcedureReturn avkPackSmallUfloat(bits & $7FFFFFFF,10) | ((bits>>16) & $8000)
+EndProcedure
+
+; Add one component to a texel whose bits for it are still zero. The field
+; comes from avkTiledColorField and never crosses a 32-bit word.
+Procedure avkPackColorComponent(*texel,field.i,bits.i)
+  Define width.i=field & 255,position.i=(field>>8) & 255,value.i=bits & $FFFFFFFF
+  Define address.i=*texel+4*(position>>5)
+  Select field>>16
+    Case #ANVIL_VK_CODE_UNORM : value=avkUnormFromF32Bits(value,(1<<width)-1)
+    Case #ANVIL_VK_CODE_SNORM : value=avkSnormFromF32Bits(value,width)
+    Case #ANVIL_VK_CODE_SRGB : value=avkSrgbFromF32Bits(value)
+    Case #ANVIL_VK_CODE_SFLOAT : If width=16 : value=avkF16FromF32Bits(value) : EndIf
   EndSelect
-  ProcedureReturn texel | (texel<<16)
+  PokeL(address,PeekL(address) | (value<<(position & 31)))
+EndProcedure
+
+; Sixteen bytes of the repeated native texel for one clear color.
+Procedure avkTiledColorPattern(format.i,*color,*pattern)
+  Define bytes.i=avkTiledColorTexelBytes(format),i.i,field.i
+  For i=0 To 12 Step 4 : PokeL(*pattern+i,0) : Next
+  For i=0 To 3
+    field=avkTiledColorField(format,i)
+    If field : avkPackColorComponent(*pattern,field,avkU32(*color+4*i)) : EndIf
+  Next
+  For i=bytes To 15 : PokeA(*pattern+i,PeekA(*pattern+i-bytes)) : Next
 EndProcedure
 
 ; vkCmdClearColorImage for any sequence of layer ranges in the supported mip.
@@ -2772,11 +2776,13 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdClearColorImage requires a color format.")
     ProcedureReturn
   EndIf
-  If avkColorSrgb(avkImgFormat[s])
-    color=avkSrgbClearWord(avkImgFormat[s],*pColor)
-  ElseIf avkSmallColorTexelBytes(avkImgFormat[s])
-    color=avkSmallColorFill(avkImgFormat[s],*pColor)
-  ElseIf avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
+  Protected Dim pattern.l[4]
+  If avkTiledColorTexelBytes(avkImgFormat[s])
+    avkTiledColorPattern(avkImgFormat[s],*pColor,@pattern[0])
+    avkRecordMipClearRanges(c,image,s,imageLayout,@pattern[0],rangeCount,*pRanges)
+    ProcedureReturn
+  EndIf
+  If avkImgFormat[s]=#VK_FORMAT_R32_SFLOAT Or avkR32Integer(avkImgFormat[s])
     color=avkU32(*pColor)
   ElseIf avkRgba8Integer(avkImgFormat[s])
     color=avkPackRgba8Integer(*pColor)
@@ -2793,8 +2799,9 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
       color=(alpha<<24) | (red<<16) | (green<<8) | blue
     EndIf
   EndIf
-  If avkImgLevels[s]>1 Or avkSmallColorTexelBytes(avkImgFormat[s]) Or avkColorSrgb(avkImgFormat[s])
-    avkRecordMipClearRanges(c,image,s,imageLayout,color,rangeCount,*pRanges)
+  If avkImgLevels[s]>1
+    For i=0 To 3 : pattern[i]=color : Next
+    avkRecordMipClearRanges(c,image,s,imageLayout,@pattern[0],rangeCount,*pRanges)
     ProcedureReturn
   EndIf
   ; Mark range boundaries first. Overlapping ranges name the same color, so
@@ -2876,7 +2883,9 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a writable layout, a clear value and subresource ranges.") : ProcedureReturn
   EndIf
   If avkImgFormat[img]=#VK_FORMAT_D32_SFLOAT
-    avkRecordMipClearRanges(c,image,img,imageLayout,avkU32(*value),count,*ranges)
+    Protected Dim pattern.l[4]
+    For i=0 To 3 : pattern[i]=avkU32(*value) : Next
+    avkRecordMipClearRanges(c,image,img,imageLayout,@pattern[0],count,*ranges)
     ProcedureReturn
   EndIf
   For i=0 To count-1

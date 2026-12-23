@@ -5314,11 +5314,18 @@ EndProcedure
 ; Output Image Format, v3d_packet.xml:222-285. Only the ones a 32-bit
 ; colour target can use are named; the enum has 45 values on 4.2.
 #V3D_OFMT_SRGB8_ALPHA8 = 0    ; :227
+#V3D_OFMT_RGB10_A2      = 3
 #V3D_OFMT_ABGR4444     = 6
+#V3D_OFMT_BGR565       = 7
 #V3D_OFMT_R32I         = 14
 #V3D_OFMT_R32UI        = 17
+#V3D_OFMT_RGBA16F      = 18
+#V3D_OFMT_RG16F        = 19
+#V3D_OFMT_R16F         = 20
 #V3D_OFMT_RGBA8        = 27   ; :254
 #V3D_OFMT_RGB8         = 28   ; :255
+#V3D_OFMT_RG8          = 29
+#V3D_OFMT_R8           = 30
 #V3D_OFMT_RGBA8I       = 31
 #V3D_OFMT_RGBA8UI      = 34
 #V3D_OFMT_S8           = 44   ; :269
@@ -7163,7 +7170,9 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i V3dRenderTargetTexelBytes(outFmt.i)
   Select outFmt
-    Case #V3D_OFMT_ABGR4444,#V3D_OFMT_RGBA5551 : ProcedureReturn 2
+    Case #V3D_OFMT_R8 : ProcedureReturn 1
+    Case #V3D_OFMT_ABGR4444,#V3D_OFMT_RGBA5551,#V3D_OFMT_BGR565,#V3D_OFMT_RG8,#V3D_OFMT_R16F : ProcedureReturn 2
+    Case #V3D_OFMT_RGBA16F : ProcedureReturn 8
   EndSelect
   ProcedureReturn 4
 EndProcedure
@@ -7178,8 +7187,10 @@ Procedure.i V3dInternalTypeFor(outFmt.i)
       ProcedureReturn #V3D_ITYPE_8     ; format_table.c:226-234
     Case #V3D_OFMT_RGB8
       ProcedureReturn #V3D_ITYPE_8     ; :227
-    Case #V3D_OFMT_ABGR4444,#V3D_OFMT_RGBA5551
+    Case #V3D_OFMT_ABGR4444,#V3D_OFMT_RGBA5551,#V3D_OFMT_BGR565,#V3D_OFMT_RG8,#V3D_OFMT_R8
       ProcedureReturn #V3D_ITYPE_8
+    Case #V3D_OFMT_RGB10_A2,#V3D_OFMT_RGBA16F,#V3D_OFMT_RG16F,#V3D_OFMT_R16F
+      ProcedureReturn #V3D_ITYPE_16F   ; :251-272
     Case #V3D_OFMT_SRGB8_ALPHA8
       ProcedureReturn #V3D_ITYPE_16F   ; :251-261, and see the comment
                                        ; there: sRGB is held at 16F in
@@ -7196,8 +7207,11 @@ Procedure.i V3dInternalBppFor(outFmt.i)
       ProcedureReturn #V3D_IBPP_32     ; format_table.c:234
     Case #V3D_OFMT_RGB8
       ProcedureReturn #V3D_IBPP_32
-    Case #V3D_OFMT_ABGR4444,#V3D_OFMT_RGBA5551
+    Case #V3D_OFMT_ABGR4444,#V3D_OFMT_RGBA5551,#V3D_OFMT_BGR565,#V3D_OFMT_RG8,#V3D_OFMT_R8
       ProcedureReturn #V3D_IBPP_32
+    Case #V3D_OFMT_RGB10_A2,#V3D_OFMT_RGBA16F,#V3D_OFMT_RG16F,#V3D_OFMT_R16F
+      ProcedureReturn #V3D_IBPP_64     ; :261-272, the one and two lane
+                                       ; floats keep their alpha lane too
     Case #V3D_OFMT_SRGB8_ALPHA8
       ProcedureReturn #V3D_IBPP_64     ; :261
   EndSelect
@@ -7212,6 +7226,12 @@ Procedure.i V3dRtClampFor(outFmt.i)
     Case #V3D_OFMT_R32I, #V3D_OFMT_R32UI, #V3D_OFMT_RGBA8I, #V3D_OFMT_RGBA8UI : ProcedureReturn #V3D_RTCLAMP_INT
     Case #V3D_OFMT_SRGB8_ALPHA8
       ProcedureReturn #V3D_RTCLAMP_NORM
+    Case #V3D_OFMT_RGB10_A2
+      ; Held as floats, but a normalized target: its blend inputs clamp
+      ; to 0..1, which nothing else in the tile buffer would do.
+      ProcedureReturn #V3D_RTCLAMP_NORM
+    Case #V3D_OFMT_RGBA16F,#V3D_OFMT_RG16F,#V3D_OFMT_R16F,#V3D_OFMT_BGR565,#V3D_OFMT_RG8,#V3D_OFMT_R8
+      ProcedureReturn #V3D_RTCLAMP_NONE
     Case #V3D_OFMT_RGBA8
       ProcedureReturn #V3D_RTCLAMP_NONE
     Case #V3D_OFMT_RGB8
@@ -8055,7 +8075,7 @@ Procedure.i V3dRenderLoadColor(on.i)
     v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   If on<>0
-    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or (v3d_rtOutFmt<>#V3D_OFMT_RGBA8 And v3d_rtOutFmt<>#V3D_OFMT_SRGB8_ALPHA8 And V3dRenderTargetTexelBytes(v3d_rtOutFmt)=4 And V3dRtClampFor(v3d_rtOutFmt)<>#V3D_RTCLAMP_INT)
+    If v3d_haveGeom=0 Or v3d_haveRt=0 Or (v3d_rtMemFmt<>#V3D_MEMFMT_RASTER And v3d_rtMemFmt<>#V3D_MEMFMT_UIF_NO_XOR) Or v3d_rtOutFmt=#V3D_OFMT_RGB8 Or V3dRtClampFor(v3d_rtOutFmt)<0
       v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf
   EndIf
@@ -8064,6 +8084,7 @@ Procedure.i V3dRenderLoadColor(on.i)
     Define columnWidth.i=32,blockHeight.i=8
     If texelBytes<=2 : columnWidth=64 : EndIf
     If texelBytes=1 : blockHeight=16 : EndIf
+    If texelBytes=8 : blockHeight=4 : EndIf
     If v3d_rtStride < (v3d_jobH+blockHeight-1)/blockHeight Or v3d_rtBytes < ((v3d_jobW+columnWidth-1)/columnWidth)*columnWidth*v3d_rtStride*blockHeight*texelBytes
       v3d_err=#V3D_ERR_CL_ARGS : ProcedureReturn #V3D_ERR_CL_ARGS
     EndIf

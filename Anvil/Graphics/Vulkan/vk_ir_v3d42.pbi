@@ -62,6 +62,7 @@ Structure AvkIrV3d42Target Align #PB_Structure_AlignC
   textureStateAddress.i    ; V3D bus address, zero when unused
   samplerStateAddress.i    ; V3D bus address, zero when unused
   tlbConfig.i              ; exact TLBU configuration word
+  redFirst.i               ; write the color red first instead of blue first
 EndStructure
 
 Structure AvkIrV3d42Result Align #PB_Structure_AlignC
@@ -1280,8 +1281,11 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     If scalarInt
       If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[valueId * 4], 0) : EndIf
     Else
-      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, avk42Reg[(valueId * 4) + 2], avk42Reg[(valueId * 4) + 1]) : EndIf
-      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, avk42Reg[valueId * 4], avk42Reg[(valueId * 4) + 3]) : EndIf
+      ; Two pairs of binary16: lanes 0 and 1, then lanes 2 and 3 of the target.
+      Define firstLane.i = avk42Reg[(valueId * 4) + 2], thirdLane.i = avk42Reg[valueId * 4]
+      If *t\redFirst : Swap firstLane, thirdLane : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, firstLane, avk42Reg[(valueId * 4) + 1]) : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, avk42Reg[(valueId * 4) + 3]) : EndIf
     EndIf
     If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
   EndIf

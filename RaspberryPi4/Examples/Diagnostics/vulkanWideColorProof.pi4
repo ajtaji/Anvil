@@ -1,0 +1,147 @@
+; Eight wider color formats through upload, readback, clear, nearest and
+; linear source blits, destination blits, a lower mip and a textured draw.
+; vulkanWideColorProofCheck.py judges the stored bytes.
+XIncludeFile "vulkanFormatProofBody.pbi"
+
+#W = 37
+#H = 21
+#TAG_FEATURES = 1 : #TAG_SOURCE = 2 : #TAG_RAW = 3 : #TAG_NEAREST = 4 : #TAG_LINEAR = 5 : #TAG_CLEAR = 6
+#TAG_DRAW = 7 : #TAG_FLOATS = 8 : #TAG_PACKED = 9 : #TAG_REFUSED = 10 : #TAG_MIP = 11 : #TAG_FILTERED = 12
+
+Global Dim wide.i[8]
+Global Dim color.l[4]
+
+; Floats keep a bounded exponent, so a filtered value can be checked against
+; its neighbours. The first row holds the edges of the range.
+Procedure.i halfBits(x.i,y.i)
+  If y=0
+    Select x & 7
+      Case 0 : ProcedureReturn 0
+      Case 1 : ProcedureReturn $0001     ; the smallest subnormal
+      Case 2 : ProcedureReturn $83FF     ; the largest negative subnormal
+      Case 3 : ProcedureReturn $7BFF     ; 65504
+      Case 4 : ProcedureReturn $FC00     ; minus infinity
+      Case 5 : ProcedureReturn $3C00
+    EndSelect
+  EndIf
+  ProcedureReturn ((vfpRandom() & 1)<<15) | ((9+(vfpRandom() & 15))<<10) | (vfpRandom() & 1023)
+EndProcedure
+
+Procedure.i floatBits()
+  ProcedureReturn ((vfpRandom() & 1)<<31) | ((118+(vfpRandom() & 15))<<23) | ((vfpRandom() & 127)<<16) | vfpRandom()
+EndProcedure
+
+Procedure fillTexels(format.i,w.i,h.i)
+  Define x.i,y.i,k.i,bytes.i=avkImageTexelBytes(format),pitch.i=vfpRowBytes(format,w),base.i=vfpUploadBase+#VFP_GUARD,texel.i
+  For k=0 To pitch*h-4 Step 4 : PokeL(base+k,$EEEEEEEE) : Next
+  For y=0 To h-1
+    For x=0 To w-1
+      texel=base+y*pitch+x*bytes
+      Select format
+        Case #VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
+          For k=0 To bytes-2 Step 2 : PokeU(texel+k,halfBits(x+k,y)) : Next
+        Case #VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT
+          For k=0 To bytes-4 Step 4 : PokeL(texel+k,floatBits()) : Next
+        Default
+          PokeL(texel,vfpRandom() | (vfpRandom()<<16))
+      EndSelect
+    Next
+  Next
+  ; Every code of the most negative value, zero and one appears once.
+  If format=#VK_FORMAT_R8G8B8A8_SNORM Or format=#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : PokeL(base,$7F008180) : EndIf
+EndProcedure
+
+; Values around every rounding and clamping edge of the packed formats.
+Procedure.i edgeFloat(n.i)
+  Select n & 31
+    Case 0 : ProcedureReturn 0
+    Case 1 : ProcedureReturn $3F800000   ; 1.0
+    Case 2 : ProcedureReturn $BF000000   ; -0.5
+    Case 3 : ProcedureReturn $3FC00000   ; 1.5
+    Case 4 : ProcedureReturn $477FE000   ; 65504
+    Case 5 : ProcedureReturn $477FEFFF   ; the last value that rounds to 65504
+    Case 6 : ProcedureReturn $477FF000   ; the first that rounds to infinity
+    Case 7 : ProcedureReturn $C7C35000   ; -100000
+    Case 8 : ProcedureReturn $33800000   ; the smallest binary16 subnormal
+    Case 9 : ProcedureReturn $387FC000   ; the largest binary16 subnormal
+    Case 10 : ProcedureReturn $387FE000  ; a tie into the smallest normal
+    Case 11 : ProcedureReturn $3F000000
+  EndSelect
+  ProcedureReturn ((118+(vfpRandom() & 7))<<23) | ((vfpRandom() & 127)<<16) | vfpRandom()
+EndProcedure
+
+Procedure.i sourceSide(format.i,floats.i)
+  Define image.i,memory.i,copy.i,copyMemory.i,rc.i,props.VkFormatProperties
+  Define usage.i=#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  vkGetPhysicalDeviceFormatProperties(vfpPhys,format,@props)
+  vfpStore(#TAG_FEATURES,format,0,0,0,vfpUploadBase,0,props\optimalTilingFeatures)
+  rc=vfpImage(format,#W,#H,2,usage,@image,@memory) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpClear(image,@color[0]) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpFetch(#TAG_CLEAR,image,#VK_IMAGE_LAYOUT_GENERAL,format,0,#W,#H,0) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpFetch(#TAG_CLEAR,image,#VK_IMAGE_LAYOUT_GENERAL,format,1,#W/2,#H/2,1) : If rc : ProcedureReturn rc : EndIf
+  fillTexels(format,#W/2,#H/2)
+  rc=vfpSend(#TAG_SOURCE,image,format,1,#W/2,#H/2) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpClear(floats,@color[0]) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpBlit(image,1,0,0,#W/2,#H/2,floats,0,0,#W/2,#H/2,#VK_FILTER_NEAREST) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpFetch(#TAG_MIP,floats,#VK_IMAGE_LAYOUT_GENERAL,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W/2,#H/2,format) : If rc : ProcedureReturn rc : EndIf
+  fillTexels(format,#W,#H)
+  rc=vfpSend(#TAG_SOURCE,image,format,0,#W,#H) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpFetch(#TAG_RAW,image,#VK_IMAGE_LAYOUT_GENERAL,format,0,#W,#H,0) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpBlit(image,0,0,0,#W,#H,floats,0,0,#W,#H,#VK_FILTER_NEAREST) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpFetch(#TAG_NEAREST,floats,#VK_IMAGE_LAYOUT_GENERAL,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W,#H,format) : If rc : ProcedureReturn rc : EndIf
+  ; Twice the size: every weight is one or three quarters.
+  rc=vfpBlit(image,0,2,3,18,11,floats,0,0,32,16,#VK_FILTER_LINEAR)
+  If avkUnfilteredFormat(format)
+    vfpStore(#TAG_REFUSED,format,0,0,0,vfpUploadBase,0,rc)
+  Else
+    If rc : ProcedureReturn rc : EndIf
+    rc=vfpFetch(#TAG_LINEAR,floats,#VK_IMAGE_LAYOUT_GENERAL,#VK_FORMAT_R32G32B32A32_SFLOAT,0,32,16,format) : If rc : ProcedureReturn rc : EndIf
+    rc=vfpDraw(#TAG_FILTERED,image,format,vfpLinear,#VK_FORMAT_R8G8B8A8_UNORM,#W,#H,0,0,15,@color[0],0,format) : If rc : ProcedureReturn rc : EndIf
+  EndIf
+  rc=vfpDraw(#TAG_DRAW,image,format,vfpNearest,#VK_FORMAT_R8G8B8A8_UNORM,#W,#H,0,0,15,@color[0],0,format) : If rc : ProcedureReturn rc : EndIf
+  vfpDrop(image,memory)
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i destinationSide(format.i,floats.i)
+  Define image.i,memory.i,rc.i
+  rc=vfpImage(format,#W,#H,1,#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT,@image,@memory) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpClear(image,@color[0]) : If rc : ProcedureReturn rc : EndIf
+  ; Mirrored both ways into the inside of the image. The border keeps the clear.
+  rc=vfpBlit(floats,0,1,2,33,20,image,35,19,3,1,#VK_FILTER_NEAREST) : If rc : ProcedureReturn rc : EndIf
+  rc=vfpFetch(#TAG_PACKED,image,#VK_IMAGE_LAYOUT_GENERAL,format,0,#W,#H,0) : If rc : ProcedureReturn rc : EndIf
+  vfpDrop(image,memory)
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Define i.i,k.i,rc.i,floats.i,memory.i,count.i,usage.i=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  wide[0]=#VK_FORMAT_R8G8B8A8_SNORM : wide[1]=#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : wide[2]=#VK_FORMAT_A2B10G10R10_UNORM_PACK32
+  wide[3]=#VK_FORMAT_R16_SFLOAT : wide[4]=#VK_FORMAT_R16G16_SFLOAT : wide[5]=#VK_FORMAT_R16G16B16A16_SFLOAT
+  wide[6]=#VK_FORMAT_R32G32_SFLOAT : wide[7]=#VK_FORMAT_R32G32B32A32_SFLOAT
+  color[0]=$3F400000 : color[1]=$BE800000 : color[2]=$3FC00000 : color[3]=$3F000000   ; 0.75, -0.25, 1.5, 0.5
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpImage(#VK_FORMAT_R32G32B32A32_SFLOAT,#W,#H,1,usage,@floats,@memory) : If rc : ProcedureReturn rc : EndIf
+  For i=0 To 7
+    vfpPut(8,wide[i])
+    rc=sourceSide(wide[i],floats) : If rc : ProcedureReturn rc : EndIf
+  Next
+  For i=0 To #H*(#W+#VFP_ROW_EXTRA)*4-1
+    PokeL(vfpUploadBase+#VFP_GUARD+4*i,edgeFloat(i+(i>>5)))
+  Next
+  rc=vfpSend(#TAG_FLOATS,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W,#H) : If rc : ProcedureReturn rc : EndIf
+  For i=2 To 7
+    vfpPut(8,$100+wide[i])
+    rc=destinationSide(wide[i],floats) : If rc : ProcedureReturn rc : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(1)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

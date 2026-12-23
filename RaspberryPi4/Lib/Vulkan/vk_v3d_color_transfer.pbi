@@ -46,10 +46,26 @@ Procedure.i avkV3dColorCopyValidate(*p.AnvilVkBackendColorCopy)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+; Fill native storage with sixteen bytes of repeated texels. The fill engine
+; repeats one word, so wider texels are written here.
+Procedure.i avkV3dFillTexels(base.i,bytes.i,*pattern)
+  Define low.q=PeekQ(*pattern),high.q=PeekQ(*pattern+8),i.i
+  If low=high And (low & $FFFFFFFF)=((low>>32) & $FFFFFFFF)
+    ProcedureReturn avkBackendSubmitBufferFill(base,bytes,avkU32(*pattern))
+  EndIf
+  V3dCacheRange(base,bytes)
+  For i=0 To bytes-16 Step 16
+    PokeQ(base+i,low) : PokeQ(base+i+8,high)
+  Next
+  V3dCacheRange(base,bytes)
+  avkV3dJobs=avkV3dJobs+1
+  ProcedureReturn #ANVIL_VK_JOB_DONE
+EndProcedure
+
 Procedure.i avkV3dColorCopySubmit(*p.AnvilVkBackendColorCopy)
   If avkV3dColorCopyValidate(*p)<>#VK_SUCCESS : ProcedureReturn -1 : EndIf
   If *p\kind=#ANVIL_VK_MIP_CLEAR
-    ProcedureReturn avkBackendSubmitBufferFill(*p\destination\base,*p\destination\bytes,*p\color)
+    ProcedureReturn avkV3dFillTexels(*p\destination\base,*p\destination\bytes,@*p\pattern[0])
   EndIf
   Define *src.AnvilVkColorCopySurface=@*p\source, *dst.AnvilVkColorCopySurface=@*p\destination
   Define x.i,y.i,source.i,destination.i,word.i,blockBytes.i=*p\blockBytes

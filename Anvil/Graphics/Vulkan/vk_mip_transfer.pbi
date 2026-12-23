@@ -176,8 +176,9 @@ Procedure avkRecordMipTransfer(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,dstL
   If rc<>#VK_SUCCESS : avkCbFail(c,rc,"The mip image transfer has an invalid region, layout or memory span.") : EndIf
 EndProcedure
 
-Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,color.i,count.i,*ranges.VkImageSubresourceRange)
-  Define i.i,layer.i,level.i,baseLayer.i,layers.i,baseLevel.i,levels.i,k.i,op.i
+; The pattern is sixteen bytes of repeated texels in the image's storage format.
+Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,*pattern,count.i,*ranges.VkImageSubresourceRange)
+  Define i.i,layer.i,level.i,baseLayer.i,layers.i,baseLevel.i,levels.i,k.i,op.i,word.i
   Define *p.AnvilVkBackendColorCopy,*range.VkImageSubresourceRange
   Define blockBytes.i=avkImageTexelBytes(avkImgFormat[img])
   For i=0 To count-1
@@ -203,7 +204,8 @@ Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,color.i,count.i,*ra
           avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The clear exhausted command storage.") : ProcedureReturn
         EndIf
         avkOpDstRef[op]=k
-        *p=@avkOpMipTransfer[op] : *p\kind=#ANVIL_VK_MIP_CLEAR : *p\color=color : *p\blockBytes=blockBytes
+        *p=@avkOpMipTransfer[op] : *p\kind=#ANVIL_VK_MIP_CLEAR : *p\blockBytes=blockBytes
+        For word=0 To 3 : *p\pattern[word]=PeekL(*pattern+4*word) : Next
         *p\width=avkMipDimension(avkImgW[img],level) : *p\height=avkMipDimension(avkImgH[img],level)
         *p\destination\x=0 : *p\destination\y=0
       Next

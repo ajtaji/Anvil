@@ -1,6 +1,6 @@
 ; Native V3D 4.2 filtered image blits. The TMU samples the source texture
 ; and stores destination texels. Scratch holds code, sampling state and two
-; separable axis tables. Narrow UNORM destinations pack float samples on the CPU.
+; separable axis tables. Tiled native destinations pack float samples on the CPU.
 XIncludeFile "Anvil/Graphics/float_bits.pbi"
 
 Procedure.i avkV3dBlitProgram(code.i,capacity.i,srcFormat.i,dstFormat.i)
@@ -127,13 +127,18 @@ EndProcedure
 
 Procedure.i avkV3dBlitDestinationValid(*image.AnvilVkBlitImage)
   If avkPackedUfloat(*image\format) : ProcedureReturn 0 : EndIf
-  If avkTiledTransferBytes(*image\format) And avkNarrowUnormComponents(*image\format)=0 And avkColorSrgb(*image\format)=0 : ProcedureReturn 0 : EndIf
+  If avkTiledTransferBytes(*image\format) And avkTiledBlitDestination(*image\format)=0 : ProcedureReturn 0 : EndIf
   ProcedureReturn avkV3dBlitImageValid(*image)
 EndProcedure
 
+; A packed destination texel takes whole words in the scratch rows.
+Procedure.i avkV3dBlitPackStep(format.i)
+  ProcedureReturn (avkTiledColorTexelBytes(format)+3) & ~3
+EndProcedure
+
+; Scratch bytes per texel of a row batch: the float plane and the packed texel.
 Procedure.i avkV3dBlitRowBytes(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage)
-  If avkColorSrgb(*dst\format) : ProcedureReturn 8 : EndIf
-  If avkNarrowUnormComponents(*dst\format) : ProcedureReturn 6 : EndIf
+  If avkTiledColorTexelBytes(*dst\format) : ProcedureReturn 4+avkV3dBlitPackStep(*dst\format) : EndIf
   If avkV3dCsdOverlap(*src\base,*src\bytes,*dst\base,*dst\bytes) : ProcedureReturn 4 : EndIf
   ProcedureReturn 0
 EndProcedure
@@ -150,26 +155,13 @@ EndProcedure
 ; The existing scalar TMU program writes a float plane. Select one
 ; logical component at a time and quantize directly to the destination width.
 Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResult,format.i,texture.i,count.i)
-  Define components.i=avkNarrowUnormComponents(format)
   Define plane.i=*csd\outputBase,packed.i=plane+*csd\outputBytes
-  Define swizzles.i=avkU32(texture+12)
-  Define srgb.i=avkColorSrgb(format),bytes.i=2
-  Define c.i,part.i,maximum.i,shift.i,rc.i,i.i,addr.i,bits.i
-  If srgb
-    bytes=4
-    For i=0 To count-1 : PokeL(packed+4*i,0) : Next
-  Else
-    For i=0 To count-1 : PokeU(packed+2*i,0) : Next
-  EndIf
+  Define swizzles.i=avkU32(texture+12),stepBytes.i=avkV3dBlitPackStep(format)
+  Define c.i,field.i,rc.i,i.i
+  For i=0 To count*stepBytes-4 Step 4 : PokeL(packed+i,0) : Next
   For c=0 To 3
-    If srgb
-      shift=8*c
-      If format=#VK_FORMAT_B8G8R8A8_SRGB And c<3 : shift=8*(2-c) : EndIf
-    Else
-      part=(components>>(8*c)) & 255
-      If part=0 : Continue : EndIf
-      maximum=(1<<(part & 15))-1 : shift=part>>4
-    EndIf
+    field=avkTiledColorField(format,c)
+    If field=0 : Continue : EndIf
     avkqPoke32(texture+12,(swizzles & (~$7000)) | (((swizzles>>(12+3*c)) & 7)<<12))
     V3dCacheRange(texture,32)
     rc=AnvilVkV3dCsdConfigure(*csd,*result)
@@ -177,13 +169,7 @@ Procedure.i avkV3dPackBlitRows(*csd.AnvilVkV3dCsdPlan,*result.AnvilVkV3dCsdResul
     rc=AnvilVkV3dCsdSubmit(*result)
     If rc<>#V3D_OK : ProcedureReturn rc : EndIf
     For i=0 To count-1
-      addr=packed+bytes*i : bits=avkU32(plane+4*i)
-      If srgb
-        If c<3 : bits=avkSrgbFromF32Bits(bits) : Else : bits=avkUnorm8FromF32Bits(bits) : EndIf
-        PokeL(addr,PeekL(addr) | (bits<<shift))
-      Else
-        PokeU(addr,PeekU(addr) | (avkUnormFromF32Bits(bits,maximum)<<shift))
-      EndIf
+      avkPackColorComponent(packed+stepBytes*i,field,avkU32(plane+4*i))
     Next
   Next
   avkqPoke32(texture+12,swizzles)
@@ -194,7 +180,7 @@ EndProcedure
 ; Legal self-blits keep the written texels disjoint from those sampled.
 Procedure avkV3dCommitBlitRows(*dst.AnvilVkBlitImage,words.i,left.i,top.i,width.i,rows.i,bytes.i,step.i)
   Define surface.AnvilVkColorCopySurface
-  Define x.i,y.i,addr.i
+  Define x.i,y.i,addr.i,word.i
   surface\layout=*dst\backendLayout : surface\paddedHeight=*dst\paddedHeight : surface\pitch=*dst\pitch
   For y=top To top+rows-1
     For x=left To left+width-1
@@ -202,7 +188,8 @@ Procedure avkV3dCommitBlitRows(*dst.AnvilVkBlitImage,words.i,left.i,top.i,width.
       Select bytes
         Case 1 : PokeA(addr,PeekA(words))
         Case 2 : PokeU(addr,PeekU(words))
-        Case 4 : PokeL(addr,PeekL(words))
+        Default
+          For word=0 To bytes-4 Step 4 : PokeL(addr+word,PeekL(words+word)) : Next
       EndSelect
       words=words+step
     Next
@@ -216,11 +203,9 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
   Protected i.i,x0.i,x1.i,y0.i,y1.i,sx0.i,sx1.i,sy0.i,sy1.i,needed.i,rc.i,rows.i,firstRow.i
   If *result=0 Or *box=0 Or avkV3dGpuLease<>#ANVIL_VK_GPU_LEASE_QUEUE : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If avkV3dBlitImageValid(*src)=0 Or avkV3dBlitDestinationValid(*dst)=0 : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
-  If *src\format=#VK_FORMAT_R32_SFLOAT And filter=#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
+  If avkUnfilteredFormat(*src\format) And filter=#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
   If filter<>#VK_FILTER_NEAREST And filter<>#VK_FILTER_LINEAR : ProcedureReturn #V3D_ERR_CSD_ARGS : EndIf
-  Define packBytes.i=avkSmallColorTexelBytes(*dst\format),destFormat.i=*dst\format
-  If avkNarrowUnormComponents(*dst\format)=0 : packBytes=0 : EndIf
-  If avkColorSrgb(*dst\format) : packBytes=4 : EndIf
+  Define packBytes.i=avkTiledColorTexelBytes(*dst\format),destFormat.i=*dst\format
   Define workBytes.i=avkV3dBlitScratchBytes(*src,*dst),rowBytes.i=avkV3dBlitRowBytes(*src,*dst)
   needed=workBytes+*dst\width*#AVK_V3D_BLIT_ROWS*rowBytes
   If packBytes : destFormat=#VK_FORMAT_R32_SFLOAT : EndIf
@@ -309,7 +294,7 @@ Procedure.i avkV3dBlit(*src.AnvilVkBlitImage,*dst.AnvilVkBlitImage,*box.VkImageB
     EndIf
     If rc<>#V3D_OK : ProcedureReturn rc : EndIf
     If packBytes
-      avkV3dCommitBlitRows(*dst,csd\outputBase+csd\outputBytes,left,top+firstRow,width,rows,packBytes,rowBytes-4)
+      avkV3dCommitBlitRows(*dst,csd\outputBase+csd\outputBytes,left,top+firstRow,width,rows,packBytes,avkV3dBlitPackStep(*dst\format))
     ElseIf rowBytes
       avkV3dCommitBlitRows(*dst,csd\outputBase,left,top+firstRow,width,rows,4,4)
     EndIf

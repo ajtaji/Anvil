@@ -28,6 +28,18 @@ Procedure.i avkV3dBlendPacketBytes(*d.AnvilVkBackendDraw)
   ProcedureReturn 7
 EndProcedure
 
+; A target without alpha reads as one. The tile buffer keeps the alpha the
+; shader wrote, so the factors must not look at it.
+Procedure.i avkV3dBlendFactor(factor.i,noAlpha.i)
+  If noAlpha
+    Select factor
+      Case #V3D_BF_DST_ALPHA : ProcedureReturn #V3D_BF_ONE
+      Case #V3D_BF_INV_DST_ALPHA,#V3D_BF_SRC_ALPHA_SAT : ProcedureReturn #V3D_BF_ZERO
+    EndSelect
+  EndIf
+  ProcedureReturn factor
+EndProcedure
+
 Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw)
   Define *eq.AnvilVkBlendEquation, *a.VkPipelineColorBlendAttachmentState
   Define alphaSource.i=#V3D_BF_SRC_ALPHA
@@ -36,12 +48,15 @@ Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw)
   If *d\blendMode=#ANVIL_VK_BLEND_EQUATION
     *eq=*d\blendEquation : *a=@*eq\attachment
     If *eq\usesConstants
-      ; The generated shader writes BGRA lanes into the tile buffer.
-      V3dClBlendConstantColor(GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23)),GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01+4)),GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01)),GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23+4)))
+      ; The constants follow the lanes the shader writes.
+      Define firstLane.i=GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23)),thirdLane.i=GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01))
+      If avkRedFirstTarget(*d\targetLayout\nativeFormat) : Swap firstLane,thirdLane : EndIf
+      V3dClBlendConstantColor(firstLane,GraphicsF32ToF16Bits(PeekL(@*d\blendConstants01+4)),thirdLane,GraphicsF32ToF16Bits(PeekL(@*d\blendConstants23+4)))
     EndIf
     ; V3D 4.2 and Vulkan use identical encodings for single-source factors
     ; and the five core operations. The pipeline validated their ranges.
-    V3dClBlendCfg(1,*a\dstColorBlendFactor,*a\srcColorBlendFactor,*a\colorBlendOp,*a\dstAlphaBlendFactor,*a\srcAlphaBlendFactor,*a\alphaBlendOp)
+    Define noAlpha.i=Bool(avkTiledColorTarget(*d\targetLayout\nativeFormat) And avkTiledColorField(*d\targetLayout\nativeFormat,3)=0)
+    V3dClBlendCfg(1,avkV3dBlendFactor(*a\dstColorBlendFactor,noAlpha),avkV3dBlendFactor(*a\srcColorBlendFactor,noAlpha),*a\colorBlendOp,*a\dstAlphaBlendFactor,*a\srcAlphaBlendFactor,*a\alphaBlendOp)
   Else
     If *d\blendMode=#ANVIL_VK_BLEND_ALPHA_ONE : alphaSource=#V3D_BF_ONE : EndIf
     V3dClBlendCfg(1,#V3D_BF_INV_SRC_ALPHA,#V3D_BF_SRC_ALPHA,#V3D_BM_ADD,#V3D_BF_INV_SRC_ALPHA,alphaSource,#V3D_BM_ADD)

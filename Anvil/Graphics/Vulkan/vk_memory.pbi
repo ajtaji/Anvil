@@ -427,8 +427,9 @@ Procedure.i avkImageBlitFeatures(format.i)
   Define caps.i=avkBackendCaps()
   If (caps & #ANVIL_VK_CAP_IMAGE_BLIT)=0 : ProcedureReturn 0 : EndIf
   If avkTiledTransferBytes(format) And avkNativeTiledSamplingAvailable()
-    Define features.i=#VK_FORMAT_FEATURE_BLIT_SRC_BIT | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
-    If avkNarrowUnormComponents(format) Or avkColorSrgb(format) : features=features | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
+    Define features.i=#VK_FORMAT_FEATURE_BLIT_SRC_BIT
+    If avkUnfilteredFormat(format)=0 : features=features | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
+    If avkTiledBlitDestination(format) : features=features | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
     ProcedureReturn features
   EndIf
   Select avkImageStorageFormat(format)
@@ -462,7 +463,7 @@ Procedure.i avkImageAspect(format.i)
 EndProcedure
 
 Procedure.i avkImageTexelBytes(format.i)
-  Define bytes.i=avkSmallColorTexelBytes(format)
+  Define bytes.i=avkTiledColorTexelBytes(format)
   If bytes : ProcedureReturn bytes : EndIf
   If format = #VK_FORMAT_D16_UNORM : ProcedureReturn 2 : EndIf
   ProcedureReturn #ANVIL_VK_BGRA8_TEXEL_BYTES
@@ -519,7 +520,7 @@ Procedure.i avkImageFormatAvailable(format.i)
 EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
-  If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16 Or avkColorSrgb(format)
+  If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16 Or avkColorSrgb(format) Or avkRedFirstTarget(format)
     ProcedureReturn Bool(avkNativeTiledSamplingAvailable() And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT))
   EndIf
   If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TARGET) : EndIf

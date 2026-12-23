@@ -1161,6 +1161,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     target\samplerStateAddress = base + #AVKQ_OFF_SAMP_STATE
   EndIf
   target\tlbConfig = #AVKQ_TLB_CONF
+  target\redFirst = avkRedFirstTarget(AnvilVkPipelineColorFormat(pipe))
   r = AnvilVkIrV3d42Lower(*ir, @target, @result)
   avkqFsBytes[pipe] = result\codeBytes
   If r <> #ANVIL_IR_V3D42_OK
@@ -1536,8 +1537,15 @@ EndProcedure
 #V3D_TEXFMT_R8_SNORM = 1
 #V3D_TEXFMT_RG8 = 2
 #V3D_TEXFMT_RG8_SNORM = 3
+#V3D_TEXFMT_RGBA8_SNORM = 5
 #V3D_TEXFMT_RGB565 = 6
 #V3D_TEXFMT_RGBA4 = 7
+#V3D_TEXFMT_RGB10_A2 = 9
+#V3D_TEXFMT_R16F = 16
+#V3D_TEXFMT_RG16F = 17
+#V3D_TEXFMT_RGBA16F = 18
+#V3D_TEXFMT_RG32F = 30
+#V3D_TEXFMT_RGBA32F = 31
 #V3D_TEXFMT_A1_RGB5 = 115
 
 #V3D_TEXFMT_ETC2_RGB8 = 32
@@ -1598,6 +1606,20 @@ Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBa
       k=(#V3D_TEXFMT_RG8<<4) | (2<<12) | (3<<15) | (1<<21)
     Case #VK_FORMAT_R8G8_SNORM
       k=(#V3D_TEXFMT_RG8_SNORM<<4) | (2<<12) | (3<<15) | (1<<21)
+    Case #VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32
+      k=(#V3D_TEXFMT_RGBA8_SNORM<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
+    Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
+      k=(#V3D_TEXFMT_RGB10_A2<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
+    Case #VK_FORMAT_R16_SFLOAT
+      k=(#V3D_TEXFMT_R16F<<4) | (2<<12) | (1<<21)
+    Case #VK_FORMAT_R16G16_SFLOAT
+      k=(#V3D_TEXFMT_RG16F<<4) | (2<<12) | (3<<15) | (1<<21)
+    Case #VK_FORMAT_R16G16B16A16_SFLOAT
+      k=(#V3D_TEXFMT_RGBA16F<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
+    Case #VK_FORMAT_R32G32_SFLOAT
+      k=(#V3D_TEXFMT_RG32F<<4) | (2<<12) | (3<<15) | (1<<21)
+    Case #VK_FORMAT_R32G32B32A32_SFLOAT
+      k=(#V3D_TEXFMT_RGBA32F<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
     Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
       k=(#V3D_TEXFMT_RGBA4<<4) | (4<<12) | (3<<15) | (2<<18) | (5<<21)
     Case #VK_FORMAT_R5G6B5_UNORM_PACK16

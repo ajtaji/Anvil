@@ -1,0 +1,63 @@
+; Drawing into the color targets the shader writes red first: a plain draw
+; with a rectangle cleared after it, a color mask and two blend equations.
+; vulkanNativeTargetProofCheck.py judges the stored bytes.
+XIncludeFile "vulkanFormatProofBody.pbi"
+
+#W = 37
+#H = 21
+#TAG_FEATURES = 1 : #TAG_FLOATS = 2 : #TAG_PLAIN = 3 : #TAG_MASK = 4 : #TAG_OVER = 5 : #TAG_FACTORS = 6
+
+Global Dim native.i[7]
+Global Dim color.l[4]
+Global Dim second.l[4]
+
+; Colors from -0.25 to just under 2, so the normalized targets also clamp.
+Procedure.i colorFloat(n.i)
+  Select n & 31
+    Case 0 : ProcedureReturn 0
+    Case 1 : ProcedureReturn $3F800000   ; 1.0
+    Case 2 : ProcedureReturn $BE800000   ; -0.25
+    Case 3 : ProcedureReturn $3FC00000   ; 1.5
+    Case 4 : ProcedureReturn $3F000000   ; 0.5
+  EndSelect
+  ProcedureReturn ((122+(vfpRandom() % 5))<<23) | ((vfpRandom() & 127)<<16) | vfpRandom()
+EndProcedure
+
+Procedure.i prove()
+  Define i.i,rc.i,floats.i,memory.i,format.i,props.VkFormatProperties
+  Define usage.i=#VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  native[0]=#VK_FORMAT_R8_UNORM : native[1]=#VK_FORMAT_R8G8_UNORM : native[2]=#VK_FORMAT_R5G6B5_UNORM_PACK16
+  native[3]=#VK_FORMAT_A2B10G10R10_UNORM_PACK32 : native[4]=#VK_FORMAT_R16_SFLOAT : native[5]=#VK_FORMAT_R16G16_SFLOAT
+  native[6]=#VK_FORMAT_R16G16B16A16_SFLOAT
+  color[0]=$3F400000 : color[1]=$3E800000 : color[2]=$3F000000 : color[3]=$3F400000    ; 0.75, 0.25, 0.5, 0.75
+  second[0]=$3E000000 : second[1]=$3F600000 : second[2]=$3EC00000 : second[3]=$3F800000 ; 0.125, 0.875, 0.375, 1
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpDrawOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vfpImage(#VK_FORMAT_R32G32B32A32_SFLOAT,#W,#H,1,usage,@floats,@memory) : If rc : ProcedureReturn rc : EndIf
+  For i=0 To #H*(#W+#VFP_ROW_EXTRA)*4-1
+    PokeL(vfpUploadBase+#VFP_GUARD+4*i,colorFloat(i+(i>>5)))
+  Next
+  ; A blend weight outside 0..1 has no meaning for a float target's test.
+  For i=3 To #H*(#W+#VFP_ROW_EXTRA)*4-1 Step 4
+    PokeL(vfpUploadBase+#VFP_GUARD+4*i,((122+(vfpRandom() & 3))<<23) | ((vfpRandom() & 127)<<16) | vfpRandom())
+  Next
+  rc=vfpSend(#TAG_FLOATS,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W,#H) : If rc : ProcedureReturn rc : EndIf
+  For i=0 To 6
+    format=native[i] : vfpPut(8,format)
+    vkGetPhysicalDeviceFormatProperties(vfpPhys,format,@props)
+    vfpStore(#TAG_FEATURES,format,0,0,0,vfpUploadBase,0,props\optimalTilingFeatures)
+    rc=vfpDraw(#TAG_PLAIN,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,vfpNearest,format,#W,#H,0,0,15,@color[0],@second[0],0) : If rc : ProcedureReturn rc : EndIf
+    rc=vfpDraw(#TAG_MASK,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,vfpNearest,format,#W,#H,0,0,#VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_B_BIT,@color[0],0,0) : If rc : ProcedureReturn rc : EndIf
+    rc=vfpDraw(#TAG_OVER,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,vfpNearest,format,#W,#H,#VK_BLEND_FACTOR_SRC_ALPHA,#VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,15,@color[0],0,0) : If rc : ProcedureReturn rc : EndIf
+    rc=vfpDraw(#TAG_FACTORS,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,vfpNearest,format,#W,#H,#VK_BLEND_FACTOR_DST_ALPHA,#VK_BLEND_FACTOR_CONSTANT_COLOR,15,@color[0],0,0) : If rc : ProcedureReturn rc : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(2)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

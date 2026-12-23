@@ -3563,6 +3563,11 @@ Procedure.i AnvilVkPipelineUniformReadBytes(pipe.i)
   ProcedureReturn avkPipeUniformBytes[pipe]
 EndProcedure
 
+Procedure.i AnvilVkPipelineColorFormat(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeSignature[pipe]\format
+EndProcedure
+
 Procedure.i AnvilVkPipelineUsesSampledImage(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeUsesSample[pipe]
@@ -3696,9 +3701,14 @@ EndProcedure
 ; a layout at submit time would refuse a perfectly legal program.
 ; The tile clear takes a BGRA word for normalized targets. Integer tiles
 ; take the original integer components in the target's packed representation.
+; Natively stored colors give their own texel, eight bytes for the widest.
 Procedure.i avkRenderAttachmentClearWord(format.i,*value)
-  If avkColorSrgb(format) : ProcedureReturn avkSrgbClearWord(format,*value) : EndIf
-  If avkNarrowUnormComponents(format) : ProcedureReturn avkSmallColorFill(format,*value) : EndIf
+  If avkTiledColorTexelBytes(format)
+    Protected Dim pattern.l[4]
+    avkTiledColorPattern(format,*value,@pattern[0])
+    If avkTiledColorTexelBytes(format)=8 : ProcedureReturn PeekQ(@pattern[0]) : EndIf
+    ProcedureReturn avkU32(@pattern[0])
+  EndIf
   If avkRgba8Integer(format) : ProcedureReturn avkPackRgba8Integer(*value) : EndIf
   If avkR32Integer(format) : ProcedureReturn avkU32(*value) : EndIf
   Define red.i=avkUnorm8FromF32Bits(avkU32(*value))
@@ -3945,7 +3955,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
     EndIf
     If whole
       If kind=#ANVIL_VK_RENDER_OP_CLEAR_RECT
-        avkCbLoadColor[parent]=0 : avkCbClearWord[parent]=avkRecordedDraw[src]\pushWord[0]
+        avkCbLoadColor[parent]=0 : avkCbClearWord[parent]=avkRecordedDraw[src]\clearValue
       Else
         aspects=avkRecordedDraw[src]\pushWord[1]
         If aspects & #VK_IMAGE_ASPECT_DEPTH_BIT : avkCbDepthTarget[parent]\load=0 : avkCbDepthTarget[parent]\clearBits=avkRecordedDraw[src]\pushWord[0] : EndIf
@@ -5654,7 +5664,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       avkFlightDraw[draw]\clearRectY = avkRecordedDraw[slot]\viewportY
       avkFlightDraw[draw]\clearRectW = avkRecordedDraw[slot]\viewportW
       avkFlightDraw[draw]\clearRectH = avkRecordedDraw[slot]\viewportH
-      avkFlightDraw[draw]\clearRectBgra = avkRecordedDraw[slot]\pushWord[0] & $FFFFFFFF
+      avkFlightDraw[draw]\clearRectBgra = avkRecordedDraw[slot]\clearValue
       avkFlightDraw[draw]\clearRectAspects=avkRecordedDraw[slot]\pushWord[1]
       avkFlightDraw[draw]\clearRectStencil=avkRecordedDraw[slot]\pushWord[2]
       avkFlightDraw[draw]\clearRectColorAttachment=avkRecordedDraw[slot]\pushWord[3]

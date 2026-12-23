@@ -482,7 +482,7 @@ Structure AnvilVkBackendColorCopy Align #PB_Structure_AlignC
   kind.i
   width.i
   height.i
-  color.i
+  pattern.l[4]         ; sixteen bytes of repeated clear texels
   blockBytes.i
 EndStructure
 
@@ -613,37 +613,104 @@ Procedure.i avkColorSrgb(format.i)
   ProcedureReturn Bool(format=#VK_FORMAT_R8G8B8A8_SRGB Or format=#VK_FORMAT_B8G8R8A8_SRGB Or format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32)
 EndProcedure
 
-Procedure.i avkSmallColorTexelBytes(format.i)
+; Color formats that keep their native texel in tiled storage, with their
+; texel size in bytes. Zero means the format is not stored this way.
+Procedure.i avkTiledColorTexelBytes(format.i)
   Select format
     Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8_SNORM
       ProcedureReturn 1
-    Case #VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R8G8_SNORM,#VK_FORMAT_B4G4R4A4_UNORM_PACK16,#VK_FORMAT_R5G6B5_UNORM_PACK16,#VK_FORMAT_A1R5G5B5_UNORM_PACK16
+    Case #VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R8G8_SNORM,#VK_FORMAT_B4G4R4A4_UNORM_PACK16,#VK_FORMAT_R5G6B5_UNORM_PACK16,#VK_FORMAT_A1R5G5B5_UNORM_PACK16,#VK_FORMAT_R16_SFLOAT
       ProcedureReturn 2
+    Case #VK_FORMAT_R8G8B8A8_SRGB,#VK_FORMAT_B8G8R8A8_SRGB,#VK_FORMAT_A8B8G8R8_SRGB_PACK32
+      ProcedureReturn 4
+    Case #VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16G16_SFLOAT
+      ProcedureReturn 4
+    Case #VK_FORMAT_R16G16B16A16_SFLOAT,#VK_FORMAT_R32G32_SFLOAT
+      ProcedureReturn 8
+    Case #VK_FORMAT_R32G32B32A32_SFLOAT
+      ProcedureReturn 16
   EndSelect
   ProcedureReturn 0
 EndProcedure
 
-; Each byte describes one RGBA component: the low nibble is its width
-; and the high nibble is its shift inside the native texel.
-Procedure.i avkNarrowUnormComponents(format.i)
+; How a tiled color format stores one logical RGBA component: its width in
+; bits, its position in the texel shifted by 8 and its number coding shifted
+; by 16. Zero means the format has no such component. Clears and blits
+; encode through this one table.
+#ANVIL_VK_CODE_UNORM = 1
+#ANVIL_VK_CODE_SNORM = 2
+#ANVIL_VK_CODE_SRGB = 3
+#ANVIL_VK_CODE_SFLOAT = 4
+
+Procedure.i avkTiledColorField(format.i,component.i)
+  Define code.i=#ANVIL_VK_CODE_UNORM,width.i=8,count.i=4,position.i=-1
   Select format
-    Case #VK_FORMAT_R8_UNORM : ProcedureReturn $08
-    Case #VK_FORMAT_R8G8_UNORM : ProcedureReturn $8808
-    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16 : ProcedureReturn $04C48444
-    Case #VK_FORMAT_R5G6B5_UNORM_PACK16 : ProcedureReturn $0556B5
-    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16 : ProcedureReturn $F10555A5
+    Case #VK_FORMAT_R8_UNORM : count=1
+    Case #VK_FORMAT_R8G8_UNORM : count=2
+    Case #VK_FORMAT_R8_SNORM : count=1 : code=#ANVIL_VK_CODE_SNORM
+    Case #VK_FORMAT_R8G8_SNORM : count=2 : code=#ANVIL_VK_CODE_SNORM
+    Case #VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : code=#ANVIL_VK_CODE_SNORM
+    Case #VK_FORMAT_R8G8B8A8_SRGB,#VK_FORMAT_A8B8G8R8_SRGB_PACK32,#VK_FORMAT_B8G8R8A8_SRGB
+      ; Alpha is linear in every sRGB format.
+      If component<3
+        code=#ANVIL_VK_CODE_SRGB
+        If format=#VK_FORMAT_B8G8R8A8_SRGB : position=8*(2-component) : EndIf
+      EndIf
+    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
+      width=4 : position=4*(component+1) : If component=3 : position=0 : EndIf
+    Case #VK_FORMAT_R5G6B5_UNORM_PACK16
+      count=3 : width=5 : position=0
+      If component=0 : position=11 : ElseIf component=1 : position=5 : width=6 : EndIf
+    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
+      width=5 : position=10-5*component : If component=3 : position=15 : width=1 : EndIf
+    Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
+      width=10 : position=10*component : If component=3 : width=2 : EndIf
+    Case #VK_FORMAT_R16_SFLOAT : count=1 : width=16 : code=#ANVIL_VK_CODE_SFLOAT
+    Case #VK_FORMAT_R16G16_SFLOAT : count=2 : width=16 : code=#ANVIL_VK_CODE_SFLOAT
+    Case #VK_FORMAT_R16G16B16A16_SFLOAT : width=16 : code=#ANVIL_VK_CODE_SFLOAT
+    Case #VK_FORMAT_R32G32_SFLOAT : count=2 : width=32 : code=#ANVIL_VK_CODE_SFLOAT
+    Case #VK_FORMAT_R32G32B32A32_SFLOAT : width=32 : code=#ANVIL_VK_CODE_SFLOAT
+    Default : ProcedureReturn 0
   EndSelect
-  ProcedureReturn 0
+  If component<0 Or component>=count : ProcedureReturn 0 : EndIf
+  If position<0 : position=width*component : EndIf
+  ProcedureReturn width | (position<<8) | (code<<16)
 EndProcedure
 
 Procedure.i avkTiledColorTarget(format.i)
-  ProcedureReturn Bool(avkNarrowUnormComponents(format) Or avkColorSrgb(format))
+  ProcedureReturn Bool(avkTiledColorTexelBytes(format))
+EndProcedure
+
+; A shader's color leaves for the tile buffer blue first, the order of the
+; display's texels, and the tile store exchanges the two where the image
+; needs it. The store cannot do that for a format without a blue byte in
+; the same place, so the shader writes red first for these.
+Procedure.i avkRedFirstTarget(format.i)
+  Select format
+    Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R5G6B5_UNORM_PACK16,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
+      ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+; Vulkan 1.0 requires blits into every one of these but the signed
+; normalized formats.
+Procedure.i avkTiledBlitDestination(format.i)
+  Define field.i=avkTiledColorField(format,0)
+  ProcedureReturn Bool(field And (field>>16)<>#ANVIL_VK_CODE_SNORM)
+EndProcedure
+
+; The texture unit returns these formats unfiltered.
+Procedure.i avkUnfilteredFormat(format.i)
+  Select format
+    Case #VK_FORMAT_R32_SFLOAT,#VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT,#VK_FORMAT_D16_UNORM : ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
 EndProcedure
 
 ; Zero means the format uses its regular image transfer path.
 Procedure.i avkTiledTransferBytes(format.i)
-  If avkColorSrgb(format) : ProcedureReturn 4 : EndIf
-  ProcedureReturn avkSmallColorTexelBytes(format) | avkEtc2BlockBytes(format)
+  ProcedureReturn avkTiledColorTexelBytes(format) | avkEtc2BlockBytes(format)
 EndProcedure
 
 Procedure.i avkPackedDepthFormat(format.i)
