@@ -28,5 +28,9 @@ The 32-bit float formats with two and four components are sampled
 without filtering and are not color attachments. A shader fetches
 from a texel buffer in the fragment stage, as a float vector.
 
+All of this is in signed build 585, which runs on the board:
+[verification](build-585-verification.txt) and
+[memory map](build-585-map.txt).
+
 The upstream CTS was not run for this change. The last complete run
 of the pinned 190 queries passed 145 on build 579.
