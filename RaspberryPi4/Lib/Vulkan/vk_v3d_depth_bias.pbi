@@ -14,6 +14,11 @@ Procedure.i avkV3dD16BiasUnits(bits.i)
   ProcedureReturn sign | ((exponent+8)<<23) | mantissa
 EndProcedure
 
+; Does the hardware add the bias? A program that maps the depth adds it itself.
+Procedure.i avkV3dHardwareBias(*d.AnvilVkBackendDraw)
+  ProcedureReturn Bool(*d\depthBiasEnable<>0 And avkqMapsDepth(*d\pipeline,*d\viewportDepth)=0)
+EndProcedure
+
 Procedure.i avkV3dDepthBiasWord(*d.AnvilVkBackendDraw)
   Define units.i=*d\depthBiasConstantBits & $FFFFFFFF
   Define *target.AnvilVkBackendDepthTarget=*d\targetLayout\depth

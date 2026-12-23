@@ -187,17 +187,14 @@ Global Dim avkqVsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqCsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsUniformWords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVsVariableClipDepth.a[#ANVIL_VK_MAX_PIPELINES + 1]
-; A flat viewport depth range (minDepth = maxDepth) with clip Z from the
-; shader. The rasterizer loses near and far clipping when every depth is
-; equal, so such a draw is rasterized over 0..1 and its fragment program
-; writes the one depth itself. That program is a second one, and only for a
-; pipeline that can meet the case: every other draw keeps the depth, one per
-; sample, that the hardware interpolates.
-#AVKQ_FLAT_REFUSED = 0     ; no such draw
-#AVKQ_FLAT_NO_DEPTH = 1    ; depth is neither tested nor written: the plain program
-#AVKQ_FLAT_PROGRAM = 2     ; the second program, at avkqFlatCode
-Global Dim avkqFlatMode.a[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkqFlatCode.i[#ANVIL_VK_MAX_PIPELINES + 1]    ; its offset in the pipeline's memory
+; A flat or very narrow viewport depth range with clip Z from the shader. The
+; rasterizer loses near and far clipping when its depths are all but equal, so
+; such a draw is rasterized over 0..1 and its fragment program maps the depth
+; itself, writes it, and gives it to a shader that reads FragCoord.z. That
+; program is a second one, and only for a pipeline that can meet the case:
+; every other draw keeps the depth, one per sample, that the hardware makes.
+Global Dim avkqMapCode.i[#ANVIL_VK_MAX_PIPELINES + 1]     ; its offset in the pipeline's memory, or 0
+#AVKQ_MAP_WORDS = 3       ; scale, offset and slope bias, in front of the plain program's uniforms
 Global Dim avkqWritesMask.a[#ANVIL_VK_MAX_PIPELINES + 1]  ; the fragment program narrows its coverage
 Global Dim avkqFsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqReadsCentreW.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -978,40 +975,34 @@ Procedure.i avkqViewportDepthSupportsVariableZ(depthRange.q)
   ProcedureReturn Bool((avkqViewportDepthScale(depthRange) & $7FFFFFFF) >= $35000000)
 EndProcedure
 
+Procedure.i avkqMapsDepth(pipe.i, depthRange.q)
+  ProcedureReturn Bool(avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0)
+EndProcedure
+
 Procedure.i AnvilVkV3dValidateViewportDepth(pipe.i, depthRange.q)
-  If avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0
-    If (avkqViewportDepthScale(depthRange) & $7FFFFFFF) = 0 And avkqFlatMode[pipe] <> #AVKQ_FLAT_REFUSED : ProcedureReturn #VK_SUCCESS : EndIf
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot draw with shader-supplied clip Z over an extremely narrow viewport depth range, nor over a flat one when the pipeline biases depth or its fragment shader reads FragCoord.z.")
+  If avkqMapsDepth(pipe, depthRange) And avkqMapCode[pipe] = 0
+    ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY, "The second fragment program for a flat or narrow viewport depth range did not fit beside the pipeline's other programs.")
   EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 ; The range the vertex program and the clipper work with.
 Procedure.q avkqRasterDepthRange(pipe.i, depthRange.q)
-  If avkqVsVariableClipDepth[pipe] <> 0 And avkqViewportDepthSupportsVariableZ(depthRange) = 0
-    ProcedureReturn #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT
-  EndIf
+  If avkqMapsDepth(pipe, depthRange) : ProcedureReturn #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT : EndIf
   ProcedureReturn depthRange
 EndProcedure
 
-Procedure.i avkqWritesFlatDepth(pipe.i, depthRange.q)
-  ProcedureReturn Bool(avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM And avkqViewportDepthSupportsVariableZ(depthRange) = 0)
-EndProcedure
-
-; Compile the second program into what the vertex programs left of their code
-; slots. Its uniforms are the plain program's with two words more in front of
-; the colors' words, which come last, so every other recorded index holds for
-; both. They replace the one word of a plain program that passes the depth on.
-Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Target, *plainResult.AvkIrV3d42Result)
+; Compile the second program into what the first three left of their code
+; slots. Its uniforms are the plain program's behind three words more, and in
+; front of the colors' one more, or the one that passes the depth on replaced.
+Procedure avkqPlanMappedDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Target, *plainResult.AvkIrV3d42Result)
   Define target.AvkIrV3d42Target, result.AvkIrV3d42Result
   Dim scratch.l[#AVKQ_DRAW_UNIF_FS_BYTES / 4]
   Define slot.i, used.i
   If avkqVsVariableClipDepth[pipe] = 0 : ProcedureReturn : EndIf
-  If AnvilVkPipelineDynamicViewport(pipe) = 0 And avkqViewportDepthSupportsVariableZ(AnvilVkPipelineViewportDepth(pipe)) <> 0 : ProcedureReturn : EndIf
-  If AnvilVkPipelineTestsDepth(pipe) = 0 : avkqFlatMode[pipe] = #AVKQ_FLAT_NO_DEPTH : ProcedureReturn : EndIf
-  If AnvilVkPipelineDepthBias(pipe) <> 0 : ProcedureReturn : EndIf
+  If AnvilVkPipelineDynamicViewport(pipe) = 0 And avkqMapsDepth(pipe, AnvilVkPipelineViewportDepth(pipe)) = 0 : ProcedureReturn : EndIf
   avkCopyStateWords(*plain, @target, SizeOf(AvkIrV3d42Target))
-  target\flatDepth = 1
+  target\mapDepth = 1
   target\uniformBase = @scratch[0]
   target\uniformCapacity = #AVKQ_DRAW_UNIF_FS_BYTES
   For slot = 0 To 2
@@ -1026,25 +1017,48 @@ Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Ta
     target\codeBase = base + used
     target\codeCapacity = (slot + 1) * #AVKQ_CODE_SLOT - used
     If target\codeCapacity > 0 And AnvilVkIrV3d42Lower(*ir, @target, @result) = #ANVIL_IR_V3D42_OK
-      If result\flatDepthWord = *plainResult\tlbConfigWord - *plainResult\writesSampleMask And result\tlbConfigWord = result\flatDepthWord + 2 And result\uniformWords - result\tlbConfigWord = *plainResult\uniformWords - *plainResult\tlbConfigWord
-        avkqFsRegisterCount[pipe] = result\registerCount
-        avkqFlatCode[pipe] = used : avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM
+      If result\tlbConfigWord = *plainResult\tlbConfigWord + #AVKQ_MAP_WORDS + 1 - *plainResult\writesSampleMask And result\uniformWords - result\tlbConfigWord = *plainResult\uniformWords - *plainResult\tlbConfigWord
+        If avkqFsRegisterCount[pipe] < result\registerCount : avkqFsRegisterCount[pipe] = result\registerCount : EndIf
+        avkqMapCode[pipe] = used
       EndIf
       ProcedureReturn
     EndIf
   Next
 EndProcedure
 
-Procedure avkqPatchFlatDepth(pipe.i, uniformBase.i, depthRange.q)
-  Define at.i, i.i, to.i = 8 - 4 * avkqWritesMask[pipe]
-  If avkqWritesFlatDepth(pipe, depthRange) = 0 : ProcedureReturn : EndIf
-  at = uniformBase + avkqFsTlbConfig[pipe] * 4
-  For i = avkqFsUniformWords[pipe] - avkqFsTlbConfig[pipe] - 1 To 0 Step -1
-    avkqPoke32(at + i * 4 + to, PeekL(at + i * 4))
+; The depth bias of a mapped draw, which the hardware would add to the depth
+; it rasterizes. The constant part is a number of the least steps of the depth
+; format; the slope part follows the depth as the program maps it.
+Procedure avkqMappedBias(*d.AnvilVkBackendDraw, *offsetOut, *slopeOut)
+  Define low.f, scale.f, bias.f, stepSize.f, *target.AnvilVkBackendDepthTarget = *d\targetLayout\depth
+  PokeL(*offsetOut, *d\viewportDepth & $FFFFFFFF) : PokeL(*slopeOut, 0)
+  If *d\depthBiasEnable = 0 Or *target = 0 : ProcedureReturn : EndIf
+  PokeL(@low, *d\viewportDepth & $FFFFFFFF)
+  PokeL(@bias, *d\depthBiasConstantBits)
+  PokeL(@stepSize, (127 - 16) << 23)    ; 2 to the power of -16, or of -24
+  If avkPackedDepthFormat(*target\format) : PokeL(@stepSize, (127 - 24) << 23) : EndIf
+  low = low + bias * stepSize
+  PokeL(*offsetOut, PeekL(@low))
+  PokeL(@scale, avkqViewportDepthScale(*d\viewportDepth) & $7FFFFFFF)
+  PokeL(@bias, *d\depthBiasSlopeBits)
+  scale = scale * bias
+  PokeL(*slopeOut, PeekL(@scale))
+EndProcedure
+
+; The draw's own uniforms behind its scale, offset and slope, and the word that
+; writes the depth in front of the colors'.
+Procedure avkqMapDepthUniforms(pipe.i, uniformBase.i, depthRange.q, offsetBits.i, slopeBits.i)
+  Define i.i, tail.i = avkqFsTlbConfig[pipe], words.i = avkqFsUniformWords[pipe]
+  For i = words - 1 To tail Step -1
+    avkqPoke32(uniformBase + (i + #AVKQ_MAP_WORDS + 1 - avkqWritesMask[pipe]) * 4, PeekL(uniformBase + i * 4))
   Next
-  at = at - 4 * avkqWritesMask[pipe]
-  avkqPoke32(at, depthRange & $FFFFFFFF)
-  avkqPoke32(at + 4, #AVK42_TLB_DEPTH)
+  For i = tail - avkqWritesMask[pipe] - 1 To 0 Step -1
+    avkqPoke32(uniformBase + (i + #AVKQ_MAP_WORDS) * 4, PeekL(uniformBase + i * 4))
+  Next
+  avkqPoke32(uniformBase + (tail - avkqWritesMask[pipe] + #AVKQ_MAP_WORDS) * 4, #AVK42_TLB_DEPTH)
+  avkqPoke32(uniformBase, avkqViewportDepthScale(depthRange))
+  avkqPoke32(uniformBase + 4, offsetBits)
+  avkqPoke32(uniformBase + 8, slopeBits)
 EndProcedure
 
 Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
@@ -1101,7 +1115,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   EndIf
   avkqClearFragmentMetadata(pipe)
   avkqDrawUsesDynamicViewport[pipe] = Bool(*build\dynamicViewport <> 0)
-  avkqFlatMode[pipe] = #AVKQ_FLAT_REFUSED : avkqFlatCode[pipe] = 0
+  avkqMapCode[pipe] = 0
 
   ; The canonical typed plan is the authority.  The portable summaries still
   ; feed Vulkan interface checks and attribute records, so prove every one of
@@ -1318,7 +1332,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the Pi 4 QPU compiler returned an inconsistent fragment uniform layout (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no pipeline was created. Every required patch index must be distinct and inside the retained stream, and absent resources must own no patch index.")
   EndIf
 
-  avkqPlanFlatDepth(pipe, base, *ir, @target, @result)
+  avkqPlanMappedDepth(pipe, base, *ir, @target, @result)
   If AnvilVkPipelineDynamicViewport(pipe) = 0
     r = AnvilVkV3dValidateViewportDepth(pipe, AnvilVkPipelineViewportDepth(pipe))
     If r <> #VK_SUCCESS : ProcedureReturn r : EndIf
@@ -1358,7 +1372,7 @@ Procedure AnvilVkV3dRelease(pipe.i)
   avkqCsUniformWords[pipe] = 0
   avkqVsUniformWords[pipe] = 0
   avkqVsVariableClipDepth[pipe] = 0
-  avkqFlatMode[pipe] = #AVKQ_FLAT_REFUSED : avkqFlatCode[pipe] = 0
+  avkqMapCode[pipe] = 0
   avkqHalfWidthFine[pipe] = 0
   avkqHalfHeightFine[pipe] = 0
   avkqDrawTemplateReady[pipe] = 0
@@ -1513,9 +1527,14 @@ Procedure.i avkqFragmentMetadataValid(pipe.i)
   If words < 1 Or words > ((#AVKQ_OFF_DEFAULTS - #AVKQ_OFF_UNIF_FS) / 4)
     ProcedureReturn 0
   EndIf
-  If avkqFsTlbConfig[pipe] < 0 : ProcedureReturn 0 : EndIf
-  index[count] = avkqFsTlbConfig[pipe]
-  count = count + 1
+  ; A program without a color has no such word: its place is the stream's end.
+  If avkqFsTlbConfig[pipe] < 0 Or avkqFsTlbConfig[pipe] > words : ProcedureReturn 0 : EndIf
+  If avkqFsTlbConfig[pipe] < words
+    index[count] = avkqFsTlbConfig[pipe]
+    count = count + 1
+  ElseIf avkqWritesMask[pipe] = 0
+    ProcedureReturn 0
+  EndIf
   If AnvilVkPipelineUsesPushConstants(pipe) <> 0
     If avkqFsPushFirst[pipe] < 0 Or avkqFsPushR[pipe] < 0 Or avkqFsPushG[pipe] < 0 Or avkqFsPushB[pipe] < 0 Or avkqFsPushA[pipe] < 0 : ProcedureReturn 0 : EndIf
     If avkqFsPushFirst[pipe] >= words : ProcedureReturn 0 : EndIf
@@ -1632,8 +1651,7 @@ Procedure.i avkqCloseDrawTemplate(pipe.i)
 
   rounded = (recordBytes + (#AVKQ_DRAW_SLOT_ALIGN - 1)) & (0 - #AVKQ_DRAW_SLOT_ALIGN)
   avkqDrawCacheAppend(pipe, #AVKQ_DRAW_OFF_SHREC, rounded)
-  ; A flat depth puts two more words in front of the color's.
-  If avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM : templateBytes = templateBytes + 8 : EndIf
+  If avkqMapCode[pipe] : templateBytes = templateBytes + (#AVKQ_MAP_WORDS + 1) * 4 : EndIf
   rounded = (templateBytes + (#AVKQ_DRAW_SLOT_ALIGN - 1)) & (0 - #AVKQ_DRAW_SLOT_ALIGN)
   avkqDrawCacheAppend(pipe, #AVKQ_DRAW_OFF_UNIF_FS, rounded)
   If avkqDrawUsesSample[pipe] <> 0
@@ -1943,8 +1961,9 @@ Procedure.i AnvilVkV3dPrepareDrawSlot(pipe.i, pipelineBase.i, drawBase.i, *push,
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
-  avkqPatchFlatDepth(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, AnvilVkPipelineViewportDepth(pipe))
-  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *push, uniformBase, *sampled, 0)
+  rc = avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *push, uniformBase, *sampled, 0)
+  If rc = #VK_SUCCESS And avkqMapsDepth(pipe, AnvilVkPipelineViewportDepth(pipe)) : avkqMapDepthUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, AnvilVkPipelineViewportDepth(pipe), AnvilVkPipelineViewportDepth(pipe) & $FFFFFFFF, 0) : EndIf
+  ProcedureReturn rc
 EndProcedure
 
 ; Fast multi-draw entry. The portable list preflight has already closed all
@@ -1966,7 +1985,6 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
   rc = avkqCloneDynamicViewportUniforms(pipe, pipelineBase, drawBase, *d\viewportW, *d\viewportH, *d\viewportDepth)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkqCloneLiveFragmentTemplate(pipe, pipelineBase, drawBase)
-  avkqPatchFlatDepth(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, *d\viewportDepth)
   uniformBase = *d\uniformBase
   Define needed.i=AnvilVkPipelineUniformReadBytes(pipe)
   If avkqDrawUsesUniform[pipe] And *d\uniformBytes<needed
@@ -1977,7 +1995,13 @@ Procedure.i AnvilVkV3dPrepareClosedDrawSlot(pipe.i, pipelineBase.i, drawBase.i, 
       avkqPoke32(uniformBase + i, value)
     Next
   EndIf
-  ProcedureReturn avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *d\pushBase, uniformBase, *d\sampledImage, textureOffset)
+  rc = avkqPatchClosedFragmentUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, drawBase + #AVKQ_DRAW_OFF_TEX_STATE, drawBase + #AVKQ_DRAW_OFF_SAMP_STATE, *d\pushBase, uniformBase, *d\sampledImage, textureOffset)
+  If rc = #VK_SUCCESS And avkqMapsDepth(pipe, *d\viewportDepth)
+    Define mappedOffset.i, mappedSlope.i
+    avkqMappedBias(*d, @mappedOffset, @mappedSlope)
+    avkqMapDepthUniforms(pipe, drawBase + #AVKQ_DRAW_OFF_UNIF_FS, *d\viewportDepth, mappedOffset, mappedSlope)
+  EndIf
+  ProcedureReturn rc
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2030,9 +2054,9 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   ; scoreboard wait on the first thread switch, no implicit point and
   ; line varyings, and the number of varying COMPONENTS the fragment
   ; shader reads.
-  Define flatDepth.i = avkqWritesFlatDepth(pipe, *d\viewportDepth), fragmentCode.i = #AVKQ_OFF_FS_CODE
-  If flatDepth : fragmentCode = avkqFlatCode[pipe] : EndIf
-  Define ownDepth.i = Bool(flatDepth Or avkqWritesMask[pipe])
+  Define mapsDepth.i = avkqMapsDepth(pipe, *d\viewportDepth), fragmentCode.i = #AVKQ_OFF_FS_CODE
+  If mapsDepth : fragmentCode = avkqMapCode[pipe] : EndIf
+  Define ownDepth.i = Bool(mapsDepth Or avkqWritesMask[pipe])
   V3dShaderRecordFlagsWithIds(1, ownDepth, ownDepth, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
   If avkqReadsCentreW[pipe] : V3dShaderRecordEnableCentreW() : EndIf
   V3dShaderRecordVpm(avkqSharedOutSeg(avkqInSlots[pipe], 6 + varyComps, varyComps), 0, 1, 1, avkqSharedOutSeg(avkqInSlots[pipe], 4 + varyComps, varyComps), 0, 1, 1)

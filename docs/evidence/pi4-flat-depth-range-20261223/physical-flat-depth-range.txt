@@ -11,6 +11,14 @@ dynamic ranges 0.6, 0.7, 0 to 1 and 0.3: 3072 depths
 four samples, dynamic ranges 0.25, 0.26 and 0.2: 3072 colors
 static range at 0.25 without a depth test: 3072 colors
 static range at 0.25 without a depth test: 3072 depths
-a range that is narrow but not flat: refused
-a flat range with depth bias: refused
+24-bit depth, static range at 0.3: 3072 colors
+24-bit depth, static range at 0.3: 3072 depths
+24-bit depth, 0.5 to 0.5 + 2^-22: 3072 colors
+24-bit depth, 0.5 to 0.5 + 2^-22: 3072 depths
+static range at 0.25 with a constant bias of 3: 3072 colors
+static range at 0.25 with a constant bias of 3: 3072 depths
+24-bit depth, 0 to 2^-22, bias 2 and slope bias 16: 3072 colors
+24-bit depth, 0 to 2^-22, bias 2 and slope bias 16: 3072 depths
+FragCoord.z over ranges at 0.6 and 0 to 1: 3072 colors
+FragCoord.z over ranges at 0.6 and 0 to 1: 3072 depths
 Pi 4 Vulkan flat depth range PASS

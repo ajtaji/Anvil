@@ -66,7 +66,8 @@ Structure AvkIrV3d42Target Align #PB_Structure_AlignC
   outputTargets.i          ; a bit per output: it has a color target. Zero stands for output 0 alone
   perspective.i            ; W varies over a primitive: smooth inputs are multiplied by it
   sampleLimit.i            ; the bits of gl_SampleMask that count: 1, or 15 at four samples
-  flatDepth.i              ; write one depth for the draw in place of the rasterizer's
+  mapDepth.i               ; the program maps the rasterizer's depth itself and writes it: three
+                           ; words, scale, offset and slope bias, stand in front of its uniforms
 EndStructure
 
 Structure AvkIrV3d42Result Align #PB_Structure_AlignC
@@ -85,7 +86,6 @@ Structure AvkIrV3d42Result Align #PB_Structure_AlignC
   textureStateWord.i
   samplerStateWord.i
   tlbConfigWord.i
-  flatDepthWord.i          ; the depth of a flatDepth program, followed by its TLBU word
   registerCount.i          ; RF high-water mark, including fixed TMU registers
   readsCentreW.i
   writesSampleMask.i
@@ -195,6 +195,8 @@ Global avk42HasSample.i = 0
 #AVK42_FRAG_Z = 14
 #AVK42_FRAG_RECIP_W = 15
 #AVK42_FRAG_W = 16
+#AVK42_MAP_DX = 17         ; the slopes of a depth the program maps itself
+#AVK42_MAP_DY = 18
 
 #AVK42_INTERP_LINEAR = 0    ; in screen space, or W is the same everywhere
 #AVK42_INTERP_SMOOTH = 1    ; perspective
@@ -228,7 +230,7 @@ Procedure avk42ClearResult(*r.AvkIrV3d42Result)
   *r\codeBytes = 0 : *r\uniformWords = 0 : *r\pushFirstWord = -1
   *r\pushRWord = -1 : *r\pushGWord = -1 : *r\pushBWord = -1 : *r\pushAWord = -1
   *r\uniformAddressWord = -1 : *r\uniformConfigWord = -1 : *r\uniformLoadCount=0
-  *r\textureStateWord = -1 : *r\samplerStateWord = -1 : *r\tlbConfigWord = -1 : *r\flatDepthWord = -1
+  *r\textureStateWord = -1 : *r\samplerStateWord = -1 : *r\tlbConfigWord = -1
 EndProcedure
 
 Procedure.i avk42IoAt(base.i, index.i)
@@ -1189,11 +1191,11 @@ Procedure.i avk42EmitArithmetic(*m.AvkIrModule, *n.AvkIrNode)
   ProcedureReturn 0
 EndProcedure
 
-; Narrow the coverage by gl_SampleMask, write the depth of a flat range if there
-; is one, then every color, each into the tile buffer of its Location. All values are in registers before the last
+; Narrow the coverage by gl_SampleMask, write the depth if the program maps it,
+; then every color, each into the tile buffer of its Location. All values are in registers before the last
 ; thread switch, after which none may be written.
 Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d42Result)
-  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, depthReg.i, config.i, maskId.i, maskReg.i, coverReg.i, wanted.i = *t\outputTargets
+  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, config.i, maskId.i, maskReg.i, coverReg.i, wanted.i = *t\outputTargets
   Define *n.AvkIrNode, *io.AvkIrV3d42Io
   Dim value.i[#ANVIL_VK_MAX_COLOR_TARGETS]
   Dim integer.i[#ANVIL_VK_MAX_COLOR_TARGETS]
@@ -1251,19 +1253,11 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
     If rc = 0 : rc = V3dQpuAdd1(#V3DQ_A_SETMSF, #V3DQ_WADDR_NOP, 1, #V3DQ_MUX_A, maskReg) : EndIf
     If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, maskId, #ANVIL_IR_SPV_STORE, 6) : EndIf
   EndIf
-  If *t\flatDepth
-    ; Any register that holds no lane of a color can carry the depth.
-    While depthReg < 64 And used[depthReg] : depthReg = depthReg + 1 : Wend
-    If depthReg > #ANVIL_IR_V3D42_MAX_REG : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
-    If depthReg >= avk42NextReg : avk42NextReg = depthReg + 1 : EndIf
-    *r\flatDepthWord = avk42AppendUniform(0)
-    If *r\flatDepthWord < 0 Or avk42AppendUniform(#AVK42_TLB_DEPTH) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
-    rc = V3dQpuNop()
-    If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, depthReg, 0) : EndIf
-  EndIf
   If rc = 0 : rc = V3dQpuLastThrsw() : EndIf
-  If *t\flatDepth And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, depthReg, 0) : EndIf
-  If maskId And *t\flatDepth = 0
+  If *t\mapDepth
+    If avk42AppendUniform(#AVK42_TLB_DEPTH) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, #AVK42_FRAG_Z, 0) : EndIf
+  ElseIf maskId
     ; A program that narrows its coverage writes the depth too, or the depth
     ; test would have run without the mask. The value written is ignored.
     If avk42AppendUniform(#AVK42_TLB_DEPTH_PASS) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, maskId, #ANVIL_IR_SPV_STORE, 6) : EndIf
@@ -1290,8 +1284,8 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
       If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, avk42Reg[(valueId * 4) + 3]) : EndIf
     EndIf
   Next
-  ; Without a color the depth word is the last one.
-  If *r\tlbConfigWord < 0 : *r\tlbConfigWord = avk42UniformCount - 1 : EndIf
+  ; Without a color its words would begin where the stream ends.
+  If *r\tlbConfigWord < 0 : *r\tlbConfigWord = avk42UniformCount : EndIf
   If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
   If rc <> 0 Or V3dQpuProgramEnd() <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
   ProcedureReturn 0
@@ -1366,10 +1360,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If liveSamples > 1
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_IMAGE_SAMPLE_IMPLICIT_LOD, 4)
   EndIf
-  ; FragCoord.z would be the rasterizer's depth, not the one written.
-  If readsDepth And *t\flatDepth
-    ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_LOAD, 4)
-  EndIf
+  If *t\mapDepth : readsDepth = 1 : EndIf
   ; TMU resource paths own fixed physical registers. Reserve them before
   ; emitting any live SSA node, regardless of source order, so an earlier
   ; push or constant cannot be allocated into registers a later load writes.
@@ -1383,6 +1374,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     If readsDepth : avk42NextReg = #AVK42_FRAG_Z + 1 : EndIf
     If *r\readsCentreW : avk42NextReg = #AVK42_FRAG_RECIP_W + 1 : EndIf
     If keepsW : avk42NextReg = #AVK42_FRAG_W + 1 : EndIf
+    If *t\mapDepth : avk42NextReg = #AVK42_MAP_DY + 1 : EndIf
     avk42FixedRegs=avk42NextReg
     For i=0 To avk42FixedRegs-1 : avk42Occupied[i]=1 : Next
   EndIf
@@ -1390,7 +1382,29 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, 0, 4) : EndIf
   ; V3D 4.2 supplies Z in rf2 and pixel-centre W in rf0 at fragment entry.
   ; Preserve them before any varying, uniform or TMU result reuses the payload.
-  If readsDepth : rc = V3dQpuAdd2(#V3DQ_A_OR, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, 2, 0) : EndIf
+  If *t\mapDepth
+    ; z * scale + offset + bias * the steeper of the slopes of z is what the
+    ; program writes and what FragCoord.z reads.
+    If avk42AppendUniform($3F800000) < 0 Or avk42AppendUniform(0) < 0 Or avk42AppendUniform(0) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_LOAD, 4) : EndIf
+    rc = V3dQpuAdd1(#V3DQ_A_FDX, #AVK42_MAP_DX, 0, #V3DQ_MUX_A, 2)
+    If rc = 0 : rc = V3dQpuAdd1(#V3DQ_A_FDY, #AVK42_MAP_DY, 0, #V3DQ_MUX_A, 2) : EndIf
+    If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, #AVK42_FRAG_Z, 0) : EndIf
+    If rc = 0
+      V3dQpuReset() : V3dQpuAdd(#V3DQ_A_FMAX, #AVK42_MAP_DX, 0, #V3DQ_MUX_A, #V3DQ_MUX_B) : V3dQpuAddPacking(#V3DQ_PACK_NONE, #V3DQ_UNPACK_ABS, #V3DQ_UNPACK_ABS)
+      V3dQpuRaddr(#AVK42_MAP_DX, #AVK42_MAP_DY) : rc = V3dQpuEmit()
+    EndIf
+    If rc = 0 : V3dQpuReset() : V3dQpuMul(#V3DQ_M_FMUL, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_B) : V3dQpuRaddr(2, #AVK42_FRAG_Z) : rc = V3dQpuEmit() : EndIf
+    If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, 2, 0) : EndIf
+    If rc = 0 : rc = V3dQpuNop() : EndIf
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_FADD, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, #AVK42_FRAG_Z, 2) : EndIf
+    If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, 2, 0) : EndIf
+    If rc = 0 : rc = V3dQpuNop() : EndIf
+    If rc = 0 : V3dQpuReset() : V3dQpuMul(#V3DQ_M_FMUL, #AVK42_MAP_DX, 0, #V3DQ_MUX_A, #V3DQ_MUX_B) : V3dQpuRaddr(#AVK42_MAP_DX, 2) : rc = V3dQpuEmit() : EndIf
+    If rc = 0 : rc = V3dQpuNop() : EndIf
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_FADD, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, #AVK42_FRAG_Z, #AVK42_MAP_DX) : EndIf
+  ElseIf readsDepth
+    rc = V3dQpuAdd2(#V3DQ_A_OR, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, 2, 0)
+  EndIf
   If keepsW And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #AVK42_FRAG_W, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, 0, 0) : EndIf
   If *r\readsCentreW And rc = 0
     rc = V3dQpuAdd1(#V3DQ_A_RECIP, #AVK42_FRAG_RECIP_W, 0, #V3DQ_MUX_A, 0)
@@ -1565,7 +1579,6 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   *r\textureStateWord = avk42PendingResult\textureStateWord
   *r\samplerStateWord = avk42PendingResult\samplerStateWord
   *r\tlbConfigWord = avk42PendingResult\tlbConfigWord
-  *r\flatDepthWord = avk42PendingResult\flatDepthWord
   ProcedureReturn 0
 EndProcedure
 
