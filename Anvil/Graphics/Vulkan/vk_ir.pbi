@@ -155,9 +155,12 @@ EndProcedure
 #ANVIL_IR_DEC_OFFSET           = 10
 #ANVIL_IR_DEC_NO_CONTRACTION   = 11
 #ANVIL_IR_DEC_FP_FAST_MATH_MODE = 12
+#ANVIL_IR_DEC_NO_PERSPECTIVE   = 13
+#ANVIL_IR_DEC_FLAT             = 14
 
 #ANVIL_IR_BUILTIN_POSITION = 0
 #ANVIL_IR_BUILTIN_FRAG_COORD = 15
+#ANVIL_IR_BUILTIN_SAMPLE_MASK = 20
 #ANVIL_IR_BUILTIN_VERTEX_INDEX = 42
 
 #ANVIL_IR_OP_LOAD             = 1
@@ -603,6 +606,28 @@ Procedure.i avkIrBlockVec4Offset(*m.AvkIrModule,variableId.i,member.i)
 EndProcedure
 
 
+; The byte offset of a 32-bit scalar member of a Block, or -1.
+Procedure.i avkIrBlockScalarOffset(*m.AvkIrModule,variableId.i,member.i)
+  Define *v.AvkIrVariable=avkIrFindVariable(*m,variableId),*pointer.AvkIrType,*block.AvkIrType,*d.AvkIrDecoration
+  Define i.i,offset.i=-1,isBlock.i,typeId.i
+  If *v=0 Or member<0 : ProcedureReturn -1 : EndIf
+  *pointer=avkIrFindType(*m,*v\pointerType)
+  If *pointer=0 Or *pointer\kind<>#ANVIL_IR_TYPE_POINTER : ProcedureReturn -1 : EndIf
+  *block=avkIrFindType(*m,*pointer\pointeeType)
+  If *block=0 Or *block\kind<>#ANVIL_IR_TYPE_STRUCT Or member>=*block\memberCount : ProcedureReturn -1 : EndIf
+  typeId=avkIrMemberType(*block,member)
+  If avkIrFloatLanes(*m,typeId)<>1 And avkIrNumericLanes(*m,typeId,#ANVIL_IR_TYPE_INT)<>1 : ProcedureReturn -1 : EndIf
+  For i=0 To *m\decorationCount-1
+    *d=avkIrDecorationAt(*m,i)
+    If *d\sourceId=*block\sourceId
+      If *d\member=-1 And *d\kind=#ANVIL_IR_DEC_BLOCK : isBlock=1 : EndIf
+      If *d\member=member And *d\kind=#ANVIL_IR_DEC_OFFSET : offset=*d\value : EndIf
+    EndIf
+  Next
+  If isBlock=0 Or offset<0 Or (offset & 3) : ProcedureReturn -1 : EndIf
+  ProcedureReturn offset
+EndProcedure
+
 ; Boolean shape is logical, with no declared bit width. Backend storage is
 ; separate from the source type. This also bounds selection to represented
 ; scalar/vector values; pointers and aggregate selection remain unsupported.
@@ -885,7 +910,7 @@ Procedure.i avkIrCheckTypes(*m.AvkIrModule)
       EndIf
     ElseIf *t\kind = #ANVIL_IR_TYPE_ARRAY
       *u = avkIrFindType(*m, *t\componentType)
-      If *u = 0 Or *u\kind <> #ANVIL_IR_TYPE_FLOAT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i) : EndIf
+      If *u = 0 Or (*u\kind <> #ANVIL_IR_TYPE_FLOAT And *u\kind <> #ANVIL_IR_TYPE_INT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, id, *t\sourceOpcode, i) : EndIf
       *length = avkIrFindConstant(*m, *t\arrayLengthId)
       If *length = 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_UNDEFINED, *t\arrayLengthId, *t\sourceOpcode, i) : EndIf
       *u = avkIrFindType(*m, *length\typeId)
@@ -1013,7 +1038,7 @@ Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
     ElseIf *d\sourceOpcode <> #ANVIL_IR_SPV_DECORATE
       ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
     EndIf
-    If *d\kind < #ANVIL_IR_DEC_RELAXED_PRECISION Or *d\kind > #ANVIL_IR_DEC_FP_FAST_MATH_MODE
+    If *d\kind < #ANVIL_IR_DEC_RELAXED_PRECISION Or *d\kind > #ANVIL_IR_DEC_FLAT
       ProcedureReturn avkIrFail(#ANVIL_IR_ERR_UNSUPPORTED, *d\sourceId, *d\sourceOpcode, i)
     EndIf
     If *d\kind = #ANVIL_IR_DEC_BLOCK
@@ -1023,6 +1048,8 @@ Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
       EndIf
     ElseIf *d\kind = #ANVIL_IR_DEC_LOCATION
+      If *d\member >= 0 Or *v = 0 Or (*v\storageClass <> #ANVIL_IR_STORAGE_INPUT And *v\storageClass <> #ANVIL_IR_STORAGE_OUTPUT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
+    ElseIf *d\kind = #ANVIL_IR_DEC_FLAT Or *d\kind = #ANVIL_IR_DEC_NO_PERSPECTIVE
       If *d\member >= 0 Or *v = 0 Or (*v\storageClass <> #ANVIL_IR_STORAGE_INPUT And *v\storageClass <> #ANVIL_IR_STORAGE_OUTPUT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
     ElseIf *d\kind = #ANVIL_IR_DEC_DESCRIPTOR_SET Or *d\kind = #ANVIL_IR_DEC_BINDING
       If *d\member >= 0 Or *v = 0 Or (*v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM And *v\storageClass <> #ANVIL_IR_STORAGE_UNIFORM_CONSTANT) : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
@@ -1044,6 +1071,14 @@ Procedure.i avkIrCheckDecorations(*m.AvkIrModule)
         *t = avkIrFindType(*m, *v\pointerType)
         If avkIrFloatLanes(*m, *t\pointeeType) <> 4 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *d\sourceId, *d\sourceOpcode, i) : EndIf
         fragCoordId = *d\sourceId
+      ElseIf *d\value = #ANVIL_IR_BUILTIN_SAMPLE_MASK
+        If *m\stage <> #ANVIL_IR_STAGE_FRAGMENT Or *d\member >= 0 Or *v = 0 Or *v\storageClass <> #ANVIL_IR_STORAGE_OUTPUT
+          ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i)
+        EndIf
+        *t = avkIrFindType(*m, *v\pointerType)
+        *t = avkIrFindType(*m, *t\pointeeType)
+        If *t <> 0 And *t\kind = #ANVIL_IR_TYPE_ARRAY : *t = avkIrFindType(*m, *t\componentType) : Else : *t = 0 : EndIf
+        If *t = 0 Or *t\kind <> #ANVIL_IR_TYPE_INT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *d\sourceId, *d\sourceOpcode, i) : EndIf
       EndIf
       If *v = 0 And *d\member < 0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
       If *v <> 0 And *v\storageClass <> #ANVIL_IR_STORAGE_INPUT And *v\storageClass <> #ANVIL_IR_STORAGE_OUTPUT : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_DECORATION, *d\sourceId, *d\sourceOpcode, i) : EndIf
@@ -1145,6 +1180,10 @@ Procedure.i avkIrCheckNodes(*m.AvkIrModule)
       ElseIf *u\kind = #ANVIL_IR_TYPE_STRUCT
         If index < 0 Or index >= *u\memberCount : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_BOUNDS, *c\sourceId, *n\sourceOpcode, i) : EndIf
         valueType = avkIrMemberType(*u, index)
+      ElseIf *u\kind = #ANVIL_IR_TYPE_ARRAY And *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT
+        *c = avkIrFindConstant(*m, *u\arrayLengthId)
+        If *c = 0 Or index < 0 Or index >= *c\word0 : ProcedureReturn avkIrFail(#ANVIL_IR_ERR_BOUNDS, *n\sourceId, *n\sourceOpcode, i) : EndIf
+        valueType = *u\componentType
       Else
         ProcedureReturn avkIrFail(#ANVIL_IR_ERR_TYPE, *v\sourceId, *n\sourceOpcode, i)
       EndIf

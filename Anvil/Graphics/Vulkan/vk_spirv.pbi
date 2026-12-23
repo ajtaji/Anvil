@@ -43,8 +43,8 @@
 ;      decorated Block, carrying DescriptorSet 0 and a Binding, and whose
 ;      first member is a four-component float vector - a uniform buffer
 ;    * one to four outputs at Locations 0 to 3, each written once, of
-;      four components or a scalar integer. The legacy walk takes one, at
-;      Location 0, written with one of: a whole input load (the interpolated varying), a
+;      four components or a scalar integer, and gl_SampleMask[0]. The
+;      legacy walk takes one, at Location 0, written with one of: a whole input load (the interpolated varying), a
 ;      load of member 0 of the push-constant block (the uniform colour),
 ;      a load of member 0 of the uniform block through an OpAccessChain,
 ;      or a constant composite of four floats
@@ -274,6 +274,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #SpvBuiltInClipDistance = 3
 #SpvBuiltInCullDistance = 4
 #SpvBuiltInFragCoord = 15
+#SpvBuiltInSampleMask = 20
 #SpvBuiltInPointCoord = 16
 #SpvBuiltInFrontFacing = 17
 #SpvBuiltInFragDepth = 22
@@ -430,6 +431,7 @@ Global spvPushVar.i = 0
 Global spvUniformVar.i = 0      ; the Uniform-storage block variable, or 0
 Global spvUniformSet.i = -1
 Global spvUniformBinding.i = -1
+Global spvMaskVar.i = 0         ; the gl_SampleMask a fragment shader writes
 Global spvFragmentEmpty.i = 0   ; a fragment entry point that only returns
 Global spvSampleVar.i = 0       ; the UniformConstant combined sampler
 Global spvSampleSet.i = -1
@@ -525,6 +527,7 @@ Procedure avkSpvResetTables()
   spvUniformSet = -1
   spvUniformBinding = -1
   spvFragmentEmpty = 0
+  spvMaskVar = 0
   spvSampleVar = 0
   spvSampleSet = -1
   spvSampleBinding = -1
@@ -978,7 +981,8 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
 
     Case #SpvOpTypeArray
       ; GLSL declares clip and cull distance arrays in the vertex output block
-      ; even when the shader writes only Position.
+      ; even when the shader writes only Position, and gl_SampleMask is an array
+      ; of one integer.
       If count <> 4 : ProcedureReturn avkSpvMalformed("OpTypeArray requires an element type and a length.") : EndIf
       id = avkSpvWord(*words, at + 1)
       a = avkSpvWord(*words, at + 2)
@@ -986,7 +990,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       If avkSpvIdOk(id) = 0 Or avkSpvIdOk(a) = 0 Or avkSpvIdOk(b) = 0
         ProcedureReturn avkSpvMalformed("OpTypeArray contains an out-of-bounds id.")
       EndIf
-      If spvTypeClass[a] <> #ANVIL_SPV_T_FLOAT : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
+      If spvTypeClass[a] <> #ANVIL_SPV_T_FLOAT And spvTypeClass[a] <> #ANVIL_SPV_T_INT : ProcedureReturn avkSpvRefuseOpcode(op) : EndIf
       If spvKind[b] <> #ANVIL_SPV_K_CONST Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_INT
         ProcedureReturn avkSpvMalformed("An array length must be an integer constant.")
       EndIf
@@ -995,6 +999,7 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
       EndIf
       spvKind[id] = #ANVIL_SPV_K_TYPE
       spvTypeClass[id] = #ANVIL_SPV_T_ARRAY
+      spvTypeComp[id] = a
       ProcedureReturn #ANVIL_VK_OK
 
     Case #SpvOpTypeStruct
@@ -1120,8 +1125,10 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
         spvDecBinding[id] = avkSpvWord(*words, at + 3)
         ProcedureReturn #ANVIL_VK_OK
       EndIf
+      ; How a fragment input is interpolated. On an output it says nothing.
+      If (a = #SpvDecorationFlat Or a = #SpvDecorationNoPerspective) And irMode <> 0 : ProcedureReturn #ANVIL_VK_OK : EndIf
       If a = #SpvDecorationFlat Or a = #SpvDecorationNoPerspective
-        ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused the interpolation decoration Flat or NoPerspective (Anvil code -20005, unsupported decoration); every varying this slice emits is interpolated the one way the emitted V3D shader record declares, so a module that asks for another would get a picture that did not match what it asked for.")
+        ProcedureReturn avkSpvRefuse(op, "The legacy SPIR-V walk takes no interpolation decoration (Anvil code -20005, unsupported decoration).")
       EndIf
       If a = #SpvDecorationBufferBlock
         ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused the decoration BufferBlock (Anvil code -20005, unsupported decoration); there are no storage buffers in this implementation.")
@@ -1681,6 +1688,13 @@ Procedure.i avkSpvDecl(*words, at.i, count.i, op.i, irMode.i)
           ProcedureReturn avkSpvRefuse(op, "the SPIR-V front end refused an OpStore through an access chain into something that is not an Output block (Anvil code -20005, unsupported store); the one chained store this slice lowers is the write to gl_Position inside the gl_PerVertex block.")
         EndIf
         k = spvValueB[a]
+        If irMode <> 0 And spvStage = #SpvExecutionModelFragment And spvDecBuiltIn[n] = #SpvBuiltInSampleMask
+          If k <> 0 Or spvMaskVar <> 0 Or spvTypeClass[spvValueType[n]] <> #ANVIL_SPV_T_ARRAY Or spvTypeClass[spvValueType[b]] <> #ANVIL_SPV_T_INT
+            ProcedureReturn avkSpvRefuse(op, "The SPIR-V front end takes one store of an integer into gl_SampleMask[0] (Anvil code -20005, unsupported built-in).")
+          EndIf
+          spvMaskVar = n
+          ProcedureReturn #ANVIL_VK_OK
+        EndIf
         a = spvValueType[n]
         If avkSpvIdOk(a) = 0 Or spvTypeClass[a] <> #ANVIL_SPV_T_STRUCT
           ProcedureReturn avkSpvMalformed("a SPIR-V OpStore used an access chain whose base variable is not a structure (Anvil code -20001, malformed module); a member index only has meaning inside an OpTypeStruct.")
@@ -1771,9 +1785,6 @@ Procedure.i avkSpvCheckVertexVaryings()
     EndIf
     If spvPlanAttrComp[a] <> spvPlanVaryComp[k]
       ProcedureReturn avkSpvMalformed("a SPIR-V vertex module stores a value of one width into an output of another (Anvil code -20001, malformed module); the type of the object stored must match the pointee type of the variable it is stored into.")
-    EndIf
-    If spvPlanVaryLoc[k] <> k
-      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V front end refused a vertex shader whose output locations are not 0, 1, 2 in the order they are written (Anvil code -20005, unsupported interface layout); this slice maps output location n to varying n, so a gap or a reordering would deliver the wrong value to the fragment stage.")
     EndIf
     spvPlanVarySrc[k] = a
     k = k + 1
@@ -2256,7 +2267,8 @@ EndProcedure
 ; One to four color outputs, each at its own Location and written once.
 Procedure.i avkSpvFragmentOutputsOk()
   Define k.i, seen.i, bit.i
-  If spvPlanVaryCount < 1 Or spvPlanVaryCount > #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
+  ; A shader that writes only the sample mask has no color.
+  If (spvPlanVaryCount < 1 And spvMaskVar = 0) Or spvPlanVaryCount > #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
   For k = 0 To spvPlanVaryCount - 1
     If spvPlanVaryLoc[k] < 0 Or spvPlanVaryLoc[k] >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
     bit = 1 << spvPlanVaryLoc[k]
@@ -2433,8 +2445,9 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
     EndIf
     id = id + 1
   Wend
+  ; A fragment shader may leave Locations out; its inputs are taken by name.
   at = 0
-  While at < spvPlanAttrCount
+  While at < spvPlanAttrCount And (irMode = 0 Or spvStage = #SpvExecutionModelVertex)
     If spvPlanAttrLoc[at] <> at
       ProcedureReturn avkSpvRefuse(#SpvOpVariable, "The current shader input layout requires consecutive locations starting at zero (Anvil code -20005, sparse interface layout).")
     EndIf
@@ -2477,7 +2490,7 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
       ProcedureReturn #ANVIL_VK_OK
     EndIf
     If spvPosVar <> 0 Or avkSpvFragmentOutputsOk() = 0
-      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires one to four fragment outputs at Locations 0 to 3, each a vec4 or a scalar integer written once (Anvil code -20005, unsupported fragment interface); no built-in output is lowered.")
+      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires one to four fragment outputs at Locations 0 to 3, each a vec4 or a scalar integer written once (Anvil code -20005, unsupported fragment interface); gl_SampleMask is the one built-in output it takes.")
     EndIf
     If spvUniformVar <> 0
       rc = avkSpvCheckUniformBlock(1)

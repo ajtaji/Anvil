@@ -102,11 +102,26 @@ no-attachments case stopped at the empty fragment shader, which is
 accepted since 2026-12-23; the case has not been run again.
 [Physical evidence](evidence/pi4-attachmentless-rasterization-20261209/)
 
+## Pi 4 vertex to fragment interface
+
+Smooth, NoPerspective and Flat inputs follow the specification when W
+varies over a primitive. Before 2026-12-23 every input was interpolated as
+if W were constant. A vertex shader may write up to four outputs of one to
+four components each, in any order, with Locations left out, and more than
+the fragment shader reads.
+[Physical evidence](evidence/pi4-stage-interface-20261223/)
+
+## Pi 4 sample masks written by the shader
+
+A fragment shader may write gl_SampleMask at one and four samples, with or
+without colors.
+[Physical evidence](evidence/pi4-shader-sample-mask-20261223/)
+
 ## Pi 4 empty fragment shaders
 
 A fragment shader that only returns writes no color, while depth and
 occlusion counts still work, with a color target, a depth target or no
-attachment. The vertex shader may pass nothing, one vec2 or one vec4.
+attachment.
 [Physical evidence](evidence/pi4-empty-fragment-20261223/)
 
 ## Pi 4 ordered depth transfers and framebuffer sample counts

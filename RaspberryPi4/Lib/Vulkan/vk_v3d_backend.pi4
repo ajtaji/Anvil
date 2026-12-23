@@ -1497,6 +1497,8 @@ Procedure.i avkV3dDrawConfig(*draw.AnvilVkBackendDraw)
   If *draw\depthBiasEnable : word=word | (1<<3) : EndIf
   If *draw\depthCompare And *draw\depthWrite : word=word | (1<<15) : EndIf
   If *draw\blendMode<>#ANVIL_VK_BLEND_DISABLED : word=word | (1<<19) : EndIf
+  ; A flat value is the first vertex's, not the last one's.
+  word=word | (1<<21)
   ProcedureReturn word
 EndProcedure
 
@@ -1596,7 +1598,7 @@ Procedure.i avkBackendPipelineBuild(*build.AnvilVkBackendPipelineBuildInfo)
   Define rc.i
   If *build = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If *build\discardRaster Or *build\emptyFragment
-    rc=avkV3dDiscardFragment(*build\pipeline)
+    rc=avkV3dDiscardFragment()
     If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
     *build\fragmentIr=@avkV3dDiscardIr\module
   EndIf
@@ -2185,7 +2187,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         bytes=bytes+avkV3dBlendPacketBytes(*d,*list\colorPass)
         blend=avkV3dBlendKey(*d) : previousBlend01=*d\blendConstants01 : previousBlend23=*d\blendConstants23
       EndIf
-      If vary <> AnvilVkV3dVaryingComponents(pipe) : bytes = bytes + 5 : vary = AnvilVkV3dVaryingComponents(pipe) : EndIf
+      If vary <> AnvilVkV3dInterpolation(pipe) : bytes = bytes + 10 : vary = AnvilVkV3dInterpolation(pipe) : EndIf
       bytes = bytes + 15
       If *d\instanceCount > 1 : bytes = bytes + 4 : EndIf
       If *d\firstInstance > 0 Or *d\baseVertex <> 0 : bytes = bytes + 9 : EndIf
@@ -2445,13 +2447,8 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     If *d\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : V3dClSampleState($3F80,*d\sampleMask) : EndIf
     V3dClCfgBits(avkV3dDrawConfig(*d))
     avkV3dEmitBlend(*d,0)
-    ; The varyings this fragment shader reads with a plain add against
-    ; r5 are non-perspective ones. With every W equal to one the two
-    ; interpolations are the same number, and this is the shape the
-    ; engine's textured program already runs on this board.
-    If varyComps > 0
-      V3dClNonperspFlags((1 << varyComps) - 1)
-    EndIf
+    V3dClNonperspFlags(AnvilVkV3dInterpolation(pipe) & $FFFFFF)
+    V3dClFlatShadeFlags(AnvilVkV3dInterpolation(pipe) >> 24)
     V3dCacheRange(pbase, #AVKQ_BYTES)
     ; The QPU, not the processor, reads a descriptor-backed colour. Make
     ; the sixteen bytes visible before the TMU is allowed to fetch them.
@@ -2967,9 +2964,10 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           blend=avkV3dBlendKey(*d) : previousBlend01=*d\blendConstants01 : previousBlend23=*d\blendConstants23
           blendTransitions = blendTransitions + 1
         EndIf
-        If vary <> AnvilVkV3dVaryingComponents(pipe)
-          V3dClNonperspFlags((1 << AnvilVkV3dVaryingComponents(pipe)) - 1)
-          vary = AnvilVkV3dVaryingComponents(pipe)
+        If vary <> AnvilVkV3dInterpolation(pipe)
+          vary = AnvilVkV3dInterpolation(pipe)
+          V3dClNonperspFlags(vary & $FFFFFF)
+          V3dClFlatShadeFlags(vary >> 24)
           varyingTransitions = varyingTransitions + 1
         EndIf
         V3dClGlShaderState(drawBase + #AVKQ_DRAW_OFF_SHREC, AnvilVkV3dRecordCount(pipe))

@@ -1,0 +1,31 @@
+four samples, mask 0: 0 samples counted
+four samples, mask 0: 3072 colors
+four samples, mask 1: 3072 samples counted
+four samples, mask 1: 3072 colors
+four samples, mask 6: 6144 samples counted
+four samples, mask 6: 3072 colors
+four samples, mask 15: 12288 samples counted
+four samples, mask 15: 3072 colors
+four samples, mask 16: no such sample: 0 samples counted
+four samples, mask 16: no such sample: 3072 colors
+four samples, mask 13 from the block's second integer: 9216 samples counted
+four samples, mask 13 from the block's second integer: 3072 colors
+four samples, mask 5 from a constant: 6144 samples counted
+four samples, mask 5 from a constant: 3072 colors
+four samples, mask 6 and the pipeline's 3: 3072 samples counted
+four samples, mask 6 and the pipeline's 3: 3072 colors
+one sample, mask 0: 0 samples counted
+one sample, mask 0: 3072 colors
+one sample, mask 0: 3072 depths
+one sample, mask 1: 3072 samples counted
+one sample, mask 1: 3072 colors
+one sample, mask 1: 3072 depths
+one sample, mask 2: not its bit: 0 samples counted
+one sample, mask 2: not its bit: 3072 colors
+one sample, mask 2: not its bit: 3072 depths
+one sample, every bit: 3072 samples counted
+one sample, every bit: 3072 colors
+one sample, every bit: 3072 depths
+four samples, mask 7 and no color: 9216 samples counted
+four samples, mask 7 and no color: 3072 colors
+Pi 4 Vulkan sample mask PASS

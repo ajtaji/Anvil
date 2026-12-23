@@ -982,6 +982,8 @@ Procedure.i avkSpvIrDecorationKind(spvKind.i)
   If spvKind = #SpvDecorationDescriptorSet : ProcedureReturn #ANVIL_IR_DEC_DESCRIPTOR_SET : EndIf
   If spvKind = #SpvDecorationBinding : ProcedureReturn #ANVIL_IR_DEC_BINDING : EndIf
   If spvKind = #SpvDecorationOffset : ProcedureReturn #ANVIL_IR_DEC_OFFSET : EndIf
+  If spvKind = #SpvDecorationFlat : ProcedureReturn #ANVIL_IR_DEC_FLAT : EndIf
+  If spvKind = #SpvDecorationNoPerspective : ProcedureReturn #ANVIL_IR_DEC_NO_PERSPECTIVE : EndIf
   ProcedureReturn 0
 EndProcedure
 

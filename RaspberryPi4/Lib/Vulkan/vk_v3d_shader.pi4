@@ -69,6 +69,9 @@
 ;    https://docs.vulkan.org/spec/latest/chapters/primsrast.html
 ;      (triangle rasterisation and the fragment output)
 
+; The viewport depth range is computed in binary32.
+EnableFloatingPoint
+
 XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi"
 
@@ -173,6 +176,8 @@ Global Dim avkqRecords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqReadsVertexId.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqInSlots.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqVaryComps.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkqLinearMask.i[#ANVIL_VK_MAX_PIPELINES + 1]    ; a bit per input component: not divided by W
+Global Dim avkqFlatMask.i[#ANVIL_VK_MAX_PIPELINES + 1]      ; a bit per input component: not interpolated
 Global Dim avkqPosSlot.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqHalfWidthFine.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqHalfHeightFine.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -193,6 +198,7 @@ Global Dim avkqVsVariableClipDepth.a[#ANVIL_VK_MAX_PIPELINES + 1]
 #AVKQ_FLAT_PROGRAM = 2     ; the second program, at avkqFlatCode
 Global Dim avkqFlatMode.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFlatCode.i[#ANVIL_VK_MAX_PIPELINES + 1]    ; its offset in the pipeline's memory
+Global Dim avkqWritesMask.a[#ANVIL_VK_MAX_PIPELINES + 1]  ; the fragment program narrows its coverage
 Global Dim avkqFsBytes.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqReadsCentreW.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqFsRegisterCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -994,7 +1000,8 @@ EndProcedure
 
 ; Compile the second program into what the vertex programs left of their code
 ; slots. Its uniforms are the plain program's with two words more in front of
-; the colors' words, which come last, so every other recorded index holds for both.
+; the colors' words, which come last, so every other recorded index holds for
+; both. They replace the one word of a plain program that passes the depth on.
 Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Target, *plainResult.AvkIrV3d42Result)
   Define target.AvkIrV3d42Target, result.AvkIrV3d42Result
   Dim scratch.l[#AVKQ_DRAW_UNIF_FS_BYTES / 4]
@@ -1019,7 +1026,7 @@ Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Ta
     target\codeBase = base + used
     target\codeCapacity = (slot + 1) * #AVKQ_CODE_SLOT - used
     If target\codeCapacity > 0 And AnvilVkIrV3d42Lower(*ir, @target, @result) = #ANVIL_IR_V3D42_OK
-      If result\flatDepthWord = *plainResult\tlbConfigWord And result\tlbConfigWord = result\flatDepthWord + 2 And result\uniformWords = *plainResult\uniformWords + 2
+      If result\flatDepthWord = *plainResult\tlbConfigWord - *plainResult\writesSampleMask And result\tlbConfigWord = result\flatDepthWord + 2 And result\uniformWords - result\tlbConfigWord = *plainResult\uniformWords - *plainResult\tlbConfigWord
         avkqFsRegisterCount[pipe] = result\registerCount
         avkqFlatCode[pipe] = used : avkqFlatMode[pipe] = #AVKQ_FLAT_PROGRAM
       EndIf
@@ -1029,12 +1036,13 @@ Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Ta
 EndProcedure
 
 Procedure avkqPatchFlatDepth(pipe.i, uniformBase.i, depthRange.q)
-  Define at.i, i.i
+  Define at.i, i.i, to.i = 8 - 4 * avkqWritesMask[pipe]
   If avkqWritesFlatDepth(pipe, depthRange) = 0 : ProcedureReturn : EndIf
   at = uniformBase + avkqFsTlbConfig[pipe] * 4
   For i = avkqFsUniformWords[pipe] - avkqFsTlbConfig[pipe] - 1 To 0 Step -1
-    avkqPoke32(at + i * 4 + 8, PeekL(at + i * 4))
+    avkqPoke32(at + i * 4 + to, PeekL(at + i * 4))
   Next
+  at = at - 4 * avkqWritesMask[pipe]
   avkqPoke32(at, depthRange & $FFFFFFFF)
   avkqPoke32(at + 4, #AVK42_TLB_DEPTH)
 EndProcedure
@@ -1047,6 +1055,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   Define inSlots.i
   Define varyComps.i
   Define i.i
+  Define k.i
   Define location.i
   Define components.i
   Define firstSlot.i
@@ -1098,7 +1107,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   ; feed Vulkan interface checks and attribute records, so prove every one of
   ; their vertex facts against the plan before emitting a byte.
   avkqStage = 1
-  r = AnvilVkIrV3d42PlanVertex(*vertexIr, @vertexPlan)
+  r = AnvilVkIrV3d42PlanVertexDropping(*vertexIr, @vertexPlan, AnvilVkPipelineDroppedVaryings(pipe))
   If r <> #ANVIL_IR_V3D42_OK
     avkqError = r
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler could not form a canonical plan from the verified vertex typed IR (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. AnvilVkIrV3d42Error(), SourceId(), SourceOpcode() and Stage() identify the unsupported semantic operation or layout.")
@@ -1130,7 +1139,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   While i < vertexPlan\varyingCount
     *vertexVarying = @vertexPlan + OffsetOf(AvkIrV3d42VertexPlan\varyings) + i * SizeOf(AvkIrV3d42VertexVarying)
     location = avkqIrDecoration(*vertexIr, *vertexVarying\sourceVariableId, #ANVIL_IR_DEC_LOCATION)
-    If *vertexVarying\location <> i Or *vertexVarying\components <> AnvilVkPipelineVaryingComponents(pipe, i) Or location <> AnvilVkPipelineVaryingSource(pipe, i)
+    If *vertexVarying\components <> AnvilVkPipelineVaryingComponents(pipe, i) Or location <> AnvilVkPipelineVaryingSource(pipe, i)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "the Pi 4 QPU compiler found that a portable varying summary disagrees with the canonical typed-IR plan (Anvil code -20004, inconsistent pipeline state); no pipeline was created.")
     EndIf
     i = i + 1
@@ -1142,17 +1151,9 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     avkqStage = 1
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU emitter was given a vertex layout of zero or more than sixteen attribute components (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. One attribute record is emitted per component and the shader state record holds sixteen.")
   EndIf
-  If varyComps <> 0 And varyComps <> 2 And varyComps <> 4
-    avkqStage = 2
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU emitter was given other than zero, two or four varying components (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. Flat colour uses none, a sampled image uses one vec2 and interpolated colour uses one vec4.")
-  EndIf
   If varyComps > 0 And AnvilVkPipelineUsesVarying(pipe) = 0
     avkqStage = 3
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler was given a pipeline whose vertex shader writes a varying its fragment shader does not read (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. An interpolated varying that nothing consumes would be written into the VPM and thrown away.")
-  EndIf
-  If AnvilVkPipelineUsesSampledImage(pipe) <> 0 And AnvilVkPipelineUsesTexelBuffer(pipe) = 0 And varyComps <> 2
-    avkqStage = 3
-    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "the Pi 4 QPU compiler was given a sampled-image fragment graph without exactly one vec2 varying coordinate (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no pipeline was created. This bounded texture path consumes one whole two-component input.")
   EndIf
 
   ; VIEWPORT_OFFSET's fine field is unsigned u14.8.  Origin-zero extents up
@@ -1175,6 +1176,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   vertexTarget\viewportWidth = (AnvilVkPipelineViewportWidth(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
   vertexTarget\viewportHeight = (AnvilVkPipelineViewportHeight(pipe) + #ANVIL_VK_VIEWPORT_UNITS - 1) / #ANVIL_VK_VIEWPORT_UNITS
   vertexTarget\viewportDepthTransform = Bool(AnvilVkPipelineDynamicViewport(pipe) <> 0 Or AnvilVkPipelineViewportDepth(pipe) <> #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT)
+  vertexTarget\dropVaryings = AnvilVkPipelineDroppedVaryings(pipe)
   vertexTarget\inputCount = inputCount
   vertexTarget\inputs = @vertexInputs[0]
   avkqStage = 5
@@ -1206,6 +1208,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
       valueId=*node\operand1
       outputMember=-1
       avk42PointerSelection(*ir,*node\operand0,@outputVariableId,@outputMember)
+      If avkqIrDecoration(*ir, outputVariableId, #ANVIL_IR_DEC_BUILTIN) = #ANVIL_IR_BUILTIN_SAMPLE_MASK : i = i + 1 : Continue : EndIf
       ; The lowerer wants its outputs without gaps; the slot keeps the Location.
       location = avkqIrDecoration(*ir, outputVariableId, #ANVIL_IR_DEC_LOCATION)
       *variable = avkIrFindVariable(*ir, outputVariableId)
@@ -1239,12 +1242,25 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     EndIf
     i = i + 1
   Wend
-  firstSlot = 0 : i = 0
-  While i < inputCount
-    inputs[i]\firstSlot = firstSlot
-    firstSlot = firstSlot + inputs[i]\components
-    i = i + 1
-  Wend
+  ; Without gaps, in Location order: the order the hardware hands them over.
+  firstSlot = 0 : k = 0
+  For i = 0 To inputCount - 1
+    If inputs[i]\components > 0
+      inputs[k]\variableId = inputs[i]\variableId : inputs[k]\member = -1
+      inputs[k]\components = inputs[i]\components : inputs[k]\firstSlot = firstSlot
+      firstSlot = firstSlot + inputs[k]\components : k = k + 1
+    EndIf
+  Next
+  inputCount = k
+  ; Only a shader that supplies the whole position can vary W.
+  target\perspective = vertexPlan\positionWholeVec4
+  avkqLinearMask[pipe] = 0 : avkqFlatMask[pipe] = 0
+  For i = 0 To inputCount - 1
+    r = avk42Interpolation(*ir, @target, inputs[i]\variableId)
+    k = ((1 << inputs[i]\components) - 1) << inputs[i]\firstSlot
+    If r = #AVK42_INTERP_LINEAR : avkqLinearMask[pipe] = avkqLinearMask[pipe] | k : EndIf
+    If r = #AVK42_INTERP_FLAT : avkqFlatMask[pipe] = avkqFlatMask[pipe] | k : EndIf
+  Next
   target\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT
   target\codeBase = base + #AVKQ_OFF_FS_CODE
   target\codeCapacity = #AVKQ_CODE_SLOT
@@ -1264,6 +1280,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   ; Location 0 keeps a target even in a pass without one: the backend renders
   ; such a pass into a color surface of its own with the writes off.
   target\outputTargets = 1
+  target\sampleLimit = 1 : If AnvilVkPipelineSamples(pipe) = #VK_SAMPLE_COUNT_4_BIT : target\sampleLimit = 15 : EndIf
   For i = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
     If i > 0 And i >= AnvilVkPipelineTargetCount(pipe) : Break : EndIf
     target\outputTargets = target\outputTargets | (1 << i)
@@ -1281,6 +1298,7 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
   EndIf
   avkqFsRegisterCount[pipe] = result\registerCount
   avkqReadsCentreW[pipe] = result\readsCentreW
+  avkqWritesMask[pipe] = result\writesSampleMask
   avkqFsUniformWords[pipe] = result\uniformWords
   avkqFsPushFirst[pipe] = result\pushFirstWord
   avkqFsPushR[pipe] = result\pushRWord : avkqFsPushG[pipe] = result\pushGWord
@@ -1369,6 +1387,13 @@ Procedure.i AnvilVkV3dRecordCount(pipe.i)
     ProcedureReturn 0
   EndIf
   ProcedureReturn avkqRecords[pipe]
+EndProcedure
+
+; The interpolation a pipeline needs, in one word to compare: the linear
+; components in bits 0 to 23, the flat ones from bit 24 on.
+Procedure.i AnvilVkV3dInterpolation(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkqLinearMask[pipe] | (avkqFlatMask[pipe] << 24)
 EndProcedure
 
 Procedure.i AnvilVkV3dVaryingComponents(pipe.i)
@@ -2000,13 +2025,15 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
   r = V3dShaderRecordBegin(recordBase, avkqRecords[pipe])
   If r <> #V3D_OK : ProcedureReturn r : EndIf
 
-  ; enable clipping, fragment Z writes and no early Z for a flat depth, no
+  ; enable clipping, fragment Z writes and no early Z for a program that
+  ; writes the depth (a flat range, a sample mask), no
   ; scoreboard wait on the first thread switch, no implicit point and
   ; line varyings, and the number of varying COMPONENTS the fragment
   ; shader reads.
   Define flatDepth.i = avkqWritesFlatDepth(pipe, *d\viewportDepth), fragmentCode.i = #AVKQ_OFF_FS_CODE
   If flatDepth : fragmentCode = avkqFlatCode[pipe] : EndIf
-  V3dShaderRecordFlagsWithIds(1, flatDepth, flatDepth, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
+  Define ownDepth.i = Bool(flatDepth Or avkqWritesMask[pipe])
+  V3dShaderRecordFlagsWithIds(1, ownDepth, ownDepth, 0, 1, varyComps, avkqReadsVertexId[pipe], avkqReadsVertexId[pipe])
   If avkqReadsCentreW[pipe] : V3dShaderRecordEnableCentreW() : EndIf
   V3dShaderRecordVpm(avkqSharedOutSeg(avkqInSlots[pipe], 6 + varyComps, varyComps), 0, 1, 1, avkqSharedOutSeg(avkqInSlots[pipe], 4 + varyComps, varyComps), 0, 1, 1)
   V3dShaderRecordDefaults(pipelineBase + #AVKQ_OFF_DEFAULTS)
@@ -2022,8 +2049,8 @@ Procedure.i avkqBuildRecordAt(pipe.i, pipelineBase.i, recordBase.i, coordinateUn
     ProcedureReturn #V3D_ERR_CL_ARGS
   EndIf
   V3dShaderRecordFragment(pipelineBase + fragmentCode, fragmentUniformBase, Bool(avkqFsRegisterCount[pipe] <= 32), singleSegFs, 1)
-  V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
-  V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe]), 1, 1)
+  V3dShaderRecordVertex(pipelineBase + #AVKQ_OFF_VS_CODE, vertexUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe], varyComps), 1, 1)
+  V3dShaderRecordCoord(pipelineBase + #AVKQ_OFF_CS_CODE, coordinateUniformBase, avk42VertexFourWay(avkqInSlots[pipe], avkqReadsVertexId[pipe], varyComps), 1, 1)
 
   n = 0
   a = 0

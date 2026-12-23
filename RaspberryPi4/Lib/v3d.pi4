@@ -5247,6 +5247,7 @@ EndProcedure
 #V3D_PKT_OCCLUSION_QUERY_CTR   = 92   ; :723
 #V3D_PKT_CFG_BITS              = 96   ; :732
 #V3D_PKT_ZERO_ALL_FLATSHADE    = 97   ; :769
+#V3D_PKT_FLATSHADE_FLAGS       = 98   ; the set-a-mask form of 97
 #V3D_PKT_ZERO_ALL_NONPERSP     = 99   ; :778
 #V3D_PKT_NONPERSP_FLAGS        = 100  ; :781, the set-a-mask form of 99
 #V3D_PKT_POINT_SIZE            = 104  ; :787
@@ -5709,6 +5710,19 @@ Procedure V3dClNonperspFlags(mask.i)
     ProcedureReturn
   EndIf
   v3d_ClU8(#V3D_PKT_NONPERSP_FLAGS)
+  v3d_ClU8($50)
+  v3d_ClU8(mask & $FF)
+  v3d_ClU8((mask >> 8) & $FF)
+  v3d_ClU8((mask >> 16) & $FF)
+EndProcedure
+
+; The same five bytes for the varyings that are not interpolated at all.
+Procedure V3dClFlatShadeFlags(mask.i)
+  If mask < 0 Or mask > $FFFFFF
+    v3d_clErr = #V3D_ERR_CL_ARGS
+    ProcedureReturn
+  EndIf
+  v3d_ClU8(#V3D_PKT_FLATSHADE_FLAGS)
   v3d_ClU8($50)
   v3d_ClU8(mask & $FF)
   v3d_ClU8((mask >> 8) & $FF)

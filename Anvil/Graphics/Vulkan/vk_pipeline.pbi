@@ -93,6 +93,8 @@ Global Dim avkShInCount.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShOutCount.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShPosAttr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShIntegerFormat.i[(#ANVIL_VK_MAX_SHADER_MODULES + 1) * #ANVIL_VK_MAX_COLOR_TARGETS]    ; per output Location: its integer class or 0
+Global Dim avkShWritesMask.a[#ANVIL_VK_MAX_SHADER_MODULES + 1]     ; the fragment shader writes gl_SampleMask
+Global Dim avkShPushNeed.a[#ANVIL_VK_MAX_SHADER_MODULES + 1]       ; a bit per push word it reads
 Global Dim avkShOutMask.a[#ANVIL_VK_MAX_SHADER_MODULES + 1]        ; the Locations a fragment shader writes
 Global Dim avkShColourSrc.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShColourIdx.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
@@ -264,9 +266,11 @@ Global Dim avkPipeAttrBinding.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_SPV_MAX_A
 Global Dim avkPipeAttrCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipePosAttr.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeVaryCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeVaryDrop.i[#ANVIL_VK_MAX_PIPELINES + 1]      ; a bit per vertex output Location nobody reads
 Global Dim avkPipeColourSrc.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeColourIdx.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeUsesPush.a[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipePushNeed.a[#ANVIL_VK_MAX_PIPELINES + 1]      ; a bit per push word its shader reads
 Global Dim avkPipeUsesUniform.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeUsesSample.a[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeUsesVarying.a[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1235,7 +1239,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   Define storeCount.i
   Dim stored.i[#ANVIL_VK_MAX_COLOR_TARGETS]
 
-  avkShOutMask[slot] = 0
+  avkShOutMask[slot] = 0 : avkShWritesMask[slot] = 0 : avkShPushNeed[slot] = 0
   For k = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1 : avkShIntegerFormat[slot * #ANVIL_VK_MAX_COLOR_TARGETS + k] = 0 : Next
   avkShInCount[slot] = 0
   avkShOutCount[slot] = 0
@@ -1284,8 +1288,12 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
       valueId = *n\operand1
       member = -1
       avkShIrPointerSelection(*m, *n\operand0, @outputVariableId, @member)
-      If storeCount >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
-      stored[storeCount] = outputVariableId : storeCount = storeCount + 1
+      If avkShIrDecoration(*m, outputVariableId, #ANVIL_IR_DEC_BUILTIN) = #ANVIL_IR_BUILTIN_SAMPLE_MASK
+        avkShWritesMask[slot] = 1
+      Else
+        If storeCount >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+        stored[storeCount] = outputVariableId : storeCount = storeCount + 1
+      EndIf
     EndIf
     i = i + 1
   Wend
@@ -1335,7 +1343,13 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
       If avkShIrPointerSelection(*m, *n\operand0, @variableId, @member) <> 0
         *v = avkIrFindVariable(*m, variableId)
         If *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT
-          If member<>0 Or avkIrBlockVec4Offset(*m,variableId,member)<>0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+          Define pushOffset.i = avkIrBlockScalarOffset(*m,variableId,member)
+          If pushOffset >= 0 And pushOffset < #ANVIL_VK_PUSH_BYTES
+            avkShPushNeed[slot] = avkShPushNeed[slot] | (1 << (pushOffset / 4))
+          Else
+            If member<>0 Or avkIrBlockVec4Offset(*m,variableId,member)<>0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+            avkShPushNeed[slot] = #ANVIL_VK_ALL_PUSH_WORDS
+          EndIf
           avkShPush[slot] = 1
         ElseIf *v <> 0 And *v\storageClass = #ANVIL_IR_STORAGE_UNIFORM
           Define offset.i=avkIrBlockVec4Offset(*m,variableId,member)
@@ -1381,7 +1395,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   ; Preserve the five observable legacy source names only when the final store
   ; is exactly that shape. A computed graph is #ANVIL_SPV_COLOUR_IR even when
   ; it happens to read one of the same resources.
-  If storeCount <> 1 : ProcedureReturn #VK_SUCCESS : EndIf
+  If storeCount <> 1 Or avkShWritesMask[slot] : ProcedureReturn #VK_SUCCESS : EndIf
   *n = avkIrFindNode(*m, valueId)
   If *n <> 0 And *n\kind = #ANVIL_IR_OP_LOAD
     variableId = 0 : member = -1
@@ -1468,12 +1482,12 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
   Else
     avkShStage[s] = 4
   EndIf
-  avkShOutMask[s] = 0
+  avkShOutMask[s] = 0 : avkShWritesMask[s] = 0 : avkShPushNeed[s] = 0
   avkShEmpty[s] = Bool(avkShStage[s] = 4 And AnvilVkSpirvFragmentIsEmpty())
   avkShWords[s] = bytes / 4
   avkShInstr[s] = AnvilVkSpirvInstructions()
   avkShInCount[s] = AnvilVkSpirvInputCount()
-  avkShOutCount[s] = AnvilVkSpirvOutputCount()
+  avkShOutCount[s] = 0
   avkShPosAttr[s] = AnvilVkSpirvPositionAttr()
   avkShColourSrc[s] = AnvilVkSpirvColourSource()
   avkShColourIdx[s] = AnvilVkSpirvColourIndex()
@@ -1495,10 +1509,19 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
   base = s * #ANVIL_SPV_MAX_VARYINGS
   k = 0
   While k < #ANVIL_SPV_MAX_VARYINGS
-    avkShOutComp[base + k] = AnvilVkSpirvOutputComponents(k)
-    avkShOutSrc[base + k] = AnvilVkSpirvOutputSourceAttr(k)
+    avkShOutComp[base + k] = 0
+    avkShOutSrc[base + k] = -1
     k = k + 1
   Wend
+  ; Stored under its Location, whatever the order of the Stores.
+  For k = 0 To AnvilVkSpirvOutputCount() - 1
+    Define outputLocation.i = AnvilVkSpirvOutputLocation(k)
+    If outputLocation >= 0 And outputLocation < #ANVIL_SPV_MAX_VARYINGS
+      avkShOutComp[base + outputLocation] = AnvilVkSpirvOutputComponents(k)
+      avkShOutSrc[base + outputLocation] = AnvilVkSpirvOutputSourceAttr(k)
+      If avkShOutCount[s] < outputLocation + 1 : avkShOutCount[s] = outputLocation + 1 : EndIf
+    EndIf
+  Next
   base = s * 4
   k = 0
   While k < 4
@@ -3230,22 +3253,21 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
       EndIf
     Next
 
-    ; The stage interface. Every varying the vertex shader writes must be
-    ; the input the fragment shader reads, at the same location and the
-    ; same width; the specification calls this interface matching and it is
-    ; the one check that can only be made with both modules in view. A shader
-    ; that only returns reads nothing, whatever the vertex shader writes.
-    If avkShEmpty[fs] = 0 And avkShOutCount[vs] <> avkShInCount[fs]
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex shader and a fragment shader whose interfaces do not match in the number of varyings (Anvil code -20001, interface mismatch); every Location output of the vertex stage must be a Location input of the fragment stage.")
-    EndIf
-    k = 0
-    While avkShEmpty[fs] = 0 And k < avkShOutCount[vs]
-      If avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k] <> avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k]
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a varying whose width differs between the vertex and the fragment stage (Anvil code -20001, interface mismatch); a vec4 written by the vertex shader must be a vec4 read by the fragment shader.")
+    ; The stage interface. Every input the fragment shader reads must be an
+    ; output the vertex shader writes, at the same location and the same width.
+    ; The vertex shader may write more: what nobody reads is left out.
+    For k = 0 To #ANVIL_SPV_MAX_ATTRS - 1
+      If avkShEmpty[fs] Or avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k] = 0 : Continue : EndIf
+      If k >= #ANVIL_SPV_MAX_VARYINGS
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The fragment shader reads an input the vertex shader does not write (Anvil code -20001, interface mismatch).")
       EndIf
-      k = k + 1
-    Wend
-    If avkShPush[fs] <> 0 And avkLayPushBytes[lay] <> #ANVIL_VK_PUSH_BYTES
+      If avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k] <> avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k]
+        ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A fragment shader input and the vertex shader output at its Location differ in width, or there is no such output (Anvil code -20001, interface mismatch).")
+      EndIf
+    Next
+    Define pushNeeded.i = 0
+    While avkShPushNeed[fs] >> pushNeeded : pushNeeded = pushNeeded + 1 : Wend
+    If avkShPush[fs] <> 0 And avkLayPushBytes[lay] < pushNeeded * 4
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a fragment shader that reads the push-constant block through a pipeline layout that declares no push constant range (Anvil code -20001, layout mismatch); declare a sixteen-byte fragment-stage range at offset zero.")
     EndIf
     If avkShUsesVarying[fs] <> 0 And avkShOutCount[vs] < 1
@@ -3294,10 +3316,9 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeDynamicViewport[s] = dynamicViewport
   avkPipeDynamicScissor[s] = dynamicScissor
   avkPipePosAttr[s] = avkShPosAttr[vs]
-  avkPipeVaryCount[s] = avkShOutCount[vs]
   avkPipeColourSrc[s] = avkShColourSrc[fs]
   avkPipeColourIdx[s] = avkShColourIdx[fs]
-  avkPipeUsesPush[s] = avkShPush[fs]
+  avkPipeUsesPush[s] = avkShPush[fs] : avkPipePushNeed[s] = avkShPushNeed[fs]
   avkPipeUsesUniform[s] = avkShUniform[fs]
   avkPipeUniformBytes[s]=avkShUniformBytes[fs]
   avkPipeUsesSample[s] = avkShSample[fs]
@@ -3314,7 +3335,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If avkLineTopology(*ia\topology) : avkPipeCullMode[s]=#VK_CULL_MODE_NONE : EndIf
   If discard
     avkPipeCullMode[s]=#VK_CULL_MODE_FRONT_AND_BACK : avkPipeFrontFace[s]=#VK_FRONT_FACE_COUNTER_CLOCKWISE
-    avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
+    avkPipeUsesVarying[s]=0 : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
   EndIf
   avkPipeDepthBias[s]=Bool(discard=0 And *raster\depthBiasEnable)
   If avkPipeDepthBias[s] And dynamicBias=0
@@ -3328,19 +3349,28 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   If discard=0 : emptyFragment=avkShEmpty[fs] : avkPipeOutMask[s]=avkShOutMask[fs] : EndIf
   If emptyFragment
     ; The backend's stand-in program feeds the tile buffer. No attachment
-    ; may take a color from it, and it reads what the vertex shader wrote.
+    ; may take a color from it.
     avkPipeDisabledColor[s] = #VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT
-    avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
+    avkPipeUsesVarying[s]=0 : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
   EndIf
   avkPipeBlendMode[s] = blendMode
   If blendMode=#ANVIL_VK_BLEND_EQUATION : avkPipeStoreBlendEquation(s,*ci\pColorBlendState,dynamicBlend) : EndIf
   base = s * #ANVIL_SPV_MAX_VARYINGS
-  k = 0
-  While k < #ANVIL_SPV_MAX_VARYINGS
-    avkPipeVaryComp[base + k] = avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k]
-    avkPipeVarySrc[base + k] = avkShOutSrc[(vs * #ANVIL_SPV_MAX_VARYINGS) + k]
-    k = k + 1
-  Wend
+  ; The outputs the fragment shader reads, in Location order without gaps.
+  Define kept.i = 0
+  avkPipeVaryDrop[s] = 0
+  For k = 0 To #ANVIL_SPV_MAX_VARYINGS - 1
+    avkPipeVaryComp[base + k] = 0 : avkPipeVarySrc[base + k] = -1
+    If avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k] = 0 : Continue : EndIf
+    If discard Or emptyFragment Or avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k] = 0
+      avkPipeVaryDrop[s] = avkPipeVaryDrop[s] | (1 << k)
+    Else
+      avkPipeVaryComp[base + kept] = avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k]
+      avkPipeVarySrc[base + kept] = avkShOutSrc[(vs * #ANVIL_SPV_MAX_VARYINGS) + k]
+      kept = kept + 1
+    EndIf
+  Next
+  avkPipeVaryCount[s] = kept
   base = s * 4
   k = 0
   While k < 4
@@ -3606,6 +3636,11 @@ Procedure.i AnvilVkPipelineVaryingCount(pipe.i)
   ProcedureReturn avkPipeVaryCount[pipe]
 EndProcedure
 
+Procedure.i AnvilVkPipelineDroppedVaryings(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeVaryDrop[pipe]
+EndProcedure
+
 Procedure.i AnvilVkPipelineVaryingComponents(pipe.i, k.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   If k < 0 Or k >= #ANVIL_SPV_MAX_VARYINGS : ProcedureReturn 0 : EndIf
@@ -3653,6 +3688,11 @@ Procedure.i AnvilVkPipelineTargetFormat(pipe.i, target.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES Or target < 0 Or target >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
   If target = 0 : ProcedureReturn avkPipeSignature[pipe]\format : EndIf
   ProcedureReturn avkPipeSignature[pipe]\extraColorFormat[target - 1]
+EndProcedure
+
+Procedure.i AnvilVkPipelineSamples(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 1 : EndIf
+  ProcedureReturn avkPipeRasterSamples[pipe]
 EndProcedure
 
 Procedure.i AnvilVkPipelineOutputMask(pipe.i)
@@ -4551,7 +4591,8 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
   While byteIndex < size
     wordIndex = (offset + byteIndex) / 4
     avkCbPushWord[(c * 4) + wordIndex] = PeekL(*values + byteIndex) & $FFFFFFFF
-    ; The draw path consumes words supplied with the sixteen-byte layout.
+    avkCbPushFrom[(c * 4) + wordIndex] = avkLayPushBytes[lay]
+    ; A complete block supplied with the sixteen-byte layout.
     If avkLayPushBytes[lay]=#ANVIL_VK_PUSH_BYTES
       avkCbPushMask[c]=avkCbPushMask[c] | (1<<wordIndex)
     Else
@@ -4559,6 +4600,16 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
     EndIf
     byteIndex = byteIndex + 4
   Wend
+EndProcedure
+
+; Has every word the pipeline's shader reads been pushed through a layout with
+; the same range?
+Procedure.i avkPushReady(c.i, p.i)
+  Define w.i
+  For w = 0 To 3
+    If (avkPipePushNeed[p] & (1 << w)) And avkCbPushFrom[(c * 4) + w] <> avkPipePushBytes[p] : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
 EndProcedure
 
 ; The last element only needs enough bytes for the attributes it actually fetches.
@@ -4718,7 +4769,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     EndIf
     k = k + 1
   Wend
-  If avkPipeUsesPush[p] <> 0 And avkCbPushMask[c] <> #ANVIL_VK_ALL_PUSH_WORDS
+  If avkPipeUsesPush[p] <> 0 And avkPushReady(c, p) = 0
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDraw requires the complete fragment push-constant block (Anvil code -20004). Set all four words before drawing with this shader.")
     ProcedureReturn
   EndIf
@@ -4763,6 +4814,7 @@ Procedure avkRecordDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVe
     ProcedureReturn
   EndIf
   avkRecordedDraw[avkCbDrawTail[c]]\viewportDepth = depthRange
+  If avkPipeUsesPush[p] <> 0 : avkRecordedDraw[avkCbDrawTail[c]]\pushBytes = #ANVIL_VK_PUSH_BYTES : EndIf
 EndProcedure
 
 Procedure AnvilVkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
@@ -4971,7 +5023,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     sx = avkPipeScissorX[p] : sy = avkPipeScissorY[p]
     sw = avkPipeScissorW[p] : sh = avkPipeScissorH[p]
   EndIf
-  If avkPipeUsesPush[p] <> 0 And avkCbPushMask[c] <> #ANVIL_VK_ALL_PUSH_WORDS
+  If avkPipeUsesPush[p] <> 0 And avkPushReady(c, p) = 0
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdDrawIndexed is missing the push-constant block its fragment shader reads (Anvil code -20004, push constants not set); set the complete block first.")
     ProcedureReturn
   EndIf
@@ -4996,6 +5048,7 @@ Procedure avkRecordDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, f
     ProcedureReturn
   EndIf
   avkRecordedDraw[avkCbDrawTail[c]]\viewportDepth = depthRange
+  If avkPipeUsesPush[p] <> 0 : avkRecordedDraw[avkCbDrawTail[c]]\pushBytes = #ANVIL_VK_PUSH_BYTES : EndIf
 EndProcedure
 
 Procedure AnvilVkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.i, firstInstance.i)
@@ -5433,7 +5486,7 @@ Procedure.i avkDrawSubmit(c.i)
     avkDrawRecord\scissorX = avkPipeScissorX[p] : avkDrawRecord\scissorY = avkPipeScissorY[p]
     avkDrawRecord\scissorW = avkPipeScissorW[p] : avkDrawRecord\scissorH = avkPipeScissorH[p]
   EndIf
-  If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS
+  If avkCbPushMask[c] = #ANVIL_VK_ALL_PUSH_WORDS Or (avkPipeUsesPush[p] <> 0 And avkPushReady(c, p) <> 0)
     avkDrawRecord\pushBase = @avkPushStage[0]
     avkDrawRecord\pushBytes = #ANVIL_VK_PUSH_BYTES
   Else

@@ -305,6 +305,7 @@ EndProcedure
 #ANVIL_VK_ALL_PUSH_WORDS = (1 << (#ANVIL_VK_PUSH_BYTES / 4)) - 1
 Global Dim avkCbPushMask.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbPushWord.i[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]
+Global Dim avkCbPushFrom.a[(#ANVIL_VK_MAX_COMMAND_BUFFERS + 1) * 4]    ; the push range of the layout that supplied the word, or 0
 ; Dynamic viewport geometry and depth are snapshotted together per draw.
 Global Dim avkCbStencil.AnvilVkDynamicStencil[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbDepthBoundsMin.l[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -2040,6 +2041,7 @@ Procedure avkResetRecordingBindings(c.i)
   k = 0
   While k < 4
     avkCbPushWord[(c * 4) + k] = 0
+    avkCbPushFrom[(c * 4) + k] = 0
     k = k + 1
   Wend
 EndProcedure

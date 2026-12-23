@@ -1,0 +1,12 @@
+smooth: 3072 pixels, none off by more than 0.56 of 255
+no perspective: 3072 pixels, none off by more than 0.53 of 255
+flat: 3072 pixels, none off by more than 0.00 of 255
+second input read first: 3072 pixels, none off by more than 0.56 of 255
+inputs 3 and 1 of four outputs: 3072 pixels, none off by more than 0.56 of 255
+sixteen components, part 0: 3072 pixels, none off by more than 0.56 of 255
+sixteen components, part 1: 3072 pixels, none off by more than 0.56 of 255
+sixteen components, part 2: 3072 pixels, none off by more than 0.56 of 255
+sixteen components, part 3: 3072 pixels, none off by more than 0.56 of 255
+smooth, flat and linear together: 3072 pixels, none off by more than 0.56 of 255
+three components at a constant W: 3072 pixels, none off by more than 0.55 of 255
+Pi 4 Vulkan stage interface PASS

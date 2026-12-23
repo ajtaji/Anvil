@@ -64,6 +64,8 @@ Structure AvkIrV3d42Target Align #PB_Structure_AlignC
   tlbConfig.i              ; exact TLBU configuration word
   redFirst.i               ; a bit per output: write its color red first instead of blue first
   outputTargets.i          ; a bit per output: it has a color target. Zero stands for output 0 alone
+  perspective.i            ; W varies over a primitive: smooth inputs are multiplied by it
+  sampleLimit.i            ; the bits of gl_SampleMask that count: 1, or 15 at four samples
   flatDepth.i              ; write one depth for the draw in place of the rasterizer's
 EndStructure
 
@@ -86,6 +88,7 @@ Structure AvkIrV3d42Result Align #PB_Structure_AlignC
   flatDepthWord.i          ; the depth of a flatDepth program, followed by its TLBU word
   registerCount.i          ; RF high-water mark, including fixed TMU registers
   readsCentreW.i
+  writesSampleMask.i
 EndStructure
 
 ; Canonical vertex semantics, independent of SPIR-V declaration, Store and
@@ -133,6 +136,7 @@ Structure AvkIrV3d42VertexPairTarget Align #PB_Structure_AlignC
   viewportWidth.i
   viewportHeight.i
   viewportDepthTransform.i
+  dropVaryings.i           ; a bit per Location the fragment stage does not read
   inputCount.i
   inputs.i
 EndStructure
@@ -190,9 +194,16 @@ Global avk42HasSample.i = 0
 ; Keep live fragment payloads above the fixed TMU registers rf0..13.
 #AVK42_FRAG_Z = 14
 #AVK42_FRAG_RECIP_W = 15
+#AVK42_FRAG_W = 16
+
+#AVK42_INTERP_LINEAR = 0    ; in screen space, or W is the same everywhere
+#AVK42_INTERP_SMOOTH = 1    ; perspective
+#AVK42_INTERP_FLAT   = 2    ; the first vertex's value
 ; A depth from the QPU, one per pixel. Mesa v3d_compiler.h: TLB_TYPE_DEPTH,
 ; TLB_V42_DEPTH_TYPE_PER_PIXEL and TLB_SAMPLE_MODE_PER_PIXEL.
 #AVK42_TLB_DEPTH = $FFFFFF8C
+; The rasterizer's own depth, passed on: TLB_V42_DEPTH_TYPE_INVARIANT.
+#AVK42_TLB_DEPTH_PASS = $FFFFFF84
 Global avk42DirectValue.i = 0
 Global avk42DirectKind.i = 0
 
@@ -213,7 +224,7 @@ EndProcedure
 
 Procedure avk42ClearResult(*r.AvkIrV3d42Result)
   If *r = 0 : ProcedureReturn 0 : EndIf
-  *r\registerCount = 0 : *r\readsCentreW = 0
+  *r\registerCount = 0 : *r\readsCentreW = 0 : *r\writesSampleMask = 0
   *r\codeBytes = 0 : *r\uniformWords = 0 : *r\pushFirstWord = -1
   *r\pushRWord = -1 : *r\pushGWord = -1 : *r\pushBWord = -1 : *r\pushAWord = -1
   *r\uniformAddressWord = -1 : *r\uniformConfigWord = -1 : *r\uniformLoadCount=0
@@ -591,6 +602,58 @@ Procedure.i avk42EmitStvpm(slot.i, reg.i)
   ProcedureReturn V3dQpuStvpm(#V3DQ_A_STVPMV, #V3DQ_MUX_A, #V3DQ_MUX_B, slot, reg)
 EndProcedure
 
+; How the hardware has to interpolate one fragment input.
+Procedure.i avk42Interpolation(*m.AvkIrModule, *t.AvkIrV3d42Target, variableId.i)
+  If avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_FLAT) >= 0 : ProcedureReturn #AVK42_INTERP_FLAT : EndIf
+  If *t\perspective = 0 Or avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_NO_PERSPECTIVE) >= 0 : ProcedureReturn #AVK42_INTERP_LINEAR : EndIf
+  ProcedureReturn #AVK42_INTERP_SMOOTH
+EndProcedure
+
+; One interpolated input into fresh registers, for the value of node id.
+; LDVARY leaves the slope in the register and the constant part in r5: a
+; smooth value is slope * W + r5, a linear one slope + r5, a flat one r5.
+Procedure.i avk42FetchInput(comps.i, id.i, opcode.i, mode.i)
+  Protected first.i, k.i, rc.i
+  first = avk42Alloc(comps, id, opcode) : If first < 0 : ProcedureReturn first : EndIf
+  For k = 0 To comps - 1
+    rc = V3dQpuNopSig(#V3DQ_SIG_LDVARY, first + k, 0)
+    If rc = 0 : rc = V3dQpuNop() : EndIf
+    If mode = #AVK42_INTERP_FLAT
+      If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, first + k, 0, #V3DQ_MUX_R5, #V3DQ_MUX_R5, 0, 0) : EndIf
+    Else
+      If mode = #AVK42_INTERP_SMOOTH And rc = 0
+        V3dQpuReset() : V3dQpuMul(#V3DQ_M_FMUL, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_B) : V3dQpuRaddr(first + k, #AVK42_FRAG_W) : rc = V3dQpuEmit()
+      EndIf
+      If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_FADD, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_R5, first + k, 0) : EndIf
+    EndIf
+    If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, id, opcode, 5) : EndIf
+  Next
+  avk42SetRegs(id, comps, first, first + 1, first + 2, first + 3)
+  ProcedureReturn 0
+EndProcedure
+
+; Fetch every input in front of ioIndex that has not been read yet, each for
+; the first live load that names it.
+Procedure.i avk42FetchEarlierInputs(*m.AvkIrModule, *t.AvkIrV3d42Target, ioIndex.i)
+  Protected k.i, i.i, rc.i, variableId.i, member.i
+  Protected *io.AvkIrV3d42Io, *n.AvkIrNode
+  For k = 0 To ioIndex - 1
+    If avk42InputValueId[k] <> 0 : Continue : EndIf
+    *io = avk42IoAt(*t\inputs, k)
+    For i = 0 To *m\nodeCount - 1
+      *n = avkIrNodeAt(*m, i)
+      If *n\kind <> #ANVIL_IR_OP_LOAD Or avk42Live[*n\sourceId] = 0 : Continue : EndIf
+      variableId = 0 : member = -1
+      If avk42PointerSelection(*m, *n\operand0, @variableId, @member) = 0 Or variableId <> *io\variableId Or member <> *io\member : Continue : EndIf
+      rc = avk42FetchInput(*io\components, *n\sourceId, *n\sourceOpcode, avk42Interpolation(*m, *t, variableId)) : If rc <> 0 : ProcedureReturn rc : EndIf
+      avk42InputValueId[k] = *n\sourceId
+      Break
+    Next
+    If avk42InputValueId[k] = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *io\variableId, #ANVIL_IR_SPV_LOAD, 5) : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.AvkIrV3d42Result)
   Protected variableId.i
   Protected member.i
@@ -644,11 +707,15 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
       avk42SetRegs(*n\sourceId, avk42Count[priorId], avk42Reg[priorId * 4], avk42Reg[(priorId * 4) + 1], avk42Reg[(priorId * 4) + 2], avk42Reg[(priorId * 4) + 3])
       ProcedureReturn 0
     EndIf
-    If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_VARYING And *n\sourceId = avk42DirectValue
+    If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And ioIndex > 0
+      ; The hardware hands the inputs over in one order, that of the table. One
+      ; the shader reads later but that stands before this one is fetched now.
+      rc = avk42FetchEarlierInputs(*m, *t, ioIndex) : If rc <> 0 : ProcedureReturn rc : EndIf
+    EndIf
+    If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_VARYING And *n\sourceId = avk42DirectValue And comps = 4 And avk42Interpolation(*m, *t, variableId) = #AVK42_INTERP_LINEAR
       ; Preserve the silicon-proven direct pass-through program byte for byte:
       ; the varying signal writes rf0..rf3 and interpolation correction writes
       ; rf4..rf7. Computed graphs use the generic allocator below.
-      If comps <> 4 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\sourceId, *n\sourceOpcode, 5) : EndIf
       k = 0 : rc = 0
       While k < 4 And rc = 0
         rc = V3dQpuNopSig(#V3DQ_SIG_LDVARY, k, 0)
@@ -662,7 +729,7 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
       If avk42NextReg < 8 : avk42NextReg = 8 : EndIf
       ProcedureReturn 0
     EndIf
-    If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42HasSample <> 0 And *t\inputCount = 1 And comps = 2
+    If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42HasSample <> 0 And *t\inputCount = 1 And comps = 2 And avk42Interpolation(*m, *t, variableId) = #AVK42_INTERP_LINEAR
       k = 0 : rc = 0
       While k < 2 And rc = 0
         rc = V3dQpuNopSig(#V3DQ_SIG_LDVARY, 10 + k, 0)
@@ -676,26 +743,32 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
       If avk42NextReg < 14 : avk42NextReg = 14 : EndIf
       ProcedureReturn 0
     EndIf
+    If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT
+      rc = avk42FetchInput(comps, *n\sourceId, *n\sourceOpcode, avk42Interpolation(*m, *t, variableId)) : If rc <> 0 : ProcedureReturn rc : EndIf
+      avk42InputValueId[ioIndex] = *n\sourceId
+      ProcedureReturn 0
+    EndIf
     first = avk42Alloc(comps, *n\sourceId, *n\sourceOpcode) : If first < 0 : ProcedureReturn first : EndIf
     k = 0
     While k < comps
-      If *t\role = #ANVIL_IR_V3D42_ROLE_VERTEX
-        rc = avk42EmitLdvpm(*io\firstSlot + k, first + k)
-      Else
-        rc = V3dQpuNopSig(#V3DQ_SIG_LDVARY, first + k, 0)
-        If rc = 0 : rc = V3dQpuNop() : EndIf
-        If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_FADD, first + k, 0, #V3DQ_MUX_A, #V3DQ_MUX_R5, first + k, 0) : EndIf
-      EndIf
+      rc = avk42EmitLdvpm(*io\firstSlot + k, first + k)
       If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
       k = k + 1
     Wend
   ElseIf *v\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT
-    If member<>0 Or avkIrBlockVec4Offset(*m,variableId,member)<>0
-      ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5)
+    Define scalarOffset.i = -1
+    If comps = 1 : scalarOffset = avkIrBlockScalarOffset(*m,variableId,member) : EndIf
+    If scalarOffset < 0 Or scalarOffset > 12
+      If member<>0 Or avkIrBlockVec4Offset(*m,variableId,member)<>0
+        ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5)
+      EndIf
+    Else
+      ; The stream holds the whole block of four words; a scalar takes its own.
+      comps = 4
     EndIf
     If *t\pushWordCount <> comps Or comps <> 4 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
     *r\pushFirstWord = avk42UniformCount
-    If avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_PUSH And *n\sourceId = avk42DirectValue
+    If avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_PUSH And *n\sourceId = avk42DirectValue And scalarOffset < 0
       ; Legacy direct flat output consumes B,G,R,A. Publish every semantic
       ; component's exact word so the draw path never rediscovers this order.
       first = avk42Alloc(comps, *n\sourceId, *n\sourceOpcode) : If first < 0 : ProcedureReturn first : EndIf
@@ -730,6 +803,10 @@ Procedure.i avk42EmitLoad(*m.AvkIrModule, *t.AvkIrV3d42Target, *n.AvkIrNode, *r.
       If pos < 0 Or rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, *n\sourceId, *n\sourceOpcode, 5) : EndIf
       k = k + 1
     Wend
+    If scalarOffset >= 0
+      avk42SetRegs(*n\sourceId, 1, first + scalarOffset / 4, -1, -1, -1)
+      ProcedureReturn 0
+    EndIf
   ElseIf *v\storageClass = #ANVIL_IR_STORAGE_UNIFORM
     Define uboOffset.i=avkIrBlockVec4Offset(*m,variableId,member),uboIndex.i=*r\uniformLoadCount
     If uboOffset<0 Or uboOffset>#ANVIL_IR_V3D42_UBO_BYTES-16 Or uboIndex>=#ANVIL_IR_V3D42_UBO_LOADS
@@ -1112,11 +1189,11 @@ Procedure.i avk42EmitArithmetic(*m.AvkIrModule, *n.AvkIrNode)
   ProcedureReturn 0
 EndProcedure
 
-; Write the depth of a flat range if there is one, then every color, each into
-; the tile buffer of its Location. All values are in registers before the last
+; Narrow the coverage by gl_SampleMask, write the depth of a flat range if there
+; is one, then every color, each into the tile buffer of its Location. All values are in registers before the last
 ; thread switch, after which none may be written.
 Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d42Result)
-  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, depthReg.i, config.i, wanted.i = *t\outputTargets
+  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, depthReg.i, config.i, maskId.i, maskReg.i, coverReg.i, wanted.i = *t\outputTargets
   Define *n.AvkIrNode, *io.AvkIrV3d42Io
   Dim value.i[#ANVIL_VK_MAX_COLOR_TARGETS]
   Dim integer.i[#ANVIL_VK_MAX_COLOR_TARGETS]
@@ -1127,9 +1204,15 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
     If *n\kind <> #ANVIL_IR_OP_STORE : Continue : EndIf
     variableId = 0 : member = -1
     If avk42PointerSelection(*m, *n\operand0, @variableId, @member) = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
+    valueId = *n\operand1
+    If avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_BUILTIN) = #ANVIL_IR_BUILTIN_SAMPLE_MASK
+      If maskId <> 0 Or avkIrNumericLanes(*m, avkIrValueType(*m, valueId), #ANVIL_IR_TYPE_INT) <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
+      If avk42Count[valueId] = 0 : rc = avk42EmitConstant(*m, valueId) : If rc <> 0 : ProcedureReturn rc : EndIf : EndIf
+      maskId = valueId
+      Continue
+    EndIf
     *io = avk42FindIo(*t\outputs, *t\outputCount, variableId, member)
     If *io = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
-    valueId = *n\operand1
     If avk42Count[valueId] = 0
       If avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_CONST And valueId = avk42DirectValue
         rc = avk42EmitDirectConstant(*m, valueId)
@@ -1149,8 +1232,25 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
     If wanted & (1 << location) : written = written | (1 << location) : EndIf
   Next
   ; A fragment program ends in a tile-buffer write.
-  If written = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 5) : EndIf
+  If written = 0 And maskId = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 5) : EndIf
 
+  If maskId
+    *r\writesSampleMask = 1
+    maskReg = avk42Alloc(1, maskId, #ANVIL_IR_SPV_STORE) : If maskReg < 0 : ProcedureReturn maskReg : EndIf
+    coverReg = avk42Alloc(1, maskId, #ANVIL_IR_SPV_STORE) : If coverReg < 0 : ProcedureReturn coverReg : EndIf
+    used[maskReg] = 1 : used[coverReg] = 1
+    If avk42AppendUniform(*t\sampleLimit) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, maskId, #ANVIL_IR_SPV_STORE, 6) : EndIf
+    rc = V3dQpuNop()
+    If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, maskReg, 0) : EndIf
+    If rc = 0 : rc = V3dQpuNop() : EndIf
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_AND, maskReg, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, maskReg, avk42Reg[maskId * 4]) : EndIf
+    ; With one sample bit 0 stands for the whole pixel: 0, or every bit.
+    If rc = 0 And *t\sampleLimit = 1 : rc = V3dQpuAdd1(#V3DQ_A_NEG, maskReg, 0, #V3DQ_MUX_A, maskReg) : EndIf
+    If rc = 0 : rc = V3dQpuAdd0(#V3DQ_A_MSF, coverReg, 0) : EndIf
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_AND, maskReg, 0, #V3DQ_MUX_A, #V3DQ_MUX_B, maskReg, coverReg) : EndIf
+    If rc = 0 : rc = V3dQpuAdd1(#V3DQ_A_SETMSF, #V3DQ_WADDR_NOP, 1, #V3DQ_MUX_A, maskReg) : EndIf
+    If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, maskId, #ANVIL_IR_SPV_STORE, 6) : EndIf
+  EndIf
   If *t\flatDepth
     ; Any register that holds no lane of a color can carry the depth.
     While depthReg < 64 And used[depthReg] : depthReg = depthReg + 1 : Wend
@@ -1163,6 +1263,12 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
   EndIf
   If rc = 0 : rc = V3dQpuLastThrsw() : EndIf
   If *t\flatDepth And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, depthReg, 0) : EndIf
+  If maskId And *t\flatDepth = 0
+    ; A program that narrows its coverage writes the depth too, or the depth
+    ; test would have run without the mask. The value written is ignored.
+    If avk42AppendUniform(#AVK42_TLB_DEPTH_PASS) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, maskId, #ANVIL_IR_SPV_STORE, 6) : EndIf
+    If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, maskReg, 0) : EndIf
+  EndIf
   For location = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
     If (written & (1 << location)) = 0 : Continue : EndIf
     valueId = value[location]
@@ -1184,6 +1290,8 @@ Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.Avk
       If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, avk42Reg[(valueId * 4) + 3]) : EndIf
     EndIf
   Next
+  ; Without a color the depth word is the last one.
+  If *r\tlbConfigWord < 0 : *r\tlbConfigWord = avk42UniformCount - 1 : EndIf
   If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
   If rc <> 0 Or V3dQpuProgramEnd() <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
   ProcedureReturn 0
@@ -1208,7 +1316,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   Define pushLoads.i = 0
   Define uniformLoads.i = 0
   Define liveSamples.i = 0
-  Define readsDepth.i
+  Define readsDepth.i, keepsW.i
   Define storeCount.i
   avk42NextReg = 0 : avk42UniformCount = 0 : avk42StoreNode = -1 : avk42HasSample = 0
   avk42Reuse=Bool(*t\role=#ANVIL_IR_V3D42_ROLE_FRAGMENT) : avk42FixedRegs=0
@@ -1239,6 +1347,8 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
           If avk42Decoration(*m, dynamicVariable, -1, #ANVIL_IR_DEC_BUILTIN) = #ANVIL_IR_BUILTIN_FRAG_COORD
             If dynamicMember < 0 Or dynamicMember = 2 : readsDepth = 1 : EndIf
             If dynamicMember < 0 Or dynamicMember = 3 : *r\readsCentreW = 1 : EndIf
+          ElseIf *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_INPUT And *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT
+            If avk42Interpolation(*m, *t, dynamicVariable) = #AVK42_INTERP_SMOOTH : keepsW = 1 : EndIf
           EndIf
           If *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_PUSH_CONSTANT : pushLoads = pushLoads + 1 : EndIf
           If *directVar <> 0 And *directVar\storageClass = #ANVIL_IR_STORAGE_UNIFORM : uniformLoads = uniformLoads + 1 : EndIf
@@ -1272,6 +1382,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     If *t\inputs<>0 And avk42NextReg<8 : avk42NextReg=8 : EndIf
     If readsDepth : avk42NextReg = #AVK42_FRAG_Z + 1 : EndIf
     If *r\readsCentreW : avk42NextReg = #AVK42_FRAG_RECIP_W + 1 : EndIf
+    If keepsW : avk42NextReg = #AVK42_FRAG_W + 1 : EndIf
     avk42FixedRegs=avk42NextReg
     For i=0 To avk42FixedRegs-1 : avk42Occupied[i]=1 : Next
   EndIf
@@ -1280,11 +1391,14 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   ; V3D 4.2 supplies Z in rf2 and pixel-centre W in rf0 at fragment entry.
   ; Preserve them before any varying, uniform or TMU result reuses the payload.
   If readsDepth : rc = V3dQpuAdd2(#V3DQ_A_OR, #AVK42_FRAG_Z, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, 2, 0) : EndIf
+  If keepsW And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #AVK42_FRAG_W, 0, #V3DQ_MUX_A, #V3DQ_MUX_A, 0, 0) : EndIf
   If *r\readsCentreW And rc = 0
     rc = V3dQpuAdd1(#V3DQ_A_RECIP, #AVK42_FRAG_RECIP_W, 0, #V3DQ_MUX_A, 0)
     If rc = 0 : rc = V3dQpuNop() : EndIf
   EndIf
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_LOAD, 4) : EndIf
+  ; Both uses want W at the pixel's centre, which the shader record asks for.
+  If keepsW : *r\readsCentreW = 1 : EndIf
   If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42DirectValue <> 0 And storeCount = 1
     *direct = avkIrFindNode(*m, avk42DirectValue)
     If *direct <> 0 And *direct\kind = #ANVIL_IR_OP_LOAD
@@ -1402,7 +1516,7 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_IR, AnvilVkIrLastId(), AnvilVkIrLastOpcode(), 1) : EndIf
   If *t\role <> #ANVIL_IR_V3D42_ROLE_VERTEX And *t\role <> #ANVIL_IR_V3D42_ROLE_FRAGMENT : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, 0, 0, 2) : EndIf
   If (*m\stage = #ANVIL_IR_STAGE_VERTEX) <> Bool(*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX) : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
-  If *t\outputCount < 1 Or (*t\outputCount > 1 And (*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX Or *t\outputCount > #ANVIL_VK_MAX_COLOR_TARGETS)) : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
+  If *t\outputCount < Bool(*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX) Or (*t\outputCount > 1 And (*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX Or *t\outputCount > #ANVIL_VK_MAX_COLOR_TARGETS)) : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
   rc = avk42ValidateIo(*m, *t\inputs, *t\inputCount, #ANVIL_IR_STORAGE_INPUT, 0) : If rc <> 0 : ProcedureReturn rc : EndIf
   rc = avk42ValidateIo(*m, *t\outputs, *t\outputCount, #ANVIL_IR_STORAGE_OUTPUT, 1) : If rc <> 0 : ProcedureReturn rc : EndIf
   ; RelaxedPrecision permits binary32 execution. Keep the verified types,
@@ -1433,6 +1547,7 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   avk42PendingResult\uniformWords = avk42UniformCount
   *r\registerCount = avk42PendingResult\registerCount
   *r\readsCentreW = avk42PendingResult\readsCentreW
+  *r\writesSampleMask = avk42PendingResult\writesSampleMask
   *r\codeBytes = avk42PendingResult\codeBytes
   *r\uniformWords = avk42PendingResult\uniformWords
   *r\pushFirstWord = avk42PendingResult\pushFirstWord
@@ -1663,7 +1778,7 @@ Procedure.i avk42VertexPositionGraph(*m.AvkIrModule, xId.i, yId.i, *variableOut,
   ProcedureReturn 1
 EndProcedure
 
-Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
+Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, drop.i)
   Protected i.i
   Protected location.i
   Protected builtIn.i
@@ -1683,6 +1798,7 @@ Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
   Protected *n.AvkIrNode
   Protected *construct.AvkIrNode
   Protected *v.AvkIrVariable
+  Protected *packed.AvkIrV3d42VertexVarying
   Protected *vary.AvkIrV3d42VertexVarying
   avk42ClearVertexPlan(*p)
   i = 0
@@ -1749,12 +1865,14 @@ Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
         If member >= 0 Or location < 0 Or location >= #ANVIL_IR_V3D42_MAX_IO
           ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, variableId, *n\sourceOpcode, 2)
         EndIf
+        ; An output nobody reads leaves no trace in either program.
+        If drop & (1 << location) : i = i + 1 : Continue : EndIf
         *vary = *p + OffsetOf(AvkIrV3d42VertexPlan\varyings) + location * SizeOf(AvkIrV3d42VertexVarying)
         If *vary\components <> 0
           ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 2)
         EndIf
         *vary\components = avkIrFloatLanes(*m, outputType)
-        If *vary\components <> 2 And *vary\components <> 4
+        If *vary\components < 1 Or *vary\components > 4
           ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, variableId, *n\sourceOpcode, 2)
         EndIf
         sourceVariable = 0
@@ -1771,23 +1889,30 @@ Procedure.i avk42BuildVertexPlan(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
   If *p\positionOutputVariableId = 0
     ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 2)
   EndIf
-  count = 0 : total = 0
-  While count < #ANVIL_IR_V3D42_MAX_IO And *p\varyings[count]\components > 0
-    total = total + *p\varyings[count]\components : count = count + 1
-  Wend
-  i = count
+  ; Close the gaps. The order stays that of the Locations, in which the
+  ; hardware hands the components to the fragment program.
+  count = 0 : total = 0 : i = 0
   While i < #ANVIL_IR_V3D42_MAX_IO
-    If *p\varyings[i]\components <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *p\varyings[i]\outputVariableId, #ANVIL_IR_SPV_STORE, 2) : EndIf
+    *vary = *p + OffsetOf(AvkIrV3d42VertexPlan\varyings) + i * SizeOf(AvkIrV3d42VertexVarying)
+    If *vary\components > 0
+      total = total + *vary\components
+      If i <> count
+        *packed = *p + OffsetOf(AvkIrV3d42VertexPlan\varyings) + count * SizeOf(AvkIrV3d42VertexVarying)
+        For member = 0 To SizeOf(AvkIrV3d42VertexVarying) - 8 Step 8
+          PokeI(*packed + member, PeekI(*vary + member)) : PokeI(*vary + member, 0)
+        Next
+      EndIf
+      count = count + 1
+    EndIf
     i = i + 1
   Wend
-  If total <> 0 And total <> 2 And total <> 4 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 2) : EndIf
-  If count = 2 And (*p\varyings[0]\components <> 2 Or *p\varyings[1]\components <> 2) : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 2) : EndIf
-  If count > 2 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 2) : EndIf
+  If total > #ANVIL_IR_V3D42_MAX_SLOT + 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 2) : EndIf
   *p\varyingCount = count : *p\varyingComponents = total
   ProcedureReturn 0
 EndProcedure
 
-Procedure.i AnvilVkIrV3d42PlanVertex(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
+; drop: a bit per Location that is left out of the plan.
+Procedure.i AnvilVkIrV3d42PlanVertexDropping(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, drop.i)
   Protected rc.i
   Protected i.i
   avk42Error = 0 : avk42SourceId = 0 : avk42SourceOpcode = 0 : avk42Stage = 0
@@ -1799,10 +1924,14 @@ Procedure.i AnvilVkIrV3d42PlanVertex(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
   rc = AnvilVkIrVerify(*m)
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_IR, AnvilVkIrLastId(), AnvilVkIrLastOpcode(), 1) : EndIf
   If *m\stage <> #ANVIL_IR_STAGE_VERTEX : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 1) : EndIf
-  rc = avk42BuildVertexPlan(*m, @avk42VertexPlanPending)
+  rc = avk42BuildVertexPlan(*m, @avk42VertexPlanPending, drop)
   If rc <> 0 : ProcedureReturn rc : EndIf
   i = 0 : While i < SizeOf(AvkIrV3d42VertexPlan) : PokeA(*p + i, PeekA(@avk42VertexPlanPending + i)) : i = i + 1 : Wend
   ProcedureReturn 0
+EndProcedure
+
+Procedure.i AnvilVkIrV3d42PlanVertex(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan)
+  ProcedureReturn AnvilVkIrV3d42PlanVertexDropping(*m, *p, 0)
 EndProcedure
 
 Procedure.i avk42VertexValidateInputs(*m.AvkIrModule, *p.AvkIrV3d42VertexPlan, *t.AvkIrV3d42VertexPairTarget, *slotsOut)
@@ -1886,7 +2015,9 @@ Procedure avk42VertexFillUniform(base.i, words.i, halfW.i, halfH.i)
   PokeL(base + ((i + 3) * 4), avk42VertexF32FromInt(halfH))
 EndProcedure
 
-Procedure.i avk42VertexFourWay(inputSlots.i, readsVertexId.i)
+Procedure.i avk42VertexFourWay(inputSlots.i, readsVertexId.i, varyingComponents.i)
+  ; More than four output components need more index registers too.
+  If varyingComponents > 4 : ProcedureReturn 0 : EndIf
   ; A system ID adds a VPM word. Wide input vectors need RF32 and above.
   ProcedureReturn Bool(inputSlots <= 14 And (readsVertexId = 0 Or inputSlots <= 12))
 EndProcedure
@@ -1907,7 +2038,7 @@ Procedure.i avk42VertexEmitGraph(*m.AvkIrModule, *t.AvkIrV3d42VertexPairTarget, 
   Protected lastRegister.i = 31
   Dim freeReg.i[64]
   Dim scratch.i[64]
-  If avk42VertexFourWay(inputSlots, *p\readsVertexId) = 0 : lastRegister = 63 : EndIf
+  If avk42VertexFourWay(inputSlots, *p\readsVertexId, *p\varyingComponents) = 0 : lastRegister = 63 : EndIf
   ; The thread count determines the RF limit. Input index registers
   ; above the live output indices become free after the VPM loads. The
   ; registers above the viewport temporaries form a second disjoint pool.
@@ -2143,15 +2274,15 @@ Procedure.i AnvilVkIrV3d42LowerVertexPair(*m.AvkIrModule, *t.AvkIrV3d42VertexPai
   ; it on every refusal and clear only private pending state.
   avk42ClearVertexPairResult(@avk42VertexPairPending)
   If *m = 0 Or *t = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ARGS, 0, 0, 1) : EndIf
-  rc = AnvilVkIrV3d42PlanVertex(*m, @avk42VertexPlanPending) : If rc <> 0 : ProcedureReturn rc : EndIf
+  rc = AnvilVkIrV3d42PlanVertexDropping(*m, @avk42VertexPlanPending, *t\dropVaryings) : If rc <> 0 : ProcedureReturn rc : EndIf
   rc = avk42VertexValidateInputs(*m, @avk42VertexPlanPending, *t, @inputSlots) : If rc <> 0 : ProcedureReturn rc : EndIf
   inputSlots = inputSlots + avk42VertexPlanPending\readsVertexId
-  If avk42VertexPlanPending\positionGeneral <> 0 And avk42VertexFourWay(inputSlots, avk42VertexPlanPending\readsVertexId)
+  If avk42VertexPlanPending\positionGeneral <> 0 And avk42VertexFourWay(inputSlots, avk42VertexPlanPending\readsVertexId, avk42VertexPlanPending\varyingComponents)
     ; Coordinate output slots 0..9 remain live as VPM store indices. The
     ; 14-word path reuses index registers 10..13 only after input fetch, and
     ; later overwrites input slots 12..13 for viewport conversion. Refuse a
     ; varying that would still need those input words at the VPM stores.
-    If avk42VertexPlanPending\varyingComponents > 4 Or inputSlots = 13 Or inputSlots > 14
+    If inputSlots = 13 Or inputSlots > 14
       ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, inputSlots, 0, 3)
     EndIf
     If inputSlots = 14
