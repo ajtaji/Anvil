@@ -92,7 +92,8 @@ Global Dim avkShInstr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShInCount.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShOutCount.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShPosAttr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
-Global Dim avkShIntegerFormat.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+Global Dim avkShIntegerFormat.i[(#ANVIL_VK_MAX_SHADER_MODULES + 1) * #ANVIL_VK_MAX_COLOR_TARGETS]    ; per output Location: its integer class or 0
+Global Dim avkShOutMask.a[#ANVIL_VK_MAX_SHADER_MODULES + 1]        ; the Locations a fragment shader writes
 Global Dim avkShColourSrc.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShColourIdx.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShPush.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
@@ -303,6 +304,7 @@ Global Dim avkPipeDepthBias.a[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeBiasConstant.l[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeBiasSlope.l[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeDisabledColor.a[#ANVIL_VK_MAX_PIPELINES + 1]
+Global Dim avkPipeOutMask.a[#ANVIL_VK_MAX_PIPELINES + 1]       ; the color Locations its fragment shader writes
 Global Dim avkPipeBlendEquation.AnvilVkBlendEquation[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkPipeBlendMode.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeCodeBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1184,6 +1186,11 @@ Procedure avkShIrBuildLive(*m.AvkIrModule, rootId.i)
   i = 0
   While i < 193 : avkShIrLive[i] = 0 : i = i + 1 : Wend
   If rootId > 0 And rootId < 193 : avkShIrLive[rootId] = 1 : EndIf
+  ; Every stored value counts, one per output.
+  For i = 0 To *m\nodeCount - 1
+    *n = avkIrNodeAt(*m, i)
+    If *n\kind = #ANVIL_IR_OP_STORE And *n\operand1 > 0 And *n\operand1 < 193 : avkShIrLive[*n\operand1] = 1 : EndIf
+  Next
   changed = 1
   While changed <> 0
     changed = 0
@@ -1225,8 +1232,11 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   Define valueId.i
   Define outputVariableId.i
   Define base.i
+  Define storeCount.i
+  Dim stored.i[#ANVIL_VK_MAX_COLOR_TARGETS]
 
-  avkShIntegerFormat[slot] = 0
+  avkShOutMask[slot] = 0
+  For k = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1 : avkShIntegerFormat[slot * #ANVIL_VK_MAX_COLOR_TARGETS + k] = 0 : Next
   avkShInCount[slot] = 0
   avkShOutCount[slot] = 0
   avkShPosAttr[slot] = -1
@@ -1263,9 +1273,9 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
     k = k + 1
   Wend
 
-  ; The executable interface is rooted at the sole final Store value. SPIR-V
+  ; The executable interface is rooted at the stored output values. SPIR-V
   ; may legally retain declared inputs and dead loads which do not contribute
-  ; to that value; advertising those dead inputs to the backend would make its
+  ; to them; advertising those dead inputs to the backend would make its
   ; strict target validation reject an otherwise unchanged legacy shader.
   i = 0 : valueId = 0 : outputVariableId = 0
   While i < *m\nodeCount
@@ -1274,6 +1284,8 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
       valueId = *n\operand1
       member = -1
       avkShIrPointerSelection(*m, *n\operand0, @outputVariableId, @member)
+      If storeCount >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+      stored[storeCount] = outputVariableId : storeCount = storeCount + 1
     EndIf
     i = i + 1
   Wend
@@ -1285,14 +1297,17 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
     location = avkShIrDecoration(*m, *v\sourceId, #ANVIL_IR_DEC_LOCATION)
     If location >= 0
       comps = avkShIrComponents(*m, *v\sourceId)
-      If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And *v\sourceId = outputVariableId
+      Define isStored.i = 0
+      For k = 0 To storeCount - 1 : If stored[k] = *v\sourceId : isStored = 1 : EndIf : Next
+      If *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And isStored
+        If location >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
         Define *pointer.AvkIrType = avkIrFindType(*m, *v\pointerType)
         If *pointer = 0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
         Define *scalar.AvkIrType = avkIrFindType(*m, *pointer\pointeeType)
         If *scalar And *scalar\kind = #ANVIL_IR_TYPE_INT And *scalar\width = 32
           comps = 1
-          avkShIntegerFormat[slot] = #VK_FORMAT_R32_UINT
-          If *scalar\signedness : avkShIntegerFormat[slot] = #VK_FORMAT_R32_SINT : EndIf
+          avkShIntegerFormat[slot * #ANVIL_VK_MAX_COLOR_TARGETS + location] = #VK_FORMAT_R32_UINT
+          If *scalar\signedness : avkShIntegerFormat[slot * #ANVIL_VK_MAX_COLOR_TARGETS + location] = #VK_FORMAT_R32_SINT : EndIf
         EndIf
       EndIf
       If comps < 1 Or location >= #ANVIL_SPV_MAX_ATTRS
@@ -1301,7 +1316,8 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
       If *v\storageClass = #ANVIL_IR_STORAGE_INPUT And avkShIrLive[*v\sourceId] <> 0
         avkShInComp[(slot * #ANVIL_SPV_MAX_ATTRS) + location] = comps
         If avkShInCount[slot] < location + 1 : avkShInCount[slot] = location + 1 : EndIf
-      ElseIf *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And *v\sourceId = outputVariableId
+      ElseIf *v\storageClass = #ANVIL_IR_STORAGE_OUTPUT And isStored
+        avkShOutMask[slot] = avkShOutMask[slot] | (1 << location)
         avkShOutComp[(slot * #ANVIL_SPV_MAX_VARYINGS) + location] = comps
         If avkShOutCount[slot] < location + 1 : avkShOutCount[slot] = location + 1 : EndIf
       EndIf
@@ -1365,6 +1381,7 @@ Procedure.i avkShIrSummarizeFragment(slot.i)
   ; Preserve the five observable legacy source names only when the final store
   ; is exactly that shape. A computed graph is #ANVIL_SPV_COLOUR_IR even when
   ; it happens to read one of the same resources.
+  If storeCount <> 1 : ProcedureReturn #VK_SUCCESS : EndIf
   *n = avkIrFindNode(*m, valueId)
   If *n <> 0 And *n\kind = #ANVIL_IR_OP_LOAD
     variableId = 0 : member = -1
@@ -1451,6 +1468,7 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
   Else
     avkShStage[s] = 4
   EndIf
+  avkShOutMask[s] = 0
   avkShEmpty[s] = Bool(avkShStage[s] = 4 And AnvilVkSpirvFragmentIsEmpty())
   avkShWords[s] = bytes / 4
   avkShInstr[s] = AnvilVkSpirvInstructions()
@@ -3195,12 +3213,22 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
 
-    Define attachmentClass.i=avkIntegerColorClass(avkRpFormat[rp])
-    If avkShIntegerFormat[fs] <> 0 Or attachmentClass
-      If avkShIntegerFormat[fs] <> attachmentClass Or blendMode <> #ANVIL_VK_BLEND_DISABLED
-        ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
+    Define attachmentClass.i, outputClass.i, targetIndex.i, targetFormat.i
+    For targetIndex = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
+      targetFormat = avkRpFormat[rp]
+      If targetIndex > 0
+        If targetIndex >= avkRpSignature[rp]\colorTargetCount : Break : EndIf
+        targetFormat = avkRpSignature[rp]\extraColorFormat[targetIndex - 1]
       EndIf
-    EndIf
+      ; A target the shader leaves alone takes any type.
+      If targetIndex > 0 And (avkShOutMask[fs] & (1 << targetIndex)) = 0 : Continue : EndIf
+      attachmentClass = avkIntegerColorClass(targetFormat) : outputClass = avkShIntegerFormat[fs * #ANVIL_VK_MAX_COLOR_TARGETS + targetIndex]
+      If outputClass <> 0 Or attachmentClass
+        If outputClass <> attachmentClass Or blendMode <> #ANVIL_VK_BLEND_DISABLED
+          ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "Integer color output requires a matching signed or unsigned attachment and disabled blending.")
+        EndIf
+      EndIf
+    Next
 
     ; The stage interface. Every varying the vertex shader writes must be
     ; the input the fragment shader reads, at the same location and the
@@ -3296,7 +3324,8 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeDisabledColor[s] = disabledColor
   Define emptyFragment.i
-  If discard=0 : emptyFragment=avkShEmpty[fs] : EndIf
+  avkPipeOutMask[s] = 0
+  If discard=0 : emptyFragment=avkShEmpty[fs] : avkPipeOutMask[s]=avkShOutMask[fs] : EndIf
   If emptyFragment
     ; The backend's stand-in program feeds the tile buffer. No attachment
     ; may take a color from it, and it reads what the vertex shader wrote.
@@ -3612,6 +3641,28 @@ EndProcedure
 Procedure.i AnvilVkPipelineColorFormat(pipe.i)
   If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
   ProcedureReturn avkPipeSignature[pipe]\format
+EndProcedure
+
+; The color targets of the pipeline's subpass and the Locations it writes.
+Procedure.i AnvilVkPipelineTargetCount(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeSignature[pipe]\colorTargetCount
+EndProcedure
+
+Procedure.i AnvilVkPipelineTargetFormat(pipe.i, target.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES Or target < 0 Or target >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
+  If target = 0 : ProcedureReturn avkPipeSignature[pipe]\format : EndIf
+  ProcedureReturn avkPipeSignature[pipe]\extraColorFormat[target - 1]
+EndProcedure
+
+Procedure.i AnvilVkPipelineOutputMask(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkPipeOutMask[pipe]
+EndProcedure
+
+Procedure.i AnvilVkPipelineBlendUsesConstants(pipe.i)
+  If pipe < 1 Or pipe > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(avkPipeBlendMode[pipe] = #ANVIL_VK_BLEND_EQUATION And avkPipeBlendEquation[pipe]\usesConstants)
 EndProcedure
 
 Procedure.i AnvilVkPipelineUsesSampledImage(pipe.i)

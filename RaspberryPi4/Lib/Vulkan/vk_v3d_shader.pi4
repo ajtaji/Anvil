@@ -273,6 +273,10 @@ Procedure avkqIrBuildLive(*m.AvkIrModule, rootId.i)
   i=0
   While i<193:avkqIrLive[i]=0:i=i+1:Wend
   If rootId>0 And rootId<193:avkqIrLive[rootId]=1:EndIf
+  For i=0 To *m\nodeCount-1
+    *n=avkIrNodeAt(*m,i)
+    If *n\kind=#ANVIL_IR_OP_STORE And *n\operand1>0 And *n\operand1<193 : avkqIrLive[*n\operand1]=1 : EndIf
+  Next
   changed=1
   While changed<>0
     changed=0:i=0
@@ -990,7 +994,7 @@ EndProcedure
 
 ; Compile the second program into what the vertex programs left of their code
 ; slots. Its uniforms are the plain program's with two words more in front of
-; the last one, so every other recorded index holds for both.
+; the colors' words, which come last, so every other recorded index holds for both.
 Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Target, *plainResult.AvkIrV3d42Result)
   Define target.AvkIrV3d42Target, result.AvkIrV3d42Result
   Dim scratch.l[#AVKQ_DRAW_UNIF_FS_BYTES / 4]
@@ -998,7 +1002,7 @@ Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Ta
   If avkqVsVariableClipDepth[pipe] = 0 : ProcedureReturn : EndIf
   If AnvilVkPipelineDynamicViewport(pipe) = 0 And avkqViewportDepthSupportsVariableZ(AnvilVkPipelineViewportDepth(pipe)) <> 0 : ProcedureReturn : EndIf
   If AnvilVkPipelineTestsDepth(pipe) = 0 : avkqFlatMode[pipe] = #AVKQ_FLAT_NO_DEPTH : ProcedureReturn : EndIf
-  If AnvilVkPipelineDepthBias(pipe) <> 0 Or *plainResult\tlbConfigWord <> *plainResult\uniformWords - 1 : ProcedureReturn : EndIf
+  If AnvilVkPipelineDepthBias(pipe) <> 0 : ProcedureReturn : EndIf
   avkCopyStateWords(*plain, @target, SizeOf(AvkIrV3d42Target))
   target\flatDepth = 1
   target\uniformBase = @scratch[0]
@@ -1025,13 +1029,14 @@ Procedure avkqPlanFlatDepth(pipe.i, base.i, *ir.AvkIrModule, *plain.AvkIrV3d42Ta
 EndProcedure
 
 Procedure avkqPatchFlatDepth(pipe.i, uniformBase.i, depthRange.q)
-  Define at.i, colorWord.i
+  Define at.i, i.i
   If avkqWritesFlatDepth(pipe, depthRange) = 0 : ProcedureReturn : EndIf
   at = uniformBase + avkqFsTlbConfig[pipe] * 4
-  colorWord = PeekL(at) & $FFFFFFFF
+  For i = avkqFsUniformWords[pipe] - avkqFsTlbConfig[pipe] - 1 To 0 Step -1
+    avkqPoke32(at + i * 4 + 8, PeekL(at + i * 4))
+  Next
   avkqPoke32(at, depthRange & $FFFFFFFF)
   avkqPoke32(at + 4, #AVK42_TLB_DEPTH)
-  avkqPoke32(at + 8, colorWord)
 EndProcedure
 
 Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
@@ -1201,6 +1206,17 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
       valueId=*node\operand1
       outputMember=-1
       avk42PointerSelection(*ir,*node\operand0,@outputVariableId,@outputMember)
+      ; The lowerer wants its outputs without gaps; the slot keeps the Location.
+      location = avkqIrDecoration(*ir, outputVariableId, #ANVIL_IR_DEC_LOCATION)
+      *variable = avkIrFindVariable(*ir, outputVariableId)
+      If location < 0 Or location >= #ANVIL_VK_MAX_COLOR_TARGETS Or outputCount >= #ANVIL_VK_MAX_COLOR_TARGETS Or *variable = 0
+        ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 writes one to four fragment outputs, at Locations 0 to 3.")
+      EndIf
+      outputs[outputCount]\variableId = outputVariableId
+      outputs[outputCount]\member = -1
+      outputs[outputCount]\components = avkqIrVariableComponents(*ir, *variable)
+      outputs[outputCount]\firstSlot = location * 4
+      outputCount = outputCount + 1
     EndIf
     i=i+1
   Wend
@@ -1219,11 +1235,6 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
         inputs[location]\member = -1
         inputs[location]\components = components
         If inputCount < location + 1 : inputCount = location + 1 : EndIf
-      ElseIf *variable\storageClass = #ANVIL_IR_STORAGE_OUTPUT And *variable\sourceId = outputVariableId
-        outputs[location]\variableId = *variable\sourceId
-        outputs[location]\member = -1
-        outputs[location]\components = components
-        If outputCount < location + 1 : outputCount = location + 1 : EndIf
       EndIf
     EndIf
     i = i + 1
@@ -1234,7 +1245,6 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     firstSlot = firstSlot + inputs[i]\components
     i = i + 1
   Wend
-  outputs[0]\firstSlot = 0
   target\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT
   target\codeBase = base + #AVKQ_OFF_FS_CODE
   target\codeCapacity = #AVKQ_CODE_SLOT
@@ -1251,7 +1261,18 @@ Procedure.i AnvilVkV3dCompile(*build.AnvilVkBackendPipelineBuildInfo)
     target\samplerStateAddress = base + #AVKQ_OFF_SAMP_STATE
   EndIf
   target\tlbConfig = #AVKQ_TLB_CONF
-  target\redFirst = avkRedFirstTarget(AnvilVkPipelineColorFormat(pipe))
+  ; Location 0 keeps a target even in a pass without one: the backend renders
+  ; such a pass into a color surface of its own with the writes off.
+  target\outputTargets = 1
+  For i = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
+    If i > 0 And i >= AnvilVkPipelineTargetCount(pipe) : Break : EndIf
+    target\outputTargets = target\outputTargets | (1 << i)
+    If avkRedFirstTarget(AnvilVkPipelineTargetFormat(pipe, i)) : target\redFirst = target\redFirst | (1 << i) : EndIf
+  Next
+  If AnvilVkPipelineBlendUsesConstants(pipe) And target\redFirst <> 0 And target\redFirst <> target\outputTargets
+    ; One set of constants serves every target, in one order of colors.
+    ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The Pi 4 cannot use blend constants for color targets that differ in the order of their colors.")
+  EndIf
   r = AnvilVkIrV3d42Lower(*ir, @target, @result)
   avkqFsBytes[pipe] = result\codeBytes
   If r <> #ANVIL_IR_V3D42_OK

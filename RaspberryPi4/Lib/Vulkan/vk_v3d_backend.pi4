@@ -1503,14 +1503,31 @@ EndProcedure
 ; The fragment programs pack the tile buffer as BGRA, but red first for the
 ; formats of avkRedFirstTarget. The render target's
 ; R/B swap is applied later during tile load/store. R32 has one logical lane.
-Procedure.i avkV3dColorWriteMask(*draw.AnvilVkBackendDraw)
-  Define m.i=*draw\disabledColorComponents
-  If avkRgba8Integer(*draw\targetLayout\nativeFormat) Or avkRedFirstTarget(*draw\targetLayout\nativeFormat) : ProcedureReturn m : EndIf
-  If avkR32Integer(*draw\targetLayout\nativeFormat)
+Procedure.i avkV3dLaneMask(format.i, m.i)
+  If avkRgba8Integer(format) Or avkRedFirstTarget(format) : ProcedureReturn m : EndIf
+  If avkR32Integer(format)
     If m & #VK_COLOR_COMPONENT_R_BIT : ProcedureReturn 15 : EndIf
     ProcedureReturn 0
   EndIf
   ProcedureReturn (m & 10) | ((m & 1)<<2) | ((m & 4)>>2)
+EndProcedure
+
+; Four bits a target, set where nothing is written: the components the pipeline
+; turns off, and every target its fragment shader has no output for. Such a
+; target still takes part in the tile load, store and resolve.
+Procedure.i avkV3dColorWriteMask(*draw.AnvilVkBackendDraw, *pass.AnvilVkBackendColorPass)
+  Define i.i, mask.i = 15, outputs.i = AnvilVkPipelineOutputMask(*draw\pipeline)
+  If outputs & 1 : mask = avkV3dLaneMask(*draw\targetLayout\nativeFormat, *draw\disabledColorComponents) : EndIf
+  If *pass
+    For i = 1 To *pass\count - 1
+      If outputs & (1 << i)
+        mask = mask | (avkV3dLaneMask(AnvilVkPipelineTargetFormat(*draw\pipeline, i), *draw\disabledColorComponents) << (i * 4))
+      Else
+        mask = mask | (15 << (i * 4))
+      EndIf
+    Next
+  EndIf
+  ProcedureReturn mask
 EndProcedure
 
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_blend.pbi"
@@ -2109,13 +2126,6 @@ EndProcedure
 
 ; Exact BCL bytes added after Neon's prologue. Masked draws add none and do
 ; not perturb transition state because they emit no fixed-function packets.
-; The current graphics shader ABI emits color at location zero. Other
-; declared attachments still participate in the tile load/store/resolve.
-Procedure.i avkV3dUnwrittenColorMask(*pass.AnvilVkBackendColorPass)
-  If *pass=0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn ((1<<(*pass\count*4))-1) & $FFF0
-EndProcedure
-
 Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define currentCounter.i
   Define draw.i
@@ -2134,7 +2144,6 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
   Define sc.AvkV3dNormalizedScissor
   Define *d.AnvilVkBackendDraw
   If *list = 0 Or *list\drawCount < 1 Or *list\draws = 0 : ProcedureReturn -1 : EndIf
-  Define unwritten.i=avkV3dUnwrittenColorMask(*list\colorPass)
   clipW = PeekI(*list\draws + OffsetOf(AnvilVkBackendDraw\width))
   clipH = PeekI(*list\draws + OffsetOf(AnvilVkBackendDraw\height))
   While draw < *list\drawCount
@@ -2165,7 +2174,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         nextBias=avkV3dDepthBiasWord(*d)
         If biasWord<>nextBias : bytes=bytes+9 : biasWord=nextBias : EndIf
       EndIf
-      nextMask=avkV3dColorWriteMask(*d) | unwritten
+      nextMask=avkV3dColorWriteMask(*d,*list\colorPass)
       If nextMask<>writeMask : bytes=bytes+5 : writeMask=nextMask : EndIf
       If *d\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : bytes=bytes+5 : EndIf
       If config <> avkV3dDrawConfig(*d)
@@ -2173,7 +2182,7 @@ Procedure.i avkV3dListPacketBytes(*list.AnvilVkBackendDrawList)
         bytes = bytes + 4
       EndIf
       If avkV3dBlendChanged(*d,blend,previousBlend01,previousBlend23)
-        bytes=bytes+avkV3dBlendPacketBytes(*d)
+        bytes=bytes+avkV3dBlendPacketBytes(*d,*list\colorPass)
         blend=avkV3dBlendKey(*d) : previousBlend01=*d\blendConstants01 : previousBlend23=*d\blendConstants23
       EndIf
       If vary <> AnvilVkV3dVaryingComponents(pipe) : bytes = bytes + 5 : vary = AnvilVkV3dVaryingComponents(pipe) : EndIf
@@ -2430,12 +2439,12 @@ Procedure.i avkV3dSubmitLegacyDraw(*d.AnvilVkBackendDraw)
     ; both carriers, while source-over must reassert the master bit, RT0 mask
     ; and the exact colour/alpha equation. Nothing here interprets a Vulkan
     ; enum; the portable layer already normalized the supported equation.
-    If *d\disabledColorComponents : V3dClColorWriteMasks(avkV3dColorWriteMask(*d)) : EndIf
+    If avkV3dColorWriteMask(*d,0) : V3dClColorWriteMasks(avkV3dColorWriteMask(*d,0)) : EndIf
     avkV3dEmitStencil(@*d\stencil)
     If *d\depthBiasEnable : V3dClDepthOffset(avkV3dDepthBiasWord(*d),0) : EndIf
     If *d\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : V3dClSampleState($3F80,*d\sampleMask) : EndIf
     V3dClCfgBits(avkV3dDrawConfig(*d))
-    avkV3dEmitBlend(*d)
+    avkV3dEmitBlend(*d,0)
     ; The varyings this fragment shader reads with a plain add against
     ; r5 are non-perspective ones. With every W equal to one the two
     ; interpolations are the same number, and this is the shape the
@@ -2626,7 +2635,6 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
   Define *list.AnvilVkBackendDrawList
   Define *colorPass.AnvilVkBackendColorPass
   Define Dim colorTargets.V3dColorTarget[#V3D_MAX_COLOR_TARGETS]
-  Define unwritten.i
   Define *first.AnvilVkBackendDraw
   Define *d.AnvilVkBackendDraw
   Define *sampled.AnvilVkBackendSampledImage
@@ -2694,7 +2702,6 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
     EndIf
     rc=avkV3dPrepareColorPass(*colorPass,@colorTargets[0])
     If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
-    unwritten=avkV3dUnwrittenColorMask(*colorPass)
   EndIf
   *first = *list\draws
   Define offscreen.i=Bool(avkV3dOutsideDisplay(*first\width,*first\height) Or avkTiledColorTarget(*first\targetLayout\nativeFormat)), scratch.i
@@ -2948,7 +2955,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           nextBias=avkV3dDepthBiasWord(*d)
           If biasWord<>nextBias : V3dClDepthOffset(nextBias,0) : biasWord=nextBias : EndIf
         EndIf
-        nextMask=avkV3dColorWriteMask(*d) | unwritten
+        nextMask=avkV3dColorWriteMask(*d,*colorPass)
         If nextMask<>writeMask : V3dClColorWriteMasks(nextMask) : writeMask=nextMask : EndIf
         If *d\targetLayout\samples=#VK_SAMPLE_COUNT_4_BIT : V3dClSampleState($3F80,*d\sampleMask) : EndIf
         If config <> avkV3dDrawConfig(*d)
@@ -2956,7 +2963,7 @@ Procedure.i avkV3dSubmitDrawRun(*payload, resumePass.i, preserveDepth.i, synchro
           V3dClCfgBits(config)
         EndIf
         If avkV3dBlendChanged(*d,blend,previousBlend01,previousBlend23)
-          avkV3dEmitBlend(*d)
+          avkV3dEmitBlend(*d,*colorPass)
           blend=avkV3dBlendKey(*d) : previousBlend01=*d\blendConstants01 : previousBlend23=*d\blendConstants23
           blendTransitions = blendTransitions + 1
         EndIf

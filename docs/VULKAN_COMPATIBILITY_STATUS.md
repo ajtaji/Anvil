@@ -151,7 +151,7 @@ raster surfaces at four samples and repeated the one-sample controls.
 One-layer, single-sample four-color passes can attach D16, D24/S8 or X8/D24.
 The physical Pi verified depth and stencil load and store alongside all
 four colors, then verified ordered color, depth and stencil rectangles
-before, between and after draws. The fragment ABI still supports one output.
+before, between and after draws.
 [Depth and stencil evidence](evidence/pi4-four-attachment-depth-20261209/),
 [depth rectangle evidence](evidence/pi4-ordered-depth-rectangles-20261209/),
 [color rectangle evidence](evidence/pi4-ordered-color-rectangles-20261209/)
@@ -172,7 +172,8 @@ case, which recorded 52 failed limit checks.
 A location-zero fragment shader can draw into a one-layer render pass with
 four normalized RGBA8 attachments and identical blend state. The Pi 4 verified
 1x and 4x draws, preservation of the other attachments, and four simultaneous
-resolves. The fragment compiler still emits one output. [Physical evidence](evidence/pi4-four-attachment-draw-20261209/)
+resolves. A fragment shader writes up to four outputs since 2026-12-23.
+[Four outputs](evidence/pi4-four-fragment-outputs-20261223/). [Physical evidence](evidence/pi4-four-attachment-draw-20261209/)
 
 ## Pi 4 Vulkan color-target clears and resolves
 

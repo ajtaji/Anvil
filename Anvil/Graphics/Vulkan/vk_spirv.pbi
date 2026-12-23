@@ -42,8 +42,9 @@
 ;    * at most one Uniform-storage variable whose type is an OpTypeStruct
 ;      decorated Block, carrying DescriptorSet 0 and a Binding, and whose
 ;      first member is a four-component float vector - a uniform buffer
-;    * exactly one output at Location 0, of four components, written
-;      with one of: a whole input load (the interpolated varying), a
+;    * one to four outputs at Locations 0 to 3, each written once, of
+;      four components or a scalar integer. The legacy walk takes one, at
+;      Location 0, written with one of: a whole input load (the interpolated varying), a
 ;      load of member 0 of the push-constant block (the uniform colour),
 ;      a load of member 0 of the uniform block through an OpAccessChain,
 ;      or a constant composite of four floats
@@ -2252,6 +2253,20 @@ Procedure.i avkSpvOutputSelection(*code,words.i,start.i)
   ProcedureReturn at+2
 EndProcedure
 
+; One to four color outputs, each at its own Location and written once.
+Procedure.i avkSpvFragmentOutputsOk()
+  Define k.i, seen.i, bit.i
+  If spvPlanVaryCount < 1 Or spvPlanVaryCount > #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
+  For k = 0 To spvPlanVaryCount - 1
+    If spvPlanVaryLoc[k] < 0 Or spvPlanVaryLoc[k] >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn 0 : EndIf
+    bit = 1 << spvPlanVaryLoc[k]
+    If seen & bit : ProcedureReturn 0 : EndIf
+    seen = seen | bit
+    If spvPlanVaryComp[k] <> 4 And (spvPlanVaryComp[k] <> 1 Or spvTypeClass[spvValueType[spvPlanVarySrc[k]]] <> #ANVIL_SPV_T_INT) : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
+
 ; No instruction of the retained entry block does anything but return.
 Procedure.i avkSpvOnlyReturns()
   Define i.i
@@ -2461,9 +2476,8 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
       spvFragmentEmpty = 1 : spvRecordsValid = 1
       ProcedureReturn #ANVIL_VK_OK
     EndIf
-    Define scalarIntOutput.i = Bool(spvPlanVaryComp[0] = 1 And spvTypeClass[spvValueType[spvPlanVarySrc[0]]] = #ANVIL_SPV_T_INT)
-    If spvPosVar <> 0 Or spvPlanVaryCount <> 1 Or spvPlanVaryLoc[0] <> 0 Or (spvPlanVaryComp[0] <> 4 And scalarIntOutput = 0)
-      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires a vec4 or scalar integer fragment output at Location 0 and no built-in output (Anvil code -20005, unsupported fragment interface); the retained IR must name the one render target exactly.")
+    If spvPosVar <> 0 Or avkSpvFragmentOutputsOk() = 0
+      ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires one to four fragment outputs at Locations 0 to 3, each a vec4 or a scalar integer written once (Anvil code -20005, unsupported fragment interface); no built-in output is lowered.")
     EndIf
     If spvUniformVar <> 0
       rc = avkSpvCheckUniformBlock(1)

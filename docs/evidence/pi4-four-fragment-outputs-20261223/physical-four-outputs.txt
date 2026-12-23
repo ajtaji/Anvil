@@ -1,0 +1,27 @@
+four outputs: target 0, 3072 texels
+four outputs: target 1, 3072 texels
+four outputs: target 2, 3072 texels
+four outputs: target 3, 3072 texels
+outputs 3 and 1 only: target 0, 3072 texels
+outputs 3 and 1 only: target 1, 3072 texels
+outputs 3 and 1 only: target 2, 3072 texels
+outputs 3 and 1 only: target 3, 3072 texels
+blending with constants: target 0, 3072 texels
+blending with constants: target 1, 3072 texels
+blending with constants: target 2, 3072 texels
+blending with constants: target 3, 3072 texels
+green and blue turned off: target 0, 3072 texels
+green and blue turned off: target 1, 3072 texels
+green and blue turned off: target 2, 3072 texels
+green and blue turned off: target 3, 3072 texels
+four samples, resolved: target 0, 3072 texels
+four samples, resolved: target 1, 3072 texels
+four samples, resolved: target 2, 3072 texels
+four samples, resolved: target 3, 3072 texels
+a pass with one target: target 0, 3072 texels
+beside a flat depth range: target 0, 3072 texels
+beside a flat depth range: target 1, 3072 texels
+beside a flat depth range: target 2, 3072 texels
+beside a flat depth range: target 3, 3072 texels
+beside a flat depth range: the depth, 3072 texels
+Pi 4 Vulkan four fragment outputs PASS

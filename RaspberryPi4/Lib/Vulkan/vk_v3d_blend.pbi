@@ -20,12 +20,14 @@ Procedure.i avkV3dBlendChanged(*d.AnvilVkBackendDraw,key.i,previous01.q,previous
   ProcedureReturn 0
 EndProcedure
 
-Procedure.i avkV3dBlendPacketBytes(*d.AnvilVkBackendDraw)
+Procedure.i avkV3dBlendPacketBytes(*d.AnvilVkBackendDraw,*pass.AnvilVkBackendColorPass)
+  Define more.i
+  If *pass : more=(*pass\count-1)*5 : EndIf
   If *d\blendMode=#ANVIL_VK_BLEND_DISABLED : ProcedureReturn 2 : EndIf
   If *d\blendMode=#ANVIL_VK_BLEND_EQUATION
-    If *d\blendEquation\usesConstants : ProcedureReturn 16 : EndIf
+    If *d\blendEquation\usesConstants : ProcedureReturn 16+more : EndIf
   EndIf
-  ProcedureReturn 7
+  ProcedureReturn 7+more
 EndProcedure
 
 ; A target without alpha reads as one. The tile buffer keeps the alpha the
@@ -40,11 +42,14 @@ Procedure.i avkV3dBlendFactor(factor.i,noAlpha.i)
   ProcedureReturn factor
 EndProcedure
 
-Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw)
+; One state for every target of the pass; only a target without alpha needs
+; factors of its own.
+Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw,*pass.AnvilVkBackendColorPass)
   Define *eq.AnvilVkBlendEquation, *a.VkPipelineColorBlendAttachmentState
-  Define alphaSource.i=#V3D_BF_SRC_ALPHA
-  V3dClBlendEnables(Bool(*d\blendMode<>#ANVIL_VK_BLEND_DISABLED))
-  If *d\blendMode=#ANVIL_VK_BLEND_DISABLED : ProcedureReturn : EndIf
+  Define alphaSource.i=#V3D_BF_SRC_ALPHA, count.i=1, i.i, format.i, noAlpha.i
+  If *pass : count=*pass\count : EndIf
+  If *d\blendMode=#ANVIL_VK_BLEND_DISABLED : V3dClBlendEnables(0) : ProcedureReturn : EndIf
+  V3dClBlendEnables((1<<count)-1)
   If *d\blendMode=#ANVIL_VK_BLEND_EQUATION
     *eq=*d\blendEquation : *a=@*eq\attachment
     If *eq\usesConstants
@@ -55,10 +60,14 @@ Procedure avkV3dEmitBlend(*d.AnvilVkBackendDraw)
     EndIf
     ; V3D 4.2 and Vulkan use identical encodings for single-source factors
     ; and the five core operations. The pipeline validated their ranges.
-    Define noAlpha.i=Bool(avkTiledColorTarget(*d\targetLayout\nativeFormat) And avkTiledColorField(*d\targetLayout\nativeFormat,3)=0)
-    V3dClBlendCfg(1,avkV3dBlendFactor(*a\dstColorBlendFactor,noAlpha),avkV3dBlendFactor(*a\srcColorBlendFactor,noAlpha),*a\colorBlendOp,*a\dstAlphaBlendFactor,*a\srcAlphaBlendFactor,*a\alphaBlendOp)
+    For i=0 To count-1
+      format=*d\targetLayout\nativeFormat
+      If i>0 : format=AnvilVkPipelineTargetFormat(*d\pipeline,i) : EndIf
+      noAlpha=Bool(avkTiledColorTarget(format) And avkTiledColorField(format,3)=0)
+      V3dClBlendCfg(1<<i,avkV3dBlendFactor(*a\dstColorBlendFactor,noAlpha),avkV3dBlendFactor(*a\srcColorBlendFactor,noAlpha),*a\colorBlendOp,*a\dstAlphaBlendFactor,*a\srcAlphaBlendFactor,*a\alphaBlendOp)
+    Next
   Else
     If *d\blendMode=#ANVIL_VK_BLEND_ALPHA_ONE : alphaSource=#V3D_BF_ONE : EndIf
-    V3dClBlendCfg(1,#V3D_BF_INV_SRC_ALPHA,#V3D_BF_SRC_ALPHA,#V3D_BM_ADD,#V3D_BF_INV_SRC_ALPHA,alphaSource,#V3D_BM_ADD)
+    For i=0 To count-1 : V3dClBlendCfg(1<<i,#V3D_BF_INV_SRC_ALPHA,#V3D_BF_SRC_ALPHA,#V3D_BM_ADD,#V3D_BF_INV_SRC_ALPHA,alphaSource,#V3D_BM_ADD) : Next
   EndIf
 EndProcedure

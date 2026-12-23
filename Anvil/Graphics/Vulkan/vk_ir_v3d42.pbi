@@ -62,7 +62,8 @@ Structure AvkIrV3d42Target Align #PB_Structure_AlignC
   textureStateAddress.i    ; V3D bus address, zero when unused
   samplerStateAddress.i    ; V3D bus address, zero when unused
   tlbConfig.i              ; exact TLBU configuration word
-  redFirst.i               ; write the color red first instead of blue first
+  redFirst.i               ; a bit per output: write its color red first instead of blue first
+  outputTargets.i          ; a bit per output: it has a color target. Zero stands for output 0 alone
   flatDepth.i              ; write one depth for the draw in place of the rasterizer's
 EndStructure
 
@@ -409,6 +410,11 @@ Procedure avk42Reclaim(*m.AvkIrModule,nextNode.i)
   If avk42Reuse=0 : ProcedureReturn : EndIf
   For i=0 To 192 : avk42Needed[i]=0 : Next
   If avk42DirectValue>0 : avk42Needed[avk42DirectValue]=1 : EndIf
+  ; Every output is written at the end, wherever its Store stands.
+  For i=0 To *m\nodeCount-1
+    *n=avkIrNodeAt(*m,i)
+    If *n\kind=#ANVIL_IR_OP_STORE And *n\operand1>0 And *n\operand1<=192 : avk42Needed[*n\operand1]=1 : EndIf
+  Next
   ; Repeated input loads borrow this cache without another varying FIFO read.
   For i=0 To #ANVIL_IR_V3D42_MAX_IO-1
     id=avk42InputValueId[i]
@@ -778,6 +784,13 @@ Procedure avk42BuildLive(*m.AvkIrModule, rootId.i)
   i = 0
   While i < 193 : avk42Live[i] = 0 : i = i + 1 : Wend
   If rootId > 0 And rootId < 193 : avk42Live[rootId] = 1 : EndIf
+  ; A fragment shader's every stored value counts, one per output.
+  If *m\stage = #ANVIL_IR_STAGE_FRAGMENT
+    For i = 0 To *m\nodeCount - 1
+      *n = avkIrNodeAt(*m, i)
+      If *n\kind = #ANVIL_IR_OP_STORE And *n\operand1 > 0 And *n\operand1 < 193 : avk42Live[*n\operand1] = 1 : EndIf
+    Next
+  EndIf
   changed = 1
   While changed <> 0
     changed = 0
@@ -1099,6 +1112,83 @@ Procedure.i avk42EmitArithmetic(*m.AvkIrModule, *n.AvkIrNode)
   ProcedureReturn 0
 EndProcedure
 
+; Write the depth of a flat range if there is one, then every color, each into
+; the tile buffer of its Location. All values are in registers before the last
+; thread switch, after which none may be written.
+Procedure.i avk42EmitFragmentOutputs(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d42Result)
+  Define i.i, k.i, rc.i, variableId.i, member.i, valueId.i, location.i, written.i, depthReg.i, config.i, wanted.i = *t\outputTargets
+  Define *n.AvkIrNode, *io.AvkIrV3d42Io
+  Dim value.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  Dim integer.i[#ANVIL_VK_MAX_COLOR_TARGETS]
+  Dim used.a[64]
+  If wanted = 0 : wanted = 1 : EndIf
+  For i = 0 To *m\nodeCount - 1
+    *n = avkIrNodeAt(*m, i)
+    If *n\kind <> #ANVIL_IR_OP_STORE : Continue : EndIf
+    variableId = 0 : member = -1
+    If avk42PointerSelection(*m, *n\operand0, @variableId, @member) = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
+    *io = avk42FindIo(*t\outputs, *t\outputCount, variableId, member)
+    If *io = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
+    valueId = *n\operand1
+    If avk42Count[valueId] = 0
+      If avk42DirectKind = #ANVIL_IR_V3D42_DIRECT_CONST And valueId = avk42DirectValue
+        rc = avk42EmitDirectConstant(*m, valueId)
+      Else
+        rc = avk42EmitConstant(*m, valueId)
+      EndIf
+      If rc <> 0 : ProcedureReturn rc : EndIf
+    EndIf
+    location = avk42Decoration(*m, variableId, -1, #ANVIL_IR_DEC_LOCATION)
+    If location < 0 Or location >= #ANVIL_VK_MAX_COLOR_TARGETS : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
+    integer[location] = Bool(avkIrNumericLanes(*m, avkIrValueType(*m, valueId), #ANVIL_IR_TYPE_INT) = 1)
+    If avk42Count[valueId] <> *io\components Or value[location] <> 0 Or (*io\components <> 4 And integer[location] = 0)
+      ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, valueId, *n\sourceOpcode, 5)
+    EndIf
+    value[location] = valueId
+    For k = 0 To *io\components - 1 : used[avk42Reg[(valueId * 4) + k]] = 1 : Next
+    If wanted & (1 << location) : written = written | (1 << location) : EndIf
+  Next
+  ; A fragment program ends in a tile-buffer write.
+  If written = 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *m\entryFunctionId, #ANVIL_IR_SPV_STORE, 5) : EndIf
+
+  If *t\flatDepth
+    ; Any register that holds no lane of a color can carry the depth.
+    While depthReg < 64 And used[depthReg] : depthReg = depthReg + 1 : Wend
+    If depthReg > #ANVIL_IR_V3D42_MAX_REG : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
+    If depthReg >= avk42NextReg : avk42NextReg = depthReg + 1 : EndIf
+    *r\flatDepthWord = avk42AppendUniform(0)
+    If *r\flatDepthWord < 0 Or avk42AppendUniform(#AVK42_TLB_DEPTH) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
+    rc = V3dQpuNop()
+    If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, depthReg, 0) : EndIf
+  EndIf
+  If rc = 0 : rc = V3dQpuLastThrsw() : EndIf
+  If *t\flatDepth And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, depthReg, 0) : EndIf
+  For location = 0 To #ANVIL_VK_MAX_COLOR_TARGETS - 1
+    If (written & (1 << location)) = 0 : Continue : EndIf
+    valueId = value[location]
+    ; Bits 5..3 of the configuration are seven less the render target. V3D 4.2
+    ; uses the same raw 32-bit write for signed and unsigned color, one
+    ; component per pixel (Mesa nir_to_vir.c).
+    config = *t\tlbConfig
+    If integer[location] : config = $FFFFFF3C : EndIf
+    config = avk42AppendUniform(config - (location << 3))
+    If config < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, valueId, #ANVIL_IR_SPV_STORE, 6) : EndIf
+    If *r\tlbConfigWord < 0 : *r\tlbConfigWord = config : EndIf
+    If integer[location]
+      If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[valueId * 4], 0) : EndIf
+    Else
+      ; Two pairs of binary16: lanes 0 and 1, then lanes 2 and 3 of the target.
+      Define firstLane.i = avk42Reg[(valueId * 4) + 2], thirdLane.i = avk42Reg[valueId * 4]
+      If *t\redFirst & (1 << location) : Swap firstLane, thirdLane : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, firstLane, avk42Reg[(valueId * 4) + 1]) : EndIf
+      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, avk42Reg[(valueId * 4) + 3]) : EndIf
+    EndIf
+  Next
+  If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
+  If rc <> 0 Or V3dQpuProgramEnd() <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_STORE, 6) : EndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d42Result)
   Protected i.i
   Protected k.i
@@ -1119,6 +1209,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   Define uniformLoads.i = 0
   Define liveSamples.i = 0
   Define readsDepth.i
+  Define storeCount.i
   avk42NextReg = 0 : avk42UniformCount = 0 : avk42StoreNode = -1 : avk42HasSample = 0
   avk42Reuse=Bool(*t\role=#ANVIL_IR_V3D42_ROLE_FRAGMENT) : avk42FixedRegs=0
   For i=0 To #ANVIL_IR_V3D42_MAX_REG : avk42Occupied[i]=0 : Next
@@ -1131,7 +1222,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   While i < *m\nodeCount
     *n = avkIrNodeAt(*m, i)
     If *n\kind = #ANVIL_IR_OP_STORE
-      avk42DirectValue = *n\operand1
+      avk42DirectValue = *n\operand1 : storeCount = storeCount + 1
     EndIf
     i = i + 1
   Wend
@@ -1194,7 +1285,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     If rc = 0 : rc = V3dQpuNop() : EndIf
   EndIf
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, 0, #ANVIL_IR_SPV_LOAD, 4) : EndIf
-  If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42DirectValue <> 0
+  If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT And avk42DirectValue <> 0 And storeCount = 1
     *direct = avkIrFindNode(*m, avk42DirectValue)
     If *direct <> 0 And *direct\kind = #ANVIL_IR_OP_LOAD
       variableId = 0 : member = -1
@@ -1254,7 +1345,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     ElseIf *n\kind = #ANVIL_IR_OP_IMAGE_SAMPLE_IMPLICIT_LOD Or *n\kind = #ANVIL_IR_OP_IMAGE_FETCH
       rc = avk42EmitSample(*m, *t, *n, *r)
     ElseIf *n\kind = #ANVIL_IR_OP_STORE
-      If avk42StoreNode >= 0 : rc = avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\operand0, *n\sourceOpcode, 5) : Else : avk42StoreNode = i : rc = 0 : EndIf
+      If avk42StoreNode >= 0 And *t\role = #ANVIL_IR_V3D42_ROLE_VERTEX : rc = avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, *n\operand0, *n\sourceOpcode, 5) : Else : avk42StoreNode = i : rc = 0 : EndIf
     ElseIf *n\kind = #ANVIL_IR_OP_RETURN
       rc = 0
     Else
@@ -1273,6 +1364,7 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     i = i + 1
   Wend
   If avk42StoreNode < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_UNSUPPORTED, 0, #ANVIL_IR_SPV_STORE, 5) : EndIf
+  If *t\role = #ANVIL_IR_V3D42_ROLE_FRAGMENT : ProcedureReturn avk42EmitFragmentOutputs(*m, *t, *r) : EndIf
   *n = avkIrNodeAt(*m, avk42StoreNode)
   pointerType = avk42PointerSelection(*m, *n\operand0, @variableId, @member)
   *io = avk42FindIo(*t\outputs, *t\outputCount, variableId, member)
@@ -1287,50 +1379,10 @@ Procedure.i avk42PrepareAndEmit(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
     If rc <> 0 : ProcedureReturn rc : EndIf
   EndIf
   If avk42Count[valueId] <> *io\components : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, valueId, *n\sourceOpcode, 5) : EndIf
-  If *t\role = #ANVIL_IR_V3D42_ROLE_VERTEX
-    k = 0 : rc = 0
-    While k < *io\components And rc = 0 : rc = avk42EmitStvpm(*io\firstSlot + k, avk42Reg[(valueId * 4) + k]) : k = k + 1 : Wend
-    If rc = 0 : rc = V3dQpuAdd0(#V3DQ_A_VPMWT, #V3DQ_WADDR_NOP, 1) : EndIf
-    If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
-  Else
-    Define scalarInt.i = Bool(avkIrNumericLanes(*m,avkIrValueType(*m,valueId),#ANVIL_IR_TYPE_INT) = 1)
-    If (*io\components <> 4 And scalarInt = 0) Or *t\outputCount <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, variableId, *n\sourceOpcode, 5) : EndIf
-    rc = 0
-    If *t\flatDepth
-      ; Any register that holds no lane of the color can carry the depth. It is
-      ; loaded before the last thread switch, after which none may be written.
-      Define depthReg.i = 0
-      k = 0
-      While k < *io\components
-        If avk42Reg[(valueId * 4) + k] = depthReg : depthReg = depthReg + 1 : k = 0 : Else : k = k + 1 : EndIf
-      Wend
-      If depthReg >= avk42NextReg : avk42NextReg = depthReg + 1 : EndIf
-      *r\flatDepthWord = avk42AppendUniform(0)
-      If *r\flatDepthWord < 0 Or avk42AppendUniform(#AVK42_TLB_DEPTH) < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, variableId, *n\sourceOpcode, 6) : EndIf
-      rc = V3dQpuNop()
-      If rc = 0 : rc = V3dQpuNopSig(#V3DQ_SIG_LDUNIFRF, depthReg, 0) : EndIf
-    EndIf
-    If rc = 0 : rc = V3dQpuLastThrsw() : EndIf
-    If *t\flatDepth And rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, depthReg, 0) : EndIf
-    If scalarInt
-      ; V3D 4.2 uses the same raw 32-bit TLB write for signed and unsigned
-      ; color. RT0, per pixel, one component (Mesa nir_to_vir.c).
-      *r\tlbConfigWord = avk42AppendUniform($FFFFFF3C)
-    Else
-      *r\tlbConfigWord = avk42AppendUniform(*t\tlbConfig)
-    EndIf
-    If *r\tlbConfigWord < 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_RANGE, variableId, *n\sourceOpcode, 6) : EndIf
-    If scalarInt
-      If rc = 0 : rc = V3dQpuAdd2(#V3DQ_A_OR, #V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_A, avk42Reg[valueId * 4], 0) : EndIf
-    Else
-      ; Two pairs of binary16: lanes 0 and 1, then lanes 2 and 3 of the target.
-      Define firstLane.i = avk42Reg[(valueId * 4) + 2], thirdLane.i = avk42Reg[valueId * 4]
-      If *t\redFirst : Swap firstLane, thirdLane : EndIf
-      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLBU, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, firstLane, avk42Reg[(valueId * 4) + 1]) : EndIf
-      If rc = 0 : rc = V3dQpuVfpack(#V3DQ_WADDR_TLB, 1, #V3DQ_MUX_A, #V3DQ_MUX_B, thirdLane, avk42Reg[(valueId * 4) + 3]) : EndIf
-    EndIf
-    If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
-  EndIf
+  k = 0 : rc = 0
+  While k < *io\components And rc = 0 : rc = avk42EmitStvpm(*io\firstSlot + k, avk42Reg[(valueId * 4) + k]) : k = k + 1 : Wend
+  If rc = 0 : rc = V3dQpuAdd0(#V3DQ_A_VPMWT, #V3DQ_WADDR_NOP, 1) : EndIf
+  If rc = 0 : rc = V3dQpuProgramEndThrsw() : EndIf
   If rc <> 0 Or V3dQpuProgramEnd() <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_ENCODE, variableId, *n\sourceOpcode, 6) : EndIf
   ProcedureReturn 0
 EndProcedure
@@ -1350,7 +1402,7 @@ Procedure.i AnvilVkIrV3d42Lower(*m.AvkIrModule, *t.AvkIrV3d42Target, *r.AvkIrV3d
   If rc <> 0 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_IR, AnvilVkIrLastId(), AnvilVkIrLastOpcode(), 1) : EndIf
   If *t\role <> #ANVIL_IR_V3D42_ROLE_VERTEX And *t\role <> #ANVIL_IR_V3D42_ROLE_FRAGMENT : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, 0, 0, 2) : EndIf
   If (*m\stage = #ANVIL_IR_STAGE_VERTEX) <> Bool(*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX) : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
-  If *t\outputCount <> 1 : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
+  If *t\outputCount < 1 Or (*t\outputCount > 1 And (*t\role = #ANVIL_IR_V3D42_ROLE_VERTEX Or *t\outputCount > #ANVIL_VK_MAX_COLOR_TARGETS)) : ProcedureReturn avk42Fail(#ANVIL_IR_V3D42_ERR_LAYOUT, *m\entryFunctionId, *m\entryFunctionOpcode, 2) : EndIf
   rc = avk42ValidateIo(*m, *t\inputs, *t\inputCount, #ANVIL_IR_STORAGE_INPUT, 0) : If rc <> 0 : ProcedureReturn rc : EndIf
   rc = avk42ValidateIo(*m, *t\outputs, *t\outputCount, #ANVIL_IR_STORAGE_OUTPUT, 1) : If rc <> 0 : ProcedureReturn rc : EndIf
   ; RelaxedPrecision permits binary32 execution. Keep the verified types,
