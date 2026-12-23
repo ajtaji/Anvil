@@ -349,6 +349,17 @@ Procedure.i AnvilVkMemorySize(memory.i)
   ProcedureReturn avkMemSize[s]
 EndProcedure
 
+; Some depth units render D32_SFLOAT. Their images are rows of binary32.
+; Elsewhere D32_SFLOAT is a transfer and sampling format in R32F storage.
+Procedure.i avkD32Attachment()
+  ProcedureReturn Bool(avkBackendMoreCaps() & #ANVIL_VK_MORE_D32_ATTACHMENT)
+EndProcedure
+
+Procedure.i avkDepthAttachmentFormat(format.i)
+  If format=#VK_FORMAT_D32_SFLOAT : ProcedureReturn avkD32Attachment() : EndIf
+  ProcedureReturn Bool(format=#VK_FORMAT_D16_UNORM)
+EndProcedure
+
 ; PACK32 stores R in bits 0..7 and A in bits 24..31. On Anvil's
 ; little-endian targets it uses the same image storage and operations as RGBA8.
 ; Keep the original VkFormat on the image for view and render pass matching.
@@ -356,7 +367,7 @@ Procedure.i avkImageStorageFormat(format.i)
   If format = #VK_FORMAT_A8B8G8R8_UNORM_PACK32 : ProcedureReturn #VK_FORMAT_R8G8B8A8_UNORM : EndIf
   If format = #VK_FORMAT_A8B8G8R8_SRGB_PACK32 : ProcedureReturn #VK_FORMAT_R8G8B8A8_SRGB : EndIf
   ; This depth format shares the UIF and TMU representation of R32F.
-  If format = #VK_FORMAT_D32_SFLOAT : ProcedureReturn #VK_FORMAT_R32_SFLOAT : EndIf
+  If format = #VK_FORMAT_D32_SFLOAT And avkD32Attachment()=0 : ProcedureReturn #VK_FORMAT_R32_SFLOAT : EndIf
   ProcedureReturn format
 EndProcedure
 
@@ -479,13 +490,22 @@ Procedure.i avkImagePlanTiling(imageType.i,tiling.i)
   ProcedureReturn tiling
 EndProcedure
 
-; Depth attachments use raster storage. D32_SFLOAT uses the R32F layout.
+; Depth attachments use raster storage. D32_SFLOAT uses the R32F layout
+; where it is not an attachment format.
 Procedure.i avkRasterDepthStorage(format.i)
-  ProcedureReturn Bool(format<>#VK_FORMAT_D32_SFLOAT And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT))
+  If format=#VK_FORMAT_D32_SFLOAT : ProcedureReturn avkD32Attachment() : EndIf
+  ProcedureReturn Bool(avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)
+EndProcedure
+
+; Rows in either tiling: depth attachments, raster color formats, and all
+; images of a backend without tiled storage.
+Procedure.i avkRasterStorage(format.i)
+  If avkBackendMoreCaps() & #ANVIL_VK_MORE_RASTER_IMAGES : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(avkRasterDepthStorage(format) Or avkRasterColor(format))
 EndProcedure
 
 Procedure.i avkImageStorageTiling(img.i)
-  If avkRasterDepthStorage(avkImgFormat[img]) : ProcedureReturn #VK_IMAGE_TILING_LINEAR : EndIf
+  If avkRasterStorage(avkImgFormat[img]) : ProcedureReturn #VK_IMAGE_TILING_LINEAR : EndIf
   ProcedureReturn avkImagePlanTiling(avkImgType[img],avkImgTiling[img])
 EndProcedure
 
@@ -505,6 +525,7 @@ Procedure.i avkSampledImageLayout(format.i,layout.i)
 EndProcedure
 
 Procedure.i avkImageCopyAlignment(img.i)
+  If avkRasterColor(avkImgFormat[img]) : ProcedureReturn avkImageTexelBytes(avkImgFormat[img]) : EndIf
   ; Linear transfer rows use the buffer-copy engine. TFU input alignment applies only to tiled uploads.
   If avkImageStorageTiling(img)=#VK_IMAGE_TILING_LINEAR And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER) : ProcedureReturn 4 : EndIf
   If avkImgFormat[img] = #VK_FORMAT_D16_UNORM : ProcedureReturn 4 : EndIf
@@ -515,12 +536,15 @@ Procedure.i avkImageFormatAvailable(format.i)
   If avkRgba8Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_RGBA8_INTEGER_TRANSFER) : EndIf
   If avkPackedDepthFormat(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_ATTACHMENT) : EndIf
   If format = #VK_FORMAT_D16_UNORM : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) : EndIf
+  If format=#VK_FORMAT_D32_SFLOAT And avkD32Attachment() : ProcedureReturn 1 : EndIf
+  If avkRasterColor(format) : ProcedureReturn 1 : EndIf
   If avkR32Integer(format) : ProcedureReturn Bool(avkBackendCaps() & #ANVIL_VK_CAP_R32_INTEGER_TARGET) : EndIf
   If format=#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn 1 : EndIf
   ProcedureReturn Bool(avkImageBlitFeatures(format)<>0)
 EndProcedure
 
 Procedure.i avkColorAttachmentFormat(format.i)
+  If avkRasterColor(format) : ProcedureReturn 1 : EndIf
   If format=#VK_FORMAT_B4G4R4A4_UNORM_PACK16 Or format=#VK_FORMAT_A1R5G5B5_UNORM_PACK16 Or avkColorSrgb(format) Or avkRedFirstTarget(format) Or avkFloat32Target(format)
     ProcedureReturn Bool(avkNativeTiledSamplingAvailable() And (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT))
   EndIf
@@ -539,7 +563,7 @@ EndProcedure
 ; The native target uses its image plan's real byte range. Other formats
 ; retain their backend's existing draw and clear validation.
 Procedure.i avkTargetSupported(base.i,bytes.i,w.i,h.i,pitch.i,format.i,draw.i)
-  If avkTiledColorTarget(format)
+  If avkTiledColorTarget(format) Or avkRasterColor(format)
     Define plan.AnvilVkBackendImagePlan
     Define heapBase.i=avkBackendHeapBase(),heapBytes.i=avkBackendHeapBytes()
     If avkColorAttachmentFormat(format)=0 Or AnvilVkBackendCanDraw()=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
@@ -566,7 +590,7 @@ Procedure avkTargetLayout(img.i, *target.AnvilVkBackendTargetLayout)
   *target\samples = 0
   If avkImgSamples[img]>#VK_SAMPLE_COUNT_1_BIT : *target\samples=avkImgSamples[img] : EndIf
   *target\depth = 0 : *target\nativeFormat = 0 : *target\clearHigh = 0
-  If avkIntegerColorClass(avkImgFormat[img]) Or avkTiledColorTarget(avkImgFormat[img]) Or avkFloat32Target(avkImgFormat[img]) : *target\nativeFormat = avkImgFormat[img] : EndIf
+  If avkIntegerColorClass(avkImgFormat[img]) Or avkTiledColorTarget(avkImgFormat[img]) Or avkRasterColor(avkImgFormat[img]) Or avkFloat32Target(avkImgFormat[img]) : *target\nativeFormat = avkImgFormat[img] : EndIf
   *target\memoryFormat = avkImgBackendLayout[img]
   *target\paddedHeight = avkImgPaddedH[img]
   Define storageFormat.i=avkImageStorageFormat(avkImgFormat[img])
@@ -602,9 +626,9 @@ Procedure.i AnvilVkImageFormatSupport(format.i, imageType.i, tiling.i, usage.i, 
     If avkPackedDepthUsage(tiling,usage)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
     ProcedureReturn #VK_SUCCESS
   EndIf
-  If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And format<>#VK_FORMAT_D16_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And avkDepthAttachmentFormat(format)=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   If usage & #VK_IMAGE_USAGE_SAMPLED_BIT
-    If (format=#VK_FORMAT_D16_UNORM And avkD16Sampled(format,tiling)=0) Or (format=#VK_FORMAT_D32_SFLOAT And tiling<>#VK_IMAGE_TILING_OPTIMAL) Or avkR32Integer(format) Or avkRgba8Integer(format)
+    If (format=#VK_FORMAT_D16_UNORM And avkD16Sampled(format,tiling)=0) Or (format=#VK_FORMAT_D32_SFLOAT And (tiling<>#VK_IMAGE_TILING_OPTIMAL Or avkD32Attachment())) Or avkR32Integer(format) Or avkRgba8Integer(format) Or avkRasterColor(format)
       ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
     EndIf
   EndIf
@@ -905,10 +929,10 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   If rc <> #VK_SUCCESS Or *plan\bytes < 1 Or *plan\alignment < 1
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage could not obtain a complete physical layout plan for this format, tiling, usage and extent (VkResult -11, VK_ERROR_FORMAT_NOT_SUPPORTED); no image was created. The backend must own the byte size and alignment before the allocation can be queried.")
   EndIf
-  If (storageTiling = #VK_IMAGE_TILING_LINEAR Or avkRasterDepthStorage(format)) And *plan\rowPitch < (width * avkImageTexelBytes(format))
+  If (storageTiling = #VK_IMAGE_TILING_LINEAR Or avkRasterStorage(format)) And *plan\rowPitch < (width * avkImageTexelBytes(format))
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend answered vkCreateImage with a row pitch narrower than one row of the image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. This is a backend layout defect.")
   EndIf
-  If storageTiling = #VK_IMAGE_TILING_OPTIMAL And avkRasterDepthStorage(format)=0 And *plan\rowPitch <> 0
+  If storageTiling = #VK_IMAGE_TILING_OPTIMAL And avkRasterStorage(format)=0 And *plan\rowPitch <> 0
     ProcedureReturn avkFault(#VK_ERROR_INITIALIZATION_FAILED, "the graphics backend exposed a linear row pitch for an optimal-tiled image (VkResult -3, VK_ERROR_INITIALIZATION_FAILED); no image was created. Optimal image bytes have no public linear row layout.")
   EndIf
   Define level.i,chainBytes.i=*plan\bytes+*plan\offset

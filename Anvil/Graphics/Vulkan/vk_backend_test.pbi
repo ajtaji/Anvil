@@ -222,6 +222,10 @@ Procedure.i avkBackendCaps()
   ProcedureReturn avkTbCaps
 EndProcedure
 
+Procedure.i avkBackendMoreCaps()
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkBackendName()
   ProcedureReturn "the explicit Anvil test backend: it models Vulkan object and submission state, owns no GPU, and never writes a pixel of any image"
 EndProcedure

@@ -52,7 +52,7 @@ def main():
  source_paths={row['path']:Path(row['path']).resolve() for row in mapping['sources']}
  pc=next(int(row['pc'],16) for row in mapping['code'] if row['line']==line and source_paths[row['source']]==source.resolve())
  frame_source=(ROOT/'Zentaji/Board/neon_console.pbi').resolve()
- frame_line=next(i for i,text in enumerate(frame_source.read_text().splitlines(),1) if text.strip()=='zngPresented=1')
+ frame_line=next(i for i,text in enumerate(frame_source.read_text().splitlines(),1) if text.strip().startswith('zngPresented=1'))
  frame_pc=next(int(row['pc'],16) for row in mapping['code'] if row['line']==frame_line and source_paths[row['source']]==frame_source)
  ref=A.Asm();ref.assemble(Path(str(image)+'.compiled.asm').read_text(encoding='utf-8-sig'))
  (td/'symbols.json').write_text(json.dumps(ref.sym))

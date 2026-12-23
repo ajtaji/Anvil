@@ -291,6 +291,15 @@ EndProcedure
 #ANVIL_VK_CAP_COLOR_TARGET_PASS = $2000000000000000
 #ANVIL_VK_CAP_DEPTH_ATTACHMENT_4X = $4000000000000000
 #ANVIL_VK_CAP_TEXTURE_SUBTEXEL_4 = 1 << 63
+; avkBackendCaps() has no free bit left. avkBackendMoreCaps() answers these.
+; D32_SFLOAT depth attachments, stored as rows of binary32 in both tilings.
+#ANVIL_VK_MORE_D32_ATTACHMENT = 1
+; R5G6B5 color targets, stored as rows of 16-bit texels in both tilings.
+#ANVIL_VK_MORE_R5G6B5_TARGET = 2
+; Optimal images are rows as well, so every copy takes the linear path.
+#ANVIL_VK_MORE_RASTER_IMAGES = 4
+; The additive, multiply and premultiplied alpha equations, without the rest.
+#ANVIL_VK_MORE_NAMED_BLENDS = 8
 #ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
@@ -320,6 +329,11 @@ EndProcedure
 ; source-over with alpha sA+dA*(1-sA); neither mode may substitute for the other.
 #ANVIL_VK_BLEND_ALPHA_ONE = 2
 #ANVIL_VK_BLEND_EQUATION = 3
+; What #ANVIL_VK_MORE_NAMED_BLENDS adds, the same for color and alpha:
+; src + dst, src * dst, and src + dst * (1 - src alpha).
+#ANVIL_VK_BLEND_ADDITIVE = 4
+#ANVIL_VK_BLEND_MULTIPLY = 5
+#ANVIL_VK_BLEND_PREMULTIPLIED = 6
 
 Structure AnvilVkBlendEquation Align #PB_Structure_AlignC
   attachment.VkPipelineColorBlendAttachmentState
@@ -615,6 +629,14 @@ Procedure.i avkColorSrgb(format.i)
   ProcedureReturn Bool(format=#VK_FORMAT_R8G8B8A8_SRGB Or format=#VK_FORMAT_B8G8R8A8_SRGB Or format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32)
 EndProcedure
 
+Declare.i avkBackendMoreCaps()
+
+; A color format with a texel of its own that this backend draws into as
+; rows. Its transfers, clears and targets go the way of the BGRA8 images.
+Procedure.i avkRasterColor(format.i)
+  ProcedureReturn Bool(format=#VK_FORMAT_R5G6B5_UNORM_PACK16 And (avkBackendMoreCaps() & #ANVIL_VK_MORE_R5G6B5_TARGET))
+EndProcedure
+
 ; Color formats that keep their native texel in tiled storage, with their
 ; texel size in bytes. Zero means the format is not stored this way.
 Procedure.i avkTiledColorTexelBytes(format.i)
@@ -692,7 +714,7 @@ Procedure.i avkTiledColorField(format.i,component.i)
 EndProcedure
 
 Procedure.i avkTiledColorTarget(format.i)
-  ProcedureReturn Bool(avkTiledColorTexelBytes(format))
+  ProcedureReturn Bool(avkTiledColorTexelBytes(format) And avkRasterColor(format)=0)
 EndProcedure
 
 ; A shader's color leaves for the tile buffer blue first, the order of the
@@ -731,6 +753,7 @@ EndProcedure
 
 ; Zero means the format uses its regular image transfer path.
 Procedure.i avkTiledTransferBytes(format.i)
+  If avkRasterColor(format) : ProcedureReturn 0 : EndIf
   ProcedureReturn avkTiledColorTexelBytes(format) | avkEtc2BlockBytes(format)
 EndProcedure
 

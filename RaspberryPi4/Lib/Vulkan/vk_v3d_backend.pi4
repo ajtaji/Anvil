@@ -215,6 +215,10 @@ Procedure.i avkBackendCaps()
   ProcedureReturn caps
 EndProcedure
 
+Procedure.i avkBackendMoreCaps()
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkBackendName()
   ProcedureReturn "the Raspberry Pi 4 V3D 4.2 backend: colour clears are executed by the GPU through the bin and render control lists, and nothing is cleared on the processor"
 EndProcedure

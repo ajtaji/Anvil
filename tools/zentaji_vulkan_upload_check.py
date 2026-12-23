@@ -233,7 +233,7 @@ def main():
             assert report[2:8] == (0,)*6 and report[15] == 0, (phase, report)
             upload_report = struct.unpack_from('<32q', ram, ref.sym['GLOBAL_UPLOADREPORT'])
             assert upload_report[:6] == (0, 0, 1, 2, 3, 1), ('retired GPU fence across DMA batches', upload_report)
-            assert report[26] == 6 and report[27] >= 0 and report[28:30] == (0x1C001EF, 0), report
+            assert report[26] == 6 and report[27] >= 0 and report[28:30] == (0x800004001C001EF, 0), report
             staging = bytearray(b'\xa5'*1344)
             texture = bytearray()
             for y in range(16):

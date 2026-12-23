@@ -2739,6 +2739,26 @@ EndProcedure
 ; Khronos Vulkan framebuffer blending specifies independent RGB/alpha factors:
 ; https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending
 ; Equations implemented independently; no third-party implementation code used.
+; The equations of #ANVIL_VK_MORE_NAMED_BLENDS, or zero. A color factor in
+; the alpha equation means its alpha component.
+Procedure.i avkNamedBlend(*a.VkPipelineColorBlendAttachmentState)
+  Define source.i=avkU32(@*a\srcColorBlendFactor),dest.i=avkU32(@*a\dstColorBlendFactor)
+  Define sourceAlpha.i=avkU32(@*a\srcAlphaBlendFactor),destAlpha.i=avkU32(@*a\dstAlphaBlendFactor)
+  If *a\colorBlendOp<>#VK_BLEND_OP_ADD Or *a\alphaBlendOp<>#VK_BLEND_OP_ADD : ProcedureReturn 0 : EndIf
+  If source=#VK_BLEND_FACTOR_ONE And sourceAlpha=#VK_BLEND_FACTOR_ONE
+    If dest=#VK_BLEND_FACTOR_ONE And destAlpha=#VK_BLEND_FACTOR_ONE : ProcedureReturn #ANVIL_VK_BLEND_ADDITIVE : EndIf
+    If dest=#VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA And (destAlpha=#VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA Or destAlpha=#VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR)
+      ProcedureReturn #ANVIL_VK_BLEND_PREMULTIPLIED
+    EndIf
+    ProcedureReturn 0
+  EndIf
+  Define color.i=Bool((source=#VK_BLEND_FACTOR_DST_COLOR And dest=#VK_BLEND_FACTOR_ZERO) Or (source=#VK_BLEND_FACTOR_ZERO And dest=#VK_BLEND_FACTOR_SRC_COLOR))
+  Define alpha.i=Bool((sourceAlpha=#VK_BLEND_FACTOR_DST_ALPHA Or sourceAlpha=#VK_BLEND_FACTOR_DST_COLOR) And destAlpha=#VK_BLEND_FACTOR_ZERO)
+  If sourceAlpha=#VK_BLEND_FACTOR_ZERO And (destAlpha=#VK_BLEND_FACTOR_SRC_ALPHA Or destAlpha=#VK_BLEND_FACTOR_SRC_COLOR) : alpha=1 : EndIf
+  If color And alpha : ProcedureReturn #ANVIL_VK_BLEND_MULTIPLY : EndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *outMode, *disabled, targetCount.i)
   Define *a.VkPipelineColorBlendAttachmentState
   Define mode.i,cap.i,writeMask.i
@@ -2785,6 +2805,10 @@ Procedure.i avkPipeCheckColorBlend(*cb.VkPipelineColorBlendStateCreateInfo, *out
     EndSelect
   EndIf
   If mode=#ANVIL_VK_BLEND_EQUATION
+    If avkBackendMoreCaps() & #ANVIL_VK_MORE_NAMED_BLENDS
+      mode=avkNamedBlend(*a)
+      If mode : PokeI(*outMode,mode) : ProcedureReturn #VK_SUCCESS : EndIf
+    EndIf
     If (avkBackendCaps() & #ANVIL_VK_CAP_BLEND_EQUATION)=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The backend cannot execute this blend equation.") : EndIf
     If avkU32(@*a\srcColorBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE Or avkU32(@*a\dstColorBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE Or avkU32(@*a\srcAlphaBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE Or avkU32(@*a\dstAlphaBlendFactor)>#VK_BLEND_FACTOR_SRC_ALPHA_SATURATE
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT,"The device supports single-source Vulkan blend factors.")
@@ -3866,8 +3890,10 @@ Procedure.i avkRenderAttachmentClearHigh(format.i,*value)
   ProcedureReturn 0
 EndProcedure
 
+; A raster color format's clear stays ARGB8888. The unit that draws into it
+; converts both, so a cleared and a drawn color become the same texel.
 Procedure.i avkRenderAttachmentClearWord(format.i,*value)
-  If avkTiledColorTexelBytes(format)
+  If avkTiledColorTexelBytes(format) And avkRasterColor(format)=0
     Protected Dim pattern.l[4]
     avkTiledColorPattern(format,*value,@pattern[0])
     If avkTiledColorTexelBytes(format)>=8 : ProcedureReturn PeekQ(@pattern[0]) : EndIf
@@ -5687,7 +5713,7 @@ Procedure.i avkRenderClearSubmit(op.i)
     packed\depth24=avkUnormFromF32Bits(avkU32(@*targetDepth\clearBits),$FFFFFF) : packed\stencil=*targetDepth\stencilClear
     copy\packed=@packed : ProcedureReturn avkBackendSubmitImageCopy(@copy)
   EndIf
-  If avkRpColors[*pass\renderPass]\targets[0]\attachment<0 And avkRpSignature[*pass\renderPass]\samples=#VK_SAMPLE_COUNT_1_BIT And avkPackedDepthFormat(avkRpSignature[*pass\renderPass]\depthFormat)=0
+  If avkRpColors[*pass\renderPass]\targets[0]\attachment<0 And avkRpSignature[*pass\renderPass]\samples=#VK_SAMPLE_COUNT_1_BIT And avkRpSignature[*pass\renderPass]\depthFormat=#VK_FORMAT_D16_UNORM
     ; An empty depth-only pass needs no rasterization. LOAD preserves its
     ; contents, and a discarded store has no externally observable result.
     Define *depth.AnvilVkBackendDepthTarget=@*pass\depth

@@ -210,6 +210,30 @@ index and binding intervals, push/UBO extents, viewport/scissor and queue owners
 before launch. Draw metadata and scratch stay in the protected command page.
 Each clear resets full-target scissor state left by earlier draws.
 
+Depth attachments are D32_SFLOAT, the unit's one depth format, stored as rows in
+both tilings. `avkBackendMoreCaps()` offers them to the shared layer; other
+backends answer zero there and keep their formats. Compare operations, depth
+writes, load clears, attachment-clear rectangles, viewport depth ranges, depth-only
+passes, vkCmdClearDepthStencilImage and buffer copies work. The unit has no NEVER
+test, so such a draw submits no triangles. An empty fragment shader writes depth and
+leaves every stored color as it was. Depth images cannot be sampled, and
+there is no stencil and no second sample.
+
+The unit clips at z >= 0 but not at Vulkan's z <= w. Generated vertex shaders
+publish z - w in a free varying, and fragment shaders discard where it is positive.
+This holds for every viewport depth range and also for draws without depth.
+
+R5G6B5_UNORM_PACK16 is a color target and transfer format, stored as rows of 16-bit
+texels in both tilings. The unit keeps the high bits of each 8-bit result. Clears go
+to it as ARGB8888, so a cleared and a drawn color become the same texel. It is not a
+sampled format yet.
+
+tools/zentaji_vulkan_scene.py runs described scenes through public calls in one boot
+and computes every stored texel and depth from Vulkan's rules in exact fractions.
+tools/zentaji_vulkan_depth_check.py, tools/zentaji_vulkan_rgb565_check.py and
+tools/zentaji_vulkan_blend_modes_check.py use it. Each also proves that deliberately
+wrong expectations are refused, and checks the device's own answers about formats.
+
 tools/zentaji_vulkan_draw_check.py qualifies seven public API cases: actual
 pipeline/render-pass/vertex/push/queue/fence execution, source-module destruction,
 pre-launch refusal, scissor followed by full clear, uint16/uint32 indices using
@@ -223,8 +247,7 @@ its own region of the protected command page. Pipeline publication checks the
 fragment binding against the portable descriptor contract. Sampling supports
 BGRA8, normalized clamp-to-edge coordinates and equal nearest or linear min/mag
 filters. Different min/mag filters are refused before launch. Linear images use
-their validated row pitch; native optimal images have private tightly packed
-storage with no public row pitch. The portable image-format query and creation
+their validated row pitch; native optimal images are tightly packed rows. The portable image-format query and creation
 both require the explicit OPTIMAL_COLOR_ATTACHMENT backend capability before
 accepting optimal render targets; texture-only backends retain their refusals.
 The native backend advertises that capability and resets its texture-table state
@@ -253,6 +276,12 @@ conversion's downward bias at half-alpha boundaries. Its Q16 source precision
 and the native GPU's documented UNORM8 pre-blend quantization have separate
 rational pixel expectations. V3D retains that existing equation and also supports the explicit ALPHA_ONE
 equation in both legacy and ordered-list submission paths.
+
+The unit's three other equations are offered under names of their own, with the same
+factors for color and alpha: additive, multiply, and premultiplied alpha. Any way to
+write them selects them; every other equation is refused at pipeline creation. Face
+culling takes the front, the back or both sides, with either winding as the front.
+tools/zentaji_vulkan_blend_modes_check.py checks each on both color formats.
 
 tools/zentaji_vulkan_blend_check.py checks full RGBA with alpha zero, quarter,
 half and one, plus a scissored second pass using attachment LOAD. Native GPU
@@ -316,11 +345,10 @@ foreign configuration permanently quarantines this owner until reset.
 The Vulkan backend shares the first 2 KB of its idle private page between retired
 GPU commands and DMA descriptors under the existing queue lease, 42 rows per batch.
 The retired GPU fence at +2048 remains intact for presentation. It supplies buffer copy/fill/
-update, pitched linear image upload/readback, whole optimal-image upload and
-whole optimal-to-optimal copy. A foreign channel at initialization leaves
+update, and upload, readback and copy of image rectangles in both tilings: an
+optimal image is rows too, so it takes the linear path. A foreign channel at initialization leaves
 graphics usable with BUFFER_TRANSFER/LINEAR_TRANSFER absent. Display buffers
 remain conservatively excluded from both transfer source and destination spans.
-Partial optimal rectangles and optimal readback remain unsupported.
 
 tools/zentaji_dma_transfer_check.py checks nine native cases: 100-row copy/fill
 across descriptor batches, reuse, bounds/alias/context refusals, foreign initial/
@@ -385,6 +413,9 @@ python tools/zentaji_vulkan_draw_check.py --compiler <Forge executable> --zen-to
 python tools/zentaji_vulkan_sample_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_vulkan_blend_check.py --backend native --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_vulkan_blend_check.py --backend software --compiler <Forge executable> --zen-tools <tools/zentaji directory>
+python tools/zentaji_vulkan_depth_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
+python tools/zentaji_vulkan_rgb565_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
+python tools/zentaji_vulkan_blend_modes_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_neon_pipeline_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_v3d_blend_packets_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_v3d_list_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>

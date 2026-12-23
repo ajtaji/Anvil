@@ -47,7 +47,12 @@ Procedure.i avkBackendCaps()
  Protected transfer.i
  If avkZenDma\state=1 And avkZenDma\lost=0 : transfer=#ANVIL_VK_CAP_BUFFER_TRANSFER|#ANVIL_VK_CAP_LINEAR_TRANSFER : EndIf
  If avkZenUp=0 Or avkZenQueue\lost<>0 : ProcedureReturn 0 : EndIf
- ProcedureReturn transfer | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT
+ ProcedureReturn transfer | #ANVIL_VK_CAP_DEVICE | #ANVIL_VK_CAP_VIEWPORT_DEPTH_RANGE | #ANVIL_VK_CAP_FACE_CULL | #ANVIL_VK_CAP_CLEAR_COLOR | #ANVIL_VK_CAP_GPU | #ANVIL_VK_CAP_DRAW | #ANVIL_VK_CAP_ATTACHMENT_LOAD | #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT | #ANVIL_VK_CAP_BLEND_ALPHA_ONE | #ANVIL_VK_CAP_DRAW_LIST | #ANVIL_VK_CAP_CLEAR_ATTACHMENT_RECT
+EndProcedure
+
+Procedure.i avkBackendMoreCaps()
+ If avkZenUp=0 Or avkZenQueue\lost<>0 : ProcedureReturn 0 : EndIf
+ ProcedureReturn #ANVIL_VK_MORE_D32_ATTACHMENT | #ANVIL_VK_MORE_R5G6B5_TARGET | #ANVIL_VK_MORE_RASTER_IMAGES | #ANVIL_VK_MORE_NAMED_BLENDS
 EndProcedure
 
 Procedure.i avkBackendName()
@@ -163,16 +168,27 @@ Procedure.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, 
  If *plan=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
  *plan\bytes=0 : *plan\alignment=0 : *plan\rowPitch=0
  *plan\backendLayout=0 : *plan\paddedWidth=0 : *plan\paddedHeight=0
- If width<1 Or height<1 Or width>16384 Or height>16384 Or format<>#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+ If width<1 Or height<1 Or width>16384 Or height>16384 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
  If tiling<>#VK_IMAGE_TILING_LINEAR And tiling<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+ If format=#VK_FORMAT_D32_SFLOAT
+  ; Depth is rows in either tiling. The sampler has no depth format.
+  If (usage&~(#VK_IMAGE_USAGE_TRANSFER_DST_BIT|#VK_IMAGE_USAGE_TRANSFER_SRC_BIT|#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))<>0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  *plan\bytes=width*height*4 : *plan\alignment=4096 : *plan\rowPitch=width*4
+  *plan\paddedWidth=width : *plan\paddedHeight=height
+  ProcedureReturn #VK_SUCCESS
+ EndIf
+ If format=#VK_FORMAT_R5G6B5_UNORM_PACK16
+  If (usage&~(#VK_IMAGE_USAGE_TRANSFER_DST_BIT|#VK_IMAGE_USAGE_TRANSFER_SRC_BIT|#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))<>0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  *plan\bytes=width*height*2 : *plan\alignment=4096 : *plan\rowPitch=width*2
+  *plan\paddedWidth=width : *plan\paddedHeight=height
+  ProcedureReturn #VK_SUCCESS
+ EndIf
+ If format<>#VK_FORMAT_B8G8R8A8_UNORM : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
  If (usage&~(#VK_IMAGE_USAGE_TRANSFER_DST_BIT|#VK_IMAGE_USAGE_TRANSFER_SRC_BIT|#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|#VK_IMAGE_USAGE_SAMPLED_BIT))<>0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
  *plan\bytes=width*height*4 : *plan\alignment=4096
  *plan\paddedWidth=width : *plan\paddedHeight=height
- If tiling=#VK_IMAGE_TILING_LINEAR
-  *plan\rowPitch=width*4
- Else
-  *plan\backendLayout=#AVK_ZEN_IMAGE_LAYOUT
- EndIf
+ *plan\rowPitch=width*4
+ If tiling=#VK_IMAGE_TILING_OPTIMAL : *plan\backendLayout=#AVK_ZEN_IMAGE_LAYOUT : EndIf
  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -240,55 +256,38 @@ Procedure.i avkBackendSubmitTiledMicroReadback(*copy.AnvilVkBackendTiledReadback
  ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT)
 EndProcedure
 
+XIncludeFile "Zentaji/Lib/Vulkan/vk_zentaji_target.pbi"
+
 Procedure.i avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
- If pitch=0 : pitch=w*4 : EndIf
- If avkZenUp=0 Or avkZenQueue\lost<>0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
- If w<1 Or h<1 Or w>16384 Or h>16384 Or pitch<w*4 Or pitch>$FFFFFFFF Or (pitch&3)<>0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
- If bytes<1 Or bytes>avkZenHeapBytes Or base<avkZenHeapBase Or base>avkZenHeapBase+avkZenHeapBytes-bytes : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
- If h>bytes/pitch Or (base&4095)<>0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
- If avkZenOffscreen(base,bytes)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
- ProcedureReturn #VK_SUCCESS
+ ProcedureReturn avkZenSurfaceSupported(base,bytes,w,h,pitch,4)
 EndProcedure
 
-Procedure.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
- Protected n.i,result.i
- If pitch=0 : pitch=w*4 : EndIf
- result=avkBackendClearSupported(base,bytes,w,h,pitch)
+Procedure.i avkZenSubmitTargets(base.i,bytes.i,w.i,h.i,pitch.i,texel.i,bgra.i,loadColor.i,*depth.AnvilVkBackendDepthTarget)
+ Protected result.i,clearDepth.i
+ If pitch=0 : pitch=w*texel : EndIf
+ result=avkZenSurfaceSupported(base,bytes,w,h,pitch,texel)
+ If result=#VK_SUCCESS : result=avkZenDepthSupported(*depth,base,bytes,w,h) : EndIf
  If result<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(result) : EndIf
  If (loadColor<>0 And loadColor<>1) Or avkZenLease<>#ANVIL_VK_GPU_LEASE_QUEUE Or avkZenPending<>0 Or avkZenQueue\state<>1
   ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_INITIALIZATION_FAILED)
  EndIf
  If ZentajiGraphicsBegin(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- For n=0 To 7 : avkZenCommand[n]=0 : Next
- avkZenCommand[0]=1 : avkZenCommand[1]=base
- PokeL(@avkZenCommand[0]+16,pitch) : PokeW(@avkZenCommand[0]+20,w) : PokeW(@avkZenCommand[0]+22,h)
- PokeA(@avkZenCommand[0]+24,2)
- If ZentajiGraphicsAppend(@avkZenQueue,@avkZenCommand[0])=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- ; Controller state survives submissions. Reset the full-target scissor
- ; before a load clear, even when a preceding draw installed a smaller one.
- For n=0 To 7 : avkZenCommand[n]=0 : Next
- avkZenCommand[0]=4 : PokeL(@avkZenCommand[0]+16,w) : PokeL(@avkZenCommand[0]+20,h)
- If ZentajiGraphicsAppend(@avkZenQueue,@avkZenCommand[0])=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- If loadColor=0
-  For n=0 To 7 : avkZenCommand[n]=0 : Next
-  avkZenCommand[0]=$105 : PokeL(@avkZenCommand[0]+8,bgra)
-  If ZentajiGraphicsAppend(@avkZenQueue,@avkZenCommand[0])=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- EndIf
+ If *depth<>0 : clearDepth=Bool(*depth\load=0) : EndIf
+ If avkZenAppendTargets(base,pitch,w,h,texel,Bool(loadColor=0),bgra,*depth,clearDepth)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
  If ZentajiGraphicsSubmit(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
  avkZenPending=1 : avkZenNativeError=0
  ProcedureReturn #ANVIL_VK_JOB_PENDING
 EndProcedure
 
-; The clear of a render pass. This controller draws into one linear B8G8R8A8
-; surface with one sample; the layout may ask for nothing else. An optimal image
-; is that same surface under avkBackendImagePlan()'s own mark.
+Procedure.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
+ ProcedureReturn avkZenSubmitTargets(base,bytes,w,h,pitch,4,bgra,loadColor,0)
+EndProcedure
+
+; The clear of a render pass: one color surface and, for some, one depth surface.
 Procedure.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
- If *target
-  If (*target\memoryFormat<>0 And *target\memoryFormat<>#AVK_ZEN_IMAGE_LAYOUT) Or *target\swapRedBlue<>0 Or *target\nativeFormat<>0 Or *target\samples>1 Or *target\depth<>0
-   ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT)
-  EndIf
- EndIf
- ProcedureReturn avkBackendSubmitClear(base,bytes,w,h,pitch,bgra,loadColor)
+ If *target=0 : ProcedureReturn avkBackendSubmitClear(base,bytes,w,h,pitch,bgra,loadColor) : EndIf
+ If avkZenTargetLayoutSupported(*target)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT) : EndIf
+ ProcedureReturn avkZenSubmitTargets(base,bytes,w,h,pitch,avkZenTexelBytes(*target),bgra,loadColor,*target\depth)
 EndProcedure
 
 ; Several color targets, and #ANVIL_VK_CAP_COLOR_TARGET_PASS with them, are

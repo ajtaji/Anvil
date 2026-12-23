@@ -1817,6 +1817,7 @@ EndProcedure
 ; DMA on Pi 4. Optimal partial regions start on 4-texel boundaries; a short
 ; final utile may reach the image's right or bottom edge. Preflight all regions.
 Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, dstBuffer.i, regionCount.i, *regions.VkBufferImageCopy)
+  Define offsetAlign.i
   Define c.i, d.i, src.i, ref.i, o.i, i.i, j.i, freeOps.i, group.i
   Define rowBytes.i, rows.i, sourceOffset.i, bytes.i, bufferPitch.i
   Define microReadback.i, bufferBase.i, bufferBytes.i
@@ -1879,7 +1880,8 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
   For i = 0 To regionCount - 1
   *r = *regions + i * SizeOf(VkBufferImageCopy)
   microReadback = 0
-  If *r\bufferOffset < 0 Or (*r\bufferOffset % 4) <> 0
+  offsetAlign = 4 : If avkRasterColor(avkImgFormat[src]) : offsetAlign = avkImageTexelBytes(avkImgFormat[src]) : EndIf
+  If *r\bufferOffset < 0 Or (*r\bufferOffset % offsetAlign) <> 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a non-negative four-byte-aligned destination buffer offset (Anvil code -20001); nothing was recorded.")
     ProcedureReturn
   EndIf
@@ -2784,7 +2786,7 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
     ProcedureReturn
   EndIf
   Protected Dim pattern.l[4]
-  If avkTiledColorTexelBytes(avkImgFormat[s])
+  If avkTiledColorTexelBytes(avkImgFormat[s]) And avkRasterColor(avkImgFormat[s])=0
     avkTiledColorPattern(avkImgFormat[s],*pColor,@pattern[0])
     avkRecordMipClearRanges(c,image,s,imageLayout,@pattern[0],rangeCount,*pRanges)
     ProcedureReturn
@@ -2839,7 +2841,7 @@ Procedure avkRecordColorClearRanges(commandBuffer.i, image.i, imageLayout.i, *pC
       Continue
     EndIf
     If op = 0
-      If avkBackendClearSupported(AnvilVkImageAddress(image) + layer * avkImgLayerStride[s], avkImgLayerBytes[s], avkImgW[s], avkImgH[s], avkTargetPitch(s)) <> #VK_SUCCESS
+      If avkTargetSupported(AnvilVkImageAddress(image) + layer * avkImgLayerStride[s], avkImgLayerBytes[s], avkImgW[s], avkImgH[s], avkTargetPitch(s), avkImgFormat[s], 0) <> #VK_SUCCESS
         avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "The graphics backend cannot clear the selected image subresources.")
         ProcedureReturn
       EndIf
@@ -2889,7 +2891,7 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
   If (imageLayout<>#VK_IMAGE_LAYOUT_GENERAL And imageLayout<>#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) Or *value=0 Or *ranges=0 Or count<1
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"vkCmdClearDepthStencilImage requires a writable layout, a clear value and subresource ranges.") : ProcedureReturn
   EndIf
-  If avkImgFormat[img]=#VK_FORMAT_D32_SFLOAT
+  If avkImgFormat[img]=#VK_FORMAT_D32_SFLOAT And avkD32Attachment()=0
     Protected Dim pattern.l[4]
     For i=0 To 3 : pattern[i]=avkU32(*value) : Next
     avkRecordMipClearRanges(c,image,img,imageLayout,@pattern[0],count,*ranges)
@@ -2916,6 +2918,8 @@ Procedure AnvilVkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout
     If avkImgSamples[img]=#VK_SAMPLE_COUNT_4_BIT : scale=2 : EndIf
     avkOpPacked[op]\width=avkImgW[img]*scale : avkOpPacked[op]\height=avkImgH[img]*scale : avkOpPacked[op]\destinationPitch=avkImgPitch[img]
     avkOpPacked[op]\depth24=avkUnormFromF32Bits(avkU32(*value),$FFFFFF) : avkOpPacked[op]\stencil=avkU32(*value+4) & 255
+  ElseIf avkImgFormat[img]=#VK_FORMAT_D32_SFLOAT
+    avkOpColor[op]=avkU32(*value)
   Else
     depth=avkUnormFromF32Bits(avkU32(*value),65535) : avkOpColor[op]=depth | (depth<<16)
   EndIf
@@ -3554,6 +3558,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
         avkOpPacked[o]\destinationBase=AnvilVkImageAddress(avkRefImage[avkRefIndex(c,avkOpRef[o])])
         packedClear\packed=@avkOpPacked[o]
         If avkBackendImageCopyValidate(@packedClear)<>#VK_SUCCESS : ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"Packed clear destination is unavailable.") : EndIf
+      ElseIf avkImgFormat[target] = #VK_FORMAT_D32_SFLOAT
+        If avkImgBound[target] = 0 Or (avkBackendCaps() & #ANVIL_VK_CAP_BUFFER_TRANSFER) = 0
+          ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "The recorded D32 clear destination is unavailable.")
+        EndIf
       ElseIf avkImgFormat[target] <> #VK_FORMAT_D16_UNORM Or avkImgBound[target] = 0 Or (avkBackendCaps() & #ANVIL_VK_CAP_D16_TRANSFER) = 0
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "The recorded D16 clear destination is unavailable.")
       EndIf
@@ -3562,7 +3570,7 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       target = avkRefSlot[avkRefIndex(c, avkOpRef[o])]
       Define clearOffset.i, clearBase.i = avkRefAddress(avkRefIndex(c,avkOpRef[o]))
       For clearOffset = 0 To avkOpClearLayerCount[o]-1
-        job = avkBackendClearSupported(clearBase + clearOffset * avkImgLayerStride[target], avkImgLayerBytes[target], avkImgW[target], avkImgH[target], avkTargetPitch(target))
+        job = avkTargetSupported(clearBase + clearOffset * avkImgLayerStride[target], avkImgLayerBytes[target], avkImgW[target], avkImgH[target], avkTargetPitch(target), avkImgFormat[target], 0)
         If job <> #VK_SUCCESS : ProcedureReturn avkFault(job, "The backend cannot clear a recorded transfer destination.") : EndIf
       Next
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_COPY_BUFFER_IMAGE

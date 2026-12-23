@@ -12,6 +12,10 @@
 ; r15..r60 are reserved for the ROM sampler; r240 saves the GPU return link.
 ; r254 is the GPU return sentinel. v0 is clip position / fragment RGBA;
 ; v1..v15 carry vertex locations 0..14 into interpolated fragment inputs.
+; The unit clips at z >= 0 but not at Vulkan's z <= w. A vertex shader built
+; with clipFar publishes z - w in the first free vector, its farSlot, and a
+; fragment shader told that slot drops every fragment where it is positive.
+; r7 holds that answer: the unit discards a fragment that returns r7 = 1.
 ; Each lane is the exact float32 bit pattern, without host float conversion.
 ;
 ; Method: verify the complete typed module, resolve declared locations and
@@ -39,9 +43,12 @@ EndStructure
 Structure AvkZenShaderTarget Align #PB_Structure_AlignC
  code.i : capacity.i : attributeCount.i : attributes.i
  invertY.i ; 1 adapts positive-height Vulkan viewport Y to native scanout Y
+ clipFar.i ; vertex shaders: 1 publishes the distance past the far plane
+ farSlot.i ; fragment shaders: the vector that carries it, or 0
+ emptyFragment.i ; 1 accepts a fragment shader that writes no color
 EndStructure
 Structure AvkZenShaderResult Align #PB_Structure_AlignC
- codeBytes.i : registers.i : varyingCount.i
+ codeBytes.i : registers.i : varyingCount.i : farSlot.i
  pushBytes.i : uniformBytes.i : uniformBinding.i : sampledBinding.i
 EndStructure
 Global Dim avkZsCode.q[#AVK_ZEN_SHADER_CODE_BYTES/8]
@@ -49,6 +56,7 @@ Global Dim avkZsReg.i[(#ANVIL_IR_MAX_ID+1)*4]
 Global Dim avkZsNeeded.a[#ANVIL_IR_MAX_ID+1]
 Global Dim avkZsSampler.a[#ANVIL_IR_MAX_ID+1]
 Global avkZsWords.i,avkZsNext.i,avkZsError.i,avkZsRoot.i,avkZsMember.i,avkZsVarying.i,avkZsPrimary.i
+Global avkZsSlots.i,avkZsClipZ.i,avkZsClipW.i
 Global avkZsPushBytes.i,avkZsUniformBytes.i,avkZsUniformVariable.i,avkZsUniformBinding.i,avkZsSampledBinding.i
 
 Procedure.i avkZsFail(code.i)
@@ -257,9 +265,11 @@ Procedure.i avkZsOutput(*m.AvkIrModule,*node.AvkIrNode,invertY.i)
   If builtin=#ANVIL_IR_BUILTIN_POSITION
    If count<>4 : ProcedureReturn avkZsFail(#AVK_ZEN_SHADER_ERR_LAYOUT) : EndIf
    slot=0 : avkZsPrimary=1
+   avkZsClipZ=avkZsValue(*m,*node\operand1,2) : avkZsClipW=avkZsValue(*m,*node\operand1,3)
   Else
    If location<0 Or location>14 : ProcedureReturn avkZsFail(#AVK_ZEN_SHADER_ERR_LAYOUT) : EndIf
-   slot=location+1 : If slot>avkZsVarying : avkZsVarying=slot : EndIf
+   slot=location+1 : avkZsSlots=avkZsSlots|(1<<slot)
+   If slot>avkZsVarying : avkZsVarying=slot : EndIf
   EndIf
  Else
   If location<>0 Or builtin<>-1 Or count<>4 : ProcedureReturn avkZsFail(#AVK_ZEN_SHADER_ERR_LAYOUT) : EndIf
@@ -280,11 +290,22 @@ Procedure.i avkZsOutput(*m.AvkIrModule,*node.AvkIrNode,invertY.i)
  Next
  ProcedureReturn Bool(avkZsError=0)
 EndProcedure
+Procedure.i avkZsPublishFar()
+ Protected slot.i=1
+ While slot<16 And (avkZsSlots&(1<<slot))<>0 : slot=slot+1 : Wend
+ If slot>15 : ProcedureReturn avkZsFail(#AVK_ZEN_SHADER_ERR_SPACE) : EndIf
+ ; FSUB.s has the exact sign of z - w, and VINS.f32 puts it in lane 0. The unit
+ ; interpolates it with perspective, so its zero is the plane z = w itself.
+ avkZsBinary($A7,10,avkZsClipZ,avkZsClipW)
+ avkZsEmit($D2|(slot<<8)|(10<<16)|(10<<40))
+ If slot>avkZsVarying : avkZsVarying=slot : EndIf
+ ProcedureReturn slot
+EndProcedure
 Procedure.i AnvilVkZentajiShaderCompile(*m.AvkIrModule,*target.AvkZenShaderTarget,*out.AvkZenShaderResult)
- Protected n.i,k.i,lanes.i,a.i,b.i,reg.i,op.i,ram.i=PeekQ($FFFF000000010018)
+ Protected n.i,k.i,lanes.i,a.i,b.i,reg.i,op.i,farSlot.i,ram.i=PeekQ($FFFF000000010018)
  Protected *node.AvkIrNode,*attr.AvkZenShaderAttribute,*other.AvkZenShaderAttribute
  If *m=0 Or *target=0 Or *out=0 : ProcedureReturn #AVK_ZEN_SHADER_ERR_ARGS : EndIf
- If *target\invertY<>0 And *target\invertY<>1 : ProcedureReturn #AVK_ZEN_SHADER_ERR_ARGS : EndIf
+ If (*target\invertY<>0 And *target\invertY<>1) Or (*target\clipFar<>0 And *target\clipFar<>1) Or *target\farSlot<0 Or *target\farSlot>15 : ProcedureReturn #AVK_ZEN_SHADER_ERR_ARGS : EndIf
  If *target\code<1 Or (*target\code&7)<>0 Or *target\capacity<8 Or *target\capacity>ram Or *target\code>ram-*target\capacity : ProcedureReturn #AVK_ZEN_SHADER_ERR_ARGS : EndIf
  If *target\code<@avkZsCode[0]+#AVK_ZEN_SHADER_CODE_BYTES+8 And *target\code+*target\capacity>@avkZsCode[0] : ProcedureReturn #AVK_ZEN_SHADER_ERR_ARGS : EndIf
  If *target\attributeCount<0 Or *target\attributeCount>16 Or (*target\attributeCount>0 And *target\attributes=0) : ProcedureReturn #AVK_ZEN_SHADER_ERR_ARGS : EndIf
@@ -300,6 +321,7 @@ Procedure.i AnvilVkZentajiShaderCompile(*m.AvkIrModule,*target.AvkZenShaderTarge
  Next
  avkZsPushBytes=0 : avkZsUniformBytes=0 : avkZsUniformVariable=0 : avkZsUniformBinding=-1 : avkZsSampledBinding=-1
  avkZsWords=0 : avkZsNext=61 : avkZsError=0 : avkZsVarying=0 : avkZsPrimary=0
+ avkZsSlots=0 : avkZsClipZ=0 : avkZsClipW=0
  For n=0 To #ANVIL_IR_MAX_ID
   avkZsNeeded[n]=0 : avkZsSampler[n]=0
   For k=0 To 3 : avkZsReg[n*4+k]=0 : Next
@@ -316,6 +338,11 @@ Procedure.i AnvilVkZentajiShaderCompile(*m.AvkIrModule,*target.AvkZenShaderTarge
    Next
   EndIf
  Next
+ If *m\stage=#ANVIL_IR_STAGE_FRAGMENT And *target\farSlot<>0
+  ; VEXT.f32 reads z - w; FCMP.GT.s sets r7 to 1 past the far plane, else 0.
+  avkZsEmit($D3|(10<<8)|(*target\farSlot<<16)|(10<<40))
+  avkZsEmit($AF|(7<<8)|(10<<16)|(4<<40)|(1<<56))
+ EndIf
  For n=0 To *m\nodeCount-1
   *node=avkIrNodeAt(*m,n)
   If *node\sourceId>0 And avkZsNeeded[*node\sourceId]=0 : Continue : EndIf
@@ -341,6 +368,12 @@ Procedure.i AnvilVkZentajiShaderCompile(*m.AvkIrModule,*target.AvkZenShaderTarge
    Case #ANVIL_IR_OP_STORE
     avkZsOutput(*m,*node,*target\invertY)
    Case #ANVIL_IR_OP_RETURN
+    ; v0 enters a fragment shader as the window position and leaves it as the
+    ; color. A shader without a color output returns zero there.
+    If *m\stage=#ANVIL_IR_STAGE_FRAGMENT And avkZsPrimary=0
+     For k=0 To 3 : avkZsEmit($D2|(k<<32)|(10<<40)) : Next
+    EndIf
+    If *m\stage=#ANVIL_IR_STAGE_VERTEX And *target\clipFar<>0 And avkZsPrimary<>0 : farSlot=avkZsPublishFar() : EndIf
     ; B-format JR uses ra in byte 1. The GPU owns the sentinel in r254.
     avkZsEmit($9C|(254<<8))
    Default
@@ -348,11 +381,12 @@ Procedure.i AnvilVkZentajiShaderCompile(*m.AvkIrModule,*target.AvkZenShaderTarge
   EndSelect
   If avkZsError<>0 : ProcedureReturn avkZsError : EndIf
  Next
- If avkZsPrimary=0 : ProcedureReturn #AVK_ZEN_SHADER_ERR_LAYOUT : EndIf
+ If avkZsPrimary=0 And (*target\emptyFragment=0 Or *m\stage<>#ANVIL_IR_STAGE_FRAGMENT) : ProcedureReturn #AVK_ZEN_SHADER_ERR_LAYOUT : EndIf
  If avkZsWords>*target\capacity/8 : ProcedureReturn #AVK_ZEN_SHADER_ERR_SPACE : EndIf
  For n=0 To avkZsWords-1 : PokeQ(*target\code+n*8,avkZsCode[n]) : Next
  *out\sampledBinding=avkZsSampledBinding
  *out\pushBytes=avkZsPushBytes : *out\uniformBytes=avkZsUniformBytes : *out\uniformBinding=avkZsUniformBinding
  *out\codeBytes=avkZsWords*8 : *out\registers=avkZsNext-61 : *out\varyingCount=avkZsVarying
+ *out\farSlot=farSlot
  ProcedureReturn 0
 EndProcedure

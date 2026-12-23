@@ -242,8 +242,11 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   EndIf
   If format=#VK_FORMAT_D32_SFLOAT And avkImageFormatAvailable(format)
     *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | avkImageBlitFeatures(format)
+    If avkD32Attachment()
+      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    EndIf
     *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
-    If avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL)>0
+    If avkD32Attachment()=0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL)>0
       *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
     ProcedureReturn
@@ -256,11 +259,15 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
     EndIf
     ProcedureReturn
   EndIf
+  If avkRasterColor(format)
+    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
+  EndIf
   If avkImageFormatAvailable(format)
-    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
+    If avkR32Integer(format) = 0 And avkRasterColor(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
       *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
-    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
+    If avkR32Integer(format) = 0 And avkRasterColor(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
       *pFormatProperties\optimalTilingFeatures = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
     EndIf
     If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
@@ -1173,7 +1180,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   If avkBackendCaps() & #ANVIL_VK_CAP_DEPTH_ATTACHMENT_4X
     depthSamples = depthSamples | #VK_SAMPLE_COUNT_4_BIT
   EndIf
-  If avkImageFormatAvailable(#VK_FORMAT_D16_UNORM) Or avkImageFormatAvailable(#VK_FORMAT_X8_D24_UNORM_PACK32)
+  If avkImageFormatAvailable(#VK_FORMAT_D16_UNORM) Or avkImageFormatAvailable(#VK_FORMAT_X8_D24_UNORM_PACK32) Or avkD32Attachment()
     *pProperties\limits\framebufferDepthSampleCounts = depthSamples
   EndIf
   If avkImageFormatAvailable(#VK_FORMAT_D24_UNORM_S8_UINT)

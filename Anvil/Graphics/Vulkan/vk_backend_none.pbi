@@ -20,6 +20,10 @@ Procedure.i avkBackendCaps()
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i avkBackendMoreCaps()
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i avkBackendName()
   ProcedureReturn "no graphics backend is linked into this build, so this target enumerates no Vulkan physical device"
 EndProcedure
