@@ -98,8 +98,16 @@ expected pixels on a smaller framebuffer.
 Zero-attachment passes and framebuffers support 1× and 4× rasterization.
 The hardware proof verified the reported sample-count limit, framebuffer
 reuse across sample counts and a fixed pipeline sample mask. The upstream
-no-attachments case stops at the empty fragment shader.
+no-attachments case stopped at the empty fragment shader, which is
+accepted since 2026-12-23; the case has not been run again.
 [Physical evidence](evidence/pi4-attachmentless-rasterization-20261209/)
+
+## Pi 4 empty fragment shaders
+
+A fragment shader that only returns writes no color, while depth and
+occlusion counts still work, with a color target, a depth target or no
+attachment. The vertex shader may pass nothing, one vec2 or one vec4.
+[Physical evidence](evidence/pi4-empty-fragment-20261223/)
 
 ## Pi 4 ordered depth transfers and framebuffer sample counts
 

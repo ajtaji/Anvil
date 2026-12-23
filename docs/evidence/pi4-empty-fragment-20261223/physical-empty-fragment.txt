@@ -1,0 +1,11 @@
+color target: 1073 samples counted
+color target: 3072 texels, all still the clear color
+depth target: 1073 samples counted
+depth target: 3072 texels, 0.25 in the 37 by 29 rectangle and 1.0 outside
+no attachment: 1073 samples counted
+color target (vec2 passed): 1073 samples counted
+color target (vec2 passed): 3072 texels, all still the clear color
+depth target (vec2 passed): 1073 samples counted
+depth target (vec2 passed): 3072 texels, 0.25 in the 37 by 29 rectangle and 1.0 outside
+no attachment (vec2 passed): 1073 samples counted
+Pi 4 Vulkan empty fragment shader PASS

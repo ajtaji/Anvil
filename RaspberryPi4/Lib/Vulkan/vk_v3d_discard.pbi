@@ -1,6 +1,7 @@
 ; V3D 4.2 shader records name a fragment program even when both face-enable
 ; bits are clear. These private SPIR-V 1.0 modules provide the record's unused
 ; fragment stage for the supported vertex interfaces. They have no resources.
+; A fragment shader that only returns runs one of them with color writes off.
 DataSection
   avkDiscardFrag0:
     Data.l $07230203,$00010000,$00070000,11,0

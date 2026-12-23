@@ -47,6 +47,8 @@
 ;      load of member 0 of the push-constant block (the uniform colour),
 ;      a load of member 0 of the uniform block through an OpAccessChain,
 ;      or a constant composite of four floats
+;    * or a body that only returns: it writes no color, and depth and
+;      sample counts still work
 ;
 ;  A UNIFORM BLOCK BELONGS TO THE FRAGMENT STAGE ONLY, and a block that
 ;  is declared and never read is refused as well: the emitted vertex and
@@ -427,6 +429,7 @@ Global spvPushVar.i = 0
 Global spvUniformVar.i = 0      ; the Uniform-storage block variable, or 0
 Global spvUniformSet.i = -1
 Global spvUniformBinding.i = -1
+Global spvFragmentEmpty.i = 0   ; a fragment entry point that only returns
 Global spvSampleVar.i = 0       ; the UniformConstant combined sampler
 Global spvSampleSet.i = -1
 Global spvSampleBinding.i = -1
@@ -520,6 +523,7 @@ Procedure avkSpvResetTables()
   spvUniformVar = 0
   spvUniformSet = -1
   spvUniformBinding = -1
+  spvFragmentEmpty = 0
   spvSampleVar = 0
   spvSampleSet = -1
   spvSampleBinding = -1
@@ -2248,6 +2252,16 @@ Procedure.i avkSpvOutputSelection(*code,words.i,start.i)
   ProcedureReturn at+2
 EndProcedure
 
+; No instruction of the retained entry block does anything but return.
+Procedure.i avkSpvOnlyReturns()
+  Define i.i
+  For i = 0 To spvRecordCount - 1
+    If spvRecords[i]\section = #ANVIL_SPV_REC_CONTROL : ProcedureReturn 0 : EndIf
+    If spvRecords[i]\section = #ANVIL_SPV_REC_NODE And spvRecords[i]\sourceOpcode <> #SpvOpReturn : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
   Define words.i
   Define at.i
@@ -2438,6 +2452,15 @@ Procedure.i avkSpvWalk(*code, bytes.i, irMode.i)
     rc = avkSpvBuildFragmentPlan()
     If rc <> #ANVIL_VK_OK : ProcedureReturn rc : EndIf
   Else
+    ; A body that only returns writes no color. Depth and sample coverage
+    ; still count, so it is a complete shader and not a missing one.
+    If spvPosVar = 0 And spvPlanVaryCount = 0 And spvUniformVar = 0 And spvPushVar = 0 And spvSampleVar = 0 And avkSpvOnlyReturns()
+      If functionCount <> 1 Or blockCount <> 1 Or returnCount <> 1 Or functionEndCount <> 1
+        ProcedureReturn avkSpvRefuse(#SpvOpFunction, "The SPIR-V IR walk requires one entry function, one block, one OpReturn and one OpFunctionEnd (Anvil code -20005, unsupported control-flow shape).")
+      EndIf
+      spvFragmentEmpty = 1 : spvRecordsValid = 1
+      ProcedureReturn #ANVIL_VK_OK
+    EndIf
     Define scalarIntOutput.i = Bool(spvPlanVaryComp[0] = 1 And spvTypeClass[spvValueType[spvPlanVarySrc[0]]] = #ANVIL_SPV_T_INT)
     If spvPosVar <> 0 Or spvPlanVaryCount <> 1 Or spvPlanVaryLoc[0] <> 0 Or (spvPlanVaryComp[0] <> 4 And scalarIntOutput = 0)
       ProcedureReturn avkSpvRefuse(#SpvOpStore, "the SPIR-V IR walk requires a vec4 or scalar integer fragment output at Location 0 and no built-in output (Anvil code -20005, unsupported fragment interface); the retained IR must name the one render target exactly.")
@@ -2507,6 +2530,10 @@ EndProcedure
 Procedure.i AnvilVkSpirvInputComponents(k.i)
   If k < 0 Or k >= spvPlanAttrCount : ProcedureReturn 0 : EndIf
   ProcedureReturn spvPlanAttrComp[k]
+EndProcedure
+
+Procedure.i AnvilVkSpirvFragmentIsEmpty()
+  ProcedureReturn spvFragmentEmpty
 EndProcedure
 
 Procedure.i AnvilVkSpirvOutputCount()

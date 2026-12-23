@@ -1578,7 +1578,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_discard.pbi"
 Procedure.i avkBackendPipelineBuild(*build.AnvilVkBackendPipelineBuildInfo)
   Define rc.i
   If *build = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If *build\discardRaster
+  If *build\discardRaster Or *build\emptyFragment
     rc=avkV3dDiscardFragment(*build\pipeline)
     If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
     *build\fragmentIr=@avkV3dDiscardIr\module

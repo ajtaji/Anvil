@@ -895,6 +895,7 @@ Structure AnvilVkBackendPipelineBuildInfo Align #PB_Structure_AlignC
   vertexIr.i
   fragmentIr.i
   discardRaster.i
+  emptyFragment.i     ; rasterize, but the shader writes no color
 EndStructure
 
 ; ----------------------------------------------------------------------

@@ -101,6 +101,7 @@ Global Dim avkShUniformBytes.i[#ANVIL_VK_MAX_SHADER_MODULES+1]
 Global Dim avkShUniformSet.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShUniformBinding.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSample.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+Global Dim avkShEmpty.a[#ANVIL_VK_MAX_SHADER_MODULES + 1]          ; a fragment entry point that only returns
 Global Dim avkShSampleSet.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSampleBinding.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShSampleType.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]     ; the VkDescriptorType behind it
@@ -1450,6 +1451,7 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
   Else
     avkShStage[s] = 4
   EndIf
+  avkShEmpty[s] = Bool(avkShStage[s] = 4 And AnvilVkSpirvFragmentIsEmpty())
   avkShWords[s] = bytes / 4
   avkShInstr[s] = AnvilVkSpirvInstructions()
   avkShInCount[s] = AnvilVkSpirvInputCount()
@@ -1485,7 +1487,7 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
     avkShConst[base + k] = AnvilVkSpirvColourConstant(k)
     k = k + 1
   Wend
-  If avkShIr[s]\module\stage = #ANVIL_IR_STAGE_FRAGMENT
+  If avkShIr[s]\module\stage = #ANVIL_IR_STAGE_FRAGMENT And avkShEmpty[s] = 0
     rc = avkShIrSummarizeFragment(s)
     If rc <> #VK_SUCCESS
       avkShIr[s]\valid = 0
@@ -3203,12 +3205,13 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
     ; The stage interface. Every varying the vertex shader writes must be
     ; the input the fragment shader reads, at the same location and the
     ; same width; the specification calls this interface matching and it is
-    ; the one check that can only be made with both modules in view.
-    If avkShOutCount[vs] <> avkShInCount[fs]
+    ; the one check that can only be made with both modules in view. A shader
+    ; that only returns reads nothing, whatever the vertex shader writes.
+    If avkShEmpty[fs] = 0 And avkShOutCount[vs] <> avkShInCount[fs]
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a vertex shader and a fragment shader whose interfaces do not match in the number of varyings (Anvil code -20001, interface mismatch); every Location output of the vertex stage must be a Location input of the fragment stage.")
     EndIf
     k = 0
-    While k < avkShOutCount[vs]
+    While avkShEmpty[fs] = 0 And k < avkShOutCount[vs]
       If avkShOutComp[(vs * #ANVIL_SPV_MAX_VARYINGS) + k] <> avkShInComp[(fs * #ANVIL_SPV_MAX_ATTRS) + k]
         ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines was given a varying whose width differs between the vertex and the fragment stage (Anvil code -20001, interface mismatch); a vec4 written by the vertex shader must be a vec4 read by the fragment shader.")
       EndIf
@@ -3292,6 +3295,14 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   EndIf
   avkPipeDepthCompare[s]=depthCompare : avkPipeDepthWrite[s]=depthWrite
   avkPipeDisabledColor[s] = disabledColor
+  Define emptyFragment.i
+  If discard=0 : emptyFragment=avkShEmpty[fs] : EndIf
+  If emptyFragment
+    ; The backend's stand-in program feeds the tile buffer. No attachment
+    ; may take a color from it, and it reads what the vertex shader wrote.
+    avkPipeDisabledColor[s] = #VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT
+    avkPipeUsesVarying[s]=Bool(avkShOutCount[vs]>0) : avkPipeColourSrc[s]=#ANVIL_SPV_COLOUR_IR
+  EndIf
   avkPipeBlendMode[s] = blendMode
   If blendMode=#ANVIL_VK_BLEND_EQUATION : avkPipeStoreBlendEquation(s,*ci\pColorBlendState,dynamicBlend) : EndIf
   base = s * #ANVIL_SPV_MAX_VARYINGS
@@ -3367,7 +3378,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
   build\base = avkPipeCodeBase[s]
   build\bytes = need
   build\vertexIr = @avkShIr[vs]\module
-  build\discardRaster=discard
+  build\discardRaster=discard : build\emptyFragment=emptyFragment
   If discard=0 : build\fragmentIr = @avkShIr[fs]\module : EndIf
   rc = avkBackendPipelineBuild(@build)
   If rc <> #VK_SUCCESS
