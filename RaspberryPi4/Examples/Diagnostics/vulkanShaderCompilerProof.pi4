@@ -216,9 +216,11 @@ Procedure.i prove()
 EndProcedure
 
 Procedure.i Main()
+  Protected cached.i=vfpCachesOn()
   vfpStart(10)
-  prove()
+  If cached : prove() : Else : vfpFail(39,0) : EndIf
   vfpClose()
   vfpPut(15,#VFP_MAGIC)
+  If cached : vfpCachesOff() : EndIf
   ProcedureReturn #VFP_REPORT
 EndProcedure

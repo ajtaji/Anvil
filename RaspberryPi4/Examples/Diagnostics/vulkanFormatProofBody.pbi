@@ -13,6 +13,7 @@ XIncludeFile "RaspberryPi4/Lib/display.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
@@ -512,4 +513,18 @@ Procedure vfpStart(kind.i)
   Define i.i
   For i=0 To 16380 Step 4 : PokeL(#VFP_REPORT+i,0) : Next
   vfpPut(0,#VFP_MAGIC) : vfpPut(2,kind)
+EndProcedure
+
+; The processor's caches as the monitor has them: on, but not for the memory the graphics unit works in, nor
+; for the report, which has to be there when a run ends without a word.
+Global Dim vfpTables.a[16384 + 4096]
+Procedure.i vfpCachesOn()
+  MmuClearNc() : MmuAddNc($06000000,$06000000+4096000) : MmuAddNc(#VFP_REPORT,#VFP_HEAP+#VFP_HEAP_BYTES) : MmuAddNc($0A000000,$0B000000)
+  If MmuBuildTables(((@vfpTables[0]+4095)/4096)*4096) : ProcedureReturn 0 : EndIf
+  V3dSetCacheOff(0) : MmuEnableCached()
+  V3dDeclareUncached($06000000,$06000000+4096000) : V3dDeclareUncached(#VFP_REPORT,#VFP_HEAP+#VFP_HEAP_BYTES) : V3dDeclareUncached($0A000000,$0B000000)
+  ProcedureReturn 1
+EndProcedure
+Procedure vfpCachesOff()
+  V3dClearUncached() : MmuDisableCachedFlushed() : V3dSetCacheOff(1)
 EndProcedure

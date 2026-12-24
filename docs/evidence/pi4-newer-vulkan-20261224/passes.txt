@@ -1,0 +1,11 @@
+scenes 0 to 49, NEWER=1: 50 scenes, PASS passes
+scenes 50 to 99, NEWER=1: 50 scenes, PASS passes
+scenes 100 to 149, NEWER=1: 50 scenes, PASS passes
+scenes 150 to 199, NEWER=1: 50 scenes, PASS passes
+scenes 200 to 249, NEWER=1: 50 scenes, PASS passes
+scenes 250 to 299, NEWER=1: 50 scenes, PASS passes
+scenes 0 to 59, as Vulkan 1.0 has them: 60 scenes, PASS passes
+scenes 60 to 119, as Vulkan 1.0 has them: 60 scenes, PASS passes
+scenes 120 to 179, as Vulkan 1.0 has them: 60 scenes, PASS passes
+scenes 180 to 239, as Vulkan 1.0 has them: 60 scenes, PASS passes
+scenes 240 to 299, as Vulkan 1.0 has them: 60 scenes, PASS passes

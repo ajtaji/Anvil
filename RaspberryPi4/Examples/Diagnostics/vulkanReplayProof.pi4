@@ -3,7 +3,6 @@
 ; addresses in that block or handles found there. What the commands under test
 ; leave in memory goes into the report, and the script judges it on the host.
 XIncludeFile "vulkanFormatProofBody.pbi"
-XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
 XIncludeFile "vulkanReplayProofCases.pbi"             ; the list, and replayDo(number, arguments) with every call it makes
 
 #REPLAY_BLOCK = 2097152
@@ -82,24 +81,13 @@ Procedure.i replay(list.i)
   ProcedureReturn 0
 EndProcedure
 
-; The processor's caches as the monitor has them: on, but not for the memory the graphics unit works in, nor
-; for the report, which has to be there when a run ends without a word.
-Global Dim replayTables.a[16384 + 4096]
-Procedure.i replayCaches()
-  MmuClearNc() : MmuAddNc($06000000,$06000000+4096000) : MmuAddNc(#VFP_REPORT,#VFP_HEAP+#VFP_HEAP_BYTES) : MmuAddNc($0A000000,$0B000000)
-  If MmuBuildTables(((@replayTables[0]+4095)/4096)*4096) : ProcedureReturn 0 : EndIf
-  V3dSetCacheOff(0) : MmuEnableCached()
-  V3dDeclareUncached($06000000,$06000000+4096000) : V3dDeclareUncached(#VFP_REPORT,#VFP_HEAP+#VFP_HEAP_BYTES) : V3dDeclareUncached($0A000000,$0B000000)
-  ProcedureReturn 1
-EndProcedure
-
 Procedure.i Main()
-  Protected cached.i=replayCaches()
+  Protected cached.i=vfpCachesOn()
   vfpStart(13)
   replayBase=(@replayMemory[0]+63) & ~63
   If cached=0 : vfpFail(39,0) : ElseIf vfpOpen()=0 : replay(?replayList) : EndIf
   vfpClose()
   vfpPut(15,#VFP_MAGIC)
-  If cached : V3dClearUncached() : MmuDisableCachedFlushed() : V3dSetCacheOff(1) : EndIf
+  If cached : vfpCachesOff() : EndIf
   ProcedureReturn #VFP_REPORT
 EndProcedure
