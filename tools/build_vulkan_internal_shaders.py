@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile Anvil/Graphics/Vulkan/Shader/internal/*.comp with the Vulkan SDK into vk_internal_shaders.pbi.
+"""Compile Anvil/Graphics/Vulkan/Shader/internal with the Vulkan SDK into vk_internal_shaders.pbi.
 
 The driver compiles these modules itself, on the device, like an application's. --check only compares.
 """
@@ -19,9 +19,9 @@ OUT = ROOT / 'Anvil/Graphics/Vulkan/vk_internal_shaders.pbi'
 def main():
     ap = argparse.ArgumentParser(description=__doc__); ap.add_argument('--check', action='store_true'); a = ap.parse_args()
     sdk = Path(os.environ.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.328.1')) / 'Bin'
-    text = ['; The driver\'s own compute shaders, written by tools/build_vulkan_internal_shaders.py', '; from the sources in Shader/internal. Do not edit.', 'DataSection']
+    text = ['; The driver\'s own shaders, written by tools/build_vulkan_internal_shaders.py', '; from the sources in Shader/internal. Do not edit.', 'DataSection']
     with tempfile.TemporaryDirectory(prefix='anvil-internal-') as tmp:
-        for src in sorted(FOLDER.glob('*.comp')):
+        for src in sorted(FOLDER.glob('*.*')):
             spv = Path(tmp) / 'a.spv'
             for tool, args in (('glslangValidator', ['-V', '--target-env', 'vulkan1.0', '-g0', '-o', str(spv), str(src)]), ('spirv-val', ['--target-env', 'vulkan1.0', str(spv)])):
                 r = subprocess.run([str(sdk / tool), *args], capture_output=True, text=True); assert r.returncode == 0, r.stdout + r.stderr

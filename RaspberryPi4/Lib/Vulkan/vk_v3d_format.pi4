@@ -7,6 +7,7 @@
 
 #AVK_V3D_FMT_FILTER=1 : #AVK_V3D_FMT_SRGB=2 : #AVK_V3D_FMT_SINT=4 : #AVK_V3D_FMT_UINT=8 : #AVK_V3D_FMT_DEPTH=16
 #AVK_V3D_FMT_TARGET=32                    ; the tile buffer has it as a color
+#AVK_V3D_FMT_RAW=64                       ; ... that takes 32-bit numbers as they are
 ; Vulkan format, texture type, swizzle, bytes of a block, its width, its height,
 ; flags. The swizzle has three bits a component, red lowest: 0, 1, or 2 to 5 for
 ; the stored red, green, blue and alpha.
@@ -18,61 +19,61 @@ avkV3dFormats:
 Data.l   2,  7,$B1A, 2,1,1,33   ; R4G4B4A4_UNORM_PACK16
 Data.l   3,  7,$A9C, 2,1,1,33   ; B4G4R4A4_UNORM_PACK16
 Data.l   4,  6,$31A, 2,1,1,33   ; R5G6B5_UNORM_PACK16
-Data.l   5,  6,$29C, 2,1,1,33   ; B5G6R5_UNORM_PACK16
+Data.l   5,  6,$29C, 2,1,1, 1   ; B5G6R5_UNORM_PACK16
 Data.l   6,  8,$B1A, 2,1,1,33   ; R5G5B5A1_UNORM_PACK16
 Data.l   7,  8,$A9C, 2,1,1,33   ; B5G5R5A1_UNORM_PACK16
 Data.l   8,115,$A9C, 2,1,1,33   ; A1R5G5B5_UNORM_PACK16
 Data.l   9,  0,$202, 1,1,1,33   ; R8_UNORM
 Data.l  10,  1,$202, 1,1,1, 1   ; R8_SNORM
-Data.l  13, 97,$202, 1,1,1,40   ; R8_UINT
-Data.l  14, 96,$202, 1,1,1,36   ; R8_SINT
+Data.l  13, 97,$202, 1,1,1,104   ; R8_UINT
+Data.l  14, 96,$202, 1,1,1,100   ; R8_SINT
 Data.l  16,  2,$21A, 2,1,1,33   ; R8G8_UNORM
 Data.l  17,  3,$21A, 2,1,1, 1   ; R8G8_SNORM
-Data.l  20, 99,$21A, 2,1,1,40   ; R8G8_UINT
-Data.l  21, 98,$21A, 2,1,1,36   ; R8G8_SINT
+Data.l  20, 99,$21A, 2,1,1,104   ; R8G8_UINT
+Data.l  21, 98,$21A, 2,1,1,100   ; R8G8_SINT
 Data.l  37,  4,$B1A, 4,1,1,33   ; R8G8B8A8_UNORM
 Data.l  38,  5,$B1A, 4,1,1, 1   ; R8G8B8A8_SNORM
-Data.l  41,101,$B1A, 4,1,1,40   ; R8G8B8A8_UINT
-Data.l  42,100,$B1A, 4,1,1,36   ; R8G8B8A8_SINT
+Data.l  41,101,$B1A, 4,1,1,104   ; R8G8B8A8_UINT
+Data.l  42,100,$B1A, 4,1,1,100   ; R8G8B8A8_SINT
 Data.l  43,  4,$B1A, 4,1,1,35   ; R8G8B8A8_SRGB
 Data.l  44,  4,$A9C, 4,1,1,33   ; B8G8R8A8_UNORM
 Data.l  45,  5,$A9C, 4,1,1, 1   ; B8G8R8A8_SNORM
-Data.l  48,101,$A9C, 4,1,1,40   ; B8G8R8A8_UINT
-Data.l  49,100,$A9C, 4,1,1,36   ; B8G8R8A8_SINT
+Data.l  48,101,$A9C, 4,1,1,104   ; B8G8R8A8_UINT
+Data.l  49,100,$A9C, 4,1,1,100   ; B8G8R8A8_SINT
 Data.l  50,  4,$A9C, 4,1,1,35   ; B8G8R8A8_SRGB
 Data.l  51,  4,$B1A, 4,1,1,33   ; A8B8G8R8_UNORM_PACK32
 Data.l  52,  5,$B1A, 4,1,1, 1   ; A8B8G8R8_SNORM_PACK32
-Data.l  55,101,$B1A, 4,1,1,40   ; A8B8G8R8_UINT_PACK32
-Data.l  56,100,$B1A, 4,1,1,36   ; A8B8G8R8_SINT_PACK32
+Data.l  55,101,$B1A, 4,1,1,104   ; A8B8G8R8_UINT_PACK32
+Data.l  56,100,$B1A, 4,1,1,100   ; A8B8G8R8_SINT_PACK32
 Data.l  57,  4,$B1A, 4,1,1,35   ; A8B8G8R8_SRGB_PACK32
 Data.l  58,  9,$A9C, 4,1,1,33   ; A2R10G10B10_UNORM_PACK32
-Data.l  62,114,$A9C, 4,1,1,40   ; A2R10G10B10_UINT_PACK32
+Data.l  62,114,$A9C, 4,1,1,104   ; A2R10G10B10_UINT_PACK32
 Data.l  64,  9,$B1A, 4,1,1,33   ; A2B10G10R10_UNORM_PACK32
-Data.l  68,114,$B1A, 4,1,1,40   ; A2B10G10R10_UINT_PACK32
+Data.l  68,114,$B1A, 4,1,1,104   ; A2B10G10R10_UINT_PACK32
 Data.l  70, 10,$202, 2,1,1, 1   ; R16_UNORM
 Data.l  71, 11,$202, 2,1,1, 1   ; R16_SNORM
-Data.l  74,103,$202, 2,1,1,40   ; R16_UINT
-Data.l  75,102,$202, 2,1,1,36   ; R16_SINT
+Data.l  74,103,$202, 2,1,1,104   ; R16_UINT
+Data.l  75,102,$202, 2,1,1,100   ; R16_SINT
 Data.l  76, 16,$202, 2,1,1,33   ; R16_SFLOAT
 Data.l  77, 12,$21A, 4,1,1, 1   ; R16G16_UNORM
 Data.l  78, 13,$21A, 4,1,1, 1   ; R16G16_SNORM
-Data.l  81,105,$21A, 4,1,1,40   ; R16G16_UINT
-Data.l  82,104,$21A, 4,1,1,36   ; R16G16_SINT
+Data.l  81,105,$21A, 4,1,1,104   ; R16G16_UINT
+Data.l  82,104,$21A, 4,1,1,100   ; R16G16_SINT
 Data.l  83, 17,$21A, 4,1,1,33   ; R16G16_SFLOAT
 Data.l  91, 14,$B1A, 8,1,1, 1   ; R16G16B16A16_UNORM
 Data.l  92, 15,$B1A, 8,1,1, 1   ; R16G16B16A16_SNORM
-Data.l  95,107,$B1A, 8,1,1,40   ; R16G16B16A16_UINT
-Data.l  96,106,$B1A, 8,1,1,36   ; R16G16B16A16_SINT
+Data.l  95,107,$B1A, 8,1,1,104   ; R16G16B16A16_UINT
+Data.l  96,106,$B1A, 8,1,1,100   ; R16G16B16A16_SINT
 Data.l  97, 18,$B1A, 8,1,1,33   ; R16G16B16A16_SFLOAT
-Data.l  98,109,$202, 4,1,1,40   ; R32_UINT
-Data.l  99,108,$202, 4,1,1,36   ; R32_SINT
-Data.l 100, 29,$202, 4,1,1,32   ; R32_SFLOAT
-Data.l 101,111,$21A, 8,1,1,40   ; R32G32_UINT
-Data.l 102,110,$21A, 8,1,1,36   ; R32G32_SINT
-Data.l 103, 30,$21A, 8,1,1,32   ; R32G32_SFLOAT
-Data.l 107,113,$B1A,16,1,1,40   ; R32G32B32A32_UINT
-Data.l 108,112,$B1A,16,1,1,36   ; R32G32B32A32_SINT
-Data.l 109, 31,$B1A,16,1,1,32   ; R32G32B32A32_SFLOAT
+Data.l  98,109,$202, 4,1,1,104   ; R32_UINT
+Data.l  99,108,$202, 4,1,1,100   ; R32_SINT
+Data.l 100, 29,$202, 4,1,1, 96   ; R32_SFLOAT
+Data.l 101,111,$21A, 8,1,1,104   ; R32G32_UINT
+Data.l 102,110,$21A, 8,1,1,100   ; R32G32_SINT
+Data.l 103, 30,$21A, 8,1,1, 96   ; R32G32_SFLOAT
+Data.l 107,113,$B1A,16,1,1,104   ; R32G32B32A32_UINT
+Data.l 108,112,$B1A,16,1,1,100   ; R32G32B32A32_SINT
+Data.l 109, 31,$B1A,16,1,1, 96   ; R32G32B32A32_SFLOAT
 Data.l 122, 19,$31A, 4,1,1,33   ; B10G11R11_UFLOAT_PACK32
 Data.l 123, 20,$31A, 4,1,1, 1   ; E5B9G9R9_UFLOAT_PACK32
 Data.l 124, 21,$202, 2,1,1,17   ; D16_UNORM
@@ -139,7 +140,10 @@ Procedure.i avkBackendImageLayout(*shape.AnvilVkBackendImageShape,*levels)
     n=*shape\depth : If level : n=1 : While n<*shape\depth>>1 : n=n<<1 : Wend : n=n>>(level-1) : If n<1 : n=1 : EndIf : EndIf
     If four : w=w*2 : h=h*2 : EndIf
     *p\pad=0 : *p\rowPitch=0 : *p\alignment=4096
-    If *shape\type=#VK_IMAGE_TYPE_1D
+    If *shape\linear
+      *p\backendLayout=#V3D_MEMFMT_RASTER : *p\rowPitch=(w*bytes+3) & ~3 : *p\paddedWidth=w : *p\paddedHeight=h : *p\bytes=*p\rowPitch*h : *p\offset=0
+      *shape\alignment=4096 : *shape\stride=(*p\bytes+63) & ~63 : *shape\bytes=*p\bytes : ProcedureReturn #VK_SUCCESS
+    ElseIf *shape\type=#VK_IMAGE_TYPE_1D
       ; One-dimensional images are plain rows of whole 64-byte units.
       w=(w+64/bytes-1) & ~(64/bytes-1) : *p\backendLayout=#V3D_MEMFMT_RASTER : *p\rowPitch=w*bytes
     ElseIf four=0 And (w<=tileW Or h<=tileH)

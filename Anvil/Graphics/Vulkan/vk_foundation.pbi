@@ -107,6 +107,7 @@ EndProcedure
 #ANVIL_VK_MAX_EVENTS = 16
 #ANVIL_VK_MAX_MIP_LEVELS = 13
 #ANVIL_VK_MAX_BOUND_SETS = 4
+#ANVIL_VK_GRAPHICS_PIPELINES = 256                                      ; the driver's own 48 among them
 
 ; Object-table room for sixteen separately owned sprite images and one
 ; replacement generation. This only raises handle ceilings. The backend
@@ -312,6 +313,9 @@ EndProcedure
 #ANVIL_VK_MORE_WIDE_VIEWPORT = 64
 ; Images of every kind (vk_image_general.pbi), and comparing samplers.
 #ANVIL_VK_MORE_GENERAL_IMAGES = 128
+; Render passes, pipelines and draws of every kind (vk_graphics.pbi). Then every
+; image is a general one.
+#ANVIL_VK_MORE_GENERAL_GRAPHICS = 256
 #ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
@@ -436,10 +440,10 @@ EndStructure
 Structure AnvilVkFormatInfo Align #PB_Structure_AlignC
   bytes.i : blockW.i : blockH.i : flags.i
 EndStructure
-#ANVIL_VK_FORMAT_FILTER=1 : #ANVIL_VK_FORMAT_SRGB=2 : #ANVIL_VK_FORMAT_SINT=4 : #ANVIL_VK_FORMAT_UINT=8 : #ANVIL_VK_FORMAT_DEPTH=16 : #ANVIL_VK_FORMAT_TARGET=32
+#ANVIL_VK_FORMAT_FILTER=1 : #ANVIL_VK_FORMAT_SRGB=2 : #ANVIL_VK_FORMAT_SINT=4 : #ANVIL_VK_FORMAT_UINT=8 : #ANVIL_VK_FORMAT_DEPTH=16 : #ANVIL_VK_FORMAT_TARGET=32 : #ANVIL_VK_FORMAT_RAW=64 ; RAW: a color that takes 32-bit numbers as they are
 ; An image to be laid out, and what that comes to.
 Structure AnvilVkBackendImageShape Align #PB_Structure_AlignC
-  format.i : type.i : width.i : height.i : depth.i : layers.i : levels.i : samples.i
+  format.i : type.i : width.i : height.i : depth.i : layers.i : levels.i : samples.i : linear.i
   bytes.i : stride.i : alignment.i
 EndStructure
 #ANVIL_VK_MAX_IMAGE_EXTENT = 4096
@@ -1025,6 +1029,30 @@ Declare.i avkBackendLastNativeError()
 Declare.i avkBackendTicksUs()
 ; A shader stage on its way through the backend's compiler. The answers stay in
 ; the compiler's memory until the next shader.
+#ANVIL_VK_MAX_VERTEX_ATTRIBUTES = 16
+#ANVIL_VK_MAX_VERTEX_BINDINGS = 16
+#ANVIL_VK_MAX_VARYINGS = 80
+#VK_ATTACHMENT_UNUSED = $FFFFFFFF
+#ANVIL_VK_MAX_FRAGMENT_INPUTS = 64
+Structure AnvilVkFloats Align #PB_Structure_AlignC
+  v.f[6]
+EndStructure
+Structure AnvilVkStageKey Align #PB_Structure_AlignC
+  list.i : count.i                     ; vertex: the numbers the fragment shader reads, in its order
+  coordinate.l                         ; vertex: the program for binning
+  points.l : samples.l : alphaCover.l
+  format.l[4]                          ; fragment: what the attachments are, 0 for none
+  blueFirst.l                          ; vertex: attributes with red and blue swapped, a bit a location
+  first.l                              ; fragment: the attachment that location 0 stands for; binning: 1 + a location it has to read
+  flatDepth.l : pad.l
+EndStructure
+Structure AnvilVkStageInfo Align #PB_Structure_AlignC
+  attribute.a[16]                      ; vertex: numbers read at each location
+  vary.l[80] : varyCount.l             ; fragment: its inputs in order, place | interpolation << 16
+  reads.l                              ; vertex: 1 instance, 2 first instance, 4 vertex number
+  inputWords.l : outputWords.l
+  writesDepth.l : covers.l : stores.l : single.l : registers.l
+EndStructure
 Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
   stage.i                              ; SPIR-V execution model
   code.i
@@ -1048,6 +1076,8 @@ Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
   sharedBytes.i                        ; workgroup memory
   threadBytes.i                        ; memory for all threads together
   rawWords.i                           ; the driver's own shaders: words an image store without a format writes
+  key.AnvilVkStageKey                  ; vertex and fragment shaders: what the pipeline says about them
+  info.AnvilVkStageInfo                ; and what they say about themselves
 EndStructure
 Declare.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
 ; The 32 bytes the texture unit reads about an image and about a sampler. The first
@@ -1059,6 +1089,90 @@ Declare.i avkBackendImageLayout(*shape.AnvilVkBackendImageShape,*levels)
 Declare avkBackendSamplerRecord(at.i,*s.AnvilVkBackendSampledImage)
 ; The program was written to this GPU memory.
 Declare avkBackendProgramReady(base.i, bytes.i)
+
+; ----------------------------------------------------------------------
+;  RENDER PASSES AS JOBS (vk_graphics.pbi)
+; ----------------------------------------------------------------------
+Structure AnvilVkAttribute Align #PB_Structure_AlignC
+  format.l : binding.l : offset.l
+EndStructure
+; Everything a graphics pipeline fixes, and where its programs are.
+Structure AnvilVkGraphics Align #PB_Structure_AlignC
+  topology.l : restart.l : discard.l : cull.l : front.l : biasOn.l : bias.l[3] : lineWidth.l
+  samples.l : sampleMask.l : alphaCover.l : dynamic.l
+  flatDepth.l : spare.l                ; the fragment shader maps the depth into the viewport's range
+  depthFormat.l : depthTest.l : depthWrite.l : depthCompare.l : stencilTest.l
+  stencil.VkStencilOpState[2]
+  colors.l : outputs.l : format.l[4]
+  blend.VkPipelineColorBlendAttachmentState[4]
+  constants.l[4]
+  viewport.l[6] : scissor.l[4]
+  blueFirst.l
+  attribute.AnvilVkAttribute[16]
+  stride.l[16] : rate.l[16]
+  info.AnvilVkStageInfo[3]             ; binning, vertex, fragment
+  codeBase.i : codeAt.i[3] : defaultsAt.i
+  native.i[8]                          ; the backend's own
+EndStructure
+Structure AnvilVkBackendSurface Align #PB_Structure_AlignC
+  base.i : format.i : layout.i
+  pitch.i : height.i : bytes.i         ; bytes a row, 0 for a tiling; rows of texels its memory has
+  load.i : store.i                     ; bit 0 the color or depth, bit 1 the stencil
+  shared.i                             ; the processor may look at it: linear
+  clear.l[4]                           ; a VkClearValue
+EndStructure
+Structure AnvilVkBackendPass Align #PB_Structure_AlignC
+  width.i : height.i : samples.i : colors.i : draws.i : needed.i
+  wait.i                               ; work of the driver follows at once: no answer before it is done
+  uncounted.i                          ; in a pass with queries: where samples may be counted that nobody asks for
+  x.i : y.i : w.i : h.i                ; the render area
+  color.AnvilVkBackendSurface[4] : resolve.AnvilVkBackendSurface[4] : depth.AnvilVkBackendSurface
+EndStructure
+Structure AnvilVkDrawMemory Align #PB_Structure_AlignC
+  uniforms.i[3] : record.i
+  vertexBase.i[16] : vertexBytes.i[16]
+EndStructure
+Structure AnvilVkBackendVertices Align #PB_Structure_AlignC
+  count.i : instances.i : first.i : vertexOffset.i : firstInstance.i
+  indexBase.i : indexBytes.i : indexType.i
+EndStructure
+; A recorded dispatch or draw: the pipeline, sets, dynamic offsets and constants.
+Structure AnvilVkRecordedCompute Align #PB_Structure_AlignC
+  pipeline.i
+  groups.i[3]
+  indirect.i : indirectOffset.i
+  sets.i[4]
+  dynamic.l[64]
+  push.l[32]
+EndStructure
+Structure AnvilVkDrawState Align #PB_Structure_AlignC
+  bind.AnvilVkRecordedCompute
+  vertexBuffer.i[16] : vertexOffset.i[16]
+  indexBuffer.i : indexOffset.i : indexType.i
+  viewport.l[6] : scissor.l[4] : constants.l[4]
+  bias.l[3] : lineWidth.l
+  stencil.l[6]                         ; compare mask, write mask, reference; front and back
+EndStructure
+Structure AnvilVkGraphicsOp Align #PB_Structure_AlignC
+  pass.i : framebuffer.i : clears.i    ; a render pass begins
+  x.i : y.i : w.i : h.i
+  state.i                              ; a draw
+  indexed.i : count.i : instances.i : first.i : vertexOffset.i : firstInstance.i
+  buffer.i : offset.i
+  value.l[4]                           ; a clear of attachment first; count has the aspects
+EndStructure
+; Can a vertex attribute have the format? *how takes the backend's word for it.
+Declare.i avkBackendVertexFormat(format.i, *how)
+Declare avkBackendGraphicsReady(*g.AnvilVkGraphics)
+; Round the four words of a clear value to what a color format can hold.
+Declare avkBackendClearColor(format.i, *value)
+Declare.i avkBackendPassOpen(*pass.AnvilVkBackendPass)
+Declare.i avkBackendPassState(*g.AnvilVkGraphics, *state.AnvilVkDrawState, *memory.AnvilVkDrawMemory)
+Declare.i avkBackendPassVertices(*g.AnvilVkGraphics, *draw.AnvilVkBackendVertices)
+Declare avkBackendPassCounter(address.i)
+; ranges are what the processor wrote and the job reads. JOB_DONE, JOB_PENDING or -1.
+Declare.i avkBackendPassClose(*ranges, count.i, stores.i)
+Declare avkBackendPassDrop()
 
 ; One dispatch. The queue owns the memory and every buffer in ranges. A failed
 ; call can be rolled back only while mayHaveLaunched is zero.

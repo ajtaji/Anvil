@@ -882,6 +882,7 @@ Procedure vsvInterface()
         Case #VSC_INPUT
           If vscStage=#VSC_STAGE_VERTEX
             If *d\imm>=128 : vscFail(#VSC_ERR_LIMIT,*d\imm>>2,"the vertex shader reads an attribute beyond location 31") : ProcedureReturn : EndIf
+            If (vscKey\blueFirst&(1<<(*d\imm>>2))) And (*d\imm&1)=0 : *d\imm=*d\imm!2 : EndIf
             If vsvAttr[*d\imm>>2]<=(*d\imm&3) : vsvAttr[*d\imm>>2]=(*d\imm&3)+1 : EndIf
           ElseIf *d\imm>=#VSC_INPUT_POINT And i<>*blk\first
             vscDetach(i) : vscInsertBefore(i,*blk\first)                    ; the chip hands these over first
@@ -892,6 +893,7 @@ Procedure vsvInterface()
       i=nxt
     Wend
   Next
+  If vsvReads And vscKey\active : If vsvAttr[vscKey\active-1]=0 : vsvAttr[vscKey\active-1]=1 : EndIf : EndIf
   vsvInputs=(vsvReads&1)+((vsvReads>>1)&1)+((vsvReads>>2)&1)
   For k=0 To 31 : vsvSlot[k]=vsvInputs : vsvInputs=vsvInputs+vsvAttr[k] : Next
   vsvSingle=Bool(vscStage=#VSC_STAGE_VERTEX And switches=0)

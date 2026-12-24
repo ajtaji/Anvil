@@ -122,8 +122,8 @@ Procedure.i vocPipeline(view.i)
   fc\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fc\renderPass=vocPass : fc\attachmentCount=1 : fc\pAttachments=@view
   fc\width=#S : fc\height=#S : fc\layers=1
   rc=vkCreateFramebuffer(vfpDev,@fc,0,@vocFb) : If rc : ProcedureReturn vfpFail(24,rc) : EndIf
-  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vsModule
-  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=fsModule
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName="main" : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vsModule
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName="main" : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=fsModule
   bind\stride=8 : attr\format=#VK_FORMAT_R32G32_SFLOAT
   vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind
   vi\vertexAttributeDescriptionCount=1 : vi\pVertexAttributeDescriptions=@attr

@@ -1,0 +1,16 @@
+  one color: 267 pixels as the reference has them
+  smooth: 267 pixels as the reference has them
+  kinds of inputs: 267 pixels as the reference has them
+  blocks and matrices: 261 pixels as the reference has them
+  the pixel: 267 pixels as the reference has them
+  dropping pixels: 267 pixels as the reference has them
+  its own depth: 267 pixels as the reference has them
+  coverage: 267 pixels as the reference has them
+  textures: 267 pixels as the reference has them
+  memory: 267 pixels as the reference has them
+  many numbers: 267 pixels as the reference has them
+  small formats: 267 pixels as the reference has them
+  nothing out: 267 pixels as the reference has them
+  a clear: 267 pixels as the reference has them
+  a clear of words: 267 pixels as the reference has them
+PASS draws

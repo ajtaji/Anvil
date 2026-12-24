@@ -64,9 +64,9 @@ Procedure.i pass(kind.i,passed.i)
   rc=vkCreateRenderPass(vfpDev,@rpi,0,@rp) : If rc : ProcedureReturn vfpFail(103,rc) : EndIf
   fc\renderPass=rp
   rc=vkCreateFramebuffer(vfpDev,@fc,0,@fb) : If rc : ProcedureReturn vfpFail(104,rc) : EndIf
-  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vfpVs
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName="main" : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vfpVs
   If passed : stages[0]\module=vefPassVs : EndIf
-  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vfpFs
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName="main" : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vfpFs
   bind\stride=16 : attr[0]\format=#VK_FORMAT_R32G32_SFLOAT
   attr[1]\location=1 : attr[1]\format=#VK_FORMAT_R32G32_SFLOAT : attr[1]\offset=8
   vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind

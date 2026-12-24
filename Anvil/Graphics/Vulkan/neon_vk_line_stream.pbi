@@ -129,9 +129,9 @@ Procedure.i nvcLineStreamCreate()
     ProcedureReturn rc
   EndIf
 
-  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName = "main"
   stages[0]\stage = #VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module = vs
-  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName = "main"
   stages[1]\stage = #VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module = fs
   cbinding[0]\binding=0 : cbinding[0]\stride=16 : cbinding[0]\inputRate=#VK_VERTEX_INPUT_RATE_VERTEX
   cbinding[1]\binding=1 : cbinding[1]\stride=32 : cbinding[1]\inputRate=#VK_VERTEX_INPUT_RATE_INSTANCE

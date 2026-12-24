@@ -194,6 +194,7 @@ Global Dim avkIvInFlight.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvType.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvFormat.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvSwizzle.l[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvAspect.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 
 ; Samplers are target-neutral Vulkan state. The V3D backend will translate
 ; these values into its sampler-state record when the combined-image
@@ -253,9 +254,9 @@ Global Dim avkPipeKind.i[#ANVIL_VK_MAX_PIPELINES + 1] ; 0 graphics, 1 compute
 ; A pipeline owns the complete layout compatibility signature it was created
 ; against. It does not chase a pipeline-layout slot that may be destroyed and
 ; reused before an already-created pipeline is submitted.
-Global Dim avkPipePushKey.i[(#ANVIL_VK_MAX_PIPELINES + 1) * 2]
-Global Dim avkPipeSetCount.i[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeSchema.i[(#ANVIL_VK_MAX_PIPELINES + 1) * #ANVIL_VK_MAX_BOUND_SETS]
+Global Dim avkPipePushKey.i[((#ANVIL_VK_MAX_PIPELINES+#ANVIL_VK_GRAPHICS_PIPELINES) + 1) * 2]
+Global Dim avkPipeSetCount.i[(#ANVIL_VK_MAX_PIPELINES+#ANVIL_VK_GRAPHICS_PIPELINES) + 1]
+Global Dim avkPipeSchema.i[((#ANVIL_VK_MAX_PIPELINES+#ANVIL_VK_GRAPHICS_PIPELINES) + 1) * #ANVIL_VK_MAX_BOUND_SETS]
 Global Dim avkPipeSubpass.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeRp.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1338,8 +1339,8 @@ Procedure.i AnvilVkShaderModuleCreate(device.i, *code, bytes.i, *out)
   If rc < 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateShaderModule was not given a whole SPIR-V module in this machine's byte order.")
   EndIf
-  If rc & (1 << #SpvExecutionModelGLCompute)
-    If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0
+  If (rc & (1 << #SpvExecutionModelGLCompute)) Or avkGeneralGraphics()
+    If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0 And avkGeneralGraphics() = 0
       ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateShaderModule was given a compute shader, and this device has no compute queue.")
     EndIf
     s = #ANVIL_VK_MAX_SHADER_MODULES
@@ -2035,7 +2036,10 @@ Procedure.i avkCreatePreservingAttachments(device.i, renderPass.i, *out)
   ProcedureReturn avkRenderPassCreateAttachments(device,count,@desc[0],@sub,*out)
 EndProcedure
 
+Declare.i avkGeneralContinuation(device.i, renderPass.i, *out)
+Declare.i avkGeneralTargetPitch(device.i, renderPass.i, framebuffer.i, width.i, height.i)
 Procedure.i AnvilVkRenderPassContinuationCreate(device.i, renderPass.i, *out)
+  If avkGeneralGraphics() : ProcedureReturn avkGeneralContinuation(device, renderPass, *out) : EndIf
   Define rc.i=avkCreatePreservingAttachments(device,renderPass,*out)
   If rc=#VK_SUCCESS
     avkRenderPassSignatureCopy(@avkRpSignature[avkRpSlot(PeekI(*out))],@avkRpSignature[avkRpSlot(renderPass)])
@@ -2347,6 +2351,11 @@ EndProcedure
 Procedure.i AnvilVkFramebufferTargetCheck(device.i, renderPass.i, framebuffer.i, width.i, height.i, pitch.i)
   Define d.i, rp.i, fb.i, iv.i, img.i, mem.i
   If width < 1 Or height < 1 Or pitch < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  If avkGeneralGraphics()
+    d = avkGeneralTargetPitch(device, renderPass, framebuffer, width, height)
+    If d < 0 : ProcedureReturn d : EndIf : If d <> pitch : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   d = avkDevSlot(device) : rp = avkRpSlot(renderPass) : fb = avkFbSlot(framebuffer)
   If d = 0 Or rp = 0 Or fb = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkFbSignature[fb]\colorTargetCount<>1 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
@@ -2382,6 +2391,7 @@ EndProcedure
 ; reuse the complete target preflight. No output is guessed from width.
 Procedure.i AnvilVkFramebufferTargetPitch(device.i, renderPass.i, framebuffer.i, width.i, height.i)
   Define fb.i, iv.i, img.i, pitch.i, rc.i
+  If avkGeneralGraphics() : ProcedureReturn avkGeneralTargetPitch(device, renderPass, framebuffer, width, height) : EndIf
   fb = avkFbSlot(framebuffer)
   If fb = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   iv = avkIvSlot(avkFbViewHandle[fb])
@@ -3348,6 +3358,9 @@ EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_compute.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_image_general.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_graphics.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_graphics_run.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_picture.pbi"
 
 Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   Define d.i
@@ -4256,6 +4269,7 @@ Procedure avkCmdBindSets(commandBuffer.i,bindPoint.i,layout.i,firstSet.i,count.i
       avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A dynamic offset is not a multiple of the device's buffer offset alignment.") : ProcedureReturn
     EndIf
   Next
+  If bindPoint=#VK_PIPELINE_BIND_POINT_GRAPHICS : avkGsSaved[c]=0 : EndIf
   need=0
   For n=0 To #ANVIL_VK_MAX_BOUND_SETS-1
     bound=avkBoundSetSlot(c,bindPoint,n)
@@ -4324,6 +4338,7 @@ Procedure AnvilVkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offse
       ProcedureReturn
     EndIf
   Next
+  avkGsSaved[c]=0
   byteIndex = 0
   While byteIndex < size
     wordIndex = (offset + byteIndex) / 4

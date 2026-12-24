@@ -1434,9 +1434,9 @@ Procedure.i nvcCreateDrawPipelineBlend(fsBytes.i, topology.i, *pipeline, blendEn
     ProcedureReturn rc
   EndIf
 
-  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName = "main"
   stages[0]\stage = #VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module = vs
-  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName = "main"
   stages[1]\stage = #VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module = fs
   bind\binding = 0 : bind\stride = #NEON_VK_CHROME_VERTEX_BYTES : bind\inputRate = #VK_VERTEX_INPUT_RATE_VERTEX
   attrs[0]\location = 0 : attrs[0]\binding = 0 : attrs[0]\format = #VK_FORMAT_R32G32_SFLOAT

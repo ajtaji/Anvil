@@ -134,6 +134,8 @@ Procedure.i avkExecuteQuery(op.i,d.i)
     Case #ANVIL_VK_OP_RESET_QUERIES
       For i=0 To *q\count-1 : PokeI(row+i*16,0) : PokeI(row+i*16+8,0) : Next
     Case #ANVIL_VK_OP_BEGIN_QUERY
+      ; Inside a general render pass its job has begun the query already.
+      If *q\inPass And op = avkFlightNextOp And avkGeneralGraphics() : ProcedureReturn #VK_SUCCESS : EndIf
       ; The reset row is zero. DMA owns cache maintenance for the counter line.
       avkFlightBackendAttempted=1
       If avkBackendSubmitBufferCopy(row,avkQueryCounterAddress(s,*q\first),4)<>#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf

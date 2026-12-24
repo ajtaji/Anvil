@@ -1250,10 +1250,10 @@ Procedure.i vvpSamplePass(phys.i, dev.i, queue.i, cmd.i, fence.i, *si.VkSubmitIn
   EndIf
 
   If status = #VVP_OK
-    stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+    stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName = "main"
     stages[0]\stage = #VK_SHADER_STAGE_VERTEX_BIT
     stages[0]\module = vs
-    stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+    stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName = "main"
     stages[1]\stage = #VK_SHADER_STAGE_FRAGMENT_BIT
     stages[1]\module = fs
     bind\binding = 0 : bind\stride = #VVP_STRIDE_ALL : bind\inputRate = #VK_VERTEX_INPUT_RATE_VERTEX

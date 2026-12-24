@@ -106,6 +106,23 @@ def encode(fmt: int, color) -> bytes:
     return word.to_bytes(FORMATS[fmt][1], "little")
 
 
+def beside(fmt: int, got: bytes, color) -> bool:
+    """Is every code one of the two next to the exact value? Vulkan asks for no more of a drawn color."""
+    word, shift = int.from_bytes(got, "little"), 0
+    parts = FORMATS[fmt][2]
+    for lane in ORDER.get(fmt, range(len(parts))):
+        (code, bits), value = parts[lane], min(max(color[lane], -1.0 if parts[lane][0] == "s" else 0.0), 1.0)
+        raw, shift = (word >> shift) & ((1 << bits) - 1), shift + bits
+        if code == "g":
+            value = value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+        if code == "s":
+            raw, bits = raw - (1 << bits) if raw >> (bits - 1) else raw, bits - 1
+        # A hundredth for the half floats or bytes a color goes through on its way.
+        if code not in "ugs" or abs(raw - value * ((1 << bits) - 1)) > 1.07:
+            return False
+    return True
+
+
 def sampled(fmt: int, texel: bytes) -> list[float]:
     """The value the texture unit returns for one texel."""
     value = decode(fmt, texel)
@@ -230,10 +247,11 @@ def validate(data: bytes) -> list[str]:
                         expect(low - TARGET <= got[c] <= high + TARGET, r, fmt, f"({x},{y}) component {c}: {got[c]} for {low:.2f}..{high:.2f}")
                 elif r.tag == PACKED:
                     if 3 <= x < 35 and 1 <= y < 19:
-                        want = encode(fmt, struct.unpack("<4f", floats.texel(1 + (34 - x), 2 + (18 - y))))
+                        color, drawn = struct.unpack("<4f", floats.texel(1 + (34 - x), 2 + (18 - y))), True
                     else:
-                        want = encode(fmt, CLEAR_COLOR)
-                    expect(got == want, r, fmt, f"({x},{y}) {got.hex()} for {want.hex()}")
+                        color, drawn = CLEAR_COLOR, False
+                    want = encode(fmt, color)
+                    expect(got == want or drawn and beside(fmt, got, color), r, fmt, f"({x},{y}) {got.hex()} for {want.hex()}")
     names = {FEATURES: "features", RAW: "raw", NEAREST: "nearest", LINEAR: "linear", CLEAR: "clear", DRAW: "draw", PACKED: "blit into", REFUSED: "linear refused", MIP: "mip", FILTERED: "filtered draw"}
     for fmt, (name, _, _, filtered, target) in FORMATS.items():
         tags = [FEATURES, RAW, NEAREST, CLEAR, DRAW, MIP] + ([LINEAR, FILTERED] if filtered else [REFUSED]) + ([PACKED] if target else [])

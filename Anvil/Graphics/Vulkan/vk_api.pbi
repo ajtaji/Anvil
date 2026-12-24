@@ -896,6 +896,13 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
     If *inherit\sType<>#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If *inherit\pNext Or *inherit\occlusionQueryEnable Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If *pBeginInfo\flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
+      If avkGeneralGraphics()
+        c = avkPassOf(*inherit\renderPass) : If c = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        If avkU32(@*inherit\subpass) >= avkPasses[c]\subs : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        rc = AnvilVkCommandBufferBegin(commandBuffer, *pBeginInfo\flags) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+        c = avkHandleRecord[id] : avkCbRpActive[c] = 1 : avkCbRpHandle[c] = *inherit\renderPass : avkCbSubNow[c] = avkU32(@*inherit\subpass)
+        ProcedureReturn #VK_SUCCESS
+      EndIf
       Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkHandlePool[id]]
       If rp=0 Or avkRpDev[rp]<>d Or (*inherit\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
       If *inherit\framebuffer And (fb=0 Or avkFbDev[fb]<>d Or avkRenderPassSignatureEqual(@avkFbSignature[fb],@avkRpSignature[rp])=0)
@@ -2000,6 +2007,7 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a VkRenderPassCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no render pass was created.")
   EndIf
+  If avkGeneralGraphics() : ProcedureReturn avkGeneralPassCreate(device, *pCreateInfo, *pRenderPass) : EndIf
   PokeI(*pRenderPass,0)
   Define count.i=avkU32(@*pCreateInfo\subpassCount),deps.i=avkU32(@*pCreateInfo\dependencyCount)
   Define *first.VkSubpassDescription=*pCreateInfo\pSubpasses,*sub.VkSubpassDescription,*dep.VkSubpassDependency
@@ -2042,6 +2050,7 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
 EndProcedure
 
 Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
+  If avkGeneralGraphics() : avkGeneralPassDestroy(device, renderPass) : ProcedureReturn : EndIf
   If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
     ProcedureReturn
   EndIf
@@ -2049,10 +2058,12 @@ Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
 EndProcedure
 
 Procedure vkCmdResolveImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageResolve)
+  If avkGeneralGraphics() : Define c.i = avkRecording(commandBuffer, 0) : If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, 0, 1) : EndIf : ProcedureReturn : EndIf
   avkRecordColorTransfer(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,1)
 EndProcedure
 
 Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageBlit,filter.i)
+  If avkGeneralGraphics() : Define c.i = avkRecording(commandBuffer, 0) : If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, filter, 0) : EndIf : ProcedureReturn : EndIf
   AnvilVkCmdBlitImage(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,filter)
 EndProcedure
 
@@ -2126,6 +2137,7 @@ Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachment
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires nonempty attachment and rectangle arrays.")
     ProcedureReturn
   EndIf
+  If avkGeneralGraphics() : avkGeneralClearAttachments(commandBuffer, attachmentCount, *pAttachments, rectCount, *pRects) : ProcedureReturn : EndIf
   For a=0 To attachmentCount-1
     For i=0 To rectCount-1
       AnvilVkCmdClearAttachments(commandBuffer, *pAttachments + a*SizeOf(VkClearAttachment), *pRects + i*SizeOf(VkClearRect))
@@ -2143,6 +2155,7 @@ Procedure vkGetRenderAreaGranularity(device.i, renderPass.i, *pGranularity.VkExt
     avkFault(#ANVIL_VK_ERR_ARGS, "vkGetRenderAreaGranularity needs a writable VkExtent2D output (Anvil code -20001, null pGranularity).")
     ProcedureReturn
   EndIf
+  If avkGeneralGraphics() : If avkPassOf(renderPass) : avkBackendRenderAreaGranularity(*pGranularity) : EndIf : ProcedureReturn : EndIf
   d = avkDevSlot(device)
   rp = avkRpSlot(renderPass)
   If d = 0 Or rp = 0
@@ -2181,7 +2194,7 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[img]-layer : EndIf
   If levels=#VK_REMAINING_MIP_LEVELS : levels=avkImgLevels[img]-baseMip : EndIf
   rc = avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers,baseMip,levels)
-  If rc = #VK_SUCCESS : avkIvSwizzle[avkIvSlot(PeekI(*pView))] = swizzle : EndIf
+  If rc = #VK_SUCCESS : avkIvSwizzle[avkIvSlot(PeekI(*pView))] = swizzle : avkIvAspect[avkIvSlot(PeekI(*pView))] = aspects : EndIf
   ProcedureReturn rc
 EndProcedure
 
@@ -2203,6 +2216,7 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was given a VkFramebufferCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no framebuffer was created.")
   EndIf
+  If avkGeneralGraphics() : ProcedureReturn avkGeneralFrameCreate(device, *pCreateInfo, *pFramebuffer) : EndIf
   Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i, resolve.i
   If rp=0 Or (count And *pCreateInfo\pAttachments=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkRpSignature[rp]\colorTargetCount>1
@@ -2221,6 +2235,7 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
 EndProcedure
 
 Procedure vkDestroyFramebuffer(device.i, framebuffer.i, *pAllocator)
+  If avkGeneralGraphics() : avkGeneralFrameDestroy(device, framebuffer) : ProcedureReturn : EndIf
   If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
     ProcedureReturn
   EndIf
@@ -2296,7 +2311,11 @@ Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount
   createInfoBase = *pCreateInfos
   i = 0
   While i < createInfoCount
-    rc = AnvilVkGraphicsPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
+    If avkGeneralGraphics()
+      rc = avkGeneralPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
+    Else
+      rc = AnvilVkGraphicsPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
+    EndIf
     If rc <> #VK_SUCCESS And firstError = #VK_SUCCESS : firstError = rc : EndIf
     i = i + 1
   Wend
@@ -2328,6 +2347,7 @@ Procedure vkDestroyPipeline(device.i, pipeline.i, *pAllocator)
   If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
     ProcedureReturn
   EndIf
+  If avkGpOf(pipeline) : avkGeneralPipelineDestroy(device, pipeline) : ProcedureReturn : EndIf
   AnvilVkPipelineDestroy(device, pipeline)
 EndProcedure
 
@@ -2353,6 +2373,7 @@ Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBe
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown subpass contents.")
     ProcedureReturn
   EndIf
+  If avkGeneralGraphics() : avkGeneralBegin(commandBuffer, *pRenderPassBegin) : avkCbSecondaryContents[c] = Bool(contents = #VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS) : ProcedureReturn : EndIf
   AnvilVkCmdBeginRenderPass(commandBuffer, *pRenderPassBegin\renderPass, *pRenderPassBegin\framebuffer, @*pRenderPassBegin\renderArea, *pRenderPassBegin\clearValueCount & $FFFFFFFF, *pRenderPassBegin\pClearValues)
   If avkCmdState[c]=#ANVIL_VK_CB_RECORDING : avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS) : EndIf
 EndProcedure
@@ -2362,6 +2383,7 @@ Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)
     AnvilVkCmdBindComputePipeline(commandBuffer, pipeline)
     ProcedureReturn
   EndIf
+  If avkGeneralGraphics() : Define c.i = avkRecording(commandBuffer, -1) : If c : avkGeneralBind(c, pipeline) : EndIf : ProcedureReturn : EndIf
   AnvilVkCmdBindPipeline(commandBuffer, pipelineBindPoint, pipeline)
 EndProcedure
 
@@ -2407,6 +2429,9 @@ Procedure avkRecordDepthBiasBits(commandBuffer.i,constantBits.i,clampBits.i,slop
 EndProcedure
 
 Procedure vkCmdSetDepthBias(commandBuffer.i,depthBiasConstantFactor.f,depthBiasClamp.f,depthBiasSlopeFactor.f)
+  Define Dim bias.l[3]
+  bias[0]=PeekL(@depthBiasConstantFactor) : bias[1]=PeekL(@depthBiasClamp) : bias[2]=PeekL(@depthBiasSlopeFactor)
+  If avkGeneralGraphics() : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\bias), @bias[0], 3) : ProcedureReturn : EndIf
   avkRecordDepthBiasBits(commandBuffer,PeekL(@depthBiasConstantFactor),PeekL(@depthBiasClamp),PeekL(@depthBiasSlopeFactor))
 EndProcedure
 
@@ -2425,6 +2450,7 @@ Procedure vkCmdSetDepthBounds(commandBuffer.i,minDepthBounds.f,maxDepthBounds.f)
 EndProcedure
 
 Procedure avkRecordStencilValue(commandBuffer.i,faceMask.i,state.i,value.i)
+  If avkGeneralGraphics() : avkGeneralStencil(commandBuffer, faceMask, state - #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, value) : ProcedureReturn : EndIf
   Define c.i=avkCmdSlot(commandBuffer),face.i
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"Dynamic stencil requires a live command buffer.") : ProcedureReturn : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Dynamic stencil requires a recording command buffer.") : ProcedureReturn : EndIf
@@ -2454,6 +2480,7 @@ Procedure vkCmdSetStencilReference(commandBuffer.i,faceMask.i,reference.i)
 EndProcedure
 
 Procedure vkCmdSetBlendConstants(commandBuffer.i,*blendConstants)
+  If avkGeneralGraphics() : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\constants), *blendConstants, 4) : ProcedureReturn : EndIf
   Define c.i=avkCmdSlot(commandBuffer)
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetBlendConstants requires a live command buffer.") : ProcedureReturn : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Blend constants require a recording command buffer.") : ProcedureReturn : EndIf
@@ -2464,6 +2491,7 @@ Procedure vkCmdSetBlendConstants(commandBuffer.i,*blendConstants)
 EndProcedure
 
 Procedure vkCmdSetLineWidth(commandBuffer.i, lineWidth.f)
+  If avkGeneralGraphics() : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\lineWidth), @lineWidth, 1) : ProcedureReturn : EndIf
   Define c.i=avkCmdSlot(commandBuffer)
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetLineWidth requires a live command buffer.") : ProcedureReturn : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdSetLineWidth requires a recording command buffer.") : ProcedureReturn : EndIf
@@ -2472,10 +2500,12 @@ Procedure vkCmdSetLineWidth(commandBuffer.i, lineWidth.f)
 EndProcedure
 
 Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *pViewports.VkViewport)
+  If avkGeneralGraphics() : If firstViewport = 0 And viewportCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\viewport), *pViewports, 6) : EndIf : ProcedureReturn : EndIf
   AnvilVkCmdSetViewport(commandBuffer, firstViewport, viewportCount, *pViewports)
 EndProcedure
 
 Procedure vkCmdSetScissor(commandBuffer.i, firstScissor.i, scissorCount.i, *pScissors.VkRect2D)
+  If avkGeneralGraphics() : If firstScissor = 0 And scissorCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\scissor), *pScissors, 4) : EndIf : ProcedureReturn : EndIf
   AnvilVkCmdSetScissor(commandBuffer, firstScissor, scissorCount, *pScissors)
 EndProcedure
 
@@ -2491,6 +2521,7 @@ Procedure vkCmdBindVertexBuffers(commandBuffer.i, firstBinding.i, bindingCount.i
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given a null pBuffers or pOffsets (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
   EndIf
+  If avkGeneralGraphics() : avkGeneralVertexBuffers(commandBuffer, firstBinding, bindingCount, *pBuffers, *pOffsets) : ProcedureReturn : EndIf
   If bindingCount < 1 Or firstBinding < 0 Or firstBinding >= #ANVIL_VK_VERTEX_BINDING_SLOTS Or bindingCount > #ANVIL_VK_VERTEX_BINDING_SLOTS-firstBinding
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The vertex binding range exceeds the device limit.")
     ProcedureReturn
@@ -2505,6 +2536,7 @@ Procedure vkCmdBindVertexBuffers(commandBuffer.i, firstBinding.i, bindingCount.i
 EndProcedure
 
 Procedure vkCmdBindIndexBuffer(commandBuffer.i, buffer.i, offset.i, indexType.i)
+  If avkGeneralGraphics() : avkGeneralIndexBuffer(commandBuffer, buffer, offset, indexType) : ProcedureReturn : EndIf
   AnvilVkCmdBindIndexBuffer(commandBuffer, buffer, offset, indexType)
 EndProcedure
 
@@ -2513,22 +2545,27 @@ Procedure vkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offset.i, 
 EndProcedure
 
 Procedure vkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
+  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 0, vertexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstVertex & $FFFFFFFF, 0, firstInstance & $FFFFFFFF, 0, 0, 1, 0) : ProcedureReturn : EndIf
   AnvilVkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance)
 EndProcedure
 
 Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.l, firstInstance.i)
+  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 1, indexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstIndex & $FFFFFFFF, vertexOffset, firstInstance & $FFFFFFFF, 0, 0, 1, 0) : ProcedureReturn : EndIf
   AnvilVkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)
 EndProcedure
 
 Procedure vkCmdDrawIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
+  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 0, 0, 0, 0, 0, 0, buffer, offset, drawCount & $FFFFFFFF, stride & $FFFFFFFF) : ProcedureReturn : EndIf
   avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,0)
 EndProcedure
 
 Procedure vkCmdDrawIndexedIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
+  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 1, 0, 0, 0, 0, 0, buffer, offset, drawCount & $FFFFFFFF, stride & $FFFFFFFF) : ProcedureReturn : EndIf
   avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,1)
 EndProcedure
 
 Procedure vkCmdNextSubpass(commandBuffer.i, contents.i)
+  If avkGeneralGraphics() : avkGeneralNext(commandBuffer, contents) : ProcedureReturn : EndIf
   Define c.i=avkCmdSlot(commandBuffer),rp.i
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdNextSubpass requires a live command buffer.") : ProcedureReturn : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY Or avkCbRpActive[c]=0
@@ -2550,5 +2587,6 @@ Procedure vkCmdNextSubpass(commandBuffer.i, contents.i)
 EndProcedure
 
 Procedure vkCmdEndRenderPass(commandBuffer.i)
+  If avkGeneralGraphics() : avkGeneralEnd(commandBuffer) : ProcedureReturn : EndIf
   AnvilVkCmdEndRenderPass(commandBuffer)
 EndProcedure

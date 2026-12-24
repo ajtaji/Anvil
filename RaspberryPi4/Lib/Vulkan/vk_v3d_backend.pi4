@@ -217,7 +217,7 @@ EndProcedure
 
 Procedure.i avkBackendMoreCaps()
   CompilerIf #PMF_CHIP = 2711
-    ProcedureReturn #ANVIL_VK_MORE_GENERAL_IMAGES
+    ProcedureReturn #ANVIL_VK_MORE_GENERAL_IMAGES | #ANVIL_VK_MORE_GENERAL_GRAPHICS
   CompilerElse
     ProcedureReturn 0
   CompilerEndIf
@@ -2581,10 +2581,19 @@ Global Dim avkV3dProf.i[8]
 ; draw arena given back. Off by default: a caller opts in.
 Global avkV3dAsync.i, avkV3dPend.i, avkV3dPendArena.i, avkV3dPendDraws.i, avkV3dPendLive.i, avkV3dPendRc.i
 Global avkV3dPOldBase.i, avkV3dPOldW.i, avkV3dPOldH.i, avkV3dPOldPitch.i, avkV3dPOldBytes.i, avkV3dPOldFormat.i, avkV3dPOldRot.i
-Global avkV3dAsyncJobs.i
+Global avkV3dAsyncJobs.i, avkV3dPassBusy.i                  ; Busy: a pass of vk_v3d_graphics.pi4 renders
+Declare.i avkV3dPassDone()
+Declare.i avkV3dPassFinish()
 
 Procedure.i avkBackendPoll()
   Define r.i, endRc.i, restoreRc.i
+  If avkV3dPassBusy
+    r = avkV3dPassDone() : If r = 0 : ProcedureReturn 0 : EndIf
+    avkV3dAsyncJobs = avkV3dAsyncJobs + 1
+    If r < 0 : avkV3dPassBusy = 0 : avkV3dNative = #V3D_ERR_MMU_FAULT : ProcedureReturn -1 : EndIf
+    If avkV3dPassFinish() = #ANVIL_VK_JOB_DONE : ProcedureReturn 1 : EndIf
+    ProcedureReturn -1
+  EndIf
   If avkV3dPend = 0
     ProcedureReturn 1
   EndIf
@@ -3158,4 +3167,5 @@ EndProcedure
 
 ; A previously pushed flag controls the address trigger when requested.
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_compute.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_graphics.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_blit.pi4"

@@ -124,6 +124,8 @@ EndStructure
 #ANVIL_VK_OP_RESOLVE_ATTACHMENT = 25
 #ANVIL_VK_OP_MIP_TRANSFER = 26
 #ANVIL_VK_OP_IMAGE_WORK = 27
+; Of a general render pass (vk_graphics.pbi), one after the other in the stream.
+#ANVIL_VK_OP_PASS = 28 : #ANVIL_VK_OP_NEXT = 29 : #ANVIL_VK_OP_DRAW = 30 : #ANVIL_VK_OP_CLEAR_RECT = 31 : #ANVIL_VK_OP_PASS_END = 32
 Global Dim avkCbQueryPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryIndex.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryInPass.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -185,7 +187,7 @@ Global Dim avkOpCopyGroup.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpUpdate.i[#ANVIL_VK_MAX_OPS + 1]
 ; A copy or fill by the driver's own compute shader, in blocks of 1 << shift bytes.
 Structure AnvilVkImageWork Align #PB_Structure_AlignC
-  mode.i : shift.i
+  mode.i : shift.i : aspect.i                                        ; aspect: 1 the depth, 2 the stencil of a D24S8 texel
   source.i : target.i : buffer.i
   sourceLevel.i : targetLevel.i
   to.i[3] : from.i[3] : size.i[3]                                    ; column, row, layer or slice
@@ -250,15 +252,6 @@ Global Dim avkCbPipe.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputePipe.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 #ANVIL_VK_MAX_DYNAMIC = 16                    ; dynamic offsets of one set
 #ANVIL_VK_PUSH_WORDS = 32                     ; maxPushConstantsSize in words
-Structure AnvilVkRecordedCompute Align #PB_Structure_AlignC
-  pipeline.i
-  indirect.i
-  indirectOffset.i
-  groups.i[3]
-  sets.i[#ANVIL_VK_MAX_BOUND_SETS]                                  ; 0 where the shader reads none
-  dynamic.l[#ANVIL_VK_MAX_BOUND_SETS * #ANVIL_VK_MAX_DYNAMIC]
-  push.l[#ANVIL_VK_PUSH_WORDS]
-EndStructure
 Global Dim avkDispatch.AnvilVkRecordedCompute[#ANVIL_VK_MAX_OPS+1]
 ; ONE BOUND BUFFER PER BINDING. vkCmdBindVertexBuffers names a first
 ; binding and a count, so the state it sets is per binding and cannot be
@@ -659,6 +652,15 @@ Declare.i avkDispatchCheck(d.i, op.i, *bytes)
 Declare.i avkFlightImageWork(d.i, op.i)
 Declare.i avkWorkCheck(d.i, op.i, *bytes)
 Declare avkWorkRefs(op.i, delta.i)
+Declare.i avkFlightPass(d.i, op.i, *more)
+Declare.i avkPassCheck(d.i, op.i, *bytes)
+Declare avkGraphicsRefs(op.i, delta.i)
+Declare.i avkFlightPicture(d.i, op.i)
+Declare.i avkPictureCheck(d.i, op.i, *bytes)
+Declare avkGraphicsOpFree(op.i)
+Declare avkGraphicsOpCopy(into.i, from.i)
+Declare avkGraphicsReset(c.i)
+Declare.i avkGeneralGraphics()
 Declare avkCopyRecordedData(*dst,*src,bytes.i)
 
 Procedure.i avkRefIndex(c.i, k.i)
@@ -705,6 +707,7 @@ Procedure avkOpsRelease(c.i)
   While o <> 0
     n = avkOpNext[o]
     avkOpLive[o] = 0
+    If avkOpKind[o] = #ANVIL_VK_OP_PASS Or avkOpKind[o] = #ANVIL_VK_OP_DRAW : avkGraphicsOpFree(o) : EndIf
     If avkOpUpdate[o] : avkHostFree(avkOpUpdate[o]) : avkOpUpdate[o] = 0 : EndIf
     avkOpNext[o] = 0
     avkOpKind[o] = #ANVIL_VK_OP_NONE
@@ -1994,6 +1997,7 @@ EndProcedure
 ; a new piece of per-buffer state cannot be forgotten by one of them.
 Procedure avkResetRecordingBindings(c.i)
   Define k.i
+  If avkGeneralGraphics() : avkGraphicsReset(c) : EndIf
   avkCbPipe[c] = 0
   avkCbComputePipe[c] = 0
   k = 0
@@ -3050,6 +3054,10 @@ Procedure.i avkFlightAdvance()
       Case #ANVIL_VK_OP_IMAGE_WORK
         job = avkFlightImageWork(avkPoolDev[avkCmdPool[avkFlightCb]], op)
         If job < 0 : ProcedureReturn job : EndIf
+      Case #ANVIL_VK_OP_PASS
+        job = avkFlightPass(avkPoolDev[avkCmdPool[avkFlightCb]], op, @more)
+      Case #ANVIL_VK_OP_NEXT, #ANVIL_VK_OP_DRAW, #ANVIL_VK_OP_CLEAR_RECT, #ANVIL_VK_OP_PASS_END
+        job = #ANVIL_VK_JOB_DONE                              ; the pass has done them
       Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES,#ANVIL_VK_OP_BEGIN_QUERY,#ANVIL_VK_OP_END_QUERY
         job=avkExecuteQuery(op,avkPoolDev[avkCmdPool[avkFlightCb]])
         If job=#VK_NOT_READY
@@ -3082,7 +3090,8 @@ Procedure.i avkFlightAdvance()
     If avkOpKind[op]<>#ANVIL_VK_OP_BARRIER And avkOpKind[op]<>#ANVIL_VK_OP_BUFFER_BARRIER And avkOpKind[op]<>#ANVIL_VK_OP_MEMORY_BARRIER : avkFlightRan=1 : EndIf
     If job=#ANVIL_VK_JOB_PENDING : ProcedureReturn #VK_SUCCESS : EndIf
     If job<>#ANVIL_VK_JOB_DONE
-      avkFlightBackendAttempted=1 : avkFlightComplete(0)
+      avkFlightBackendAttempted=1 : slot=Bool(avkFaultCode=#VK_ERROR_DEVICE_LOST) : avkFlightComplete(0)
+      If slot : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf              ; the reason is told already
       ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST,"The graphics backend failed during a queued operation.")
     EndIf
   Wend
@@ -3371,6 +3380,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       bufferCopies = bufferCopies + 1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_DISPATCH
       job = avkDispatchCheck(d, o, @dispatchBytes)
+      If job <> #VK_SUCCESS : ProcedureReturn job : EndIf
+      If blitBytes < dispatchBytes : blitBytes = dispatchBytes : EndIf
+    ElseIf avkOpKind[o] = #ANVIL_VK_OP_PASS
+      job = avkPassCheck(d, o, @dispatchBytes)
       If job <> #VK_SUCCESS : ProcedureReturn job : EndIf
       If blitBytes < dispatchBytes : blitBytes = dispatchBytes : EndIf
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_IMAGE_WORK

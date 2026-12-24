@@ -19,6 +19,9 @@ Structure VscStageKey Align #PB_Structure_AlignC
   samples.l               ; 1 or 4
   alphaCover.l            ; alpha to coverage
   flatDepth.l             ; the program itself brings the depth into the viewport's range
+  first.l                 ; fragment: the attachment location 0 stands for
+  active.l                ; vertex: 1 + a location that has to be read by a program that reads instance or vertex numbers
+  blueFirst.l             ; vertex: attributes with blue where red goes, a bit a location
 EndStructure
 Global vscKey.VscStageKey
 Global vscOutputWords.i                          ; words a vertex program hands on
@@ -105,7 +108,7 @@ Procedure vscVertexEnd()
 EndProcedure
 
 Procedure vscFragmentEnd()
-  Protected out.i=vscPoolGet(136),at.i=out+128,k.i,j.i,n.i,v.i,i.i,*d.VscIns
+  Protected out.i=vscPoolGet(136),at.i=out+128,k.i,j.i,n.i,v.i,i.i,from.i,*d.VscIns
   If vscErr<>0 : ProcedureReturn : EndIf
   For k=0 To 135 : vscPSet(out+k,0) : Next
   vscTakeOutputs(out,at) : vscCur=vscExit
@@ -120,12 +123,13 @@ Procedure vscFragmentEnd()
   If v=0 And vscKey\flatDepth : v=vscDepthHere() : EndIf
   If v : vscEmit(#VSC_TLBZ,1,v,0,0,0,0,0) : EndIf
   For k=0 To 7
-    If (vscKey\targets&(1<<k))=0 : Continue : EndIf
-    n=0 : For j=0 To 3 : If vscP(out+k*4+j) : n=j+1 : EndIf : Next
+    If (vscKey\targets&(1<<k))=0 Or k<vscKey\first : Continue : EndIf
+    from=out+(k-vscKey\first)*4
+    n=0 : For j=0 To 3 : If vscP(from+j) : n=j+1 : EndIf : Next
     If n=0 : Continue : EndIf
     i=vscRaw(#VSC_TLBC,4,k,0,0) : If i=0 : ProcedureReturn : EndIf
     *d=vscInsAt(i)
-    For j=0 To 3 : v=vscP(out+k*4+j) : If v=0 : v=vscC(Bool(j=3 And (vscKey\raw&(1<<k))=0)*#VSC_ONE) : EndIf : vscPSet(*d\o+j,v) : Next
+    For j=0 To 3 : v=vscP(from+j) : If v=0 : v=vscC(Bool(j=3 And (vscKey\raw&(1<<k))=0)*#VSC_ONE) : EndIf : vscPSet(*d\o+j,v) : Next
     vscAppend(i,vscExit)
   Next
 EndProcedure

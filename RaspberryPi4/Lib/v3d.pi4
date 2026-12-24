@@ -5255,6 +5255,7 @@ EndProcedure
 #V3D_PKT_DEPTH_OFFSET          = 106
 #V3D_PKT_COLOR_WRITE_MASKS     = 87   ; :705
 #V3D_PKT_ZERO_ALL_CENTROID     = 88   ; :709
+#V3D_PKT_CENTROID_FLAGS        = 89   ; the set-a-mask form of 88
 #V3D_PKT_SAMPLE_STATE          = 91   ; :718
 #V3D_PKT_OCCLUSION_QUERY_CTR   = 92   ; :723
 #V3D_PKT_CFG_BITS              = 96   ; :732

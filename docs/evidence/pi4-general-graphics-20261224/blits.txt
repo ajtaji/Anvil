@@ -1,0 +1,15 @@
+scenes 0 to 59
+  60 scenes
+PASS blits
+scenes 60 to 119
+  60 scenes
+PASS blits
+scenes 120 to 179
+  60 scenes
+PASS blits
+scenes 180 to 239
+  60 scenes
+PASS blits
+scenes 240 to 299
+  60 scenes
+PASS blits

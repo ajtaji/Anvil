@@ -8,34 +8,46 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const uint SOURCE = 0;   // 0 words, 1 an image, 2 the value
 layout(constant_id = 1) const uint TARGET = 0;   // 0 words, 1 an image
 layout(constant_id = 2) const uint SHIFT = 2;    // a texel has 1 << SHIFT bytes
+layout(constant_id = 3) const uint ASPECT = 0;   // of a texel with stencil below and depth above: 1 only the depth, 2 only the stencil
 layout(binding = 0) writeonly uniform uimage2DArray targetImage;
 layout(binding = 1) uniform usampler2DArray sourceImage;
 layout(std430, binding = 2) readonly buffer Source { uint sourceWord[]; };
 layout(std430, binding = 3) buffer Target { uint targetWord[]; };
+layout(binding = 4) uniform usampler2DArray targetBefore;
 layout(push_constant) uniform P {
   uvec4 to, from, size;                          // texel, texel, layer
   uvec4 toRows, fromRows;                        // first byte, bytes from row to row, from layer to layer
   uvec4 value;
 } p;
 
-uint place(uvec4 rows, uvec3 i) { return rows.x + i.z * rows.z + i.y * rows.y + (i.x << SHIFT); }
+const uint STEP = ASPECT == 2u ? 0u : SHIFT;     // the same for the words: a stencil alone is a byte
+
+uint place(uvec4 rows, uvec3 i) { return rows.x + i.z * rows.z + i.y * rows.y + (i.x << STEP); }
 
 void main() {
   uvec3 i = gl_GlobalInvocationID;
   if (any(greaterThanEqual(i, p.size.xyz))) return;
-  uint mask = (1u << ((8u << SHIFT) & 31u)) - 1u;          // for texels smaller than a word
+  uint mask = (1u << ((8u << STEP) & 31u)) - 1u;          // for texels smaller than a word
   uvec4 v = p.value;
   if (SOURCE == 0u) {
     uint at = place(p.fromRows, i), w = at >> 2;
     v.x = sourceWord[w];
-    if (SHIFT < 2u) v.x = (v.x >> ((at & 3u) * 8u)) & mask;
+    if (STEP < 2u) v.x = (v.x >> ((at & 3u) * 8u)) & mask;
     if (SHIFT > 2u) v.y = sourceWord[w + 1u];
     if (SHIFT > 3u) { v.z = sourceWord[w + 2u]; v.w = sourceWord[w + 3u]; }
   }
-  if (SOURCE == 1u) v = texelFetch(sourceImage, ivec3(p.from.xyz + i), 0);
+  if (SOURCE == 1u) {
+    v = texelFetch(sourceImage, ivec3(p.from.xyz + i), 0);
+    if (ASPECT == 1u) v.x >>= 8;
+    if (ASPECT == 2u) v.x &= 255u;
+  }
+  if (TARGET == 1u && ASPECT != 0u) {
+    uint was = texelFetch(targetBefore, ivec3(p.to.xyz + i), 0).x;
+    v.x = ASPECT == 1u ? was & 255u | v.x << 8 : was & ~255u | v.x & 255u;
+  }
   if (TARGET == 1u) { imageStore(targetImage, ivec3(p.to.xyz + i), v); return; }
   uint at = place(p.toRows, i), w = at >> 2, s = (at & 3u) * 8u;
-  if (SHIFT < 2u) {
+  if (STEP < 2u) {
     // Neighbours share the word, so only this texel's bits may change.
     atomicAnd(targetWord[w], ~(mask << s));
     atomicOr(targetWord[w], (v.x & mask) << s);

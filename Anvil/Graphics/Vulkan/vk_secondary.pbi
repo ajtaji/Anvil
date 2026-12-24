@@ -69,6 +69,7 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
       Case #ANVIL_VK_OP_UPDATE_BUFFER
         avkOpUpdate[dst]=avkHostAlloc(avkOpSourceBytes[src]) : If avkOpUpdate[dst]=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
         avkCopyRecordedData(avkHostAddress(avkOpUpdate[dst]),avkHostAddress(avkOpUpdate[src]),avkOpSourceBytes[src])
+      Case #ANVIL_VK_OP_PASS,#ANVIL_VK_OP_NEXT,#ANVIL_VK_OP_DRAW,#ANVIL_VK_OP_CLEAR_RECT,#ANVIL_VK_OP_PASS_END : avkGraphicsOpCopy(dst,src)
       Case #ANVIL_VK_OP_IMAGE_WORK
         avkCopyRecordedData(@avkWork[dst],@avkWork[src],SizeOf(AnvilVkImageWork))
       Case #ANVIL_VK_OP_EVENT_SET,#ANVIL_VK_OP_EVENT_RESET,#ANVIL_VK_OP_EVENT_WAIT
@@ -127,7 +128,7 @@ Procedure avkExecuteSecondaries(commandBuffer.i,count.i,*buffers)
       EndIf
       avkSecondaryInvalidateParents(child)
     EndIf
-    If avkCbRpActive[parent]
+    If avkCbRpActive[parent] And avkGeneralGraphics()=0
       rc=avkAppendInheritedDraws(parent,child)
     Else
       rc=avkAppendSecondaryCommands(parent,child)

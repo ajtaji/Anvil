@@ -1291,10 +1291,10 @@ CompilerEndIf
   vi\vertexAttributeDescriptionCount = 1
   vi\pVertexAttributeDescriptions = @attrs[0]
 
-  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName = "main"
   stages[0]\stage = #VK_SHADER_STAGE_VERTEX_BIT
   stages[0]\module = vsA
-  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName = "main"
   stages[1]\stage = #VK_SHADER_STAGE_FRAGMENT_BIT
   stages[1]\module = fsA
 

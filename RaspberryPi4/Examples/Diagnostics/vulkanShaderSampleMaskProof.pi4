@@ -166,8 +166,8 @@ Procedure.i pipeline(module.i,layout.i,sampleMask.i,*pipe)
   Define bind.VkVertexInputBindingDescription,vi.VkPipelineVertexInputStateCreateInfo,ia.VkPipelineInputAssemblyStateCreateInfo
   Define vs.VkPipelineViewportStateCreateInfo,vp.VkViewport,sc.VkRect2D,rs.VkPipelineRasterizationStateCreateInfo,ba.VkPipelineColorBlendAttachmentState
   Define ms.VkPipelineMultisampleStateCreateInfo,cb.VkPipelineColorBlendStateCreateInfo,ds.VkPipelineDepthStencilStateCreateInfo,gp.VkGraphicsPipelineCreateInfo
-  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vsmModule[0]
-  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vsmModule[module]
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName="main" : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vsmModule[0]
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName="main" : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vsmModule[module]
   bind\stride=32 : attr[0]\format=#VK_FORMAT_R32G32B32A32_SFLOAT : attr[1]\location=1 : attr[1]\format=#VK_FORMAT_R32G32B32A32_SFLOAT : attr[1]\offset=16
   vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind
   vi\vertexAttributeDescriptionCount=2 : vi\pVertexAttributeDescriptions=@attr[0]

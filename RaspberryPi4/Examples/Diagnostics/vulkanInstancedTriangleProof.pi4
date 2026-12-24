@@ -788,9 +788,9 @@ CompilerEndIf
   plci\sType = #VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
   rc = vkCreatePipelineLayout(vipDev, @plci, 0, @vipLayout)
   If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_PIPELINE, rc) : EndIf
-  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[0]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName = "main"
   stages[0]\stage = #VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module = vipVs
-  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  stages[1]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName = "main"
   stages[1]\stage = #VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module = vipFs
   binds[0]\binding = 0 : binds[0]\stride = 16
   binds[0]\inputRate = #VK_VERTEX_INPUT_RATE_VERTEX

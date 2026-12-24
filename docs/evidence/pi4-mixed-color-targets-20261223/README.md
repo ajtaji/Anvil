@@ -33,10 +33,10 @@ What changed underneath:
   RGBA8. Odd-sized RGBA8 targets, targets larger than the display, and
   integer targets that were also drawn into were refused.
 
-[vulkanDepthStencilClearsProof](../../../RaspberryPi4/Examples/Diagnostics/vulkanDepthStencilClearsProof.pi4)
-clears rectangles of depth, of stencil and of both around a draw, in D16,
+A program of that day cleared rectangles of depth, of stencil and of both around a draw, in D16,
 X8_D24 and D24_S8, with one and four samples beside one and four color
-targets, and reads every sample. The hardware stores one of the two codes
+targets, and read every sample. The
+[random render passes](../pi4-general-graphics-20261224/README.md) do that since. The hardware stores one of the two codes
 next to a depth, and the same one whether the start of the pass or a
 rectangle cleared it. [Result](physical-depth-stencil-clears.txt)
 

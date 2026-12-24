@@ -29,7 +29,9 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; shader allocations have separate slots and share the same physical heap.
 #ANVIL_VK_DEVICE_MEMORY_LIMIT = 4096
 #ANVIL_VK_PUBLIC_MEMORY_SLOTS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_MEMORY_LIMIT
-#ANVIL_VK_MAX_MEMORY = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + 16 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
+; Every pipeline's code, the driver's own shaders, query pools and tile memory.
+#ANVIL_VK_DRIVER_MEMORY_SLOTS = 640
+#ANVIL_VK_MAX_MEMORY = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + #ANVIL_VK_DRIVER_MEMORY_SLOTS + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
 ; Images whose layouts are tracked, and above them the general ones of
 ; vk_image_general.pbi.
 #ANVIL_VK_TRACKED_IMAGES = 8 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
@@ -1072,6 +1074,9 @@ Procedure.i AnvilVkImageBindMemory(device.i, image.i, memory.i, memoryOffset.i)
   avkImgMemOffset[s] = memoryOffset
   avkImgBound[s] = 1
   avkMemBinds[m] = avkMemBinds[m] + 1
+  ; Nobody but the GPU touches such an image from here on. What the processor still
+  ; holds of its memory goes out now, and never again.
+  If s > #ANVIL_VK_TRACKED_IMAGES And avkImgTiling[s] = #VK_IMAGE_TILING_OPTIMAL : avkBackendProgramReady(AnvilVkImageAddress(image), avkImgSize[s]) : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

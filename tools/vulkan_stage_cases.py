@@ -60,6 +60,9 @@ case('small formats', 'layout(location=1) in vec4 a;layout(location=0) out vec4 
      'layout(location=0) in vec4 v;layout(location=0) out vec4 a;layout(location=1) out vec2 b;layout(location=2) out uvec4 c;layout(location=3) out vec4 d;void main(){a=v;b=v.xy;c=uvec4(clamp(v,0.0,1.0)*200.0);d=v.wzyx;}',
      ('bgra8', 'rg16f', 'rgba8ui', 'rgba16f'))
 case('nothing out', 'void main(){gl_Position=at;}', 'void main(){}', ())
+# The driver's own clear, with a position of its own instead of the strip it draws.
+case('a clear', 'layout(push_constant) uniform P{vec4 color;float depth;} p;void main(){gl_Position=vec4(at.xy,p.depth*at.w*0.1,at.w);}', 'layout(push_constant) uniform P{vec4 color;} p;' + OUT + 'void main(){o=p.color;}', ('rgba16f',), push=20)
+case('a clear of words', 'layout(push_constant) uniform P{vec4 color;float depth;} p;void main(){gl_Position=vec4(at.xy,p.depth*at.w*0.1,at.w);}', 'layout(push_constant) uniform P{uvec4 color;} p;layout(location=0) out uvec4 o;void main(){o=p.color;}', ('rgba32ui',), push=20)
 
 
 def build():

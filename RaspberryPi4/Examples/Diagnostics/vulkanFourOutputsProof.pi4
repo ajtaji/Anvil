@@ -149,8 +149,8 @@ Procedure.i pass(name.i)
   fc\sType=#VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO : fc\renderPass=rp : fc\attachmentCount=count : fc\pAttachments=@vfoView[0] : fc\width=#W : fc\height=#H : fc\layers=1
   rc=vkCreateFramebuffer(vfpDev,@fc,0,@fb) : If rc : ProcedureReturn vfpFail(111,rc) : EndIf
 
-  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vfpVs
-  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vfoFour
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName="main" : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vfpVs
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName="main" : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=vfoFour
   If name=1 : stages[1]\module=vfoTwo : EndIf
   bind\stride=32 : attr[0]\format=#VK_FORMAT_R32G32B32A32_SFLOAT : attr[1]\location=1 : attr[1]\format=#VK_FORMAT_R32G32B32A32_SFLOAT : attr[1]\offset=16
   vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind

@@ -34,10 +34,37 @@ Procedure.i avkV3dGroupsTogether(size.i, barrier.i)
   ProcedureReturn best
 EndProcedure
 
+; What the pipeline says about a shader, in the compiler's words, and back.
+Procedure avkV3dStageKey(*k.AnvilVkStageKey, vertex.i)
+  Protected n.i, info.AnvilVkFormatInfo
+  vscKey\list = *k\list : vscKey\count = *k\count : vscKey\coordinate = *k\coordinate : vscKey\points = *k\points : vscKey\samples = *k\samples : vscKey\alphaCover = *k\alphaCover : vscKey\flatDepth = *k\flatDepth
+  vscKey\targets = 0 : vscKey\raw = 0 : vscKey\swapped = 0 : vscKey\blueFirst = *k\blueFirst : vscKey\first = *k\first : vscKey\active = 0
+  If vertex : vscKey\first = 0 : vscKey\active = *k\first : EndIf
+  For n = 0 To 3
+    If *k\format[n] = 0 : Continue : EndIf
+    info\flags = 0 : avkBackendFormatInfo(*k\format[n], @info)
+    vscKey\targets = vscKey\targets | (1 << n) : If info\flags & #ANVIL_VK_FORMAT_RAW : vscKey\raw = vscKey\raw | (1 << n) : EndIf
+  Next
+EndProcedure
+Procedure avkV3dStageInfo(*i.AnvilVkStageInfo, vertex.i)
+  Protected k.i, n.i, v.i
+  *i\reads = 0 : *i\inputWords = vsvInputs : *i\outputWords = vscOutputWords : *i\writesDepth = vsvWritesDepth : *i\covers = vsvCovers : *i\stores = vsvStores : *i\single = vsvSingle : *i\registers = vsvRegisters
+  If vertex : *i\reads = vsvReads : EndIf
+  For k = 0 To 15 : *i\attribute[k] = vsvAttr[k] : Next
+  If vertex = 0
+    For k = 0 To vsvVaryCount - 1
+      v = PeekL(vsvVary + k * 4)
+      If (v & $FFFF) >= #VSC_INPUT_POINT : *i\reads = 1 : Else : *i\vary[n] = v : n = n + 1 : EndIf       ; a point's own coordinates come from the chip
+    Next
+  EndIf
+  *i\varyCount = n
+EndProcedure
+
 Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
-  Protected program.i = (@avkV3dProgramMemory[0] + 15) & ~15, size.i, together.i, rc.i
+  Protected program.i = (@avkV3dProgramMemory[0] + 15) & ~15, size.i, together.i, rc.i, vertex.i = Bool(*job\stage = 0)
   AnvilVscBind((@avkV3dCompilerMemory[0] + 15) & ~15, #AVK_V3D_COMPILER_BYTES)
   vscSpecMap = *job\specMap : vscSpecCount = *job\specCount : vscSpecData = *job\specData : vscSpecBytes = *job\specBytes : vscRawWords = *job\rawWords
+  avkV3dStageKey(@*job\key, vertex)
   AnvilVscCompile(*job\code, *job\codeBytes, *job\stage, *job\entry)
   If vscErr = 0 : *job\programBytes = AnvilVscGenerate(program, #AVK_V3D_PROGRAM_BYTES) : EndIf
   If vscErr
@@ -48,6 +75,14 @@ Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   *job\program = program
   *job\recipe = vsvUni : *job\recipeWords = vsvUniCount
   *job\resources = vscRes : *job\resourceCount = vscResCount
+  *job\threadBytes = vsvSlots * 64 * #AVK_V3D_THREADS
+  If *job\stage <> 5
+    If vsvVaryCount > #ANVIL_VK_MAX_FRAGMENT_INPUTS + 2 : *job\error = "The fragment shader reads more numbers than maxFragmentInputComponents." : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If vertex : For size = 16 To 31 : If vsvAttr[size] : *job\error = "The vertex shader reads a location beyond maxVertexInputAttributes." : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf : Next : EndIf
+    avkV3dStageInfo(@*job\info, vertex)
+    *job\invocations = 1 : *job\groupsTogether = 1 : *job\slots = 1 : *job\sharedBytes = 0
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   size = vscLocal[0] * vscLocal[1] * vscLocal[2]
   If size < 1 Or size > #ANVIL_VK_MAX_WORKGROUP_SIZE Or vscLocal[0] > #ANVIL_VK_MAX_WORKGROUP_SIZE Or vscLocal[1] > #ANVIL_VK_MAX_WORKGROUP_SIZE Or vscLocal[2] > #ANVIL_VK_MAX_WORKGROUP_SIZE
     *job\error = "The compute shader's workgroup is larger than maxComputeWorkGroupInvocations." : ProcedureReturn #ANVIL_VK_ERR_ARGS
@@ -61,7 +96,6 @@ Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   While together > 1 And vscSharedBytes * together * #V3D_CSD_SUPERGROUPS > 2097152 : together = together >> 1 : Wend
   *job\invocations = size : *job\groupsTogether = together : *job\slots = together * #V3D_CSD_SUPERGROUPS
   *job\sharedBytes = (vscSharedBytes + 15) & ~15
-  *job\threadBytes = vsvSlots * 64 * #AVK_V3D_THREADS
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

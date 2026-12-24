@@ -1,0 +1,74 @@
+; Vulkan calls out of a list. tools/vulkan_replay.py writes the list: structures
+; laid out in one block of memory, and calls by name whose arguments are numbers,
+; addresses in that block or handles found there. What the commands under test
+; leave in memory goes into the report, and the script judges it on the host.
+XIncludeFile "vulkanFormatProofBody.pbi"
+XIncludeFile "vulkanReplayProofCases.pbi"             ; the list, and replayDo(number, arguments) with every call it makes
+
+#REPLAY_BLOCK = 2097152
+Global Dim replayMemory.q[#REPLAY_BLOCK / 8 + 8]
+Global replayBase.i,replayCalls.i,replayCall.i
+
+Procedure.i rw(at.i) : ProcedureReturn PeekL(at) & $FFFFFFFF : EndProcedure
+; The same bytes as noise() in the script.
+Procedure replayNoise(at.i,seed.i,bytes.i)
+  Protected k.i,j.i,x.i=seed & $FFFFFFFF,v.i
+  While k<bytes
+    x=(x*1103515245+12345) & $FFFFFFFF : v=x!(x>>15) : j=0
+    While j<4 And k<bytes : PokeA(at+k,(v>>(j*8)) & 255) : k=k+1 : j=j+1 : Wend
+  Wend
+EndProcedure
+; A list: words of memory, words of calls, how many places of the memory get their
+; own block's address added; the memory, those places, the calls.
+Procedure.i replay(list.i)
+  Protected blockWords.i=rw(list),callWords.i=rw(list+4),fixes.i=rw(list+8),k.i,at.i=list+12,stop.i,n.i,f.i,rc.i,p.i,b.i=replayBase
+  Protected Dim a.i[12]
+  If blockWords*4>#REPLAY_BLOCK : ProcedureReturn vfpFail(40,blockWords) : EndIf
+  For k=0 To blockWords-1 : PokeL(b+k*4,PeekL(at+k*4)) : Next : at=at+blockWords*4
+  PokeI(b,vfpInst) : PokeI(b+8,vfpPhys) : PokeI(b+16,vfpDev) : PokeI(b+24,vfpQueue) : PokeI(b+32,vfpPool) : PokeI(b+40,vfpCmd) : PokeI(b+48,vfpFence)
+  For k=0 To fixes-1 : p=b+rw(at+k*4) : PokeI(p,PeekI(p)+b) : Next : at=at+fixes*4 : stop=at+callWords*4
+  While at<stop
+    Select rw(at)
+      Case 1                                       ; a call: name, what comes back, arguments
+        n=rw(at+12) : replayCall=replayCall+1 : vfpPut(8,replayCall)
+        For k=0 To n-1
+          p=rw(at+20+k*8)
+          Select rw(at+16+k*8)
+            Case 0 : a[k]=PeekL(at+20+k*8)          ; a number
+            Case 1 : a[k]=b+p                       ; an address in the block
+            Case 2 : a[k]=PeekI(b+p)                ; a handle or address found there
+            Case 3 : a[k]=PeekL(b+p) & $FFFFFFFF
+          EndSelect
+        Next
+        SafetyWatchdogStart(14)                     ; a list may take its time, a single call may not
+        rc=replayDo(rw(at+4),@a[0])
+        ; 0: has to succeed. 1: gives nothing back. 2: keep the answer.
+        If rw(at+8)=0 And (rc & $FFFFFFFF)<>0 : vfpFail(42,rc) : ProcedureReturn 1 : EndIf
+        If rw(at+8)>=2 : PokeI(b+rw(at+8),rc) : EndIf
+        at=at+16+n*8
+      Case 2 : PokeI(b+rw(at+4),PeekI(b+rw(at+8))) : at=at+12                                                              ; a handle into a structure
+      Case 3 : replayNoise(PeekI(b+rw(at+4))+rw(at+8),rw(at+12),rw(at+16)) : at=at+20
+      Case 4 : p=PeekI(b+rw(at+4))+rw(at+8) : f=b+rw(at+12) : For k=0 To rw(at+16)-1 : PokeA(p+k,PeekA(f+k)) : Next : at=at+20   ; from the block into mapped memory
+      Case 5 : vfpStore(rw(at+16),0,0,0,0,PeekI(b+rw(at+4))+rw(at+8),rw(at+12),0) : at=at+20                                  ; into the report
+      Case 6 : vfpStore(rw(at+12),0,0,0,0,b+rw(at+4),rw(at+8),0) : at=at+16
+      Case 7 : p=PeekI(b+rw(at+4))+rw(at+8) : For k=0 To rw(at+16)-1 : PokeA(p+k,rw(at+12)) : Next : at=at+20
+      Case 9 : p=PeekI(b+rw(at+4))+rw(at+8) : f=b+rw(at+12) : n=rw(at+16) : For k=0 To rw(at+20)-1 : PokeA(p+k,PeekA(f+k%n)) : Next : at=at+24 ; a pattern over and over
+      Case 10 : p=avkV3dPassBcl : If rw(at+4) : p=avkPassZero : EndIf : vfpStore(rw(at+12),0,0,0,0,p,rw(at+8),p) : at=at+16                      ; for a look inside: the last pass's list, or its working memory
+      Case 8 : vfpPut(9,rw(at+4)) : at=at+8                                                                                    ; the scene now
+      Default : ProcedureReturn vfpFail(43,rw(at))
+    EndSelect
+    If PeekL(#VFP_REPORT+4) : ProcedureReturn 1 : EndIf
+  Wend
+  ; A command buffer in error, or a fault nobody asked about, is a failure too.
+  If AnvilVkFaultCode() : ProcedureReturn vfpFail(44,replayCall) : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(13)
+  replayBase=(@replayMemory[0]+63) & ~63
+  If vfpOpen()=0 : replay(?replayList) : EndIf
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

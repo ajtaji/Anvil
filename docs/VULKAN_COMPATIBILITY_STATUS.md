@@ -7,6 +7,27 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 graphics pipelines, render passes and blits of every kind
+
+Since 2026-12-24 every vertex and fragment shader on the Pi 4 goes through the
+general shader compiler, and every render pass through one path: any number of
+subpasses and attachments, up to four colors a subpass in 45 formats, depth and
+stencil, input attachments, one or four samples with resolves, levels and
+layers, load and store operations, render areas, all of blending, masks,
+culling, sixteen vertex attributes, instances, 16- and 32-bit indices, indirect
+draws, dynamic state, occlusion queries and clears in between. Blits scale, turn
+and convert between all formats that go together, with any dimensions, and
+resolves average 32-bit floats too.
+
+Three suites drive it through the public calls and judge every pixel on the
+desk: `tools/vulkan_replay_draws.py` (13 pairs of shaders against the reference
+interpreter), `tools/vulkan_replay_passes.py` (random render passes against a
+model of the fixed functions, every sample) and `tools/vulkan_replay_blits.py`.
+[Physical evidence](evidence/pi4-general-graphics-20261224/)
+
+Sections further down that name narrower limits for the Pi 4 describe the older
+path, which other targets still use.
+
 ## Pi 4 nearest depth and stencil blits
 
 The Pi 4 can blit matching single-sample D16, X8_D24, and D24/S8 images.

@@ -553,8 +553,8 @@ Procedure.i pass(name.i)
   rc=vkCreateFramebuffer(vfpDev,@fc,0,@fb) : If rc : ProcedureReturn vfpFail(106,rc) : EndIf
   formats[1]=#VK_FORMAT_R32_SFLOAT : formats[2]=#VK_FORMAT_R32G32_SFLOAT : formats[3]=#VK_FORMAT_R32G32B32_SFLOAT : formats[4]=#VK_FORMAT_R32G32B32A32_SFLOAT
   For k=0 To 3 : attr[k]\location=k : attr[k]\offset=k*16 : attr[k]\format=formats[PeekL(?vsiShapes+name*16+k*4)] : Next
-  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vertexModule
-  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=fragmentModule
+  stages[0]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[0]\pName="main" : stages[0]\stage=#VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module=vertexModule
+  stages[1]\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[1]\pName="main" : stages[1]\stage=#VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module=fragmentModule
   bind\stride=64 : vi\sType=#VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO : vi\vertexBindingDescriptionCount=1 : vi\pVertexBindingDescriptions=@bind
   vi\vertexAttributeDescriptionCount=4 : vi\pVertexAttributeDescriptions=@attr[0]
   ia\sType=#VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO : ia\topology=#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST

@@ -156,6 +156,12 @@ def face_of(x, y, z):
     return f, (sc / ma + 1) / 2, (tc / ma + 1) / 2
 
 
+def over_the_edge(f, i, j, n):
+    """The face and texel that texel (i, j) of face f is when one of its places lies just outside the face."""
+    s, t = (2 * i + 1) / n - 1, (2 * j + 1) / n - 1
+    f, s, t = face_of(*((1, -t, -s), (-1, -t, s), (s, 1, t), (s, -1, -t), (s, -t, 1), (-s, -t, -1))[f]); at = lambda x: max(0, min(n - 1, math.floor(x * n))); return f, at(s), at(t)
+
+
 def sample(img, smp, coord, layer=0.0, lod=0.0, dref=None, offset=(0, 0, 0), gather=None):
     """Four components for one lookup with a known level."""
     wrap = smp.wrap; coord = list(coord) + [0.5] * (3 - len(coord)); axes = {'1d': 1, '2d': 2, 'cube': 2, '3d': 3}[img.dim]
@@ -165,7 +171,7 @@ def sample(img, smp, coord, layer=0.0, lod=0.0, dref=None, offset=(0, 0, 0), gat
     lod = max(smp.lo, min(smp.hi, lod + smp.bias)); near = lod <= 0
     how = 'l' if gather is not None else smp.mag if near else smp.min
 
-    def texel(level, i):
+    def texel(level, i, slice_=slice_):
         size = img.size(level); p = [smp.place(i[k] + offset[k], size[k], wrap[k]) if k < axes else 0 for k in range(3)]
         if None in p:
             c = BORDER[smp.border]; c = [float(x) for x in c] if img.kind == 'f' else list(c)
@@ -183,6 +189,15 @@ def sample(img, smp, coord, layer=0.0, lod=0.0, dref=None, offset=(0, 0, 0), gat
         if gather is not None:
             return [texel(level, [i[0] + dx, i[1] + dy, 0])[gather] for dx, dy in ((0, 1), (1, 1), (1, 0), (0, 0))]
         total = [0.0] * 4
+        if img.dim == 'cube':
+            # Neighbouring faces join without a seam; at a corner three texels meet, and the fourth is their average.
+            n, corners = size[0], []
+            for c in range(4):
+                x, y = i[0] + (c & 1), i[1] + (c >> 1); out = (not 0 <= x < n) + (not 0 <= y < n); g = slice_ % 6
+                if out == 1: g, x, y = over_the_edge(g, x, y, n)
+                corners.append(None if out == 2 else texel(level, [x, y, 0], slice_ // 6 * 6 + g))
+            there = [c for c in corners if c]; corners = [c or [sum(x[k] for x in there) / 3 for k in range(4)] for c in corners]
+            return [sum((a[0] if c & 1 else 1 - a[0]) * (a[1] if c >> 1 else 1 - a[1]) * corners[c][k] for c in range(4)) for k in range(4)]
         for c in range(1 << axes):
             weight = math.prod(a[k] if c >> k & 1 else 1 - a[k] for k in range(axes))
             if weight:

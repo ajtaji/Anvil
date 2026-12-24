@@ -11,7 +11,6 @@
 Procedure.i avkGeneralFeatures(format.i)
   Define info.AnvilVkFormatInfo, f.i
   If (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0 Or avkBackendFormatInfo(format, @info) = 0 : ProcedureReturn 0 : EndIf
-  If format = #VK_FORMAT_X8_D24_UNORM_PACK32 Or format = #VK_FORMAT_D24_UNORM_S8_UINT : ProcedureReturn 0 : EndIf
   f = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
   If info\flags & #ANVIL_VK_FORMAT_FILTER : f = f | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
   ; What a shader can store to: the formats SPIR-V has a name for.
@@ -20,14 +19,30 @@ Procedure.i avkGeneralFeatures(format.i)
       f = f | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT
   EndSelect
   If format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT : f = f | #VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT : EndIf
+  If avkGeneralGraphics()
+    f = f | #VK_FORMAT_FEATURE_BLIT_SRC_BIT : If info\flags & (#ANVIL_VK_FORMAT_TARGET | #ANVIL_VK_FORMAT_DEPTH) : f = f | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
+    If info\flags & #ANVIL_VK_FORMAT_TARGET : f = f | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : If (info\flags & #ANVIL_VK_FORMAT_RAW) = 0 : f = f | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT : EndIf : EndIf
+    If info\flags & #ANVIL_VK_FORMAT_DEPTH : f = f | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT : EndIf
+  EndIf
   ProcedureReturn f
 EndProcedure
 
 ; May an image of these properties be made here? The answers go into *p.
 Procedure.i avkGeneralImageLimits(format.i, type.i, tiling.i, usage.i, flags.i, *p.VkImageFormatProperties)
   Define f.i = avkGeneralFeatures(format), info.AnvilVkFormatInfo, need.i
-  If f = 0 Or tiling <> #VK_IMAGE_TILING_OPTIMAL Or usage = 0 : ProcedureReturn 0 : EndIf
-  If usage & ~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_STORAGE_BIT) : ProcedureReturn 0 : EndIf
+  If f = 0 Or usage = 0 : ProcedureReturn 0 : EndIf
+  need = #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_STORAGE_BIT
+  If avkGeneralGraphics() : need = need | #VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : EndIf
+  If usage & ~need : ProcedureReturn 0 : EndIf
+  If (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) And (f & #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
+  If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And (f & #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
+  If tiling = #VK_IMAGE_TILING_LINEAR
+    ; Plain rows: to copy, to draw into, to look at. The texture unit cannot read them.
+    If avkGeneralGraphics() = 0 Or type <> #VK_IMAGE_TYPE_2D Or flags Or (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) = 0 : ProcedureReturn 0 : EndIf
+    If usage & ~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn 0 : EndIf
+    If *p : *p\maxExtent\width = #ANVIL_VK_MAX_IMAGE_EXTENT : *p\maxExtent\height = #ANVIL_VK_MAX_IMAGE_EXTENT : *p\maxExtent\depth = 1 : *p\maxArrayLayers = 1 : *p\maxMipLevels = 1 : *p\sampleCounts = 1 : *p\maxResourceSize = $80000000 : EndIf
+    ProcedureReturn 1
+  EndIf
   If flags & ~(#VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) : ProcedureReturn 0 : EndIf
   If (usage & #VK_IMAGE_USAGE_STORAGE_BIT) And (f & #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) = 0 : ProcedureReturn 0 : EndIf
   If (flags & #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) And type <> #VK_IMAGE_TYPE_2D : ProcedureReturn 0 : EndIf
@@ -49,7 +64,7 @@ Procedure.i avkGeneralImageCreate(d.i, *ci.VkImageCreateInfo, *out)
   Define limits.VkImageFormatProperties, rc.i
   shape\format = avkU32(@*ci\format) : shape\type = *ci\imageType
   shape\width = avkU32(@*ci\extent\width) : shape\height = avkU32(@*ci\extent\height) : shape\depth = avkU32(@*ci\extent\depth)
-  shape\layers = avkU32(@*ci\arrayLayers) : shape\levels = avkU32(@*ci\mipLevels) : shape\samples = *ci\samples
+  shape\linear = Bool(*ci\tiling = #VK_IMAGE_TILING_LINEAR) : shape\layers = avkU32(@*ci\arrayLayers) : shape\levels = avkU32(@*ci\mipLevels) : shape\samples = *ci\samples
   If avkGeneralImageLimits(shape\format, shape\type, *ci\tiling, avkU32(@*ci\usage), avkU32(@*ci\flags), @limits) = 0
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateImage was asked for a combination of format, type, tiling, usage and flags this device does not have. vkGetPhysicalDeviceImageFormatProperties says which it has.")
   EndIf
@@ -60,7 +75,7 @@ Procedure.i avkGeneralImageCreate(d.i, *ci.VkImageCreateInfo, *out)
   If (avkU32(@*ci\flags) & #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) And (shape\width <> shape\height Or shape\layers < 6) : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A cube-compatible image is square and has six layers at least.") : EndIf
   most = shape\width : If shape\height > most : most = shape\height : EndIf : If shape\depth > most : most = shape\depth : EndIf
   k = 1 : While (most >> k) > 0 : k = k + 1 : Wend
-  If shape\levels < 1 Or shape\levels > k : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The mip count exceeds the complete chain for the image extent.") : EndIf
+  If shape\levels < 1 Or shape\levels > k Or shape\levels > limits\maxMipLevels : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The mip count exceeds the complete chain for the image extent.") : EndIf
   If (shape\samples & limits\sampleCounts) = 0 Or (shape\samples > 1 And shape\levels > 1) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "The requested sample count is unavailable for this format, tiling and usage.") : EndIf
   rc = avkBackendImageLayout(@shape, @plan[0]) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If shape\bytes > avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY, "The image exceeds the device's memory heap.") : EndIf
@@ -70,7 +85,7 @@ Procedure.i avkGeneralImageCreate(d.i, *ci.VkImageCreateInfo, *out)
   avkImgGen[s] = avkNextGen(avkImgGen[s]) : avkImgLive[s] = 1 : avkImgDev[s] = d
   avkImgSamples[s] = shape\samples : avkImgW[s] = shape\width : avkImgH[s] = shape\height : avkImgD[s] = shape\depth
   avkImgFormat[s] = shape\format : avkImgTiling[s] = *ci\tiling : avkImgUsage[s] = avkU32(@*ci\usage) : avkImgFlags[s] = avkU32(@*ci\flags) : avkImgType[s] = shape\type
-  avkImgPitch[s] = 0 : avkImgLayerBytes[s] = plan[0]\bytes : avkImgLayerStride[s] = shape\stride : avkImgLayers[s] = shape\layers : avkImgLevels[s] = shape\levels
+  avkImgPitch[s] = plan[0]\rowPitch : avkImgLayerBytes[s] = plan[0]\bytes : avkImgLayerStride[s] = shape\stride : avkImgLayers[s] = shape\layers : avkImgLevels[s] = shape\levels
   avkImgSize[s] = shape\bytes : avkImgAlign[s] = shape\alignment
   avkImgBackendLayout[s] = plan[0]\backendLayout : avkImgPaddedW[s] = plan[0]\paddedWidth : avkImgPaddedH[s] = plan[0]\paddedHeight
   avkImgMemory[s] = 0 : avkImgMemSlot[s] = 0 : avkImgMemOffset[s] = 0 : avkImgBound[s] = 0 : avkImgInFlight[s] = 0 : avkImgOwnerQf[s] = #ANVIL_VK_QUEUE_FAMILY
@@ -84,6 +99,7 @@ EndProcedure
 
 ; Does an older path hold the image as well? Those are tried first.
 Procedure.i avkTrackedImageTakes(*ci.VkImageCreateInfo)
+  If avkGeneralGraphics() : ProcedureReturn 0 : EndIf
   Define format.i = avkU32(@*ci\format), usage.i = avkU32(@*ci\usage), type.i = *ci\imageType, levels.i = avkU32(@*ci\mipLevels), layers.i = avkU32(@*ci\arrayLayers)
   If (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0 : ProcedureReturn 1 : EndIf
   If *ci\flags <> 0 Or (type <> #VK_IMAGE_TYPE_1D And type <> #VK_IMAGE_TYPE_2D) : ProcedureReturn 0 : EndIf
@@ -146,13 +162,25 @@ Procedure avkGeneralSnapshot(iv.i, *out.AnvilVkBackendSampledImage)
   If avkImgType[img] = #VK_IMAGE_TYPE_3D : *out\depth = avkImgD[img] : EndIf
   *out\oneRow = Bool(avkImgType[img] = #VK_IMAGE_TYPE_1D)
   If avkIvType[iv] = #VK_IMAGE_VIEW_TYPE_CUBE : *out\cube = 1 : ElseIf avkIvType[iv] = #VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : *out\cube = 2 : EndIf
-  *out\cacheBase = AnvilVkImageAddress(avkIvImage[iv]) : *out\cacheBytes = avkImgSize[img]
+  *out\cacheBytes = 0                                                 ; the processor holds nothing of it
+  If avkIvFormat[iv] = #VK_FORMAT_D24_UNORM_S8_UINT And avkIvAspect[iv] = #VK_IMAGE_ASPECT_STENCIL_BIT
+    *out\format = #VK_FORMAT_R8G8B8A8_UINT : *out\swizzle = 2 | (1 << 9)         ; the stencil is the lowest byte
+  EndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  COPIES AND FILLS
 ; ----------------------------------------------------------------------
 #ANVIL_VK_WORK_UPLOAD = 0 : #ANVIL_VK_WORK_READBACK = 1 : #ANVIL_VK_WORK_COPY = 2 : #ANVIL_VK_WORK_FILL = 3
+
+; Which part of a depth and stencil texel a copy is about: 0 all of it, 1 the depth
+; as the low 24 bits of a word, 2 the stencil as a byte.
+Procedure.i avkWorkAspect(format.i, mask.i)
+  If format = #VK_FORMAT_X8_D24_UNORM_PACK32 : ProcedureReturn 1 : EndIf
+  If format <> #VK_FORMAT_D24_UNORM_S8_UINT Or mask = 6 : ProcedureReturn 0 : EndIf
+  If mask = #VK_IMAGE_ASPECT_STENCIL_BIT : ProcedureReturn 2 : EndIf
+  ProcedureReturn 1
+EndProcedure
 
 ; One side of a copy in blocks: where a level begins and how its layers follow.
 Structure AnvilVkSurface Align #PB_Structure_AlignC
@@ -244,6 +272,7 @@ Procedure avkGeneralBufferCopy(c.i, buffer.i, image.i, layout.i, count.i, *regio
   For i = 0 To count - 1
     *r = *regions + i * SizeOf(VkBufferImageCopy)
     w\mode = #ANVIL_VK_WORK_UPLOAD : w\target = image : w\source = 0 : w\buffer = buffer : w\shift = avkWorkShift(info\bytes)
+    w\aspect = avkWorkAspect(avkImgFormat[img], avkU32(@*r\imageSubresource\aspectMask)) : If w\aspect = 2 : info\bytes = 1 : Else : info\bytes = 1 << w\shift : EndIf
     If upload = 0 : w\mode = #ANVIL_VK_WORK_READBACK : w\source = image : w\target = 0 : EndIf
     w\targetLevel = avkU32(@*r\imageSubresource\mipLevel) : w\sourceLevel = w\targetLevel
     If avkRegionPlace(img, @info, @*r\imageSubresource, @*r\imageOffset, @*r\imageExtent, @w\to[0], @w\size[0]) = 0
@@ -272,6 +301,7 @@ Procedure avkGeneralImageCopy(c.i, source.i, sourceLayout.i, target.i, targetLay
   If from\bytes <> into\bytes Or avkImgSamples[a] <> avkImgSamples[b] : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage needs images whose texels or blocks have the same size, with the same number of samples.") : ProcedureReturn : EndIf
   For i = 0 To count - 1
     *r = *regions + i * SizeOf(VkImageCopy)
+    w\aspect = avkWorkAspect(avkImgFormat[a], avkU32(@*r\srcSubresource\aspectMask)) : If avkImgFormat[a] = #VK_FORMAT_X8_D24_UNORM_PACK32 : w\aspect = 0 : EndIf
     w\mode = #ANVIL_VK_WORK_COPY : w\source = source : w\target = target : w\buffer = 0 : w\shift = avkWorkShift(from\bytes)
     w\sourceLevel = avkU32(@*r\srcSubresource\mipLevel) : w\targetLevel = avkU32(@*r\dstSubresource\mipLevel)
     ; The extent is in the source's texels; the target counts the same blocks.
@@ -346,15 +376,20 @@ Procedure avkClearTexel(format.i, *value, *out)
 EndProcedure
 
 Procedure avkGeneralClear(c.i, image.i, *value, count.i, *ranges)
-  Define img.i = avkImgSlot(image), info.AnvilVkFormatInfo, w.AnvilVkImageWork, *r.VkImageSubresourceRange, i.i, level.i, first.i, levels.i, layer.i, layers.i, n.i
+  Define img.i = avkImgSlot(image), info.AnvilVkFormatInfo, w.AnvilVkImageWork, *r.VkImageSubresourceRange, i.i, level.i, first.i, levels.i, layer.i, layers.i, n.i, texel.i
   If avkWorkOpen(c, count, *ranges, "Clearing an image needs a range.") = 0 : ProcedureReturn : EndIf
   If avkImgDev[img] <> avkPoolDev[avkCmdPool[c]] Or avkImgBound[img] = 0 Or *value = 0 Or avkBackendFormatInfo(avkImgFormat[img], @info) = 0 Or info\blockW > 1
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The image to clear is not bound, of another device or compressed.") : ProcedureReturn
   EndIf
   w\mode = #ANVIL_VK_WORK_FILL : w\target = image : w\shift = avkWorkShift(info\bytes)
-  avkClearTexel(avkImgFormat[img], *value, @w\value[0])
+  If avkImgFormat[img] = #VK_FORMAT_X8_D24_UNORM_PACK32 Or avkImgFormat[img] = #VK_FORMAT_D24_UNORM_S8_UINT
+    w\value[0] = (avkUnormFromF32Bits(PeekL(*value), $FFFFFF) << 8) | (PeekL(*value + 4) & 255)
+  Else : avkClearTexel(avkImgFormat[img], *value, @w\value[0]) : EndIf
+  texel = w\value[0] & $FFFFFFFF
   For i = 0 To count - 1
     *r = *ranges + i * SizeOf(VkImageSubresourceRange)
+    w\aspect = 0 : If avkImgFormat[img] = #VK_FORMAT_D24_UNORM_S8_UINT : w\aspect = avkWorkAspect(avkImgFormat[img], avkU32(@*r\aspectMask)) : EndIf
+    w\value[0] = texel : If w\aspect = 1 : w\value[0] = texel >> 8 : ElseIf w\aspect = 2 : w\value[0] = texel & 255 : EndIf
     first = avkU32(@*r\baseMipLevel) : levels = avkU32(@*r\levelCount) : layer = avkU32(@*r\baseArrayLayer) : layers = avkU32(@*r\layerCount)
     If levels = #VK_REMAINING_MIP_LEVELS : levels = avkImgLevels[img] - first : EndIf
     If layers = #VK_REMAINING_ARRAY_LAYERS : layers = avkImgLayers[img] - layer : EndIf
@@ -373,36 +408,37 @@ EndProcedure
 ; ----------------------------------------------------------------------
 XIncludeFile "Anvil/Graphics/Vulkan/vk_internal_shaders.pbi"
 #ANVIL_VK_FROM_WORDS = 0 : #ANVIL_VK_FROM_IMAGE = 1 : #ANVIL_VK_FROM_VALUE = 2
-Global Dim avkOwnProgram.AnvilVkComputeProgram[30]
-Global Dim avkOwnCode.i[30]
+Global Dim avkOwnProgram.AnvilVkComputeProgram[90]
+Global Dim avkOwnCode.i[90]
 
 Procedure.i avkOwnShader(n.i)
-  Define job.AnvilVkBackendProgram, rc.i, k.i, shift.i = n % 5, Dim map.l[12], Dim data.l[3]
+  Define job.AnvilVkBackendProgram, rc.i, k.i, shift.i = n % 5, Dim map.l[16], Dim data.l[4]
   If avkOwnCode[n] : ProcedureReturn #VK_SUCCESS : EndIf
-  For k = 0 To 2 : map[k * 4] = k : map[k * 4 + 1] = k * 4 : map[k * 4 + 2] = 4 : map[k * 4 + 3] = 0 : Next
-  data[0] = n / 10 : data[1] = (n / 5) & 1 : data[2] = shift
+  For k = 0 To 3 : map[k * 4] = k : map[k * 4 + 1] = k * 4 : map[k * 4 + 2] = 4 : map[k * 4 + 3] = 0 : Next
+  data[0] = (n % 30) / 10 : data[1] = ((n % 30) / 5) & 1 : data[2] = shift : data[3] = n / 30
   job\stage = #SpvExecutionModelGLCompute : job\code = ?avkShader_transfer : job\codeBytes = #ANVIL_VK_TRANSFER_BYTES : job\entry = "main"
-  job\specMap = @map[0] : job\specCount = 3 : job\specData = @data[0] : job\specBytes = 12
+  job\specMap = @map[0] : job\specCount = 4 : job\specData = @data[0] : job\specBytes = 16
   job\rawWords = 1 : If shift > 2 : job\rawWords = 1 << (shift - 2) : EndIf
   rc = avkBackendProgramCompile(@job) : If rc <> #VK_SUCCESS : ProcedureReturn avkFault(rc, job\error) : EndIf
   rc = avkHeapBind() : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   k = avkInternalAlloc(job\programBytes) : If k = 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
   avkCopyRecordedData(avkInternalBase(k), job\program, job\programBytes) : avkBackendProgramReady(avkInternalBase(k), job\programBytes)
-  rc = avkProgramKeep(@avkOwnProgram[n], -1, @job)
+  rc = avkProgramKeep(@avkOwnProgram[n], -1, @job, #VK_SHADER_STAGE_COMPUTE_BIT)
   If rc <> #VK_SUCCESS : avkInternalFree(k) : ProcedureReturn rc : EndIf
   avkOwnCode[n] = k
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-; Which of them a copy needs: 10 for the source, 5 for the target, texel size.
+; Which of them a copy needs: 30 for the part, 10 for the source, 5 for the target, texel size.
 Procedure.i avkWorkProgram(*w.AnvilVkImageWork, *from.AnvilVkSurface, *into.AnvilVkSurface)
-  Define n.i = *w\shift
+  Define n.i = *w\shift + 30 * *w\aspect
   If *w\mode = #ANVIL_VK_WORK_FILL : n = n + 10 * #ANVIL_VK_FROM_VALUE : ElseIf *w\source And *from\pitch = 0 : n = n + 10 * #ANVIL_VK_FROM_IMAGE : EndIf
   If *w\target And *into\pitch = 0 : n = n + 5 : EndIf
   ProcedureReturn n
 EndProcedure
 Procedure.i avkWorkCheck(d.i, op.i, *bytes)
   Define *w.AnvilVkImageWork = @avkWork[op], from.AnvilVkSurface, into.AnvilVkSurface, rc.i, n.i
+  If *w\mode > #ANVIL_VK_WORK_FILL : ProcedureReturn avkPictureCheck(d, op, *bytes) : EndIf
   If (*w\source And avkSurfaceOf(*w\source, *w\sourceLevel, @from) = 0) Or (*w\target And avkSurfaceOf(*w\target, *w\targetLevel, @into) = 0) Or (*w\buffer And avkDescBufferLive(*w\buffer) = 0)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded image copy names a buffer or image that is gone or not bound.")
   EndIf
@@ -432,36 +468,37 @@ Procedure avkWorkBind(*b.AnvilVkOwnBinding, *s.AnvilVkSurface, first.i, count.i,
   *b\image\base = *s\base + first * *s\stride : *b\image\layerStride = *s\stride : *b\image\layers = count
   *b\image\width = *s\width : *b\image\height = *s\height : *b\image\format = format
   *b\image\tiling = #VK_IMAGE_TILING_OPTIMAL : *b\image\backendLayout = *s\layout
-  *b\image\cacheBase = *b\image\base : *b\image\cacheBytes = (count - 1) * *s\stride + ((*s\width * *s\height) << shift)
 EndProcedure
 ; Rows as words: from byte at on, row and layer bytes apart. *line takes where the
 ; first texel is in the binding, which begins on 16 bytes.
-Procedure avkWorkRows(*b.AnvilVkOwnBinding, at.i, row.i, layer.i, *w.AnvilVkImageWork, *line)
+Procedure avkWorkRows(*b.AnvilVkOwnBinding, at.i, row.i, layer.i, *w.AnvilVkImageWork, *line, shift.i)
   *b\base = at & ~15
-  *b\bytes = (((*w\size[2] - 1) * layer + (*w\size[1] - 1) * row + (*w\size[0] << *w\shift) + (at & 15)) + 3) & ~3
+  *b\bytes = (((*w\size[2] - 1) * layer + (*w\size[1] - 1) * row + (*w\size[0] << shift) + (at & 15)) + 3) & ~3
   PokeL(*line, at & 15) : PokeL(*line + 4, row) : PokeL(*line + 8, layer)
 EndProcedure
 
 Procedure.i avkFlightImageWork(d.i, op.i)
-  Define *w.AnvilVkImageWork = @avkWork[op], from.AnvilVkSurface, into.AnvilVkSurface, k.i, n.i, row.i
-  Define Dim b.AnvilVkOwnBinding[4], Dim push.l[#ANVIL_VK_PUSH_WORDS], Dim groups.i[3]
+  Define *w.AnvilVkImageWork = @avkWork[op], from.AnvilVkSurface, into.AnvilVkSurface, k.i, n.i, row.i, shift.i = *w\shift
+  Define Dim b.AnvilVkOwnBinding[5], Dim push.l[#ANVIL_VK_PUSH_WORDS], Dim groups.i[3]
+  If *w\mode > #ANVIL_VK_WORK_FILL : ProcedureReturn avkFlightPicture(d, op) : EndIf
   If *w\source : avkSurfaceOf(*w\source, *w\sourceLevel, @from) : EndIf
   If *w\target : avkSurfaceOf(*w\target, *w\targetLevel, @into) : EndIf
-  n = avkWorkProgram(*w, @from, @into) : row = *w\line[1] << *w\shift
+  If *w\aspect = 2 : shift = 0 : EndIf                       ; a stencil's bytes
+  n = avkWorkProgram(*w, @from, @into) : row = *w\line[1] << shift
   For k = 0 To 1 : push[k] = *w\to[k] : push[4 + k] = *w\from[k] : Next      ; the first layer is the binding's
   For k = 0 To 2 : push[8 + k] = *w\size[k] : Next
   For k = 0 To 3 : push[20 + k] = *w\value[k] : Next
   If *w\target = 0
-    avkWorkRows(@b[3], AnvilVkBufferAddress(*w\buffer) + *w\line[0], row, row * *w\line[2], *w, @push[12])
+    avkWorkRows(@b[3], AnvilVkBufferAddress(*w\buffer) + *w\line[0], row, row * *w\line[2], *w, @push[12], shift)
   ElseIf into\pitch
-    avkWorkRows(@b[3], into\base + *w\to[2] * into\stride + *w\to[1] * into\pitch + (*w\to[0] << *w\shift), into\pitch, into\stride, *w, @push[12])
+    avkWorkRows(@b[3], into\base + *w\to[2] * into\stride + *w\to[1] * into\pitch + (*w\to[0] << *w\shift), into\pitch, into\stride, *w, @push[12], shift)
   Else
-    avkWorkBind(@b[0], @into, *w\to[2], *w\size[2], *w\shift)
+    avkWorkBind(@b[0], @into, *w\to[2], *w\size[2], *w\shift) : avkCopyRecordedData(@b[4], @b[0], SizeOf(AnvilVkOwnBinding))
   EndIf
   If *w\source = 0
-    If *w\buffer : avkWorkRows(@b[2], AnvilVkBufferAddress(*w\buffer) + *w\line[0], row, row * *w\line[2], *w, @push[16]) : EndIf
+    If *w\buffer : avkWorkRows(@b[2], AnvilVkBufferAddress(*w\buffer) + *w\line[0], row, row * *w\line[2], *w, @push[16], shift) : EndIf
   ElseIf from\pitch
-    avkWorkRows(@b[2], from\base + *w\from[2] * from\stride + *w\from[1] * from\pitch + (*w\from[0] << *w\shift), from\pitch, from\stride, *w, @push[16])
+    avkWorkRows(@b[2], from\base + *w\from[2] * from\stride + *w\from[1] * from\pitch + (*w\from[0] << *w\shift), from\pitch, from\stride, *w, @push[16], shift)
   Else
     avkWorkBind(@b[1], @from, *w\from[2], *w\size[2], *w\shift)
   EndIf

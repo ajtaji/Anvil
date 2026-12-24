@@ -28,10 +28,24 @@ and atomic operations. A read past the end of a buffer finds zeros and a write
 there is lost. Values that do not fit 64 registers go to memory. Images are
 sampled, fetched, gathered, compared, loaded, stored and changed atomically,
 with every dimension and all storage formats. Every compute pipeline goes
-through it. It compiles vertex shaders, for binning and for rendering, and
-fragment shaders too - `Shader/vsc_stages.pbi`, checked by
-`tools/vulkan_stage_check.py` on a model of the chip - but the driver does not
-use that yet: they still go through `vk_spirv.pbi` and the lowerers behind it.
+through it, and on the Pi 4 every graphics pipeline too: vertex shaders become a
+program for binning and one for rendering, fragment shaders have all kinds of
+inputs, derivatives, discard, depth, coverage and up to four colors
+(`Shader/vsc_stages.pbi`, checked by `tools/vulkan_stage_check.py` on a model of
+the chip).
+
+## Render passes on the Pi 4
+
+`vk_graphics.pbi` keeps render passes, framebuffers, pipelines and recorded
+draws of every kind for a backend that says `GENERAL_GRAPHICS`;
+`vk_graphics_run.pbi` turns a subpass into one job, and `vk_picture.pbi` makes
+blits and resolves draws of the driver's own. `vk_v3d_graphics.pi4` is the
+V3D 4.2 behind it, with its own tile memory and lists, which grow when a scene
+needs more. Other targets keep the older path of `vk_pipeline.pbi`.
+
+`vulkanReplayProof.pi4` carries out a list of Vulkan calls that a Python module
+`tools/vulkan_replay_<suite>.py` writes, and the module judges what they left in
+memory. A new test needs no new program for the board.
 
 `tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 37
 shaders against an interpreter written from the specification. The
