@@ -38,3 +38,5 @@ With the fault gone, random shaders ran on the board too: 50 compute shaders (`-
 `discard` (`RANDOM_PAIRS="30 1"` and `"40 2"` of the draws suite), 267 pixels each, all as the reference has them.
 
 The shaders are compiled for Vulkan 1.3, so they are SPIR-V 1.6.
+
+Signed build 589 on the board contains all of it: [verification](build-589-verification.txt), [memory map](build-589-map.txt).

@@ -1,0 +1,10 @@
+Physical Raspberry Pi 4, signed build 589, stamp 20261224 054645.
+The host catalog signature and member SHA-256 passed verification.
+Staging, boot-stick readback and the running image matched SHA-256
+e985157032ecaee75330b1512d5c48c702a5d48aff7e722ca59a059d6dbd00af
+for all 8,056,592 bytes.
+The running image occupied 00200000 through 009AEF0F.
+The Wi-Fi monitor console answered after restart. Signed build 587,
+read back from the stick with its own SHA-256, is the rollback.
+The suites and proofs of this folder passed on the same driver source
+with build 587 underneath; `newer` and `draws` again with 589.
