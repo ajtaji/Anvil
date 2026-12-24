@@ -102,7 +102,7 @@ def main():
             assert ' exit=2A ' in end,(phase,end,report)
             arena=(((64<<20)-(1<<20)-meta['stack_bytes'])&-4096)-0x400000
             plane=arena+0x3fd000
-            assert report[3]==arena+4096 and report[4]==0x3fc000 and report[8]<plane,report
+            assert report[3]==arena+81920 and report[4]==0x3fd000-81920 and report[8]<plane,report
             if phase==2:
                 assert report[21:27]==(2,1,1,-2,1,2),report
                 assert ram[plane:plane+0x3000]==bytes(0x3000)

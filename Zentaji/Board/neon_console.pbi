@@ -468,7 +468,7 @@ Procedure.i ZentajiNeonConsoleResume()
   ProcedureReturn ZentajiNeonConsolePump()
  EndIf
  If zngSuspended<>1 Or PeekQ(#ZEN_GFX_DISPLAY+$50)<>znsWidth Or PeekQ(#ZEN_GFX_DISPLAY+$58)<>znsHeight : ProcedureReturn 0 : EndIf
- If ZentajiGraphicsBind(@avkZenQueue,15,zenMemoryGraphicsBase,4096,zenMemoryGraphicsBase,2048,zenMemoryGraphicsBase+2048)<>1 : ProcedureReturn 0 : EndIf
+ If AnvilVkZentajiQueueBind(zenMemoryGraphicsBase)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiDmaBind(@avkZenDma,zenMemoryGraphicsBase,2048)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiGraphicsDisplayManagedStart(zgdBase)<>1 : ProcedureReturn 0 : EndIf
  If ZentajiForgeSpritesRestore()<>1 : ProcedureReturn 0 : EndIf

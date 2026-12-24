@@ -33,7 +33,7 @@ Procedure.i Main(tiling.i,arena.i)
  If AnvilVkZentajiWindow(arena,$400000)<>#VK_SUCCESS : ProcedureReturn 2 : EndIf
  report[2]=avkBackendCaps() : report[3]=avkBackendHeapBase() : report[4]=avkBackendHeapBytes()
  report[5]=avkBackendClearSupported(arena,4096,16,16,64)
- report[6]=avkBackendSubmitClear(arena+4096,4096,16,16,64,$803380B2,0)
+ report[6]=avkBackendSubmitClear(arena+#AVK_ZEN_PRIVATE_BYTES,4096,16,16,64,$803380B2,0)
  report[7]=PeekQ(#ZEN_GFX_3D+8)&7
  ici\sType=#VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
  If vkCreateInstance(@ici,0,@instance)<>#VK_SUCCESS : ProcedureReturn 3 : EndIf
@@ -91,6 +91,9 @@ EndProcedure
 '''
 
 
+# The backend's private area: where its command list starts, and its size.
+LIST,PRIVATE=4096,81920
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--compiler');ap.add_argument('--zen-tools',type=Path,required=True)
@@ -133,28 +136,29 @@ def main():
             report=native_report
             assert result.states==[3,0] and result.exit_code==42,(tiling,result.states,result.exit_code,report)
             assert registers[128:253]==kept and registers[255]==0x3F00000,tiling
-            assert report[:8]==(0,-20001,0x1E00004001C001EF,arena+4096,0x3FF000,-8,-2,0),report
+            heap=arena+PRIVATE
+            assert report[:8]==(0,-20001,0x1E00004001C001EF,heap,0x400000-PRIVATE,-8,-2,0),report
             width,height=(512,2000) if tiling==2 else (33,17)
             size=width*height*4
-            assert report[8:12]==(arena+4096,size,4096,width*4),report
+            assert report[8:12]==(heap,size,4096,width*4),report
             assert report[12:20]==(1,0,0,0,0,0,0,0),report
             pixel=struct.pack('<I',0x803380B2)
-            assert ram[arena+4096:arena+4096+size]==pixel*(width*height),tiling
-            assert ram[arena+4096+size:arena+0x400000]==b'\xA5'*(0x400000-4096-size),tiling
+            assert ram[heap:heap+size]==pixel*(width*height),tiling
+            assert ram[heap+size:arena+0x400000]==b'\xA5'*(0x400000-PRIVATE-size),tiling
             commands=bytearray(320)
             commands[0]=1
-            struct.pack_into('<QIHHB',commands,8,arena+4096,width*4,width,height,2)
+            struct.pack_into('<QIHHB',commands,8,heap,width*4,width,height,2)
             commands[64]=4
             struct.pack_into('<ii',commands,80,width,height)
             struct.pack_into('<H',commands,128,0x105)
             struct.pack_into('<I',commands,136,0x803380B2)
             commands[192]=10
             struct.pack_into('<QQ',commands,200,arena+2048,1)
-            assert ram[arena:arena+320]==commands,tiling
-            assert ram[arena+320:arena+2048]==b'\xA5'*(2048-320),tiling
+            assert ram[arena+LIST:arena+LIST+320]==commands,tiling
+            assert ram[arena:arena+2048]==b'\xA5'*2048,tiling
             assert struct.unpack_from('<Q',ram,arena+2048)[0]==1,tiling
             if tiling==2:assert report[20]>0,(tiling,'GPU completion did not use hardware sleep')
-            assert ram[arena+2112:arena+4096]==b'\xA5'*(4096-2112),tiling
+            assert ram[arena+2112:arena+LIST]==b'\xA5'*(LIST-2112) and ram[arena+LIST+320:heap]==b'\xA5'*(PRIVATE-LIST-320),tiling
             assert ram[arena-16:arena]==b'\xA5'*16 and ram[arena+0x400000:arena+0x400010]==b'\xA5'*16,tiling
             print(f'PASS native Vulkan tiling {tiling}: real public image/memory/command/barrier/clear/fence lifecycle; exact BGRA/alpha, private-command guards, native register and exact memory expectations',flush=True)
 

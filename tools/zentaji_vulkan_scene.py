@@ -364,6 +364,7 @@ Procedure.i ScScene(index.i)
  Protected ds.VkClearDepthStencilValue,range.VkImageSubresourceRange,region.VkBufferImageCopy
  at=sceneStart[index]
  gMode=ScNext() : gDynamic=ScNext()
+ avkZenListItems=ScNext() : If avkZenListItems=0 : avkZenListItems=#AVK_ZEN_MAX_ITEMS : EndIf
  For n=0 To 255 : PokeL(gBackAddress+n*4,$DEADBEEF) : PokeL(gBackAddress+2048+n*4,$DEADBEEF) : Next
  For n=0 To 79 : PokeL(gIndexAddress+n*4,$FFFFFFFF) : Next
  For n=0 To 39 : PokeL(gArgsAddress+n*4,$FFFFFFFF) : Next
@@ -681,7 +682,7 @@ class Scenes:
         for s in self.scenes:
             starts.append(len(out))
             passes = s['passes']
-            out += [s.get('submit', 0), s.get('dynamic', 0)]
+            out += [s.get('submit', 0), s.get('dynamic', 0), s.get('items', 0)]
             t = s.get('texture')
             out += [0] * 7 if t is None else [t['format'], t.get('tiling', 0), t['width'], t['height'], t['filter'], *t['modes']]
             pre, rgba, region = s.get('color_pre', (0, (0, 0, 0, 0), (0, 0, 0, 0, 0, 0)))

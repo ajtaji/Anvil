@@ -7,7 +7,6 @@ XIncludeFile "Zentaji/Lib/Vulkan/vk_zentaji_shader.pbi"
 Structure AvkZenPipeline
  base.i : bytes.i : varyings.i : pushBytes.i : uniformBytes.i : sampledBinding.i : noColor.i
 EndStructure
-#AVK_ZEN_TEXTURE_DESCRIPTOR=2432
 Global Dim avkZenPipelines.AvkZenPipeline[#ANVIL_VK_MAX_PIPELINES+1]
 Global Dim avkZenAttributes.AvkZenShaderAttribute[#ANVIL_SPV_MAX_ATTRS]
 Global avkZenShaderTarget.AvkZenShaderTarget,avkZenVertex.AvkZenShaderResult,avkZenFragment.AvkZenShaderResult
@@ -250,29 +249,33 @@ Procedure.i avkZenDrawPreflight(*d.AnvilVkBackendDraw)
  EndIf
  ProcedureReturn #VK_SUCCESS
 EndProcedure
-Procedure.i avkZenSubmitOne(*d.AnvilVkBackendDraw,preserve.i)
- Protected rc.i,n.i,pipe.i,meta.i,x.i,y.i,right.i,bottom.i,width.i,texture.i
+; Append one draw of an accepted list. `slot` is its record in the private
+; area, `texture` the descriptor of the list's last textured draw.
+Global avkZenListTexture.i
+Procedure.i avkZenAppendDraw(*d.AnvilVkBackendDraw,slot.i)
+ Protected n.i,pipe.i,meta.i,x.i,y.i,right.i,bottom.i,width.i,texture.i
  Protected *bind.AnvilVkBackendBinding
  Protected *sample.AnvilVkBackendSampledImage
- rc=avkZenDrawPreflight(*d)
- If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
- If avkZenLease<>#ANVIL_VK_GPU_LEASE_QUEUE Or avkZenPending<>0 Or avkZenQueue\state<>1 Or ZentajiGraphicsOwned(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- pipe=*d\pipeline : meta=avkZenQueue\list+2112
- ; This private page is pinned until the queue retires. The resource engine
+ pipe=*d\pipeline : meta=avkZenPrivate+#AVK_ZEN_ITEMS+slot*#AVK_ZEN_ITEM_BYTES
+ ; The private area is pinned until the queue retires. The resource engine
  ; retains push/UBO/binding allocations; the GPU sees no application handles.
  For n=0 To 31 : PokeQ(meta+n*8,0) : Next
  PokeQ(meta,*d\pushBase) : PokeQ(meta+8,*d\uniformBase)
- ; One frozen 32-byte ROM descriptor lives between metadata (ending2368)
- ; and GPU scratch (starting2560), in the same permanently pinned page.
- ; The ROM performs all sampling; these writes describe input storage only.
+ ; The ROM performs all sampling; its 32-byte descriptor names input storage
+ ; only. Neighboring draws with the same texture and sampler share one.
  texture=0
  If avkZenPipelines[pipe]\sampledBinding>=0
-  *sample=*d\sampledImage : texture=avkZenQueue\list+#AVK_ZEN_TEXTURE_DESCRIPTOR
+  *sample=*d\sampledImage : texture=meta+#AVK_ZEN_ITEM_TEXTURE
   For n=0 To 3 : PokeQ(texture+n*8,0) : Next
   PokeQ(texture,*sample\base) : PokeW(texture+8,*sample\width) : PokeW(texture+10,*sample\height)
   PokeL(texture+12,avkZenSamplePitch(*sample))
   PokeA(texture+16,2) : If avkZenSampleTexel(*sample)=2 : PokeA(texture+16,1) : EndIf
   PokeA(texture+17,avkZenSampleWrap(*sample)) : PokeA(texture+18,*sample\minFilter)
+  If avkZenListTexture<>0
+   For n=0 To 3 : If PeekQ(texture+n*8)<>PeekQ(avkZenListTexture+n*8) : Break : EndIf : Next
+   If n=4 : texture=avkZenListTexture : EndIf
+  EndIf
+  avkZenListTexture=texture
  EndIf
  For n=0 To *d\bindingCount-1
   *bind=*d\bindings+n*SizeOf(AnvilVkBackendBinding)
@@ -286,12 +289,11 @@ Procedure.i avkZenSubmitOne(*d.AnvilVkBackendDraw,preserve.i)
   EndIf
   PokeQ(meta+32+n*8,x)
  Next
- If avkZenBeginItem(*d,preserve)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
  avkZenBlankCommand() : avkZenCommand[0]=3
  PokeL(@avkZenCommand[0]+8,avkZenViewportFloat(*d\viewportX)) : PokeL(@avkZenCommand[0]+12,avkZenViewportFloat(*d\viewportY))
  PokeL(@avkZenCommand[0]+16,avkZenViewportFloat(*d\viewportW)) : PokeL(@avkZenCommand[0]+20,avkZenViewportFloat(*d\viewportH))
  PokeL(@avkZenCommand[0]+24,*d\viewportDepth) : PokeL(@avkZenCommand[0]+28,*d\viewportDepth>>32)
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ If avkZenAppendState(#AVK_ZEN_STATE_VIEWPORT)=0 : ProcedureReturn 0 : EndIf
  x=*d\scissorX : y=*d\scissorY : right=x+*d\scissorW : bottom=y+*d\scissorH
  If x<0 : x=0 : EndIf : If y<0 : y=0 : EndIf
  If right>*d\width : right=*d\width : EndIf : If bottom>*d\height : bottom=*d\height : EndIf
@@ -299,7 +301,7 @@ Procedure.i avkZenSubmitOne(*d.AnvilVkBackendDraw,preserve.i)
  avkZenBlankCommand() : avkZenCommand[0]=4
  PokeL(@avkZenCommand[0]+8,x) : PokeL(@avkZenCommand[0]+12,y)
  PokeL(@avkZenCommand[0]+16,right) : PokeL(@avkZenCommand[0]+20,bottom)
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ If avkZenAppendState(#AVK_ZEN_STATE_SCISSOR)=0 : ProcedureReturn 0 : EndIf
  avkZenBlankCommand() : avkZenCommand[0]=6
  avkZenCommand[1]=avkZenPipelines[pipe]\base : avkZenCommand[2]=avkZenCommand[1]+#AVK_ZEN_SHADER_CODE_BYTES
  PokeA(@avkZenCommand[0]+26,avkZenPipelines[pipe]\varyings)
@@ -316,13 +318,13 @@ Procedure.i avkZenSubmitOne(*d.AnvilVkBackendDraw,preserve.i)
  If *d\cullMode=#VK_CULL_MODE_BACK_BIT : PokeA(@avkZenCommand[0]+30,1) : EndIf
  If *d\cullMode=#VK_CULL_MODE_FRONT_BIT : PokeA(@avkZenCommand[0]+30,2) : EndIf
  If *d\frontFace=#VK_FRONT_FACE_COUNTER_CLOCKWISE : PokeA(@avkZenCommand[0]+31,2) : EndIf
- avkZenCommand[5]=avkZenQueue\list+2560 : avkZenCommand[6]=256
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ avkZenCommand[5]=avkZenPrivate+#AVK_ZEN_SCRATCH : avkZenCommand[6]=#AVK_ZEN_SCRATCH_BYTES
+ If avkZenAppendState(#AVK_ZEN_STATE_PIPELINE)=0 : ProcedureReturn 0 : EndIf
  avkZenBlankCommand() : avkZenCommand[0]=7 : avkZenCommand[1]=meta
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ If avkZenAppendCommand()=0 : ProcedureReturn 0 : EndIf
  ; Reset r5's hardware texture table even for a following untextured pipeline.
  avkZenBlankCommand() : avkZenCommand[0]=8 : avkZenCommand[1]=texture
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ If avkZenAppendState(#AVK_ZEN_STATE_TEXTURES)=0 : ProcedureReturn 0 : EndIf
  If *d\sampleMask<>0 And *d\depthCompare<>#VK_COMPARE_OP_NEVER+1 And *d\cullMode<>#VK_CULL_MODE_FRONT_AND_BACK
   avkZenBlankCommand() : avkZenCommand[0]=9
   PokeL(@avkZenCommand[0]+16,*d\firstVertex) : PokeL(@avkZenCommand[0]+20,*d\vertexCount) : PokeL(@avkZenCommand[0]+24,*d\instanceCount)
@@ -330,9 +332,7 @@ Procedure.i avkZenSubmitOne(*d.AnvilVkBackendDraw,preserve.i)
   avkZenCommand[4]=*d\indexBase
   width=0 : If *d\indexType=#VK_INDEX_TYPE_UINT16 : width=2 : EndIf : If *d\indexType=#VK_INDEX_TYPE_UINT32 : width=4 : EndIf
   PokeA(@avkZenCommand[0]+40,width)
-  If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+  If avkZenAppendCommand()=0 : ProcedureReturn 0 : EndIf
  EndIf
- If ZentajiGraphicsSubmit(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- avkZenPending=1 : avkZenNativeError=0
- ProcedureReturn #ANVIL_VK_JOB_PENDING
+ ProcedureReturn 1
 EndProcedure

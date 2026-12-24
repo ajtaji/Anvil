@@ -129,7 +129,7 @@ def main():
             assert ' exit=2A ' in end,(phase,end,report)
             arena=(((64<<20)-(1<<20)-meta['stack_bytes'])&-4096)-0x400000
             p0,p1=report[21:23];assert (p0,p1)==(arena+0x3fd000,arena+0x3fe000),report
-            assert report[4]==0x3fc000 and report[8]==arena+4096,report
+            assert report[4]==0x3fd000-81920 and report[8]==arena+81920,report
             assert ram[p0:p0+2244]==struct.pack('<I',0x803380B2)*561
             assert ram[p0+2244:p0+4096]==bytes(4096-2244)
             if phase == 2:

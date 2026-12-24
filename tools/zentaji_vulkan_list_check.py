@@ -76,6 +76,8 @@ Global Dim probeRecords.AnvilVkBackendDraw[#ANVIL_VK_MAX_RECORDED_DRAWS]''')
     s = s[:start]+frame+s[end:]
     s = sample.replace_once(s, ' sampleReport[4]=vkQueueSubmit(queue,1,@submit,fence)', r'''
  firstSequence=avkZenQueue\sequence
+ ; One item a list leaves room to spoil a shader between two items.
+ If listMode=2 : avkZenListItems=1 : EndIf
  sampleReport[4]=vkQueueSubmit(queue,1,@submit,fence)
  If listMode=1
   listReport[0]=sampleReport[4] : listReport[1]=avkZenQueue\sequence-firstSequence
@@ -219,7 +221,7 @@ def main():
             else:
                 faults = int(mode == 1)
                 assert sr[5:8] == (0, 0, faults) and sr[15] == faults, (phase, mode, sr, lr)
-                assert lr[6:8] == (2 if mode == 3 else 8, 1), (phase, mode, lr)
+                assert lr[6:8] == (2, 1), (phase, mode, lr)
                 if mode == 1:
                     assert lr[:6] == (-8, 0, 0, 1, 1, 1), lr
                 if phase == 0 and mode == 0:

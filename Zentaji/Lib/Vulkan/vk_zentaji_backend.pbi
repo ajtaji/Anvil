@@ -1,27 +1,44 @@
 ; Native Zentaji Vulkan backend. Requires vk_api.pbi, prompt_idle.pbi and
 ; graphics_queue.pbi, explicitly included before this file by the composition.
 ; The boot owner supplies an already protected, permanently pinned RAM window.
-; Its first page belongs to commands/fences; only later pages are Vulkan memory.
+; Its first #AVK_ZEN_PRIVATE_BYTES belong to this backend; the rest is Vulkan memory.
 ; Hardware completion orders coherent RAM writes before fences/status. No CPU
 ; pixel fallback is used. Draw uses typed-IR native shader lowering and the
 ; real ROM TEX2D sampler. DMA owns transfers. This backend does not own display.
 XIncludeFile "Zentaji/Board/dma_transfer.pbi"
 #ANVIL_VULKAN_BACKEND_PRESENT=3
 #AVK_ZEN_IMAGE_LAYOUT=3
+; The private area, by offset. DMA descriptors take the first 2048 bytes.
+#AVK_ZEN_FENCE=2048
+#AVK_ZEN_SCRATCH=2560 : #AVK_ZEN_SCRATCH_BYTES=256
+#AVK_ZEN_LIST=4096 : #AVK_ZEN_LIST_BYTES=32768
+; One record a list item: 256 bytes of draw metadata, then a texture descriptor.
+#AVK_ZEN_ITEMS=36864 : #AVK_ZEN_ITEM_BYTES=320 : #AVK_ZEN_ITEM_TEXTURE=256 : #AVK_ZEN_MAX_ITEMS=128
+#AVK_ZEN_PRIVATE_BYTES=81920
 #AVK_ZEN_DISPLAY=$FFFF0000000C0000
 Global avkZenQueue.ZentajiGraphicsQueue
 Global avkZenDma.ZentajiDmaTransfer
 Global avkZenUp.i,avkZenHeapBase.i,avkZenHeapBytes.i,avkZenLease.i,avkZenPending.i,avkZenNativeError.i
 Global avkZenPollNoSleep.i
+Global avkZenPrivate.i
+; avkZenListIndex counts the finished items of the pass, also while the unit is
+; still working through a command list of several.
 Global avkZenListActive.i,avkZenListBase.i,avkZenListCount.i,avkZenListIndex.i
 Global Dim avkZenCommand.q[8]
+
+; The queue over the private area at the window's start. The board binds it
+; again after it lent the hardware to a program.
+Procedure.i AnvilVkZentajiQueueBind(base.i)
+ ProcedureReturn ZentajiGraphicsBind(@avkZenQueue,15,base,#AVK_ZEN_PRIVATE_BYTES,base+#AVK_ZEN_LIST,#AVK_ZEN_LIST_BYTES,base+#AVK_ZEN_FENCE)
+EndProcedure
 
 Procedure.i AnvilVkZentajiWindow(base.i,bytes.i)
  Protected ram.i=PeekQ($FFFF000000010018)
  If avkZenUp<>0 Or avkZenQueue\state<>0 : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
- If base<1 Or (base&4095)<>0 Or bytes<8192 Or (bytes&4095)<>0 Or base>ram Or bytes>ram-base : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
- If ZentajiGraphicsBind(@avkZenQueue,15,base,4096,base,2048,base+2048)=0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
- avkZenHeapBase=base+4096 : avkZenHeapBytes=bytes-4096 : avkZenUp=1
+ If base<1 Or (base&4095)<>0 Or bytes<#AVK_ZEN_PRIVATE_BYTES+4096 Or (bytes&4095)<>0 Or base>ram Or bytes>ram-base : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+ If AnvilVkZentajiQueueBind(base)=0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
+ avkZenPrivate=base
+ avkZenHeapBase=base+#AVK_ZEN_PRIVATE_BYTES : avkZenHeapBytes=bytes-#AVK_ZEN_PRIVATE_BYTES : avkZenUp=1
  ; A foreign DMA channel leaves graphics usable with transfer caps absent.
  ; Leave the retired GPU fence at +2048 intact for display provenance.
  ZentajiDmaBind(@avkZenDma,base,2048)

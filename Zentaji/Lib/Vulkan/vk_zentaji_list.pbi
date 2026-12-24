@@ -1,9 +1,11 @@
-; Ordered native GPU lists over one permanently pinned command page.
+; Ordered native GPU lists: every item of a render pass, one after the other.
 ; SPDX-License-Identifier: MIT
-; Whole-list admission precedes any launch or command-page write. The portable
-; engine owns immutable flight snapshots and retains ALL referenced resources
-; until our final retirement. Coherent Zentaji RAM needs no cache-line flushes.
-; One item's real GPU fence retires before we overwrite metadata for the next.
+; Whole-list admission precedes any launch or write to the private area. The
+; portable engine owns immutable flight snapshots and retains ALL referenced
+; resources until our final retirement. Coherent Zentaji RAM needs no
+; cache-line flushes. The items of a pass go to the unit in one command list
+; with one fence. A pass that needs more commands or records than the private
+; area holds continues in another list after that fence has retired.
 
 Procedure.i avkZenClearRectPreflight(*d.AnvilVkBackendDraw)
  If avkZenClientRange(*d,SizeOf(AnvilVkBackendDraw))=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -44,12 +46,8 @@ Procedure.i avkZenListPreflight(*list.AnvilVkBackendDrawList)
  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i avkZenSubmitRect(*d.AnvilVkBackendDraw,preserve.i)
- Protected rc.i,x.i,y.i,right.i,bottom.i
- rc=avkZenClearRectPreflight(*d)
- If rc<>#VK_SUCCESS : ProcedureReturn avkBackendRefuseBeforeLaunch(rc) : EndIf
- If avkZenLease<>#ANVIL_VK_GPU_LEASE_QUEUE Or avkZenPending<>0 Or avkZenQueue\state<>1 Or ZentajiGraphicsOwned(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- If avkZenBeginItem(*d,preserve)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+Procedure.i avkZenAppendRect(*d.AnvilVkBackendDraw)
+ Protected x.i,y.i,right.i,bottom.i
  x=*d\clearRectX : y=*d\clearRectY : right=x+*d\clearRectW : bottom=y+*d\clearRectH
  If x<0 : x=0 : EndIf : If y<0 : y=0 : EndIf
  If right>*d\width : right=*d\width : EndIf : If bottom>*d\height : bottom=*d\height : EndIf
@@ -57,24 +55,40 @@ Procedure.i avkZenSubmitRect(*d.AnvilVkBackendDraw,preserve.i)
  avkZenBlankCommand() : avkZenCommand[0]=4
  PokeL(@avkZenCommand[0]+8,x) : PokeL(@avkZenCommand[0]+12,y)
  PokeL(@avkZenCommand[0]+16,right) : PokeL(@avkZenCommand[0]+20,bottom)
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ If avkZenAppendState(#AVK_ZEN_STATE_SCISSOR)=0 : ProcedureReturn 0 : EndIf
  avkZenBlankCommand()
  If *d\kind=#ANVIL_VK_RENDER_OP_CLEAR_DEPTH_RECT
   avkZenCommand[0]=$205 : PokeL(@avkZenCommand[0]+12,*d\clearRectBgra)
  Else
   avkZenCommand[0]=$105 : PokeL(@avkZenCommand[0]+8,*d\clearRectBgra)
  EndIf
- If avkZenAppendCommand()=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- If ZentajiGraphicsSubmit(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
- avkZenPending=1 : avkZenNativeError=0
- ProcedureReturn #ANVIL_VK_JOB_PENDING
+ ProcedureReturn avkZenAppendCommand()
 EndProcedure
 
+; The most commands one item can need, and the most items one list may take.
+; A check lowers the second to see a pass continue in another list.
+#AVK_ZEN_ITEM_COMMANDS=6
+Global avkZenListItems.i=#AVK_ZEN_MAX_ITEMS
+Global avkZenListFirst.i,avkZenListNext.i
+Global Dim avkZenItemEnd.i[#AVK_ZEN_MAX_ITEMS]
+
+; Launch the items from avkZenListIndex on, as many as one list takes.
 Procedure.i avkZenListKick()
- Protected *d.AnvilVkBackendDraw
- *d=avkZenListBase+avkZenListIndex*SizeOf(AnvilVkBackendDraw)
- If *d\kind<>#ANVIL_VK_RENDER_OP_DRAW : ProcedureReturn avkZenSubmitRect(*d,Bool(avkZenListIndex<>0)) : EndIf
- ProcedureReturn avkZenSubmitOne(*d,Bool(avkZenListIndex<>0))
+ Protected *d.AnvilVkBackendDraw=avkZenListBase+avkZenListIndex*SizeOf(AnvilVkBackendDraw)
+ Protected n.i,ok.i
+ If avkZenLease<>#ANVIL_VK_GPU_LEASE_QUEUE Or avkZenPending<>0 Or avkZenQueue\state<>1 Or ZentajiGraphicsOwned(@avkZenQueue)=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ avkZenListFirst=avkZenListIndex : avkZenListTexture=0
+ ok=avkZenBeginItem(*d,Bool(avkZenListIndex<>0))
+ While ok<>0 And avkZenListFirst+n<avkZenListCount And n<avkZenListItems And avkZenQueue\count+#AVK_ZEN_ITEM_COMMANDS<=#AVK_ZEN_LIST_BYTES/64-2
+  *d=avkZenListBase+(avkZenListFirst+n)*SizeOf(AnvilVkBackendDraw)
+  If *d\kind=#ANVIL_VK_RENDER_OP_DRAW : ok=avkZenAppendDraw(*d,n) : Else : ok=avkZenAppendRect(*d) : EndIf
+  avkZenItemEnd[n]=avkZenQueue\count : n=n+1
+ Wend
+ avkZenListNext=avkZenListFirst+n
+ If ok<>0 : ok=ZentajiGraphicsSubmit(@avkZenQueue) : EndIf
+ If ok=0 : ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_DEVICE_LOST) : EndIf
+ avkZenPending=1 : avkZenNativeError=0
+ ProcedureReturn #ANVIL_VK_JOB_PENDING
 EndProcedure
 
 Procedure.i avkBackendSubmitDraw(*list.AnvilVkBackendDrawList)
@@ -100,16 +114,24 @@ Procedure.i avkBackendSubmitDraw(*list.AnvilVkBackendDrawList)
 EndProcedure
 
 Procedure.i avkBackendPoll()
- Protected rc.i
+ Protected rc.i,progress.q
  If avkZenListActive<0 : ProcedureReturn -1 : EndIf
  rc=avkZenPollOne()
  If rc<0
   If avkZenListActive<>0 : avkZenListActive=-1 : EndIf
   ProcedureReturn -1
  EndIf
- If rc=0 : ProcedureReturn 0 : EndIf
+ If rc=0
+  If avkZenListActive<>0
+   ; PROGRESS counts finished commands. Whoever watches a long pass sees its
+   ; items finish; the last one of a list only with the list's fence.
+   progress=PeekQ(#ZEN_GFX_3D+$58)
+   While avkZenListIndex<avkZenListNext-1 And avkZenItemEnd[avkZenListIndex-avkZenListFirst]<=progress : avkZenListIndex=avkZenListIndex+1 : Wend
+  EndIf
+  ProcedureReturn 0
+ EndIf
  If avkZenListActive=0 : ProcedureReturn 1 : EndIf
- avkZenListIndex=avkZenListIndex+1
+ avkZenListIndex=avkZenListNext
  If avkZenListIndex=avkZenListCount
   avkZenListActive=0 : avkZenListBase=0 : avkZenListCount=0
   ProcedureReturn 1

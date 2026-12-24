@@ -7,8 +7,9 @@ over memory that holds no valid ones.
 from fractions import Fraction as Q
 
 import zentaji_vulkan_scene as S
-from zentaji_vulkan_scene import (BASED, BGRA8, DIRECT, EMPTY, EQUAL, GREATER, INDEXED, INDEXED_INDIRECT, INDIRECT, LESS, LOAD,
-                                  ONE_BUFFER, RGB565, STEPS, TEXTURE, TWO_BUFFERS, draw)
+from zentaji_vulkan_scene import (BASED, BGRA8, COLOR_BIT, DEPTH_BIT, DIRECT, EMPTY, EQUAL, GREATER, INDEXED, INDEXED_INDIRECT,
+                                  INDIRECT, LESS, LOAD, ONE_BUFFER, RGB565, STEPS, TEXTURE, TWO_BUFFERS, clear_rect, draw)
+from zentaji_vulkan_blend_modes_check import ADDITIVE, shade
 from zentaji_vulkan_depth_check import changed, one
 
 RED, GREEN, BLUE, WHITE = (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (1, 1, 1, 1)
@@ -43,6 +44,21 @@ def main():
             one([draw(left, None, LESS, via=INDEXED), draw(middle, RED, LESS, via=INDIRECT)], color=0),
             one([draw(left, RED, EQUAL), draw(middle, GREEN, EQUAL, via=INDEXED_INDIRECT)], clear=BLUE, depth_load=LOAD)])
 
+    # A pass that does not fit one command list of the unit goes on in another.
+    for items in (1, 2, 3):
+        s.add('a list of %d, then the next' % items, items=items, submit=ONE_BUFFER, passes=[one([
+            draw(left, RED, LESS, via=INDEXED), clear_rect(DEPTH_BIT, (4, 0, 5, 16), 1), draw(middle, GREEN, LESS, blend=ADDITIVE),
+            clear_rect(COLOR_BIT, (2, 6, 12, 2), WHITE), draw(right, WHITE, LESS, via=INDIRECT), draw(slope, RED, LESS, blend=ADDITIVE),
+            draw(full, BLUE, GREATER, blend=ADDITIVE, scissor=(0, 0, 3, 16))], clear=(0, 0, Q(1, 2), 1))])
+    wrong.append((s.names[-1], changed(s.scenes[-1], 0, 3, rect=(2, 6, 12, 1))))
+    # The unit forgets its state at the start of a list: a viewport that stays the same is sent again.
+    for items in (1, 0):
+        s.add('the same viewport, %s' % ('a list a draw' if items else 'one list'), items=items, submit=ONE_BUFFER, passes=[one([
+            draw(quad, color, LESS, viewport=(1, 2, 9, 11, 0, 1)) for quad, color in ((left, RED), (middle, GREEN), (right, WHITE))])])
+    many = [clear_rect(COLOR_BIT, (n * 7 % 16, n * 5 % 16, 1 + n % 3 if n * 7 % 16 < 14 else 1, 1), (Q(n % 5, 4), Q(n % 7, 6), Q(n % 11, 10), 1)) for n in range(300)]
+    s.add('three hundred rectangles between two draws', submit=ONE_BUFFER, passes=[one([draw(left, RED, LESS), *many, draw(middle, GREEN, LESS, scissor=(6, 5, 4, 4))])])
+    wrong.append((s.names[-1], changed(s.scenes[-1], 0, 299, value=(0, 0, 0, 0))))
+
     body = r'''
  Protected n.i
  For n=0 To 1
@@ -53,7 +69,7 @@ def main():
  Next
  gMode=0 : report[6]=AnvilVkFaultCount()
 '''
-    S.run(__doc__, s, (body, (0, 0, 0, 0, 0, 0, 0)), wrong=wrong, prefix='anvil-vulkan-ordered-')
+    S.run(__doc__, s, (body, (0, 0, 0, 0, 0, 0, 0)), shade=shade, wrong=wrong, prefix='anvil-vulkan-ordered-')
 
 
 if __name__ == '__main__':
