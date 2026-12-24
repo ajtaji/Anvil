@@ -15,7 +15,7 @@ Procedure.i avkGeneralFeatures(format.i)
   If info\flags & #ANVIL_VK_FORMAT_FILTER : f = f | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
   ; What a shader can store to: the formats SPIR-V has a name for.
   Select format
-    Case 9,10,13,14,16,17,20,21,37,38,41,42,64,68,70,71,74,75,76,77,78,81,82,83,91,92,95,96,97,98,99,100,101,102,103,107,108,109,122
+    Case 9,10,13,14,16,17,20,21,37,38,41,42,51,52,55,56,64,68,70,71,74,75,76,77,78,81,82,83,91,92,95,96,97,98,99,100,101,102,103,107,108,109,122
       f = f | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT
   EndSelect
   If format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT : f = f | #VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT : EndIf

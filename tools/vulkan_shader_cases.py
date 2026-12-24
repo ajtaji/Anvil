@@ -173,6 +173,10 @@ vec4 g=textureGather(a,p);G(2,g.x);G(3,g.y);G(4,g.z);G(5,g.w);g=textureGather(a,
 G(13,textureLod(sd,vec3(p,r),0.0));uvec4 u=textureGather(ui,p,1);O(14,u.x);O(15,u.w);''', 1e-5, absolute=1e-2, outside=bound('sampler2D a', 'sampler2DShadow sh', 'sampler2DShadow sd', 'usampler2D ui'),
      images={(0, 5): view('2d', 'rgba8', (16, 16), dict(wrap='rrr')), (0, 6): view('2d', 'd16', (16, 16), dict(wrap='rrr', compare=3)), (0, 7): view('2d', 'd32f', (16, 16), dict(wrap='eee', compare=4)),
              (0, 8): view('2d', 'rgba8ui', (16, 16), dict(wrap='rrr'))})
+case('gathering at offsets', '''vec2 p=(vec2(ivec2(id,I(0)&15))+1.0)*0.0625;const ivec2 four[4]=ivec2[4](ivec2(-8,7),ivec2(0,0),ivec2(3,-5),ivec2(7,-8));uvec4 u=textureGatherOffsets(a,p,four,1);O(0,u.x);O(1,u.y);O(2,u.z);O(3,u.w);
+ivec2 e=ivec2(I(1)&15,I(2)&15)-8;u=textureGatherOffset(a,p,e,2);O(4,u.x);O(5,u.y);O(6,u.z);O(7,u.w);vec4 g=textureGatherOffsets(b,p,four);G(0,g.x);G(1,g.y);G(2,g.z);G(3,g.w);g=textureGatherOffsets(sh,p,0.5,four);G(4,g.x);G(5,g.y);G(6,g.z);G(7,g.w);
+g=textureGatherOffset(sh,p,0.25,e);G(8,g.x);G(9,g.w);''', 1e-5, absolute=1e-2, outside=bound('usampler2D a', 'sampler2D b', 'sampler2DShadow sh'),
+     images={(0, 5): view('2d', 'rgba8ui', (16, 16), dict(wrap='rrr')), (0, 6): view('2d', 'rgba8', (16, 16), dict(wrap='eee')), (0, 7): view('2d', 'd32f', (16, 16), dict(wrap='rrr', compare=4))})
 case('gathering whole numbers', '''vec2 p=(vec2(ivec2(id,I(0)&15))+1.0)*0.0625;uvec4 u=textureGather(a,p,0);O(0,u.x);O(1,u.y);O(2,u.z);O(3,u.w);u=textureGather(a,p,1);O(4,u.x);O(5,u.y);O(6,u.z);O(7,u.w);u=uvec4(textureGather(b,p,2));O(8,u.x);O(9,u.y);O(10,u.z);O(11,u.w);
 u=textureGather(c,p,3);O(12,u.x);O(13,u.y);O(14,u.z);O(15,u.w);u=textureGather(d,p);O(16,u.x);O(17,u.y);O(18,u.z);O(19,u.w);u=textureGather(e,p,1);O(20,u.x);O(21,u.y);O(22,u.z);O(23,u.w);vec4 v=textureGather(g,p,0);G(0,v.x);G(1,v.y);G(2,v.z);G(3,v.w);
 v=textureGather(h,p,1);G(4,v.x);G(5,v.y);G(6,v.z);G(7,v.w);v=textureGather(k,p,3);G(8,v.x);G(9,v.y);G(10,v.z);G(11,v.w);v=textureGather(l,p,1);G(12,v.x);G(13,v.y);G(14,v.z);G(15,v.w);''', 1e-5, absolute=1e-2,

@@ -1,0 +1,3 @@
+  the Raspberry Pi 4 V3D 4.2 backend: colour clears are execut, Vulkan 1.0
+  features: robustBufferAccess, imageCubeArray, independentBlend, multiDrawIndirect, drawIndirectFirstInstance, depthBiasClamp, wideLines, largePoints, samplerAnisotropy, textureCompressionETC2, occlusionQueryPrecise, vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics, shaderImageGatherExtended, shaderStorageImageExtendedFormats, inheritedQueries
+PASS device

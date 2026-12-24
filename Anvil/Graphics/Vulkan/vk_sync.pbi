@@ -19,8 +19,6 @@
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_memory.pbi"
 
-#ANVIL_VK_MAX_FENCES = 8
-
 ; vkWaitForFences takes a nanosecond timeout; the backend's clock is in
 ; microseconds, which is the finest unit either the V3D counter or a test
 ; backend can honestly offer. A timeout is therefore rounded UP to the

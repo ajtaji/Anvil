@@ -7,6 +7,13 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## Pi 4 limits and formats of core Vulkan 1.0
+
+Since 2026-12-24 the device meets every required limit and every mandatory
+format of the Vulkan 1.0 specification. The checks are Anvil's own; the
+Khronos conformance tests have not been run on this driver.
+[Physical evidence](evidence/pi4-core10-limits-20261224/)
+
 ## Pi 4 graphics pipelines, render passes and blits of every kind
 
 Since 2026-12-24 every vertex and fragment shader on the Pi 4 goes through the

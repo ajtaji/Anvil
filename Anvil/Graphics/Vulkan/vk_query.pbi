@@ -1,5 +1,4 @@
 ; Result and availability rows live in the backend heap for DMA and host reads.
-#ANVIL_VK_MAX_QUERY_POOLS = 32
 Global Dim avkQueryMemory.i[#ANVIL_VK_MAX_QUERY_POOLS+1]
 Global Dim avkQueryType.i[#ANVIL_VK_MAX_QUERY_POOLS+1]
 Global Dim avkQueryCounters.i[#ANVIL_VK_MAX_QUERY_POOLS+1]

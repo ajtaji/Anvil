@@ -193,23 +193,28 @@ Procedure.i avkStateReady(d.i, gp.i, *s.AnvilVkDrawState)
 EndProcedure
 
 Procedure.i avkPassDraw(d.i, op.i, *last)
-  Define n.i = avkDraw[op]\state, *s.AnvilVkDrawState = @avkSnap[n], rc.i, at.i, b.i, g.i, draw.AnvilVkBackendVertices, args.i
+  Define n.i = avkDraw[op]\state, *s.AnvilVkDrawState = @avkSnap[n], rc.i, at.i, b.i, g.i, draw.AnvilVkBackendVertices, args.i, many.i = 1, k.i
   g = avkGpFor(avkGpOf(*s\bind\pipeline), *s)
   If PeekI(*last) <> n : rc = avkStateReady(d, g, *s) : PokeI(*last, n) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf : EndIf
   draw\count = avkDraw[op]\count : draw\instances = avkDraw[op]\instances : draw\first = avkDraw[op]\first : draw\vertexOffset = avkDraw[op]\vertexOffset : draw\firstInstance = avkDraw[op]\firstInstance
   If avkDraw[op]\buffer
     ; What a command before this pass wrote, so it is read only now.
-    avkTransferBufferResolve(avkDraw[op]\buffer, d, #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, avkDraw[op]\offset, 16 + 4 * avkDraw[op]\indexed, @args)
-    draw\count = PeekL(args) & $FFFFFFFF : draw\instances = PeekL(args + 4) & $FFFFFFFF : draw\first = PeekL(args + 8) & $FFFFFFFF
-    If avkDraw[op]\indexed : draw\vertexOffset = PeekL(args + 12) : draw\firstInstance = PeekL(args + 16) & $FFFFFFFF : Else : draw\firstInstance = PeekL(args + 12) & $FFFFFFFF : EndIf
+    avkTransferBufferResolve(avkDraw[op]\buffer, d, #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, avkDraw[op]\offset, 16 + 4 * avkDraw[op]\indexed, @args) : many = avkDraw[op]\draws
   EndIf
-  If draw\count = 0 Or draw\instances = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   If avkDraw[op]\indexed
     b = avkBufSlot(*s\indexBuffer) : If b = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     draw\indexBase = AnvilVkBufferAddress(*s\indexBuffer) + *s\indexOffset : draw\indexBytes = avkBufSize[b] - *s\indexOffset : draw\indexType = *s\indexType
     avkRunSpan(draw\indexBase, draw\indexBytes)
   EndIf
-  ProcedureReturn avkBackendPassVertices(@avkGp[g]\g, @draw)
+  For k = 1 To many
+    If args
+      draw\count = PeekL(args) & $FFFFFFFF : draw\instances = PeekL(args + 4) & $FFFFFFFF : draw\first = PeekL(args + 8) & $FFFFFFFF
+      If avkDraw[op]\indexed : draw\vertexOffset = PeekL(args + 12) : draw\firstInstance = PeekL(args + 16) & $FFFFFFFF : Else : draw\firstInstance = PeekL(args + 12) & $FFFFFFFF : EndIf
+      args = args + avkDraw[op]\stride
+    EndIf
+    If draw\count And draw\instances : rc = avkBackendPassVertices(@avkGp[g]\g, @draw) : If rc <> #VK_SUCCESS : Break : EndIf : EndIf
+  Next
+  ProcedureReturn rc
 EndProcedure
 
 ; A rectangle of an attachment by a draw. *value is a VkClearValue.
@@ -312,7 +317,7 @@ Procedure.i avkFlightPass(d.i, op.i, *more)
   While k < avkPassSubNow : If avkOpKind[o] = #ANVIL_VK_OP_NEXT : k = k + 1 : EndIf : o = avkOpNext[o] : Wend
   ; A pipeline made on the way moves what the host store has: the pass works on copies.
   avkCopyRecordedData(@own, avkPassSubAt(p, avkPassSubNow), SizeOf(AvkPassSub)) : *sub = @own : clears = avkPassTargets(op, p, f, avkPassSubNow, @job)
-  first = o : While avkOpKind[o] <> #ANVIL_VK_OP_NEXT And avkOpKind[o] <> #ANVIL_VK_OP_PASS_END : draws = draws + 1 : If avkOpKind[o] = #ANVIL_VK_OP_BEGIN_QUERY : job\uncounted = 1 : EndIf : o = avkOpNext[o] : Wend
+  first = o : While avkOpKind[o] <> #ANVIL_VK_OP_NEXT And avkOpKind[o] <> #ANVIL_VK_OP_PASS_END : draws = draws + 1 : If avkOpKind[o] = #ANVIL_VK_OP_DRAW : draws = draws + avkDraw[o]\draws / 4 : EndIf : If avkOpKind[o] = #ANVIL_VK_OP_BEGIN_QUERY : job\uncounted = 1 : EndIf : o = avkOpNext[o] : Wend
   avkPassSubNow = avkPassSubNow + 1 : k = Bool(avkOpKind[o] = #ANVIL_VK_OP_NEXT) : PokeI(*more, k) : If k = 0 : avkPassSubNow = 0 : EndIf
   If draws = 0 And job\needed = 0 : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
   avkPassMemory() : If job\uncounted : job\uncounted = avkPassZero + 256 : EndIf

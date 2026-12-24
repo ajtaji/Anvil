@@ -27,8 +27,6 @@ EndStructure
 Structure AvkFrameObject Align #PB_Structure_AlignC
   generation.i : device.i : block.i : views.i : width.i : height.i : layers.i : inFlight.i
 EndStructure
-#ANVIL_VK_PASS_SLOTS = 128
-#ANVIL_VK_FRAME_SLOTS = 128
 Global Dim avkPasses.AvkPassObject[#ANVIL_VK_PASS_SLOTS + 1]
 Global Dim avkFrames.AvkFrameObject[#ANVIL_VK_FRAME_SLOTS + 1]
 
@@ -445,7 +443,6 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Global Dim avkGs.AnvilVkDrawState[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]      ; what is bound now
 Global Dim avkGsSaved.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]                ; the snapshot that still says it, 0 when something changed
-#ANVIL_VK_MAX_DRAW_STATES = 512
 Global Dim avkSnap.AnvilVkDrawState[#ANVIL_VK_MAX_DRAW_STATES + 1]
 Global Dim avkSnapUses.i[#ANVIL_VK_MAX_DRAW_STATES + 1]
 Global avkSnapNext.i
@@ -596,8 +593,8 @@ Procedure avkGeneralDraw(commandBuffer.i, indexed.i, count.i, instances.i, first
   If buffer = 0 And (count = 0 Or instances = 0) : ProcedureReturn : EndIf
   If buffer
     If draws = 0 : ProcedureReturn : EndIf
-    If draws > 1 Or (offset & 3) Or avkTransferBufferResolve(buffer, avkPoolDev[avkCmdPool[c]], #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, offset, bytes, 0) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "An indirect draw needs its arguments in a bound indirect buffer, at an aligned offset, and maxDrawIndirectCount is one.") : ProcedureReturn
+    If (draws > 1 And (stride < bytes Or (stride & 3))) Or (offset & 3) Or avkTransferBufferResolve(buffer, avkPoolDev[avkCmdPool[c]], #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, offset, (draws - 1) * stride * Bool(draws > 1) + bytes, 0) = 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "An indirect draw needs its arguments in a bound indirect buffer, at an aligned offset and stride.") : ProcedureReturn
     EndIf
   EndIf
   n = avkSnapshot(c) : If n = 0 : ProcedureReturn : EndIf
@@ -605,7 +602,7 @@ Procedure avkGeneralDraw(commandBuffer.i, indexed.i, count.i, instances.i, first
   op = avkGraphicsOp(c, #ANVIL_VK_OP_DRAW) : If op = 0 : ProcedureReturn : EndIf
   avkSnapUses[n] = avkSnapUses[n] + 1 : avkDraw[op]\state = n
   avkDraw[op]\indexed = indexed : avkDraw[op]\count = count : avkDraw[op]\instances = instances : avkDraw[op]\first = first : avkDraw[op]\vertexOffset = vertexOffset : avkDraw[op]\firstInstance = firstInstance
-  avkDraw[op]\buffer = buffer : avkDraw[op]\offset = offset
+  avkDraw[op]\buffer = buffer : avkDraw[op]\offset = offset : avkDraw[op]\draws = draws : avkDraw[op]\stride = stride
 EndProcedure
 
 Procedure avkGeneralClearAttachments(commandBuffer.i, count.i, *what.VkClearAttachment, many.i, *rects)
@@ -623,4 +620,47 @@ Procedure avkGeneralClearAttachments(commandBuffer.i, count.i, *what.VkClearAtta
       avkCopyRecordedData(@avkDraw[op]\value[0], @*a\clearValue, 16)
     Next
   Next
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  WHAT SUCH A DEVICE CAN DO
+; ----------------------------------------------------------------------
+; The features of VkPhysicalDeviceFeatures beyond the older path's, by their place.
+Procedure.i avkGeneralFeature(at.i)
+  If avkGeneralGraphics() = 0 : ProcedureReturn 0 : EndIf
+  Select at
+    Case OffsetOf(VkPhysicalDeviceFeatures\imageCubeArray), OffsetOf(VkPhysicalDeviceFeatures\independentBlend), OffsetOf(VkPhysicalDeviceFeatures\multiDrawIndirect) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\drawIndirectFirstInstance), OffsetOf(VkPhysicalDeviceFeatures\depthBiasClamp), OffsetOf(VkPhysicalDeviceFeatures\wideLines) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\largePoints), OffsetOf(VkPhysicalDeviceFeatures\samplerAnisotropy), OffsetOf(VkPhysicalDeviceFeatures\occlusionQueryPrecise) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\inheritedQueries), OffsetOf(VkPhysicalDeviceFeatures\shaderStorageImageExtendedFormats), OffsetOf(VkPhysicalDeviceFeatures\shaderImageGatherExtended) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\fragmentStoresAndAtomics), OffsetOf(VkPhysicalDeviceFeatures\vertexPipelineStoresAndAtomics) : ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+#ANVIL_VK_STAGE_DESCRIPTORS = 128 : #ANVIL_VK_SET_DESCRIPTORS = 512
+Procedure avkSetFloat(*at, whole.i)
+  Define v.f = whole : PokeL(*at, PeekL(@v))
+EndProcedure
+; Everything but what the older path answers already.
+Procedure avkGeneralLimits(*l.VkPhysicalDeviceLimits)
+  *l\maxUniformBufferRange = 134217728 : *l\maxDrawIndirectCount = $FFFF
+  *l\maxPerStageDescriptorSamplers = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorUniformBuffers = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorStorageBuffers = #ANVIL_VK_STAGE_DESCRIPTORS
+  *l\maxPerStageDescriptorSampledImages = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorStorageImages = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorInputAttachments = 8
+  *l\maxPerStageResources = 256
+  *l\maxDescriptorSetSamplers = #ANVIL_VK_SET_DESCRIPTORS : *l\maxDescriptorSetUniformBuffers = #ANVIL_VK_SET_DESCRIPTORS : *l\maxDescriptorSetStorageBuffers = #ANVIL_VK_SET_DESCRIPTORS
+  *l\maxDescriptorSetSampledImages = #ANVIL_VK_SET_DESCRIPTORS : *l\maxDescriptorSetStorageImages = #ANVIL_VK_SET_DESCRIPTORS : *l\maxDescriptorSetInputAttachments = 8
+  *l\maxDescriptorSetUniformBuffersDynamic = #ANVIL_VK_MAX_DYNAMIC / 2 : *l\maxDescriptorSetStorageBuffersDynamic = #ANVIL_VK_MAX_DYNAMIC / 2
+  *l\maxVertexInputAttributes = #ANVIL_VK_MAX_VERTEX_ATTRIBUTES : *l\maxVertexInputBindings = #ANVIL_VK_MAX_VERTEX_BINDINGS
+  *l\maxVertexOutputComponents = #ANVIL_VK_MAX_FRAGMENT_INPUTS : *l\maxFragmentInputComponents = #ANVIL_VK_MAX_FRAGMENT_INPUTS
+  *l\maxFragmentCombinedOutputResources = #ANVIL_VK_MAX_COLOR_TARGETS + 2 * #ANVIL_VK_STAGE_DESCRIPTORS
+  avkSetFloat(@*l\maxSamplerAnisotropy, 16)
+  *l\minTexelOffset = -8 : *l\maxTexelOffset = 7 : *l\minTexelGatherOffset = -8 : *l\maxTexelGatherOffset = 7
+  *l\maxFramebufferWidth = #ANVIL_VK_MAX_IMAGE_EXTENT : *l\maxFramebufferHeight = #ANVIL_VK_MAX_IMAGE_EXTENT : *l\maxFramebufferLayers = #ANVIL_VK_MAX_IMAGE_LAYERS
+  *l\sampledImageColorSampleCounts = 5 : *l\sampledImageIntegerSampleCounts = 5 : *l\sampledImageDepthSampleCounts = 5 : *l\sampledImageStencilSampleCounts = 5 : *l\storageImageSampleCounts = 1
+  *l\discreteQueuePriorities = 2
+  avkSetFloat(@*l\pointSizeRange, 1) : avkSetFloat(@*l\pointSizeRange + 4, 512) : PokeL(@*l\pointSizeGranularity, $3E000000)      ; an eighth
+  avkSetFloat(@*l\lineWidthRange, 1) : avkSetFloat(@*l\lineWidthRange + 4, 32) : PokeL(@*l\lineWidthGranularity, $3E000000)
+  *l\standardSampleLocations = #VK_FALSE : *l\strictLines = #VK_TRUE
+  *l\optimalBufferCopyRowPitchAlignment = 1
 EndProcedure

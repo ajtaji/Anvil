@@ -97,7 +97,7 @@ Procedure.i avkPassIsLate(c.i,op.i)
     avkCollectPriorWrites(c,op)
   EndIf
   If avkPriorWritesUnknown=0 And avkPriorWriteCount=0 : ProcedureReturn 0 : EndIf
-  While visited<*record\drawCount And slot>0 And slot<=#ANVIL_VK_MAX_RECORDED_DRAWS
+  While visited<*record\drawCount And slot>0 And slot<=#ANVIL_VK_OLDER_DRAWS
     If avkRecordedDraw[slot]\kind=#ANVIL_VK_RENDER_OP_DRAW
       buffer=avkRecordedDraw[slot]\indirectBuffer
       If buffer

@@ -225,8 +225,10 @@ Procedure avkBackendSamplerRecord(at.i,*s.AnvilVkBackendSampledImage)
   If *s\mipFilter=#VK_SAMPLER_MIPMAP_MODE_NEAREST : w=w|4 : EndIf
   If *s\minFilter=#VK_FILTER_NEAREST : w=w|2 : EndIf
   If *s\magFilter=#VK_FILTER_NEAREST : w=w|1 : EndIf
+  If *s\aniso : w=w|8 : EndIf
   PokeL(at,w)
   w=(avkV3dWrap(u)<<16)|(avkV3dWrap(v)<<19)|(avkV3dWrap(r)<<22)|((*s\borderColor>>1)<<26)
+  If *s\aniso : w=w|((*s\aniso-1)<<29) : EndIf
   PokeL(at+4,w|(*s\lodBias&$FFFF))
   PokeQ(at+8,0) : PokeQ(at+16,0) : PokeQ(at+24,0)
 EndProcedure

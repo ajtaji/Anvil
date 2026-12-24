@@ -15,9 +15,9 @@ Procedure avkCopyRecordedData(*dst,*src,bytes.i)
   While i<bytes : PokeA(*dst+i,PeekA(*src+i)) : i=i+1 : Wend
 EndProcedure
 
+Global Dim avkOpCopied.w[#ANVIL_VK_MAX_OPS+1]          ; what became of the operations of the stream being copied
 Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
   Define Dim refs.i[#ANVIL_VK_MAX_CB_REFS]
-  Define Dim copies.i[#ANVIL_VK_MAX_OPS+1]
   Define k.i,entry.i,fromRef.i,toRef.i,src.i,dst.i,kind.i,i.i
   For k=0 To avkCbRefCount[child]-1
     fromRef=avkRefIndex(child,k)
@@ -37,10 +37,10 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
     kind=avkOpKind[src]
     dst=avkOpAppend(parent,kind)
     If dst=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-    copies[src]=dst
+    avkOpCopied[src]=dst
     If avkOpRef[src]>=0 And avkOpRef[src]<avkCbRefCount[child] : avkOpRef[dst]=refs[avkOpRef[src]] : EndIf
     If avkOpDstRef[src]>=0 And avkOpDstRef[src]<avkCbRefCount[child] : avkOpDstRef[dst]=refs[avkOpDstRef[src]] : EndIf
-    avkOpCopyGroup[dst]=copies[avkOpCopyGroup[src]]
+    avkOpCopyGroup[dst]=avkOpCopied[avkOpCopyGroup[src]]
     avkOpOldLayout[dst]=avkOpOldLayout[src]
     avkOpNewLayout[dst]=avkOpNewLayout[src]
     avkOpColor[dst]=avkOpColor[src]

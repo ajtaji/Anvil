@@ -631,6 +631,7 @@ def image_operands(a, k, v):
         if mask & 2: o['lod'] = v[a[k]]; k += 1
         if mask & 4: o['grad'] = v[a[k]], v[a[k + 1]]; k += 2
         if mask & 24: x = v[a[k]]; x = x if isinstance(x, list) else [x]; o['offset'] = tuple(signed(y) for y in x) + (0,) * (3 - len(x)); k += 1
+        if mask & 32: o['four'] = [tuple(signed(y) for y in x) + (0,) * (3 - len(x)) for x in v[a[k]]]; k += 1
         if mask & 64: o['sample'] = v[a[k]]; k += 1
     return o
 
@@ -675,7 +676,8 @@ def image_op(m, op, a, v, texel):
     lod = f32(o['lod']) if o['lod'] is not None else 0.0
     if texel: k = n if img.dim != 'cube' else 3; lod = gradient_level(img, c[:n], texel[0][:k], texel[1][:k]) + (o['bias'] or 0.0)
     if o['grad']: lod = gradient_level(img, c[:n], *([f32(x) for x in L(g)] for g in o['grad']))
-    r = img.output(G.sample(img, smp, c[:n], c[n] if len(c) > n and not 91 <= op <= 94 else 0.0, lod, dref, o['offset'], gather))
+    look = lambda offset: G.sample(img, smp, c[:n], c[n] if len(c) > n and not 91 <= op <= 94 else 0.0, lod, dref, offset, gather)
+    r = img.output([look(x)[3] for x in o['four']] if 'four' in o else look(o['offset']))
     v[out] = r if m.types[a[0]][0] == 23 else r[0]
 
 

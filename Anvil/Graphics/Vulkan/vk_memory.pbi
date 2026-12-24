@@ -29,13 +29,11 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; shader allocations have separate slots and share the same physical heap.
 #ANVIL_VK_DEVICE_MEMORY_LIMIT = 4096
 #ANVIL_VK_PUBLIC_MEMORY_SLOTS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_MEMORY_LIMIT
-; Every pipeline's code, the driver's own shaders, query pools and tile memory.
-#ANVIL_VK_DRIVER_MEMORY_SLOTS = 640
 #ANVIL_VK_MAX_MEMORY = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + #ANVIL_VK_DRIVER_MEMORY_SLOTS + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
 ; Images whose layouts are tracked, and above them the general ones of
 ; vk_image_general.pbi.
 #ANVIL_VK_TRACKED_IMAGES = 8 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
-#ANVIL_VK_MAX_IMAGES = #ANVIL_VK_TRACKED_IMAGES + 192
+#ANVIL_VK_MAX_IMAGES = #ANVIL_VK_TRACKED_IMAGES + #ANVIL_VK_GENERAL_IMAGES
 
 ; BGRA8 is four bytes per texel. This is the one format this slice knows,
 ; and the constant exists so the arithmetic below names it rather than
@@ -45,8 +43,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 ; Freeing an allocation detaches its buffers and images. A negative offset
 ; distinguishes a released binding from a resource that was never bound.
 #ANVIL_VK_RELEASED_BINDING = -1
-#ANVIL_VK_MAX_BUFFERS = 8
-#ANVIL_VK_MAX_BUFFER_VIEWS = 32
 #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS = 65536
 ; The texture unit takes the first texel's address in units of 64 bytes.
 #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT = 64

@@ -42,7 +42,9 @@ Procedure.i vscFragmentBuiltin(b.i,k.i)
       ProcedureReturn vsc1(#VSC_FRCP,vscBuiltin(15,3))
     Case 16
       If vscKey\points=0 : ProcedureReturn vscC(0) : EndIf
-      ProcedureReturn vscEmit(#VSC_INPUT,0,0,0,0,#VSC_INPUT_POINT+k,0,0)
+      ; The chip counts a point's rows from below.
+      If k : ProcedureReturn vsc2(#VSC_FSUB,vscC(#VSC_ONE),vscEmit(#VSC_INPUT,0,0,0,0,#VSC_INPUT_POINT+1,0,0)) : EndIf
+      ProcedureReturn vscEmit(#VSC_INPUT,0,0,0,0,#VSC_INPUT_POINT,0,0)
     Case 17 : ProcedureReturn vsc2(#VSC_IADD,vscBuiltin(17,0),vscC(-1))          ; the chip has 1 for a back side
     Case 18 : ProcedureReturn vscC(0)
     Case 19 : ProcedureReturn vscC(#VSC_HALF)

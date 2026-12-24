@@ -30,7 +30,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 ; Ops are drawn from ONE pool rather than reserved per command buffer, so
 ; running out of them is a real VK_ERROR_OUT_OF_HOST_MEMORY that a test
 ; can provoke, and so a hundred idle command buffers cost nothing.
-#ANVIL_VK_MAX_OPS = 512
 #ANVIL_VK_MAX_UPDATE_BYTES = 65536
 #ANVIL_VK_MAX_CB_REFS = #ANVIL_VK_MAX_COLOR_LAYERS + #ANVIL_VK_TRACKED_IMAGES
 
@@ -140,19 +139,19 @@ Structure AnvilVkQueryCommand
   flags.i
   inPass.i
 EndStructure
-Global Dim avkQueryOp.AnvilVkQueryCommand[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkQueryOp.AnvilVkQueryCommand[#ANVIL_VK_RECORD_OPS+1]
 ; A sequence of adjacent event writes at one stage shares its handle table.
 ; The byte stream retains the order and value of every write.
 #ANVIL_VK_EVENT_WRITES_PER_OP = 1024
 Global Dim avkOpEventWrites.i[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpEventStage.l[#ANVIL_VK_MAX_OPS+1]
-Global Dim avkOpEventAction.a[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_EVENT_WRITES_PER_OP]
+Global Dim avkOpEventAction.a[(#ANVIL_VK_HEAVY_OPS+1)*#ANVIL_VK_EVENT_WRITES_PER_OP]
 Global Dim avkOpEventCount.a[#ANVIL_VK_MAX_OPS+1]
-Global Dim avkOpEvent.i[(#ANVIL_VK_MAX_OPS+1)*#ANVIL_VK_MAX_EVENTS]
-Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_MAX_OPS+1]
-Global Dim avkOpMipTransfer.AnvilVkBackendColorCopy[#ANVIL_VK_MAX_OPS+1]
-Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_MAX_OPS+1]
-Global Dim avkOpResolveView.i[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkOpEvent.i[(#ANVIL_VK_HEAVY_OPS+1)*#ANVIL_VK_MAX_EVENTS]
+Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_HEAVY_OPS+1]
+Global Dim avkOpMipTransfer.AnvilVkBackendColorCopy[#ANVIL_VK_HEAVY_OPS+1]
+Global Dim avkOpBlit.AnvilVkBackendBlit[#ANVIL_VK_HEAVY_OPS+1]
+Global Dim avkOpResolveView.i[#ANVIL_VK_HEAVY_OPS+1]
 #ANVIL_VK_BUFFER_TILED_RECT_TAG = -1 ; avkOpDstOffset marker for optimal buffer uploads
 #ANVIL_VK_BUFFER_TILED_MICRO_TAG = -2 ; one-utile, byte-bounded optimal buffer upload
 #ANVIL_VK_BUFFER_TILED_GRID_TAG = -3 ; at most two adjacent UIF tile rows and columns
@@ -165,6 +164,11 @@ Global Dim avkOpResolveView.i[#ANVIL_VK_MAX_OPS+1]
 
 Global Dim avkOpLive.a[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpNext.i[#ANVIL_VK_MAX_OPS + 1]
+; The free ones, by the records they have: 2 all, 1 the middle ones, 0 none. Those
+; given back are a list through avkOpNext; the rest were never used.
+Global Dim avkOpFree.i[3]
+Global Dim avkOpFresh.i[3]
+Global Dim avkOpUsed.i[3]
 Global Dim avkOpKind.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpRef.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpDstRef.i[#ANVIL_VK_MAX_OPS + 1]
@@ -194,7 +198,7 @@ Structure AnvilVkImageWork Align #PB_Structure_AlignC
   line.i[3]                                                          ; first byte in the buffer, blocks in a row, rows in a layer
   value.l[4]
 EndStructure
-Global Dim avkWork.AnvilVkImageWork[#ANVIL_VK_MAX_OPS + 1]
+Global Dim avkWork.AnvilVkImageWork[#ANVIL_VK_RECORD_OPS + 1]
 
 Global Dim avkCbOpHead.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbOpTail.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -229,7 +233,7 @@ Structure AvkRecordedRenderPass Align #PB_Structure_AlignC
   layout.l[#ANVIL_VK_MAX_CB_REFS]
 EndStructure
 
-Global Dim avkRecordedPass.AvkRecordedRenderPass[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkRecordedPass.AvkRecordedRenderPass[#ANVIL_VK_HEAVY_OPS+1]
 Global Dim avkCbPassDrawStart.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbPassPreviousDraw.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 
@@ -252,7 +256,7 @@ Global Dim avkCbPipe.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbComputePipe.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 #ANVIL_VK_MAX_DYNAMIC = 16                    ; dynamic offsets of one set
 #ANVIL_VK_PUSH_WORDS = 32                     ; maxPushConstantsSize in words
-Global Dim avkDispatch.AnvilVkRecordedCompute[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkDispatch.AnvilVkRecordedCompute[#ANVIL_VK_RECORD_OPS+1]
 ; ONE BOUND BUFFER PER BINDING. vkCmdBindVertexBuffers names a first
 ; binding and a count, so the state it sets is per binding and cannot be
 ; one buffer and one offset: a pipeline that reads position from binding
@@ -328,10 +332,10 @@ Global Dim avkCbScissorY.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbScissorW.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbScissorH.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 
-; Slot zero is the null link. The live slots are 1..4096 and move between one
+; Slot zero is the null link. The live slots move between one
 ; deterministic free chain and at most one command-buffer chain. Allocation
 ; and append are O(1); clear validates the owned chain before splicing it back.
-Global Dim avkRecordedDraw.AnvilVkRecordedDraw[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+Global Dim avkRecordedDraw.AnvilVkRecordedDraw[#ANVIL_VK_OLDER_DRAWS + 1]
 
 Procedure.i avkRecordedGraphicsSet(draw.i,setNumber.i)
   If setNumber=0 : ProcedureReturn avkRecordedDraw[draw]\descriptorSet : EndIf
@@ -379,8 +383,8 @@ Procedure avkRecordedDrawPoolInit()
     ProcedureReturn
   EndIf
   s = 1
-  While s <= #ANVIL_VK_MAX_RECORDED_DRAWS
-    If s < #ANVIL_VK_MAX_RECORDED_DRAWS
+  While s <= #ANVIL_VK_OLDER_DRAWS
+    If s < #ANVIL_VK_OLDER_DRAWS
       avkRecordedDraw[s]\next = s + 1
     Else
       avkRecordedDraw[s]\next = 0
@@ -405,7 +409,7 @@ Procedure avkRecordedDrawPoolInit()
     s = s + 1
   Wend
   avkRecordedDrawFreeHead = 1
-  avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS
+  avkRecordedDrawFreeCount = #ANVIL_VK_OLDER_DRAWS
   avkRecordedDrawPoolReady = 1
 EndProcedure
 
@@ -422,14 +426,14 @@ Procedure.i avkRecordedDrawAppend(c.i, firstVertex.i, vertexCount.i, viewportX.i
   EndIf
   If indirectBuffer = 0 And (vertexCount = 0 Or instanceCount = 0) : ProcedureReturn 0 : EndIf
   avkRecordedDrawPoolInit()
-  If avkCbDrawCount[c] < 0 Or avkCbDrawCount[c] >= #ANVIL_VK_MAX_RECORDED_DRAWS
+  If avkCbDrawCount[c] < 0 Or avkCbDrawCount[c] >= #ANVIL_VK_OLDER_DRAWS
     ProcedureReturn -1
   EndIf
   If (avkCbDrawCount[c] = 0 And (avkCbDrawHead[c] <> 0 Or avkCbDrawTail[c] <> 0)) Or (avkCbDrawCount[c] > 0 And (avkCbDrawHead[c] = 0 Or avkCbDrawTail[c] = 0))
     ProcedureReturn -1
   EndIf
   s = avkRecordedDrawFreeHead
-  If s < 1 Or s > #ANVIL_VK_MAX_RECORDED_DRAWS Or avkRecordedDrawFreeCount < 1
+  If s < 1 Or s > #ANVIL_VK_OLDER_DRAWS Or avkRecordedDrawFreeCount < 1
     ProcedureReturn -1
   EndIf
   nextFree = avkRecordedDraw[s]\next
@@ -508,14 +512,14 @@ Procedure.i avkRecordedClearRectAppend(c.i, kind.i, x.i, y.i, w.i, h.i, clearVal
     ProcedureReturn -1
   EndIf
   avkRecordedDrawPoolInit()
-  If avkCbDrawCount[c] < 0 Or avkCbDrawCount[c] >= #ANVIL_VK_MAX_RECORDED_DRAWS
+  If avkCbDrawCount[c] < 0 Or avkCbDrawCount[c] >= #ANVIL_VK_OLDER_DRAWS
     ProcedureReturn -1
   EndIf
   If (avkCbDrawCount[c] = 0 And (avkCbDrawHead[c] <> 0 Or avkCbDrawTail[c] <> 0)) Or (avkCbDrawCount[c] > 0 And (avkCbDrawHead[c] = 0 Or avkCbDrawTail[c] = 0))
     ProcedureReturn -1
   EndIf
   s = avkRecordedDrawFreeHead
-  If s < 1 Or s > #ANVIL_VK_MAX_RECORDED_DRAWS Or avkRecordedDrawFreeCount < 1
+  If s < 1 Or s > #ANVIL_VK_OLDER_DRAWS Or avkRecordedDrawFreeCount < 1
     ProcedureReturn -1
   EndIf
   nextFree = avkRecordedDraw[s]\next
@@ -568,26 +572,26 @@ Procedure.i avkRecordedDrawRelease(c.i)
     If avkCbDrawHead[c] <> 0 Or avkCbDrawTail[c] <> 0 : ProcedureReturn 0 : EndIf
     ProcedureReturn 1
   EndIf
-  If count < 1 Or count > #ANVIL_VK_MAX_RECORDED_DRAWS
+  If count < 1 Or count > #ANVIL_VK_OLDER_DRAWS
     ProcedureReturn 0
   EndIf
-  If avkCbDrawHead[c] < 1 Or avkCbDrawHead[c] > #ANVIL_VK_MAX_RECORDED_DRAWS Or avkCbDrawTail[c] < 1 Or avkCbDrawTail[c] > #ANVIL_VK_MAX_RECORDED_DRAWS
+  If avkCbDrawHead[c] < 1 Or avkCbDrawHead[c] > #ANVIL_VK_OLDER_DRAWS Or avkCbDrawTail[c] < 1 Or avkCbDrawTail[c] > #ANVIL_VK_OLDER_DRAWS
     ProcedureReturn 0
   EndIf
   s = avkCbDrawHead[c]
   seen = 0
   While seen < count
-    If s < 1 Or s > #ANVIL_VK_MAX_RECORDED_DRAWS : ProcedureReturn 0 : EndIf
+    If s < 1 Or s > #ANVIL_VK_OLDER_DRAWS : ProcedureReturn 0 : EndIf
     n = avkRecordedDraw[s]\next
     seen = seen + 1
     If seen = count
       If s <> avkCbDrawTail[c] Or n <> 0 : ProcedureReturn 0 : EndIf
     Else
-      If n < 1 Or n > #ANVIL_VK_MAX_RECORDED_DRAWS : ProcedureReturn 0 : EndIf
+      If n < 1 Or n > #ANVIL_VK_OLDER_DRAWS : ProcedureReturn 0 : EndIf
     EndIf
     s = n
   Wend
-  If avkRecordedDrawFreeCount < 0 Or avkRecordedDrawFreeCount > (#ANVIL_VK_MAX_RECORDED_DRAWS - count)
+  If avkRecordedDrawFreeCount < 0 Or avkRecordedDrawFreeCount > (#ANVIL_VK_OLDER_DRAWS - count)
     ProcedureReturn 0
   EndIf
 
@@ -700,16 +704,53 @@ Procedure.i avkRenderMipLayout(c.i,img.i,layer.i,level.i,renderOp.i)
   ProcedureReturn avkQueueMipLayout(img,layer,level)
 EndProcedure
 
+; Which records a kind of operation needs.
+Procedure.i avkOpClass(kind.i)
+  Select kind
+    Case #ANVIL_VK_OP_EVENT_SET, #ANVIL_VK_OP_EVENT_RESET, #ANVIL_VK_OP_EVENT_WAIT, #ANVIL_VK_OP_PACKED_COPY, #ANVIL_VK_OP_CLEAR_DEPTH : ProcedureReturn 2
+    Case #ANVIL_VK_OP_MIP_TRANSFER, #ANVIL_VK_OP_BLIT_IMAGE, #ANVIL_VK_OP_RESOLVE_ATTACHMENT, #ANVIL_VK_OP_RENDER_CLEAR, #ANVIL_VK_OP_DRAW_PASS : ProcedureReturn 2
+    Case #ANVIL_VK_OP_DISPATCH, #ANVIL_VK_OP_IMAGE_WORK : ProcedureReturn 1
+    Case #ANVIL_VK_OP_RESET_QUERIES, #ANVIL_VK_OP_TIMESTAMP, #ANVIL_VK_OP_COPY_QUERIES, #ANVIL_VK_OP_BEGIN_QUERY, #ANVIL_VK_OP_END_QUERY : ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+Procedure.i avkOpCount(class.i)
+  If class = 2 : ProcedureReturn #ANVIL_VK_HEAVY_OPS : EndIf
+  If class : ProcedureReturn #ANVIL_VK_RECORD_OPS - #ANVIL_VK_HEAVY_OPS : EndIf
+  ProcedureReturn #ANVIL_VK_MAX_OPS - #ANVIL_VK_RECORD_OPS
+EndProcedure
+; How many operations of a kind can still be recorded.
+Procedure.i avkOpRoom(kind.i)
+  Define k.i, n.i
+  For k = avkOpClass(kind) To 2 : n = n + avkOpCount(k) - avkOpUsed[k] : Next
+  ProcedureReturn n
+EndProcedure
+; One with the records it needs, or more of them when those are used up.
+Procedure.i avkOpTake(kind.i)
+  Define first.i = avkOpClass(kind), o.i, k.i
+  For k = first To 2
+    o = avkOpFree[k]
+    If o : avkOpFree[k] = avkOpNext[o]
+    ElseIf avkOpFresh[k] < avkOpCount(k)
+      avkOpFresh[k] = avkOpFresh[k] + 1 : o = avkOpFresh[k]
+      If k = 1 : o = o + #ANVIL_VK_HEAVY_OPS : ElseIf k = 0 : o = o + #ANVIL_VK_RECORD_OPS : EndIf
+    EndIf
+    If o : avkOpUsed[k] = avkOpUsed[k] + 1 : ProcedureReturn o : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
 Procedure avkOpsRelease(c.i)
   Define o.i
   Define n.i
+  Define class.i
   o = avkCbOpHead[c]
   While o <> 0
     n = avkOpNext[o]
     avkOpLive[o] = 0
     If avkOpKind[o] = #ANVIL_VK_OP_PASS Or avkOpKind[o] = #ANVIL_VK_OP_DRAW : avkGraphicsOpFree(o) : EndIf
     If avkOpUpdate[o] : avkHostFree(avkOpUpdate[o]) : avkOpUpdate[o] = 0 : EndIf
-    avkOpNext[o] = 0
+    class = Bool(o <= #ANVIL_VK_HEAVY_OPS) + Bool(o <= #ANVIL_VK_RECORD_OPS)
+    avkOpNext[o] = avkOpFree[class] : avkOpFree[class] = o : avkOpUsed[class] = avkOpUsed[class] - 1
     avkOpKind[o] = #ANVIL_VK_OP_NONE
     avkOpBuffer[o] = 0
     avkOpBufferOffset[o] = 0
@@ -763,12 +804,7 @@ Procedure AnvilVkCmdCopyBuffer(commandBuffer.i, srcBuffer.i, dstBuffer.i, region
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdCopyBuffer has more regions than the command pool can retain (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); split the transfer across command buffers.")
     ProcedureReturn
   EndIf
-  freeOps = 0
-  o = 1
-  While o <= #ANVIL_VK_MAX_OPS
-    If avkOpLive[o] = 0 : freeOps = freeOps + 1 : EndIf
-    o = o + 1
-  Wend
+  freeOps = avkOpRoom(#ANVIL_VK_OP_COPY_BUFFER)
   If freeOps < regionCount
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdCopyBuffer cannot retain every region in the shared command pool (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); reset unused command buffers.")
     ProcedureReturn
@@ -991,10 +1027,7 @@ Procedure AnvilVkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, 
     EndIf
     o = avkOpNext[o]
   Wend
-  freeOps = 0
-  For o = 1 To #ANVIL_VK_MAX_OPS
-    If avkOpLive[o] = 0 : freeOps = freeOps + 1 : EndIf
-  Next
+  freeOps = avkOpRoom(#ANVIL_VK_OP_COPY_IMAGE)
   If freeOps < regionCount
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdCopyBufferToImage cannot retain every region in the shared command pool (VkResult -1); reset unused command buffers.")
     ProcedureReturn
@@ -1367,7 +1400,7 @@ Procedure avkRecordImageBlit(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,d
   If transferMode=#ANVIL_VK_TRANSFER_BLIT And filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[src]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
     avkCbFail(c,#VK_ERROR_FORMAT_NOT_SUPPORTED,"The source image format does not support linear blit filtering.") : ProcedureReturn
   EndIf
-  For o=1 To #ANVIL_VK_MAX_OPS : If avkOpLive[o]=0 : freeOps=freeOps+1 : EndIf : Next
+  freeOps=avkOpRoom(#ANVIL_VK_OP_BLIT_IMAGE)
   If count>freeOps : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The blit region array exceeds the remaining operation pool.") : ProcedureReturn : EndIf
   For i=0 To count-1
     *r=*regions+i*SizeOf(VkImageBlit)
@@ -1405,9 +1438,9 @@ EndProcedure
 Procedure avkRecordColorTransfer(commandBuffer.i,srcImage.i,srcLayout.i,dstImage.i,dstLayout.i,count.i,*regions.VkImageResolve,resolve.i)
   Protected c.i=avkCmdSlot(commandBuffer),src.i=avkImgSlot(srcImage),dst.i=avkImgSlot(dstImage)
   Protected i.i,k.i,filter.i=#VK_FILTER_NEAREST,*r.VkImageResolve
-  Protected Dim boxes.VkImageBlit[#ANVIL_VK_MAX_OPS]
+  Protected Dim boxes.VkImageBlit[#ANVIL_VK_HEAVY_OPS]
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"A multisample transfer requires a live command buffer.") : ProcedureReturn : EndIf
-  If src=0 Or dst=0 Or *regions=0 Or count<1 Or count>#ANVIL_VK_MAX_OPS
+  If src=0 Or dst=0 Or *regions=0 Or count<1 Or count>#ANVIL_VK_HEAVY_OPS
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A multisample transfer needs live images and a bounded region array.") : ProcedureReturn
   EndIf
   If resolve And avkImgSamples[src]<>#VK_SAMPLE_COUNT_4_BIT
@@ -1481,10 +1514,7 @@ Procedure AnvilVkCmdCopyImage(commandBuffer.i, srcImage.i, srcLayout.i, dstImage
       avkRecordColorTransfer(commandBuffer,srcImage,srcLayout,dstImage,dstLayout,regionCount,*regions,0) : ProcedureReturn
     EndIf
   EndIf
-  freeOps = 0
-  For o = 1 To #ANVIL_VK_MAX_OPS
-    If avkOpLive[o] = 0 : freeOps = freeOps + 1 : EndIf
-  Next
+  freeOps = avkOpRoom(#ANVIL_VK_OP_COPY_IMAGE)
   If freeOps < regionCount
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdCopyImage cannot retain every region in the shared command pool (VkResult -1); reset unused command buffers.")
     ProcedureReturn
@@ -1832,10 +1862,7 @@ Procedure AnvilVkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcLayout.i, 
   If avkPackedDepthFormat(avkImgFormat[src])
     avkPackedRecordCopy(c,#ANVIL_VK_PACKED_READBACK,srcImage,srcLayout,0,0,dstBuffer,regionCount,*regions) : ProcedureReturn
   EndIf
-  freeOps = 0
-  For o = 1 To #ANVIL_VK_MAX_OPS
-    If avkOpLive[o] = 0 : freeOps = freeOps + 1 : EndIf
-  Next
+  freeOps = avkOpRoom(#ANVIL_VK_OP_COPY_IMAGE)
   If freeOps < regionCount
     avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "vkCmdCopyImageToBuffer cannot retain every region in the shared command pool (VkResult -1); reset unused command buffers.")
     ProcedureReturn
@@ -2123,10 +2150,8 @@ Procedure.i avkCbRef(c.i,image.i,s.i)
 EndProcedure
 
 Procedure.i avkOpAppend(c.i, kind.i)
-  Define o.i
-  o = 1
-  While o <= #ANVIL_VK_MAX_OPS And avkOpLive[o] <> 0 : o = o + 1 : Wend
-  If o > #ANVIL_VK_MAX_OPS : ProcedureReturn 0 : EndIf
+  Define o.i = avkOpTake(kind)
+  If o = 0 : ProcedureReturn 0 : EndIf
   avkOpLive[o] = 1
   avkOpNext[o] = 0
   avkOpKind[o] = kind

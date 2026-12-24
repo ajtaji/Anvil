@@ -26,6 +26,7 @@
 ; buffer lifecycle). Nothing is copied from any implementation.
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_sizes.pbi"
 
 ; ----------------------------------------------------------------------
 ;  Anvil result codes.
@@ -100,14 +101,9 @@ EndProcedure
 #ANVIL_VK_MAX_PHYSICAL_DEVICES = 4
 #ANVIL_VK_MAX_DEVICES = 4
 #ANVIL_VK_MAX_QUEUES = 4
-#ANVIL_VK_MAX_COMMAND_POOLS = 16
 #ANVIL_VK_MAX_COMMAND_HANDLES = $FFFF
-; Recording storage is acquired on begin and returned on reset or free.
-#ANVIL_VK_MAX_COMMAND_BUFFERS = 32
-#ANVIL_VK_MAX_EVENTS = 16
 #ANVIL_VK_MAX_MIP_LEVELS = 13
 #ANVIL_VK_MAX_BOUND_SETS = 4
-#ANVIL_VK_GRAPHICS_PIPELINES = 256                                      ; the driver's own 48 among them
 
 ; Object-table room for sixteen separately owned sprite images and one
 ; replacement generation. This only raises handle ceilings. The backend
@@ -115,7 +111,6 @@ EndProcedure
 #ANVIL_VK_SPRITE_RESOURCE_CAPACITY = 16
 #ANVIL_VK_SPRITE_RESOURCE_SLOTS = #ANVIL_VK_SPRITE_RESOURCE_CAPACITY + 1
 #ANVIL_VK_SPRITE_STAGING_SLOTS = 1
-#ANVIL_VK_MAX_PIPELINE_CACHES = 8
 
 ; HOW MANY VERTEX INPUT BINDINGS one pipeline may describe, and therefore
 ; how many vertex buffers one draw may read. It lives here rather than in
@@ -131,17 +126,11 @@ EndProcedure
 ; same reason #ANVIL_VK_MAX_BINDINGS does: the command layer holds the bound
 ; set and the draw record carries what it resolved to, and neither may
 ; include the descriptor layer to learn the shape.
-#ANVIL_VK_MAX_SET_LAYOUTS = 32
-#ANVIL_VK_MAX_DESCRIPTOR_POOLS = 16
-#ANVIL_VK_MAX_DESCRIPTOR_SETS = 64 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS
+#ANVIL_VK_MAX_DESCRIPTOR_SETS = #ANVIL_VK_GENERAL_SETS + #ANVIL_VK_SPRITE_RESOURCE_SLOTS
 ; Offscreen targets need their own color attachment as well as the sampled
 ; sprite image already counted above. These are object-table rows, not a
 ; promise of heap capacity. All allocations still pay their actual bytes.
 #ANVIL_VK_RENDER_TARGET_SLOTS = 16
-#ANVIL_VK_MAX_SET_BINDINGS = 32            ; bindings of one set layout, whatever their numbers
-#ANVIL_VK_MAX_SCHEMAS = 64                 ; set layouts with different contents
-#ANVIL_VK_MAX_SCHEMA_SAMPLERS = 16         ; immutable samplers of one of them
-#ANVIL_VK_MAX_DESCRIPTORS = 1024           ; of all sets together
 #ANVIL_VK_DESCRIPTOR_TYPES = 11
 #ANVIL_VK_DEVICE_SAMPLER_LIMIT = 4000
 #ANVIL_VK_MAX_SAMPLERS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_SAMPLER_LIMIT
@@ -429,6 +418,7 @@ Structure AnvilVkBackendSampledImage Align #PB_Structure_AlignC
   depth.i              ; of a 3D image, else zero
   pad.i                ; what the first level's layout adds to its height, in the backend's blocks
   swizzle.i            ; a view's order of components: 0 as stored, else three bits each, red lowest: 0, 1, 2 to 5 for red to alpha
+  aniso.a              ; 0, or 1 to 4 for at most 2, 4, 8 or 16 lookups a pixel
   compareOp.a          ; of a comparing sampler, else zero
   unnormalized.a
   cube.a               ; 1 for a cube, 2 for an array of cubes; layers counts faces
@@ -1158,7 +1148,7 @@ Structure AnvilVkGraphicsOp Align #PB_Structure_AlignC
   x.i : y.i : w.i : h.i
   state.i                              ; a draw
   indexed.i : count.i : instances.i : first.i : vertexOffset.i : firstInstance.i
-  buffer.i : offset.i
+  buffer.i : offset.i : draws.i : stride.i
   value.l[4]                           ; a clear of attachment first; count has the aspects
 EndStructure
 ; Can a vertex attribute have the format? *how takes the backend's word for it.

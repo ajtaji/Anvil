@@ -45,11 +45,29 @@ Global Dim avkSchemaGen.i[#ANVIL_VK_MAX_SCHEMAS + 1]
 Global Dim avkSchemaBindings.i[#ANVIL_VK_MAX_SCHEMAS + 1]
 Global Dim avkSchemaDescriptors.i[#ANVIL_VK_MAX_SCHEMAS + 1]
 Global Dim avkSchemaSamplers.i[#ANVIL_VK_MAX_SCHEMAS + 1]
-Global Dim avkSchemaBinding.AvkSchemaBinding[(#ANVIL_VK_MAX_SCHEMAS + 1) * #ANVIL_VK_MAX_SET_BINDINGS]
-Global Dim avkSchemaSampler.i[(#ANVIL_VK_MAX_SCHEMAS + 1) * #ANVIL_VK_MAX_SCHEMA_SAMPLERS]
+; Every schema has a run of each table; the first run is slot 0's.
+Global Dim avkSchemaAtBinding.i[#ANVIL_VK_MAX_SCHEMAS + 1]
+Global Dim avkSchemaAtSampler.i[#ANVIL_VK_MAX_SCHEMAS + 1]
+Global Dim avkSchemaBinding.AvkSchemaBinding[#ANVIL_VK_MAX_SET_BINDINGS + #ANVIL_VK_SCHEMA_BINDINGS]
+Global Dim avkSchemaSampler.i[#ANVIL_VK_MAX_SCHEMA_SAMPLERS + #ANVIL_VK_SCHEMA_SAMPLERS]
+Global Dim avkSchemaBindingTaken.a[#ANVIL_VK_MAX_SET_BINDINGS + #ANVIL_VK_SCHEMA_BINDINGS]
+Global Dim avkSchemaSamplerTaken.a[#ANVIL_VK_MAX_SCHEMA_SAMPLERS + #ANVIL_VK_SCHEMA_SAMPLERS]
 
 Procedure.i avkSchemaAt(schema.i, index.i)
-  ProcedureReturn @avkSchemaBinding[schema * #ANVIL_VK_MAX_SET_BINDINGS + index]
+  ProcedureReturn @avkSchemaBinding[avkSchemaAtBinding[schema] + index]
+EndProcedure
+; count free bytes in a row from first on, marked as taken; -1 when there are none.
+Procedure.i avkSchemaRun(*taken, first.i, total.i, count.i)
+  Define k.i, run.i
+  If count = 0 : ProcedureReturn first : EndIf
+  For k = first To first + total - 1
+    If PeekA(*taken + k) : run = 0 : Else : run = run + 1 : EndIf
+    If run = count
+      For run = k - count + 1 To k : PokeA(*taken + run, 1) : Next
+      ProcedureReturn k - count + 1
+    EndIf
+  Next
+  ProcedureReturn -1
 EndProcedure
 ; The slot behind a token, 0 when it is gone.
 Procedure.i avkSchemaSlot(token.i)
@@ -62,9 +80,17 @@ Procedure avkSchemaHold(token.i)
   Define s.i = avkSchemaSlot(token)
   If s : avkSchemaUsers[s] = avkSchemaUsers[s] + 1 : EndIf
 EndProcedure
+Procedure avkSchemaGiveBack(s.i)
+  Define k.i
+  For k = 0 To avkSchemaBindings[s] - 1 : avkSchemaBindingTaken[avkSchemaAtBinding[s] + k] = 0 : Next
+  For k = 0 To avkSchemaSamplers[s] - 1 : avkSchemaSamplerTaken[avkSchemaAtSampler[s] + k] = 0 : Next
+  avkSchemaBindings[s] = 0 : avkSchemaSamplers[s] = 0
+EndProcedure
 Procedure avkSchemaDrop(token.i)
   Define s.i = avkSchemaSlot(token)
-  If s : avkSchemaUsers[s] = avkSchemaUsers[s] - 1 : EndIf
+  If s = 0 : ProcedureReturn : EndIf
+  avkSchemaUsers[s] = avkSchemaUsers[s] - 1
+  If avkSchemaUsers[s] = 0 : avkSchemaGiveBack(s) : EndIf
 EndProcedure
 Procedure.i avkSchemaSame(a.i, b.i)
   Define k.i, *x.AvkSchemaBinding, *y.AvkSchemaBinding
@@ -74,7 +100,7 @@ Procedure.i avkSchemaSame(a.i, b.i)
     If *x\number <> *y\number Or *x\type <> *y\type Or *x\count <> *y\count Or *x\stages <> *y\stages Or *x\samplers <> *y\samplers : ProcedureReturn 0 : EndIf
   Next
   For k = 0 To avkSchemaSamplers[a] - 1
-    If avkSchemaSampler[a * #ANVIL_VK_MAX_SCHEMA_SAMPLERS + k] <> avkSchemaSampler[b * #ANVIL_VK_MAX_SCHEMA_SAMPLERS + k] : ProcedureReturn 0 : EndIf
+    If avkSchemaSampler[avkSchemaAtSampler[a] + k] <> avkSchemaSampler[avkSchemaAtSampler[b] + k] : ProcedureReturn 0 : EndIf
   Next
   ProcedureReturn 1
 EndProcedure
@@ -91,13 +117,17 @@ Procedure.i avkSchemaKeep()
   Next
   If free_ = 0 : ProcedureReturn 0 : EndIf
   s = free_
-  avkSchemaBindings[s] = avkSchemaBindings[0] : avkSchemaDescriptors[s] = avkSchemaDescriptors[0] : avkSchemaSamplers[s] = avkSchemaSamplers[0]
+  avkSchemaBindings[s] = 0 : avkSchemaSamplers[s] = 0
+  k = avkSchemaRun(@avkSchemaBindingTaken[0], #ANVIL_VK_MAX_SET_BINDINGS, #ANVIL_VK_SCHEMA_BINDINGS, avkSchemaBindings[0]) : If k < 0 : ProcedureReturn 0 : EndIf
+  avkSchemaAtBinding[s] = k : avkSchemaBindings[s] = avkSchemaBindings[0]
+  k = avkSchemaRun(@avkSchemaSamplerTaken[0], #ANVIL_VK_MAX_SCHEMA_SAMPLERS, #ANVIL_VK_SCHEMA_SAMPLERS, avkSchemaSamplers[0]) : If k < 0 : avkSchemaGiveBack(s) : ProcedureReturn 0 : EndIf
+  avkSchemaAtSampler[s] = k : avkSchemaSamplers[s] = avkSchemaSamplers[0] : avkSchemaDescriptors[s] = avkSchemaDescriptors[0]
   For k = 0 To avkSchemaBindings[0] - 1
     *x = avkSchemaAt(s, k) : *y = avkSchemaAt(0, k)
     *x\number = *y\number : *x\type = *y\type : *x\count = *y\count : *x\stages = *y\stages : *x\first = *y\first : *x\samplers = *y\samplers
   Next
   For k = 0 To avkSchemaSamplers[0] - 1
-    avkSchemaSampler[s * #ANVIL_VK_MAX_SCHEMA_SAMPLERS + k] = avkSchemaSampler[k]
+    avkSchemaSampler[avkSchemaAtSampler[s] + k] = avkSchemaSampler[k]
   Next
   avkSchemaGen[s] = avkSchemaGen[s] + 1 : avkSchemaUsers[s] = 1
   ProcedureReturn s | (avkSchemaGen[s] << 16)
@@ -166,6 +196,7 @@ Global Dim avkDsCount.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsInFlight.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 
 ; One descriptor. avkDescOwner is the set it belongs to, 0 when it is free.
+Global avkDescLow.i = 1                                          ; none before this one is free
 Global Dim avkDescOwner.w[#ANVIL_VK_MAX_DESCRIPTORS + 1]
 Global Dim avkDescBuf.i[#ANVIL_VK_MAX_DESCRIPTORS + 1]
 Global Dim avkDescOffset.i[#ANVIL_VK_MAX_DESCRIPTORS + 1]
@@ -219,7 +250,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   n = *ci\bindingCount & $FFFFFFFF
   If n And *ci\pBindings = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If n > #ANVIL_VK_MAX_SET_BINDINGS
-    ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorSetLayout was given more bindings than one set layout holds here, which is 32 (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
+    ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorSetLayout was given more bindings than one set layout holds here (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
   EndIf
   For k = 0 To n - 1
     *bind = *ci\pBindings + k * SizeOf(VkDescriptorSetLayoutBinding)
@@ -241,7 +272,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     If (t = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER Or t = #VK_DESCRIPTOR_TYPE_SAMPLER) And *bind\pImmutableSamplers <> 0
       samplers = samplers + count
       If samplers > #ANVIL_VK_MAX_SCHEMA_SAMPLERS
-        ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorSetLayout was given more than sixteen immutable samplers (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
+        ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorSetLayout was given more immutable samplers than one set layout holds here (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
       EndIf
       For j = 0 To count - 1
         If avkDescSamplerDevice(PeekI(*bind\pImmutableSamplers + j * 8)) <> d
@@ -378,6 +409,7 @@ Procedure avkDescClearSet(s.i)
   Next
   avkDpSetsOut[p] = avkDpSetsOut[p] - 1
   For k = avkDsFirst[s] To avkDsFirst[s] + avkDsCount[s] - 1 : avkDescOwner[k] = 0 : Next
+  If avkDsCount[s] And avkDsFirst[s] < avkDescLow : avkDescLow = avkDsFirst[s] : EndIf
   avkSchemaDrop(avkDsSchema[s])
   avkDsLive[s] = 0 : avkDsDev[s] = 0 : avkDsPool[s] = 0 : avkDsSchema[s] = 0 : avkDsCount[s] = 0 : avkDsFirst[s] = 0
 EndProcedure
@@ -474,7 +506,8 @@ EndProcedure
 Procedure.i avkDescFindRun(n.i)
   Define k.i, run.i
   If n = 0 : ProcedureReturn 1 : EndIf
-  For k = 1 To #ANVIL_VK_MAX_DESCRIPTORS
+  While avkDescLow < #ANVIL_VK_MAX_DESCRIPTORS And avkDescOwner[avkDescLow] : avkDescLow = avkDescLow + 1 : Wend
+  For k = avkDescLow To #ANVIL_VK_MAX_DESCRIPTORS
     If avkDescOwner[k] = 0 : run = run + 1 : Else : run = 0 : EndIf
     If run = n : ProcedureReturn k - n + 1 : EndIf
   Next
@@ -496,7 +529,7 @@ Procedure.i avkDescAllocateOne(d.i, p.i, token.i, *out)
     *b = avkSchemaAt(schema, k)
     avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] = avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] + *b\count
     If *b\samplers
-      For j = 0 To *b\count - 1 : avkDescSampler[first + *b\first + j] = avkSchemaSampler[schema * #ANVIL_VK_MAX_SCHEMA_SAMPLERS + *b\samplers - 1 + j] : Next
+      For j = 0 To *b\count - 1 : avkDescSampler[first + *b\first + j] = avkSchemaSampler[avkSchemaAtSampler[schema] + *b\samplers - 1 + j] : Next
     EndIf
   Next
   avkDpSetsOut[p] = avkDpSetsOut[p] + 1
@@ -677,7 +710,7 @@ Procedure.i avkDescWrite(device.i, *w.VkWriteDescriptorSet, commit.i)
     ElseIf avkIsBufferDescriptor(t)
       rc = avkDescWriteBuffer(d, t, avkDsFirst[s] + at + k, *w\pBufferInfo + k * SizeOf(VkDescriptorBufferInfo), commit)
     Else
-      fixed = 0 : If *c\samplers : fixed = avkSchemaSampler[schema * #ANVIL_VK_MAX_SCHEMA_SAMPLERS + *c\samplers - 1 + at + k - *c\first] : EndIf
+      fixed = 0 : If *c\samplers : fixed = avkSchemaSampler[avkSchemaAtSampler[schema] + *c\samplers - 1 + at + k - *c\first] : EndIf
       rc = avkDescWriteImage(d, t, avkDsFirst[s] + at + k, fixed, *w\pImageInfo + k * SizeOf(VkDescriptorImageInfo), commit)
     EndIf
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf

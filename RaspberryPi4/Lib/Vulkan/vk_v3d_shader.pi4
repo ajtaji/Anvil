@@ -137,7 +137,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi"
 #AVKQ_DRAW_SLOT_ALIGN = 64
 ; One private slot per recorded draw, including both native resource families.
 XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
-#AVKQ_MAX_DRAW_SLOTS = #ANVIL_VK_MAX_RECORDED_DRAWS
+#AVKQ_MAX_DRAW_SLOTS = #ANVIL_VK_OLDER_DRAWS
 
 ; The most attribute records one pipeline can have: four attributes of
 ; four components, one record per component, the way this tree's engine

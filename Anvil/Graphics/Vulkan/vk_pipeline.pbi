@@ -61,18 +61,10 @@ Declare avkBatchBufferRefs(handle.i, delta.i)
 ; and diagnostics only; resource validation uses the independent flags below.
 #ANVIL_SPV_COLOUR_IR = 5
 
-#ANVIL_VK_MAX_SHADER_MODULES = 64
 #ANVIL_VK_MAX_SHADER_IRS = 8                ; of them vertex and fragment modules, which keep a typed graph
-; EIGHT PIPELINE LAYOUTS. The desk gate alone now needs four - one with
-; no descriptor set, one with a push-constant range, one for each of
-; two different descriptor set layouts - and a limit an instrument sits
-; exactly on refuses the next honest use of it.
-#ANVIL_VK_MAX_LAYOUTS = 32
 #ANVIL_VK_MAX_RENDER_PASSES = 4
-#ANVIL_VK_MAX_IMAGE_VIEWS = 4 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS + 192
+#ANVIL_VK_MAX_IMAGE_VIEWS = 4 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS + #ANVIL_VK_GENERAL_IMAGE_VIEWS
 #ANVIL_VK_MAX_FRAMEBUFFERS = 4 + #ANVIL_VK_RENDER_TARGET_SLOTS
-; Chrome keeps three ordinary pipelines and lazily adds indexed outline/fill.
-#ANVIL_VK_MAX_PIPELINES = 5
 
 ; ----------------------------------------------------------------------
 ;  SHADER MODULES. One module owns one verified, immutable typed IR image.
@@ -220,6 +212,7 @@ Structure AnvilVkSamplerAddress
 EndStructure
 Global Dim avkSampAddress.AnvilVkSamplerAddress[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampCompare.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampAniso.a[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampPlain.a[#ANVIL_VK_MAX_SAMPLERS + 1]               ; coordinates in texels
 Global Dim avkSampInFlight.l[#ANVIL_VK_MAX_SAMPLERS + 1]
 
@@ -339,11 +332,11 @@ Global Dim avkPipeConst.i[(#ANVIL_VK_MAX_PIPELINES + 1) * 4]
 ; One closed record plus pointer-owned payload per recorded draw. No pointer in
 ; the list aliases current command-buffer bind state, and later draws cannot
 ; overwrite earlier push, binding or sampled-image records.
-Global Dim avkFlightDrawSlot.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightDraw.AnvilVkBackendDraw[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightBinding.AnvilVkBackendBinding[(#ANVIL_VK_MAX_RECORDED_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
-Global Dim avkFlightPush.l[(#ANVIL_VK_MAX_RECORDED_DRAWS + 1) * 4]
-Global Dim avkFlightSample.AnvilVkBackendSampledImage[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+Global Dim avkFlightDrawSlot.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightDraw.AnvilVkBackendDraw[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightBinding.AnvilVkBackendBinding[(#ANVIL_VK_OLDER_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
+Global Dim avkFlightPush.l[(#ANVIL_VK_OLDER_DRAWS + 1) * 4]
+Global Dim avkFlightSample.AnvilVkBackendSampledImage[#ANVIL_VK_OLDER_DRAWS + 1]
 Global avkFlightDrawList.AnvilVkBackendDrawList
 Global avkFlightDrawCount.i = 0
 Global avkFlightLedgerCommitted.i = 0
@@ -367,29 +360,29 @@ Structure AvkPreparedRenderPass Align #PB_Structure_AlignC
   late.i                ; closed again from memory when its turn comes
   list.AnvilVkBackendDrawList
 EndStructure
-Global Dim avkPreparedPass.AvkPreparedRenderPass[#ANVIL_VK_MAX_OPS+1]
+Global Dim avkPreparedPass.AvkPreparedRenderPass[#ANVIL_VK_HEAVY_OPS+1]
 
 ; Generation-tagged handles are resolved once during whole-list preflight.
 ; Retain and release use only these captured slots, including the memory slot
 ; behind each buffer/image. Rewriting or recycling a descriptor can therefore
 ; never redirect completion to a different generation. Repeated slots remain
 ; repeated in the ledger so aliases increment and decrement additively.
-Global Dim avkFlightPipe.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSet.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSampleSet.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightTargetImage.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightTargetMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightVertexBuf.i[(#ANVIL_VK_MAX_RECORDED_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
-Global Dim avkFlightVertexMem.i[(#ANVIL_VK_MAX_RECORDED_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
-Global Dim avkFlightIndexBuf.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightIndexMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightUniformBuf.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightUniformMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSampleImage.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSampleBuf.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSampleMem.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSampler.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
-Global Dim avkFlightSampleView.i[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+Global Dim avkFlightPipe.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSet.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSampleSet.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightTargetImage.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightTargetMem.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightVertexBuf.i[(#ANVIL_VK_OLDER_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
+Global Dim avkFlightVertexMem.i[(#ANVIL_VK_OLDER_DRAWS + 1) * #ANVIL_VK_MAX_BINDINGS]
+Global Dim avkFlightIndexBuf.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightIndexMem.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightUniformBuf.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightUniformMem.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSampleImage.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSampleBuf.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSampleMem.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSampler.i[#ANVIL_VK_OLDER_DRAWS + 1]
+Global Dim avkFlightSampleView.i[#ANVIL_VK_OLDER_DRAWS + 1]
 
 ; Recording-time sampled-descriptor validation scratch. Closed submission
 ; owns one immutable sampled record per draw in avkFlightSample above.
@@ -578,7 +571,7 @@ Procedure avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
   *out\addressModeV = avkSampAddress[s]\v
   *out\addressModeW = avkSampAddress[s]\w
   *out\borderColor = avkSampAddress[s]\borderColor
-  *out\compareOp = avkSampCompare[s] : *out\unnormalized = avkSampPlain[s]
+  *out\compareOp = avkSampCompare[s] : *out\unnormalized = avkSampPlain[s] : *out\aniso = avkSampAniso[s]
 EndProcedure
 
 ; ======================================================================
@@ -657,7 +650,7 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires a core border color when an axis uses clamp-to-border.")
     EndIf
   EndIf
-  If *ci\anisotropyEnable <> #VK_FALSE : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateSampler was asked for anisotropic filtering, which needs the samplerAnisotropy feature.") : EndIf
+  If *ci\anisotropyEnable <> #VK_FALSE And avkGeneralGraphics() = 0 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateSampler was asked for anisotropic filtering, which needs the samplerAnisotropy feature.") : EndIf
   If (*ci\compareEnable <> #VK_FALSE Or *ci\unnormalizedCoordinates <> #VK_FALSE) And (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend has no comparing samplers and no unnormalized coordinates.")
   EndIf
@@ -704,6 +697,9 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   EndIf
   avkSampCompare[s] = 0 : If *ci\compareEnable : avkSampCompare[s] = *ci\compareOp : EndIf
   avkSampPlain[s] = Bool(*ci\unnormalizedCoordinates)
+  ; Up to 2, 4, 8 or 16 lookups a pixel: 1 to 4, or 0.
+  avkSampAniso[s] = 0
+  If *ci\anisotropyEnable And *ci\maxAnisotropy > 1.0 : avkSampAniso[s] = 1 + Bool(*ci\maxAnisotropy > 2.0) + Bool(*ci\maxAnisotropy > 4.0) + Bool(*ci\maxAnisotropy > 8.0) : EndIf
   avkSampInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_SAMPLER, s, avkSampGen[s]))
   ProcedureReturn #VK_SUCCESS
@@ -3967,7 +3963,7 @@ Procedure.i avkAppendInheritedDraws(parent.i,child.i)
       EndIf
     Else
       dst=avkRecordedDrawFreeHead
-      If dst<1 Or dst>#ANVIL_VK_MAX_RECORDED_DRAWS Or avkRecordedDrawFreeCount<1 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+      If dst<1 Or dst>#ANVIL_VK_OLDER_DRAWS Or avkRecordedDrawFreeCount<1 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
       nextFree=avkRecordedDraw[dst]\next
       avkCopyRecordedData(@avkRecordedDraw[dst],@avkRecordedDraw[src],SizeOf(AnvilVkRecordedDraw))
       avkRecordedDraw[dst]\next=0
@@ -5512,7 +5508,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
   Define rc.i
 
   count=*record\drawCount
-  If count<1 Or count>#ANVIL_VK_MAX_RECORDED_DRAWS-*pass\drawFirst
+  If count<1 Or count>#ANVIL_VK_OLDER_DRAWS-*pass\drawFirst
     ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE,"The recorded draw range exceeds the shared draw pool.")
   EndIf
   Define late.i, lateDraw.i
@@ -5530,7 +5526,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
   visited = 0
   While visited < count
     visited = visited + 1
-    If slot < 1 Or slot > #ANVIL_VK_MAX_RECORDED_DRAWS
+    If slot < 1 Or slot > #ANVIL_VK_OLDER_DRAWS
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded-draw link outside the bounded pool (Anvil code -20004, corrupt draw list); nothing was submitted.")
     EndIf
     avkFlightDrawSlot[draw]=slot
@@ -5539,7 +5535,7 @@ Procedure.i avkDrawListPreflight(c.i,op.i)
       If slot<>*record\drawTail
         ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a recorded-draw tail or terminal link inconsistent with its count (Anvil code -20004, corrupt draw list); nothing was submitted.")
       EndIf
-    ElseIf nextSlot < 1 Or nextSlot > #ANVIL_VK_MAX_RECORDED_DRAWS
+    ElseIf nextSlot < 1 Or nextSlot > #ANVIL_VK_OLDER_DRAWS
       ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "vkQueueSubmit found a truncated recorded-draw chain (Anvil code -20004, corrupt draw list); nothing was submitted.")
     EndIf
 

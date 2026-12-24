@@ -224,7 +224,7 @@ EndProcedure
 
 ; --- sampling --------------------------------------------------------------------------
 Procedure.i vscSample(op.i,at.i,words.i,out.i,n.i)
-  Protected c.i=vscValues(vscW(at+4)),ref.i,arg.i=at+5,mask.i,level.i,bias.i,dx.i,dy.i,off.i,k.i,r.i,i.i,p2.i=#VSC_P2_REGULAR,last.i,m.i,start.i=#VSC_R_S
+  Protected c.i=vscValues(vscW(at+4)),ref.i,arg.i=at+5,mask.i,level.i,bias.i,dx.i,dy.i,off.i,k.i,r.i,i.i,p2.i=#VSC_P2_REGULAR,last.i,m.i,start.i=#VSC_R_S,four.i,j.i,plain.i,first.i
   Protected Dim v.i[4]
   If vscErr<>0 : ProcedureReturn 0 : EndIf
   For k=0 To vscImgAxes-1 : v[k]=vscP(c+k) : Next
@@ -236,7 +236,8 @@ Procedure.i vscSample(op.i,at.i,words.i,out.i,n.i)
   If mask&2 : level=vscV(arg,0) : arg=arg+1 : EndIf
   If mask&4 : dx=vscValues(vscW(arg)) : dy=vscValues(vscW(arg+1)) : arg=arg+2 : EndIf
   If mask&24 : off=vscValues(vscW(arg)) : arg=arg+1 : EndIf
-  If mask&~$3F1F : vscFail(#VSC_ERR_UNSUPPORTED,mask,"the shader samples an image with an operand this compiler does not have") : EndIf
+  If mask&32 : four=vscValues(vscW(arg)) : arg=arg+1 : last=3 : EndIf
+  If mask&~$3F3F : vscFail(#VSC_ERR_UNSUPPORTED,mask,"the shader samples an image with an operand this compiler does not have") : EndIf
   If vscErr<>0 : ProcedureReturn 0 : EndIf
   If op>=91 And op<=94                            ; projective: everything by the last number
     r=vsc1(#VSC_FRCP,vscP(c+vscCountOf(at+4)-1))
@@ -250,6 +251,10 @@ Procedure.i vscSample(op.i,at.i,words.i,out.i,n.i)
     For k=0 To 2 : v[k]=vscFMul(v[k],r) : Next
     start=#VSC_R_SCM
   EndIf
+  ; Four offsets are four lookups, each of which gives one number.
+  plain=p2 : first=start
+  For j=0 To last
+  p2=plain : start=first : If four : off=four+j*2 : EndIf
   vscTexBegin()
   If vscImgAxes>1 : vscTexPut(#VSC_R_T,v[1]) : EndIf
   If vscImgAxes>2 : vscTexPut(#VSC_R_R,v[2]) : EndIf
@@ -272,6 +277,9 @@ Procedure.i vscSample(op.i,at.i,words.i,out.i,n.i)
   m=n : If ref And (p2&#VSC_P2_GATHER)=0 : m=1 : EndIf
   i=vscTexEmit(#VSC_TEX,vscBufWord(vscImg,#VSC_U_TEX0,(1<<m)-1),vscBufWord(vscSmp,#VSC_U_TEX1,#VSC_P1_OUT32),p2,m)
   If i=0 : ProcedureReturn 0 : EndIf
+  If four : vscPSet(out+j,vscTexWord(i,0)) : EndIf
+  Next
+  If four : ProcedureReturn 1 : EndIf
   ; The unit hands a gathered square over from its upper left texel on, row by row;
   ; SPIR-V begins at the lower left and goes round.
   For k=0 To m-1 : r=k : If p2&#VSC_P2_GATHER : r=($1E>>(k*2))&3 : EndIf : vscPSet(out+k,vscTexWord(i,r)) : Next

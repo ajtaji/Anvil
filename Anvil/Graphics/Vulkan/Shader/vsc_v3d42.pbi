@@ -865,7 +865,7 @@ EndProcedure
 
 ; What the finished code says about the stage around it.
 Procedure vsvInterface()
-  Protected k.i,i.i,nxt.i,n.i,color.i,own.i,switches.i,*blk.VscBlk,*d.VscIns
+  Protected k.i,i.i,nxt.i,n.i,color.i,own.i,switches.i,*blk.VscBlk,*d.VscIns,Dim point.i[2]
   vsvReads=0 : vsvWritesDepth=0 : vsvCovers=0 : vsvStores=0 : vsvVaryCount=0 : vsvVaryDone=-1 : vsvLast=0 : vsvInputs=0
   For k=0 To 31 : vsvAttr[k]=0 : vsvSlot[k]=0 : Next
   vsvVary=vscTake(1024) : If vscErr<>0 : ProcedureReturn : EndIf
@@ -884,15 +884,22 @@ Procedure vsvInterface()
             If *d\imm>=128 : vscFail(#VSC_ERR_LIMIT,*d\imm>>2,"the vertex shader reads an attribute beyond location 31") : ProcedureReturn : EndIf
             If (vscKey\blueFirst&(1<<(*d\imm>>2))) And (*d\imm&1)=0 : *d\imm=*d\imm!2 : EndIf
             If vsvAttr[*d\imm>>2]<=(*d\imm&3) : vsvAttr[*d\imm>>2]=(*d\imm&3)+1 : EndIf
-          ElseIf *d\imm>=#VSC_INPUT_POINT And i<>*blk\first
-            vscDetach(i) : vscInsertBefore(i,*blk\first)                    ; the chip hands these over first
-          EndIf
+          ElseIf *d\imm>=#VSC_INPUT_POINT : point[*d\imm&1]=i : EndIf
         Case #VSC_BUILTIN
           If *d\imm=#VSC_BUILTIN_INSTANCE : vsvReads=vsvReads|1 : ElseIf *d\imm=#VSC_BUILTIN_BASEINSTANCE : vsvReads=vsvReads|2 : ElseIf *d\imm=42 And vscStage=#VSC_STAGE_VERTEX : vsvReads=vsvReads|4 : EndIf
       EndSelect
       i=nxt
     Wend
   Next
+  If point[0] Or point[1]
+    ; The chip hands these over before the others, always both, x first.
+    k=vscCur : vscCur=vscL(vscOrd,0) : *blk=vscBlkAt(vscCur)
+    For n=1 To 0 Step -1
+      If point[n]=0 : point[n]=vscEmit(#VSC_INPUT,0,0,0,0,#VSC_INPUT_POINT+n,0,0) : If vscErr<>0 : ProcedureReturn : EndIf : EndIf
+      If point[n]<>*blk\first : vscDetach(point[n]) : vscInsertBefore(point[n],*blk\first) : EndIf
+    Next
+    vscCur=k
+  EndIf
   If vsvReads And vscKey\active : If vsvAttr[vscKey\active-1]=0 : vsvAttr[vscKey\active-1]=1 : EndIf : EndIf
   vsvInputs=(vsvReads&1)+((vsvReads>>1)&1)+((vsvReads>>2)&1)
   For k=0 To 31 : vsvSlot[k]=vsvInputs : vsvInputs=vsvInputs+vsvAttr[k] : Next

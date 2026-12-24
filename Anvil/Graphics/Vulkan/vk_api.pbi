@@ -291,10 +291,14 @@ Procedure avkTrackedFormatProperties(physicalDevice.i, format.i, *pFormatPropert
 EndProcedure
 
 Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
-  Define more.i
+  Define more.i, how.i
   avkTrackedFormatProperties(physicalDevice, format, *pFormatProperties)
   If *pFormatProperties = 0 Or avkPhysSlot(physicalDevice) = 0 : ProcedureReturn : EndIf
   more = avkGeneralFeatures(format)
+  If avkGeneralGraphics()
+    *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures & ~#VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
+    If avkBackendVertexFormat(format, @how) : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : EndIf
+  EndIf
   *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | more
   ; Texel buffers are read and written like images, except for depth and blocks.
   If more And avkTexelViewBytes(format)
@@ -424,6 +428,7 @@ Procedure vkGetPhysicalDeviceFeatures(physicalDevice.i, *pFeatures.VkPhysicalDev
     *pFeatures\robustBufferAccess = #VK_TRUE
   EndIf
   If avkNativeTiledSamplingAvailable() : *pFeatures\textureCompressionETC2=#VK_TRUE : EndIf
+  For i = 0 To SizeOf(VkPhysicalDeviceFeatures) - 4 Step 4 : If avkGeneralFeature(i) : PokeL(*pFeatures + i, #VK_TRUE) : EndIf : Next
 EndProcedure
 
 Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
@@ -438,7 +443,7 @@ Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
         Case OffsetOf(VkPhysicalDeviceFeatures\textureCompressionETC2)
           If avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
         Default
-          ProcedureReturn 0
+          If avkGeneralFeature(i) = 0 : ProcedureReturn 0 : EndIf
       EndSelect
     EndIf
     i = i + SizeOf(.l)
@@ -1248,6 +1253,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *ranges = *pProperties + OffsetOf(VkPhysicalDeviceProperties\limits) + OffsetOf(VkPhysicalDeviceLimits\lineWidthRange)
   PokeL(*ranges, $3F800000)
   PokeL(*ranges + 4, $3F800000)
+  If avkGeneralGraphics() : avkGeneralLimits(@*pProperties\limits) : EndIf
 EndProcedure
 
 Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
@@ -1267,8 +1273,8 @@ EndProcedure
 Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*regions.VkBufferImageCopy,upload.i)
   Protected s.i=avkImgSlot(image),c.i=avkCmdSlot(cmd),i.i,j.i,k.i,total.i
   Protected *r.VkBufferImageCopy, rowLength.i,imageHeight.i,stride.i
-  Protected Dim slices.VkBufferImageCopy[#ANVIL_VK_MAX_OPS]
-  If count<1 Or count>#ANVIL_VK_MAX_OPS Or *regions=0 Or c=0 Or s=0
+  Protected Dim slices.VkBufferImageCopy[#ANVIL_VK_HEAVY_OPS]
+  If count<1 Or count>#ANVIL_VK_HEAVY_OPS Or *regions=0 Or c=0 Or s=0
     If c : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid buffer/image transfer arguments.") : Else : avkFault(#ANVIL_VK_ERR_HANDLE,"Invalid transfer command buffer.") : EndIf
     ProcedureReturn
   EndIf
@@ -1277,7 +1283,7 @@ Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*
     If *r\imageSubresource\layerCount<1 Or (*r\imageSubresource\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *r\imageSubresource\layerCount>avkImgLayers[s]-*r\imageSubresource\baseArrayLayer
       avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer transfer layer range exceeds the image.") : ProcedureReturn
     EndIf
-    If *r\imageSubresource\layerCount>#ANVIL_VK_MAX_OPS-total : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The layer transfer exceeds the command storage.") : ProcedureReturn : EndIf
+    If *r\imageSubresource\layerCount>#ANVIL_VK_HEAVY_OPS-total : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The layer transfer exceeds the command storage.") : ProcedureReturn : EndIf
     rowLength=*r\bufferRowLength : If rowLength=0 : rowLength=*r\imageExtent\width : EndIf
     imageHeight=*r\bufferImageHeight : If imageHeight=0 : imageHeight=*r\imageExtent\height : EndIf
     If rowLength<*r\imageExtent\width Or imageHeight<*r\imageExtent\height Or rowLength<1 Or imageHeight<1

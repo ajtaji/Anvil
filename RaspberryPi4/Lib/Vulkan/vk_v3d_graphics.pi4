@@ -571,7 +571,9 @@ Procedure.i avkBackendPassClose(*ranges, count.i, stores.i)
   avkV3dPassRanges = *ranges : avkV3dPassRangeCount = count : avkV3dPassStores = stores
   V3dCacheRange(avkV3dPassList, listEnd - avkV3dPassList) : V3dCacheRange(avkV3dPassRcl, rclEnd - avkV3dPassRcl) : V3dCacheRange(avkV3dPassBcl, bclEnd - avkV3dPassBcl)
   avkV3dPassLines() : avkV3dPassShared()
-  rc = avkV3dBin(bclEnd) : If rc <> #V3D_OK : ProcedureReturn avkV3dPassLost(rc) : EndIf
+  rc = avkV3dBin(bclEnd)
+  If rc = #V3D_OK And stores : rc = V3dCleanCaches() : EndIf                ; what the vertex shaders wrote while binning
+  If rc <> #V3D_OK : ProcedureReturn avkV3dPassLost(rc) : EndIf
   V3dInvalidateCaches() : V3dCoreWrite(#V3D_CTL_INT_CLR, #V3D_CTL_INT_FRDONE) : V3dBarrier()
   V3dCoreWrite(#V3D_CLE_CT1QBA, avkV3dPassRcl) : V3dCoreWrite(#V3D_CLE_CT1QEA, rclEnd) : V3dBarrier()
   avkV3dPassBusy = 1
