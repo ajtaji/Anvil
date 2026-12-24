@@ -18,15 +18,18 @@ Global *anvil_ttc_fmt4
 Global anvil_ttc_fmt4Length.i
 Global *anvil_ttc_fmt12
 Global anvil_ttc_fmt12Length.i
+; The glyphs of the first 128 characters, looked up once when the map opens: the search below reads the font a byte
+; at a time, and a console asks for the same few letters thousands of times.
+Global Dim anvil_ttc_ascii.l[128]
 
 Procedure.i anvil_ttc_U8(at.i)
   ProcedureReturn PeekA(at) & $FF
 EndProcedure
 Procedure.i anvil_ttc_U16(at.i)
-  ProcedureReturn (anvil_ttc_U8(at)<<8) | anvil_ttc_U8(at+1)
+  ProcedureReturn ((PeekA(at) & $FF)<<8) | (PeekA(at+1) & $FF)
 EndProcedure
 Procedure.q anvil_ttc_U32(at.i)
-  ProcedureReturn (anvil_ttc_U8(at)<<24) | (anvil_ttc_U8(at+1)<<16) | (anvil_ttc_U8(at+2)<<8) | anvil_ttc_U8(at+3)
+  ProcedureReturn ((PeekA(at) & $FF)<<24) | ((PeekA(at+1) & $FF)<<16) | ((PeekA(at+2) & $FF)<<8) | (PeekA(at+3) & $FF)
 EndProcedure
 Procedure.i anvil_ttc_S16(at.i)
   Protected v.i=anvil_ttc_U16(at)
@@ -57,6 +60,8 @@ EndProcedure
 Procedure.i AnvilTrueTypeCmapOpenState()
   ProcedureReturn anvil_ttc_Ready()
 EndProcedure
+
+Declare.q anvil_ttc_Lookup(codepoint.i)
 
 Procedure.i AnvilTrueTypeCmapOpen()
   Protected index.i, length.i, base.i, version.i, count.i, n.i, rec.i
@@ -135,6 +140,7 @@ Procedure.i AnvilTrueTypeCmapOpen()
   *anvil_ttc_fmt4=best4 : anvil_ttc_fmt4Length=best4Len
   *anvil_ttc_fmt12=best12 : anvil_ttc_fmt12Length=best12Len
   anvil_ttc_error=#ANVIL_TTC_E_NONE : anvil_ttc_errorOffset=0 : anvil_ttc_open=1
+  For n=0 To 127 : anvil_ttc_ascii[n]=anvil_ttc_Lookup(n) : Next
   ProcedureReturn 1
 EndProcedure
 
@@ -177,17 +183,21 @@ Procedure.q anvil_ttc_Map12(codepoint.i)
   Wend
   ProcedureReturn 0
 EndProcedure
-Procedure.q AnvilTrueTypeGlyphForCodepoint(codepoint.i)
+Procedure.q anvil_ttc_Lookup(codepoint.i)
   Protected glyph.i
+  If *anvil_ttc_fmt12<>0 : glyph=anvil_ttc_Map12(codepoint)
+  Else : glyph=anvil_ttc_Map4(codepoint) : EndIf
+  If glyph>=AnvilTrueTypeGlyphCount() : ProcedureReturn 0 : EndIf
+  ProcedureReturn glyph
+EndProcedure
+Procedure.q AnvilTrueTypeGlyphForCodepoint(codepoint.i)
   If anvil_ttc_Ready()=0 : ProcedureReturn 0 : EndIf
   anvil_ttc_error=#ANVIL_TTC_E_NONE : anvil_ttc_errorOffset=0
   If codepoint<0 Or codepoint>=$110000 Or (codepoint>=$D800 And codepoint<=$DFFF)
     anvil_ttc_InputFail(#ANVIL_TTC_E_CODEPOINT,0) : ProcedureReturn 0
   EndIf
-  If *anvil_ttc_fmt12<>0 : glyph=anvil_ttc_Map12(codepoint)
-  Else : glyph=anvil_ttc_Map4(codepoint) : EndIf
-  If glyph>=AnvilTrueTypeGlyphCount() : ProcedureReturn 0 : EndIf
-  ProcedureReturn glyph
+  If codepoint<128 : ProcedureReturn anvil_ttc_ascii[codepoint] : EndIf
+  ProcedureReturn anvil_ttc_Lookup(codepoint)
 EndProcedure
 ; Decode strict UTF-8 bytes to native-width glyph IDs. Returns the number of
 ; emitted glyph IDs (0 is a valid empty string); returns -1 on invalid input

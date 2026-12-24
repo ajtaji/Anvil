@@ -439,17 +439,43 @@ EndProcedure
   ; Scroll the whole grid up one row. The dirty flags shift with the content
 ; so a renderer that hardware-scrolls the picture only has to repaint the
 ; rows that genuinely changed, exactly like the DMA console always did.
+;
+; The rows lie one after the other, so this is one move of everything below the
+; first row, upwards by one row. It goes in the widest words that the row length
+; and both arrays are aligned to: a long listing scrolls once for each line.
 Procedure ConGridScroll()
   Define r.i
   Define c.i
-  r = 0
-  While r < gConRows - 1
-    c = 0
-    While c < gConCols
-      gConGrid[r * gConCols + c] = gConGrid[(r + 1) * gConCols + c]
-      gConStyle[r * gConCols + c] = gConStyle[(r + 1) * gConCols + c]
+  Define n.i
+  Define align.i
+  Define *cells
+  Define *styles
+  *cells = @gConGrid[0]
+  *styles = @gConStyle[0]
+  n = (gConRows - 1) * gConCols
+  align = *cells | *styles | gConCols
+  c = 0
+  If (align & 7) = 0
+    While c < n
+      PokeQ(*cells + c, PeekQ(*cells + gConCols + c))
+      PokeQ(*styles + c, PeekQ(*styles + gConCols + c))
+      c = c + 8
+    Wend
+  ElseIf (align & 3) = 0
+    While c < n
+      PokeL(*cells + c, PeekL(*cells + gConCols + c))
+      PokeL(*styles + c, PeekL(*styles + gConCols + c))
+      c = c + 4
+    Wend
+  Else
+    While c < n
+      PokeA(*cells + c, PeekA(*cells + gConCols + c))
+      PokeA(*styles + c, PeekA(*styles + gConCols + c))
       c = c + 1
     Wend
+  EndIf
+  r = 0
+  While r < gConRows - 1
     gConRowDirty[r] = gConRowDirty[r + 1]
     r = r + 1
   Wend
@@ -726,16 +752,21 @@ Procedure.i ConGridStyleRunText(r.i, first.i, *dst)
   Define last.i
   Define style.i
   Define g.i
+  Define row.i
   If r < 0 Or r >= ConViewRows() Or first < 0 Or first >= gConCols
     PokeA(*dst, 0)
     ProcedureReturn 0
   EndIf
-  style = ConGridCellStyle(r, first)
+  row = (ConViewTop() + r) * gConCols      ; a visible row is always a stored one
+  style = gConStyle[row + first] & $FF
   c = first
   n = 0
   last = -1
-  While c < gConCols And ConGridCellStyle(r, c) = style
-    g = ConGridCell(r, c)
+  While c < gConCols
+    If (gConStyle[row + c] & $FF) <> style
+      Break
+    EndIf
+    g = gConGrid[row + c] & $FF
     If g = 0
       g = 32
     EndIf

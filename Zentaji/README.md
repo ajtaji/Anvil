@@ -18,6 +18,12 @@ The boot-only graphical check verifies all 5624 logo pixels, the orange rule
 and console band on Anvil itself, without compiling or loading an application.
 The adapter preserves the completed image and repaints changed console rows,
 the clock band, or the logo animation through the shared LOAD transaction.
+A frame clears all its rows with one draw and puts the text of each colour in one
+more, however many rows changed; a font whose letters leave their row, or a scaled
+console, is drawn row by row. After a scroll every row is painted again. The copy
+to the display planes moves only the bands of rows that a plane still lacks: the
+console says what a frame changed, and a producer that says nothing gets a full
+copy. `tools/zentaji_console_scroll_check.py` checks the scrolled picture.
 Payload handoff and monitor shutdown drain the pending console frame before
 releasing graphics ownership. Each retired native draw renews the two-second
 stall budget for the next draw. A stalled queue retains its resources and

@@ -11,6 +11,14 @@ Global zgdPending.i,zgdRequested.i,zgdShown.i,zgdEnabled.i,zgdSequence.q
 Global zgdManaged.i,zgdWriter.i,zgdWriteIndex.i,zgdWriteDma.i,zgdWriteLaunches.i
 Global zgdWriteToken.q,zgdWriteSerial.q
 Global zgdCapacitySpan.i
+; WHAT EACH PLANE STILL MISSES. The picture is 64 bands of equal height, one bit each. A plane gets only every
+; second or third picture, so its mask collects the changes of the pictures it did not get, and a copy moves the
+; bands of its own mask. The producer says which bands of its image changed since its last copy, just before it
+; presents (ZentajiGraphicsDisplayChanged); a copy nobody described moves everything, and so does the first copy
+; from another image or at another size.
+Global Dim zgdMissing.q[3]
+Global zgdChanged.q,zgdDescribed.i,zgdPartial.i,zgdLeft.q
+Global zgdSource.i,zgdSourcePitch.i,zgdSourceWidth.i,zgdSourceHeight.i
 
 Procedure.i ZentajiGraphicsDisplayOwned()
  Protected n.i,status.i
@@ -66,10 +74,31 @@ Procedure.i ZentajiGraphicsDisplayStart(base.i)
  zgdMode=PeekQ(#ZEN_GFX_DISPLAY+$40) : zgdShown=PeekQ(#ZEN_GFX_DISPLAY+$90)
  zgdEnabled=0 : zgdPending=0 : zgdSequence=0
  zgdManaged=0 : zgdWriter=0 : zgdWriteToken=0 : zgdWriteDma=0
+ ZentajiGraphicsDisplayForget()
  PokeQ(#ZEN_GFX_DISPLAY+$68,0) : PokeQ(#ZEN_GFX_DISPLAY+$70,pitch)
  For n=0 To zgdBuffers-1 : PokeQ(#ZEN_GFX_DISPLAY+$78+n*8,base+n*span) : Next
  zgdUp=1
  ProcedureReturn ZentajiGraphicsDisplayOwned()
+EndProcedure
+
+; The bands that rows top to bottom-1 touch.
+Procedure.q ZentajiGraphicsDisplayBands(top.i,bottom.i)
+ Protected bands.q,n.i,height.i=(zgdHeight+63)/64
+ If top<0 : top=0 : EndIf
+ If bottom>zgdHeight : bottom=zgdHeight : EndIf
+ If height<1 Or bottom<=top : ProcedureReturn 0 : EndIf
+ For n=top/height To (bottom-1)/height : bands=bands|(1<<n) : Next
+ ProcedureReturn bands
+EndProcedure
+
+; For the next copy only. Nothing else may have drawn in the image since its last copy.
+Procedure ZentajiGraphicsDisplayChanged(bands.q)
+ zgdChanged=bands : zgdDescribed=1
+EndProcedure
+
+; The image's address may come back with another picture in it: forget it.
+Procedure ZentajiGraphicsDisplayForget()
+ zgdSource=0 : zgdDescribed=0
 EndProcedure
 
 ; Managed planes must be carved out of the Vulkan heap by the composition.
@@ -98,6 +127,7 @@ Procedure.i ZentajiGraphicsDisplayWriteBegin(token.q,*dma.ZentajiDmaTransfer)
  If *dma=0 : ProcedureReturn 0 : EndIf
  If *dma\state<>1 Or *dma\lost<>0 Or *dma\error<>0 Or ZentajiDmaOwned(*dma)=0 : ProcedureReturn 0 : EndIf
  zgdWriteDma=*dma : zgdWriteLaunches=*dma\launches : zgdWriter=2
+ zgdPartial=0 : zgdMissing[zgdWriteIndex]=-1
  ProcedureReturn 1
 EndProcedure
 
@@ -105,11 +135,17 @@ Procedure.i ZentajiGraphicsDisplayWriteRetire(token.q,*queue.ZentajiGraphicsQueu
  Protected *dma.ZentajiDmaTransfer=zgdWriteDma
  If token<1 Or token<>zgdWriteToken Or zgdWriter<>2 Or ZentajiGraphicsDisplayOwned()=0 : ProcedureReturn 0 : EndIf
  If *dma=0 Or *queue=0 : ProcedureReturn 0 : EndIf
- If *dma\state<>1 Or *dma\lost<>0 Or *dma\error<>0 Or *dma\launches<=zgdWriteLaunches Or ZentajiDmaOwned(*dma)=0 : ProcedureReturn 0 : EndIf
- If *dma\copyBase<>zgdBase+zgdWriteIndex*zgdSpan Or *dma\copyBytes<>zgdPitch*zgdHeight : ProcedureReturn 0 : EndIf
+ If *dma\state<>1 Or *dma\lost<>0 Or *dma\error<>0 Or ZentajiDmaOwned(*dma)=0 : ProcedureReturn 0 : EndIf
+ If zgdPartial<>0
+  ; CopyWrite saw each of its ranges retire.
+  If zgdLeft<>0 : ProcedureReturn 0 : EndIf
+ Else
+  If *dma\launches<=zgdWriteLaunches : ProcedureReturn 0 : EndIf
+  If *dma\copyBase<>zgdBase+zgdWriteIndex*zgdSpan Or *dma\copyBytes<>zgdPitch*zgdHeight : ProcedureReturn 0 : EndIf
+ EndIf
  If *queue\state<>1 Or *queue\error<>0 Or *queue\sequence<1 Or ZentajiGraphicsOwned(*queue)=0 : ProcedureReturn 0 : EndIf
  If PeekQ(*queue\fence)<>*queue\sequence : ProcedureReturn 0 : EndIf
- zgdWriter=3 : ProcedureReturn 1
+ zgdMissing[zgdWriteIndex]=0 : zgdWriter=3 : ProcedureReturn 1
 EndProcedure
 
 Procedure.i ZentajiGraphicsDisplayWriteAbort(token.q)
@@ -124,17 +160,51 @@ Procedure.i ZentajiGraphicsDisplayWriteQuarantine(token.q)
  zgdLost=1 : ProcedureReturn 1
 EndProcedure
 
+; Move the bands in zgdLeft, one range of neighbouring rows at a time, each proven retired.
+Procedure.i zgdCopyBands(*dma.ZentajiDmaTransfer,source.i,sourcePitch.i,destination.i,deadline.i)
+ Protected height.i=(zgdHeight+63)/64,n.i,band.i,top.i,rows.i,bands.q,now.i
+ While n<64
+  band=n : bands=0
+  While n<64
+   If (zgdLeft&(1<<n))=0 : Break : EndIf
+   bands=bands|(1<<n) : n=n+1
+  Wend
+  If n=band : n=n+1 : Continue : EndIf
+  top=band*height : rows=n*height
+  If rows>zgdHeight : rows=zgdHeight : EndIf
+  rows=rows-top
+  If rows>0
+   now=HwMicros()
+   If now<0 Or now>=deadline : ProcedureReturn 0 : EndIf
+   If ZentajiDmaRows(*dma,source+top*sourcePitch,sourcePitch,destination+top*zgdPitch,zgdPitch,zgdPitch,rows,0,deadline-now)=0 : ProcedureReturn 0 : EndIf
+   If *dma\copyBase<>destination+top*zgdPitch Or *dma\copyBytes<>rows*zgdPitch : ProcedureReturn 0 : EndIf
+  EndIf
+  zgdLeft=zgdLeft&~bands
+ Wend
+ ProcedureReturn 1
+EndProcedure
+
 ; The composition pins the source resource and holds its external GPU lease.
 ; Only native DMA writes the private plane. Every row must retire before ready.
 Procedure.i ZentajiGraphicsDisplayCopyWrite(token.q,*dma.ZentajiDmaTransfer,source.i,sourcePitch.i,*queue.ZentajiGraphicsQueue,timeoutUs.i)
- Protected destination.i=ZentajiGraphicsDisplayWriteAddress(token)
+ Protected destination.i=ZentajiGraphicsDisplayWriteAddress(token),n.i,changed.q=-1,missing.q,started.i
  If destination=0 Or zgdWriter<>1 Or *dma=0 Or *queue=0 : ProcedureReturn 0 : EndIf
  If timeoutUs<1 Or timeoutUs>250000 Or HwPromptIdleReady()=0 : ProcedureReturn 0 : EndIf
  If *queue\state<>1 Or *queue\error<>0 Or *queue\sequence<1 Or ZentajiGraphicsOwned(*queue)=0 : ProcedureReturn 0 : EndIf
  If PeekQ(*queue\fence)<>*queue\sequence : ProcedureReturn 0 : EndIf
  If ZentajiDmaRowsValid(*dma,source,sourcePitch,destination,zgdPitch,zgdPitch,zgdHeight,0)=0 : ProcedureReturn 0 : EndIf
+ If zgdDescribed<>0 And source=zgdSource And sourcePitch=zgdSourcePitch And zgdWidth=zgdSourceWidth And zgdHeight=zgdSourceHeight : changed=zgdChanged : EndIf
+ For n=0 To zgdBuffers-1 : zgdMissing[n]=zgdMissing[n]|changed : Next
+ zgdDescribed=0
+ zgdSource=source : zgdSourcePitch=sourcePitch : zgdSourceWidth=zgdWidth : zgdSourceHeight=zgdHeight
+ missing=zgdMissing[zgdWriteIndex]
  If ZentajiGraphicsDisplayWriteBegin(token,*dma)=0 : ProcedureReturn 0 : EndIf
- If ZentajiDmaRows(*dma,source,sourcePitch,destination,zgdPitch,zgdPitch,zgdHeight,0,timeoutUs)=0
+ If missing<>-1
+  started=HwMicros() : zgdPartial=1 : zgdLeft=missing
+  If started<0 Or started>$7FFFFFFFFFFFFFFF-timeoutUs Or zgdCopyBands(*dma,source,sourcePitch,destination,started+timeoutUs)=0
+   ZentajiGraphicsDisplayWriteQuarantine(token) : ProcedureReturn 0
+  EndIf
+ ElseIf ZentajiDmaRows(*dma,source,sourcePitch,destination,zgdPitch,zgdPitch,zgdHeight,0,timeoutUs)=0
   ZentajiGraphicsDisplayWriteQuarantine(token) : ProcedureReturn 0
  EndIf
  If ZentajiGraphicsDisplayWriteRetire(token,*queue)=0

@@ -51,7 +51,7 @@ Procedure.i anvil_ttm_U8(at.i)
   ProcedureReturn PeekA(at) & $FF
 EndProcedure
 Procedure.i anvil_ttm_U16(at.i)
-  ProcedureReturn (anvil_ttm_U8(at) << 8) | anvil_ttm_U8(at+1)
+  ProcedureReturn ((PeekA(at) & $FF) << 8) | (PeekA(at+1) & $FF)
 EndProcedure
 Procedure.i anvil_ttm_U32(at.i)
   ProcedureReturn (anvil_ttm_U8(at)<<24) | (anvil_ttm_U8(at+1)<<16) | (anvil_ttm_U8(at+2)<<8) | anvil_ttm_U8(at+3)

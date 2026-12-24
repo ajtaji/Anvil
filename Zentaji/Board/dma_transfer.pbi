@@ -131,7 +131,9 @@ Procedure.i ZentajiDmaWait(*q.ZentajiDmaTransfer,deadline.i)
   If now<0 Or now>=deadline Or HwPromptIdleReady()=0
    *q\lost=1 : ZentajiDmaFail(*q,7) : ProcedureReturn -1
   EndIf
-  HwPromptIdleWait() : *q\sleeps=*q\sleeps+1
+  ; The channel moves 64 bytes every 8 ticks after 28 (the machine's DMA timing). This only chooses when to
+  ; look again: the status decides.
+  ZentajiPromptIdleWaitTicks(PeekQ(#ZEN_DMA_CHANNEL+$38)/8+40) : *q\sleeps=*q\sleeps+1
  ForEver
 EndProcedure
 Procedure.i ZentajiDmaRows(*q.ZentajiDmaTransfer,source.i,sourcePitch.i,destination.i,destinationPitch.i,rowBytes.i,rows.i,fill.i,timeoutUs.i)

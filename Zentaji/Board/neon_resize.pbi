@@ -77,7 +77,7 @@ Procedure.i ZentajiNeonSurfaceResize()
  old\image=znsImage : old\memory=znsMemory : old\view=znsView : old\framebuffer=znsFramebuffer
  znsImage=fresh\image : znsMemory=fresh\memory : znsView=fresh\view : znsFramebuffer=fresh\framebuffer
  znsWidth=w : znsHeight=h : znsImagePitch=pitch : znsImageBase=AnvilVkImageAddress(znsImage)
- zgdWidth=w : zgdHeight=h : zgdPitch=w*4
+ zgdWidth=w : zgdHeight=h : zgdPitch=w*4 : ZentajiGraphicsDisplayForget()
  PokeQ(#ZEN_GFX_DISPLAY+$70,zgdPitch)
  nvlFramebuffer=znsFramebuffer : nvlWidth=w : nvlHeight=h
  faults=AnvilVkFaultCount() : znsResizeTargetFree(@old)

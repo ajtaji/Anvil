@@ -73,8 +73,10 @@ Procedure.i HwPromptIdleReady()
   ProcedureReturn 1
 EndProcedure
 
-Procedure HwPromptIdleWait()
+; Sleep for this many ticks, at most the prepared period.
+Procedure ZentajiPromptIdleWaitTicks(ticks.q)
   Protected status.i
+  If ticks<1 Or ticks>zenIdlePeriod : ticks=zenIdlePeriod : EndIf
   If HwPromptIdleReady()=0
     ProcedureReturn
   EndIf
@@ -85,7 +87,7 @@ Procedure HwPromptIdleWait()
     ZenCpuSwapStatus(status)
     ProcedureReturn
   EndIf
-  PokeQ(#ZEN_IDLE_TIMER,Ticks()+zenIdlePeriod)
+  PokeQ(#ZEN_IDLE_TIMER,Ticks()+ticks)
   PokeQ(#ZEN_IDLE_TIMER+$10,3)
   ZenCpuWait()
   ; An earlier device interrupt can wake us before the timer. Disarm first,
@@ -94,6 +96,10 @@ Procedure HwPromptIdleWait()
   PokeQ(#ZEN_IDLE_TIMER+$18,1)
   PokeQ(#ZEN_IDLE_TIMER,zenIdleOldCompare)
   ZenCpuSwapStatus(status)
+EndProcedure
+
+Procedure HwPromptIdleWait()
+  ZentajiPromptIdleWaitTicks(zenIdlePeriod)
 EndProcedure
 
 Procedure.i ZentajiPromptIdleRelease()

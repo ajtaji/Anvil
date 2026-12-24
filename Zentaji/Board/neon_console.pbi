@@ -60,6 +60,7 @@ EndStructure
 Global Dim zngStats.ZentajiFrameTotals[4]
 Global zngStatsSince.i,zngFrameKind.i,zngBuildStart.i,zngSubmitStart.i,zngPresentStart.i
 Global zngLastDrawWait.i,zngFirstFrameComplete.i
+Global zngFrameBands.q=-1 ; the display bands this frame changes, -1 = the whole picture
 Global zngPresented.i,zngPainting.i,zngCursorRow.i=-1,zngCursorPen.i
 Global zngClockSecond.i=-2,zngClockDirty.i
 Global zngGlintPhase.i=-1,zngGlintTime.q,zngGlintDirty.i
@@ -70,35 +71,58 @@ Global Dim zngUV.a[4096]
 Global Dim zngBitmap.a[95*16]
 Global Dim zngRow.a[514]
 Global Dim zngRun.a[514]
-Global Dim zngPrefix.a[514]
 Global Dim zngPair.a[3]
 
 ; The shared grid wraps with the same pair positioning used by Neon text.
 ; No separate terminal model or rasterizer lives in this board adapter.
-Procedure.i ScreenProportionalAdvance(previous.i,current.i)
+Procedure.i zngMeasureAdvance(previous.i,current.i)
  Protected single.i,total.i
- If current<32 Or current>126 : ProcedureReturn 0 : EndIf
  zngPair[0]=current : zngPair[1]=0
  single=NeonVkChromeMeasureWidthControls(zngFont\face,@zngPair[0],0,1)
- If previous<32 Or previous>126 : ProcedureReturn single : EndIf
+ If previous<32 : ProcedureReturn single : EndIf
  zngPair[0]=previous
  total=NeonVkChromeMeasureWidthControls(zngFont\face,@zngPair[0],0,1)
  zngPair[1]=current : zngPair[2]=0
  ProcedureReturn NeonVkChromeMeasureWidthControls(zngFont\face,@zngPair[0],0,1)-total
+EndProcedure
+
+; The console asks this for every character it is given, and a measurement lays the text out three times. Each pair
+; of printable characters is measured once for the face and size in use. An entry is twice the advance plus one, so
+; zero means not measured yet.
+Global Dim zngAdvances.l[9216] ; 96*96: the character before (row 0: none), this character
+Global zngAdvanceSlot.i=-1,zngAdvanceGeneration.i,zngAdvancePixels.i
+Procedure.i ScreenProportionalAdvance(previous.i,current.i)
+ Protected at.i,known.i,advance.i
+ If current<32 Or current>126 : ProcedureReturn 0 : EndIf
+ If previous<32 Or previous>126 : previous=31 : EndIf
+ If zngAdvanceSlot<>zngFont\slot Or zngAdvanceGeneration<>zngFont\generation Or zngAdvancePixels<>zngFont\pixelHeight
+  For at=0 To 9215 : zngAdvances[at]=0 : Next
+  zngAdvanceSlot=zngFont\slot : zngAdvanceGeneration=zngFont\generation : zngAdvancePixels=zngFont\pixelHeight
+ EndIf
+ at=(previous-31)*96+current-31
+ known=zngAdvances[at]
+ If known<>0 : ProcedureReturn (known-1)/2 : EndIf
+ advance=zngMeasureAdvance(previous,current)
+ ; Another face may be selected at this moment: that answer is not the console's.
+ If AnvilTrueTypeSlotSelected()=zngFont\slot And AnvilTrueTypeSlotGeneration(zngFont\slot)=zngFont\generation And NeonVkChromeFontPixelHeight(zngFont\face)=zngFont\pixelHeight And AnvilTrueTypeSlotParserBound()<>0
+  zngAdvances[at]=advance*2+1
+ EndIf
+ ProcedureReturn advance
 EndProcedure
 XIncludeFile "Anvil/Core/console_grid.pbi"
 XIncludeFile "Zentaji/Board/forge_canvas.pbi"
 XIncludeFile "Zentaji/Board/touch_keyboard.pbi"
 Global Dim zngRows.a[#CON_MAXROWS]
 
+; Where the run that begins at col starts: a line's width is the sum of its characters' advances, the same sum the
+; grid wraps by.
 Procedure.i zngRunX(row.i,col.i)
- Protected i.i,whole.i,first.i
- For i=0 To col : zngPrefix[i]=ConGridCell(row,i) : Next
- zngPrefix[col+1]=0
- whole=NeonVkChromeMeasureWidthControls(zngFont\face,@zngPrefix[0],0,1)
- zngPair[0]=ConGridCell(row,col) : zngPair[1]=0
- first=NeonVkChromeMeasureWidthControls(zngFont\face,@zngPair[0],0,1)
- ProcedureReturn whole-first
+ Protected i.i,x.i,cell.i,previous.i
+ If col=0 : ProcedureReturn 0 : EndIf
+ For i=0 To col
+  cell=ConGridCell(row,i) : x=x+ScreenProportionalAdvance(previous,cell) : previous=cell
+ Next
+ ProcedureReturn x-ScreenProportionalAdvance(0,cell)
 EndProcedure
 ; The caption owner guarantees at most127 bytes. Keep a stable copy through
 ; preparation/submission: nested idle services must not change warmed text.
@@ -151,6 +175,83 @@ Procedure.i zngBannerPrepare()
  If NeonVkChromeWarmTrueTypeText(16,"A N V I L")<0 : ProcedureReturn 0 : EndIf
  ProcedureReturn 1
 EndProcedure
+; THE ROWS AS FEW DRAWS. Each draw is a round trip through the graphics queue, so a frame clears its rows with one
+; draw and puts all text of one colour in one more, however many rows changed. That needs every letter to stay
+; inside its row (the rows of one draw share a scissor) and the font's own size; another face or a scaled console
+; is drawn row by row. All printable letters are made ready here, before the first of them is typed.
+Global zngInkSlot.i=-1,zngInkGeneration.i,zngInkPixels.i,zngInkHeight.i,zngInkFits.i,zngAscent.i
+Global Dim zngLayGlyph.i[514]
+Global Dim zngLayX.i[514]
+Global Dim zngLayY.i[514]
+Global Dim zngLayAdvance.i[514]
+Procedure.i zngInkCheck()
+ Protected i.i,entry.i,units.i,top.i,glyph.i
+ If zngInkSlot=zngFont\slot And zngInkGeneration=zngFont\generation And zngInkPixels=zngFont\pixelHeight And zngInkHeight=zngLineHeight : ProcedureReturn 1 : EndIf
+ If NeonVkPortFontWarm(@zngFont,@zngPrintable[0])<>0 : ProcedureReturn 0 : EndIf
+ units=AnvilTrueTypeUnitsPerEm() : If units<1 : ProcedureReturn 0 : EndIf
+ zngAscent=(AnvilTrueTypeAscender()*zngFont\pixelHeight)/units : zngInkFits=1
+ For i=0 To 94
+  glyph=AnvilTrueTypeGlyphForCodepoint(32+i)
+  entry=nvcTTCacheFind(zngFont\slot,zngFont\generation,zngFont\pixelHeight,glyph)
+  If entry<0 : zngInkFits=0 : Break : EndIf
+  top=zngAscent-nvcTTBearingY[entry]
+  If nvcTTH[entry]>0 And (top<0 Or top+nvcTTH[entry]>zngLineHeight) : zngInkFits=0 : EndIf
+ Next
+ zngInkSlot=zngFont\slot : zngInkGeneration=zngFont\generation : zngInkPixels=zngFont\pixelHeight : zngInkHeight=zngLineHeight
+ ProcedureReturn 1
+EndProcedure
+
+; 1 drawn, 0 refused. The caller has warmed the rows' text and selected the face.
+Procedure.i zngPaintRows(full.i,letters.i)
+ Protected rows.i=ConGridRows(),cols.i=ConGridCols(),row.i,first.i,col.i,count.i,ink.i,prompt.i,i.i
+ Protected length.i,glyphs.i,lines.i,measured.i,x.i,baseline.i,colour.i
+ If full=0
+  NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP,nvcLogicalW,rows*zngLineHeight)
+  If NeonVkChromeBoxBatchBegin()<>0 : ProcedureReturn 0 : EndIf
+  While row<rows
+   first=row
+   While row<rows
+    If zngRows[row]=0 : Break : EndIf
+    row=row+1
+   Wend
+   If row>first
+    If NeonVkChromeBox(0,#ZNG_CONSOLE_TOP+first*zngLineHeight,nvcLogicalW,(row-first)*zngLineHeight,Neon_RGB(6,9,14))<>0 : ProcedureReturn 0 : EndIf
+   Else
+    row=row+1
+   EndIf
+  Wend
+  If NeonVkChromeBoxBatchEnd()<>0 : ProcedureReturn 0 : EndIf
+ EndIf
+ If NeonVkChromeGridBatchBegin()<>0 Or NeonVkChromeGridBatchReserve(letters,2)<>0 : ProcedureReturn 0 : EndIf
+ For prompt=0 To 1
+  For row=0 To rows-1
+   If zngRows[row]=0 : Continue : EndIf
+   baseline=#ZNG_CONSOLE_TOP+row*zngLineHeight+zngAscent : col=0
+   While col<cols
+    ink=Bool(ConGridCellStyle(row,col)=#UART_SCREEN_STYLE_PROMPT)
+    count=ConGridStyleRunText(row,col,@zngRun[0])
+    If count<1 : ProcedureReturn 0 : EndIf
+    If ink=prompt And zngRun[0]<>0
+     length=0
+     While zngRun[length]<>0 : length=length+1 : Wend
+     If AnvilTrueTypeLayoutUtf8Controls(@zngRun[0],length,zngFont\pixelHeight,0,zngFont\pixelHeight+2,@zngLayGlyph[0],@zngLayX[0],@zngLayY[0],@zngLayAdvance[0],#ANVIL_TTL_ALIGN_LEFT,513,@glyphs,@lines,@measured,zngFont\fixedAdvanceQ16,zngFont\controlMode)=0 : ProcedureReturn 0 : EndIf
+     ; The nearest whole pixel, as the port's snapped text.
+     x=8*65536+zngRunX(row,col)+32768
+     For i=0 To glyphs-1
+      If NeonVkChromeGridGlyphAppendPositioned(zngLayGlyph[i],zngFont\pixelHeight,x+zngLayX[i],baseline,zngLayY[i])<>0 : ProcedureReturn 0 : EndIf
+     Next
+    EndIf
+    col=col+count
+   Wend
+  Next
+  colour=NeonVkPortColour(0.85,0.87,0.91,1.0)
+  If prompt<>0 : colour=NeonVkPortColour(0.35,0.85,0.95,1.0) : EndIf
+  If NeonVkChromeGridBatchFlush(colour)<>0 : ProcedureReturn 0 : EndIf
+ Next
+ If NeonVkChromeGridBatchEnd()<>0 : ProcedureReturn 0 : EndIf
+ If full=0 : NeonVkChromeScissorClear() : EndIf
+ ProcedureReturn 1
+EndProcedure
 ; The first frame clears the attachment and draws the shared header. Later
 ; transactions LOAD that completed attachment, clear/repaint only dirty rows,
 ; and retain every other pixel. Cursor movement restores both its old and new
@@ -174,6 +275,7 @@ Procedure.i zngRetireFrame(waitForDraw.i=0)
    zngFault=6 : zngPainting=0 : ProcedureReturn -1
   EndIf
   If zngFrameKind<>0 : zngPresentStart=Ticks() : EndIf
+  If zngFrameBands<>-1 : ZentajiGraphicsDisplayChanged(zngFrameBands) : EndIf
   If ZentajiNeonSurfacePresentStart()<>1
    zngFault=7 : zngPainting=0 : ProcedureReturn -1
   EndIf
@@ -225,7 +327,7 @@ EndProcedure
 
 Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
- Protected started.i,kind.i,keyItems.i
+ Protected started.i,kind.i,keyItems.i,bands.q,scrolled.i,letters.i
  Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i,sourceX.i,sourceY.i,colour.i
  If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
@@ -236,11 +338,16 @@ Procedure zngPaint()
  moved=Bool(cursor<>zngCursorRow Or pen<>zngCursorPen)
  clock=zngClockDirty
  glint=zngGlintDirty
+ ; The model moves its rows' marks along when it scrolls, for a renderer that moves the picture too. This one
+ ; paints: after a scroll every row shows something else.
+ scrolled=Bool(ConGridScrollN()>0)
+ If zngInkCheck()<>1 : zngFault=1 : zngPainting=0 : ProcedureReturn : EndIf
  ; Warm every changed run before either frame transaction begins.
  For row=0 To ConGridRows()-1
-  zngRows[row]=Bool(full<>0 Or ConGridRowDirty(row)<>0 Or (moved<>0 And (row=cursor Or row=zngCursorRow)))
+  zngRows[row]=Bool(full<>0 Or scrolled<>0 Or ConGridRowDirty(row)<>0 Or (moved<>0 And (row=cursor Or row=zngCursorRow)))
   If zngRows[row]<>0
-   rows=rows+1 : ConGridRowText(row,@zngRow[0])
+   rows=rows+1 : letters=letters+ConGridRowText(row,@zngRow[0])
+   bands=bands|ZentajiGraphicsDisplayBands(#ZNG_CONSOLE_TOP+row*zngLineHeight,#ZNG_CONSOLE_TOP+(row+1)*zngLineHeight)
    If NeonVkPortFontWarm(@zngFont,@zngRow[0])<>0 : zngFault=1 : zngPainting=0 : ProcedureReturn : EndIf
   EndIf
  Next
@@ -261,6 +368,8 @@ Procedure zngPaint()
  EndIf
  keyItems=ZkbPrepare(full,rows)
  If keyItems<0 : zngFault=14 : zngPainting=0 : ProcedureReturn : EndIf
+ ; A turned screen, the soft keyboard and the Forge canvas draw outside the rows and the banner parts below.
+ If full<>0 Or znsRotation<>0 Or keyItems>0 Or ZentajiForgeCanvasPending()<>0 : bands=-1 : EndIf
  If NeonVkChromeAsync(1)<>#VK_SUCCESS : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
  If full<>0
   If NeonVkChromeBegin(@zngClear[0])<>0 : zngFault=2 : zngPainting=0 : ProcedureReturn : EndIf
@@ -272,35 +381,41 @@ Procedure zngPaint()
    If logoX<0 : logoX=0 : EndIf
    NeonVkChromeScissorSet(logoX-1,11,zngBanner\logoWidth+2,zngBanner\logoHeight+2)
    If NeonVkBannerGlintRender(@zngBanner,1)<>0 : zngFault=12 : zngPainting=0 : ProcedureReturn : EndIf
+   bands=bands|ZentajiGraphicsDisplayBands(11,13+zngBanner\logoHeight)
    NeonVkChromeScissorClear()
   EndIf
   If clock<>0
    If NeonVkBannerClockRender(@zngBanner,1)<>0 : zngFault=9 : zngPainting=0 : ProcedureReturn : EndIf
+   bands=bands|ZentajiGraphicsDisplayBands(zngBanner\clockRect\y,zngBanner\clockRect\y+zngBanner\clockRect\h)
   EndIf
  EndIf
  If nvpFontActivate(@zngFont)<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
- For row=0 To ConGridRows()-1
-  If zngRows[row]<>0
-   py=#ZNG_CONSOLE_TOP+row*zngLineHeight
-   If full=0
-    NeonVkChromeScissorSet(0,py,nvcLogicalW,zngLineHeight)
-    If NeonVkChromeBox(0,py,nvcLogicalW,zngLineHeight,Neon_RGB(6,9,14))<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
-   EndIf
-   col=0
-   While col<ConGridCols()
-    style=ConGridCellStyle(row,col) : count=ConGridStyleRunText(row,col,@zngRun[0])
-    If count<1 : zngFault=3 : zngPainting=0 : ProcedureReturn : EndIf
-    If zngRun[0]<>0
-     sourceX=(8*65536)/zngScale+zngRunX(row,col) : sourceY=(py*65536)/zngScale
-     r=0.85 : g=0.87 : b=0.91
-     If style=#UART_SCREEN_STYLE_PROMPT : r=0.35 : g=0.85 : b=0.95 : EndIf
-     colour=NeonVkPortColour(r,g,b,1.0)
-     If NeonVkChromeTextMappedControls(zngFont\face,sourceX,sourceY,@zngRun[0],colour,1,1,zngScale,zngScale,0,0,65536,1,zngFont\fixedAdvanceQ16,zngFont\snapToPixel,zngFont\controlMode)<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
+ If zngScale=1 And zngInkFits<>0 And letters*6<=#NEON_MAX_TVERTS
+  If zngPaintRows(full,letters)<>1 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
+ Else
+  For row=0 To ConGridRows()-1
+   If zngRows[row]<>0
+    py=#ZNG_CONSOLE_TOP+row*zngLineHeight
+    If full=0
+     NeonVkChromeScissorSet(0,py,nvcLogicalW,zngLineHeight)
+     If NeonVkChromeBox(0,py,nvcLogicalW,zngLineHeight,Neon_RGB(6,9,14))<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
     EndIf
-    col=col+count
-   Wend
-  EndIf
- Next
+    col=0
+    While col<ConGridCols()
+     style=ConGridCellStyle(row,col) : count=ConGridStyleRunText(row,col,@zngRun[0])
+     If count<1 : zngFault=3 : zngPainting=0 : ProcedureReturn : EndIf
+     If zngRun[0]<>0
+      sourceX=(8*65536)/zngScale+zngRunX(row,col) : sourceY=(py*65536)/zngScale
+      r=0.85 : g=0.87 : b=0.91
+      If style=#UART_SCREEN_STYLE_PROMPT : r=0.35 : g=0.85 : b=0.95 : EndIf
+      colour=NeonVkPortColour(r,g,b,1.0)
+      If NeonVkChromeTextMappedControls(zngFont\face,sourceX,sourceY,@zngRun[0],colour,1,1,zngScale,zngScale,0,0,65536,1,zngFont\fixedAdvanceQ16,zngFont\snapToPixel,zngFont\controlMode)<>0 : zngFault=4 : zngPainting=0 : ProcedureReturn : EndIf
+     EndIf
+     col=col+count
+    Wend
+   EndIf
+  Next
+ EndIf
  If cursor>=0 And cursor<ConGridRows()
   If zngRows[cursor]<>0
    If full=0 : NeonVkChromeScissorSet(0,#ZNG_CONSOLE_TOP+cursor*zngLineHeight,nvcLogicalW,zngLineHeight) : EndIf
@@ -316,7 +431,7 @@ Procedure zngPaint()
  zngSubmitStart=Ticks()
  If NeonVkChromeEnd()<>0 : zngFault=6 : zngPainting=0 : ProcedureReturn : EndIf
  zkbDirty=0
- zngBuildStart=started : zngFrameKind=kind
+ zngBuildStart=started : zngFrameKind=kind : zngFrameBands=bands
  zngCursorRow=cursor : zngCursorPen=pen : zngClockDirty=0 : zngGlintDirty=0
  ; Later UART output can dirty the grid while this frame owns the target.
  ConGridClearDirty()

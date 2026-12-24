@@ -44,7 +44,7 @@ Procedure.i anvil_tg_U8(at.i)
   ProcedureReturn PeekA(at)&$FF
 EndProcedure
 Procedure.i anvil_tg_U16(at.i)
-  ProcedureReturn (anvil_tg_U8(at)<<8)|anvil_tg_U8(at+1)
+  ProcedureReturn ((PeekA(at)&$FF)<<8)|(PeekA(at+1)&$FF)
 EndProcedure
 Procedure.i anvil_tg_S16(at.i)
   Protected value.i=anvil_tg_U16(at)
@@ -497,12 +497,19 @@ Procedure.i AnvilTrueTypeGposPair(leftGlyph.i,rightGlyph.i,valuesOut.i)
   ProcedureReturn any
 EndProcedure
 
+; The pairs asked for last. A pair's values depend on the open font alone, and finding them walks the font's
+; coverage and class tables; ordinary text is a few hundred different pairs. Only plain answers are kept: an
+; error, or a font whose kerning is refused, is asked again every time and reports itself as before.
+#ANVIL_TG_PAIRS = 1024
+Global anvil_tg_pairsRevision.i
+Global Dim anvil_tg_pairKey.q[#ANVIL_TG_PAIRS]      ; left<<32 | right<<1 | 1, 0 = empty
+Global Dim anvil_tg_pairValues.l[8192]              ; eight values for each
+
 ; Select kerning source at face/feature level. A selected GPOS kern feature
 ; suppresses legacy fallback even when this pair has no adjustment. Legacy
 ; `kern` is used only if no GPOS kern feature exists.
-Procedure.i AnvilTrueTypePairPosition(leftGlyph.i,rightGlyph.i,valuesOut.i)
+Procedure.i anvil_tg_PairFind(leftGlyph.i,rightGlyph.i,valuesOut.i)
   Protected result.i, kern.i, n.i
-  If valuesOut=0 : ProcedureReturn 0 : EndIf
   If leftGlyph<0 Or rightGlyph<0 Or leftGlyph>=AnvilTrueTypeGlyphCount() Or rightGlyph>=AnvilTrueTypeGlyphCount() : ProcedureReturn 0 : EndIf
   If AnvilTrueTypeGposOpenState()
     result=AnvilTrueTypeGposPair(leftGlyph,rightGlyph,valuesOut)
@@ -525,6 +532,24 @@ Procedure.i AnvilTrueTypePairPosition(leftGlyph.i,rightGlyph.i,valuesOut.i)
     If AnvilTrueTypeKernError()<>#ANVIL_TK_E_NONE : ProcedureReturn 0 : EndIf
     PokeI(valuesOut+2*SizeOf(.i),kern)
   EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i AnvilTrueTypePairPosition(leftGlyph.i,rightGlyph.i,valuesOut.i)
+  Protected at.i,n.i,key.q
+  If valuesOut=0 : ProcedureReturn 0 : EndIf
+  If leftGlyph<0 Or rightGlyph<0 Or anvil_tg_unresolved<>0 Or anvil_tg_Ready()=0 : ProcedureReturn anvil_tg_PairFind(leftGlyph,rightGlyph,valuesOut) : EndIf
+  If anvil_tg_pairsRevision<>anvil_tg_revision
+    For n=0 To #ANVIL_TG_PAIRS-1 : anvil_tg_pairKey[n]=0 : Next
+    anvil_tg_pairsRevision=anvil_tg_revision
+  EndIf
+  key=(leftGlyph<<32)|(rightGlyph<<1)|1 : at=(leftGlyph*37+rightGlyph)&(#ANVIL_TG_PAIRS-1)
+  If anvil_tg_pairKey[at]=key
+    For n=0 To 7 : PokeI(valuesOut+n*SizeOf(.i),anvil_tg_pairValues[at*8+n]) : Next
+    ProcedureReturn 1
+  EndIf
+  If anvil_tg_PairFind(leftGlyph,rightGlyph,valuesOut)=0 : ProcedureReturn 0 : EndIf
+  For n=0 To 7 : anvil_tg_pairValues[at*8+n]=PeekI(valuesOut+n*SizeOf(.i)) : Next
+  anvil_tg_pairKey[at]=key
   ProcedureReturn 1
 EndProcedure
 Procedure.i AnvilTrueTypeGposError()

@@ -80,6 +80,22 @@ Procedure.i Main()
   EndIf
  Next
  If ConGridCurC()<>3 Or ConGridCurR()<>2 : ProcedureReturn 123 : EndIf
+ ; One row up, in each width the move uses: eight bytes, four, one.
+ For w=0 To 2
+  n=16 : If w=1 : n=12 : ElseIf w=2 : n=7 : EndIf
+  ConGridInit(n,4)
+  For i=0 To n*4-1 : gConGrid[i]=33+i : gConStyle[i]=i%2 : Next
+  For i=0 To 3 : gConRowDirty[i]=Bool(i=2) : Next
+  ConGridScroll()
+  For i=0 To n*4-1
+   If i<n*3
+    If gConGrid[i]<>33+n+i Or gConStyle[i]<>(n+i)%2 : ProcedureReturn 124 : EndIf
+   ElseIf gConGrid[i]<>32 Or gConStyle[i]<>#UART_SCREEN_STYLE_NORMAL
+    ProcedureReturn 125
+   EndIf
+  Next
+  If gConRowDirty[0]<>0 Or gConRowDirty[1]<>1 Or gConRowDirty[2]<>0 Or gConRowDirty[3]<>1 Or gConScrollN<>1 : ProcedureReturn 126 : EndIf
+ Next
  UartMirrorSetDrain(0) : UartMirror(0) : ConGridStop()
  If *gConPaint<>0 Or *gConOverlay<>0 Or *gConOverlayReset<>0 Or *uart_mirrorDrain<>0 : ProcedureReturn 113 : EndIf
  ProcedureReturn 42
@@ -114,8 +130,9 @@ def main():
         end=next(line for line in output.splitlines() if line.startswith('END '))
         assert ' exit=2A ' in end,end
         ram=(td/'final.bin').read_bytes();grid=ref.sym['GLOBAL_GCONGRID'];styles=ref.sym['GLOBAL_GCONSTYLE']
-        assert ram[grid:grid+18]==b'A'*17+b' '
-        assert ram[styles:styles+18]==bytes(18)
+        # What the last scroll left: seven columns, three rows moved up and a blank one.
+        assert ram[grid:grid+28]==bytes(33+7+i for i in range(21))+b' '*7
+        assert ram[styles:styles+28]==bytes((7+i)%2 for i in range(21))+bytes(7)
         for name,want in [('ORDER',12),('PAINTS',1),('OVERLAYS',1),('RESETS',1)]:
             assert struct.unpack_from('<q',ram,ref.sym['GLOBAL_'+name])[0]==want,name
     print('PASS shared fixed-grid console/native Zentaji: production source maps and independent image bytes, exact grid/styles/cursor, ordered callbacks, zero/uninstall/reset, 10001 lossless bytes, wrap/scroll, clear and stop')
