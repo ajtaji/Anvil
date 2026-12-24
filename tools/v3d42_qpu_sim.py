@@ -103,7 +103,8 @@ class Program:
 
 
 class Thread:
-    def __init__(self, program, uniforms, memory, payload, mask, rubbish):
+    def __init__(self, program, uniforms, memory, payload, mask, rubbish, number=0):
+        self.number = number
         self.p, self.u, self.m, self.mask, self.r = program.code, uniforms, memory, mask, rubbish
         self.rf = [self.junk() for _ in range(64)]; self.acc = [self.junk() for _ in range(6)]
         for r, v in payload.items():
@@ -120,6 +121,8 @@ class Thread:
     def access(self, addr, on, word):
         kind, op, pixel = TYPES[word & 7], word >> 3 & 15, word >> 7 & 1
         assert word >> 8 == 0xFFFFFF and pixel, 'memory word %08x' % word
+        kind = 1 if op == 3 and kind == 2 else 0 if op == 3 else kind       # a compare and swap: two words in, one out
+        assert kind, 'a compare and swap of one word'
         out = [self.junk() for _ in range(kind)]
         for k in range(16):
             if not on(k) or not self.mask[k]:
@@ -130,7 +133,7 @@ class Thread:
             old = struct.unpack_from('<%dI' % kind, self.m, at)
             if self.data:
                 if op == 15: new = [d[k] for d in self.data]
-                elif op == 3: new = [self.data[1][k] if old[0] == self.data[0][k] else old[0]]
+                elif op == 3: new = [self.data[1][k] if old[0] == self.data[0][k] else old[0]]    # the word to compare with, then the new one
                 else: new = [ATOMS[op](old[0], self.data[0][k])]
                 assert len(new) == kind, 'the memory unit got %d words for %d' % (len(new), kind)
                 if at >= 4096:
@@ -182,6 +185,8 @@ class Thread:
                     result = [ONE[op](v) for v in source(i.add_mux_a, ua)]; z, n, c = [v == 0 for v in result], [v >> 31 == 1 for v in result], None
                 elif op == 'msf':
                     result = [int(b) for b in self.mask]; z, n, c = [v == 0 for v in result], [False] * 16, None
+                elif op in ('tidx', 'eidx'):
+                    result = [self.number] * 16 if op == 'tidx' else list(range(16)); z = n = c = None
                 elif op in ('tmuwt', 'barrierid'):
                     result = [0] * 16; z = n = c = None
                 else:
@@ -258,7 +263,7 @@ def compute(words, uniforms, memory, groups, local, seed=0):
         for t in range((size + 15) // 16):
             lane = [t * 16 + k for k in range(16)]; r = random.Random('%d %d %d' % (seed, g, t))
             payload = {0: [x | y << 16] * 16, 2: [z | (g & (1 << shift - 16) - 1) << 16 | u32(n << shift) for n in lane]}
-            live.append(Thread(p, uniforms(g), memory, payload, [n < size for n in lane], r))
+            live.append(Thread(p, uniforms(g), memory, payload, [n < size for n in lane], r, (g * 5 + t * 3) % 32))
         runs = [(t, t.run()) for t in live]
         while runs:
             runs = [(t, r) for t, r in runs if next(r, 'end') != 'end']

@@ -1,0 +1,123 @@
+; The shader compiler on the board: every shader of tools/vulkan_shader_cases.py
+; is compiled here, run on the graphics processor through the compute unit, and
+; its buffers are returned as they are. vulkanShaderCompilerProofCheck.py writes
+; the include with the modules and first buffer contents, and judges the results
+; with the SPIR-V reference interpreter.
+XIncludeFile "vulkanFormatProofBody.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ir.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_module.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_math.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_translate.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ssa.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi"
+XIncludeFile "vulkanShaderCompilerProofCases.pbi"
+
+#CASE_WORDS = 16
+#BUFFER_WORDS = 5
+#GPU_BYTES = 8388608
+Global Dim arena.q[1048578]
+Global gpuBuffer.i,gpuBase.i,gpuTop.i,zeroPage.i
+Global Dim bufferAt.i[16]
+Global Dim bufferBytes.i[16]
+Global bufferTable.i,bufferCount.i,pushAt.i,pushBytes.i,sharedAt.i,scratchAt.i
+Global Dim groups.i[3]
+
+Procedure.i place(bytes.i)
+  Protected at.i=gpuTop,k.i
+  gpuTop=gpuTop+((bytes+255) & ~255)
+  For k=0 To bytes-4 Step 4 : PokeL(at+k,0) : Next
+  ProcedureReturn at
+EndProcedure
+
+; One word of the recipe.
+Procedure.i uniformWord(kind.i,p.i,q.i)
+  Protected *r.VscRes,k.i,at.i,size.i,n.i,align.i
+  Select kind
+    Case #VSC_U_CONST : ProcedureReturn p
+    Case #VSC_U_PUSH : ProcedureReturn PeekL(pushAt+p)
+    Case #VSC_U_PUSHADDR : ProcedureReturn pushAt
+    Case #VSC_U_SHARED : ProcedureReturn sharedAt
+    Case #VSC_U_NUMGROUPS : ProcedureReturn groups[p]
+    Case #VSC_U_SCRATCH : ProcedureReturn scratchAt
+  EndSelect
+  *r=vscRes+(p & $FFFF)*SizeOf(VscRes)
+  For k=0 To bufferCount-1
+    n=bufferTable+k*#BUFFER_WORDS*4
+    If PeekL(n)=*r\set And PeekL(n+4)=*r\binding And PeekL(n+8)=(p>>16) : at=bufferAt[k] : size=bufferBytes[k] : EndIf
+  Next
+  Select kind
+    Case #VSC_U_BUFADDR : ProcedureReturn at
+    Case #VSC_U_BUFSIZE : ProcedureReturn size
+    Case #VSC_U_BUFAT
+      If (q & $FFFFFF)+((q>>24) & 255)<=size : ProcedureReturn at+(q & $FFFFFF) : EndIf
+      ProcedureReturn zeroPage
+    Case #VSC_U_BUFLIMIT
+      align=q>>16 : n=size-((q>>8) & 255)-(q & 255) : If n<0 : n=0 : EndIf
+      ProcedureReturn (n/align)*align+(q & 255)
+  EndSelect
+  vfpFail(700,kind) : ProcedureReturn 0
+EndProcedure
+
+Procedure.i runCase(k.i)
+  Protected table.i=?vscCases+4+k*#CASE_WORDS*4,blob.i=?vscCaseWords,code.i,uniforms.i,i.i,j.i,at.i,n.i,t.i,bytes.i,first.i,rc.i
+  Protected plan.AnvilVkV3dCsdPlan,result.AnvilVkV3dCsdResult,*u.VsvUniform,spent.i
+  gpuTop=(gpuBase+4095) & ~4095 : zeroPage=place(4096)
+  vscSpecCount=PeekL(table+12) : vscSpecMap=blob+PeekL(table+8)*4 : vscSpecData=vscSpecMap+vscSpecCount*16 : vscSpecBytes=vscSpecCount*4
+  For i=0 To 2 : groups[i]=PeekL(table+16+i*4) : Next
+  t=V3dTicks()
+  AnvilVscCompile(blob+PeekL(table)*4,PeekL(table+4),#VSC_STAGE_COMPUTE,"main")
+  code=place(262144) : bytes=0
+  If vscErr=0 : bytes=AnvilVscGenerate(code,262144) : EndIf
+  spent=(V3dTicks()-t)*1000000/V3dCounterHz()
+  If bytes=0 : vfpStore(k,vscErr,spent,vscErrOp,vscErrId,gpuBase,0,V3dQpuError()) : ProcedureReturn 0 : EndIf
+  pushBytes=PeekL(table+32) : pushAt=place(256)
+  For i=0 To pushBytes-4 Step 4 : PokeL(pushAt+i,PeekL(blob+PeekL(table+28)*4+i)) : Next
+  sharedAt=place(vscSharedBytes*1024+16) : scratchAt=place(vsvSlots*64*32+16)
+  bufferCount=PeekL(table+36) : bufferTable=blob+PeekL(table+40)*4 : first=gpuTop
+  For i=0 To bufferCount-1
+    n=bufferTable+i*#BUFFER_WORDS*4 : bufferBytes[i]=PeekL(n+12) : bufferAt[i]=place(bufferBytes[i]+64)
+    If PeekL(n+16)>=0
+      For j=0 To bufferBytes[i]-4 Step 4 : PokeL(bufferAt[i]+j,PeekL(blob+PeekL(n+16)*4+j)) : Next
+    EndIf
+  Next
+  uniforms=place(vsvUniCount*4+64)
+  For i=0 To vsvUniCount-1
+    *u=vsvUni+i*SizeOf(VsvUniform) : PokeL(uniforms+i*4,uniformWord(*u\kind,*u\p,*u\q))
+  Next
+  If gpuTop>gpuBase+#GPU_BYTES : ProcedureReturn vfpFail(710+k,0) : EndIf
+  plan\codeBase=code : plan\codeBytes=bytes : plan\codeFlags=#V3D_CSD_CFG5_PROPAGATE_NANS
+  plan\uniformBase=uniforms : plan\uniformBytes=vsvUniCount*4
+  plan\inputBase=pushAt : plan\inputBytes=first-pushAt
+  plan\outputBase=first : plan\outputBytes=uniforms-first : plan\outputWrittenBytes=uniforms-first
+  plan\groupsX=groups[0] : plan\groupsY=groups[1] : plan\groupsZ=groups[2]
+  plan\workgroupSize=vscLocal[0]*vscLocal[1]*vscLocal[2] : plan\workgroupsPerSupergroup=1 : plan\timeoutUs=2000000
+  rc=AnvilVkV3dCsdConfigure(@plan,@result) : If rc<>#V3D_OK : ProcedureReturn vfpFail(740+k,rc) : EndIf
+  t=V3dTicks()
+  rc=AnvilVkV3dCsdSubmit(@result) : If rc<>#V3D_OK : ProcedureReturn vfpFail(770+k,result\native) : EndIf
+  t=(V3dTicks()-t)*1000000/V3dCounterHz()
+  For i=0 To bufferCount-1
+    vfpStore(k,0,spent,t,i,bufferAt[i],bufferBytes[i],vsvRegisters | ((bytes/8)<<8) | (vsvSlots<<24))
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Protected k.i,rc.i
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  If vfpBuffer(#GPU_BYTES,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,@gpuBuffer,@gpuBase)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
+  If AnvilVscBind((@arena[0]+15) & ~15,8388608)=0 : ProcedureReturn vfpFail(21,0) : EndIf
+  If avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE)=0 : ProcedureReturn vfpFail(22,0) : EndIf
+  For k=0 To PeekL(?vscCases)-1
+    vfpPut(8,k) : rc=runCase(k) : If rc : Break : EndIf
+  Next
+  avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE)
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(10)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

@@ -2,7 +2,7 @@
 """Compute shaders that between them use everything the shader compiler knows.
 
 Buffer 0 holds random words, buffer 1 takes whole numbers (compared exactly), buffer 2 floats (compared within the
-case's tolerance). `python vulkan_shader_cases.py` compiles them with the Vulkan SDK's glslangValidator, validates
+case's tolerance). `loose` names a buffer whose contents are open, as after writes beyond its end. `python vulkan_shader_cases.py` compiles them with the Vulkan SDK's glslangValidator, validates
 them and stores the modules in vulkan_shader_cases.json, so the check needs no SDK.
 """
 import base64
@@ -86,6 +86,9 @@ case('loops', '''uint n=U(0)&15u,s=0u,k; for(k=0u;k<n;k++)s+=k*k;O(0,s);O(1,k); 
 s=0u;do{s+=3u;}while(s<(U(2)&63u));O(4,s); uint t=0u;for(uint x=0u;x<(U(3)&7u);x++)for(uint y=0u;y<(U(4)&7u);y++){if(((x+y)&3u)==3u)continue;if(y>5u)break;t+=x*8u+y;}O(5,t);
 uint a=U(5),steps=0u;a=(a&255u)+1u;while(a!=1u&&steps<200u){a=(a&1u)!=0u?a*3u+1u:a>>1;steps++;}O(6,steps);O(7,a);
 uint p=1u,q=2u;for(k=0u;k<n;k++){uint z=p;p=q;q=z+q;}O(8,p);O(9,q);for(k=0u;k<8u;k++){if(k==(U(6)&7u)){O(10,k);break;}O(11,k);}''')
+case('leaving loops', '''uint v,w,k;for(k=0u;;k++){v=U(k)*3u+k;w=v^U(k+20u);if((v&7u)==3u||k>9u)break;}O(0,v);O(1,w);O(2,k);
+float q=0.0;for(int n=0;n<6;n++){float t=X(uint(n)+40u);for(int m=0;m<4;m++){float z=t*float(m)+q;if(z>40.0){q=z*0.5;break;}q+=z*0.125;}if(q<-30.0)break;q=q+t;}G(3,q);
+uint a=U(1),b=U(2),r;if((a&1u)!=0u)r=(a*b)>>3;else r=(a*b)^b;if((b&1u)!=0u)r+=a%77u;else if((b&2u)!=0u)r-=a%77u;O(4,r);''', 1e-5)
 case('calls', '''uint a=U(0);O(0,twice(a));O(1,pick(a,U(1)));uint x=5u;bump(x,a);O(2,x);O(3,search(U(2)&15u));O(4,deep(a));V v;fill(v,X(3));G(5,v.p.y);G(6,v.q[2]);O(7,v.n);O(8,twice(twice(3u))+search(4u));''', outside='''
 struct V { vec2 p; float q[3]; uint n; };
 uint twice(uint x){return x*2u;} uint pick(uint a,uint b){if(a<b)return b-a;if(a==b)return 0u;return a-b;} void bump(inout uint x,uint y){x+=y&7u;if(x>8u){x=8u;return;}x++;}
@@ -111,6 +114,9 @@ case('compare and swap', '''uint k=id&3u;O(0,atomicCompSwap(a.c[id],i[id],77u));
      outside='layout(std430,binding=3) buffer At { uint c[64]; } a;', extra=(0, 3), same=True)
 case('buffer arrays', '''O(0,b[0].x[id]);O(1,b[1].x[id]);O(2,b[2].y);b[1].x[32u+id]=id;O(3,b[U(0)*0u+gl_WorkGroupID.x+1u].x[3]);''',
      outside='layout(std430,binding=3) buffer Ar { uint y; uint x[]; } b[3];', array=(0, 3, 3))
+case('beyond the end', '''uint k=U(0)|0x1000u;uint v=a.x[k];int n=-1-int(U(1)&0xffffu);v^=a.x[n];vec4 q=a2.v[k];uint z=uint(q.x!=q.x);O(0,(v|z)*0u+7u);w.x[k]=id;w.x[n]=id;w2.v[k]=vec4(1.0);atomicAdd(w.x[k+1u],1u);O(1,3u);''',
+     outside='layout(std430,binding=3) buffer Ar { uint x[]; } a;layout(std430,binding=3) buffer Av { vec4 v[]; } a2;layout(std430,binding=4) buffer Wr { uint x[]; } w;layout(std430,binding=4) buffer Wv { vec4 v[]; } w2;',
+     uniform=(0, 3), extra=(0, 4), loose=(0, 4))
 case('specialization', '''O(0,A);O(1,B);O(2,C);O(3,D?1u:0u);uint t[A];for(uint k=0u;k<A;k++)t[k]=k;O(4,t[A-1]);G(5,E);if(D)O(6,4u);else O(6,5u);O(7,gl_WorkGroupSize.x);O(8,min(A,3)+(D?A:1));''',
      outside='layout(constant_id=1) const int A=4;layout(constant_id=2) const uint B=7u;const uint C=B*uint(A)+3u;layout(constant_id=3) const bool D=true;layout(constant_id=4) const float E=1.5;',
      specialize={1: 6, 3: 0, 4: 0x40490FDB})

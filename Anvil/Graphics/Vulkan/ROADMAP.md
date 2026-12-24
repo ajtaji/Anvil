@@ -18,6 +18,22 @@ versioned Mesa sources cited next to packet/register code in
 `RaspberryPi4/Lib/v3d.pi4`. Mesa is a reference, not an Anvil runtime
 dependency.
 
+## The general shader compiler, not connected yet
+
+`Shader/vsc_*.pbi` turns a SPIR-V entry point into a V3D 4.2 program without
+recognizing patterns: any types of 32 bits, function calls, every structured
+branch and loop, specialization constants, all of GLSL.std.450 but the
+interpolation functions, buffers with their layouts, workgroup memory, barriers
+and atomic operations. Out-of-range buffer indices stay inside the bound range.
+Values that do not fit 64 registers go to memory. It compiles compute shaders so
+far, has no images, and the driver does not use it yet; pipelines still go
+through `vk_spirv.pbi` and the lowerers behind it.
+
+`tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 27
+shaders against an interpreter written from the specification. The
+[board run](../../../docs/evidence/pi4-shader-compiler-20261223/README.md) has
+the same shaders on a Raspberry Pi 4.
+
 ## The implemented slice
 
 `vk_v3d_backend.pi4` executes validated whole-image clears and the bounded

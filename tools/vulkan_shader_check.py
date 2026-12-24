@@ -87,7 +87,7 @@ OPS = {v: k for k, v in dict(
     FTRUNC=44, FROUND=45, FDX=46, FDY=47, F2I=50, F2U=51, I2F=52, U2F=53, PACKH=54, UNPKL=55, UNPKH=56, FEQ=60, FNE=61, FLT=62, FGE=63, IEQ=64, INE=65, ILT=66,
     IGE=67, ULT=68, UGE=69, SEL=70, UNIF=80, LOAD=90, RES=91, STORE=92, ATOM=93, BARRIER=94, MEMWAIT=95, INPUT=100, BUILTIN=101, OUTPUT=102, OUTBUILTIN=103,
     KILL=104).items()}
-UNIFORM = {1: 'const', 2: 'push', 3: 'address', 4: 'at', 5: 'limit', 6: 'size', 7: 'shared', 8: 'pushes', 9: 'groups'}
+UNIFORM = {1: 'const', 2: 'push', 3: 'address', 4: 'at', 5: 'limit', 6: 'size', 7: 'shared', 8: 'pushes', 9: 'groups', 14: 'scratch'}
 f32, bits, u32, signed, F, C, S = R.f32, R.bits, R.u32, R.signed, R.F, R.C, R.S
 all_ones = lambda v: 0xFFFFFFFF if v else 0
 PURE = dict(IADD=lambda a, b: u32(a + b), ISUB=lambda a, b: u32(a - b), IMUL=lambda a, b: u32(a * b), AND=lambda a, b: a & b, OR=lambda a, b: a | b, XOR=lambda a, b: a ^ b,
@@ -107,7 +107,7 @@ class Memory:
     """The buffers of a dispatch at addresses of one flat memory, and what the uniform recipe says about them."""
 
     def __init__(self, resources, buffers, push, shared, groups, instances):
-        self.ram = bytearray(4096)
+        self.ram, self.scratch = bytearray(4096), 0
         self.where, self.push, self.groups, self.resources = {}, push, groups, resources
         for key, b in buffers.items():
             for e, part in enumerate(b if isinstance(b, list) else [b]):
@@ -123,6 +123,7 @@ class Memory:
         for key, b in buffers.items():
             for e, part in enumerate(b if isinstance(b, list) else [b]):
                 at, n = self.where[key, e]; part[:] = self.ram[at:at + n]
+                assert not any(self.ram[at + n:at + n + 64]), 'the shader wrote behind buffer %s' % (key,)
 
     def uniform(self, kind, p, q):
         name = UNIFORM[kind]
@@ -132,6 +133,8 @@ class Memory:
             return struct.unpack_from('<I', self.push + bytes(256), p)[0]
         if name == 'shared':
             return self.shared
+        if name == 'scratch':
+            self.scratch = self.scratch or self.place(bytes(p * 32)); return self.scratch
         if name == 'pushes':
             return self.pushes
         if name == 'groups':
@@ -234,6 +237,8 @@ def buffers(name, seed):
 def compare(name, want, got):
     c = CASES[name]; bad = []
     for key in want:
+        if key == c.get('loose'):
+            continue
         parts = zip(want[key], got[key]) if isinstance(want[key], list) else [(want[key], got[key])]
         for e, (a, b) in enumerate(parts):
             for k in range(len(a) // 4):

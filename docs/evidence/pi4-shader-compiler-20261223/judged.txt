@@ -1,0 +1,28 @@
+PASS integers: 333 words, 9 registers, 166958 us to compile, 170 us to run
+PASS division: 1095 words, 23 registers, 369214 us to compile, 189 us to run
+PASS wide products: 242 words, 11 registers, 137446 us to compile, 156 us to run
+PASS bits: 341 words, 11 registers, 168568 us to compile, 162 us to run
+PASS floats: 456 words, 12 registers, 206388 us to compile, 165 us to run
+PASS not a number: 219 words, 10 registers, 133712 us to compile, 154 us to run
+PASS functions: 939 words, 15 registers, 329374 us to compile, 185 us to run
+PASS splitting: 309 words, 10 registers, 160982 us to compile, 163 us to run
+PASS packing: 484 words, 12 registers, 222694 us to compile, 170 us to run
+PASS vectors: 624 words, 21 registers, 279727 us to compile, 172 us to run
+PASS matrices: 650 words, 25 registers, 319307 us to compile, 171 us to run
+PASS inverse: 1005 words, 46 registers, 549422 us to compile, 213 us to run
+PASS branches: 252 words, 8 registers, 125957 us to compile, 155 us to run
+PASS loops: 537 words, 10 registers, 251170 us to compile, 272 us to run
+PASS leaving loops: 463 words, 12 registers, 205880 us to compile, 183 us to run
+PASS calls: 443 words, 9 registers, 205588 us to compile, 168 us to run
+PASS arrays: 695 words, 26 registers, 324725 us to compile, 190 us to run
+PASS layouts: 691 words, 14 registers, 260500 us to compile, 183 us to run
+PASS shared memory: 283 words, 7 registers, 142572 us to compile, 161 us to run
+PASS atomics: 198 words, 7 registers, 110360 us to compile, 162 us to run
+PASS compare and swap: 108 words, 7 registers, 88575 us to compile, 157 us to run
+PASS buffer arrays: 102 words, 6 registers, 92152 us to compile, 158 us to run
+PASS beyond the end: 104 words, 7 registers, 97365 us to compile, 158 us to run
+PASS specialization: 130 words, 6 registers, 103029 us to compile, 155 us to run
+PASS group ids: 313 words, 16 registers, 169949 us to compile, 673 us to run
+PASS early return: 119 words, 6 registers, 93559 us to compile, 166 us to run
+PASS pressure: 1566 words, 64 registers, 3279211 us to compile, 254 us to run
+27 of 27 shaders right on the board

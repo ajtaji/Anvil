@@ -16,7 +16,8 @@ import vulkan_shader_check as K
 from vulkan_shader_cases import CASES
 
 INCLUDES = 'XIncludeFile "Anvil/Graphics/V3D42/qpu_encode.pbi"\nXIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi"'
-PROCEDURES = r'''Global Dim code.q[65536]
+PROCEDURES = r'''Global outMicros2.i
+Global Dim code.q[65536]
 Procedure Generate()
  Protected n.i,k.i,at.i,t.i
  at=outTop : outTop=outTop+3
@@ -26,7 +27,6 @@ Procedure Generate()
  For k=0 To n/4-1 : Put(PeekL(@code[0]+k*4)) : Next
  For k=0 To vsvUniCount*3-1 : Put(PeekL(vsvUni+k*4)) : Next
 EndProcedure
-Global outMicros2.i
 Global Dim codeAt.i[512]
 Global Dim codeMicros.i[512]
 '''
@@ -35,9 +35,10 @@ Global Dim codeMicros.i[512]
 def main():
     ap = argparse.ArgumentParser(description=__doc__); ap.add_argument('--compiler'); ap.add_argument('--zen-tools', type=Path, required=True)
     ap.add_argument('--only', nargs='*'); ap.add_argument('--show', action='store_true'); ap.add_argument('--seeds', type=int, default=1); ap.add_argument('--keep')
+    ap.add_argument('--registers', type=int, default=64, help='make do with fewer registers')
     a = ap.parse_args(); modules = {n: base64.b64decode(s) for n, s in json.loads((K.ROOT / 'tools/vulkan_shader_cases.json').read_text()).items()}
     names = [n for n in CASES if not a.only or n in a.only]
-    ram, sym = K.compile_all(resolve_compiler(a.compiler), a.zen_tools.resolve(), names, modules, INCLUDES, PROCEDURES, 'Dump() : codeAt[k]=outTop : Generate() : codeMicros[k]=outMicros2', a.keep)
+    ram, sym = K.compile_all(resolve_compiler(a.compiler), a.zen_tools.resolve(), names, modules, INCLUDES, PROCEDURES, 'vsvLimit=%d : Dump() :' % a.registers + ' codeAt[k]=outTop : Generate() : codeMicros[k]=outMicros2', a.keep)
     out = memoryview(ram)[sym('out'):]; text = K.text_at(ram); failed = 0; total = 0
     for k, n in enumerate(names):
         at, first, micros, more = (struct.unpack_from('<q', ram, sym(s) + k * 8)[0] for s in ('outAt', 'codeAt', 'outMicros', 'codeMicros'))

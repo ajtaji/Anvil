@@ -22,6 +22,9 @@ Global vsvRegisters.i                            ; how many registers the progra
 Global vsvPending.i                              ; words given to the memory unit and not waited for
 Global vsvErr.i                                  ; the encoder's first refusal
 Global vsvK.i                                    ; the block being made
+Global vsvScratch.i,vsvSlots.i,vsvReloads.i      ; the scratch address, words of it a lane, first instruction made for it
+Global vsvVictim.i                               ; what should give up its register
+Global vsvLimit.i=64                             ; registers a program may use; a check lowers it
 #VSV_FUSED=1      ; a comparison made where it is used, as flags
 #VSV_LEAVES=2     ; its value leaves a loop: written by running lanes only
 #VSV_WAKE=1       ; by block: some lane may wait for it
@@ -279,6 +282,76 @@ Procedure.i vsvPlaces()
   ProcedureReturn at
 EndProcedure
 
+#VSV_SPILLED=-77
+; Of the values that hold a register at place p, the one that is wanted again last.
+Procedure.i vsvChoose(p.i,now.i)
+  Protected i.i,best.i,far.i=p,e.i,*d.VscIns
+  For i=1 To vscInsCount-1
+    *d=vscInsAt(i)
+    If (vscL(vsvReg,i)=0 And i<>now) Or i=vsvScratch Or (i>=vsvReloads And vsvReloads>0) Or *d\op=#VSC_NOP Or *d\aux=#VSV_SPILLED : Continue : EndIf
+    e=vscL(vsvEnd,i) : If vscL(vsvStart,i)<=p And e>far : far=e : best=i : EndIf
+  Next
+  ProcedureReturn best
+EndProcedure
+
+; Value v goes to memory where it is made and comes back where it is read.
+Procedure.i vsvReload(slot.i,before.i,block.i)
+  Protected l.i,r.i
+  l=vscRaw(#VSC_LOAD,2,0,1,0) : r=vscRaw(#VSC_RES,1,0,0,0) : If vscErr<>0 : ProcedureReturn 0 : EndIf
+  vscPSet(vscPoolTop-3,vscConst(slot*64)) : vscPSet(vscPoolTop-2,vsvScratch) : vscPSet(vscPoolTop-1,l)
+  If before<>0 : vscInsertBefore(l,before) : vscInsertBefore(r,before) : Else : vscAppend(l,block) : vscAppend(r,block) : EndIf
+  ProcedureReturn r
+EndProcedure
+; Keep value v in a slot: behind instruction behind, or at the end of a block.
+Procedure vsvKeep(slot.i,v.i,behind.i,block.i)
+  Protected i.i=vscRaw(#VSC_STORE,3,0,1,0)
+  If i=0 : ProcedureReturn : EndIf
+  vscPSet(vscPoolTop-3,vscConst(slot*64)) : vscPSet(vscPoolTop-2,vsvScratch) : vscPSet(vscPoolTop-1,v)
+  If behind<>0 : vscInsertAfter(i,behind) : Else : vscAppend(i,block) : EndIf
+EndProcedure
+; A phi without a register: every way in leaves its value in one slot, and the lanes
+; that arrive move it to the slot the phi is read from. Two, because a lane that
+; leaves for elsewhere at the end of a way may still need the old value.
+Procedure vsvSpillPhi(v.i,slot.i)
+  Protected *d.VscIns=vscInsAt(v),*blk.VscBlk=vscBlkAt(*d\blk),j.i,a.i,b.i,x.i,i.i=*d\nxt,*n.VscIns
+  For j=0 To *d\n-1
+    a=vscP(*d\o+j) : b=vscP(*blk\preds+j)
+    If a=v : a=vsvReload(slot,0,b) : EndIf
+    vsvKeep(slot+1,a,0,b) : If vscErr<>0 : ProcedureReturn : EndIf
+  Next
+  While i<>0 : *n=vscInsAt(i) : If *n\op<>#VSC_PHI : Break : EndIf : i=*n\nxt : Wend
+  b=*d\blk
+  If i<>0 : x=vsvReload(slot+1,i,0) : Else : x=vsvReload(slot+1,0,b) : EndIf
+  If vscErr<>0 : ProcedureReturn : EndIf
+  vsvKeep(slot,x,x,0) : vscUnlink(v)
+EndProcedure
+Procedure vsvSpill(v.i)
+  Protected k.i,i.i,j.i,r.i,nxt.i,slot.i=vsvSlots,*blk.VscBlk,*d.VscIns,phi.i
+  If vsvReloads=0 : vsvReloads=vscInsCount : EndIf
+  *d=vscInsAt(v) : phi=Bool(*d\op=#VSC_PHI) : vsvSlots=slot+1+phi
+  If vsvScratch=0
+    *blk=vscBlkAt(vscL(vscOrd,0)) : vsvScratch=vscRaw(#VSC_BUILTIN,0,#VSC_BUILTIN_SCRATCH,0,0) : If vscErr<>0 : ProcedureReturn : EndIf
+    If *blk\first<>0 : vscInsertBefore(vsvScratch,*blk\first) : Else : vscAppend(vsvScratch,vscL(vscOrd,0)) : EndIf
+  EndIf
+  For k=0 To vscOrdCount-1
+    *blk=vscBlkAt(vscL(vscOrd,k)) : i=*blk\first
+    While i<>0 And vscErr=0
+      *d=vscInsAt(i) : nxt=*d\nxt : r=0 : If i=v : i=nxt : Continue : EndIf
+      For j=0 To *d\n-1
+        If vscP(*d\o+j)<>v : Continue : EndIf
+        If *d\op=#VSC_PHI : r=vsvReload(slot,0,vscP(*blk\preds+j))       ; at the end of the way in
+        ElseIf r=0 : r=vsvReload(slot,i,0) : EndIf
+        vscPSet(*d\o+j,r)
+      Next
+      i=nxt
+    Wend
+    If *blk\cond=v : *blk\cond=vsvReload(slot,0,vscL(vscOrd,k)) : EndIf
+  Next
+  If vscErr<>0 : ProcedureReturn : EndIf
+  If phi : vsvSpillPhi(v,slot) : ProcedureReturn : EndIf
+  *d=vscInsAt(v) : *d\aux=#VSV_SPILLED : vsvKeep(slot,v,v,0)
+EndProcedure
+
 ; Registers by a scan over the places. 1, or 0 when limit registers do not do.
 Procedure.i vsvAllocate(places.i,limit.i,payload.i)
   Protected heads.i,nxt.i,i.i,p.i,r.i,*d.VscIns
@@ -300,7 +373,7 @@ Procedure.i vsvAllocate(places.i,limit.i,payload.i)
     i=vscL(heads,p)
     While i<>0
       r=0 : While r<limit And busy[r]>=p : r=r+1 : Wend
-      If r>=limit : ProcedureReturn 0 : EndIf
+      If r>=limit : vsvVictim=vsvChoose(p,i) : ProcedureReturn 0 : EndIf
       busy[r]=vscL(vsvEnd,i) : PokeL(vsvReg+i*4,r+1) : If r+1>vsvRegisters : vsvRegisters=r+1 : EndIf
       i=vscL(nxt,i)
     Wend
@@ -459,9 +532,11 @@ Procedure vsvInstruction(i.i)
         ProcedureReturn
       Case #VSC_ATOM
         vsvWaitMemory()
-        If *d\n>3 : vsvMove(vscArg(i,3),#V3DQ_WADDR_TMUD,1,0) : EndIf    ; what it is compared with goes first
+        ; A compare and swap hands over two words, the one to compare with first, and
+        ; gets one back. Any other way stores the wrong word (measured on the chip).
+        If *d\n>3 : vsvMove(vscArg(i,3),#V3DQ_WADDR_TMUD,1,0) : EndIf
         vsvMove(c,#V3DQ_WADDR_TMUD,1,0)
-        vsvAccess(a,b,vsvAtomicOp(*d\imm),1,1)
+        vsvAccess(a,b,vsvAtomicOp(*d\imm),*d\n-2,1)
         vsvOpen(i) : vsvOut(V3dQpuNopSig(#V3DQ_SIG_LDTMU,vsvDst,vsvDstMagic))
       Case #VSC_MEMWAIT : vsvWaitMemory() : ProcedureReturn
       Case #VSC_BARRIER
@@ -595,6 +670,14 @@ Procedure.i vsvPayload(emit.i)
           Case #VSC_BUILTIN_GROUPSLOT
             vsvRa=2 : vsvImm=-16 : vsvAdd(#V3DQ_A_SHR,#V3DQ_WADDR_R0,1,0,0,0)
             vsvImmOn=0 : vsvRa=0 : vsvLoadConst((1<<(16-bits))-1,3) : vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=#V3DQ_MUX_R3 : vsvAdd(#V3DQ_A_AND,vsvDst,vsvDstMagic,0,0,0)
+          Case #VSC_BUILTIN_SCRATCH                                                          ; base + thread * bytes + lane * 4
+            vsvOut(V3dQpuAdd0(#V3DQ_A_TIDX,#V3DQ_WADDR_R0,1)) : vsvLoadConst(vsvSlots*64,3)
+            vsvImmOn=0 : vsvRa=0 : vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=#V3DQ_MUX_R3 : vsvMul(#V3DQ_M_UMUL24,#V3DQ_WADDR_R0,1)
+            vsvOut(V3dQpuAdd0(#V3DQ_A_EIDX,#V3DQ_WADDR_R1,1))
+            vsvImmOn=1 : vsvImm=2 : vsvMuxA=#V3DQ_MUX_R1 : vsvMuxB=#V3DQ_MUX_B : vsvAdd(#V3DQ_A_SHL,#V3DQ_WADDR_R1,1,0,0,0)
+            vsvImmOn=0 : vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=#V3DQ_MUX_R1 : vsvAdd(#V3DQ_A_ADD,#V3DQ_WADDR_R0,1,0,0,0)
+            vsvLoadUniform(#VSC_U_SCRATCH,vsvSlots*64,0,3)
+            vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=#V3DQ_MUX_R3 : vsvAdd(#V3DQ_A_ADD,vsvDst,vsvDstMagic,0,0,0)
           Default : vscFail(#VSC_ERR_UNSUPPORTED,*d\imm,"a compute shader reads a built-in this chip does not have")
         EndSelect
         vsvClose(i)
@@ -607,16 +690,25 @@ EndProcedure
 
 ; The program for what AnvilVscCompile left. Its size in bytes, or 0 with vscErr set.
 Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
-  Protected places.i,k.i,limit.i=64
-  vsvErr=0 : vsvUniCount=0 : vsvPending=0
-  vsvReg=vscAlloc(vscInsMax*4) : vsvStart=vscTake(vscInsCount*4) : vsvEnd=vscTake(vscInsCount*4) : vsvPos=vscTake(vscInsCount*4) : vsvFlag=vscAlloc(vscInsMax*4)
+  Protected places.i,k.i,mark.i,done.i
+  vsvErr=0 : vsvUniCount=0 : vsvPending=0 : vsvScratch=0 : vsvSlots=0 : vsvReloads=0
   vsvBlockStart=vscTake(vscOrdCount*4) : vsvBlockEnd=vscTake(vscOrdCount*4) : vsvBlockIp=vscTake(vscOrdCount*4) : vsvBlockUni=vscTake(vscOrdCount*4)
   vsvUni=vscTake(#VSV_MAX_UNIFORMS*SizeOf(VsvUniform)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
-  For k=0 To vscInsCount-1 : PokeL(vsvEnd+k*4,-1) : PokeL(vsvStart+k*4,0) : PokeL(vsvPos+k*4,0) : Next
-  vsvGatherResults() : places=vsvPlaces() : If vscErr<>0 : ProcedureReturn 0 : EndIf
-  If vsvAllocate(places,limit,vsvPayload(0))=0
-    vscFail(#VSC_ERR_LIMIT,limit,"the shader needs more than 64 registers at once") : ProcedureReturn 0
-  EndIf
+  vsvGatherResults() : mark=vscTop
+  Repeat
+    ; Again from the start after each value that had to give way.
+    vscTop=mark
+    vsvReg=vscAlloc((vscInsCount+64)*4) : vsvFlag=vscAlloc((vscInsCount+64)*4)
+    vsvStart=vscTake(vscInsCount*4) : vsvEnd=vscTake(vscInsCount*4) : vsvPos=vscTake(vscInsCount*4)
+    If vscErr<>0 : ProcedureReturn 0 : EndIf
+    For k=0 To vscInsCount-1 : PokeL(vsvEnd+k*4,-1) : PokeL(vsvStart+k*4,0) : PokeL(vsvPos+k*4,0) : Next
+    places=vsvPlaces() : If vscErr<>0 : ProcedureReturn 0 : EndIf
+    done=vsvAllocate(places,vsvLimit,vsvPayload(0)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
+    If done=0
+      If vsvVictim=0 Or vsvSlots>=512 : vscFail(#VSC_ERR_LIMIT,vsvLimit,"the shader needs more registers and memory at once than this chip has") : ProcedureReturn 0 : EndIf
+      vsvSpill(vsvVictim)
+    EndIf
+  Until done<>0 Or vscErr<>0
   vsvOut(V3dQpuProgramBegin(code,codeBytes))
   If vscStage=#VSC_STAGE_COMPUTE : vsvPayload(1) : EndIf
   If vsvWaits>=0

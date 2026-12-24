@@ -2,7 +2,6 @@
 ; SPDX-License-Identifier: MIT
 
 Global vscOrd.i,vscOrdCount.i     ; the blocks in their final order
-Global vscFwd.i                   ; what an instruction was replaced by, 0 for nothing
 
 Procedure.i vscL(base.i,i.i)
   ProcedureReturn PeekL(base+i*4)
@@ -116,21 +115,22 @@ Procedure.i vscDominates(a.i,b.i)               ; blocks
 EndProcedure
 
 ; --- replacing --------------------------------------------------------------------
+; An instruction that is gone names in p what stands for it.
 Procedure.i vscFind(i.i)
-  Protected r.i=i,n.i
-  While vscL(vscFwd,r)<>0 : r=vscL(vscFwd,r) : Wend
-  While i<>r : n=vscL(vscFwd,i) : PokeL(vscFwd+i*4,r) : i=n : Wend
+  Protected r.i=i,*d.VscIns=vscInsAt(i),n.i
+  While *d\op=#VSC_NOP And *d\p<>0 : r=*d\p : *d=vscInsAt(r) : Wend
+  While i<>r : *d=vscInsAt(i) : n=*d\p : *d\p=r : i=n : Wend
   ProcedureReturn r
 EndProcedure
 Procedure vscReplace(i.i,by.i)
-  PokeL(vscFwd+i*4,by) : vscUnlink(i)
+  Protected *d.VscIns=vscInsAt(i)
+  vscUnlink(i) : *d\p=by
 EndProcedure
 
 ; --- slots to values ----------------------------------------------------------------
 Procedure.i vscSlotsToValues()
   Protected head.i,tail.i,k.i,b.i,i.i,s.i,n.i,cur.i,j.i,p.i,top.i,first.i,last.i,nxt.i
   Protected up.i,def.i,live.i,outv.i,work.i,phis.i,phi.i,undefined.i,*blk.VscBlk,*d.VscIns,*x.VscBlk
-  vscFwd=vscAlloc(vscInsMax*4)
   head=vscAlloc((vscSlotCount+1)*4) : tail=vscAlloc((vscSlotCount+1)*4)
   up=vscAlloc(vscOrdCount*4) : def=vscAlloc(vscOrdCount*4) : live=vscAlloc(vscOrdCount*4) : outv=vscAlloc(vscOrdCount*4)
   work=vscAlloc(vscOrdCount*4) : undefined=vscConst(0) : If vscErr<>0 : ProcedureReturn 0 : EndIf

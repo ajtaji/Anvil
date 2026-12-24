@@ -54,6 +54,7 @@ EndStructure
 #VSC_INPUT=100                  ; imm=location*4+component, p=interpolation
 #VSC_BUILTIN=101                ; imm=builtin, p=component
 #VSC_BUILTIN_GROUPSLOT=1000     ; which of the workgroup memories is this group's
+#VSC_BUILTIN_SCRATCH=1001       ; the address of this lane's memory for values without a register
 #VSC_OUTPUT=102                 ; value; imm=location*4+component, p=index
 #VSC_OUTBUILTIN=103             ; value; imm=builtin, p=component
 #VSC_KILL=104                   ; condition
@@ -72,7 +73,7 @@ EndStructure
 #VSC_U_BASEGROUP=10
 #VSC_U_TEX0=11 : #VSC_U_TEX1=12 ; texture and sampler state words, p=resource, q=flags
 #VSC_U_TEXSIZE=13               ; p=resource, q=component; width, height, depth, layers, levels, samples
-#VSC_U_SCRATCH=14               ; memory for values without a register
+#VSC_U_SCRATCH=14               ; memory for values without a register, p bytes for each of 32 threads
 #VSC_U_VIEW=15                  ; viewport words, p says which
 #VSC_U_FRAGCONFIG=16
 
@@ -213,7 +214,7 @@ Procedure vscUnlink(i.i)
   Protected *d.VscIns=vscInsAt(i),*x.VscIns,*b.VscBlk=vscBlkAt(*d\blk)
   If *d\prv<>0 : *x=vscInsAt(*d\prv) : *x\nxt=*d\nxt : Else : *b\first=*d\nxt : EndIf
   If *d\nxt<>0 : *x=vscInsAt(*d\nxt) : *x\prv=*d\prv : Else : *b\last=*d\prv : EndIf
-  *d\op=#VSC_NOP : *d\n=0 : *d\nxt=0 : *d\prv=0
+  *d\op=#VSC_NOP : *d\n=0 : *d\p=0 : *d\nxt=0 : *d\prv=0
 EndProcedure
 
 ; One constant a value. Constants stand in no block.
