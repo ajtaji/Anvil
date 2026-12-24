@@ -71,6 +71,7 @@ Procedure.i avkSurfaceQueryProvider(physical.i, surface.i)
 EndProcedure
 
 Procedure.i vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice.i, queueFamilyIndex.i, surface.i, *pSupported)
+  queueFamilyIndex = queueFamilyIndex & $FFFFFFFF
   Define p.i
   If *pSupported = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   p = avkSurfaceQueryProvider(physicalDevice, surface)

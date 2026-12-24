@@ -237,7 +237,7 @@ Procedure.i vscSample(op.i,at.i,words.i,out.i,n.i)
   If mask&4 : dx=vscValues(vscW(arg)) : dy=vscValues(vscW(arg+1)) : arg=arg+2 : EndIf
   If mask&24 : off=vscValues(vscW(arg)) : arg=arg+1 : EndIf
   If mask&32 : four=vscValues(vscW(arg)) : arg=arg+1 : last=3 : EndIf
-  If mask&~$3F3F : vscFail(#VSC_ERR_UNSUPPORTED,mask,"the shader samples an image with an operand this compiler does not have") : EndIf
+  If mask&~$7F3F : vscFail(#VSC_ERR_UNSUPPORTED,mask,"the shader samples an image with an operand this compiler does not have") : EndIf
   If vscErr<>0 : ProcedureReturn 0 : EndIf
   If op>=91 And op<=94                            ; projective: everything by the last number
     r=vsc1(#VSC_FRCP,vscP(c+vscCountOf(at+4)-1))

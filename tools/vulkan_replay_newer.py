@@ -245,6 +245,53 @@ def resolve_layers(b):
 
 
 @test
+def depth_levels(b):
+    """Every level of a picture with depth and stencil in one word, each part copied by itself; and what a draw reads of them."""
+    vk = b.vk; r = random.Random(7)
+    for fmt, w, h, levels in ((129, 16, 16, 5), (129, 37, 21, 6), (125, 16, 16, 5)):
+        i, _ = vk.image(fmt, w, h, 7, levels=levels); vk.begin(); b.barrier((i, 6 if fmt == 129 else 2, 0, 1)); parts = [(2, 4)] + ([(4, 1)] if fmt == 129 else []); regions, wants = [], []
+        for aspect, size in parts:
+            for k in range(levels):
+                x, y = max(1, w >> k), max(1, h >> k); data = b''.join(struct.pack('<I', r.getrandbits(24)) if size == 4 else bytes([r.getrandbits(8)]) for _ in range(x * y)); wants.append((aspect, k, x, y, size, data))
+                regions.append(vk.S('VkBufferImageCopy', bufferOffset=b.room(data), imageSubresource=vk.S('VkImageSubresourceLayers', aspectMask=aspect, mipLevel=k, layerCount=1), imageExtent=vk.S('VkExtent3D', width=x, height=y, depth=1)))
+        vk.vkCmdCopyBufferToImage(vk.cmd, b.mem, i, 1, len(regions), regions); vk.barrier()
+        for aspect, k, x, y, size, data in wants:
+            at = b.room(x * y * size); vk.vkCmdCopyImageToBuffer(vk.cmd, i, 1, b.mem, 1, vk.S('VkBufferImageCopy', bufferOffset=at, imageSubresource=vk.S('VkImageSubresourceLayers', aspectMask=aspect, mipLevel=k, layerCount=1), imageExtent=vk.S('VkExtent3D', width=x, height=y, depth=1)))
+            b.expect('format %d, %d by %d, aspect %d, level %d' % (fmt, w, h, aspect, k), at, (x * y * size + 3) & -4, lambda raw, want=data, x=x, size=size: next(('texel %d, %d is %s, not %s' % (n // size % x, n // size // x, raw[n // size * size:][:size].hex(), want[n // size * size:][:size].hex()) for n in range(len(want)) if raw[n] != want[n]), None))
+        b.run()
+
+
+@test
+def old_names(b):
+    """Extensions that are Vulkan now, asked for by name, more than once, and their functions; a name nobody has."""
+    vk = b.vk; ask = lambda *names: vk.S('VkDeviceCreateInfo', queueCreateInfoCount=1, pQueueCreateInfos=vk.S('VkDeviceQueueCreateInfo', queueCount=1, pQueuePriorities=[1.0]), enabledExtensionCount=len(names), ppEnabledExtensionNames=list(names)); d = vk.new(); places = [vk.new() for _ in range(6)]
+    vk.vkCreateDevice(vk.physical, ask('VK_KHR_synchronization2', 'VK_KHR_maintenance1', 'VK_KHR_synchronization2'), None, vk.out(d)[1])
+    for h, get, of, name in zip(places, ['vkGetDeviceProcAddr'] * 4 + ['vkGetInstanceProcAddr'] * 2, (d, d, d, vk.device, vk.instance, vk.instance), ('vkCmdPipelineBarrier2', 'vkCmdPipelineBarrier2KHR', 'vkCmdCopyBuffer2KHR', 'vkCmdPipelineBarrier2KHR', 'vkCmdPipelineBarrier2KHR', 'vkGetPhysicalDeviceFeatures2KHR')):
+        getattr(vk, get)(of, name, answer=h)
+    def look(raw):
+        core, old, other, without, instance, never = struct.unpack('<6Q', raw)
+        return None if core and core == old == instance and not (other or without or never) else 'the addresses are ' + ' '.join('%x' % x for x in struct.unpack('<6Q', raw))
+    b.said('a function under both names, without its extension, and of one not enabled', places[0].at, 48, look); vk.vkDestroyDevice(d, None)
+    b.answer('an extension nobody has', 'vkCreateDevice', vk.physical, ask('VK_KHR_maintenance1', 'VK_KHR_swapchain'), None, vk.out(vk.new())[1], want=-7)
+
+
+@test
+def full_queue(b):
+    """More submissions than the queue keeps, behind one that takes its time, and more semaphores than one submission has."""
+    vk = b.vk; slow = 'layout(local_size_x=16,local_size_y=16) in;layout(std430,binding=0) buffer O{uint n;uint x;};layout(push_constant) uniform P{uint turns;};void main(){uint v=gl_LocalInvocationIndex;for(uint k=0u;k<turns;k++)v=v*1664525u+k;if(v==7u)x=v;if(gl_LocalInvocationIndex==0u)atomicAdd(n,1u);}'
+    at = b.room(pack([0, 0])); binds = [(0, 7, (at, 8))]; sl = b.set_layout(binds, 32); layout = b.layout([sl], 32, 4); program = b.program(HEAD + slow, layout); dset = b.sets(sl, binds)[0]; b.write(dset, binds); first, small = b.commands(2)
+    for one, turns, groups in ((first, 200000, 16), (small, 1, 1)):
+        vk.vkBeginCommandBuffer(one, vk.S('VkCommandBufferBeginInfo', flags=4)); vk.vkCmdBindPipeline(one, 1, program); vk.vkCmdBindDescriptorSets(one, 1, layout, 0, 1, [dset], 0, None); vk.vkCmdPushConstants(one, layout, 32, 0, 4, pack([turns])); vk.vkCmdDispatch(one, groups, 1, 1)
+        vk.vkCmdPipelineBarrier(one, ALL, ALL, 0, 1, vk.S('VkMemoryBarrier', srcAccessMask=WRITE, dstAccessMask=READ | WRITE), 0, None, 0, None); vk.vkEndCommandBuffer(one)
+    submit = lambda one, wait=(), signal=(): vk.S('VkSubmitInfo', waitSemaphoreCount=len(wait), pWaitSemaphores=list(wait) or None, pWaitDstStageMask=pack([ALL] * len(wait)) if wait else None, commandBufferCount=1, pCommandBuffers=[one], signalSemaphoreCount=len(signal), pSignalSemaphores=list(signal) or None)
+    vk.vkQueueSubmit(vk.queue, 1, submit(first), None)
+    for _ in range(150): vk.vkQueueSubmit(vk.queue, 1, submit(small), None)
+    s = [vk.make('vkCreateSemaphore', vk.S('VkSemaphoreCreateInfo')) for _ in range(60)]
+    vk.vkQueueSubmit(vk.queue, 4, [submit(small, (), s[:30]), submit(small, s[:30], s[30:]), submit(small, s[30:], s[:30]), submit(small, s[:30])], None); vk.vkQueueWaitIdle(vk.queue)
+    b.expect('every submission ran once', at, 4, same([16 + 150 + 4])); b.fetch()
+
+
+@test
 def templates(b):
     vk = b.vk; source = HEAD + 'layout(local_size_x=4) in;layout(std430,binding=0) buffer O{uint o[];};layout(std430,binding=1) readonly buffer I{uint v[];}i[3];layout(std430,binding=4) readonly buffer J{uint w[];};void main(){uint k=gl_LocalInvocationID.x;o[k]=i[0].v[k]*1000000u+i[1].v[k]*10000u+i[2].v[k]*100u+w[k];}'
     sl = vk.make('vkCreateDescriptorSetLayout', vk.S('VkDescriptorSetLayoutCreateInfo', bindingCount=3, pBindings=[vk.S('VkDescriptorSetLayoutBinding', binding=k, descriptorType=7, descriptorCount=n, stageFlags=32) for k, n in ((0, 1), (1, 3), (4, 1))]))

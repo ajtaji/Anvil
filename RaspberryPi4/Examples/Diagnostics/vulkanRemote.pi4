@@ -1,0 +1,381 @@
+; SPDX-License-Identifier: MIT
+; Vulkan calls that arrive over the network, made on this board. The other end is
+; the library tools/khronos/vulkan_remote.cpp, a Vulkan driver for a program on a
+; computer, such as the Khronos tests. Every function is called at the address
+; vkGetInstanceProcAddr gives, in the way a C program calls it.
+;
+; A message: a header, a block of structures that already hold this board's
+; addresses, and records that say what to do; handles may be the other end's own
+; numbers for the board's, which a table keeps. The answer: what the calls gave
+; back, the parts of the block they filled in, and the pages of mapped memory
+; that are no longer what the other end knows.
+;
+; Build with --entry-returns --wants-services.
+EnableFloatingPoint
+Global vrServices.i
+Procedure vrTable()
+  ASM
+  adrp x1, global_vrservices
+  add x1, x1, #:lo12:global_vrservices
+  str x0, [x1]
+  EndASM
+EndProcedure
+vrTable()
+
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/dma.pi4"
+#DSP_DMA_LINKED = 1
+XIncludeFile "RaspberryPi4/Lib/display.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
+XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
+XIncludeFile "RaspberryPi4/Lib/neon.pi4"
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
+XIncludeFile "RaspberryPi4/Lib/genet.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
+XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+XIncludeFile "Anvil/Network/udp_payload.pbi"
+
+#VR_MAGIC = $524B5641                 ; "AVKR"
+#VR_PORT = 55190                      ; and the next three: a socket keeps eight datagrams that came and one to go
+#VR_LANES = 4
+#VR_REPORT = $06800000
+#VR_SCREEN = $06000000
+#VR_SCREEN_BYTES = 4096000
+#VR_ARENA = $0A000000
+#VR_ARENA_BYTES = $01000000
+#VR_HEAP = $1C000000                  ; the device memory: what is free below a gigabyte, where the DMA engine reaches
+#VR_HEAP_BYTES = $12E00000
+#VR_IN = $2F000000                    ; the message being received; its block's addresses are the other end's work
+#VR_IN_BYTES = $05000000
+#VR_OUT = $34000000
+#VR_OUT_BYTES = $05000000
+#VR_HASH = $39000000                  ; a word for each page of the heap: what the other end knows it to be
+#VR_GOT = $39400000                   ; which parts of the message are here
+#VR_RINGS = $39800000                 ; what the Ethernet controller writes
+#VR_FRAME = $39A00000
+#VR_TABLE = $3A000000                  ; handles and mapped addresses by the other end's numbers, two million places
+#VR_TABLE_BYTES = $01000000
+
+; A datagram: eight words (what it is, session, message, part, parts, bytes, and whether it is sent again and wants an answer),
+; then up to VR_PART bytes.
+#VR_PART = 1216                        ; fits networks that pass 1280 bytes at a time
+#VR_DATA = 1
+#VR_ACK = 2
+#VR_HELLO = 3
+#VR_BYE = 4
+#VR_WIRE = 5
+
+Global Dim vrTables.a[16384 + 4096]
+Global Dim vrDmaScratch.a[767]
+Global Dim vrPacket.q[200]
+
+Global Dim vrSock.i[#VR_LANES]
+Global vrLane.i,vrOn.i,vrWired.i,vrIp.i,vrPeerIp.i,vrPeerPort.i,vrMac0.i,vrMac1.i,vrFrames.i
+Global Dim vrPeer.UdpEndpoint[#VR_LANES]
+Global vrInfo.UdpDatagramInfo
+Global vrSession.i,vrSeq.i,vrDone.i                                   ; the message being received, and the last one carried out
+Global vrCount.i,vrBytes.i,vrFirst.i,vrHave.i
+Global vrOutBytes.i,vrOutCount.i,vrOutFirst.i,vrOutNext.i,vrWindow.i
+Global vrAgain.i,vrCalls.i,vrMessages.i,vrLeave.i
+
+Procedure.i vrw(at.i) : ProcedureReturn PeekL(at) & $FFFFFFFF : EndProcedure
+Procedure vrPut(word.i,value.i) : PokeL(#VR_REPORT+word*4,value) : EndProcedure
+Procedure vrCopy(dst.i,src.i,bytes.i)
+  While bytes>=8 : PokeI(dst,PeekI(src)) : dst=dst+8 : src=src+8 : bytes=bytes-8 : Wend
+  While bytes>0 : PokeA(dst,PeekA(src)) : dst=dst+1 : src=src+1 : bytes=bytes-1 : Wend
+EndProcedure
+
+; --- one call the C way: at *r the function, twelve arguments, four floats, and a place for what it gives back ------------------
+Procedure vrCall(*r)
+  ASM
+    stp x19, x30, [sp, #-16]!
+    mov x19, x0
+    sub sp, sp, #32
+    ldr x9, [x19, #72]
+    str x9, [sp]
+    ldr x9, [x19, #80]
+    str x9, [sp, #8]
+    ldr x9, [x19, #88]
+    str x9, [sp, #16]
+    ldr x9, [x19, #96]
+    str x9, [sp, #24]
+    ldr w9, [x19, #104]
+    fmov s0, w9
+    ldr w9, [x19, #112]
+    fmov s1, w9
+    ldr w9, [x19, #120]
+    fmov s2, w9
+    ldr w9, [x19, #128]
+    fmov s3, w9
+    ldr x0, [x19, #8]
+    ldr x1, [x19, #16]
+    ldr x2, [x19, #24]
+    ldr x3, [x19, #32]
+    ldr x4, [x19, #40]
+    ldr x5, [x19, #48]
+    ldr x6, [x19, #56]
+    ldr x7, [x19, #64]
+    ldr x16, [x19]
+    blr x16
+    str x0, [x19, #136]
+    add sp, sp, #32
+    ldp x19, x30, [sp], #16
+  EndASM
+EndProcedure
+Global Dim vrFrame.q[18]
+
+; --- the link: one datagram out, one in -----------------------------------------------------------------------------------------
+Procedure vrBe16(at.i,v.i) : PokeA(at,(v>>8) & 255) : PokeA(at+1,v & 255) : EndProcedure
+Procedure.i vrGet16(at.i) : ProcedureReturn (PeekA(at)<<8) | PeekA(at+1) : EndProcedure
+Procedure.i vrGet32(at.i) : ProcedureReturn (vrGet16(at)<<16) | vrGet16(at+2) : EndProcedure
+
+; Sends the bytes at data, which have 42 free ones before them.
+Procedure vrSend(at.i,bytes.i)
+  Protected k.i,sum.i,f.i=at-42,begun.i,rc.i
+  If vrWired=0                                                 ; whichever socket is free next
+    begun=Micros()
+    Repeat
+      UdpPayloadService() : vrOn=(vrOn+1) & (#VR_LANES-1) : rc=#SVC_EAGAIN
+      If vrPeer[vrOn]\family : rc=UdpPayloadSendTo(vrSock[vrOn],@vrPeer[vrOn],at,bytes) : EndIf
+    Until rc<>#SVC_EAGAIN Or Micros()-begun>100000
+    UdpPayloadService() : ProcedureReturn
+  EndIf
+  vrBe16(f,vrMac0>>32) : vrBe16(f+2,vrMac0>>16) : vrBe16(f+4,vrMac0)
+  PokeL(f+6,PeekL(@vrMac1)) : PokeA(f+10,PeekA(@vrMac1+4)) : PokeA(f+11,PeekA(@vrMac1+5)) : vrBe16(f+12,$0800)
+  PokeA(f+14,$45) : PokeA(f+15,0) : vrBe16(f+16,bytes+28) : PokeL(f+18,0) : PokeA(f+22,64) : PokeA(f+23,17) : vrBe16(f+24,0)
+  vrBe16(f+26,vrIp>>16) : vrBe16(f+28,vrIp) : vrBe16(f+30,vrPeerIp>>16) : vrBe16(f+32,vrPeerIp)
+  For k=14 To 32 Step 2 : sum=sum+vrGet16(f+k) : Next
+  sum=(sum & $FFFF)+(sum>>16) : sum=(sum & $FFFF)+(sum>>16) : vrBe16(f+24,sum ! $FFFF)
+  vrBe16(f+34,#VR_PORT) : vrBe16(f+36,vrPeerPort) : vrBe16(f+38,bytes+8) : vrBe16(f+40,0)
+  GenetSend(f,bytes+42,20)
+EndProcedure
+
+; A datagram for this program, copied to at; its length, or 0.
+Procedure.i vrReceive(at.i)
+  Protected n.i,f.i,k.i
+  If vrWired=0
+    UdpPayloadService() : k=0
+    While k<#VR_LANES And n<32 : vrLane=(vrLane+1) & (#VR_LANES-1) : n=UdpPayloadReceive(vrSock[vrLane],@vrInfo,at,#VR_PART+32) : k=k+1 : Wend
+    If n<32 : ProcedureReturn 0 : EndIf
+    If vrw(at)=#VR_MAGIC And vrw(at+4)=#VR_HELLO
+      If vrw(at+8)<>vrSession : For k=0 To #VR_LANES-1 : vrPeer[k]\family=0 : Next : EndIf
+      vrPeer[vrLane]\family=4 : vrPeer[vrLane]\kind=vrInfo\kind : vrPeer[vrLane]\port=vrInfo\peerPort
+      For k=0 To 15 : PokeA(@vrPeer[vrLane]\address+k,PeekA(@vrInfo\peerAddress+k)) : Next
+    EndIf
+    ProcedureReturn n
+  EndIf
+  f=#VR_FRAME+6 : n=GenetRecv(f,1600)
+  If n<42 : ProcedureReturn 0 : EndIf
+  vrFrames=vrFrames+1
+  If vrGet16(f+12)=$0806 And vrGet16(f+20)=1 And vrGet32(f+38)=vrIp                 ; who has this address: an answer
+    For k=0 To 5 : PokeA(f+32+k,PeekA(f+22+k)) : PokeA(f+k,PeekA(f+22+k)) : PokeA(f+22+k,PeekA(@vrMac1+k)) : PokeA(f+6+k,PeekA(@vrMac1+k)) : Next
+    PokeL(f+38,PeekL(f+28)) : vrBe16(f+20,2) : vrBe16(f+28,vrIp>>16) : vrBe16(f+30,vrIp)
+    GenetSend(f,60,20) : ProcedureReturn 0
+  EndIf
+  If vrGet16(f+12)<>$0800 Or PeekA(f+14)<>$45 Or PeekA(f+23)<>17 Or vrGet32(f+30)<>vrIp Or vrGet16(f+36)<>#VR_PORT : ProcedureReturn 0 : EndIf
+  n=vrGet16(f+38)-8
+  If n<32 Or n>#VR_PART+32 Or vrw(f+42)<>#VR_MAGIC : ProcedureReturn 0 : EndIf
+  If vrw(f+46)=#VR_HELLO
+    vrPeerIp=vrGet32(f+26) : vrPeerPort=vrGet16(f+34) : vrMac0=(vrGet16(f+6)<<32) | vrGet32(f+8)
+  EndIf
+  vrCopy(at,f+42,n)
+  ProcedureReturn n
+EndProcedure
+
+; --- the pages: a sum that every change of a single word changes ------------------------------------------------------------------
+Procedure.i vrSum(at.i,bytes.i)
+  Protected h.i=$1F3D5B79,stop.i=at+bytes
+  While at<stop : h=(h ! PeekI(at))*$1000001B3+(h>>47) : at=at+8 : Wend
+  ProcedureReturn h
+EndProcedure
+
+; --- the records ------------------------------------------------------------------------------------------------------------------
+; 1: a call, with what to give it. 2: bytes into mapped memory. 3: what a page is now known to be. 4: the pages of a stretch that
+; differ. 5: a stretch nothing is known of, or that begins as zeros. 6: a handle out of the table into a structure. 7: one for an
+; argument of the next call. A record's first word: what it is, for a call how many arguments, how many floats and whether it has
+; to succeed, for a stretch whether it only counts when the call before it gave 0. Places in mapped memory are a number in the
+; table and how far from there.
+Global Dim vrPatchAt.i[16],Dim vrPatch.i[16]
+Procedure.i vrSpot(at.i) : ProcedureReturn PeekI(#VR_TABLE+PeekI(at)*8)+PeekI(at+8) : EndProcedure
+Procedure.i vrRun()
+  Protected at.i,stop.i,out.i=#VR_OUT+64,results.i,n.i,f.i,k.i,w.i,rc.i,p.i,e.i,sum.i,pages.i,pagesAt.i,tables.i,text.i,patches.i,wrong.i,wrongRc.i,zero.i,faults.i=AnvilVkFaultCount(),code.i
+  at=#VR_IN+PeekI(#VR_IN+8) : stop=at+PeekI(#VR_IN+16) : results=PeekI(#VR_IN+24) : tables=#VR_IN+PeekI(#VR_IN+32) : n=PeekI(#VR_IN+40)
+  e=out+results*8
+  ; Where the filled-in parts go is known already; the pages follow them.
+  pagesAt=e : For k=0 To n-1 : pagesAt=pagesAt+((PeekI(tables+k*16+8)+7) & ~7) : Next
+  p=pagesAt
+  While at<stop
+    w=PeekI(at)
+    Select w & 255
+      Case 1
+        n=(w>>8) & 255 : f=(w>>16) & 255
+        vrFrame[0]=PeekI(at+8)
+        For k=0 To 11 : vrFrame[1+k]=0 : Next
+        For k=0 To n-1 : vrFrame[1+k]=PeekI(at+16+k*8) : Next
+        For k=0 To f-1 : vrFrame[13+k]=PeekI(at+16+(n+k)*8) : Next
+        For k=0 To patches-1 : vrFrame[1+vrPatchAt[k]]=vrPatch[k] : Next : patches=0
+        SafetyWatchdogPet() : vrCalls=vrCalls+1 : vrPut(4,vrCalls) : vrPut(5,vrFrame[0])
+        vrCall(@vrFrame[0]) : rc=vrFrame[17]
+        If text=0 And AnvilVkFaultCount()<>faults : text=AnvilVkFaultText() : code=AnvilVkFaultCode() : EndIf         ; the first thing it says explains the most
+        k=(w>>32) & $FFFFFFFF
+        If k<results : PokeI(out+k*8,rc) : EndIf
+        If (w>>24) & 1 And (rc & $FFFFFFFF)<>0 And wrong=0 : wrong=vrFrame[0] : wrongRc=rc : EndIf
+        at=at+16+(n+f)*8
+      Case 2 : vrCopy(vrSpot(at+8),#VR_IN+PeekI(at+24),PeekI(at+32)) : at=at+40
+      Case 3 : PokeI(#VR_HASH+((vrSpot(at+8)-#VR_HEAP)>>12)*8,PeekI(at+24)) : at=at+32
+      Case 4
+        If (w>>24) & 1=0 Or (rc & $FFFFFFFF)=0
+          k=vrSpot(at+8) : f=k+PeekI(at+24) : zero=k-PeekI(at+16) : SafetyWatchdogPet()
+          If k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn 0 : EndIf
+          While k<f
+            n=((k>>12)+1)<<12 : If n>f : n=f : EndIf
+            sum=vrSum(k,n-k)
+            If PeekI(#VR_HASH+((k-#VR_HEAP)>>12)*8)<>sum
+              PokeI(#VR_HASH+((k-#VR_HEAP)>>12)*8,sum)
+              If p+n-k+24>#VR_OUT+#VR_OUT_BYTES : ProcedureReturn 0 : EndIf
+              PokeI(p,PeekI(at+8)) : PokeI(p+8,k-zero) : PokeI(p+16,n-k) : vrCopy(p+24,k,n-k) : p=p+24+n-k : pages=pages+1
+            EndIf
+            k=n
+          Wend
+        EndIf
+        at=at+32
+      Case 5
+        k=vrSpot(at+8) : f=k+((PeekI(at+24)+7) & ~7)
+        If (k & 4095) Or k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn 0 : EndIf
+        While k<f
+          n=k+4096 : If n>f : n=f : EndIf
+          sum=0 : If (w>>24) & 1 : For e=k To n-8 Step 8 : PokeI(e,0) : Next : sum=vrSum(k,n-k) : EndIf
+          PokeI(#VR_HASH+((k-#VR_HEAP)>>12)*8,sum) : k=n
+        Wend
+        e=out+results*8 : at=at+32
+      Case 6 : PokeI(#VR_IN+PeekI(at+8),PeekI(#VR_TABLE+PeekI(at+16)*8)) : at=at+24
+      Case 7 : vrPatchAt[patches]=(w>>8) & 255 : vrPatch[patches]=PeekI(#VR_TABLE+PeekI(at+8)*8) : patches=patches+1 : at=at+16
+      Default : ProcedureReturn 0
+    EndSelect
+  Wend
+  n=PeekI(#VR_IN+40)
+  For k=0 To n-1 : vrCopy(e,#VR_IN+PeekI(tables+k*16),PeekI(tables+k*16+8)) : e=e+((PeekI(tables+k*16+8)+7) & ~7) : Next
+  PokeI(#VR_OUT,#VR_MAGIC) : PokeI(#VR_OUT+8,pages) : PokeI(#VR_OUT+16,pagesAt-#VR_OUT) : PokeI(#VR_OUT+24,0) : PokeI(#VR_OUT+32,vrMessages) : PokeI(#VR_OUT+48,wrong) : PokeI(#VR_OUT+56,wrongRc)
+  If text                                                      ; what the driver had to say
+    PokeI(#VR_OUT+24,p-#VR_OUT) : PokeI(#VR_OUT+40,code) : k=0
+    If text : While k<400 And PeekA(text+k) : PokeA(p+k,PeekA(text+k)) : k=k+1 : Wend : EndIf
+    PokeA(p+k,0) : p=p+((k+8) & ~7)
+  EndIf
+  ProcedureReturn p-#VR_OUT
+EndProcedure
+
+; --- messages out of datagrams ------------------------------------------------------------------------------------------------------
+Procedure vrHead(at.i,kind.i,seq.i,index.i,count.i,bytes.i)
+  PokeL(at,#VR_MAGIC) : PokeL(at+4,kind) : PokeL(at+8,vrSession) : PokeL(at+12,seq) : PokeL(at+16,index) : PokeL(at+20,count) : PokeL(at+24,bytes) : PokeL(at+28,0)
+EndProcedure
+Procedure vrAck(seq.i,first.i,hole.i) : vrHead(@vrPacket[6],#VR_ACK,seq,first,hole,0) : vrSend(@vrPacket[6],32) : EndProcedure
+Procedure vrPart(k.i)
+  Protected n.i=vrOutBytes-k*#VR_PART
+  If n>#VR_PART : n=#VR_PART : EndIf
+  vrHead(@vrPacket[6],#VR_DATA,vrDone,k,vrOutCount,vrOutBytes) : vrCopy(@vrPacket[10],#VR_OUT+k*#VR_PART,n) : vrSend(@vrPacket[6],n+32)
+EndProcedure
+Procedure vrGoOn() : While vrOutNext<vrOutCount And vrOutNext<vrOutFirst+vrWindow : vrPart(vrOutNext) : vrOutNext=vrOutNext+1 : Wend : EndProcedure
+
+Global Dim vrInput.q[200]
+Procedure.i vrStep()
+  Protected n.i,at.i=@vrInput[0],kind.i,seq.i,k.i
+  n=vrReceive(at)
+  If n<32 Or vrw(at)<>#VR_MAGIC : ProcedureReturn 0 : EndIf
+  kind=vrw(at+4) : seq=vrw(at+12) : k=vrw(at+16)
+  If kind=#VR_HELLO                                         ; a new program at the other end: window, and where everything is
+    If vrw(at+8)<>vrSession : vrSession=vrw(at+8) : vrSeq=0 : vrDone=0 : vrOutCount=0 : EndIf : vrWindow=48
+    vrHead(@vrPacket[6],#VR_HELLO,0,vrLane,0,0) : PokeI(@vrPacket[10],@vkGetInstanceProcAddr) : PokeI(@vrPacket[11],#VR_IN) : PokeI(@vrPacket[12],#VR_IN_BYTES)
+    PokeI(@vrPacket[13],#VR_HEAP) : PokeI(@vrPacket[14],vrWired) : PokeI(@vrPacket[15],#VR_TABLE) : vrSend(@vrPacket[6],80) : ProcedureReturn 1
+  EndIf
+  If vrw(at+8)<>vrSession : ProcedureReturn 0 : EndIf
+  Select kind
+    Case #VR_DATA
+      If seq=vrDone                                           ; asked again: the answer was lost, or the word that all of it is here
+        If Micros()-vrAgain>20000 : vrAgain=Micros() : vrOutNext=vrOutFirst : vrGoOn() : EndIf
+        ProcedureReturn 1
+      EndIf
+      If seq<>vrDone+1 : ProcedureReturn 0 : EndIf
+      If seq<>vrSeq
+        vrSeq=seq : vrCount=vrw(at+20) : vrBytes=vrw(at+24) : vrFirst=0 : vrHave=0
+        If vrBytes>#VR_IN_BYTES Or vrCount<>(vrBytes+#VR_PART-1)/#VR_PART : vrSeq=0 : ProcedureReturn 0 : EndIf
+        For n=0 To vrCount-1 : PokeA(#VR_GOT+n,0) : Next
+      EndIf
+      If k>=vrCount : ProcedureReturn 0 : EndIf
+      If PeekA(#VR_GOT+k)=0
+        n=vrBytes-k*#VR_PART : If n>#VR_PART : n=#VR_PART : EndIf
+        vrCopy(#VR_IN+k*#VR_PART,at+32,n) : PokeA(#VR_GOT+k,1) : vrHave=vrHave+1
+        While vrFirst<vrCount And PeekA(#VR_GOT+vrFirst) : vrFirst=vrFirst+1 : Wend
+      EndIf
+      If vrHave<vrCount
+        If k & 3=3 Or k>vrFirst+24 Or vrw(at+28) : vrAck(seq,vrFirst,Bool(k>vrFirst+24)) : EndIf          ; parts of four sockets overtake each other
+        ProcedureReturn 1
+      EndIf
+      If vrCount>1 : vrAck(seq,vrCount,0) : EndIf
+      vrMessages=vrMessages+1 : vrPut(3,vrMessages)
+      vrOutBytes=vrRun() : vrDone=seq
+      If vrOutBytes=0 : vrOutBytes=64 : PokeI(#VR_OUT,0) : EndIf
+      vrOutCount=(vrOutBytes+#VR_PART-1)/#VR_PART : vrOutFirst=0 : vrOutNext=0 : vrAgain=Micros() : vrGoOn()
+    Case #VR_ACK                                              ; of the answer: it has everything before k, and maybe misses that one
+      If seq<>vrDone Or vrOutCount=0 : ProcedureReturn 1 : EndIf
+      If k>vrOutFirst : vrOutFirst=k : EndIf
+      If vrw(at+20) And k<vrOutCount : vrPart(k) : EndIf
+      vrGoOn()
+    Case #VR_WIRE                                             ; over to the cable, at this address
+      vrIp=k : vrLeave=2
+    Case #VR_BYE : vrLeave=1
+  EndSelect
+  ProcedureReturn 1
+EndProcedure
+
+; --- over the cable: the controller belongs to this program while it runs -----------------------------------------------------------
+Procedure.i vrCable()
+  Protected a.i,b.i,k.i
+  If GenetProbe()<>1 : ProcedureReturn 1 : EndIf
+  a=GenetMac0Reg() : b=GenetMac1Reg()                          ; the monitor's address is still in it
+  PokeA(@vrMac1,(a>>24) & 255) : PokeA(@vrMac1+1,(a>>16) & 255) : PokeA(@vrMac1+2,(a>>8) & 255) : PokeA(@vrMac1+3,a & 255) : PokeA(@vrMac1+4,(b>>8) & 255) : PokeA(@vrMac1+5,b & 255)
+  If GenetSetMac(@vrMac1)=0 Or GenetSetRxRegion(#VR_RINGS,524288)=0 : ProcedureReturn 2 : EndIf
+  If GenetStart(6000)<>1 : ProcedureReturn 3 : EndIf
+  vrWired=1 : ProcedureReturn 0
+EndProcedure
+
+Procedure.i vrServe()
+  Protected rc.i,k.i
+  rc=UdpPayloadBind(vrServices) : If rc : vrPut(2,rc) : ProcedureReturn 10 : EndIf
+  For k=0 To #VR_LANES-1 : vrSock[k]=UdpPayloadOpen(4,0,#VR_PORT+k) : If vrSock[k]<1 : vrPut(2,vrSock[k]) : ProcedureReturn 11 : EndIf : Next
+  SafetyWatchdogStart(14)
+  Repeat
+    SafetyWatchdogPet() : vrStep()
+    If vrLeave=2
+      vrLeave=0 : SafetyWatchdogPet() : rc=vrCable() : vrPut(6,rc) : vrPut(7,GenetError()) : vrPut(8,GenetSpeed())
+    EndIf
+  Until vrLeave=1
+  For k=0 To #VR_LANES-1 : UdpPayloadClose(vrSock[k]) : Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Protected k.i,rc.i,tables.i=((@vrTables[0]+4095)/4096)*4096
+  For k=0 To 63 : vrPut(k,0) : Next : vrPut(0,#VR_MAGIC)
+  MmuClearNc() : MmuAddNc(#VR_SCREEN,#VR_SCREEN+#VR_SCREEN_BYTES) : MmuAddNc(#VR_REPORT,#VR_REPORT+4096) : MmuAddNc(#VR_ARENA,#VR_ARENA+#VR_ARENA_BYTES) : MmuAddNc(#VR_HEAP,#VR_HEAP+#VR_HEAP_BYTES)
+  If MmuBuildTables(tables) : vrPut(1,1) : ProcedureReturn #VR_REPORT : EndIf
+  V3dSetCacheOff(0) : MmuEnableCached()
+  V3dDeclareUncached(#VR_SCREEN,#VR_SCREEN+#VR_SCREEN_BYTES) : V3dDeclareUncached(#VR_ARENA,#VR_ARENA+#VR_ARENA_BYTES) : V3dDeclareUncached(#VR_HEAP,#VR_HEAP+#VR_HEAP_BYTES)
+  For k=0 To #VR_HEAP_BYTES/4096-1 : PokeI(#VR_HASH+k*8,0) : Next
+  If NeonArena(#VR_ARENA,#VR_ARENA_BYTES)<>#NEON_OK Or NeonSurface(#VR_SCREEN,800,1280,3200)<>#NEON_OK Or NeonGpuExtraMap(#VR_HEAP,#VR_HEAP_BYTES)<>#NEON_OK : rc=2
+  ElseIf NeonInit()<>#NEON_OK : rc=3
+  Else
+    If DmaSetScratch((@vrDmaScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds(#VR_SCREEN,#VR_SCREEN_BYTES)=0 Or DmaInit()=0 : rc=4
+    ElseIf AnvilVkV3dWindow(#VR_HEAP,#VR_HEAP_BYTES)<>#VK_SUCCESS : rc=5
+    Else : rc=vrServe() : EndIf
+    If vrWired : GenetStop() : EndIf
+    NeonShutdown()
+  EndIf
+  vrPut(1,rc) : vrPut(15,#VR_MAGIC)
+  V3dClearUncached() : MmuDisableCachedFlushed() : V3dSetCacheOff(1)
+  ProcedureReturn #VR_REPORT
+EndProcedure

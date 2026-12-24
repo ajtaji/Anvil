@@ -1369,9 +1369,6 @@ CompilerElse
 #MMU_SOC_SLOT_HI  = 67           ; to $10_FFFF_FFFF
 #MMU_TCR_2712     = $80823518
 #MMU_RAM_DEFAULT  = $40000000    ; 1 GiB until the board passes /memory
-#MMU_ERR_NC_HIGH  = -4           ; an MmuAddNc region reaches past the
-                                 ; low GiB, where the map has no 2 MiB
-                                 ; split to make it Non-Cacheable
 CompilerEndIf
 
 ; MmuBuildTables() refusals. Negative, and distinct, because "the
@@ -1381,6 +1378,10 @@ CompilerEndIf
 #MMU_ERR_ALIGN   = -2            ; base not 4 KiB aligned
 #MMU_ERR_LOW     = -3            ; base collides with the monitor or
                                  ; the firmware spin table
+#MMU_ERR_NC_HIGH = -4            ; an MmuAddNc region covers part of a
+                                 ; block above the low GiB, where the map
+                                 ; has no 2 MiB split to make it
+                                 ; Non-Cacheable
 
 ; Where the enable sequence reads its three values from. Globals rather
 ; than parameters because the ASM block below reaches them by symbol
@@ -1498,6 +1499,7 @@ Procedure.i MmuBuildTables(base.i)
   Define l2.i
   Define l2low.i
   Define d.i
+  Define k.i
 
   If base = 0
     ProcedureReturn #MMU_ERR_NULL
@@ -1522,6 +1524,7 @@ Procedure.i MmuBuildTables(base.i)
     pa = $C0000000 + (i << 21)
     If pa < #MMU_PERIPH_BASE
       d = pa | #MMU_DRAM_ATTR
+      If mmu_BlockNc(pa) : d = pa | #MMU_ATTR_NORMAL_NC : EndIf
     Else
       d = pa | #MMU_ATTR_DEVICE
     EndIf
@@ -1565,8 +1568,18 @@ Procedure.i MmuBuildTables(base.i)
       d = l2 | #MMU_DESC_TABLE
     ElseIf i < #MMU_SPLIT_SLOT
       ; Slots 0 (when no framebuffer split), 1 and 2 - DRAM bank 0, the
-      ; inter-bank hole, and the bottom 2 GiB of bank 1.
+      ; inter-bank hole, and the bottom 2 GiB of bank 1. These are single
+      ; 1 GiB blocks: a region up here has to cover the whole of one.
       d = pa | #MMU_DRAM_ATTR
+      k = 0
+      While k < mmu_ncN
+        If mmu_ncLo[k] <= pa And mmu_ncHi[k] >= pa + $40000000
+          d = pa | #MMU_ATTR_NORMAL_NC
+        ElseIf mmu_ncHi[k] > pa And mmu_ncLo[k] < pa + $40000000
+          ProcedureReturn #MMU_ERR_NC_HIGH
+        EndIf
+        k = k + 1
+      Wend
     ElseIf i < #MMU_PCIE_SLOT_LO
       d = #MMU_DESC_FAULT
     ElseIf i <= #MMU_PCIE_SLOT_HI

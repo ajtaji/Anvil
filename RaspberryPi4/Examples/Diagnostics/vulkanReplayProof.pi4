@@ -3,6 +3,7 @@
 ; addresses in that block or handles found there. What the commands under test
 ; leave in memory goes into the report, and the script judges it on the host.
 XIncludeFile "vulkanFormatProofBody.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 XIncludeFile "vulkanReplayProofCases.pbi"             ; the list, and replayDo(number, arguments) with every call it makes
 
 #REPLAY_BLOCK = 2097152

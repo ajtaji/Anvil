@@ -183,7 +183,6 @@ EndProcedure
 ; Queue submissions retain their own completion fence and ordered semaphore
 ; operations even when the one hardware flight is stopped at a host event.
 #ANVIL_VK_MAX_QUEUED_SUBMISSIONS = 64
-#ANVIL_VK_MAX_TIMELINE_POINTS = 16
 ; Numbers of timeline semaphores a submission waits for, and those it sets when done.
 Structure AnvilVkTimelinePoints Align #PB_Structure_AlignC
   waits.i : signals.i
@@ -265,7 +264,12 @@ Procedure.i avkQueueAppend(queue.i,count.i,*commands,fence.i,opCount.i,*ops.Anvi
   Define d.i=avkQueueDev[avkQueueSlot(queue)],i.i,j.i,c.i,s.i,handle.i,signal.i,prior.i,rc.i
   Define Dim seen.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
   If avkFlightQuarantined Or avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d]) : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
-  If avkQueuedCount=#ANVIL_VK_MAX_QUEUED_SUBMISSIONS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  ; A full queue works some of it off first, unless what is next waits for the host.
+  While avkQueuedCount=#ANVIL_VK_MAX_QUEUED_SUBMISSIONS
+    avkTimelineGoOn()
+    If avkFlightQuarantined Or avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d]) : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+    If avkQueuedCount=#ANVIL_VK_MAX_QUEUED_SUBMISSIONS And (avkFlightWaitingForEvents Or (avkFlightActive=0 And avkBatchCount=0)) : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  Wend
   Define *entry.AnvilVkQueuedSubmission=@avkQueued[(avkQueueHead+avkQueuedCount) % #ANVIL_VK_MAX_QUEUED_SUBMISSIONS]
   For i=0 To count-1
     handle=PeekI(*commands+i*8) : c=avkCmdSlot(handle)

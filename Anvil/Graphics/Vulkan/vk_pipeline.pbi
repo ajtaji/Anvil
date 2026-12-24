@@ -584,7 +584,7 @@ EndProcedure
 ; ======================================================================
 Procedure.i AnvilVkBufferCreate(device.i, size.i, usage.i, sharing.i, *out)
   Define d.i
-  Define s.i
+  Define s.i, address.i
   If *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
@@ -595,8 +595,9 @@ Procedure.i AnvilVkBufferCreate(device.i, size.i, usage.i, sharing.i, *out)
   If sharing <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); there is one queue family on this device, so concurrent sharing has no second family to share with.")
   EndIf
-  If #ANVIL_VK_GENERAL = 1 : usage = usage & ~#VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : EndIf
-  If usage = 0 Or (usage & (~(#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) <> 0
+  ; Every buffer can say its address: that usage needs nothing, and may be the only one.
+  If #ANVIL_VK_GENERAL = 1 : address = usage & #VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : usage = usage & ~address : EndIf
+  If (usage = 0 And address = 0) Or (usage & (~(#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for an unsupported usage; core 1.0 defines transfer, texel, uniform, storage, index, vertex and indirect buffer usages.")
   EndIf
   s = 1

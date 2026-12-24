@@ -1258,10 +1258,12 @@ Global *avkDeviceChildGuard = 0, *avkInstanceChildGuard = 0
 Global Dim avkInstLive.a[#ANVIL_VK_MAX_INSTANCES + 1]
 Global Dim avkInstGen.i[#ANVIL_VK_MAX_INSTANCES + 1]
 Global Dim avkInstSurfaceEnabled.a[#ANVIL_VK_MAX_INSTANCES + 1]
+Global Dim avkInstExtensions.i[#ANVIL_VK_MAX_INSTANCES + 1]     ; one bit each, in the order of vk_extensions.pbi
 Global Dim avkPhysLive.a[#ANVIL_VK_MAX_PHYSICAL_DEVICES + 1]
 Global Dim avkPhysGen.i[#ANVIL_VK_MAX_PHYSICAL_DEVICES + 1]
 Global Dim avkPhysInst.i[#ANVIL_VK_MAX_PHYSICAL_DEVICES + 1]
 Global Dim avkDevLive.a[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkDevExtensions.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevGen.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevPhys.i[#ANVIL_VK_MAX_DEVICES + 1]
 Global Dim avkDevRobustBuffers.a[#ANVIL_VK_MAX_DEVICES + 1]

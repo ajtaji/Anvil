@@ -40,7 +40,7 @@ Procedure.i avkGeneralImageLimits(format.i, type.i, tiling.i, usage.i, flags.i, 
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And (f & #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
   If tiling = #VK_IMAGE_TILING_LINEAR
     ; Plain rows: to copy, to draw into, to look at. The texture unit cannot read them.
-    If #ANVIL_VK_GENERAL = 0 Or type <> #VK_IMAGE_TYPE_2D Or flags Or (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) = 0 : ProcedureReturn 0 : EndIf
+    If #ANVIL_VK_GENERAL = 0 Or type <> #VK_IMAGE_TYPE_2D Or (flags & ~(#VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | #VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | #VK_IMAGE_CREATE_ALIAS_BIT)) Or (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) = 0 : ProcedureReturn 0 : EndIf
     If usage & ~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn 0 : EndIf
     If *p : *p\maxExtent\width = #ANVIL_VK_MAX_IMAGE_EXTENT : *p\maxExtent\height = #ANVIL_VK_MAX_IMAGE_EXTENT : *p\maxExtent\depth = 1 : *p\maxArrayLayers = 1 : *p\maxMipLevels = 1 : *p\sampleCounts = 1 : *p\maxResourceSize = $80000000 : EndIf
     ProcedureReturn 1
@@ -278,9 +278,10 @@ Procedure avkGeneralBufferCopy(c.i, buffer.i, image.i, layout.i, count.i, *regio
     avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "A copy between a buffer and an image names an image that is not live, not bound or of another device.") : ProcedureReturn
   EndIf
   If upload : usage = #VK_BUFFER_USAGE_TRANSFER_SRC_BIT : EndIf
+  w\shift = avkWorkShift(info\bytes)                    ; of a texel; info\bytes is what the buffer has of it, one byte for a stencil
   For i = 0 To count - 1
     *r = *regions + i * SizeOf(VkBufferImageCopy)
-    w\mode = #ANVIL_VK_WORK_UPLOAD : w\target = image : w\source = 0 : w\buffer = buffer : w\shift = avkWorkShift(info\bytes)
+    w\mode = #ANVIL_VK_WORK_UPLOAD : w\target = image : w\source = 0 : w\buffer = buffer
     w\aspect = avkWorkAspect(avkImgFormat[img], avkU32(@*r\imageSubresource\aspectMask)) : If w\aspect = 2 : info\bytes = 1 : Else : info\bytes = 1 << w\shift : EndIf
     If upload = 0 : w\mode = #ANVIL_VK_WORK_READBACK : w\source = image : w\target = 0 : EndIf
     w\targetLevel = avkU32(@*r\imageSubresource\mipLevel) : w\sourceLevel = w\targetLevel

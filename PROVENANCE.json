@@ -1591,6 +1591,12 @@
       "Anvil/Graphics/Vulkan/vk_core_1_3.pbi": {
         "khronos-vulkan": "consulted"
       },
+      "Anvil/Graphics/Vulkan/vk_extensions.pbi": {
+        "khronos-vulkan": "consulted"
+      },
+      "RaspberryPi4/Examples/Diagnostics/vulkanRemote.pi4": {
+        "khronos-vulkan": "consulted"
+      },
       "Anvil/Graphics/Vulkan/Shader/vsc_image.pbi": {
         "mesa-24.3.4": "consulted"
       },

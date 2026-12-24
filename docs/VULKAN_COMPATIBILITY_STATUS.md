@@ -11,8 +11,12 @@ described as a conformant Vulkan implementation.
 
 Since 2026-12-24 the Pi 4 answers to every function of Vulkan 1.1, 1.2 and 1.3
 and has every feature the 1.3 specification requires of a device, so it reports
-version 1.3. The checks are Anvil's own; the Khronos conformance tests have not
-been run on this driver, and it is not a conformant implementation.
+version 1.3. Anvil's own checks cover all of it. The Khronos conformance tests run
+on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 5,052
+cases from every group of core Vulkan, 736 pass, 4,315 are about optional features
+and extensions the device does not have, and one fails: it wants 16,384 render
+passes at the same time, and there is room for 512. The whole suite has not run, so
+this is not a conformant implementation.
 
 | Version | What is there |
 | --- | --- |
@@ -23,6 +27,8 @@ been run on this driver, and it is not a conformant implementation.
 Optional features it has too: arrays of resources indexed while a shader runs,
 draw parameters, clip distances, shading by sample with the interpolation
 functions, alpha to one, triangles as lines and points, and scalar block layouts.
+Extensions that Vulkan 1.1 to 1.3 took over are there under their old names too,
+with the old names of their functions, where the device has what they are about.
 Optional features it does not have, and says so: 8-, 16- and 64-bit types,
 other subgroup operations, descriptor indexing beyond that, conversion of YCbCr
 images, protected memory, logic operations, geometry and tessellation shaders,
@@ -35,8 +41,7 @@ triangle too thin to contain the center of any pixel is left out.
 ## Pi 4 limits and formats of core Vulkan 1.0
 
 Since 2026-12-24 the device meets every required limit and every mandatory
-format of the Vulkan 1.0 specification. The checks are Anvil's own; the
-Khronos conformance tests have not been run on this driver.
+format of the Vulkan 1.0 specification, by Anvil's own checks.
 [Physical evidence](evidence/pi4-core10-limits-20261224/)
 
 ## Pi 4 graphics pipelines, render passes and blits of every kind
@@ -843,8 +848,7 @@ limit. After freeing interleaved slots and reusing them, the test recovered
 the entire 16,842,752-byte heap as a single allocation.
 [Physical capacity report](evidence/pi4-device-allocation-20261204/capacity.bin)
 
-Run `tools/run_vulkan_cts_queries.py` with `--suite allocations` and the
-transport arguments below to reproduce the 18 upstream cases. These cover
+The 18 upstream cases cover
 64-byte and 4 KiB allocations with counts 1, 10 and 100 in each of three
 allocation/free orders. The [baseline](evidence/pi4-device-allocation-20261204/baseline.qpa.gz)
 failed four cases at the old limit of 50. The [repeat run](evidence/pi4-device-allocation-20261204/allocations.qpa.gz)
@@ -922,37 +926,9 @@ the two little-endian counters at byte offsets 12 and 16. This selection
 covers reported capabilities. Rendering, shader execution, synchronization
 and the remaining CTS groups still need qualification.
 
-To repeat, build Khronos VK-GL-CTS commit
-`6b3bca439862e986409ffd76e857ada0cc7c9080` and its `deqp-vk` target.
-On an LP64 Linux host, build the query transport using Vulkan headers:
-
-```sh
-cc -std=c11 -Wall -Wextra -Werror -fPIC -shared -Wl,-Bsymbolic \
-  tools/vulkan_cts_query_transport.c -o libvulkan.so.1
-```
-
-The same transport can run eleven core buffer transfer cases from CTS 1.1.3.0
-with `--suite buffer-transfers`. The suite checks all returned bytes through
-upstream CTS, the number of fills, updates and copy regions on both endpoints,
-eleven queue submissions and fence waits, and 26 DMA operations. Use a fresh
-returning payload for the suite so its cumulative counters start at zero.
-
-Build `RaspberryPi4/Examples/Diagnostics/vulkanCtsQueries.pi4` for target
-`pi4` with `--load-addr 0x00900000 --stack-addr 0x04F00000 --entry-returns
---wants-services`. Verify the signed payload catalog. With the Pi leased,
-run the payload through `tools/board_run_leased.py` with `--tier dma --deadman 15
---expect-x0 0x06800000 --trace 06800000:64`. Start the following command
-as the board starts the payload, substituting the local paths and board IP:
-
-```sh
-python3 tools/run_vulkan_cts_queries.py --deqp /path/to/deqp-vk \
-  --transport "$PWD/libvulkan.so.1" --registry /path/to/pinned/vk.xml \
-  --board "$BOARD_IP" --out /path/to/results
-```
-
-The runner returns 0 when all cases pass, 1 when it records CTS failures,
-and 2 for a setup, transport or coverage error. Compare the counters printed
-by the runner with the board report after the payload returns.
+These sessions used a transport that sent selected functions only. It was
+replaced on December 24, 2026 by [tools/khronos](../tools/khronos/README.md),
+which sends every function of the driver and runs any case of the suite.
 
 The prerequisite for honest non-native image extents is implemented and
 silicon-proved in `docs/VULKAN_DYNAMIC_RENDER_GEOMETRY_DESIGN.md`. The public

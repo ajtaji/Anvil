@@ -793,6 +793,8 @@ all are `original` and are not listed; `--list-original` enumerates them.
 | `Anvil/Graphics/Vulkan/Shader/vsc_schedule.pbi` | consulted | mesa-24.3.4 | MIT | reference read for latencies and pairing rules; cite; no code taken |
 | `Anvil/Graphics/Vulkan/Shader/vsc_image.pbi` | consulted | mesa-24.3.4 | MIT | reference read for the texture unit's parameters; cite; no code taken |
 | `Anvil/Graphics/Vulkan/vk_core_1_3.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | vocabulary generated from the registry |
+| `Anvil/Graphics/Vulkan/vk_extensions.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | names of extensions and functions generated from the registry |
+| `RaspberryPi4/Examples/Diagnostics/vulkanRemote.pi4` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | carries out calls whose layouts come from the registry |
 | `Anvil/Graphics/Vulkan/vk_spirv.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | SPIR-V specification and the Vulkan environment appendix read for the binary layout, the opcode numbers and the enumerants; cite; no code taken |
 | `Anvil/Graphics/Vulkan/vk_older_spirv.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | the walker of the older way of drawing, moved out of `vk_spirv.pbi`; same reading, no code taken |
 | `Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | SPIR-V specification read for the module layout the hand-assembled fixtures follow; cite; no code taken |

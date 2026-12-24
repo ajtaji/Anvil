@@ -162,6 +162,7 @@ Procedure vkGetPhysicalDeviceFeatures2(physicalDevice.i, *pFeatures)
   vkGetPhysicalDeviceFeatures(physicalDevice, *pFeatures + 16) : avkAnswerChain(PeekI(*pFeatures + 8))
 EndProcedure
 Procedure vkGetPhysicalDeviceFormatProperties2(physicalDevice.i, format.i, *pFormatProperties)
+  format = format & $FFFFFFFF
   Define *more.VkFormatProperties3 = avkNext(*pFormatProperties, #VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3), *p.VkFormatProperties = *pFormatProperties + 16, info.AnvilVkFormatInfo
   vkGetPhysicalDeviceFormatProperties(physicalDevice, format, *p)
   If *more
@@ -213,14 +214,17 @@ Procedure.i vkEnumeratePhysicalDeviceGroups(instance.i, *pPhysicalDeviceGroupCou
   ProcedureReturn vkEnumeratePhysicalDevices(instance, @one, @*g\physicalDevices[0])
 EndProcedure
 Procedure vkGetDeviceGroupPeerMemoryFeatures(device.i, heapIndex.i, localDeviceIndex.i, remoteDeviceIndex.i, *pPeerMemoryFeatures)
+  heapIndex = heapIndex & $FFFFFFFF : localDeviceIndex = localDeviceIndex & $FFFFFFFF : remoteDeviceIndex = remoteDeviceIndex & $FFFFFFFF
   PokeL(*pPeerMemoryFeatures, #VK_PEER_MEMORY_FEATURE_COPY_SRC_BIT | #VK_PEER_MEMORY_FEATURE_COPY_DST_BIT | #VK_PEER_MEMORY_FEATURE_GENERIC_SRC_BIT | #VK_PEER_MEMORY_FEATURE_GENERIC_DST_BIT)
 EndProcedure
 Procedure vkGetDeviceQueue2(device.i, *pQueueInfo.VkDeviceQueueInfo2, *pQueue)
   vkGetDeviceQueue(device, avkU32(@*pQueueInfo\queueFamilyIndex), avkU32(@*pQueueInfo\queueIndex), *pQueue)
 EndProcedure
 Procedure vkTrimCommandPool(device.i, commandPool.i, flags.i)
+  flags = flags & $FFFFFFFF
 EndProcedure
 Procedure vkCmdSetDeviceMask(commandBuffer.i, deviceMask.i)
+  deviceMask = deviceMask & $FFFFFFFF
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -254,6 +258,7 @@ Procedure vkGetDeviceImageSparseMemoryRequirements(device.i, *pInfo, *pSparseMem
   PokeL(*pSparseMemoryRequirementCount, 0)
 EndProcedure
 Procedure.i vkBindBufferMemory2(device.i, bindInfoCount.i, *pBindInfos)
+  bindInfoCount = bindInfoCount & $FFFFFFFF
   Define k.i, rc.i, all.i, *b.VkBindBufferMemoryInfo
   For k = 0 To bindInfoCount - 1
     *b = *pBindInfos + k * SizeOf(VkBindBufferMemoryInfo) : rc = vkBindBufferMemory(device, *b\buffer, *b\memory, *b\memoryOffset) : If rc <> #VK_SUCCESS : all = rc : EndIf
@@ -261,6 +266,7 @@ Procedure.i vkBindBufferMemory2(device.i, bindInfoCount.i, *pBindInfos)
   ProcedureReturn all
 EndProcedure
 Procedure.i vkBindImageMemory2(device.i, bindInfoCount.i, *pBindInfos)
+  bindInfoCount = bindInfoCount & $FFFFFFFF
   Define k.i, rc.i, all.i, *b.VkBindImageMemoryInfo
   For k = 0 To bindInfoCount - 1
     *b = *pBindInfos + k * SizeOf(VkBindImageMemoryInfo) : rc = vkBindImageMemory(device, *b\image, *b\memory, *b\memoryOffset) : If rc <> #VK_SUCCESS : all = rc : EndIf
@@ -410,6 +416,7 @@ Procedure vkDestroyPrivateDataSlot(device.i, privateDataSlot.i, *pAllocator)
   avkPrivateUsed = n
 EndProcedure
 Procedure.i vkSetPrivateData(device.i, objectType.i, objectHandle.i, privateDataSlot.i, dataValue.q)
+  objectType = objectType & $FFFFFFFF
   Define k.i
   While k < avkPrivateUsed : If avkPrivate[k]\slot = privateDataSlot And avkPrivate[k]\object = objectHandle : Break : EndIf : k = k + 1 : Wend
   If k = avkPrivateUsed : If k >= #ANVIL_VK_PRIVATE_VALUES : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf : avkPrivateUsed = k + 1 : EndIf
@@ -417,6 +424,7 @@ Procedure.i vkSetPrivateData(device.i, objectType.i, objectHandle.i, privateData
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 Procedure vkGetPrivateData(device.i, objectType.i, objectHandle.i, privateDataSlot.i, *pData)
+  objectType = objectType & $FFFFFFFF
   Define k.i
   PokeQ(*pData, 0) : For k = 0 To avkPrivateUsed - 1 : If avkPrivate[k]\slot = privateDataSlot And avkPrivate[k]\object = objectHandle : PokeQ(*pData, avkPrivate[k]\value) : EndIf : Next
 EndProcedure
@@ -451,49 +459,64 @@ EndProcedure
 ;  DYNAMIC STATE
 ; ----------------------------------------------------------------------
 Procedure vkCmdSetCullMode(commandBuffer.i, cullMode.i)
+  cullMode = cullMode & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\cull), cullMode)
 EndProcedure
 Procedure vkCmdSetFrontFace(commandBuffer.i, frontFace.i)
+  frontFace = frontFace & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\front), frontFace)
 EndProcedure
 Procedure vkCmdSetPrimitiveTopology(commandBuffer.i, primitiveTopology.i)
+  primitiveTopology = primitiveTopology & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\topology), primitiveTopology)
 EndProcedure
 Procedure vkCmdSetViewportWithCount(commandBuffer.i, viewportCount.i, *pViewports)
+  viewportCount = viewportCount & $FFFFFFFF
   vkCmdSetViewport(commandBuffer, 0, viewportCount, *pViewports)
 EndProcedure
 Procedure vkCmdSetScissorWithCount(commandBuffer.i, scissorCount.i, *pScissors)
+  scissorCount = scissorCount & $FFFFFFFF
   vkCmdSetScissor(commandBuffer, 0, scissorCount, *pScissors)
 EndProcedure
 Procedure vkCmdBindVertexBuffers2(commandBuffer.i, firstBinding.i, bindingCount.i, *pBuffers, *pOffsets, *pSizes, *pStrides)
+  firstBinding = firstBinding & $FFFFFFFF : bindingCount = bindingCount & $FFFFFFFF
   avkGeneralVertexBuffers2(commandBuffer, firstBinding, bindingCount, *pBuffers, *pOffsets, *pSizes, *pStrides)
 EndProcedure
 Procedure vkCmdSetDepthTestEnable(commandBuffer.i, depthTestEnable.i)
+  depthTestEnable = depthTestEnable & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\depthTest), depthTestEnable)
 EndProcedure
 Procedure vkCmdSetDepthWriteEnable(commandBuffer.i, depthWriteEnable.i)
+  depthWriteEnable = depthWriteEnable & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\depthWrite), depthWriteEnable)
 EndProcedure
 Procedure vkCmdSetDepthCompareOp(commandBuffer.i, depthCompareOp.i)
+  depthCompareOp = depthCompareOp & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\depthCompare), depthCompareOp)
 EndProcedure
 Procedure vkCmdSetDepthBoundsTestEnable(commandBuffer.i, depthBoundsTestEnable.i)
+  depthBoundsTestEnable = depthBoundsTestEnable & $FFFFFFFF
   Define c.i
   If depthBoundsTestEnable : c = avkCmdSlot(commandBuffer) : If c : avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "The depth bounds test needs the feature depthBounds, which this device does not have.") : EndIf : EndIf
 EndProcedure
 Procedure vkCmdSetStencilTestEnable(commandBuffer.i, stencilTestEnable.i)
+  stencilTestEnable = stencilTestEnable & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\stencilTest), stencilTestEnable)
 EndProcedure
 Procedure vkCmdSetStencilOp(commandBuffer.i, faceMask.i, failOp.i, passOp.i, depthFailOp.i, compareOp.i)
+  faceMask = faceMask & $FFFFFFFF : failOp = failOp & $FFFFFFFF : passOp = passOp & $FFFFFFFF : depthFailOp = depthFailOp & $FFFFFFFF : compareOp = compareOp & $FFFFFFFF
   avkGeneralStencilOp(commandBuffer, faceMask, failOp, passOp, depthFailOp, compareOp)
 EndProcedure
 Procedure vkCmdSetRasterizerDiscardEnable(commandBuffer.i, rasterizerDiscardEnable.i)
+  rasterizerDiscardEnable = rasterizerDiscardEnable & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\discard), rasterizerDiscardEnable)
 EndProcedure
 Procedure vkCmdSetDepthBiasEnable(commandBuffer.i, depthBiasEnable.i)
+  depthBiasEnable = depthBiasEnable & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\biasOn), depthBiasEnable)
 EndProcedure
 Procedure vkCmdSetPrimitiveRestartEnable(commandBuffer.i, primitiveRestartEnable.i)
+  primitiveRestartEnable = primitiveRestartEnable & $FFFFFFFF
   avkGeneralFixed(commandBuffer, OffsetOf(AnvilVkFixed\restart), primitiveRestartEnable)
 EndProcedure
 
@@ -509,12 +532,15 @@ Procedure avkCountedDraw(commandBuffer.i, indexed.i, buffer.i, offset.i, counter
   If avkCbOpTail[c] <> before And avkOpKind[avkCbOpTail[c]] = #ANVIL_VK_OP_DRAW : avkDraw[avkCbOpTail[c]]\counter = counter : avkDraw[avkCbOpTail[c]]\counterAt = counterAt : EndIf
 EndProcedure
 Procedure vkCmdDrawIndirectCount(commandBuffer.i, buffer.i, offset.i, countBuffer.i, countBufferOffset.i, maxDrawCount.i, stride.i)
+  maxDrawCount = maxDrawCount & $FFFFFFFF : stride = stride & $FFFFFFFF
   avkCountedDraw(commandBuffer, 0, buffer, offset, countBuffer, countBufferOffset, maxDrawCount & $FFFFFFFF, stride & $FFFFFFFF)
 EndProcedure
 Procedure vkCmdDrawIndexedIndirectCount(commandBuffer.i, buffer.i, offset.i, countBuffer.i, countBufferOffset.i, maxDrawCount.i, stride.i)
+  maxDrawCount = maxDrawCount & $FFFFFFFF : stride = stride & $FFFFFFFF
   avkCountedDraw(commandBuffer, 1, buffer, offset, countBuffer, countBufferOffset, maxDrawCount & $FFFFFFFF, stride & $FFFFFFFF)
 EndProcedure
 Procedure vkCmdDispatchBase(commandBuffer.i, baseGroupX.i, baseGroupY.i, baseGroupZ.i, groupCountX.i, groupCountY.i, groupCountZ.i)
+  baseGroupX = baseGroupX & $FFFFFFFF : baseGroupY = baseGroupY & $FFFFFFFF : baseGroupZ = baseGroupZ & $FFFFFFFF : groupCountX = groupCountX & $FFFFFFFF : groupCountY = groupCountY & $FFFFFFFF : groupCountZ = groupCountZ & $FFFFFFFF
   Define c.i = avkCmdSlot(commandBuffer), before.i
   If c = 0 : ProcedureReturn : EndIf
   before = avkCbOpTail[c] : vkCmdDispatch(commandBuffer, groupCountX, groupCountY, groupCountZ)
@@ -523,6 +549,7 @@ Procedure vkCmdDispatchBase(commandBuffer.i, baseGroupX.i, baseGroupY.i, baseGro
   EndIf
 EndProcedure
 Procedure vkResetQueryPool(device.i, queryPool.i, firstQuery.i, queryCount.i)
+  firstQuery = firstQuery & $FFFFFFFF : queryCount = queryCount & $FFFFFFFF
   Define s.i = avkQuerySlot(queryPool, avkDevSlot(device)), row.i, k.i
   If avkQueryRange(s, firstQuery, queryCount) = 0 : avkFault(#ANVIL_VK_ERR_ARGS, "vkResetQueryPool was given queries the pool does not have.") : ProcedureReturn : EndIf
   row = avkInternalBase(avkQueryMemory[s]) + 16 * firstQuery : For k = 0 To queryCount - 1 : PokeI(row + k * 16, 0) : PokeI(row + k * 16 + 8, 0) : Next
@@ -542,12 +569,15 @@ Procedure vkCmdResetEvent2(commandBuffer.i, event.i, stageMask.i)
   vkCmdResetEvent(commandBuffer, event, #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
 EndProcedure
 Procedure vkCmdWaitEvents2(commandBuffer.i, eventCount.i, *pEvents, *pDependencyInfos)
+  eventCount = eventCount & $FFFFFFFF
   vkCmdWaitEvents(commandBuffer, eventCount, *pEvents, #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, 0, 0, 0, 0)
 EndProcedure
 Procedure vkCmdWriteTimestamp2(commandBuffer.i, stage.i, queryPool.i, query.i)
+  query = query & $FFFFFFFF
   vkCmdWriteTimestamp(commandBuffer, #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool, query)
 EndProcedure
 Procedure.i vkQueueSubmit2(queue.i, submitCount.i, *pSubmits, fence.i)
+  submitCount = submitCount & $FFFFFFFF
   Define k.i, j.i, *s.VkSubmitInfo2, *m.VkSemaphoreSubmitInfo, *c.VkCommandBufferSubmitInfo, old.VkSubmitInfo, times.VkTimelineSemaphoreSubmitInfo, w.i, n.i, g.i, block.i, at.i, rc.i
   If submitCount = 0 : ProcedureReturn vkQueueSubmit(queue, 0, 0, fence) : EndIf
   For k = 0 To submitCount - 1
@@ -596,3 +626,49 @@ Procedure.i vkWaitSemaphores(device.i, *pWaitInfo.VkSemaphoreWaitInfo, timeout.i
     If avkBackendTicksUs() - start >= us : ProcedureReturn #VK_TIMEOUT : EndIf
   ForEver
 EndProcedure
+
+; ----------------------------------------------------------------------
+;  EXTENSIONS OF OLD THAT ARE VULKAN NOW
+; ----------------------------------------------------------------------
+XIncludeFile "Anvil/Graphics/Vulkan/vk_extensions.pbi"
+CompilerIf #ANVIL_VK_GENERAL = 1
+; Extensions first to last, and the one of surfaces, the way the enumerating functions answer.
+Procedure.i avkListExtensions(first.i, last.i, surface.i, *count, *out)
+  Define k.i, n.i, room.i = PeekL(*count) & $FFFFFFFF, name.i, version.i, at.i, i.i
+  For k = first To last + 1
+    If k > last : name = 0 : If surface : name = avkSurfaceExtensionName() : version = #VK_KHR_SURFACE_SPEC_VERSION : EndIf
+    Else : name = 0 : If avkExtensionThere(k) : name = avkExtensionName(k) : version = PeekA(?avkExtensionVersions + k) : EndIf : EndIf
+    If name
+      If *out And n < room
+        at = *out + n * SizeOf(VkExtensionProperties)
+        For i = 0 To SizeOf(VkExtensionProperties) - 4 Step 4 : PokeL(at + i, 0) : Next
+        i = 0 : While PeekA(name + i) : PokeA(at + i, PeekA(name + i)) : i = i + 1 : Wend
+        PokeL(at + OffsetOf(VkExtensionProperties\specVersion), version)
+      EndIf
+      n = n + 1
+    EndIf
+  Next
+  If *out And n > room : PokeL(*count, room) : ProcedureReturn #VK_INCOMPLETE : EndIf
+  PokeL(*count, n) : ProcedureReturn #VK_SUCCESS
+EndProcedure
+; One bit in *bits for each name of a list that is among extensions first to last; *surface
+; counts the one of surfaces. 0 if a name is none of them.
+Procedure.i avkWantExtensions(count.i, *names, first.i, last.i, *bits, *surface)
+  Define i.i, k.i, name.i, mask.i
+  If count And *names = 0 : ProcedureReturn 0 : EndIf
+  For i = 0 To count - 1
+    name = PeekI(*names + i * 8) : k = first
+    While k <= last And avkApiNameEquals(name, avkExtensionName(k), #VK_MAX_EXTENSION_NAME_SIZE) = 0 : k = k + 1 : Wend
+    If k <= last
+      If avkExtensionThere(k) = 0 : ProcedureReturn 0 : EndIf
+      mask = mask | (1 << (k - first))
+    ElseIf *surface And avkApiNameEquals(name, avkSurfaceExtensionName(), #VK_MAX_EXTENSION_NAME_SIZE) : PokeI(*surface, 1)
+    Else : ProcedureReturn 0 : EndIf
+  Next
+  PokeI(*bits, mask) : ProcedureReturn 1
+EndProcedure
+Procedure.i avkListInstanceExtensions(*count, *out) : ProcedureReturn avkListExtensions(#ANVIL_VK_DEVICE_EXTENSIONS, #ANVIL_VK_EXTENSIONS - 1, 1, *count, *out) : EndProcedure
+Procedure.i avkListDeviceExtensions(*count, *out) : ProcedureReturn avkListExtensions(0, #ANVIL_VK_DEVICE_EXTENSIONS - 1, 0, *count, *out) : EndProcedure
+Procedure.i avkWantInstanceExtensions(count.i, *names, *bits, *surface) : ProcedureReturn avkWantExtensions(count, *names, #ANVIL_VK_DEVICE_EXTENSIONS, #ANVIL_VK_EXTENSIONS - 1, *bits, *surface) : EndProcedure
+Procedure.i avkWantDeviceExtensions(count.i, *names, *bits) : ProcedureReturn avkWantExtensions(count, *names, 0, #ANVIL_VK_DEVICE_EXTENSIONS - 1, *bits, 0) : EndProcedure
+CompilerEndIf

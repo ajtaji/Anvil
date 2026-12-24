@@ -28,12 +28,13 @@ Procedure.i avkPictureFormat(format.i, aspects.i, *mask)
 EndProcedure
 ; The level at *s as the source: layers or slices from first on.
 Procedure avkPictureSource(*p.AvkPicture, *s.AnvilVkSurface, format.i, first.i, count.i)
-  Define *b.AnvilVkBackendSampledImage = @*p\source\image
-  *b\base = *s\base + first * *s\stride : *b\layerStride = *s\stride : *b\layers = count : *b\width = *s\width : *b\height = *s\height : *b\format = format
+  Define *b.AnvilVkBackendSampledImage = @*p\source\image, info.AnvilVkFormatInfo, w.i = *s\width, h.i = *s\height
+  If avkBackendFormatInfo(format, @info) : w = w * info\blockW : h = h * info\blockH : EndIf       ; the memory is in blocks, a texture in texels
+  *b\base = *s\base + first * *s\stride : *b\layerStride = *s\stride : *b\layers = count : *b\width = w : *b\height = h : *b\format = format
   *b\tiling = #VK_IMAGE_TILING_OPTIMAL : *b\backendLayout = *s\layout : *b\oneRow = Bool(*s\pitch)
   *b\hasAddressModes = 1 : *b\addressModeU = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : *b\addressModeV = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : *b\addressModeW = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
   *b\magFilter = #VK_FILTER_LINEAR : *b\minFilter = #VK_FILTER_LINEAR
-  *p\held[0] = *s\width : *p\held[1] = *s\height : *p\most[0] = -1 : *p\most[1] = -1
+  *p\held[0] = w : *p\held[1] = h : *p\most[0] = -1 : *p\most[1] = -1
 EndProcedure
 
 Procedure.i avkPicturePipeline(d.i, *p.AvkPicture)

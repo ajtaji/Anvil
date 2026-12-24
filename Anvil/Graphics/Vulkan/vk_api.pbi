@@ -69,7 +69,11 @@ Procedure.i vkEnumerateInstanceExtensionProperties(*pLayerName, *pPropertyCount,
   If *pLayerName <> 0
     ProcedureReturn avkFault(#VK_ERROR_LAYER_NOT_PRESENT, "vkEnumerateInstanceExtensionProperties was given a layer name (VkResult -6, VK_ERROR_LAYER_NOT_PRESENT); Anvil has no layers. Pass a null pLayerName to enumerate implementation extensions.")
   EndIf
-  ProcedureReturn avkSurfaceEnumerateExtensions(*pPropertyCount, *pProperties)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    ProcedureReturn avkListInstanceExtensions(*pPropertyCount, *pProperties)
+  CompilerElse
+    ProcedureReturn avkSurfaceEnumerateExtensions(*pPropertyCount, *pProperties)
+  CompilerEndIf
 EndProcedure
 
 Procedure.i vkCreateInstance(*pCreateInfo.VkInstanceCreateInfo, *pAllocator, *pInstance)
@@ -88,6 +92,12 @@ Procedure.i vkCreateInstance(*pCreateInfo.VkInstanceCreateInfo, *pAllocator, *pI
   EndIf
   enabled = 0
   ; A name may be in the list more than once.
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define wanted.i
+    If avkWantInstanceExtensions(*pCreateInfo\enabledExtensionCount & $FFFFFFFF, *pCreateInfo\ppEnabledExtensionNames, @wanted, @enabled) = 0
+      ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateInstance was given an extension name that vkEnumerateInstanceExtensionProperties does not list; no instance was created.")
+    EndIf
+  CompilerElse
   While enabled < (*pCreateInfo\enabledExtensionCount & $FFFFFFFF)
     If *pCreateInfo\ppEnabledExtensionNames = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     name = PeekI(*pCreateInfo\ppEnabledExtensionNames + enabled * 8)
@@ -96,8 +106,12 @@ Procedure.i vkCreateInstance(*pCreateInfo.VkInstanceCreateInfo, *pAllocator, *pI
     EndIf
     enabled = enabled + 1
   Wend
+  CompilerEndIf
   rc = AnvilVkInstanceCreate(*pInstance)
   If rc = #VK_SUCCESS : avkInstSurfaceEnabled[avkInstSlot(PeekI(*pInstance))] = Bool(enabled > 0) : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If rc = #VK_SUCCESS : avkInstExtensions[avkInstSlot(PeekI(*pInstance))] = wanted : EndIf
+  CompilerEndIf
   ProcedureReturn rc
 EndProcedure
 
@@ -127,6 +141,9 @@ Procedure.i vkEnumerateDeviceExtensionProperties(physicalDevice.i, *pLayerName, 
   If *pLayerName <> 0
     ProcedureReturn avkFault(#VK_ERROR_LAYER_NOT_PRESENT, "vkEnumerateDeviceExtensionProperties was given a layer name (VkResult -6, VK_ERROR_LAYER_NOT_PRESENT); Anvil has no layers. Pass a null pLayerName to enumerate implementation extensions.")
   EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    ProcedureReturn avkListDeviceExtensions(*pPropertyCount, *pProperties)
+  CompilerEndIf
   PokeL(*pPropertyCount, 0)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -146,6 +163,7 @@ EndProcedure
 ; sparse image creation flags are accepted. The Vulkan query therefore has
 ; zero matching format-property records for every valid parameter set.
 Procedure vkGetPhysicalDeviceSparseImageFormatProperties(physicalDevice.i, format.i, type.i, samples.i, usage.i, tiling.i, *pPropertyCount, *pProperties)
+  format = format & $FFFFFFFF : type = type & $FFFFFFFF : samples = samples & $FFFFFFFF : usage = usage & $FFFFFFFF : tiling = tiling & $FFFFFFFF
   If *pPropertyCount = 0
     avkFault(#ANVIL_VK_ERR_ARGS, "vkGetPhysicalDeviceSparseImageFormatProperties needs pPropertyCount (Anvil code -20001, null output count); pass a writable count pointer.")
     ProcedureReturn
@@ -298,6 +316,7 @@ CompilerIf #ANVIL_VK_GENERAL = 0
 CompilerEndIf
 
 Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
+  format = format & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     Define more.i, how.i
     If *pFormatProperties = 0 : ProcedureReturn : EndIf
@@ -328,6 +347,7 @@ EndProcedure
 ; owners used by creation and submission; unsupported combinations return the
 ; registry's VK_ERROR_FORMAT_NOT_SUPPORTED and publish no invented capability.
 Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i, imageType.i, tiling.i, usage.i, flags.i, *pImageFormatProperties.VkImageFormatProperties)
+  format = format & $FFFFFFFF : imageType = imageType & $FFFFFFFF : tiling = tiling & $FFFFFFFF : usage = usage & $FFFFFFFF : flags = flags & $FFFFFFFF
   If *pImageFormatProperties = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkPhysSlot(physicalDevice) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetPhysicalDeviceImageFormatProperties was given a VkPhysicalDevice handle that is not live (Anvil code -20002, stale or foreign handle); the properties structure was left untouched, so do not read it.")
@@ -486,9 +506,16 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If *pCreateInfo\flags <> 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define wanted.i
+    If avkWantDeviceExtensions(*pCreateInfo\enabledExtensionCount & $FFFFFFFF, *pCreateInfo\ppEnabledExtensionNames, @wanted) = 0
+      ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateDevice was given an extension name that vkEnumerateDeviceExtensionProperties does not list; no device was created.")
+    EndIf
+  CompilerElse
   If *pCreateInfo\enabledExtensionCount <> 0
     ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateDevice was asked to enable a device extension (VkResult -7, VK_ERROR_EXTENSION_NOT_PRESENT); no device was created. Anvil implements no device extensions, so VK_KHR_swapchain in particular is not available.")
   EndIf
+  CompilerEndIf
   *features = *pCreateInfo\pEnabledFeatures
   CompilerIf #ANVIL_VK_GENERAL = 1
     Define chained.i
@@ -513,6 +540,9 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
   EndIf
   If *qi\pQueuePriorities = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   rc = AnvilVkDeviceCreate(physicalDevice, *pDevice)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If rc = #VK_SUCCESS : avkDevExtensions[avkDevSlot(PeekI(*pDevice))] = wanted : EndIf
+  CompilerEndIf
   If rc = #VK_SUCCESS And *features
     Define deviceSlot.i=avkDevSlot(PeekI(*pDevice))
     avkDevRobustBuffers[deviceSlot]=Bool(*features\robustBufferAccess<>#VK_FALSE)
@@ -532,6 +562,7 @@ Procedure vkDestroyDevice(device.i, *pAllocator)
 EndProcedure
 
 Procedure vkGetDeviceQueue(device.i, queueFamilyIndex.i, queueIndex.i, *pQueue)
+  queueFamilyIndex = queueFamilyIndex & $FFFFFFFF : queueIndex = queueIndex & $FFFFFFFF
   If *pQueue = 0
     ProcedureReturn
   EndIf
@@ -553,6 +584,7 @@ EndProcedure
 ; generation and parent have been checked, device-idle is queue-idle.
 ; ANVIL_VK_DETERMINISTIC_UNSUPPORTED
 Procedure.i vkQueueBindSparse(queue.i, bindInfoCount.i, *pBindInfo.VkBindSparseInfo, fence.i)
+  bindInfoCount = bindInfoCount & $FFFFFFFF
   If avkQueueSlot(queue)=0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE,"vkQueueBindSparse requires a live device queue.")
   EndIf
@@ -610,6 +642,7 @@ Procedure vkGetDeviceMemoryCommitment(device.i,memory.i,*pCommittedMemoryInBytes
 EndProcedure
 
 Procedure.i vkMapMemory(device.i, memory.i, offset.i, size.i, flags.i, *ppData)
+  flags = flags & $FFFFFFFF
   ProcedureReturn AnvilVkMemoryMap(device, memory, offset, size, flags, *ppData)
 EndProcedure
 
@@ -661,10 +694,12 @@ Procedure.i avkCoherentMappedRanges(device.i, memoryRangeCount.i, *pMemoryRanges
 EndProcedure
 
 Procedure.i vkFlushMappedMemoryRanges(device.i, memoryRangeCount.i, *pMemoryRanges.VkMappedMemoryRange)
+  memoryRangeCount = memoryRangeCount & $FFFFFFFF
   ProcedureReturn avkCoherentMappedRanges(device, memoryRangeCount, *pMemoryRanges)
 EndProcedure
 
 Procedure.i vkInvalidateMappedMemoryRanges(device.i, memoryRangeCount.i, *pMemoryRanges.VkMappedMemoryRange)
+  memoryRangeCount = memoryRangeCount & $FFFFFFFF
   ProcedureReturn avkCoherentMappedRanges(device, memoryRangeCount, *pMemoryRanges)
 EndProcedure
 
@@ -807,6 +842,7 @@ Procedure vkDestroyCommandPool(device.i, commandPool.i, *pAllocator)
 EndProcedure
 
 Procedure.i vkResetCommandPool(device.i, commandPool.i, flags.i)
+  flags = flags & $FFFFFFFF
   ProcedureReturn AnvilVkCommandPoolReset(device, commandPool, flags)
 EndProcedure
 
@@ -859,6 +895,7 @@ Global Dim avkCommandFreeSeen.i[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
 Global avkCommandFreeEpoch.i
 
 Procedure vkFreeCommandBuffers(device.i, commandPool.i, commandBufferCount.i, *pCommandBuffers)
+  commandBufferCount = commandBufferCount & $FFFFFFFF
   Define rc.i
   Define d.i
   Define p.i
@@ -957,6 +994,7 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
 EndProcedure
 
 Procedure vkCmdExecuteCommands(commandBuffer.i,commandBufferCount.i,*pCommandBuffers)
+  commandBufferCount = commandBufferCount & $FFFFFFFF
   avkExecuteSecondaries(commandBuffer,commandBufferCount & $FFFFFFFF,*pCommandBuffers)
 EndProcedure
 
@@ -965,6 +1003,7 @@ Procedure.i vkEndCommandBuffer(commandBuffer.i)
 EndProcedure
 
 Procedure.i vkResetCommandBuffer(commandBuffer.i, flags.i)
+  flags = flags & $FFFFFFFF
   ProcedureReturn AnvilVkCommandBufferReset(commandBuffer, flags)
 EndProcedure
 
@@ -978,6 +1017,7 @@ EndProcedure
 ;  make this API needlessly source-incompatible with Vulkan.
 ; ----------------------------------------------------------------------
 Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, dependencyFlags.i, memoryBarrierCount.i, *pMemoryBarriers, bufferMemoryBarrierCount.i, *pBufferMemoryBarriers, imageMemoryBarrierCount.i, *pImageMemoryBarriers.VkImageMemoryBarrier)
+  srcStageMask = srcStageMask & $FFFFFFFF : dstStageMask = dstStageMask & $FFFFFFFF : dependencyFlags = dependencyFlags & $FFFFFFFF : memoryBarrierCount = memoryBarrierCount & $FFFFFFFF : bufferMemoryBarrierCount = bufferMemoryBarrierCount & $FFFFFFFF : imageMemoryBarrierCount = imageMemoryBarrierCount & $FFFFFFFF
   Define c.i
   Define i.i
   Define j.i
@@ -1305,6 +1345,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
 EndProcedure
 
 Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
+  imageLayout = imageLayout & $FFFFFFFF : count = count & $FFFFFFFF
   Define c.i = avkCmdSlot(commandBuffer)
   CompilerIf #ANVIL_VK_GENERAL = 1
     If c : avkGeneralClear(c, image, *value, count, *ranges) : EndIf
@@ -1314,6 +1355,7 @@ Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *
 EndProcedure
 
 Procedure vkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
+  imageLayout = imageLayout & $FFFFFFFF : rangeCount = rangeCount & $FFFFFFFF
   Define c.i = avkCmdSlot(commandBuffer)
   CompilerIf #ANVIL_VK_GENERAL = 1
     If c : avkGeneralClear(c, image, *pColor, rangeCount, *pRanges) : EndIf
@@ -1391,6 +1433,7 @@ CompilerIf #ANVIL_VK_GENERAL = 0
 CompilerEndIf
 
 Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkBufferImageCopy)
+  dstImageLayout = dstImageLayout & $FFFFFFFF : regionCount = regionCount & $FFFFFFFF
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -1498,18 +1541,22 @@ Procedure vkDestroyQueryPool(device.i,queryPool.i,*pAllocator)
 EndProcedure
 
 Procedure vkCmdResetQueryPool(commandBuffer.i,queryPool.i,firstQuery.i,queryCount.i)
+  firstQuery = firstQuery & $FFFFFFFF : queryCount = queryCount & $FFFFFFFF
   avkRecordQuery(commandBuffer,#ANVIL_VK_OP_RESET_QUERIES,queryPool,firstQuery,queryCount,0,0,0,0)
 EndProcedure
 
 Procedure vkCmdBeginQuery(commandBuffer.i,queryPool.i,query.i,flags.i)
+  query = query & $FFFFFFFF : flags = flags & $FFFFFFFF
   avkRecordQuery(commandBuffer,#ANVIL_VK_OP_BEGIN_QUERY,queryPool,query,1,0,0,0,flags)
 EndProcedure
 
 Procedure vkCmdEndQuery(commandBuffer.i,queryPool.i,query.i)
+  query = query & $FFFFFFFF
   avkRecordQuery(commandBuffer,#ANVIL_VK_OP_END_QUERY,queryPool,query,1,0,0,0,0)
 EndProcedure
 
 Procedure vkCmdWriteTimestamp(commandBuffer.i,pipelineStage.i,queryPool.i,query.i)
+  pipelineStage = pipelineStage & $FFFFFFFF : query = query & $FFFFFFFF
   Define c.i=avkCmdSlot(commandBuffer)
   Define supported.i=#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | #VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | #VK_PIPELINE_STAGE_HOST_BIT | #VK_PIPELINE_STAGE_TRANSFER_BIT | #VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
   supported=supported | #VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | #VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | #VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | #VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | #VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
@@ -1521,10 +1568,12 @@ Procedure vkCmdWriteTimestamp(commandBuffer.i,pipelineStage.i,queryPool.i,query.
 EndProcedure
 
 Procedure vkCmdCopyQueryPoolResults(commandBuffer.i,queryPool.i,firstQuery.i,queryCount.i,dstBuffer.i,dstOffset.i,stride.i,flags.i)
+  firstQuery = firstQuery & $FFFFFFFF : queryCount = queryCount & $FFFFFFFF : flags = flags & $FFFFFFFF
   avkRecordQuery(commandBuffer,#ANVIL_VK_OP_COPY_QUERIES,queryPool,firstQuery,queryCount,dstBuffer,dstOffset,stride,flags)
 EndProcedure
 
 Procedure.i vkGetQueryPoolResults(device.i,queryPool.i,firstQuery.i,queryCount.i,dataSize.i,*pData,stride.i,flags.i)
+  firstQuery = firstQuery & $FFFFFFFF : queryCount = queryCount & $FFFFFFFF : flags = flags & $FFFFFFFF
   Define s.i=avkQuerySlot(queryPool,avkDevSlot(device)), width.i=avkQueryWidth(flags)
   Define span.i=avkQuerySpan(s,queryCount,stride,flags), row.i, dst.i=*pData, i.i, available.i, result.i=#VK_SUCCESS
   If queryCount=0 And avkQueryRange(s,firstQuery,0) : ProcedureReturn #VK_SUCCESS : EndIf
@@ -1560,7 +1609,8 @@ Procedure.i vkCreateEvent(device.i, *pCreateInfo.VkEventCreateInfo, *pAllocator,
   EndIf
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  If *pCreateInfo\flags <> 0
+  ; Vulkan 1.3 has a promise that the host leaves an event alone. This device needs none.
+  If *pCreateInfo\flags <> 0 And (#ANVIL_VK_GENERAL = 0 Or *pCreateInfo\flags <> #VK_EVENT_CREATE_DEVICE_ONLY_BIT)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateEvent was given event flags (Anvil code -20005, unsupported flags); pass zero for a host-visible event.")
   EndIf
   ProcedureReturn AnvilVkEventCreate(device, *pEvent)
@@ -1569,6 +1619,7 @@ EndProcedure
 ; Exact core-1.0 signature. The command stream retains each validated region
 ; and submits all buffer copies in recording order.
 Procedure vkCmdCopyBuffer(commandBuffer.i, srcBuffer.i, dstBuffer.i, regionCount.i, *pRegions.VkBufferCopy)
+  regionCount = regionCount & $FFFFFFFF
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -1585,6 +1636,7 @@ EndProcedure
 ; Exact core-1.0 signature; data is one uint32 repeated over a four-byte
 ; aligned transfer-destination range, with VK_WHOLE_SIZE rounding down.
 Procedure vkCmdFillBuffer(commandBuffer.i, dstBuffer.i, dstOffset.i, size.i, data.i)
+  data = data & $FFFFFFFF
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -1683,14 +1735,17 @@ Procedure.i avkRecordEvent(commandBuffer.i,kind.i,stageMask.i,count.i,*events)
 EndProcedure
 
 Procedure vkCmdSetEvent(commandBuffer.i,event.i,stageMask.i)
+  stageMask = stageMask & $FFFFFFFF
   avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_SET,stageMask & $FFFFFFFF,1,@event)
 EndProcedure
 
 Procedure vkCmdResetEvent(commandBuffer.i,event.i,stageMask.i)
+  stageMask = stageMask & $FFFFFFFF
   avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_RESET,stageMask & $FFFFFFFF,1,@event)
 EndProcedure
 
 Procedure vkCmdWaitEvents(commandBuffer.i,eventCount.i,*pEvents,srcStageMask.i,dstStageMask.i,memoryBarrierCount.i,*pMemoryBarriers,bufferMemoryBarrierCount.i,*pBufferMemoryBarriers,imageMemoryBarrierCount.i,*pImageMemoryBarriers.VkImageMemoryBarrier)
+  eventCount = eventCount & $FFFFFFFF : srcStageMask = srcStageMask & $FFFFFFFF : dstStageMask = dstStageMask & $FFFFFFFF : memoryBarrierCount = memoryBarrierCount & $FFFFFFFF : bufferMemoryBarrierCount = bufferMemoryBarrierCount & $FFFFFFFF : imageMemoryBarrierCount = imageMemoryBarrierCount & $FFFFFFFF
   Define c.i = avkCmdSlot(commandBuffer)
   CompilerIf #ANVIL_VK_GENERAL = 1
     ; Inside a pass only events of earlier commands are waited for, and those are set.
@@ -1722,6 +1777,7 @@ Procedure vkDestroyFence(device.i, fence.i, *pAllocator)
 EndProcedure
 
 Procedure.i vkResetFences(device.i, fenceCount.i, *pFences)
+  fenceCount = fenceCount & $FFFFFFFF
   ProcedureReturn AnvilVkFencesReset(device, fenceCount, *pFences)
 EndProcedure
 
@@ -1736,6 +1792,7 @@ Procedure.i vkGetFenceStatus(device.i, fence.i)
 EndProcedure
 
 Procedure.i vkWaitForFences(device.i, fenceCount.i, *pFences, waitAll.i, timeout.i)
+  fenceCount = fenceCount & $FFFFFFFF : waitAll = waitAll & $FFFFFFFF
   ProcedureReturn AnvilVkWaitForFences(device, fenceCount, *pFences, waitAll, timeout)
 EndProcedure
 
@@ -1801,10 +1858,17 @@ Procedure.i avkSubmitGroups(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fenc
 EndProcedure
 ; With timeline semaphores every group is a submission of its own.
 Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
+  submitCount = submitCount & $FFFFFFFF
   Define group.i, timed.i, last.i, rc.i
   CompilerIf #ANVIL_VK_GENERAL = 1
     If submitCount > 1 And *pSubmits
-      For group = 0 To submitCount - 1 : timed = timed | Bool(avkNext(*pSubmits + group * SizeOf(VkSubmitInfo), #VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)) : Next
+      ; Groups go one by one if numbers belong to them or their semaphores are too many for one submission.
+      Define ops.i, *one.VkSubmitInfo
+      For group = 0 To submitCount - 1
+        *one = *pSubmits + group * SizeOf(VkSubmitInfo) : ops = ops + avkU32(@*one\waitSemaphoreCount) + avkU32(@*one\signalSemaphoreCount)
+        timed = timed | Bool(avkNext(*one, #VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO))
+      Next
+      If ops > #ANVIL_VK_MAX_SEMAPHORE_OPS : timed = 1 : EndIf
     EndIf
   CompilerEndIf
   If timed = 0 : ProcedureReturn avkSubmitGroups(queue, submitCount, *pSubmits, fence) : EndIf
@@ -2010,6 +2074,7 @@ Procedure vkDestroySampler(device.i, sampler.i, *pAllocator)
 EndProcedure
 
 Procedure.i vkResetDescriptorPool(device.i, descriptorPool.i, flags.i)
+  flags = flags & $FFFFFFFF
   If flags <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkResetDescriptorPool was given flags (Anvil code -20001, invalid argument); VkDescriptorPoolResetFlags is reserved and must be zero.")
   EndIf
@@ -2022,14 +2087,17 @@ Procedure.i vkAllocateDescriptorSets(device.i, *pAllocateInfo.VkDescriptorSetAll
 EndProcedure
 
 Procedure.i vkFreeDescriptorSets(device.i, descriptorPool.i, descriptorSetCount.i, *pDescriptorSets)
+  descriptorSetCount = descriptorSetCount & $FFFFFFFF
   ProcedureReturn AnvilVkDescriptorSetsFree(device, descriptorPool, descriptorSetCount, *pDescriptorSets)
 EndProcedure
 
 Procedure vkUpdateDescriptorSets(device.i, descriptorWriteCount.i, *pDescriptorWrites.VkWriteDescriptorSet, descriptorCopyCount.i, *pDescriptorCopies)
+  descriptorWriteCount = descriptorWriteCount & $FFFFFFFF : descriptorCopyCount = descriptorCopyCount & $FFFFFFFF
   AnvilVkDescriptorSetsUpdate(device, descriptorWriteCount, *pDescriptorWrites, descriptorCopyCount, *pDescriptorCopies)
 EndProcedure
 
 Procedure vkCmdBindDescriptorSets(commandBuffer.i, pipelineBindPoint.i, layout.i, firstSet.i, descriptorSetCount.i, *pDescriptorSets, dynamicOffsetCount.i, *pDynamicOffsets)
+  pipelineBindPoint = pipelineBindPoint & $FFFFFFFF : firstSet = firstSet & $FFFFFFFF : descriptorSetCount = descriptorSetCount & $FFFFFFFF : dynamicOffsetCount = dynamicOffsetCount & $FFFFFFFF
   If *pDescriptorSets = 0
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindDescriptorSets was given a null pDescriptorSets (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
@@ -2163,6 +2231,7 @@ Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
 EndProcedure
 
 Procedure vkCmdResolveImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageResolve)
+  srcImageLayout = srcImageLayout & $FFFFFFFF : dstImageLayout = dstImageLayout & $FFFFFFFF : regionCount = regionCount & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     Define c.i = avkRecording(commandBuffer, 0)
     If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, 0, 1) : EndIf
@@ -2172,6 +2241,7 @@ Procedure vkCmdResolveImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage
 EndProcedure
 
 Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageBlit,filter.i)
+  srcImageLayout = srcImageLayout & $FFFFFFFF : dstImageLayout = dstImageLayout & $FFFFFFFF : regionCount = regionCount & $FFFFFFFF : filter = filter & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     Define c.i = avkRecording(commandBuffer, 0)
     If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, filter, 0) : EndIf
@@ -2197,6 +2267,7 @@ CompilerIf #ANVIL_VK_GENERAL = 0
 CompilerEndIf
 
 Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkImageCopy)
+  srcImageLayout = srcImageLayout & $FFFFFFFF : dstImageLayout = dstImageLayout & $FFFFFFFF : regionCount = regionCount & $FFFFFFFF
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -2219,6 +2290,7 @@ Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage
 EndProcedure
 
 Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, dstBuffer.i, regionCount.i, *pRegions.VkBufferImageCopy)
+  srcImageLayout = srcImageLayout & $FFFFFFFF : regionCount = regionCount & $FFFFFFFF
   Define c.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -2248,6 +2320,7 @@ EndProcedure
 ; The portable recorder folds an early whole clear into the load operation or
 ; appends an ordered rectangle clear when the backend advertises that path.
 Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachments.VkClearAttachment, rectCount.i, *pRects.VkClearRect)
+  attachmentCount = attachmentCount & $FFFFFFFF : rectCount = rectCount & $FFFFFFFF
   Define c.i, a.i, i.i
   c = avkCmdSlot(commandBuffer)
   If c = 0
@@ -2415,6 +2488,7 @@ Procedure.i vkGetPipelineCacheData(device.i, pipelineCache.i, *pDataSize, *pData
 EndProcedure
 
 Procedure.i vkMergePipelineCaches(device.i, dstCache.i, srcCacheCount.i, *pSrcCaches)
+  srcCacheCount = srcCacheCount & $FFFFFFFF
   ProcedureReturn AnvilVkPipelineCacheMerge(device, dstCache, srcCacheCount, *pSrcCaches)
 EndProcedure
 
@@ -2445,6 +2519,7 @@ Procedure.i avkPipelineMade(*ci, start.i, rc.i)
 EndProcedure
 
 Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount.i, *pCreateInfos.VkGraphicsPipelineCreateInfo, *pAllocator, *pPipelines)
+  createInfoCount = createInfoCount & $FFFFFFFF
   Define rc.i
   Define firstError.i
   Define i.i
@@ -2487,6 +2562,7 @@ Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount
 EndProcedure
 
 Procedure.i vkCreateComputePipelines(device.i, pipelineCache.i, createInfoCount.i, *pCreateInfos.VkComputePipelineCreateInfo, *pAllocator, *pPipelines)
+  createInfoCount = createInfoCount & $FFFFFFFF
   Define i.i, rc.i, firstError.i, slot.i
   If *pPipelines = 0 Or createInfoCount < 1 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   For i = 0 To createInfoCount - 1
@@ -2522,6 +2598,7 @@ EndProcedure
 ;  THE RENDER PASS COMMANDS. All void, exactly as the registry declares.
 ; ----------------------------------------------------------------------
 Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBeginInfo, contents.i)
+  contents = contents & $FFFFFFFF
   If *pRenderPassBegin = 0
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass was given a null VkRenderPassBeginInfo (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
@@ -2550,6 +2627,7 @@ Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBe
 EndProcedure
 
 Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)
+  pipelineBindPoint = pipelineBindPoint & $FFFFFFFF
   If pipelineBindPoint = #VK_PIPELINE_BIND_POINT_COMPUTE And (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
     AnvilVkCmdBindComputePipeline(commandBuffer, pipeline)
     ProcedureReturn
@@ -2563,6 +2641,7 @@ Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)
 EndProcedure
 
 Procedure vkCmdDispatch(commandBuffer.i, groupCountX.i, groupCountY.i, groupCountZ.i)
+  groupCountX = groupCountX & $FFFFFFFF : groupCountY = groupCountY & $FFFFFFFF : groupCountZ = groupCountZ & $FFFFFFFF
   If avkCmdSlot(commandBuffer) = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdDispatch requires a live command buffer.")
     ProcedureReturn
@@ -2654,14 +2733,17 @@ Procedure avkRecordStencilValue(commandBuffer.i,faceMask.i,state.i,value.i)
 EndProcedure
 
 Procedure vkCmdSetStencilCompareMask(commandBuffer.i,faceMask.i,compareMask.i)
+  faceMask = faceMask & $FFFFFFFF : compareMask = compareMask & $FFFFFFFF
   avkRecordStencilValue(commandBuffer,faceMask,#VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,compareMask)
 EndProcedure
 
 Procedure vkCmdSetStencilWriteMask(commandBuffer.i,faceMask.i,writeMask.i)
+  faceMask = faceMask & $FFFFFFFF : writeMask = writeMask & $FFFFFFFF
   avkRecordStencilValue(commandBuffer,faceMask,#VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,writeMask)
 EndProcedure
 
 Procedure vkCmdSetStencilReference(commandBuffer.i,faceMask.i,reference.i)
+  faceMask = faceMask & $FFFFFFFF : reference = reference & $FFFFFFFF
   avkRecordStencilValue(commandBuffer,faceMask,#VK_DYNAMIC_STATE_STENCIL_REFERENCE,reference)
 EndProcedure
 
@@ -2696,6 +2778,7 @@ Procedure vkCmdSetLineWidth(commandBuffer.i, lineWidth.f)
 EndProcedure
 
 Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *pViewports.VkViewport)
+  firstViewport = firstViewport & $FFFFFFFF : viewportCount = viewportCount & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     If firstViewport = 0 And viewportCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\viewport), *pViewports, 6) : EndIf
   CompilerElse
@@ -2704,6 +2787,7 @@ Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *p
 EndProcedure
 
 Procedure vkCmdSetScissor(commandBuffer.i, firstScissor.i, scissorCount.i, *pScissors.VkRect2D)
+  firstScissor = firstScissor & $FFFFFFFF : scissorCount = scissorCount & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     If firstScissor = 0 And scissorCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\scissor), *pScissors, 4) : EndIf
   CompilerElse
@@ -2718,6 +2802,7 @@ EndProcedure
 ; that binds its static colour buffer once and restreams position every
 ; frame depends on.
 Procedure vkCmdBindVertexBuffers(commandBuffer.i, firstBinding.i, bindingCount.i, *pBuffers, *pOffsets)
+  firstBinding = firstBinding & $FFFFFFFF : bindingCount = bindingCount & $FFFFFFFF
   Define k.i
   If *pBuffers = 0 Or *pOffsets = 0
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given a null pBuffers or pOffsets (Anvil code -20001, invalid argument); nothing was recorded.")
@@ -2741,6 +2826,7 @@ Procedure vkCmdBindVertexBuffers(commandBuffer.i, firstBinding.i, bindingCount.i
 EndProcedure
 
 Procedure vkCmdBindIndexBuffer(commandBuffer.i, buffer.i, offset.i, indexType.i)
+  indexType = indexType & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     avkGeneralIndexBuffer(commandBuffer, buffer, offset, indexType)
   CompilerElse
@@ -2749,10 +2835,12 @@ Procedure vkCmdBindIndexBuffer(commandBuffer.i, buffer.i, offset.i, indexType.i)
 EndProcedure
 
 Procedure vkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offset.i, size.i, *pValues)
+  stageFlags = stageFlags & $FFFFFFFF : offset = offset & $FFFFFFFF : size = size & $FFFFFFFF
   AnvilVkCmdPushConstants(commandBuffer, layout, stageFlags, offset, size, *pValues)
 EndProcedure
 
 Procedure vkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
+  vertexCount = vertexCount & $FFFFFFFF : instanceCount = instanceCount & $FFFFFFFF : firstVertex = firstVertex & $FFFFFFFF : firstInstance = firstInstance & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     avkGeneralDraw(commandBuffer, 0, vertexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstVertex & $FFFFFFFF, 0, firstInstance & $FFFFFFFF, 0, 0, 1, 0)
   CompilerElse
@@ -2761,6 +2849,7 @@ Procedure vkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex
 EndProcedure
 
 Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.l, firstInstance.i)
+  indexCount = indexCount & $FFFFFFFF : instanceCount = instanceCount & $FFFFFFFF : firstIndex = firstIndex & $FFFFFFFF : firstInstance = firstInstance & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     avkGeneralDraw(commandBuffer, 1, indexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstIndex & $FFFFFFFF, vertexOffset, firstInstance & $FFFFFFFF, 0, 0, 1, 0)
   CompilerElse
@@ -2785,6 +2874,7 @@ Procedure vkCmdDrawIndexedIndirect(commandBuffer.i, buffer.i, offset.q, drawCoun
 EndProcedure
 
 Procedure vkCmdNextSubpass(commandBuffer.i, contents.i)
+  contents = contents & $FFFFFFFF
   CompilerIf #ANVIL_VK_GENERAL = 1
     avkGeneralNext(commandBuffer, contents)
   CompilerElse

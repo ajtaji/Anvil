@@ -803,9 +803,8 @@ Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   If (flags & (~(#VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT | #VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT))) <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  If avkHandleLevel[id] = #VK_COMMAND_BUFFER_LEVEL_PRIMARY And (flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) <> 0
-    ProcedureReturn #ANVIL_VK_ERR_ARGS
-  EndIf
+  ; It means nothing for a primary command buffer.
+  If avkHandleLevel[id] = #VK_COMMAND_BUFFER_LEVEL_PRIMARY : flags = flags & ~#VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT : EndIf
   c=avkAcquireCommandRecord(id)
   If c=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf

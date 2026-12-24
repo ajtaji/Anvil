@@ -285,6 +285,20 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   CompilerEndIf
 EndProcedure
 
+CompilerIf #ANVIL_VK_GENERAL = 1
+; A function under the name it had in an extension: the core one, if the instance has the extension
+; or, for a device, that enabled it. have: the bits of vk_extensions.pbi that were enabled.
+Procedure.i avkDispatchOld(*pName, domain.i, have.i)
+  Define k.i = avkExtensionOf(*pName), n.i, Dim plain.a[128]
+  If k < 0 : ProcedureReturn 0 : EndIf
+  If k >= #ANVIL_VK_DEVICE_EXTENSIONS : If domain <> #AVK_QUERY_GIPA_INSTANCE Or ((have >> (k - #ANVIL_VK_DEVICE_EXTENSIONS)) & 1) = 0 : ProcedureReturn 0 : EndIf
+  ElseIf domain = #AVK_QUERY_GDPA_DEVICE : If ((have >> k) & 1) = 0 : ProcedureReturn 0 : EndIf
+  ElseIf avkExtensionThere(k) = 0 : ProcedureReturn 0 : EndIf
+  While PeekA(*pName + n + 3) : plain[n] = PeekA(*pName + n) : n = n + 1 : Wend
+  plain[n] = 0 : ProcedureReturn avkDispatchLookup(@plain[0], domain)
+EndProcedure
+CompilerEndIf
+
 Procedure.i vkGetInstanceProcAddr(instance.i, *pName)
   Define address.i
   If *pName = 0 : ProcedureReturn 0 : EndIf
@@ -294,10 +308,19 @@ Procedure.i vkGetInstanceProcAddr(instance.i, *pName)
   If avkInstSlot(instance) = 0 : ProcedureReturn 0 : EndIf
   address = avkSurfaceDispatch(instance, *pName)
   If address <> 0 : ProcedureReturn address : EndIf
-  ProcedureReturn avkDispatchLookup(*pName, #AVK_QUERY_GIPA_INSTANCE)
+  address = avkDispatchLookup(*pName, #AVK_QUERY_GIPA_INSTANCE)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If address = 0 : address = avkDispatchOld(*pName, #AVK_QUERY_GIPA_INSTANCE, avkInstExtensions[avkInstSlot(instance)]) : EndIf
+  CompilerEndIf
+  ProcedureReturn address
 EndProcedure
 
 Procedure.i vkGetDeviceProcAddr(device.i, *pName)
+  Define address.i
   If *pName = 0 Or avkDevSlot(device) = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkDispatchLookup(*pName, #AVK_QUERY_GDPA_DEVICE)
+  address = avkDispatchLookup(*pName, #AVK_QUERY_GDPA_DEVICE)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If address = 0 : address = avkDispatchOld(*pName, #AVK_QUERY_GDPA_DEVICE, avkDevExtensions[avkDevSlot(device)]) : EndIf
+  CompilerEndIf
+  ProcedureReturn address
 EndProcedure

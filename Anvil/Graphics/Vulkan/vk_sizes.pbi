@@ -30,6 +30,8 @@ CompilerEndIf
 ; to be one, whatever the program that includes it says.
 EnableFloatingPoint
 CompilerIf #ANVIL_VK_GENERAL = 1
+  #ANVIL_VK_MAX_SEMAPHORE_OPS = 64          ; waits and signals of one submission, and
+  #ANVIL_VK_MAX_TIMELINE_POINTS = 64        ; as many again of timeline semaphores, each way
   #ANVIL_VK_RECORD_OPS = 4096
   #ANVIL_VK_MAX_OPS = 16384
   #ANVIL_VK_MAX_DRAW_STATES = 10240         ; different states of recorded draws
@@ -61,6 +63,8 @@ CompilerIf #ANVIL_VK_GENERAL = 1
   #ANVIL_VK_GENERAL_SETS = 4096
   #ANVIL_VK_MAX_DESCRIPTORS = 32768         ; of all sets together
 CompilerElse
+  #ANVIL_VK_MAX_SEMAPHORE_OPS = 16
+  #ANVIL_VK_MAX_TIMELINE_POINTS = 16
   #ANVIL_VK_RECORD_OPS = #ANVIL_VK_HEAVY_OPS
   #ANVIL_VK_MAX_OPS = #ANVIL_VK_HEAVY_OPS
   #ANVIL_VK_MAX_DRAW_STATES = 512
