@@ -7,6 +7,7 @@
 import base64
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -36,7 +37,7 @@ def data(path):
         s = add(b''.join(struct.pack('<IIQ', i, j * 4, 4) for j, i in enumerate(spec)) + struct.pack('<%dI' % len(spec), *spec.values()))
         buffers, push = parts(name); p = add(push); rows = []
         for st, bi, e, x in buffers:
-            rows += [st, bi, e, len(x), add(x) if any(x) else 0xFFFFFFFF]
+            rows += [st, bi, e, len(x), add(x) if any(x) else 0xFFFFFFFF, int(bool(re.search(r'binding=%d\) uniform ' % bi, c['source'])))]
         table.append([m, len(MODULES[name]), s, len(spec), *c['groups'], p, len(push), len(buffers), add(struct.pack('<%dI' % len(rows), *rows)), 0, 0, 0, 0, 0])
     lines = lambda v: '\n'.join('  Data.l ' + ','.join('$%08X' % x for x in v[k:k + 16]) for k in range(0, len(v), 16))
     Path(path).write_text('; Written by vulkanShaderCompilerProofCheck.py.\nDataSection\nvscCases:\n%s\nvscCaseWords:\n%s\nEndDataSection\n'

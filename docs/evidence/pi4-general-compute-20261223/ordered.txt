@@ -1,0 +1,10 @@
+step by step, drawn image: 4096 texels exact
+step by step, its copy: 4096 texels exact
+step by step, its half-size copy: 1024 texels exact
+one command buffer, drawn image: 4096 texels exact
+one command buffer, its copy: 4096 texels exact
+one command buffer, its half-size copy: 1024 texels exact
+two command buffers, drawn image: 4096 texels exact
+two command buffers, its copy: 4096 texels exact
+two command buffers, its half-size copy: 1024 texels exact
+Pi 4 Vulkan ordered commands PASS

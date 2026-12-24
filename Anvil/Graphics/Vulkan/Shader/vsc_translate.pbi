@@ -357,22 +357,24 @@ Procedure.i vscBufWord(*p.VscId,kind.i,q.i)
   ProcedureReturn v
 EndProcedure
 ; Base and offset of words words at byte at behind *p, inside the buffer.
-Procedure vscAddress(*p.VscId,at.i,words.i)
+Procedure vscAddress(*p.VscId,at.i,words.i,store.i)
   Protected off.i=*p\c+at,bytes.i=words*4,limit.i
   Select *p\a
     Case #VSC_SPACE_SHARED                                   ; one copy a running workgroup
       vscBase=vsc2(#VSC_IADD,vscUnif(#VSC_U_SHARED,0,0),vsc2(#VSC_IMUL,vscBuiltin(#VSC_BUILTIN_GROUPSLOT,0),vscC(vscSharedBytes)))
-      vscOffset=vscC(off)
-    Case #VSC_SPACE_PUSH : vscBase=vscUnif(#VSC_U_PUSHADDR,0,0) : vscOffset=vscC(off)
+      vscOffset=vscC(off) : limit=vscSharedBytes
+    Case #VSC_SPACE_PUSH : vscBase=vscUnif(#VSC_U_PUSHADDR,0,0) : vscOffset=vscC(off) : limit=256
     Default
-      If *p\d=0 : vscBase=vscBufWord(*p,#VSC_U_BUFAT,(off&$FFFFFF)|(bytes<<24)) : vscOffset=vscC(0) : ProcedureReturn : EndIf
-      vscBase=vscBufWord(*p,#VSC_U_BUFADDR,0) : vscOffset=vscC(off)
-      limit=vscBufWord(*p,#VSC_U_BUFLIMIT,(off&(*p\h-1))|(bytes<<8)|(*p\h<<16))
+      If *p\d=0 : vscBase=vscBufWord(*p,#VSC_U_BUFAT,(off&$FFFFFF)|(bytes<<24)|(-store<<31)) : vscOffset=vscC(0) : ProcedureReturn : EndIf
+      vscBase=vscBufWord(*p,#VSC_U_BUFADDR,0) : vscOffset=vsc2(#VSC_IADD,*p\d,vscC(off))
+      ; An access stays in one 16-byte piece, so with its first word inside the
+      ; buffer all of it is inside the buffer's memory. Else it reads zeros, or is lost.
+      vscOffset=vscSel(vsc2(#VSC_ULT,vscOffset,vscBufWord(*p,#VSC_U_BUFEND,0)),vscOffset,vscBufWord(*p,#VSC_U_BUFOUT,store))
+      ProcedureReturn
   EndSelect
   If *p\d=0 : ProcedureReturn : EndIf
-  vscOffset=vsc2(#VSC_IADD,*p\d,vscOffset)
-  If *p\a=#VSC_SPACE_PUSH : limit=vscC(((256-bytes)&~(*p\h-1))|(off&(*p\h-1))) : EndIf
-  If limit<>0 : vscOffset=vsc2(#VSC_UMIN,vscOffset,limit) : EndIf
+  ; Memory of the program's own: a computed offset stays inside.
+  vscOffset=vsc2(#VSC_UMIN,vsc2(#VSC_IADD,*p\d,vscOffset),vscC(((limit-bytes)&~(*p\h-1))|(off&(*p\h-1))))
 EndProcedure
 ; How many of the n scalars at list go in one access that stays in 16 bytes.
 Procedure.i vscRun(*p.VscId,list.i,n.i)
@@ -405,7 +407,7 @@ Procedure.i vscLoad(*p.VscId,typ.i)
       If *p\a=#VSC_SPACE_PUSH Or *p\a=#VSC_SPACE_UNIFORM : flags=#VSC_MEM_READONLY : EndIf
       While k<n And vscErr=0
         w=vscRun(*p,list+k,n-k)
-        vscAddress(*p,vscP(list+k),w)
+        vscAddress(*p,vscP(list+k),w,0)
         i=vscEmit(#VSC_LOAD,2,vscOffset,vscBase,0,flags,w,0)
         For j=0 To w-1 : vscPSet(out+k+j,vscEmit(#VSC_RES,1,i,0,0,j,0,0)) : Next
         k=k+w
@@ -430,7 +432,7 @@ Procedure vscStore(*p.VscId,typ.i,at.i)
       EndIf
       While k<n And vscErr=0
         w=vscRun(*p,list+k,n-k)
-        vscAddress(*p,vscP(list+k),w)
+        vscAddress(*p,vscP(list+k),w,1)
         i=vscRaw(#VSC_STORE,2+w,0,w,0) : If i=0 : ProcedureReturn : EndIf
         *d=vscInsAt(i) : vscPSet(*d\o,vscOffset) : vscPSet(*d\o+1,vscBase)
         For j=0 To w-1 : vscPSet(*d\o+2+j,vscP(at+k+j)) : Next
@@ -469,7 +471,7 @@ Procedure.i vscAtomic(op.i,at.i)                ; at: the word of the instructio
   EndSelect
   If data=0 : data=vscV(at+6,0) : EndIf
   If *p\a<>#VSC_SPACE_STORAGE And *p\a<>#VSC_SPACE_SHARED : vscFail(#VSC_ERR_UNSUPPORTED,op,"the shader has an atomic operation outside buffers and shared memory") : ProcedureReturn 0 : EndIf
-  vscAddress(*p,0,1)
+  vscAddress(*p,0,1,1)
   i=vscRaw(#VSC_ATOM,3+Bool(other<>0),kind,0,0) : If i=0 : ProcedureReturn 0 : EndIf
   *d=vscInsAt(i) : vscPSet(*d\o,vscOffset) : vscPSet(*d\o+1,vscBase) : vscPSet(*d\o+2,data)
   If other<>0 : vscPSet(*d\o+3,other) : EndIf       ; the value to compare with
@@ -803,7 +805,7 @@ Procedure vscBody()
       Case 12
         If vscW(at+3)<>vscGlsl Or vscGlsl=0 : vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+3),"the shader calls a function set this compiler does not have") : ProcedureReturn : EndIf
         *t=vscTypeOf(vscW(at+1)) : vscSetValue(vscW(at+2),vscW(at+1),vscGlslCall(vscW(at+4),at+5,words-5,vscW(at+1)),*t\a)
-      Case 224 : vscEmit(#VSC_BARRIER,0,0,0,0,vscConstWord(vscW(at+1)),0,0)
+      Case 224 : vscBarriers=1 : vscEmit(#VSC_BARRIER,0,0,0,0,vscConstWord(vscW(at+1)),0,0)
       Case 225 : vscEmit(#VSC_MEMWAIT,0,0,0,0,0,0,0)
       Case 227                                              ; atomic load and store
         *p=vscPointer(at+3) : If vscErr=0 : vscSetValue(vscW(at+2),vscW(at+1),vscLoad(*p,vscW(at+1)),1) : EndIf

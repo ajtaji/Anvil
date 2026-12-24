@@ -50,7 +50,6 @@ Procedure.i dlSeedPipeline(device.i, renderPass.i, slot.i, bindingCount.i, strid
   avkPipeBindStride[base + 0] = stride0
   avkPipeBindStride[base + 1] = stride1
   avkPipeSetCount[slot] = 0
-  avkPipeBindingCount[slot] = 0
   avkPipeUsesPush[slot] = 0
   avkPipeUsesUniform[slot] = 0
   avkPipeUsesSample[slot] = 0

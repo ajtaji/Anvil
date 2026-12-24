@@ -27,10 +27,10 @@ Procedure avkBatchDescriptorRefs(descriptorSet.i,delta.i)
   If ds
     avkDsInFlight[ds]=avkDsInFlight[ds]+delta
     For b=0 To avkDsCount[ds]-1
-      idx=ds*#ANVIL_VK_MAX_SET_BINDINGS+b
-      avkBatchBufferRefs(avkDsBuf[idx],delta)
-      avkBatchViewRefs(avkDsView[idx],delta)
-      samp=avkSamplerSlot(avkDsSampler[idx])
+      idx=avkDsFirst[ds]+b
+      avkBatchBufferRefs(avkDescBuf[idx],delta)
+      avkBatchViewRefs(avkDescView[idx],delta)
+      samp=avkSamplerSlot(avkDescSampler[idx])
       If samp : avkSampInFlight[samp]=avkSampInFlight[samp]+delta : EndIf
     Next
   EndIf
@@ -66,6 +66,7 @@ Procedure avkBatchMemberRefs(c.i, delta.i)
     Next
     draw=avkRecordedDraw[draw]\next
   Wend
+  avkComputeFlightRefs(c,delta)
   op=avkCbOpHead[c]
   While op
     If avkOpKind[op]=#ANVIL_VK_OP_DRAW_PASS Or avkOpKind[op]=#ANVIL_VK_OP_RENDER_CLEAR
@@ -80,11 +81,6 @@ Procedure avkBatchMemberRefs(c.i, delta.i)
         avkBatchViewRefs(avkFbViewHandle[fb],delta)
         avkBatchViewRefs(avkFbDepthView[fb],delta)
       EndIf
-    ElseIf avkOpKind[op]=#ANVIL_VK_OP_DISPATCH
-      Define computePipe.i=avkPipeSlot(avkDispatch[op]\pipeline)
-      If computePipe : avkPipeInFlight[computePipe]=avkPipeInFlight[computePipe]+delta : EndIf
-      avkBatchDescriptorRefs(avkDispatch[op]\descriptorSet,delta)
-      avkBatchBufferRefs(avkDispatch[op]\indirect,delta)
     EndIf
     op=avkOpNext[op]
   Wend

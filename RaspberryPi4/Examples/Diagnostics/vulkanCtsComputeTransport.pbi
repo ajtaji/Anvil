@@ -94,7 +94,7 @@ Procedure.i cqComputeRequest(op.i, token.i, req.i, reply.i)
       rc=vkCreateShaderModule(token,@shader,0,@obj) : bytes=8
       PokeL(#CQ_REPORT+88,PeekL(#CQ_REPORT+88)+1)
       If rc<>#VK_SUCCESS
-        PokeL(#CQ_REPORT+108,avkComputeLastOpcode) : PokeL(#CQ_REPORT+112,avkComputeLastPos)
+        PokeL(#CQ_REPORT+108,vscErrOp) : PokeL(#CQ_REPORT+112,vscErrId)
       EndIf
     Case 32 : vkDestroyShaderModule(token,PeekI(data),0)
     Case 33

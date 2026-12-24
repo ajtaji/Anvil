@@ -92,7 +92,7 @@ Global Dim probeRecords.AnvilVkBackendDraw[#ANVIL_VK_MAX_RECORDED_DRAWS]''')
   ; Same executable command buffer and unsignalled fence must be retryable.
   sampleReport[4]=vkQueueSubmit(queue,1,@submit,fence)
  EndIf''')
-    s = sample.replace_once(s, ' sampleReport[5]=vkWaitForFences(device,1,@fence,1,250000000)', r'''
+    s = sample.replace_once(s, ' sampleReport[5]=vkWaitForFences(device,1,@fence,1,-1)', r'''
  If listMode=0 And samplePhase=0
   ; Whole-array limits and hostile metadata are checked without dispatch.
   For n=0 To #ANVIL_VK_MAX_RECORDED_DRAWS-1 : probeRecords[n]=avkFlightDraw[0] : Next

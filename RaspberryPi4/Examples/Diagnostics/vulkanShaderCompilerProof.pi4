@@ -1,116 +1,133 @@
-; The shader compiler on the board: every shader of tools/vulkan_shader_cases.py
-; is compiled here, run on the graphics processor through the compute unit, and
-; its buffers are returned as they are. vulkanShaderCompilerProofCheck.py writes
-; the include with the modules and first buffer contents, and judges the results
-; with the SPIR-V reference interpreter.
+; Whole compute shaders through the public Vulkan interface: every shader of
+; tools/vulkan_shader_cases.py becomes a pipeline on the board, runs between two
+; copies in one command buffer, and its buffers are returned as they are.
+; vulkanShaderCompilerProofCheck.py writes the include with the modules and
+; first buffer contents, and judges the results with the SPIR-V reference
+; interpreter. Odd shaders get dynamic buffers, every third an indirect dispatch.
 XIncludeFile "vulkanFormatProofBody.pbi"
-XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ir.pbi"
-XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_module.pbi"
-XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_math.pbi"
-XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_translate.pbi"
-XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ssa.pbi"
-XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi"
 XIncludeFile "vulkanShaderCompilerProofCases.pbi"
 
 #CASE_WORDS = 16
-#BUFFER_WORDS = 5
+#BUFFER_WORDS = 6
 #GPU_BYTES = 8388608
-Global Dim arena.q[1048578]
-Global gpuBuffer.i,gpuBase.i,gpuTop.i,zeroPage.i
-Global Dim bufferAt.i[16]
-Global Dim bufferBytes.i[16]
-Global bufferTable.i,bufferCount.i,pushAt.i,pushBytes.i,sharedAt.i,scratchAt.i
-Global Dim groups.i[3]
+#GUARD = $5EA51DE5
+Global gpuBuffer.i,gpuBase.i,gpuTop.i
 
+; Room in the buffer, between two guard words.
 Procedure.i place(bytes.i)
-  Protected at.i=gpuTop,k.i
-  gpuTop=gpuTop+((bytes+255) & ~255)
-  For k=0 To bytes-4 Step 4 : PokeL(at+k,0) : Next
+  Protected at.i=gpuTop+256
+  gpuTop=at+((bytes+255) & ~255)
+  PokeL(gpuBase+at-4,#GUARD) : PokeL(gpuBase+at+((bytes+3) & ~3),#GUARD)
   ProcedureReturn at
 EndProcedure
 
-; One word of the recipe.
-Procedure.i uniformWord(kind.i,p.i,q.i)
-  Protected *r.VscRes,k.i,at.i,size.i,n.i,align.i
-  Select kind
-    Case #VSC_U_CONST : ProcedureReturn p
-    Case #VSC_U_PUSH : ProcedureReturn PeekL(pushAt+p)
-    Case #VSC_U_PUSHADDR : ProcedureReturn pushAt
-    Case #VSC_U_SHARED : ProcedureReturn sharedAt
-    Case #VSC_U_NUMGROUPS : ProcedureReturn groups[p]
-    Case #VSC_U_SCRATCH : ProcedureReturn scratchAt
-  EndSelect
-  *r=vscRes+(p & $FFFF)*SizeOf(VscRes)
-  For k=0 To bufferCount-1
-    n=bufferTable+k*#BUFFER_WORDS*4
-    If PeekL(n)=*r\set And PeekL(n+4)=*r\binding And PeekL(n+8)=(p>>16) : at=bufferAt[k] : size=bufferBytes[k] : EndIf
-  Next
-  Select kind
-    Case #VSC_U_BUFADDR : ProcedureReturn at
-    Case #VSC_U_BUFSIZE : ProcedureReturn size
-    Case #VSC_U_BUFAT
-      If (q & $FFFFFF)+((q>>24) & 255)<=size : ProcedureReturn at+(q & $FFFFFF) : EndIf
-      ProcedureReturn zeroPage
-    Case #VSC_U_BUFLIMIT
-      align=q>>16 : n=size-((q>>8) & 255)-(q & 255) : If n<0 : n=0 : EndIf
-      ProcedureReturn (n/align)*align+(q & 255)
-  EndSelect
-  vfpFail(700,kind) : ProcedureReturn 0
+Procedure barrier(before.i,after.i,srcAccess.i,dstAccess.i)
+  Protected mb.VkMemoryBarrier
+  mb\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER : mb\srcAccessMask=srcAccess : mb\dstAccessMask=dstAccess
+  vkCmdPipelineBarrier(vfpCmd,before,after,0,1,@mb,0,0,0,0)
 EndProcedure
 
 Procedure.i runCase(k.i)
-  Protected table.i=?vscCases+4+k*#CASE_WORDS*4,blob.i=?vscCaseWords,code.i,uniforms.i,i.i,j.i,at.i,n.i,t.i,bytes.i,first.i,rc.i
-  Protected plan.AnvilVkV3dCsdPlan,result.AnvilVkV3dCsdResult,*u.VsvUniform,spent.i
-  gpuTop=(gpuBase+4095) & ~4095 : zeroPage=place(4096)
-  vscSpecCount=PeekL(table+12) : vscSpecMap=blob+PeekL(table+8)*4 : vscSpecData=vscSpecMap+vscSpecCount*16 : vscSpecBytes=vscSpecCount*4
-  For i=0 To 2 : groups[i]=PeekL(table+16+i*4) : Next
-  t=V3dTicks()
-  AnvilVscCompile(blob+PeekL(table)*4,PeekL(table+4),#VSC_STAGE_COMPUTE,"main")
-  code=place(262144) : bytes=0
-  If vscErr=0 : bytes=AnvilVscGenerate(code,262144) : EndIf
-  spent=(V3dTicks()-t)*1000000/V3dCounterHz()
-  If bytes=0 : vfpStore(k,vscErr,spent,vscErrOp,vscErrId,gpuBase,0,V3dQpuError()) : ProcedureReturn 0 : EndIf
-  pushBytes=PeekL(table+32) : pushAt=place(256)
-  For i=0 To pushBytes-4 Step 4 : PokeL(pushAt+i,PeekL(blob+PeekL(table+28)*4+i)) : Next
-  sharedAt=place(vscSharedBytes*1024+16) : scratchAt=place(vsvSlots*64*32+16)
-  bufferCount=PeekL(table+36) : bufferTable=blob+PeekL(table+40)*4 : first=gpuTop
-  For i=0 To bufferCount-1
-    n=bufferTable+i*#BUFFER_WORDS*4 : bufferBytes[i]=PeekL(n+12) : bufferAt[i]=place(bufferBytes[i]+64)
-    If PeekL(n+16)>=0
-      For j=0 To bufferBytes[i]-4 Step 4 : PokeL(bufferAt[i]+j,PeekL(blob+PeekL(n+16)*4+j)) : Next
+  Protected table.i=?vscCases+4+k*#CASE_WORDS*4,blob.i=?vscCaseWords,rows.i=blob+PeekL(table+40)*4,count.i=PeekL(table+36)
+  Protected i.i,j.i,n.i,s.i,rc.i,t.i,spent.i,ran.i,sets.i,kind.i,dynamics.i,pushBytes.i=PeekL(table+32),args.i
+  Protected sm.VkShaderModuleCreateInfo,cp.VkComputePipelineCreateInfo,spec.VkSpecializationInfo,pl.VkPipelineLayoutCreateInfo,range.VkPushConstantRange
+  Protected dsl.VkDescriptorSetLayoutCreateInfo,pci.VkDescriptorPoolCreateInfo,ai.VkDescriptorSetAllocateInfo,info.VkDescriptorBufferInfo,w.VkWriteDescriptorSet,copy.VkBufferCopy
+  Protected shader.i,layout.i,pipeline.i,pool.i
+  Protected Dim binding.VkDescriptorSetLayoutBinding[8], Dim setLayout.i[4], Dim set.i[4], Dim size.VkDescriptorPoolSize[4]
+  Protected Dim at.i[16], Dim from.i[16], Dim back.i[16], Dim dynamic.l[16]
+  sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=blob+PeekL(table)*4 : sm\codeSize=PeekL(table+4)
+  rc=vkCreateShaderModule(vfpDev,@sm,0,@shader) : If rc : ProcedureReturn vfpFail(100+k,rc) : EndIf
+  ; the interface: a set layout for every set up to the last one used
+  For i=0 To count-1 : If PeekL(rows+i*#BUFFER_WORDS*4)>=sets : sets=PeekL(rows+i*#BUFFER_WORDS*4)+1 : EndIf : Next
+  dsl\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : dsl\pBindings=@binding[0]
+  For s=0 To sets-1
+    n=0
+    For i=0 To count-1
+      j=rows+i*#BUFFER_WORDS*4
+      If PeekL(j)<>s : Continue : EndIf
+      If PeekL(j+8) : binding[n-1]\descriptorCount=PeekL(j+8)+1 : Continue : EndIf
+      kind=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : If PeekL(j+20) : kind=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : EndIf
+      If k & 1 : kind=kind+2 : EndIf                              ; its dynamic form
+      binding[n]\binding=PeekL(j+4) : binding[n]\descriptorType=kind : binding[n]\descriptorCount=1 : binding[n]\stageFlags=#VK_SHADER_STAGE_COMPUTE_BIT
+      binding[n]\pImmutableSamplers=0 : n=n+1
+    Next
+    dsl\bindingCount=n
+    rc=vkCreateDescriptorSetLayout(vfpDev,@dsl,0,@setLayout[s]) : If rc : ProcedureReturn vfpFail(150+k,rc) : EndIf
+  Next
+  pl\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : pl\setLayoutCount=sets : pl\pSetLayouts=@setLayout[0]
+  If pushBytes
+    range\stageFlags=#VK_SHADER_STAGE_COMPUTE_BIT : range\size=pushBytes : pl\pushConstantRangeCount=1 : pl\pPushConstantRanges=@range
+  EndIf
+  rc=vkCreatePipelineLayout(vfpDev,@pl,0,@layout) : If rc : ProcedureReturn vfpFail(200+k,rc) : EndIf
+  spec\mapEntryCount=PeekL(table+12) : spec\pMapEntries=blob+PeekL(table+8)*4
+  spec\pData=spec\pMapEntries+spec\mapEntryCount*16 : spec\dataSize=spec\mapEntryCount*4
+  cp\sType=#VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO : cp\layout=layout
+  cp\stage\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : cp\stage\stage=#VK_SHADER_STAGE_COMPUTE_BIT
+  cp\stage\module=shader : cp\stage\pName="main" : If spec\mapEntryCount : cp\stage\pSpecializationInfo=@spec : EndIf
+  t=V3dTicks() : rc=vkCreateComputePipelines(vfpDev,0,1,@cp,0,@pipeline) : spent=(V3dTicks()-t)*1000000/V3dCounterHz()
+  If rc : vfpStore(k,rc,spent,vscErrOp,vscErrId,gpuBase,0,V3dQpuError()) : ProcedureReturn 0 : EndIf
+  vkDestroyShaderModule(vfpDev,shader,0)
+  ; the buffers: their first contents, the place the shader sees, a copy to read
+  gpuTop=0
+  For i=0 To count-1
+    j=rows+i*#BUFFER_WORDS*4 : n=PeekL(j+12) : from[i]=place(n) : at[i]=place(n) : back[i]=place(n)
+    For t=0 To n-4 Step 4 : PokeL(gpuBase+at[i]+t,$BADBAD00) : PokeL(gpuBase+back[i]+t,$BADBAD01) : Next
+    If PeekL(j+16)=-1
+      For t=0 To n-4 Step 4 : PokeL(gpuBase+from[i]+t,0) : Next
+    Else
+      For t=0 To n-4 Step 4 : PokeL(gpuBase+from[i]+t,PeekL(blob+PeekL(j+16)*4+t)) : Next
     EndIf
   Next
-  uniforms=place(vsvUniCount*4+64)
-  For i=0 To vsvUniCount-1
-    *u=vsvUni+i*SizeOf(VsvUniform) : PokeL(uniforms+i*4,uniformWord(*u\kind,*u\p,*u\q))
+  args=place(16) : If gpuTop>#GPU_BYTES-256 : ProcedureReturn vfpFail(250+k,gpuTop) : EndIf
+  For i=0 To 2 : PokeL(gpuBase+args+i*4,PeekL(table+16+i*4)) : Next
+  For i=0 To 3
+    size[i]\type=PeekL(?poolTypes+i*4) : size[i]\descriptorCount=16
   Next
-  If gpuTop>gpuBase+#GPU_BYTES : ProcedureReturn vfpFail(710+k,0) : EndIf
-  plan\codeBase=code : plan\codeBytes=bytes : plan\codeFlags=#V3D_CSD_CFG5_PROPAGATE_NANS
-  plan\uniformBase=uniforms : plan\uniformBytes=vsvUniCount*4
-  plan\inputBase=pushAt : plan\inputBytes=first-pushAt
-  plan\outputBase=first : plan\outputBytes=uniforms-first : plan\outputWrittenBytes=uniforms-first
-  plan\groupsX=groups[0] : plan\groupsY=groups[1] : plan\groupsZ=groups[2]
-  plan\workgroupSize=vscLocal[0]*vscLocal[1]*vscLocal[2] : plan\workgroupsPerSupergroup=1 : plan\timeoutUs=2000000
-  rc=AnvilVkV3dCsdConfigure(@plan,@result) : If rc<>#V3D_OK : ProcedureReturn vfpFail(740+k,rc) : EndIf
-  t=V3dTicks()
-  rc=AnvilVkV3dCsdSubmit(@result) : If rc<>#V3D_OK : ProcedureReturn vfpFail(770+k,result\native) : EndIf
-  t=(V3dTicks()-t)*1000000/V3dCounterHz()
-  For i=0 To bufferCount-1
-    vfpStore(k,0,spent,t,i,bufferAt[i],bufferBytes[i],vsvRegisters | ((bytes/8)<<8) | (vsvSlots<<24))
+  pci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pci\maxSets=4 : pci\poolSizeCount=4 : pci\pPoolSizes=@size[0]
+  rc=vkCreateDescriptorPool(vfpDev,@pci,0,@pool) : If rc : ProcedureReturn vfpFail(300+k,rc) : EndIf
+  ai\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : ai\descriptorPool=pool : ai\descriptorSetCount=sets : ai\pSetLayouts=@setLayout[0]
+  rc=vkAllocateDescriptorSets(vfpDev,@ai,@set[0]) : If rc : ProcedureReturn vfpFail(350+k,rc) : EndIf
+  For i=0 To count-1
+    j=rows+i*#BUFFER_WORDS*4
+    kind=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : If PeekL(j+20) : kind=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : EndIf
+    info\buffer=gpuBuffer : info\offset=at[i] : info\range=PeekL(j+12)
+    If k & 1 : kind=kind+2 : info\offset=at[i]-256 : dynamic[dynamics]=256 : dynamics=dynamics+1 : EndIf
+    w\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : w\dstSet=set[PeekL(j)] : w\dstBinding=PeekL(j+4) : w\dstArrayElement=PeekL(j+8)
+    w\descriptorCount=1 : w\descriptorType=kind : w\pBufferInfo=@info
+    vkUpdateDescriptorSets(vfpDev,1,@w,0,0)
   Next
+  ; one command buffer: contents in, dispatch, contents out
+  If vfpBegin()<>0 : ProcedureReturn vfpFail(400+k,0) : EndIf
+  For i=0 To count-1
+    copy\srcOffset=from[i] : copy\dstOffset=at[i] : copy\size=PeekL(rows+i*#BUFFER_WORDS*4+12) : vkCmdCopyBuffer(vfpCmd,gpuBuffer,gpuBuffer,1,@copy)
+  Next
+  barrier(#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_ACCESS_TRANSFER_WRITE_BIT,#VK_ACCESS_SHADER_READ_BIT | #VK_ACCESS_SHADER_WRITE_BIT)
+  vkCmdBindPipeline(vfpCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
+  vkCmdBindDescriptorSets(vfpCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,sets,@set[0],dynamics,@dynamic[0])
+  If pushBytes : vkCmdPushConstants(vfpCmd,layout,#VK_SHADER_STAGE_COMPUTE_BIT,0,pushBytes,blob+PeekL(table+28)*4) : EndIf
+  If k % 3=2 : vkCmdDispatchIndirect(vfpCmd,gpuBuffer,args) : Else : vkCmdDispatch(vfpCmd,PeekL(table+16),PeekL(table+20),PeekL(table+24)) : EndIf
+  barrier(#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_ACCESS_SHADER_WRITE_BIT,#VK_ACCESS_TRANSFER_READ_BIT)
+  For i=0 To count-1
+    copy\srcOffset=at[i] : copy\dstOffset=back[i] : copy\size=PeekL(rows+i*#BUFFER_WORDS*4+12) : vkCmdCopyBuffer(vfpCmd,gpuBuffer,gpuBuffer,1,@copy)
+  Next
+  ran=V3dTicks() : If vfpFinish(500+k*4) : ProcedureReturn 1 : EndIf : ran=(V3dTicks()-ran)*1000000/V3dCounterHz()
+  For i=0 To count-1
+    n=PeekL(rows+i*#BUFFER_WORDS*4+12)
+    If PeekL(gpuBase+at[i]-4)<>#GUARD Or PeekL(gpuBase+at[i]+((n+3) & ~3))<>#GUARD : ProcedureReturn vfpFail(700+k,i) : EndIf
+    vfpStore(k,0,spent,ran,i,gpuBase+back[i],n,vsvRegisters | ((avkPipeCodeBytes[avkPipeSlot(pipeline)]/8)<<8) | (vsvSlots<<24))
+  Next
+  vkDestroyPipeline(vfpDev,pipeline,0) : vkDestroyDescriptorPool(vfpDev,pool,0) : vkDestroyPipelineLayout(vfpDev,layout,0)
+  For s=0 To sets-1 : vkDestroyDescriptorSetLayout(vfpDev,setLayout[s],0) : Next
   ProcedureReturn 0
 EndProcedure
 
 Procedure.i prove()
   Protected k.i,rc.i
   rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
-  If vfpBuffer(#GPU_BYTES,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,@gpuBuffer,@gpuBase)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
-  If AnvilVscBind((@arena[0]+15) & ~15,8388608)=0 : ProcedureReturn vfpFail(21,0) : EndIf
-  If avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE)=0 : ProcedureReturn vfpFail(22,0) : EndIf
+  If vfpBuffer(#GPU_BYTES,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT,@gpuBuffer,@gpuBase)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
   For k=0 To PeekL(?vscCases)-1
     vfpPut(8,k) : rc=runCase(k) : If rc : Break : EndIf
   Next
-  avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE)
   ProcedureReturn rc
 EndProcedure
 
@@ -121,3 +138,8 @@ Procedure.i Main()
   vfpPut(15,#VFP_MAGIC)
   ProcedureReturn #VFP_REPORT
 EndProcedure
+
+DataSection
+poolTypes:
+Data.l #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC
+EndDataSection

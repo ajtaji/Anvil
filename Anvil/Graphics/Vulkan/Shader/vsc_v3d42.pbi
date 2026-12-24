@@ -9,9 +9,6 @@
 ; flags are those of Mesa's nir_to_vir.c (MIT, licenses/Mesa-MIT.txt).
 
 #VSV_MAX_UNIFORMS=4096
-Structure VsvUniform Align #PB_Structure_AlignC
-  kind.l : p.l : q.l
-EndStructure
 
 Global vsvUni.i,vsvUniCount.i                    ; the uniform recipe
 Global vsvReg.i,vsvStart.i,vsvEnd.i,vsvPos.i     ; by instruction: register+1, first and last place, own place
@@ -42,7 +39,7 @@ Procedure vsvOut(rc.i)
   EndIf
 EndProcedure
 Procedure vsvUniAdd(kind.i,p.i,q.i)
-  Protected *u.VsvUniform=vsvUni+vsvUniCount*SizeOf(VsvUniform)
+  Protected *u.VscUniform=vsvUni+vsvUniCount*SizeOf(VscUniform)
   If vsvUniCount>=#VSV_MAX_UNIFORMS : vscFail(#VSC_ERR_LIMIT,0,"the shader reads more than 4096 uniform words") : ProcedureReturn : EndIf
   *u\kind=kind : *u\p=p : *u\q=q : vsvUniCount=vsvUniCount+1
 EndProcedure
@@ -693,7 +690,7 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   Protected places.i,k.i,mark.i,done.i
   vsvErr=0 : vsvUniCount=0 : vsvPending=0 : vsvScratch=0 : vsvSlots=0 : vsvReloads=0
   vsvBlockStart=vscTake(vscOrdCount*4) : vsvBlockEnd=vscTake(vscOrdCount*4) : vsvBlockIp=vscTake(vscOrdCount*4) : vsvBlockUni=vscTake(vscOrdCount*4)
-  vsvUni=vscTake(#VSV_MAX_UNIFORMS*SizeOf(VsvUniform)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
+  vsvUni=vscTake(#VSV_MAX_UNIFORMS*SizeOf(VscUniform)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
   vsvGatherResults() : mark=vscTop
   Repeat
     ; Again from the start after each value that had to give way.

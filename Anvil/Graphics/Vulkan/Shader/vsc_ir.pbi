@@ -64,8 +64,8 @@ EndStructure
 #VSC_U_CONST=1                  ; p
 #VSC_U_PUSH=2                   ; the word at byte p of the push constants
 #VSC_U_BUFADDR=3                ; resource p=res|element<<16: its address
-#VSC_U_BUFAT=4                  ; ... the address of byte q&$FFFFFF for q>>24 bytes, a zero page outside the range
-#VSC_U_BUFLIMIT=5               ; ... the largest offset allowed: q&15 is the offset's place in 16 bytes, q>>8 the size
+#VSC_U_BUFAT=4                  ; ... the address of byte q&$FFFFFF for (q>>24)&127 bytes, bit 31 for a write; outside the range a place for zeros or lost writes
+#VSC_U_BUFEND=5                 ; ... its size in whole words, in bytes: a computed offset must be below
 #VSC_U_BUFSIZE=6
 #VSC_U_SHARED=7                 ; workgroup memory
 #VSC_U_PUSHADDR=8               ; the push constants in memory, for computed indices
@@ -76,6 +76,16 @@ EndStructure
 #VSC_U_SCRATCH=14               ; memory for values without a register, p bytes for each of 32 threads
 #VSC_U_VIEW=15                  ; viewport words, p says which
 #VSC_U_FRAGCONFIG=16
+#VSC_U_BUFOUT=17                ; the offset from its address to the place for zeros, or with q=1 for lost writes
+Structure VscUniform Align #PB_Structure_AlignC
+  kind.l : p.l : q.l
+EndStructure
+Structure VscRes Align #PB_Structure_AlignC
+  id.l : kind.l : set.l : binding.l : count.l : typ.l : access.l : bytes.l
+EndStructure
+#VSC_RES_UNIFORM=1 : #VSC_RES_STORAGE=2 : #VSC_RES_IMAGE=3 : #VSC_RES_SAMPLER=4 : #VSC_RES_COMBINED=5
+#VSC_RES_STORAGEIMAGE=6 : #VSC_RES_UNIFORMTEXEL=7 : #VSC_RES_STORAGETEXEL=8 : #VSC_RES_INPUTATTACHMENT=9
+#VSC_MAX_RESOURCES=256
 
 ; --- arena, failure -------------------------------------------------------
 Global vscArena.i,vscArenaBytes.i,vscTop.i

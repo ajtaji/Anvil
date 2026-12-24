@@ -1,0 +1,16 @@
+size 16, max supergroup 0, groups per supergroup 1:  highest slot 1, used 1, wrong 0, 63387 us
+size 16, max supergroup 1, groups per supergroup 1:  highest slot 2, used 2, wrong 0, 33827 us
+size 16, max supergroup 7, groups per supergroup 1:  highest slot 8, used 8, wrong 0, 11828 us
+size 16, max supergroup 15, groups per supergroup 1:  highest slot 16, used 16, wrong 0, 11717 us
+size 16, max supergroup 31, groups per supergroup 1:  highest slot 20, used 20, wrong 0, 11724 us
+size 16, max supergroup 63, groups per supergroup 1:  highest slot 20, used 20, wrong 0, 11725 us
+size 1, max supergroup 0, groups per supergroup 16:  highest slot 16, used 16, wrong 0, 8260 us
+size 1, max supergroup 31, groups per supergroup 1:  highest slot 20, used 20, wrong 0, 11731 us
+size 1, max supergroup 31, groups per supergroup 16:  highest slot 320, used 320, wrong 0, 4985 us
+size 16, max supergroup 0, groups per supergroup 16:  highest slot 16, used 16, wrong 0, 12028 us
+size 64, max supergroup 7, groups per supergroup 1:  highest slot 7, used 7, wrong 0, 33240 us
+size 64, max supergroup 31, groups per supergroup 1:  highest slot 7, used 7, wrong 0, 33230 us
+size 64, max supergroup 63, groups per supergroup 1:  highest slot 7, used 7, wrong 0, 33244 us
+size 256, max supergroup 1, groups per supergroup 1:  highest slot 2, used 2, wrong 0, 124795 us
+size 256, max supergroup 63, groups per supergroup 1:  highest slot 3, used 3, wrong 0, 124781 us
+size 100, max supergroup 63, groups per supergroup 1:  highest slot 4, used 4, wrong 0, 63613 us

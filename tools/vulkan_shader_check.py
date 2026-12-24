@@ -87,7 +87,7 @@ OPS = {v: k for k, v in dict(
     FTRUNC=44, FROUND=45, FDX=46, FDY=47, F2I=50, F2U=51, I2F=52, U2F=53, PACKH=54, UNPKL=55, UNPKH=56, FEQ=60, FNE=61, FLT=62, FGE=63, IEQ=64, INE=65, ILT=66,
     IGE=67, ULT=68, UGE=69, SEL=70, UNIF=80, LOAD=90, RES=91, STORE=92, ATOM=93, BARRIER=94, MEMWAIT=95, INPUT=100, BUILTIN=101, OUTPUT=102, OUTBUILTIN=103,
     KILL=104).items()}
-UNIFORM = {1: 'const', 2: 'push', 3: 'address', 4: 'at', 5: 'limit', 6: 'size', 7: 'shared', 8: 'pushes', 9: 'groups', 14: 'scratch'}
+UNIFORM = {1: 'const', 2: 'push', 3: 'address', 4: 'at', 5: 'end', 17: 'outside', 6: 'size', 7: 'shared', 8: 'pushes', 9: 'groups', 14: 'scratch'}
 f32, bits, u32, signed, F, C, S = R.f32, R.bits, R.u32, R.signed, R.F, R.C, R.S
 all_ones = lambda v: 0xFFFFFFFF if v else 0
 PURE = dict(IADD=lambda a, b: u32(a + b), ISUB=lambda a, b: u32(a - b), IMUL=lambda a, b: u32(a * b), AND=lambda a, b: a & b, OR=lambda a, b: a | b, XOR=lambda a, b: a ^ b,
@@ -101,6 +101,9 @@ PURE = dict(IADD=lambda a, b: u32(a + b), ISUB=lambda a, b: u32(a - b), IMUL=lam
             FGE=lambda a, b: all_ones(f32(a) >= f32(b)), IEQ=lambda a, b: all_ones(a == b), INE=lambda a, b: all_ones(a != b), ILT=lambda a, b: all_ones(signed(a) < signed(b)),
             IGE=lambda a, b: all_ones(signed(a) >= signed(b)), ULT=lambda a, b: all_ones(a < b), UGE=lambda a, b: all_ones(a >= b), SEL=lambda c, a, b: a if c else b)
 ATOMS = {1: lambda o, x: u32(o + x), 3: lambda o, x: x, 5: min, 6: max, 7: S(min), 8: S(max), 9: lambda o, x: o & x, 10: lambda o, x: o | x, 11: lambda o, x: o ^ x}
+
+
+LOST = 2048                                              # writes beyond a buffer go here, reads find zeros at 0
 
 
 class Memory:
@@ -144,11 +147,12 @@ class Memory:
             return at
         if name == 'size':
             return size
+        inside = size & ~3
         if name == 'at':
-            off, n = q & 0xFFFFFF, q >> 24
-            return at + off if off + n <= size else 0
-        rest, n, align = q & 255, q >> 8 & 255, q >> 16
-        return max(0, (size - n - rest) // align) * align + rest
+            return at + (q & 0xFFFFFF) if q & 0xFFFFFF < inside else LOST if q >> 31 else 0
+        if name == 'end':
+            return inside
+        return u32((LOST if q else 0) - at)
 
 
 class Program:
@@ -193,15 +197,13 @@ class Program:
                 elif op == 'BUILTIN':
                     v[i] = {29: index, 26: group[p], 1000: number}[imm]
                 elif op == 'LOAD':
-                    v[i] = struct.unpack_from('<%dI' % p, m.ram, v[a[0]] + v[a[1]])
+                    v[i] = struct.unpack_from('<%dI' % p, m.ram, u32(v[a[0]] + v[a[1]]))
                 elif op == 'RES':
                     v[i] = v[a[0]][imm]
                 elif op == 'STORE':
-                    at = v[a[0]] + v[a[1]]
-                    if v[a[1]]:                               # the zero page takes nothing
-                        struct.pack_into('<%dI' % p, m.ram, at, *(v[x] for x in a[2:]))
+                    struct.pack_into('<%dI' % p, m.ram, u32(v[a[0]] + v[a[1]]), *(v[x] for x in a[2:]))
                 elif op == 'ATOM':
-                    at = v[a[0]] + v[a[1]]; v[i] = old = struct.unpack_from('<I', m.ram, at)[0]
+                    at = u32(v[a[0]] + v[a[1]]); v[i] = old = struct.unpack_from('<I', m.ram, at)[0]
                     struct.pack_into('<I', m.ram, at, (v[a[2]] if old == v[a[3]] else old) if imm == 4 else ATOMS[imm](old, v[a[2]]))
                 elif op == 'BARRIER':
                     yield

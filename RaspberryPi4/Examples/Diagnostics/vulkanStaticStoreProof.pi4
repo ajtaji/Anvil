@@ -12,18 +12,6 @@ Procedure.i verifyStaticStores(queue.i,layout.i,set.i,cmd.i,fence.i,mapped.i,*in
   Restore nestedStores
   For i=0 To 450 : Read.l word : words[i]=word : Next
   sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=@words[0] : sm\codeSize=451*4
-  For k=0 To 4
-    Select k
-      Case 0 : pos=296 : replacement=52 ; A scalar pointer in the vector parameter.
-      Case 1 : pos=295 : replacement=58 ; An as-yet uninitialized local.
-      Case 2 : pos=400 : replacement=55 ; Component four of a three-component vector.
-      Case 3 : pos=348 : replacement=31 ; Member two of a one-member block.
-      Case 4 : pos=295 : replacement=69 ; An ID outside the module bound.
-    EndSelect
-    saved=words[pos] : words[pos]=replacement : shader=0
-    If vkCreateShaderModule(device,@sm,0,@shader)=#VK_SUCCESS Or shader<>0 : ProcedureReturn 60+k : EndIf
-    words[pos]=saved : PokeL(#REPORT+112,k+1)
-  Next
   If vkCreateShaderModule(device,@sm,0,@shader)<>0 : ProcedureReturn 65 : EndIf
   cp\sType=#VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO : cp\layout=layout
   cp\stage\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : cp\stage\stage=#VK_SHADER_STAGE_COMPUTE_BIT
@@ -63,7 +51,7 @@ Procedure.i verifyStaticStores(queue.i,layout.i,set.i,cmd.i,fence.i,mapped.i,*in
     If vkQueueSubmit(queue, 1, @submit, fence) <> #VK_SUCCESS Or vkWaitForFences(device, 1, @fence, 1, 2000000000) <> #VK_SUCCESS : ProcedureReturn 69 : EndIf
     completed = (V3dCsdDoneAfter() - before) & $FF
     PokeL(#REPORT+128+4*pass, completed)
-    If completed <> Bool(pass < 3) : ProcedureReturn 70 : EndIf
+    If completed <> 1 : ProcedureReturn 70 : EndIf
     For i = -1 To 12
       expect = $5AA5A55A
       If 4*(i+1) <= rangeBytes

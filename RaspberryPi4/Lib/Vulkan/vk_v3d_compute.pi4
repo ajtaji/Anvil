@@ -1,0 +1,109 @@
+; Shader programs on the Pi 4: the general shader compiler's V3D 4.2 half, and
+; the compute unit that runs dispatches.
+; SPDX-License-Identifier: MIT
+;
+; groupsTogether follows Mesa's v3d_csd_choose_workgroups_per_supergroup
+; (src/broadcom/common/v3d_util.c, MIT, licenses/Mesa-MIT.txt).
+
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ir.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_module.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_math.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_translate.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ssa.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi"
+
+; The compiler's working memory, the program it makes, and the store for shader
+; words and recipes: ordinary cached memory, because a compile reads all of it
+; many times.
+#AVK_V3D_COMPILER_BYTES = 6291456
+#AVK_V3D_PROGRAM_BYTES = 262144
+#AVK_V3D_HOST_BYTES = 2097152
+#AVK_V3D_THREADS = 32
+Global Dim avkV3dCompilerMemory.q[#AVK_V3D_COMPILER_BYTES / 8 + 2]
+Global Dim avkV3dProgramMemory.q[#AVK_V3D_PROGRAM_BYTES / 8 + 2]
+Global Dim avkV3dHostMemory.q[#AVK_V3D_HOST_BYTES / 8 + 2]
+
+Procedure.i avkBackendHostStorage(*bytes)
+  PokeI(*bytes, #AVK_V3D_HOST_BYTES)
+  ProcedureReturn (@avkV3dHostMemory[0] + 15) & ~15
+EndProcedure
+
+; How many workgroups fill the lanes of a supergroup best. At a barrier all its
+; threads wait for each other, so it may then take no more than half of them.
+Procedure.i avkV3dGroupsTogether(size.i, barrier.i)
+  Protected most.i = size, n.i, free.i, best.i = 1, bestFree.i = 16
+  If barrier And most > #AVK_V3D_THREADS / 2 : most = #AVK_V3D_THREADS / 2 : EndIf
+  most = most * 16 / size
+  For n = 1 To most
+    free = (16 - ((n * size) & 15)) & 15
+    If free = 0 : ProcedureReturn n : EndIf
+    If free < bestFree : best = n : bestFree = free : EndIf
+  Next
+  ProcedureReturn best
+EndProcedure
+
+Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
+  Protected program.i = (@avkV3dProgramMemory[0] + 15) & ~15, size.i, together.i, rc.i
+  AnvilVscBind((@avkV3dCompilerMemory[0] + 15) & ~15, #AVK_V3D_COMPILER_BYTES)
+  vscSpecMap = *job\specMap : vscSpecCount = *job\specCount : vscSpecData = *job\specData : vscSpecBytes = *job\specBytes
+  AnvilVscCompile(*job\code, *job\codeBytes, *job\stage, *job\entry)
+  If vscErr = 0 : *job\programBytes = AnvilVscGenerate(program, #AVK_V3D_PROGRAM_BYTES) : EndIf
+  If vscErr
+    *job\error = vscErrText
+    If vscErr = #VSC_ERR_MEMORY : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+  EndIf
+  *job\program = program
+  *job\recipe = vsvUni : *job\recipeWords = vsvUniCount
+  *job\resources = vscRes : *job\resourceCount = vscResCount
+  size = vscLocal[0] * vscLocal[1] * vscLocal[2]
+  If size < 1 Or size > #ANVIL_VK_MAX_WORKGROUP_SIZE Or vscLocal[0] > #ANVIL_VK_MAX_WORKGROUP_SIZE Or vscLocal[1] > #ANVIL_VK_MAX_WORKGROUP_SIZE Or vscLocal[2] > #ANVIL_VK_MAX_WORKGROUP_SIZE
+    *job\error = "The compute shader's workgroup is larger than maxComputeWorkGroupInvocations." : ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  If vscSharedBytes > #ANVIL_VK_MAX_WORKGROUP_MEMORY
+    *job\error = "The compute shader's shared memory is larger than maxComputeSharedMemorySize." : ProcedureReturn #ANVIL_VK_ERR_ARGS
+  EndIf
+  together = avkV3dGroupsTogether(size, vscBarriers)
+  ; Every running workgroup has its own copy of the shared memory: with much of
+  ; it, fewer run at once.
+  While together > 1 And vscSharedBytes * together * #V3D_CSD_SUPERGROUPS > 2097152 : together = together >> 1 : Wend
+  *job\invocations = size : *job\groupsTogether = together : *job\slots = together * #V3D_CSD_SUPERGROUPS
+  *job\sharedBytes = (vscSharedBytes + 15) & ~15
+  *job\threadBytes = vsvSlots * 64 * #AVK_V3D_THREADS
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+Procedure avkBackendProgramReady(base.i, bytes.i)
+  V3dCacheRange(base, bytes)
+EndProcedure
+
+Procedure avkV3dDispatchRanges(*job.AnvilVkBackendDispatch)
+  Protected k.i
+  For k = 0 To *job\rangeCount - 1 : V3dCacheLines(PeekI(*job\ranges + k * 16), PeekI(*job\ranges + k * 16 + 8)) : Next
+EndProcedure
+
+; One dispatch, from launch to the last write in memory.
+Procedure.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
+  Protected rc.i, groups.i
+  *job\mayHaveLaunched = 0 : avkV3dNative = #V3D_ERR_CSD_ARGS
+  If avkV3dGpuLease <> #ANVIL_VK_GPU_LEASE_QUEUE : ProcedureReturn -1 : EndIf
+  If avkV3dCsdInside(*job\codeBase, *job\codeBytes) = 0 Or avkV3dCsdInside(*job\uniformBase, *job\uniformBytes + 4) = 0 Or avkV3dCsdInside(*job\memoryBase, *job\memoryBytes) = 0 : ProcedureReturn -1 : EndIf
+  ; The unit counts batches of sixteen invocations in 32 bits.
+  groups = *job\groupsX * *job\groupsY * *job\groupsZ
+  If groups > $FFFFFFFF / ((*job\invocations + 15) / 16) : ProcedureReturn -1 : EndIf
+  rc = V3dCsdBegin(*job\groupsX, *job\groupsY, *job\groupsZ, *job\invocations, *job\groupsTogether)
+  If rc = #V3D_OK : rc = V3dCsdCode(*job\codeBase, *job\codeBytes, #V3D_CSD_CFG5_PROPAGATE_NANS) : EndIf
+  If rc = #V3D_OK : rc = V3dCsdUniforms(*job\uniformBase, *job\uniformBytes) : EndIf
+  If rc <> #V3D_OK : avkV3dNative = rc : ProcedureReturn -1 : EndIf
+  V3dCsdOutput(*job\memoryBase, *job\memoryBytes)
+  avkV3dDispatchRanges(*job)
+  *job\mayHaveLaunched = 1
+  rc = V3dCsdSubmit()
+  If rc = #V3D_OK : rc = V3dCsdWait(*job\timeoutUs) : EndIf
+  If rc = #V3D_OK : rc = V3dCsdCleanResult() : EndIf
+  avkV3dNative = rc
+  If rc <> #V3D_OK Or V3dCsdDoneBefore() = V3dCsdDoneAfter() : ProcedureReturn -1 : EndIf
+  avkV3dDispatchRanges(*job) : V3dBarrier()
+  *job\mayHaveLaunched = 0 : avkV3dJobs = avkV3dJobs + 1
+  ProcedureReturn #ANVIL_VK_JOB_DONE
+EndProcedure

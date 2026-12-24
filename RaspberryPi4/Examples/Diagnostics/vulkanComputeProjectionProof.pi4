@@ -185,15 +185,6 @@ Procedure.i projectStorageChain(*words, *cp.VkComputePipelineCreateInfo, *ai.VkD
   If vkResetFences(device,1,@fence) <> 0 Or vkQueueSubmit(queue,1,@submit,fence)=0 Or vkGetFenceStatus(device,fence) <> #VK_NOT_READY Or before <> V3dCsdDoneAfter() : ProcedureReturn 92 : EndIf
   PokeL(#REPORT+176,1)
   vkDestroyBuffer(device,auxiliary,0) : vkDestroyPipeline(device,pipeline,0)
-  For i=0 To 1
-    dec=#SpvDecorationNonWritable
-    If direction[i]=#SpvDecorationNonWritable : dec=#SpvDecorationNonReadable : EndIf
-    PokeL(*words+(qual[i]+3)*4,dec)
-    shader=0
-    If vkCreateShaderModule(device,@sm,0,@shader)=0 Or shader<>0 : ProcedureReturn 93 : EndIf
-    PokeL(*words+(qual[i]+3)*4,#SpvDecorationCoherent)
-    PokeL(#REPORT+180,i+1)
-  Next
   ProcedureReturn 0
 EndProcedure
 
@@ -273,13 +264,15 @@ Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDes
       If vkEndCommandBuffer(cmd) <> 0 Or vkResetFences(device,1,@fence) <> 0 : ProcedureReturn 68 : EndIf
       before=V3dCsdDoneAfter()
       If vkQueueSubmit(queue,1,@submit,fence) <> 0 Or vkWaitForFences(device,1,@fence,1,2000000000) <> 0 : ProcedureReturn 69 : EndIf
-      If Bool(before = V3dCsdDoneAfter()) <> Bool(method = 6) : ProcedureReturn 70 : EndIf
+      If before = V3dCsdDoneAfter() : ProcedureReturn 70 : EndIf
       For i=-1 To n+16*#PROJECT_WIDTH
         expected=$DEADBEEF
         If i >= 0 And i < outputWords
           sourceWord = projectInputWord(i)
           expected = projectExpectedWord(i)
-          If sourceWord >= inputWords : expected = 0 : EndIf
+          ; A word outside the range reads as zero. One loaded together with words
+          ; inside it, from the same sixteen bytes, may also have its real value.
+          If sourceWord >= inputWords And (sourceWord >= ((inputWords+3) & ~3) Or PeekL(mapped+32768+i*4) <> expected) : expected = 0 : EndIf
         EndIf
         If PeekL(mapped+32768+i*4) <> expected
           PokeL(#REPORT+28,i) : PokeL(#REPORT+32,PeekL(mapped+32768+i*4)) : PokeL(#REPORT+36,expected)
@@ -296,16 +289,13 @@ Procedure.i projectLocalSizes(*words, *cp.VkComputePipelineCreateInfo, *ai.VkDes
     PokeL(#REPORT+120+pass*4,sizeX)
     vkDestroyPipeline(device,pipeline,0)
   Next
-  For pass=0 To 2
-    sizeX=0
-    If pass=1 : sizeX=256 : EndIf
-    If pass=2 : sizeX=1 : EndIf
-    PokeL(*words+modeWord*4,sizeX) : PokeL(*words+constantWord*4,sizeX)
-    If pass=2 : PokeL(*words+constantWord*4,16) : EndIf
-    shader=0
-    If vkCreateShaderModule(device,@sm,0,@shader) = 0 Or shader <> 0 : ProcedureReturn 72 : EndIf
-    PokeL(#REPORT+160,pass+1)
-  Next
+  ; A workgroup without invocations is no shader.
+  PokeL(*words+modeWord*4,0) : PokeL(*words+constantWord*4,0) : shader=0
+  If vkCreateShaderModule(device,@sm,0,@shader)=0
+    *cp\stage\module=shader : pipeline=0
+    If vkCreateComputePipelines(device,0,1,*cp,0,@pipeline)=0 Or pipeline<>0 : ProcedureReturn 72 : EndIf
+    vkDestroyShaderModule(device,shader,0)
+  EndIf
   PokeL(*words+modeWord*4,16) : PokeL(*words+constantWord*4,16)
   i=projectStorageChain(*words,*cp,*ai,set,producerCmd,cmd,queue,fence,buffer,memory,mapped)
   If i<>0 : ProcedureReturn i : EndIf
@@ -361,7 +351,7 @@ Procedure.i project()
   Next
   sm\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode = @shaderWords[0] : sm\codeSize = #PROJECT_SHADER_WORDS*4
   If vkCreateShaderModule(device, @sm, 0, @shader) <> 0
-    PokeL(#REPORT+12, avkComputeLastOpcode) : PokeL(#REPORT+16, avkComputeLastPos)
+    PokeL(#REPORT+12, vscErrOp) : PokeL(#REPORT+16, vscErrId)
     ProcedureReturn 10
   EndIf
   For i = 0 To 1

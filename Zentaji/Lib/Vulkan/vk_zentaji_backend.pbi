@@ -83,16 +83,17 @@ Procedure.i avkBackendPrepare()
  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i avkBackendComputeCanLower(*ir)
+Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
+  *job\error = "This device compiles no shaders of this kind."
+  ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+EndProcedure
+Procedure avkBackendProgramReady(base.i, bytes.i)
+EndProcedure
+Procedure.i avkBackendHostStorage(*bytes)
   ProcedureReturn 0
 EndProcedure
-
-Procedure.i avkBackendComputeScratchBytes()
-  ProcedureReturn 0
-EndProcedure
-
-Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.AnvilVkBackendComputeResult)
- ProcedureReturn avkBackendRefuseBeforeLaunch(#VK_ERROR_FEATURE_NOT_PRESENT)
+Procedure.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
+  ProcedureReturn -1
 EndProcedure
 
 Procedure.i avkBackendGpuLeaseAcquire(owner.i)

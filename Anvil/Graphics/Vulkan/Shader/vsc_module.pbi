@@ -28,20 +28,13 @@ EndStructure
 #VSC_SPACE_SHARED=4 : #VSC_SPACE_PRIVATE=6 : #VSC_SPACE_FUNCTION=7 : #VSC_SPACE_PUSH=9
 #VSC_SPACE_IMAGE=11 : #VSC_SPACE_STORAGE=12
 
-Structure VscRes Align #PB_Structure_AlignC
-  id.l : kind.l : set.l : binding.l : count.l : typ.l : access.l : bytes.l
-EndStructure
-#VSC_RES_UNIFORM=1 : #VSC_RES_STORAGE=2 : #VSC_RES_IMAGE=3 : #VSC_RES_SAMPLER=4 : #VSC_RES_COMBINED=5
-#VSC_RES_STORAGEIMAGE=6 : #VSC_RES_UNIFORMTEXEL=7 : #VSC_RES_STORAGETEXEL=8 : #VSC_RES_INPUTATTACHMENT=9
-#VSC_MAX_RESOURCES=256
-
 #VSC_STAGE_VERTEX=0 : #VSC_STAGE_FRAGMENT=4 : #VSC_STAGE_COMPUTE=5
 
 Global vscCode.i,vscWords.i,vscBound.i,vscVersion.i
 Global vscIds.i,vscDecs.i,vscDecCount.i,vscDecMax.i
 Global vscRes.i,vscResCount.i
 Global vscStage.i,vscEntryPos.i,vscEntryId.i,vscGlsl.i
-Global vscSharedBytes.i
+Global vscSharedBytes.i,vscBarriers.i                  ; its size; whether invocations wait for each other
 Global Dim vscLocal.i[3]
 Global vscLocalSizeId.i         ; the id WorkgroupSize is attached to, 0 when none
 Global vscEarlyTests.i,vscDepthMode.i,vscOriginLower.i,vscPixelInteger.i
@@ -244,7 +237,7 @@ Procedure.i vscReadModule(*code,bytes.i,stage.i,*entry)
   vscTop=vscArena : vscErr=0 : vscErrText=0 : vscErrId=0 : vscErrOp=0
   If vscArena=0 : vscErr=#VSC_ERR_INTERNAL : vscErrText="the shader compiler has no working memory" : ProcedureReturn 0 : EndIf
   vscCode=*code : vscWords=bytes/4 : vscStage=stage : vscEntryPos=0 : vscEntryId=0 : vscGlsl=0
-  vscSharedBytes=0 : vscLocal[0]=1 : vscLocal[1]=1 : vscLocal[2]=1 : vscLocalSizeId=0
+  vscSharedBytes=0 : vscBarriers=0 : vscLocal[0]=1 : vscLocal[1]=1 : vscLocal[2]=1 : vscLocalSizeId=0
   vscEarlyTests=0 : vscDepthMode=0 : vscOriginLower=0 : vscPixelInteger=0
   If bytes<20 Or (bytes&3)<>0 Or vscW(0)<>$07230203 : ProcedureReturn vscFail(#VSC_ERR_MODULE,0,"the code is no SPIR-V module of this machine's byte order") : EndIf
   vscVersion=vscW(1) : vscBound=vscW(3)

@@ -30,8 +30,9 @@ def expected_logo(phase=-1):
 
 def assert_logo(frame,width,phase=-1):
  actual=b''.join(frame[((y+12)*width+width-88)*4:((y+12)*width+width-12)*4] for y in range(74))
- wanted=expected_logo(phase)
- assert actual==wanted,('Missing/corrupt Anvil logo or sparkle',phase)
+ # The sparkle moves on before the picture with it is on the screen.
+ wanted=(expected_logo(phase),expected_logo((phase-1)%8 if phase>=0 else -1))
+ assert actual in wanted,('Missing/corrupt Anvil logo or sparkle',phase)
  return hashlib.sha256(actual).hexdigest()
 
 def main():

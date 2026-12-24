@@ -3,8 +3,10 @@
 ; the same command buffer that draws with them, over memory that holds no valid
 ; ones, and the second pass writes its indices and arguments where the first
 ; had its own. An image copy, a scaled copy and readbacks run between and after
-; the passes. The same commands run step by step, in one command buffer, and in
-; two command buffers of one submission.
+; the passes. For the last pass a compute shader writes the indices and the
+; indirect arguments. The same commands run step by step, in one command buffer,
+; and in two command buffers of one submission, the dispatch then in a secondary
+; command buffer.
 ; vulkanOrderedCommandsProofCheck.py judges the stored results.
 XIncludeFile "vulkanFormatProofBody.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
@@ -21,6 +23,7 @@ Global Dim vocCmds.i[2]
 Global vocMode.i,vocSecond.i,vocOpen.i
 Global vocVertices.i,vocVerticesBase.i,vocIndices.i,vocIndicesBase.i,vocArgs.i,vocArgsBase.i
 Global vocLayout.i,vocPass.i,vocFb.i,vocPipe.i
+Global vocCompute.i,vocComputeLayout.i,vocComputeSet.i,vocSecondary.i
 
 Procedure.i vocBegin()
   If vocOpen : ProcedureReturn 0 : EndIf
@@ -57,8 +60,8 @@ EndProcedure
 ; Every earlier write is visible to every later command.
 Procedure vocWait()
   Define b.VkMemoryBarrier
-  b\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER : b\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-  b\dstAccessMask=#VK_ACCESS_INDEX_READ_BIT | #VK_ACCESS_INDIRECT_COMMAND_READ_BIT | #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+  b\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER : b\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | #VK_ACCESS_SHADER_WRITE_BIT
+  b\dstAccessMask=#VK_ACCESS_SHADER_READ_BIT | #VK_ACCESS_SHADER_WRITE_BIT | #VK_ACCESS_INDEX_READ_BIT | #VK_ACCESS_INDIRECT_COMMAND_READ_BIT | #VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | #VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT | #VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | #VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
   vkCmdPipelineBarrier(vfpCmd,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,@b,0,0,0,0)
 EndProcedure
 
@@ -138,6 +141,130 @@ Procedure.i vocPipeline(view.i)
   ProcedureReturn 0
 EndProcedure
 
+; The compute shader's source:
+;   layout(local_size_x=1) in;
+;   layout(std430,set=0,binding=0) writeonly buffer I { uint at[]; } indices;
+;   layout(std430,set=0,binding=1) buffer A { uint at[]; } args;
+;   layout(push_constant) uniform P { uint quad; uint first; } p;
+;   const uint corner[6]=uint[](0u,1u,2u,2u,1u,3u);
+;   void main(){ uint k=gl_GlobalInvocationID.x;
+;     indices.at[p.first+k]=corner[k]+p.quad*4u;
+;     if(k==0u){args.at[0]=gl_NumWorkGroups.x;args.at[1]=1u;args.at[2]=0u;args.at[3]=0u;args.at[4]=0u;} }
+DataSection
+vocShader:
+  Data.l $07230203,$00010000,$0008000B,$00000046,$00000000,$00020011,$00000001,$0006000B
+  Data.l $00000001,$4C534C47,$6474732E,$3035342E,$00000000,$0003000E,$00000000,$00000001
+  Data.l $0007000F,$00000005,$00000004,$6E69616D,$00000000,$0000000B,$0000003A,$00060010
+  Data.l $00000004,$00000011,$00000001,$00000001,$00000001,$00030003,$00000002,$000001C2
+  Data.l $00040005,$00000004,$6E69616D,$00000000,$00030005,$00000008,$0000006B,$00080005
+  Data.l $0000000B,$475F6C67,$61626F6C,$766E496C,$7461636F,$496E6F69,$00000044,$00030005
+  Data.l $00000011,$00000049,$00040006,$00000011,$00000000,$00007461,$00040005,$00000013
+  Data.l $69646E69,$00736563,$00030005,$00000016,$00000050,$00050006,$00000016,$00000000
+  Data.l $64617571,$00000000,$00050006,$00000016,$00000001,$73726966,$00000074,$00030005
+  Data.l $00000018,$00000070,$00050005,$00000027,$65646E69,$6C626178,$00000065,$00030005
+  Data.l $00000037,$00000041,$00040006,$00000037,$00000000,$00007461,$00040005,$00000039
+  Data.l $73677261,$00000000,$00070005,$0000003A,$4E5F6C67,$6F576D75,$72476B72,$7370756F
+  Data.l $00000000,$00040047,$0000000B,$0000000B,$0000001C,$00040047,$00000010,$00000006
+  Data.l $00000004,$00030047,$00000011,$00000003,$00040048,$00000011,$00000000,$00000019
+  Data.l $00050048,$00000011,$00000000,$00000023,$00000000,$00030047,$00000013,$00000019
+  Data.l $00040047,$00000013,$00000021,$00000000,$00040047,$00000013,$00000022,$00000000
+  Data.l $00030047,$00000016,$00000002,$00050048,$00000016,$00000000,$00000023,$00000000
+  Data.l $00050048,$00000016,$00000001,$00000023,$00000004,$00040047,$00000036,$00000006
+  Data.l $00000004,$00030047,$00000037,$00000003,$00050048,$00000037,$00000000,$00000023
+  Data.l $00000000,$00040047,$00000039,$00000021,$00000001,$00040047,$00000039,$00000022
+  Data.l $00000000,$00040047,$0000003A,$0000000B,$00000018,$00040047,$00000045,$0000000B
+  Data.l $00000019,$00020013,$00000002,$00030021,$00000003,$00000002,$00040015,$00000006
+  Data.l $00000020,$00000000,$00040020,$00000007,$00000007,$00000006,$00040017,$00000009
+  Data.l $00000006,$00000003,$00040020,$0000000A,$00000001,$00000009,$0004003B,$0000000A
+  Data.l $0000000B,$00000001,$0004002B,$00000006,$0000000C,$00000000,$00040020,$0000000D
+  Data.l $00000001,$00000006,$0003001D,$00000010,$00000006,$0003001E,$00000011,$00000010
+  Data.l $00040020,$00000012,$00000002,$00000011,$0004003B,$00000012,$00000013,$00000002
+  Data.l $00040015,$00000014,$00000020,$00000001,$0004002B,$00000014,$00000015,$00000000
+  Data.l $0004001E,$00000016,$00000006,$00000006,$00040020,$00000017,$00000009,$00000016
+  Data.l $0004003B,$00000017,$00000018,$00000009,$0004002B,$00000014,$00000019,$00000001
+  Data.l $00040020,$0000001A,$00000009,$00000006,$0004002B,$00000006,$0000001F,$00000006
+  Data.l $0004001C,$00000020,$00000006,$0000001F,$0004002B,$00000006,$00000021,$00000001
+  Data.l $0004002B,$00000006,$00000022,$00000002,$0004002B,$00000006,$00000023,$00000003
+  Data.l $0009002C,$00000020,$00000024,$0000000C,$00000021,$00000022,$00000022,$00000021
+  Data.l $00000023,$00040020,$00000026,$00000007,$00000020,$0004002B,$00000006,$0000002C
+  Data.l $00000004,$00040020,$0000002F,$00000002,$00000006,$00020014,$00000032,$0003001D
+  Data.l $00000036,$00000006,$0003001E,$00000037,$00000036,$00040020,$00000038,$00000002
+  Data.l $00000037,$0004003B,$00000038,$00000039,$00000002,$0004003B,$0000000A,$0000003A
+  Data.l $00000001,$0004002B,$00000014,$0000003F,$00000002,$0004002B,$00000014,$00000041
+  Data.l $00000003,$0004002B,$00000014,$00000043,$00000004,$0006002C,$00000009,$00000045
+  Data.l $00000021,$00000021,$00000021,$00050036,$00000002,$00000004,$00000000,$00000003
+  Data.l $000200F8,$00000005,$0004003B,$00000007,$00000008,$00000007,$0004003B,$00000026
+  Data.l $00000027,$00000007,$00050041,$0000000D,$0000000E,$0000000B,$0000000C,$0004003D
+  Data.l $00000006,$0000000F,$0000000E,$0003003E,$00000008,$0000000F,$00050041,$0000001A
+  Data.l $0000001B,$00000018,$00000019,$0004003D,$00000006,$0000001C,$0000001B,$0004003D
+  Data.l $00000006,$0000001D,$00000008,$00050080,$00000006,$0000001E,$0000001C,$0000001D
+  Data.l $0004003D,$00000006,$00000025,$00000008,$0003003E,$00000027,$00000024,$00050041
+  Data.l $00000007,$00000028,$00000027,$00000025,$0004003D,$00000006,$00000029,$00000028
+  Data.l $00050041,$0000001A,$0000002A,$00000018,$00000015,$0004003D,$00000006,$0000002B
+  Data.l $0000002A,$00050084,$00000006,$0000002D,$0000002B,$0000002C,$00050080,$00000006
+  Data.l $0000002E,$00000029,$0000002D,$00060041,$0000002F,$00000030,$00000013,$00000015
+  Data.l $0000001E,$0003003E,$00000030,$0000002E,$0004003D,$00000006,$00000031,$00000008
+  Data.l $000500AA,$00000032,$00000033,$00000031,$0000000C,$000300F7,$00000035,$00000000
+  Data.l $000400FA,$00000033,$00000034,$00000035,$000200F8,$00000034,$00050041,$0000000D
+  Data.l $0000003B,$0000003A,$0000000C,$0004003D,$00000006,$0000003C,$0000003B,$00060041
+  Data.l $0000002F,$0000003D,$00000039,$00000015,$00000015,$0003003E,$0000003D,$0000003C
+  Data.l $00060041,$0000002F,$0000003E,$00000039,$00000015,$00000019,$0003003E,$0000003E
+  Data.l $00000021,$00060041,$0000002F,$00000040,$00000039,$00000015,$0000003F,$0003003E
+  Data.l $00000040,$0000000C,$00060041,$0000002F,$00000042,$00000039,$00000015,$00000041
+  Data.l $0003003E,$00000042,$0000000C,$00060041,$0000002F,$00000044,$00000039,$00000015
+  Data.l $00000043,$0003003E,$00000044,$0000000C,$000200F9,$00000035,$000200F8,$00000035
+  Data.l $000100FD,$00010038
+vocShaderEnd:
+EndDataSection
+
+Procedure.i vocComputePipeline()
+  Define ci.VkDescriptorSetLayoutCreateInfo,pi.VkDescriptorPoolCreateInfo,ai.VkDescriptorSetAllocateInfo,w.VkWriteDescriptorSet,size.VkDescriptorPoolSize,range.VkPushConstantRange
+  Define pl.VkPipelineLayoutCreateInfo,cp.VkComputePipelineCreateInfo,cai.VkCommandBufferAllocateInfo,sm.VkShaderModuleCreateInfo,setLayout.i,pool.i,shader.i,k.i,rc.i
+  Define Dim b.VkDescriptorSetLayoutBinding[2], Dim info.VkDescriptorBufferInfo[2]
+  For k=0 To 1
+    b[k]\binding=k : b[k]\descriptorType=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : b[k]\descriptorCount=1 : b[k]\stageFlags=#VK_SHADER_STAGE_COMPUTE_BIT
+  Next
+  ci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO : ci\bindingCount=2 : ci\pBindings=@b[0]
+  size\type=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : size\descriptorCount=2
+  pi\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pi\maxSets=1 : pi\poolSizeCount=1 : pi\pPoolSizes=@size
+  If vkCreateDescriptorSetLayout(vfpDev,@ci,0,@setLayout)<>0 Or vkCreateDescriptorPool(vfpDev,@pi,0,@pool)<>0 : ProcedureReturn vfpFail(26,0) : EndIf
+  ai\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : ai\descriptorPool=pool : ai\descriptorSetCount=1 : ai\pSetLayouts=@setLayout
+  If vkAllocateDescriptorSets(vfpDev,@ai,@vocComputeSet)<>0 : ProcedureReturn vfpFail(27,0) : EndIf
+  info[0]\buffer=vocIndices : info[0]\range=#VK_WHOLE_SIZE : info[1]\buffer=vocArgs : info[1]\range=#VK_WHOLE_SIZE
+  w\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : w\dstSet=vocComputeSet : w\descriptorCount=2 : w\descriptorType=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : w\pBufferInfo=@info[0]
+  vkUpdateDescriptorSets(vfpDev,1,@w,0,0)
+  range\stageFlags=#VK_SHADER_STAGE_COMPUTE_BIT : range\size=8
+  pl\sType=#VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : pl\setLayoutCount=1 : pl\pSetLayouts=@setLayout : pl\pushConstantRangeCount=1 : pl\pPushConstantRanges=@range
+  If vkCreatePipelineLayout(vfpDev,@pl,0,@vocComputeLayout)<>0 : ProcedureReturn vfpFail(28,0) : EndIf
+  sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=?vocShader : sm\codeSize=?vocShaderEnd-?vocShader
+  If vkCreateShaderModule(vfpDev,@sm,0,@shader)<>0 : ProcedureReturn vfpFail(29,0) : EndIf
+  cp\sType=#VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO : cp\layout=vocComputeLayout : cp\stage\sType=#VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+  cp\stage\stage=#VK_SHADER_STAGE_COMPUTE_BIT : cp\stage\module=shader : cp\stage\pName="main"
+  rc=vkCreateComputePipelines(vfpDev,0,1,@cp,0,@vocCompute) : If rc : ProcedureReturn vfpFail(30,rc) : EndIf
+  cai\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cai\commandPool=vfpPool : cai\level=#VK_COMMAND_BUFFER_LEVEL_SECONDARY : cai\commandBufferCount=1
+  If vkAllocateCommandBuffers(vfpDev,@cai,@vocSecondary)<>0 : ProcedureReturn vfpFail(31,0) : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+; Quad n's six indices at word 16, and the arguments of a draw with them.
+Procedure.i vocDispatch(quad.i)
+  Define cmd.i=vfpCmd,bi.VkCommandBufferBeginInfo,inherit.VkCommandBufferInheritanceInfo
+  If vocMode=#TWO
+    cmd=vocSecondary : bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : bi\pInheritanceInfo=@inherit
+    inherit\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+    If vkBeginCommandBuffer(cmd,@bi)<>0 : ProcedureReturn 1 : EndIf
+  EndIf
+  vkCmdBindPipeline(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,vocCompute)
+  vkCmdBindDescriptorSets(cmd,#VK_PIPELINE_BIND_POINT_COMPUTE,vocComputeLayout,0,1,@vocComputeSet,0,0)
+  values[0]=quad : values[1]=16 : vkCmdPushConstants(cmd,vocComputeLayout,#VK_SHADER_STAGE_COMPUTE_BIT,0,8,@values[0])
+  vkCmdDispatch(cmd,6,1,1)
+  If vocMode=#TWO
+    If vkEndCommandBuffer(cmd)<>0 : ProcedureReturn 1 : EndIf
+    vkCmdExecuteCommands(vfpCmd,1,@cmd)
+  EndIf
+  ProcedureReturn 0
+EndProcedure
+
 ; Corners of the quads in pixels, left, top, right and bottom.
 DataSection
 vocRects:
@@ -202,8 +329,9 @@ Procedure.i sequence(mode.i,big.i,copied.i,small.i)
 
   ; A pass after the copies must not reach them.
   If vocBegin()<>0 : ProcedureReturn vfpFail(136,0) : EndIf
-  vocWait() : vocWriteIndices(1,3,1,0) : vocWait() : vocOpenPass()
-  vocColor(#RED | #GREEN) : vkCmdBindIndexBuffer(vfpCmd,vocIndices,64,#VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexed(vfpCmd,6,1,0,0,0)
+  vocWait() : If vocDispatch(3) : ProcedureReturn vfpFail(135,0) : EndIf
+  vocWait() : vocOpenPass()
+  vocColor(#RED | #GREEN) : vkCmdBindIndexBuffer(vfpCmd,vocIndices,64,#VK_INDEX_TYPE_UINT32) : vkCmdDrawIndexedIndirect(vfpCmd,vocArgs,0,1,20)
   vkCmdEndRenderPass(vfpCmd)
   rc=vocStep(137) : If rc : ProcedureReturn rc : EndIf
 
@@ -230,8 +358,8 @@ Procedure.i prove()
   vocCmds[0]=vfpCmd
   If vkAllocateCommandBuffers(vfpDev,@cai,@vocCmds[1])<>0 : ProcedureReturn vfpFail(12,0) : EndIf
   If vfpBuffer(128,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,@vocVertices,@vocVerticesBase)<>0 : ProcedureReturn vfpFail(13,0) : EndIf
-  If vfpBuffer(128,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT,@vocIndices,@vocIndicesBase)<>0 : ProcedureReturn vfpFail(14,0) : EndIf
-  If vfpBuffer(64,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,@vocArgs,@vocArgsBase)<>0 : ProcedureReturn vfpFail(15,0) : EndIf
+  If vfpBuffer(128,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT,@vocIndices,@vocIndicesBase)<>0 : ProcedureReturn vfpFail(14,0) : EndIf
+  If vfpBuffer(64,#VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,@vocArgs,@vocArgsBase)<>0 : ProcedureReturn vfpFail(15,0) : EndIf
   usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
   If vfpImage(#VK_FORMAT_R8G8B8A8_UNORM,#S,#S,1,usage | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,@big,@bigMemory)<>0 : ProcedureReturn vfpFail(16,0) : EndIf
   If vfpImage(#VK_FORMAT_R8G8B8A8_UNORM,#S,#S,1,usage,@copied,@copiedMemory)<>0 : ProcedureReturn vfpFail(17,0) : EndIf
@@ -240,6 +368,7 @@ Procedure.i prove()
   iv\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : iv\subresourceRange\levelCount=1 : iv\subresourceRange\layerCount=1
   rc=vkCreateImageView(vfpDev,@iv,0,@view) : If rc : ProcedureReturn vfpFail(19,rc) : EndIf
   rc=vocPipeline(view) : If rc : ProcedureReturn rc : EndIf
+  rc=vocComputePipeline() : If rc : ProcedureReturn rc : EndIf
   ; Clip coordinate (pixel - 32) / 32.
   For k=0 To 15
     quads[k*2]=GraphicsF32RatioBits(PeekL(?vocRects+(k>>2)*16+(k & 1)*8)-32,32)

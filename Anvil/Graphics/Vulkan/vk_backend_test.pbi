@@ -235,35 +235,37 @@ Procedure.i avkBackendPrepare()
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-Procedure.i avkBackendComputeCanLower(*ir)
-  ProcedureReturn Bool(avkTbComputeMode > 0 And *ir <> 0)
+; Compute is opt-in too. A program is whatever the test put into avkTbProgram, a
+; dispatch is remembered and not run.
+Global avkTbProgram.AnvilVkBackendProgram
+Global avkTbDispatch.AnvilVkBackendDispatch
+Global Dim avkTbHostStore.q[8192]
+Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
+  If avkTbComputeMode = 0 Or avkTbProgram\error
+    *job\error = "This device compiles no shaders of this kind."
+    ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+  EndIf
+  *job\program = avkTbProgram\program : *job\programBytes = avkTbProgram\programBytes
+  *job\recipe = avkTbProgram\recipe : *job\recipeWords = avkTbProgram\recipeWords
+  *job\resources = avkTbProgram\resources : *job\resourceCount = avkTbProgram\resourceCount
+  *job\invocations = avkTbProgram\invocations : *job\groupsTogether = avkTbProgram\groupsTogether : *job\slots = avkTbProgram\slots
+  *job\sharedBytes = avkTbProgram\sharedBytes : *job\threadBytes = avkTbProgram\threadBytes
+  ProcedureReturn #VK_SUCCESS
 EndProcedure
-
-Procedure.i avkBackendComputeScratchBytes()
-  If avkTbComputeMode > 0 : ProcedureReturn 4096 : EndIf
-  ProcedureReturn 0
+Procedure avkBackendProgramReady(base.i, bytes.i)
 EndProcedure
-
-Procedure.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.AnvilVkBackendComputeResult)
-  If *result = 0 : ProcedureReturn -1 : EndIf
-  *result\mayHaveLaunched = 0 : *result\complete = 0
-  *result\native = -1 : *result\waited = 0
-  *result\doneBefore = 0 : *result\doneAfter = 0
-  If *job = 0 Or avkTbComputeMode < 1 Or avkTbComputeMode > 3 : ProcedureReturn -1 : EndIf
+Procedure.i avkBackendHostStorage(*bytes)
+  If avkTbComputeMode = 0 : ProcedureReturn 0 : EndIf
+  PokeI(*bytes, 65536)
+  ProcedureReturn @avkTbHostStore[0]
+EndProcedure
+Procedure.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
+  Define k.i
+  If avkTbComputeMode = 0 Or avkTbLeaseOwner <> #ANVIL_VK_GPU_LEASE_QUEUE : ProcedureReturn -1 : EndIf
+  For k = 0 To SizeOf(AnvilVkBackendDispatch) - 8 Step 8 : PokeI(@avkTbDispatch + k, PeekI(*job + k)) : Next
   avkTbComputeSubmitCalls = avkTbComputeSubmitCalls + 1
-  If avkTbComputeMode = 1
-    *result\mayHaveLaunched = 1 : *result\complete = 1
-    *result\native = 0 : *result\waited = 1
-    *result\doneBefore = 1 : *result\doneAfter = 2
-    ProcedureReturn #ANVIL_VK_JOB_DONE
-  EndIf
-  If avkTbComputeMode = 2
-    *result\native = -23501
-    ProcedureReturn -1
-  EndIf
-  *result\mayHaveLaunched = 1 : *result\native = 25
-  *result\waited = 1 : *result\doneBefore = 1 : *result\doneAfter = 1
-  ProcedureReturn -1
+  *job\mayHaveLaunched = avkTbDispatch\mayHaveLaunched
+  ProcedureReturn #ANVIL_VK_JOB_DONE
 EndProcedure
 
 ; No V3D is owned by default. Opt-in state is only for emitted queue gates.

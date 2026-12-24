@@ -104,7 +104,7 @@ struct E { uint k; vec2 w; };
 layout(std140,binding=3) uniform Un { uint a; vec3 b; mat3 m; layout(row_major) mat3 r; E s[2]; uint t[3]; } v;
 layout(push_constant) uniform Pc { uint x; layout(row_major) mat2 y; uint z[3]; } c;
 layout(std430,binding=4) buffer Wr { mat2 m[2]; E q[]; } w;''', uniform=(0, 3), extra=(0, 4), push=48, tolerance=1e-5)
-case('shared memory', '''uint l=gl_LocalInvocationID.x;s[l]=U(0);n=0u;barrier();O(0,s[(l+1u)&15u]);O(1,s[(l*7u+3u)&15u]);barrier();
+case('shared memory', '''uint l=gl_LocalInvocationID.x;s[l]=U(0);n=0u;top=0u;low=0;mix_=0u;barrier();O(0,s[(l+1u)&15u]);O(1,s[(l*7u+3u)&15u]);barrier();
 O(2,atomicAdd(n,1u)<16u?1u:0u);atomicMax(top,U(1));atomicMin(low,int(U(1)));atomicXor(mix_,U(2));barrier();O(3,n);O(4,top);O(5,low);O(6,mix_);t[l].b=vec2(X(3),X(4));barrier();G(7,t[15u-l].b.y);''',
      outside='shared uint s[16];shared uint n,top,mix_;shared int low;struct T{uint a;vec2 b;};shared T t[16];')
 case('atomics', '''O(0,atomicAdd(a.c[0],1u)&0u);atomicOr(a.c[1],1u<<id);atomicAnd(a.c[2],~(1u<<id));atomicMax(a.c[3],U(0));atomicMin(a.d,I(1));atomicXor(a.c[4],U(2));
@@ -114,9 +114,9 @@ case('compare and swap', '''uint k=id&3u;O(0,atomicCompSwap(a.c[id],i[id],77u));
      outside='layout(std430,binding=3) buffer At { uint c[64]; } a;', extra=(0, 3), same=True)
 case('buffer arrays', '''O(0,b[0].x[id]);O(1,b[1].x[id]);O(2,b[2].y);b[1].x[32u+id]=id;O(3,b[U(0)*0u+gl_WorkGroupID.x+1u].x[3]);''',
      outside='layout(std430,binding=3) buffer Ar { uint y; uint x[]; } b[3];', array=(0, 3, 3))
-case('beyond the end', '''uint k=U(0)|0x1000u;uint v=a.x[k];int n=-1-int(U(1)&0xffffu);v^=a.x[n];vec4 q=a2.v[k];uint z=uint(q.x!=q.x);O(0,(v|z)*0u+7u);w.x[k]=id;w.x[n]=id;w2.v[k]=vec4(1.0);atomicAdd(w.x[k+1u],1u);O(1,3u);''',
+case('beyond the end', '''uint k=U(0)|0x1000u;uint v=a.x[k];int n=-1-int(U(1)&0xffffu);v^=a.x[n];vec4 q=a2.v[k];uint z=uint(q.x!=q.x);O(0,v|z);w.x[k]=id;w.x[n]=id;w2.v[k]=vec4(1.0);atomicAdd(w.x[k+1u],1u);O(1,3u);''',
      outside='layout(std430,binding=3) buffer Ar { uint x[]; } a;layout(std430,binding=3) buffer Av { vec4 v[]; } a2;layout(std430,binding=4) buffer Wr { uint x[]; } w;layout(std430,binding=4) buffer Wv { vec4 v[]; } w2;',
-     uniform=(0, 3), extra=(0, 4), loose=(0, 4))
+     uniform=(0, 3), extra=(0, 4))
 case('specialization', '''O(0,A);O(1,B);O(2,C);O(3,D?1u:0u);uint t[A];for(uint k=0u;k<A;k++)t[k]=k;O(4,t[A-1]);G(5,E);if(D)O(6,4u);else O(6,5u);O(7,gl_WorkGroupSize.x);O(8,min(A,3)+(D?A:1));''',
      outside='layout(constant_id=1) const int A=4;layout(constant_id=2) const uint B=7u;const uint C=B*uint(A)+3u;layout(constant_id=3) const bool D=true;layout(constant_id=4) const float E=1.5;',
      specialize={1: 6, 3: 0, 4: 0x40490FDB})
@@ -124,6 +124,8 @@ case('group ids', '''O(0,gl_WorkGroupID.x+gl_WorkGroupID.y*16u+gl_WorkGroupID.z*
 O(3,gl_GlobalInvocationID.y);O(4,gl_NumWorkGroups.x+gl_NumWorkGroups.y*8u+gl_NumWorkGroups.z*64u);O(5,gl_WorkGroupSize.y);''',
      head=HEAD.replace('local_size_x=16', 'local_size_x=3,local_size_y=5,local_size_z=2').replace('uint id = gl_GlobalInvocationID.x;',
      'uint id = gl_GlobalInvocationID.x+gl_GlobalInvocationID.y*6u+gl_GlobalInvocationID.z*60u;'), groups=(2, 2, 2))
+case('running together', '''uint l=gl_LocalInvocationIndex;s[l]=U(0)^l;if(l==0u)n=0u;barrier();atomicAdd(n,s[(l+17u)%48u]);barrier();O(0,n);O(1,s[47u-l]);O(2,gl_WorkGroupID.x);''',
+     head=HEAD.replace('local_size_x=16', 'local_size_x=48'), groups=(6, 1, 1), outside='shared uint s[48];shared uint n;')
 case('early return', '''if((U(0)&3u)==0u)return;O(0,1u);for(uint k=0u;k<40u;k++){if(k>(U(1)&31u))return;O(1,k);}O(2,3u);''')
 case('pressure', '''float a[12];for(int k=0;k<12;k++)a[k]=X(uint(k));vec4 p=vec4(a[0],a[1],a[2],a[3]),q=vec4(a[4],a[5],a[6],a[7]),r=vec4(a[8],a[9],a[10],a[11]);
 vec4 s=p*q+r,t=q*r+p,u=r*p+q,v=s*t+u,w=t*u+s,x=u*s+t;mat4 m=mat4(s,t,u,v)*0.001,n=mat4(w,x,p,q)*0.001;mat4 z=m*n+n*m;for(int k=0;k<16;k++)G(k,z[k/4][k%4]);

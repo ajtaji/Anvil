@@ -1,0 +1,29 @@
+PASS integers: 420 words, 9 registers, 135273 us to compile, 5193 us to run
+PASS division: 1170 words, 23 registers, 339479 us to compile, 5688 us to run
+PASS wide products: 290 words, 11 registers, 95955 us to compile, 5031 us to run
+PASS bits: 410 words, 11 registers, 133306 us to compile, 5133 us to run
+PASS floats: 567 words, 12 registers, 182000 us to compile, 5808 us to run
+PASS not a number: 267 words, 10 registers, 92808 us to compile, 5004 us to run
+PASS functions: 1044 words, 15 registers, 306224 us to compile, 5659 us to run
+PASS splitting: 369 words, 10 registers, 123693 us to compile, 5809 us to run
+PASS packing: 556 words, 12 registers, 190124 us to compile, 5759 us to run
+PASS vectors: 750 words, 21 registers, 260626 us to compile, 6403 us to run
+PASS matrices: 755 words, 25 registers, 296023 us to compile, 5523 us to run
+PASS inverse: 1062 words, 46 registers, 523334 us to compile, 5374 us to run
+PASS branches: 264 words, 8 registers, 75901 us to compile, 4844 us to run
+PASS loops: 594 words, 10 registers, 218291 us to compile, 6074 us to run
+PASS leaving loops: 493 words, 12 registers, 162736 us to compile, 5385 us to run
+PASS calls: 482 words, 9 registers, 164800 us to compile, 5705 us to run
+PASS arrays: 752 words, 26 registers, 289896 us to compile, 5737 us to run
+PASS layouts: 790 words, 14 registers, 235308 us to compile, 10110 us to run
+PASS shared memory: 344 words, 7 registers, 104832 us to compile, 5309 us to run
+PASS atomics: 225 words, 7 registers, 64166 us to compile, 6513 us to run
+PASS compare and swap: 133 words, 8 registers, 40802 us to compile, 5707 us to run
+PASS buffer arrays: 123 words, 7 registers, 44128 us to compile, 7279 us to run
+PASS beyond the end: 166 words, 9 registers, 55770 us to compile, 6527 us to run
+PASS specialization: 157 words, 6 registers, 56236 us to compile, 5066 us to run
+PASS group ids: 331 words, 16 registers, 122661 us to compile, 8380 us to run
+PASS running together: 260 words, 11 registers, 83959 us to compile, 7397 us to run
+PASS early return: 134 words, 6 registers, 43680 us to compile, 5026 us to run
+PASS pressure: 1587 words, 64 registers, 3396023 us to compile, 5600 us to run
+28 of 28 shaders right on the board

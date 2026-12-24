@@ -126,19 +126,22 @@ EndProcedure
 ; Compact draw records carry only the bindings used by the shader.
 #ANVIL_VK_MAX_BINDINGS = 4
 
-; THE DESCRIPTOR FAMILY. One set layout of at most two bindings, one
-; pool, and the sets allocated from it. These live here for the same
-; reason #ANVIL_VK_MAX_BINDINGS does: the command layer holds the bound
+; THE DESCRIPTOR FAMILY: table sizes, not promises. They live here for the
+; same reason #ANVIL_VK_MAX_BINDINGS does: the command layer holds the bound
 ; set and the draw record carries what it resolved to, and neither may
 ; include the descriptor layer to learn the shape.
-#ANVIL_VK_MAX_SET_LAYOUTS = 4
-#ANVIL_VK_MAX_DESCRIPTOR_POOLS = 2
-#ANVIL_VK_MAX_DESCRIPTOR_SETS = 4 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS
+#ANVIL_VK_MAX_SET_LAYOUTS = 32
+#ANVIL_VK_MAX_DESCRIPTOR_POOLS = 16
+#ANVIL_VK_MAX_DESCRIPTOR_SETS = 64 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS
 ; Offscreen targets need their own color attachment as well as the sampled
 ; sprite image already counted above. These are object-table rows, not a
 ; promise of heap capacity. All allocations still pay their actual bytes.
 #ANVIL_VK_RENDER_TARGET_SLOTS = 16
-#ANVIL_VK_MAX_SET_BINDINGS = 2
+#ANVIL_VK_MAX_SET_BINDINGS = 32            ; bindings of one set layout, whatever their numbers
+#ANVIL_VK_MAX_SCHEMAS = 64                 ; set layouts with different contents
+#ANVIL_VK_MAX_SCHEMA_SAMPLERS = 16         ; immutable samplers of one of them
+#ANVIL_VK_MAX_DESCRIPTORS = 1024           ; of all sets together
+#ANVIL_VK_DESCRIPTOR_TYPES = 11
 #ANVIL_VK_DEVICE_SAMPLER_LIMIT = 4000
 #ANVIL_VK_MAX_SAMPLERS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_SAMPLER_LIMIT
 
@@ -994,39 +997,61 @@ Declare.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i
 Declare.i avkBackendPoll()
 Declare.i avkBackendLastNativeError()
 Declare.i avkBackendTicksUs()
-; Pure capability check for an immutable typed compute graph. The pointer is
-; AvkComputeIr in the pipeline layer; foundation precedes that type's include.
-Declare.i avkBackendComputeCanLower(*ir)
+; A shader stage on its way through the backend's compiler. The answers stay in
+; the compiler's memory until the next shader.
+Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
+  stage.i                              ; SPIR-V execution model
+  code.i
+  codeBytes.i
+  entry.i                              ; the entry point's name
+  specMap.i                            ; VkSpecializationMapEntry records
+  specCount.i
+  specData.i
+  specBytes.i
+  ; answers
+  error.i                              ; what was wrong, as a sentence
+  program.i
+  programBytes.i
+  recipe.i                             ; VscUniform records: the words a launch hands over
+  recipeWords.i
+  resources.i                          ; VscRes records
+  resourceCount.i
+  invocations.i                        ; of one workgroup
+  groupsTogether.i                     ; workgroups the hardware packs together
+  slots.i                              ; workgroups whose memory exists at once
+  sharedBytes.i                        ; workgroup memory
+  threadBytes.i                        ; memory for all threads together
+EndStructure
+Declare.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
+; The program was written to this GPU memory.
+Declare avkBackendProgramReady(base.i, bytes.i)
+; Memory for shader words and recipes, 0 where the backend compiles no shaders.
+Declare.i avkBackendHostStorage(*bytes)
 
-; One bounded internal compute submission. The queue owns the scratch page
-; and all referenced objects. A failed call is safe to roll back only when
-; mayHaveLaunched remains zero; otherwise completion is uncertain.
-Structure AnvilVkBackendComputeJob Align #PB_Structure_AlignC
-  ir.i
-  scratchBase.i
-  scratchBytes.i
-  inputBase.i
-  inputBytes.i
-  outputBase.i
-  outputBytes.i
-  outputWrittenBytes.i
+; One dispatch. The queue owns the memory and every buffer in ranges. A failed
+; call can be rolled back only while mayHaveLaunched is zero.
+Structure AnvilVkBackendDispatch Align #PB_Structure_AlignC
+  codeBase.i
+  codeBytes.i
+  uniformBase.i
+  uniformBytes.i
+  memoryBase.i
+  memoryBytes.i
   groupsX.i
   groupsY.i
   groupsZ.i
+  invocations.i
+  groupsTogether.i
+  slots.i
+  ranges.i                             ; pairs of address and length
+  rangeCount.i
   timeoutUs.i
-EndStructure
-
-Structure AnvilVkBackendComputeResult Align #PB_Structure_AlignC
   mayHaveLaunched.i
-  complete.i
-  native.i
-  waited.i
-  doneBefore.i
-  doneAfter.i
 EndStructure
-
-Declare.i avkBackendComputeScratchBytes()
-Declare.i avkBackendSubmitCompute(*job.AnvilVkBackendComputeJob, *result.AnvilVkBackendComputeResult)
+Declare.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
+#ANVIL_VK_MAX_WORKGROUPS = 65535       ; in each direction
+#ANVIL_VK_MAX_WORKGROUP_SIZE = 256     ; invocations, and in each direction
+#ANVIL_VK_MAX_WORKGROUP_MEMORY = 32768
 
 ; One backend-owned GPU lease excludes queue work from a direct producer.
 ; A negative state is quarantined: only a proven hardware completion may

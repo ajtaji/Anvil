@@ -989,6 +989,17 @@ CompilerEndIf
 ; v3d_regs.h:429-437.
 #V3D_CSD_CFG3_OVERLAP_WITH_PREV       = $04000000 ; BIT(26)
 #V3D_CSD_CFG3_MAX_SG_ID_SHIFT         = 20
+; How many supergroups may run at once is MAX_SG_ID plus one. With the field at
+; zero they run one after another, whatever the QPUs could do: measured on the
+; Pi 4, 1024 workgroups of 16 took 63.4 ms, and 11.7 ms from eight on. At most
+; twenty ran together. The number in a payload's workgroup slot stays below
+; supergroups * workgroups per supergroup, which is what shared memory has to
+; hold. The Pi 5 has not been measured and keeps one.
+CompilerIf #PMF_CHIP = 2712
+#V3D_CSD_SUPERGROUPS = 1
+CompilerElse
+#V3D_CSD_SUPERGROUPS = 32
+CompilerEndIf
 #V3D_CSD_CFG3_BATCHES_PER_SG_M1_SHIFT = 12
 #V3D_CSD_CFG3_WGS_PER_SG_SHIFT        = 8
 ; FOUR BITS, AND ZERO MEANS SIXTEEN. v3d_csd.h:33 says exactly that,
@@ -4432,8 +4443,8 @@ Procedure.i V3dCsdBegin(wgX.i, wgY.i, wgZ.i, wgSize.i, wgsPerSg.i)
     v3d_err = #V3D_ERR_CSD_ARGS
     ProcedureReturn #V3D_ERR_CSD_ARGS
   EndIf
-  ; WG_SIZE is eight bits. A workgroup of 256 would encode as zero.
-  If wgSize <= 0 Or wgSize > 255
+  ; WG_SIZE is eight bits, and zero means 256: proved on the board.
+  If wgSize <= 0 Or wgSize > 256
     v3d_err = #V3D_ERR_CSD_ARGS
     ProcedureReturn #V3D_ERR_CSD_ARGS
   EndIf
@@ -4463,6 +4474,7 @@ Procedure.i V3dCsdBegin(wgX.i, wgY.i, wgZ.i, wgSize.i, wgsPerSg.i)
   v3d_csdCfg3 = (wgsPerSg & #V3D_CSD_CFG3_WGS_PER_SG_NIBBLE) << #V3D_CSD_CFG3_WGS_PER_SG_SHIFT
   v3d_csdCfg3 = v3d_csdCfg3 | ((batchesPerSg - 1) << #V3D_CSD_CFG3_BATCHES_PER_SG_M1_SHIFT)
   v3d_csdCfg3 = v3d_csdCfg3 | ((wgSize & #V3D_CSD_CFG3_WG_SIZE_BYTE) << #V3D_CSD_CFG3_WG_SIZE_SHIFT)
+  v3d_csdCfg3 = v3d_csdCfg3 | ((#V3D_CSD_SUPERGROUPS - 1) << #V3D_CSD_CFG3_MAX_SG_ID_SHIFT)
 
   ; :1531-1538. On 4.2 it is num_batches MINUS ONE; 7.1.6 and later
   ; stopped subtracting. The version gate matters and this part is on

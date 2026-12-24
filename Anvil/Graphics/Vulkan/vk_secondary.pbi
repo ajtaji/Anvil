@@ -5,14 +5,14 @@
 
 Procedure avkCopyRecordedData(*dst,*src,bytes.i)
   Define i.i
-  While i+8<=bytes
-    PokeI(*dst+i,PeekI(*src+i))
-    i=i+8
-  Wend
-  While i<bytes
-    PokeA(*dst+i,PeekA(*src+i))
-    i=i+1
-  Wend
+  ; An application's words may lie on any four-byte boundary, and memory
+  ; without caches takes only aligned accesses.
+  If ((*dst | *src) & 7)=0
+    While i+8<=bytes : PokeI(*dst+i,PeekI(*src+i)) : i=i+8 : Wend
+  ElseIf ((*dst | *src) & 3)=0
+    While i+4<=bytes : PokeL(*dst+i,PeekL(*src+i)) : i=i+4 : Wend
+  EndIf
+  While i<bytes : PokeA(*dst+i,PeekA(*src+i)) : i=i+1 : Wend
 EndProcedure
 
 Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
@@ -60,7 +60,6 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
         avkCopyRecordedData(@avkQueryOp[dst],@avkQueryOp[src],SizeOf(AnvilVkQueryCommand))
       Case #ANVIL_VK_OP_DISPATCH
         avkCopyRecordedData(@avkDispatch[dst],@avkDispatch[src],SizeOf(AnvilVkRecordedCompute))
-        avkCbComputeRecorded[parent]=1
       Case #ANVIL_VK_OP_MIP_TRANSFER
         avkCopyRecordedData(@avkOpMipTransfer[dst],@avkOpMipTransfer[src],SizeOf(AnvilVkBackendColorCopy))
       Case #ANVIL_VK_OP_PACKED_COPY,#ANVIL_VK_OP_CLEAR_DEPTH

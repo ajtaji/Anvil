@@ -1110,7 +1110,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
   If (avkBackendCaps() & #ANVIL_VK_CAP_IMAGE_BLIT)<>0 : *pProperties\limits\maxUniformBufferRange=#ANVIL_VK_FRAGMENT_UBO_BYTES : EndIf
   *pProperties\limits\maxStorageBufferRange = #ANVIL_VK_STORAGE_MAX_RANGE
-  *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_UNIFORM_BYTES
+  *pProperties\limits\maxPushConstantsSize = #ANVIL_VK_PUSH_WORDS * 4
   *pProperties\limits\maxMemoryAllocationCount = #ANVIL_VK_DEVICE_MEMORY_LIMIT
   If avkBackendCaps() & #ANVIL_VK_CAP_TIMESTAMP
     *pProperties\limits\timestampComputeAndGraphics = #VK_TRUE
@@ -1132,6 +1132,8 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *pProperties\limits\maxDescriptorSetUniformBuffers = 1
   *pProperties\limits\maxDescriptorSetStorageBuffers = #ANVIL_VK_MAX_SET_BINDINGS
   *pProperties\limits\maxDescriptorSetSampledImages = 1
+  *pProperties\limits\maxDescriptorSetUniformBuffersDynamic = 1
+  *pProperties\limits\maxDescriptorSetStorageBuffersDynamic = #ANVIL_VK_MAX_DYNAMIC
   *pProperties\limits\maxVertexInputAttributes = #ANVIL_SPV_MAX_ATTRS
   *pProperties\limits\maxVertexInputBindings = #ANVIL_VK_VERTEX_BINDING_SLOTS
   If avkBackendCaps() & #ANVIL_VK_CAP_VERTEX_INDEPENDENT_OFFSET
@@ -1142,13 +1144,12 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_TARGET_PASS : colorTargets = #ANVIL_VK_MAX_COLOR_TARGETS : EndIf
   *pProperties\limits\maxFragmentOutputAttachments = colorTargets
   If (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
-    *pProperties\limits\maxComputeWorkGroupCount[0] = 65535
-    *pProperties\limits\maxComputeWorkGroupCount[1] = 1
-    *pProperties\limits\maxComputeWorkGroupCount[2] = 1
-    *pProperties\limits\maxComputeWorkGroupSize[0] = #ANVIL_COMPUTE_MAX_LOCAL_X
-    *pProperties\limits\maxComputeWorkGroupSize[1] = 1
-    *pProperties\limits\maxComputeWorkGroupSize[2] = 1
-    *pProperties\limits\maxComputeWorkGroupInvocations = #ANVIL_COMPUTE_MAX_LOCAL_X
+    For i = 0 To 2
+      *pProperties\limits\maxComputeWorkGroupCount[i] = #ANVIL_VK_MAX_WORKGROUPS
+      *pProperties\limits\maxComputeWorkGroupSize[i] = #ANVIL_VK_MAX_WORKGROUP_SIZE
+    Next
+    *pProperties\limits\maxComputeWorkGroupInvocations = #ANVIL_VK_MAX_WORKGROUP_SIZE
+    *pProperties\limits\maxComputeSharedMemorySize = #ANVIL_VK_MAX_WORKGROUP_MEMORY
   EndIf
   If avkBackendCaps() & #ANVIL_VK_CAP_RASTER_SUBPIXEL_4
     *pProperties\limits\subPixelPrecisionBits = 4
@@ -1895,23 +1896,7 @@ Procedure vkCmdBindDescriptorSets(commandBuffer.i, pipelineBindPoint.i, layout.i
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindDescriptorSets was given a null pDescriptorSets (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If dynamicOffsetCount <> 0 Or *pDynamicOffsets <> 0
-    avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBindDescriptorSets was given dynamic offsets (Anvil code -20005, dynamic descriptors not implemented); nothing was recorded.")
-    ProcedureReturn
-  EndIf
-  If pipelineBindPoint = #VK_PIPELINE_BIND_POINT_COMPUTE And (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) <> 0
-    If avkCmdSlot(commandBuffer) = 0
-      avkFault(#ANVIL_VK_ERR_HANDLE, "Compute descriptor binding requires a live command buffer.")
-      ProcedureReturn
-    EndIf
-    If firstSet<>0 Or descriptorSetCount<>1
-      avkCbFail(avkCmdSlot(commandBuffer), #ANVIL_VK_ERR_UNSUPPORTED, "Compute descriptor binding requires a single set at index zero.")
-      ProcedureReturn
-    EndIf
-    AnvilVkCmdBindComputeDescriptorSet(commandBuffer, layout, PeekI(*pDescriptorSets))
-    ProcedureReturn
-  EndIf
-  AnvilVkCmdBindGraphicsDescriptorSets(commandBuffer,pipelineBindPoint,layout,firstSet,descriptorSetCount,*pDescriptorSets,dynamicOffsetCount)
+  avkCmdBindSets(commandBuffer, pipelineBindPoint, layout, firstSet & $FFFFFFFF, descriptorSetCount & $FFFFFFFF, *pDescriptorSets, dynamicOffsetCount & $FFFFFFFF, *pDynamicOffsets)
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2355,7 +2340,7 @@ Procedure vkCmdDispatch(commandBuffer.i, groupCountX.i, groupCountY.i, groupCoun
     avkCbFail(avkCmdSlot(commandBuffer), #VK_ERROR_FEATURE_NOT_PRESENT, "The queue does not support compute dispatch.")
     ProcedureReturn
   EndIf
-  AnvilVkCmdRecordComputeDispatch(commandBuffer, groupCountX & $FFFFFFFF, groupCountY & $FFFFFFFF, groupCountZ & $FFFFFFFF)
+  avkRecordDispatch(commandBuffer, groupCountX & $FFFFFFFF, groupCountY & $FFFFFFFF, groupCountZ & $FFFFFFFF, 0, 0)
 EndProcedure
 
 Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
@@ -2372,7 +2357,7 @@ Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
     avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The queue does not support indirect compute dispatch.")
     ProcedureReturn
   EndIf
-  avkRecordComputeDispatch(commandBuffer,0,0,0,buffer,offset)
+  avkRecordDispatch(commandBuffer, 0, 0, 0, buffer, offset)
 EndProcedure
 
 #AVK_DEPTH_BIAS_COMMAND_LINKED = 1

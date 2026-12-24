@@ -37,7 +37,7 @@ Procedure.i vidSeedPipeline(device.i, renderPass.i)
   avkRenderPassSignatureCopy(@avkPipeSignature[slot], @avkRpSignature[avkRpSlot(renderPass)])
   avkPipeTopology[slot] = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
   avkPipeBindStride[slot * #ANVIL_VK_MAX_BINDINGS] = #VID_STRIDE
-  avkPipeSetCount[slot] = 0 : avkPipeBindingCount[slot] = 0
+  avkPipeSetCount[slot] = 0
   avkPipeUsesPush[slot] = 0 : avkPipeUsesUniform[slot] = 0 : avkPipeUsesSample[slot] = 0
   avkPipeSampleMask[slot] = 1 : avkPipeBlendMode[slot] = #ANVIL_VK_BLEND_DISABLED
   avkPipeViewW[slot] = #VID_W : avkPipeViewH[slot] = #VID_H
