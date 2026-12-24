@@ -7,12 +7,11 @@ modules in vulkan_stage_cases.json, so that the checks need no SDK.
 """
 import base64
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 from vulkan_image_model import Image, Sampler
-from vulkan_shader_cases import view
+from vulkan_shader_cases import tool, view
 
 CASES = {}
 PLACE = 'layout(location=0) in vec4 at;'
@@ -66,15 +65,17 @@ case('a clear', 'layout(push_constant) uniform P{vec4 color;float depth;} p;void
 case('a clear of words', 'layout(push_constant) uniform P{vec4 color;float depth;} p;void main(){gl_Position=vec4(at.xy,p.depth*at.w*0.1,at.w);}', 'layout(push_constant) uniform P{uvec4 color;} p;layout(location=0) out uvec4 o;void main(){o=p.color;}', ('rgba32ui',), push=20)
 
 
+def module(name, part, folder):
+    """The SPIR-V of one stage of a case, validated."""
+    src, spv = (Path(folder) / (name.replace(' ', '_') + x + part) for x in ('.', '.spv.')); src.write_text(CASES[name][part])
+    for command in ([tool('glslangValidator'), '-V', '--target-env', 'vulkan1.0', '-o', str(spv), str(src)], [tool('spirv-val'), '--target-env', 'vulkan1.0', str(spv)]):
+        r = subprocess.run(command, capture_output=True, text=True); assert r.returncode == 0, (name, part, r.stdout + r.stderr)
+    return spv.read_bytes()
+
+
 def build():
-    sdk = Path(os.environ.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.328.1')) / 'Bin'; out = {}
     with tempfile.TemporaryDirectory(prefix='anvil-stage-cases-') as tmp:
-        for name, c in CASES.items():
-            for part in ('vert', 'frag'):
-                src, spv = Path(tmp) / ('a.' + part), Path(tmp) / 'a.spv'; src.write_text(c[part])
-                r = subprocess.run([str(sdk / 'glslangValidator'), '-V', '--target-env', 'vulkan1.0', '-o', str(spv), str(src)], capture_output=True, text=True); assert r.returncode == 0, (name, part, r.stdout)
-                r = subprocess.run([str(sdk / 'spirv-val'), '--target-env', 'vulkan1.0', str(spv)], capture_output=True, text=True); assert r.returncode == 0, (name, part, r.stdout + r.stderr)
-                out[name + '.' + part] = base64.b64encode(spv.read_bytes()).decode()
+        out = {name + '.' + part: base64.b64encode(module(name, part, tmp)).decode() for name in CASES for part in ('vert', 'frag')}
     Path(__file__).with_suffix('.json').write_text(json.dumps(out, indent=0) + '\n'); print('%d pairs, %d bytes' % (len(CASES), sum(len(base64.b64decode(x)) for x in out.values())))
 
 

@@ -128,6 +128,12 @@ O(3,gl_GlobalInvocationID.y);O(4,gl_NumWorkGroups.x+gl_NumWorkGroups.y*8u+gl_Num
 case('running together', '''uint l=gl_LocalInvocationIndex;s[l]=U(0)^l;if(l==0u)n=0u;barrier();atomicAdd(n,s[(l+17u)%48u]);barrier();O(0,n);O(1,s[47u-l]);O(2,gl_WorkGroupID.x);''',
      head=HEAD.replace('local_size_x=16', 'local_size_x=48'), groups=(6, 1, 1), outside='shared uint s[48];shared uint n;')
 case('early return', '''if((U(0)&3u)==0u)return;O(0,1u);for(uint k=0u;k<40u;k++){if(k>(U(1)&31u))return;O(1,k);}O(2,3u);''')
+case('leaving a loop', '''uint k=0u,s=0u;n[id]=0u;do{o[id*N+(k&3u)]+=U(k)|1u;atomicAdd(n[id],k+1u);if((k&1u)==1u)s+=U(k)*3u;k++;}while(k<=(id&7u));O(4,k);O(5,s);O(6,n[id]);
+uint m=0u;for(;;){uint j=0u;do{o[id*N+7u]+=j^m;j+=1u+(U(m)&1u);}while(j<3u+(id&1u));m++;if(m>(id>>2u))break;}O(8,m);''', outside='shared uint n[16];')
+case('one way for all', '''uint a=U(0),b=U(1);for(uint k=0u;k<((pc.x>>24u)&3u)+2u;k++){if((id&1u)==(k&1u)){a+=U(k);if(U(k)>0xa0000000u)continue;a^=id;}else{a*=3u;o[id*N+9u]+=k;}b^=a>>k;}
+O(0,a);O(1,b);if((pc.y>>31u)==0u){for(uint k=0u;k<(id&3u)+1u;k++)a+=U(k+4u);O(2,a);if((a&1u)==0u)return;}else if(pc.z>pc.w){a-=b;O(3,a);if((id&2u)!=0u){O(4,7u);return;}}else{b=a*b;}
+switch(pc.x>>22u&3u){case 0u:a+=5u;case 1u:b+=a;break;case 2u:if(b>a)break;a=b;default:a^=9u;}O(5,a);O(6,b);uint j=0u;while(true){if(j==3u)break;j++;if((U(j)&1u)==0u)O(10u+j,U(j));}O(7,j);''',
+     outside='layout(push_constant) uniform Pc{uint x,y,z,w;} pc;', push=16)
 case('pressure', '''float a[12];for(int k=0;k<12;k++)a[k]=X(uint(k));vec4 p=vec4(a[0],a[1],a[2],a[3]),q=vec4(a[4],a[5],a[6],a[7]),r=vec4(a[8],a[9],a[10],a[11]);
 vec4 s=p*q+r,t=q*r+p,u=r*p+q,v=s*t+u,w=t*u+s,x=u*s+t;mat4 m=mat4(s,t,u,v)*0.001,n=mat4(w,x,p,q)*0.001;mat4 z=m*n+n*m;for(int k=0;k<16;k++)G(k,z[k/4][k%4]);
 vec4 y=v*w+x+s*u+t;G(16,y.x);G(17,y.y);G(18,y.z);G(19,y.w);G(20,dot(p,q)+dot(r,s)+dot(t,u)+dot(v,w));''', 1e-4, absolute=1e-2)
@@ -201,18 +207,21 @@ O(4,textureSize(a[k],0).x);G(5,textureLod(sampler2D(t[1],s),p,0.0).x);''', 1e-5,
      images={(0, 5): lambda r: [view('2d', 'rgba8', (8 << k, 8), dict(wrap='rrr'))(r) for k in range(3)], (0, 6): lambda r: [view('2d', 'rgba8', (8, 8))(r) for _ in range(2)], (0, 7): lambda r: (None, Sampler(wrap='mmm'))})
 
 
+def tool(name):
+    return str(Path(os.environ.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.328.1')) / 'Bin' / name)
+
+
+def module(name, folder):
+    """The SPIR-V of a case, validated."""
+    src, spv = (Path(folder) / (name.replace(' ', '_') + x) for x in ('.comp', '.spv')); src.write_text(CASES[name]['source'])
+    for command in ([tool('glslangValidator'), '-V', '--target-env', 'vulkan1.0', '-o', str(spv), str(src)], [tool('spirv-val'), '--target-env', 'vulkan1.0', str(spv)]):
+        r = subprocess.run(command, capture_output=True, text=True); assert r.returncode == 0, (name, r.stdout + r.stderr)
+    return spv.read_bytes()
+
+
 def build():
-    sdk = Path(os.environ.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.328.1')) / 'Bin'
-    out = {}
     with tempfile.TemporaryDirectory(prefix='anvil-shader-cases-') as tmp:
-        for name, c in CASES.items():
-            src, spv = Path(tmp) / 'a.comp', Path(tmp) / 'a.spv'
-            src.write_text(c['source'])
-            r = subprocess.run([str(sdk / 'glslangValidator'), '-V', '--target-env', 'vulkan1.0', '-o', str(spv), str(src)], capture_output=True, text=True)
-            assert r.returncode == 0, (name, r.stdout)
-            r = subprocess.run([str(sdk / 'spirv-val'), '--target-env', 'vulkan1.0', str(spv)], capture_output=True, text=True)
-            assert r.returncode == 0, (name, r.stdout + r.stderr)
-            out[name] = base64.b64encode(spv.read_bytes()).decode()
+        out = {name: base64.b64encode(module(name, tmp)).decode() for name in CASES}
     Path(__file__).with_suffix('.json').write_text(json.dumps(out, indent=0) + '\n')
     print('%d shaders, %d bytes' % (len(out), sum(len(base64.b64decode(x)) for x in out.values())))
 

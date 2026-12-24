@@ -56,12 +56,19 @@ four threads a processor, unless one access fills more than a quarter of the
 memory unit's queue. The early depth test leaves out what is hidden before its
 shader runs, wherever the depth tests of a pass agree on a direction.
 
+A branch that asks the same of all 16 lanes jumps; where they disagree, those
+that leave wait in place until the program reaches their block. The generator
+finds out which is which from the program: constants, push constants and words
+of read-only buffers at a common address are the same for all.
+
 `vulkanReplayProof.pi4` carries out a list of Vulkan calls that a Python module
 `tools/vulkan_replay_<suite>.py` writes, and the module judges what they left in
 memory. A new test needs no new program for the board.
 
-`tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 37
-shaders against an interpreter written from the specification. The
+`tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 40
+shaders against an interpreter written from the specification, and
+`--random 100 --seed 1` runs random ones with loops and branches in each other;
+with `--registers 14` most of their values go to memory and back. The
 [board run](../../../docs/evidence/pi4-general-images-20261223/README.md) has
 the same shaders on a Raspberry Pi 4, through the public Vulkan calls.
 

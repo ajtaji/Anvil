@@ -2,7 +2,8 @@
 """The shader compiler's V3D 4.2 programs, run on tools/v3d42_qpu_sim.py against tools/spirv_reference.py.
 
 Same shaders and comparisons as vulkan_shader_check.py; here the words the chip would execute are what runs, with the
-uniform stream filled from the recipe the compiler hands out with them.
+uniform stream filled from the recipe the compiler hands out with them. --random makes shaders with loops and branches in
+each other instead; with --registers 14 most of their values have to go to memory and back.
 """
 import argparse
 import base64
@@ -36,8 +37,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__); ap.add_argument('--compiler'); ap.add_argument('--zen-tools', type=Path, required=True)
     ap.add_argument('--only', nargs='*'); ap.add_argument('--show', action='store_true'); ap.add_argument('--seeds', type=int, default=1); ap.add_argument('--keep')
     ap.add_argument('--registers', type=int, default=64, help='make do with fewer registers')
-    a = ap.parse_args(); modules = {n: base64.b64decode(s) for n, s in json.loads((K.ROOT / 'tools/vulkan_shader_cases.json').read_text()).items()}
-    names = [n for n in CASES if not a.only or n in a.only]
+    ap.add_argument('--random', type=int, metavar='COUNT', help='random shaders instead, made from --seed'); ap.add_argument('--seed', type=int, default=1)
+    a = ap.parse_args()
+    if a.random:
+        import vulkan_shader_random
+        modules = vulkan_shader_random.programs(a.random, a.seed)
+    else:
+        modules = {n: base64.b64decode(s) for n, s in json.loads((K.ROOT / 'tools/vulkan_shader_cases.json').read_text()).items()}
+    names = [n for n in modules if not a.only or n in a.only]
     ram, sym = K.compile_all(resolve_compiler(a.compiler), a.zen_tools.resolve(), names, modules, INCLUDES, PROCEDURES, 'vsvLimit=%d : Dump() :' % a.registers + ' codeAt[k]=outTop : Generate() : codeMicros[k]=outMicros2', a.keep)
     out = memoryview(ram)[sym('out'):]; text = K.text_at(ram); failed = 0; total = 0
     for k, n in enumerate(names):

@@ -1,39 +1,41 @@
-PASS integers: 280 words, 9 registers, 12548 us to compile, 258 us to run
-PASS division: 819 words, 23 registers, 36946 us to compile, 205 us to run
-PASS wide products: 205 words, 11 registers, 7970 us to compile, 178 us to run
-PASS bits: 284 words, 11 registers, 11264 us to compile, 180 us to run
-PASS floats: 376 words, 12 registers, 15812 us to compile, 193 us to run
-PASS not a number: 178 words, 10 registers, 8008 us to compile, 176 us to run
-PASS functions: 687 words, 15 registers, 31857 us to compile, 202 us to run
-PASS splitting: 255 words, 10 registers, 8880 us to compile, 194 us to run
-PASS packing: 387 words, 12 registers, 14049 us to compile, 196 us to run
-PASS vectors: 529 words, 21 registers, 17639 us to compile, 214 us to run
-PASS matrices: 561 words, 25 registers, 18825 us to compile, 198 us to run
-PASS inverse: 861 words, 46 registers, 26197 us to compile, 225 us to run
-PASS branches: 201 words, 8 registers, 8045 us to compile, 173 us to run
-PASS loops: 447 words, 10 registers, 8180 us to compile, 280 us to run
-PASS leaving loops: 350 words, 12 registers, 10641 us to compile, 201 us to run
-PASS calls: 370 words, 9 registers, 7425 us to compile, 195 us to run
-PASS arrays: 570 words, 26 registers, 13986 us to compile, 209 us to run
-PASS layouts: 597 words, 14 registers, 10480 us to compile, 297 us to run
-PASS shared memory: 264 words, 7 registers, 3638 us to compile, 184 us to run
-PASS atomics: 173 words, 7 registers, 2314 us to compile, 212 us to run
-PASS compare and swap: 100 words, 8 registers, 1421 us to compile, 194 us to run
-PASS buffer arrays: 90 words, 7 registers, 1595 us to compile, 230 us to run
-PASS beyond the end: 125 words, 9 registers, 2190 us to compile, 214 us to run
-PASS specialization: 124 words, 6 registers, 2841 us to compile, 175 us to run
-PASS group ids: 238 words, 16 registers, 10989 us to compile, 568 us to run
-PASS running together: 181 words, 11 registers, 4297 us to compile, 398 us to run
-PASS early return: 101 words, 6 registers, 1658 us to compile, 188 us to run
-PASS pressure: 1277 words, 64 registers, 30477 us to compile, 254 us to run
-PASS texel fetch: 369 words, 9 registers, 6821 us to compile, 12133 us to run
-PASS every level: 1367 words, 8 registers, 55761 us to compile, 18401 us to run
-PASS sampling: 394 words, 13 registers, 6542 us to compile, 891 us to run
-PASS gradients and cubes: 433 words, 22 registers, 9620 us to compile, 812 us to run
-PASS comparing and gathering: 273 words, 10 registers, 4758 us to compile, 414 us to run
-PASS gathering at offsets: 309 words, 17 registers, 5018 us to compile, 359 us to run
-PASS gathering whole numbers: 420 words, 25 registers, 8680 us to compile, 663 us to run
-PASS storing texels: 505 words, 23 registers, 18065 us to compile, 851 us to run
-PASS texel atomics: 272 words, 10 registers, 3875 us to compile, 338 us to run
-PASS arrays of images: 151 words, 9 registers, 2905 us to compile, 460 us to run
-38 of 38 shaders right on the board
+PASS integers: 280 words, 9 registers, 12584 us to compile, 259 us to run
+PASS division: 803 words, 23 registers, 36557 us to compile, 209 us to run
+PASS wide products: 205 words, 11 registers, 7986 us to compile, 180 us to run
+PASS bits: 284 words, 11 registers, 11296 us to compile, 180 us to run
+PASS floats: 376 words, 12 registers, 15847 us to compile, 196 us to run
+PASS not a number: 178 words, 10 registers, 8022 us to compile, 176 us to run
+PASS functions: 687 words, 15 registers, 31937 us to compile, 204 us to run
+PASS splitting: 255 words, 10 registers, 8875 us to compile, 193 us to run
+PASS packing: 387 words, 12 registers, 14095 us to compile, 194 us to run
+PASS vectors: 529 words, 21 registers, 17722 us to compile, 214 us to run
+PASS matrices: 561 words, 25 registers, 18858 us to compile, 194 us to run
+PASS inverse: 834 words, 46 registers, 25046 us to compile, 223 us to run
+PASS branches: 199 words, 8 registers, 8119 us to compile, 173 us to run
+PASS loops: 441 words, 10 registers, 8315 us to compile, 282 us to run
+PASS leaving loops: 350 words, 12 registers, 10813 us to compile, 203 us to run
+PASS calls: 338 words, 9 registers, 6837 us to compile, 193 us to run
+PASS arrays: 532 words, 26 registers, 13468 us to compile, 207 us to run
+PASS layouts: 597 words, 14 registers, 10551 us to compile, 297 us to run
+PASS shared memory: 264 words, 7 registers, 3664 us to compile, 183 us to run
+PASS atomics: 164 words, 7 registers, 2224 us to compile, 214 us to run
+PASS compare and swap: 98 words, 8 registers, 1398 us to compile, 193 us to run
+PASS buffer arrays: 90 words, 7 registers, 1584 us to compile, 234 us to run
+PASS beyond the end: 125 words, 9 registers, 2192 us to compile, 217 us to run
+PASS specialization: 105 words, 6 registers, 2541 us to compile, 175 us to run
+PASS group ids: 238 words, 16 registers, 11001 us to compile, 568 us to run
+PASS running together: 177 words, 11 registers, 4251 us to compile, 398 us to run
+PASS early return: 101 words, 6 registers, 1679 us to compile, 187 us to run
+PASS leaving a loop: 207 words, 15 registers, 3437 us to compile, 199 us to run
+PASS one way for all: 392 words, 13 registers, 7610 us to compile, 192 us to run
+PASS pressure: 1165 words, 64 registers, 29276 us to compile, 249 us to run
+PASS texel fetch: 357 words, 9 registers, 6471 us to compile, 12184 us to run
+PASS every level: 1367 words, 8 registers, 55866 us to compile, 18466 us to run
+PASS sampling: 384 words, 13 registers, 6334 us to compile, 887 us to run
+PASS gradients and cubes: 433 words, 22 registers, 9666 us to compile, 812 us to run
+PASS comparing and gathering: 273 words, 10 registers, 4785 us to compile, 417 us to run
+PASS gathering at offsets: 309 words, 17 registers, 5031 us to compile, 362 us to run
+PASS gathering whole numbers: 420 words, 25 registers, 8713 us to compile, 653 us to run
+PASS storing texels: 505 words, 23 registers, 18115 us to compile, 846 us to run
+PASS texel atomics: 272 words, 10 registers, 3896 us to compile, 342 us to run
+PASS arrays of images: 151 words, 9 registers, 2911 us to compile, 458 us to run
+40 of 40 shaders right on the board

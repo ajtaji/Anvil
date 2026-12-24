@@ -14,6 +14,7 @@ Global vsvUni.i,vsvUniCount.i                    ; the uniform recipe
 Global vsvReg.i,vsvStart.i,vsvEnd.i,vsvPos.i     ; by instruction: register+1, first and last place, own place
 Global vsvFlag.i                                 ; by instruction, bits #VSV_...
 Global vsvBlockStart.i,vsvBlockEnd.i,vsvBlockIp.i,vsvBlockUni.i ; by order
+Global vsvAll.i                                  ; every lane runs the block that is being written
 Global vsvWaits.i                                ; the register of what lanes wait for, -1 without branches
 Global vsvRegisters.i                            ; how many registers the program uses
 Global vsvFour.i                                 ; four threads can share a processor: each has 32 registers
@@ -143,7 +144,7 @@ Procedure vsvWaitFor(k.i,cond.i)
 EndProcedure
 ; The condition a write needs that only running lanes make, 0 where all run.
 Procedure.i vsvRunning()
-  If vsvWaits<0 : ProcedureReturn 0 : EndIf
+  If vsvWaits<0 Or vsvAll : ProcedureReturn 0 : EndIf
   vsvPushRunning()
   ProcedureReturn #V3DQ_COND_IFA
 EndProcedure
@@ -414,7 +415,7 @@ Global vsvDst.i,vsvDstMagic.i
 Procedure vsvOpen(i.i)
   vsvDst=vscL(vsvReg,i)-1 : vsvDstMagic=0
   If vsvDst<0 : vsvDst=#V3DQ_WADDR_NOP : vsvDstMagic=1
-  ElseIf (vscL(vsvFlag,i)&#VSV_LEAVES) And vsvWaits>=0 : vsvDst=#V3DQ_WADDR_R2 : vsvDstMagic=1 : EndIf
+  ElseIf (vscL(vsvFlag,i)&#VSV_LEAVES) And vsvWaits>=0 And vsvAll=0 : vsvDst=#V3DQ_WADDR_R2 : vsvDstMagic=1 : EndIf
 EndProcedure
 Procedure vsvClose(i.i)
   If vsvDstMagic And vsvDst=#V3DQ_WADDR_R2 : vsvPushRunning() : vsvMoveRaw(#V3DQ_MUX_R2,0,vscL(vsvReg,i)-1,0,#V3DQ_COND_IFA,0,0) : EndIf
@@ -755,10 +756,101 @@ Procedure vsvPhiCopies(b.i,s.i,cond.i)
   Wend
 EndProcedure
 
-; Lanes with the condition leave block b for block order s.
+; --- lanes that stay together ---------------------------------------------------------------
+; Where a branch asks the same of all lanes, they stay together, and the program can jump
+; instead of letting some of them wait. vsvSame says of an instruction that all lanes get
+; the same result, vsvEnter of a block that all lanes come to it (a loop: the first time), vsvWhole
+; that all of them run it whenever it runs, vsvDirect that they also come the same way.
+Global vsvSame.i,vsvEnter.i,vsvWhole.i,vsvDirect.i
+Global vsvJumps.i,vsvJumpCount.i                 ; branches forward: word, uniform, block
+Procedure.i vsvSameArgs(*d.VscIns)
+  Protected j.i
+  For j=0 To *d\n-1 : If PeekA(vsvSame+vscP(*d\o+j))=0 : ProcedureReturn 0 : EndIf : Next
+  ProcedureReturn 1
+EndProcedure
+; Do all lanes leave block order k the same way?
+Procedure.i vsvOneWay(k.i)
+  Protected *blk.VscBlk=vscBlkAt(vscL(vscOrd,k))
+  If PeekA(vsvWhole+k)=0 : ProcedureReturn 0 : EndIf
+  If *blk\cond=0 : ProcedureReturn 1 : EndIf
+  ProcedureReturn PeekA(vsvSame+*blk\cond)
+EndProcedure
+Procedure vsvTogether()
+  Protected closed.i,k.i,j.i,i.i,h.i,s.i,n.i,ok.i,changed.i,*blk.VscBlk,*x.VscBlk,*d.VscIns,*l.VscIns
+  vsvSame=vscAlloc(vscInsCount+16) : vsvEnter=vscAlloc(vscOrdCount+16) : vsvWhole=vscAlloc(vscOrdCount+16) : vsvDirect=vscAlloc(vscOrdCount+16) : closed=vscAlloc(vscOrdCount+16) : vsvJumps=vscTake(3072) : vsvJumpCount=0
+  If vscErr<>0 : ProcedureReturn : EndIf
+  If vscOrdCount<2 : ProcedureReturn : EndIf
+  If vscDominators()=0 : ProcedureReturn : EndIf
+  ; Lanes go back at the end of a loop's last block only.
+  For k=0 To vscOrdCount-1
+    *blk=vscBlkAt(vscL(vscOrd,k))
+    For j=0 To *blk\npred-1 : *x=vscBlkAt(vscP(*blk\preds+j)) : If *x\order>=k And *x\order<>*blk\loopEnd : ProcedureReturn : EndIf : Next
+  Next
+  ; Between a block and the nearest one all ways to it pass: does everybody who enters
+  ; come out here? Then the lanes that went different ways are all here again.
+  For k=1 To vscOrdCount-1
+    *blk=vscBlkAt(vscL(vscOrd,k)) : h=*blk\idom : ok=1 : *x=vscBlkAt(vscL(vscOrd,h)) : i=Bool(*x\loopEnd>=0 And *x\loopEnd<k)
+    For j=h To k-1
+      *x=vscBlkAt(vscL(vscOrd,j)) : If (j>h And *x\idom<h) Or *x\yes=0 : ok=0 : Break : EndIf
+      For n=0 To 1
+        s=*x\yes : If n : s=*x\no : EndIf : If s=0 : Continue : EndIf
+        *blk=vscBlkAt(s) : If *blk\order>k Or *blk\order<h Or (*blk\order=h And i=0) : ok=0 : EndIf
+      Next
+      If ok=0 : Break : EndIf
+    Next
+    PokeA(closed+k,ok)
+  Next
+  ; All of it is taken for granted first, and taken back where it does not hold.
+  For i=0 To vscInsCount-1 : PokeA(vsvSame+i,1) : Next : For k=0 To vscOrdCount-1 : PokeA(vsvEnter+k,1) : PokeA(vsvWhole+k,1) : PokeA(vsvDirect+k,1) : Next
+  Repeat
+    changed=0
+    For k=0 To vscOrdCount-1
+      *blk=vscBlkAt(vscL(vscOrd,k))
+      ok=1 : n=1                                                   ; do all come the same way: forward, and back?
+      For j=0 To *blk\npred-1
+        *x=vscBlkAt(vscP(*blk\preds+j)) : If vsvOneWay(*x\order)=0 : If *x\order<k : ok=0 : Else : n=0 : EndIf : EndIf
+      Next
+      If (ok=0 Or n=0) And PeekA(vsvDirect+k) : PokeA(vsvDirect+k,0) : changed=1 : EndIf
+      If ok=0 And PeekA(closed+k)
+        *x=vscBlkAt(vscL(vscOrd,*blk\idom)) : ok=PeekA(vsvWhole+*blk\idom)
+        If *x\loopEnd>=0 And *x\loopEnd<k : ok=PeekA(vsvEnter+*blk\idom) : EndIf       ; out of a loop come all who went in
+      EndIf
+      If ok=0 And PeekA(vsvEnter+k) : PokeA(vsvEnter+k,0) : changed=1 : EndIf
+      If (ok=0 Or n=0) And PeekA(vsvWhole+k) : PokeA(vsvWhole+k,0) : changed=1 : EndIf
+      i=*blk\first
+      While i<>0
+        *d=vscInsAt(i)
+        If PeekA(vsvSame+i)
+          Select *d\op
+            Case #VSC_CONST,#VSC_UNIF : ok=1
+            Case #VSC_BUILTIN : ok=0
+            Case #VSC_PHI : ok=Bool(PeekA(vsvDirect+k) And PeekA(vsvWhole+k)) : If ok : ok=vsvSameArgs(*d) : EndIf
+            Case #VSC_RES                                          ; a load from one place nobody writes to
+              *l=vscInsAt(vscArg(i,0)) : ok=Bool(*l\op=#VSC_LOAD And (*l\imm&#VSC_MEM_READONLY)) : If ok : ok=vsvSameArgs(*l) : EndIf
+            Default : ok=vscPure(*d\op) : If ok : ok=vsvSameArgs(*d) : EndIf
+          EndSelect
+          If ok=0 : PokeA(vsvSame+i,0) : changed=1 : EndIf
+        EndIf
+        i=*d\nxt
+      Wend
+    Next
+  Until changed=0
+EndProcedure
+; Does the program go back from the end of block order k, to loop order j or (-1) to any?
+Procedure.i vsvTurns(k.i,j.i=-1)
+  Protected h.i,i.i,*x.VscBlk,*y.VscBlk
+  For h=0 To k
+    *x=vscBlkAt(vscL(vscOrd,h)) : If *x\loopEnd<>k Or (j>=0 And h<>j) : Continue : EndIf
+    For i=0 To *x\npred-1 : *y=vscBlkAt(vscP(*x\preds+i)) : If *y\order>=h And vsvOneWay(*y\order)=0 : ProcedureReturn 1 : EndIf : Next
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+; Lanes with the condition leave block b for block order s. The next block needs no waiting, unless
+; the program goes back first for others: who is through with a loop must not run it again.
 Procedure vsvLeave(b.i,s.i,cond.i)
   vsvPhiCopies(b,s,cond)
-  If s<>vsvK+1 : vsvWaitFor(s,cond) : EndIf
+  If s<>vsvK+1 Or vsvTurns(vsvK) : vsvWaitFor(s,cond) : EndIf
 EndProcedure
 
 Procedure vsvJumpBack(k.i)
@@ -772,10 +864,57 @@ Procedure vsvJumpBack(k.i)
   vsvNops(3)
 EndProcedure
 
+; All lanes go on at block order s: always, or with flag A of the first lane set or not.
+Procedure vsvJump(s.i,cond.i)
+  Protected at.i=V3dQpuCount(),offset.i
+  If s<=vsvK : offset=(vscL(vsvBlockIp,s)-(at+4))*8
+  ElseIf vsvJumpCount>=256 : vscFail(#VSC_ERR_LIMIT,0,"the shader has too many branches") : ProcedureReturn
+  Else : PokeL(vsvJumps+vsvJumpCount*12,at) : PokeL(vsvJumps+vsvJumpCount*12+4,vsvUniCount) : PokeL(vsvJumps+vsvJumpCount*12+8,s) : vsvJumpCount=vsvJumpCount+1 : EndIf
+  V3dQpuReset() : V3dQpuBranchSet(cond,#V3DQ_MSFIGN_NONE,#V3DQ_BDEST_REL,1,#V3DQ_BDEST_REL,0,offset,0) : vsvOut(V3dQpuEmit())
+  offset=0 : If s<=vsvK : offset=(vscL(vsvBlockUni,s)-(vsvUniCount+1))*4 : EndIf
+  vsvUniAdd(#VSC_U_CONST,offset,0) : vsvNops(3)
+EndProcedure
+; Where the branches forward go, once that is known.
+Procedure vsvLand()
+  Protected k.i,at.i,n.i,s.i,offset.i,w.q,code.i=V3dQpuProgramAddr(),*u.VscUniform
+  For k=0 To vsvJumpCount-1
+    at=PeekL(vsvJumps+k*12) : n=PeekL(vsvJumps+k*12+4) : s=PeekL(vsvJumps+k*12+8)
+    offset=(vscL(vsvBlockIp,s)-(at+4))*8 : w=PeekQ(code+at*8)
+    PokeQ(code+at*8,w|(((offset>>3)&$1FFFFF)<<35)|(((offset>>24)&255)<<24))
+    *u=vsvUni+n*SizeOf(VscUniform) : *u\p=(vscL(vsvBlockUni,s)-(n+1))*4
+  Next
+EndProcedure
+; The end of block b, order k, that all lanes leave the same way.
+Procedure vsvLeaveTogether(b.i,k.i)
+  Protected *blk.VscBlk=vscBlkAt(b),*x.VscBlk=vscBlkAt(*blk\yes),y.i=*x\order,n.i,no.i,wanted.i=1
+  If *blk\cond
+    *x=vscBlkAt(*blk\no) : n=*x\order : If y=k+1 : y=n : n=k+1 : wanted=0 : EndIf
+    no=vsvPushCondition(*blk\cond,wanted,0)
+    vsvPhiCopies(b,y,#V3DQ_COND_IFA+no*2) : vsvJump(y,#V3DQ_BR_A0+no) : y=n
+  EndIf
+  vsvPhiCopies(b,y,0) : If y<>k+1 : vsvJump(y,#V3DQ_BR_ALWAYS) : EndIf
+EndProcedure
+
+; Behind block k, whose lanes wait for blocks further on: the next block may be one only entered
+; together, from elsewhere, and it does not ask who waits. Go to the first one they can wait for.
+Procedure vsvPass(k.i)
+  Protected *blk.VscBlk,*x.VscBlk,j.i,s.i
+  If k+1>=vscOrdCount Or vsvOneWay(k) : ProcedureReturn : EndIf
+  If PeekA(vsvWhole+k+1)=0 Or PeekA(vsvDirect+k+1)=0 : ProcedureReturn : EndIf
+  For s=k+2 To vscOrdCount-1
+    *blk=vscBlkAt(vscL(vscOrd,s))
+    For j=0 To *blk\npred-1
+      *x=vscBlkAt(vscP(*blk\preds+j)) : If *x\order<=k And vsvOneWay(*x\order)=0 : vsvJump(s,#V3DQ_BR_ALWAYS) : ProcedureReturn : EndIf
+    Next
+  Next
+  vscFail(#VSC_ERR_INTERNAL,0,"lanes wait for no block")
+EndProcedure
+
 Procedure vsvBlock(k.i)
   Protected b.i=vscL(vscOrd,k),*blk.VscBlk=vscBlkAt(b),*x.VscBlk,*d.VscIns,i.i,j.i,y.i,n.i,wake.i
   vsvK=k : PokeL(vsvBlockIp+k*4,V3dQpuCount()) : PokeL(vsvBlockUni+k*4,vsvUniCount)
-  For j=0 To *blk\npred-1 : *x=vscBlkAt(vscP(*blk\preds+j)) : If *x\order+1<>k : wake=1 : EndIf : Next
+  For j=0 To *blk\npred-1 : *x=vscBlkAt(vscP(*blk\preds+j)) : If (*x\order+1<>k Or vsvTurns(k-1)) And vsvOneWay(*x\order)=0 : wake=1 : EndIf : Next
+  vsvAll=PeekA(vsvWhole+k)
   If wake : vsvPushWaiting(k) : vsvWaitFor(-1,#V3DQ_COND_IFA) : EndIf
   i=*blk\first
   While i<>0 And vscErr=0
@@ -784,7 +923,8 @@ Procedure vsvBlock(k.i)
   vsvWaitMemory()
   If *blk\yes=0 : ProcedureReturn : EndIf
   *x=vscBlkAt(*blk\yes) : y=*x\order
-  If *blk\cond=0
+  If vsvOneWay(k) : vsvLeaveTogether(b,k)
+  ElseIf *blk\cond=0
     vsvPushRunning() : vsvLeave(b,y,#V3DQ_COND_IFA)
   Else
     *x=vscBlkAt(*blk\no) : n=*x\order
@@ -800,8 +940,9 @@ Procedure vsvBlock(k.i)
   EndIf
   ; Loops that end here, the inner one first.
   For j=k To 0 Step -1
-    *x=vscBlkAt(vscL(vscOrd,j)) : If *x\loopEnd=k : vsvJumpBack(j) : EndIf
+    *x=vscBlkAt(vscL(vscOrd,j)) : If *x\loopEnd=k And vsvTurns(k,j) : vsvJumpBack(j) : EndIf
   Next
+  vsvPass(k)
 EndProcedure
 
 ; Every word of a load right behind the load, wherever it was asked for.
@@ -961,6 +1102,7 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   Until done<>0 Or vscErr<>0
   If vsvReloads>0 : vsvSingle=0 : EndIf
   vsvFour=Bool(vsvRegisters<=32 And vsvSlots=0) : If vsvFour : vsvFour=vsvFits() : EndIf
+  vsvTogether() : If vscErr<>0 : ProcedureReturn 0 : EndIf
   vsvOut(V3dQpuProgramBeginSeg(code,codeBytes,vsvSingle)) : vsvPayload(1)
   If vsvWaits>=0
     ; Every lane runs, except those of a group's last batch that have no invocation.
@@ -972,6 +1114,7 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   EndIf
   k=0
   While k<vscOrdCount And vscErr=0 : vsvBlock(k) : k=k+1 : Wend
+  vsvLand() : vsvAll=0
   If vscStage=#VSC_STAGE_COMPUTE : vsvOut(V3dQpuThreadEnd())
   Else
     vsvLastSwitch() : If vscStage=#VSC_STAGE_VERTEX : vsvOut(V3dQpuAdd0(#V3DQ_A_VPMWT,#V3DQ_WADDR_NOP,1)) : EndIf

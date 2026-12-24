@@ -2,10 +2,12 @@
 
 judge() rasterizes the same triangles, runs the reference on the vertices and on every pixel, and compares. Where the
 chip's rounding of a corner to 1/64 of a pixel could tell, a pixel may be what the reference gives there or nearby.
+RANDOM_PAIRS="COUNT SEED" draws with random fragment shaders of tools/vulkan_shader_random.py instead.
 """
 import base64
 import json
 import math
+import os
 from pathlib import Path
 import random
 import struct
@@ -15,6 +17,9 @@ import vulkan_stage_check as K
 import vulkan_shader_cases
 
 MODULES = {n: base64.b64decode(s) for n, s in json.loads(Path(__file__).with_name('vulkan_stage_cases.json').read_text()).items()}
+if os.environ.get('RANDOM_PAIRS'):
+    import vulkan_shader_random
+    CASES.clear(); MODULES = {'%s.%s' % n: m for n, m in vulkan_shader_random.pairs(*map(int, os.environ['RANDOM_PAIRS'].split())).items()}
 W, H = 24, 16
 FORMAT = {'rgba8': 37, 'bgra8': 44, 'rgba8ui': 41, 'rgba8i': 42, 'rg16f': 83, 'rgba16f': 97, 'r32f': 100, 'rgba32f': 109, 'rgba32ui': 107, 'rgba32i': 108, 'r8ui': 13}
 BYTES = {37: 4, 44: 4, 41: 4, 42: 4, 83: 4, 97: 8, 100: 4, 109: 16, 107: 16, 108: 16, 13: 1}

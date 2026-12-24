@@ -3,6 +3,7 @@
 
   python vulkanShaderCompilerProofCheck.py --data vulkanShaderCompilerProofCases.pbi     before compiling the program
   python vulkanShaderCompilerProofCheck.py result.bin                                    judges what the board returned
+  with --random COUNT SEED behind it, both times: random shaders of tools/vulkan_shader_random.py, up to 60 at once
 """
 import base64
 import json
@@ -113,6 +114,9 @@ def judge(path):
 
 
 if __name__ == '__main__':
+    if '--random' in sys.argv:
+        import vulkan_shader_random
+        k = sys.argv.index('--random'); CASES.clear(); MODULES = vulkan_shader_random.programs(*map(int, sys.argv[k + 1:k + 3]))
     if sys.argv[1] == '--data':
         data(sys.argv[2])
     else:

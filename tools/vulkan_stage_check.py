@@ -159,8 +159,14 @@ def fragment_check(name, blob, program, seed):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__); ap.add_argument('--compiler'); ap.add_argument('--zen-tools', type=Path, required=True); ap.add_argument('--only', nargs='*')
-    ap.add_argument('--show', action='store_true'); ap.add_argument('--seeds', type=int, default=3); ap.add_argument('--keep'); ap.add_argument('--registers', type=int, default=64); a = ap.parse_args()
-    modules = {n: base64.b64decode(s) for n, s in json.loads((K.ROOT / 'tools/vulkan_stage_cases.json').read_text()).items()}; chosen = [n for n in CASES if not a.only or n in a.only]
+    ap.add_argument('--show', action='store_true'); ap.add_argument('--seeds', type=int, default=3); ap.add_argument('--keep'); ap.add_argument('--registers', type=int, default=64)
+    ap.add_argument('--random', type=int, metavar='COUNT', help='random fragment shaders instead, made from --seed'); ap.add_argument('--seed', type=int, default=1); a = ap.parse_args()
+    if a.random:
+        import vulkan_shader_random
+        modules = {'%s.%s' % n: m for n, m in vulkan_shader_random.pairs(a.random, a.seed).items()}
+    else:
+        modules = {n: base64.b64decode(s) for n, s in json.loads((K.ROOT / 'tools/vulkan_stage_cases.json').read_text()).items()}
+    chosen = [n for n in CASES if n + '.frag' in modules and (not a.only or n in a.only)]
     names, keys = [], []
     for n in chosen:
         t = CASES[n]['targets']; key = [(1 << len(t)) - 1, sum(1 << k for k, f in enumerate(t) if f in RAW), sum(1 << k for k, f in enumerate(t) if f.startswith('bgr')), 0, 0, 0, 0, 0]

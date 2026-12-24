@@ -1,6 +1,6 @@
   Vulkan11Features: multiview, shaderDrawParameters
   Vulkan12Features: samplerMirrorClampToEdge, drawIndirectCount, scalarBlockLayout, imagelessFramebuffer, uniformBufferStandardLayout, shaderSubgroupExtendedTypes, separateDepthStencilLayouts, hostQueryReset, timelineSemaphore, bufferDeviceAddress, vulkanMemoryModel, vulkanMemoryModelDeviceScope, subgroupBroadcastDynamicId
   Vulkan13Features: robustImageAccess, inlineUniformBlock, pipelineCreationCacheControl, privateData, shaderDemoteToHelperInvocation, shaderTerminateInvocation, subgroupSizeControl, computeFullSubgroups, synchronization2, shaderZeroInitializeWorkgroupMemory, dynamicRendering, shaderIntegerDotProduct, maintenance4
-  thirty layers: 5711 us from the front, 127876 us from the back
+  thirty layers: 5052 us from the front, 108428 us from the back
   36 tests, 194 answers
 PASS newer
