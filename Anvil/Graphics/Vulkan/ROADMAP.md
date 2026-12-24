@@ -28,8 +28,10 @@ and atomic operations. A read past the end of a buffer finds zeros and a write
 there is lost. Values that do not fit 64 registers go to memory. Images are
 sampled, fetched, gathered, compared, loaded, stored and changed atomically,
 with every dimension and all storage formats. Every compute pipeline goes
-through it. Vertex and fragment shaders still go through `vk_spirv.pbi` and the
-lowerers behind it.
+through it. It compiles vertex shaders, for binning and for rendering, and
+fragment shaders too - `Shader/vsc_stages.pbi`, checked by
+`tools/vulkan_stage_check.py` on a model of the chip - but the driver does not
+use that yet: they still go through `vk_spirv.pbi` and the lowerers behind it.
 
 `tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 37
 shaders against an interpreter written from the specification. The

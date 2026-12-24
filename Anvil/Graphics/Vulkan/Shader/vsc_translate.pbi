@@ -578,8 +578,19 @@ Procedure.i vscGlslCall(f.i,arg.i,nargs.i,typ.i)
 EndProcedure
 
 ; --- stage inputs and outputs ------------------------------------------------------------
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_stages.pbi"
 Procedure.i vscBuiltinIn(b.i,k.i)
   Protected idx.i,xy.i,q.i
+  If vscStage=#VSC_STAGE_VERTEX
+    Select b
+      Case 42 : ProcedureReturn vscBuiltin(42,0)                                             ; the index with its offset
+      Case 43 : ProcedureReturn vsc2(#VSC_IADD,vscBuiltin(#VSC_BUILTIN_INSTANCE,0),vscBuiltin(#VSC_BUILTIN_BASEINSTANCE,0))
+      Case 4425 : ProcedureReturn vscBuiltin(#VSC_BUILTIN_BASEINSTANCE,0)
+    EndSelect
+    vscFail(#VSC_ERR_UNSUPPORTED,b,"the vertex shader reads a built-in this device does not have") : ProcedureReturn 0
+  ElseIf vscStage=#VSC_STAGE_FRAGMENT
+    ProcedureReturn vscFragmentBuiltin(b,k)
+  EndIf
   Select b
     Case 24 : ProcedureReturn vscUnif(#VSC_U_NUMGROUPS,k,0)
     Case 25 : ProcedureReturn vscC(vscLocal[k])

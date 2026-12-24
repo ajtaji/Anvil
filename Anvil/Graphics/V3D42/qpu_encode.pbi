@@ -3256,8 +3256,10 @@ Procedure.i v3dq_Hazard()
     EndIf
   EndIf
 
-  ; ---- H4, no register-file write after the last THRSW. :327-373. --
-  If v3dq_threndFound = 1
+  ; ---- H4, no register-file write in the switch that ends the program,
+  ; or in its two slots. :327-373. The pair that marks the last switch is
+  ; not the end: what follows it may use the registers. --
+  If (v3dq_threndFound = 1 And (v3dq_ip - v3dq_lastThrswIp) <= 2) Or (v3dq_lastThrswFound = 1 And (v3dq_sig & #V3DQ_SIG_THRSW) <> 0)
     If v3dq_addOp <> #V3DQ_A_NOP
       If v3dq_addMagic = 0
         v3dq_hazardName = #V3DQ_HZ_RF_THREND
@@ -3317,13 +3319,6 @@ Procedure v3dq_HazardAdvance()
       EndIf
       If v3dq_lastThrswIp = (v3dq_ip - 1)
         v3dq_lastThrswFound = 1
-        ; :309-311. Mesa sets thrend_found when a THRSW arrives with
-        ; last_thrsw_found already set. The pair that MAKES the
-        ; marker is itself the end, so the flag is set here too -
-        ; otherwise the two instructions after the pair are not
-        ; protected and H4 never fires on the program shape every
-        ; real shader has.
-        v3dq_threndFound = 1
       Else
         v3dq_thrswCount   = v3dq_thrswCount + 1
         v3dq_lastThrswIp  = v3dq_ip

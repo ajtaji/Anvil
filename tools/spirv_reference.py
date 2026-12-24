@@ -417,8 +417,66 @@ ATOMIC = {229: lambda o, x: x, 234: lambda o, x: u32(o + x), 235: lambda o, x: u
           240: lambda o, x: o & x, 241: lambda o, x: o | x, 242: lambda o, x: o ^ x}
 
 
-def invocation(m, entry, inputs, shared, buffers, push):
-    """One invocation, as a generator that stops at every control barrier."""
+def places(m, t, loc, comp=0, builtin=None):
+    """A type's numbers as keys: location*4+component, or ('b', builtin, index). And the location behind it."""
+    op, a = m.types[t]
+    if builtin is not None:
+        count = [0]
+        def walk(t):
+            op, a = m.types[t]
+            if op in (23, 28): return [walk(a[0]) for _ in range(a[1] if op == 23 else m.const[a[1]])]
+            count[0] += 1; return ('b', builtin, count[0] - 1)
+        return walk(t), loc
+    if op in (20, 21, 22): return loc * 4 + comp, loc + 1
+    if op == 23: return [loc * 4 + comp + k for k in range(a[1])], loc + 1
+    if op in (24, 28):
+        out = []
+        for _ in range(a[1] if op == 24 else m.const[a[1]]):
+            p, loc = places(m, a[0], loc, comp); out.append(p)
+        return out, loc
+    assert op == 30; out = []
+    for k, x in enumerate(a):
+        d = m.mdec.get((t, k), {}); p, loc = places(m, x, d.get(30, loc), d.get(31, 0), d.get(11)); out.append(p)
+    return out, loc
+
+
+def interface(m, g, t):
+    d = m.dec.get(g, {}); return places(m, t, d.get(30, 0), d.get(31, 0), d.get(11))[0]
+
+
+def pick(keys, table):
+    return [pick(k, table) for k in keys] if isinstance(keys, list) else table.get(keys, 0)
+
+
+def spread(keys, value, table):
+    if isinstance(keys, list):
+        for k, x in zip(keys, value): spread(k, x, table)
+    else: table[keys] = value
+
+
+def stage(blob, inputs, buffers, push=b'', specialize=None, model=4, name=None):
+    """Vertex (0) or fragment (4) invocations: inputs are tables by places()' keys, four of a fragment shader's together
+    for one square of pixels. What each writes comes back the same way, with 'killed' for a pixel that was given up."""
+    m = Module(blob, specialize); push = bytearray(push); outs = [{} for _ in inputs]; step = 4 if model == 4 else 1
+    for q in range(0, len(inputs), step):
+        live = {k: invocation(m, m.entry[model], inputs[k], {}, buffers, push, outs[k], k & 3) for k in range(q, min(q + step, len(inputs)))}; say = dict.fromkeys(live)
+        while live:
+            asked = {}
+            for k in list(live):
+                try: asked[k] = live[k].send(say[k])
+                except StopIteration: del live[k]
+            if live: say = dict.fromkeys(live, [asked.get(q + j, next(iter(asked.values()))) for j in range(4)])
+    return outs
+
+
+def slopes(values, k):
+    """How something changes to the right and down inside the square of pixel k."""
+    sub = lambda x, y: [sub(p, q) for p, q in zip(x, y)] if isinstance(x, list) else f32(x) - f32(y)
+    return sub(values[k | 1], values[k & ~1]), sub(values[k | 2], values[k & ~2])
+
+
+def invocation(m, entry, inputs, shared, buffers, push, outs=None, lane=0):
+    """One invocation, as a generator that stops at every control barrier, and to hear what its neighbours have."""
     v = dict(m.const)
     private = {}
 
@@ -443,7 +501,9 @@ def invocation(m, entry, inputs, shared, buffers, push):
     for g, (t, space, init) in m.globals.items():
         inner = m.types[t][1][1]
         if space == 1:
-            v[g] = Pointer([inputs[m.dec[g][11]]], 0, inner, space)
+            v[g] = Pointer([inputs[m.dec[g][11]] if outs is None else pick(interface(m, g, inner), inputs)], 0, inner, space)
+        elif space == 3:
+            private[g] = [copied(v[init]) if init else m.zero(inner)]; v[g] = Pointer(private[g], 0, inner, space)
         elif space in (0, 2, 12, 9):
             if space == 9:
                 v[g] = Pointer(push, 0, inner, space)
@@ -472,6 +532,9 @@ def invocation(m, entry, inputs, shared, buffers, push):
                 p = Pointer(inside if inside is not None else [], i, m.inner(p.type, i), p.space)
         return p
 
+    def finish():
+        for g, (t, space, _) in m.globals.items():
+            if space == 3: spread(interface(m, g, m.types[t][1][1]), private[g][0], outs)
     frames = [(entry, None, None)]
     fn = m.functions[entry]; label, came, at = fn['first'], None, 0
     while True:
@@ -492,6 +555,7 @@ def invocation(m, entry, inputs, shared, buffers, push):
             value = v[a[0]] if op == 254 else None
             name, back, result = frames.pop()
             if back is None:
+                if outs is not None: finish()
                 return
             fn, label, came, at = back
             v[result] = value
@@ -523,6 +587,17 @@ def invocation(m, entry, inputs, shared, buffers, push):
             yield
         elif op == 225:
             pass
+        elif op == 252:
+            outs['killed'] = True; finish(); return
+        elif op == 5380:
+            outs['killed'] = True
+        elif 207 <= op <= 215:
+            d = slopes((yield v[a[2]]), lane); w = (op - 207) % 3; each = lambda x, y: [each(p, q) for p, q in zip(x, y)] if isinstance(x, list) else bits(abs(x) + abs(y)) if w == 2 else bits((x, y)[w])
+            v[a[1]] = each(*d)
+        elif op in (87, 89, 91, 93) and outs is not None:
+            c = v[a[3]] if isinstance(v[a[3]], list) else [v[a[3]]]
+            if op > 90: c = [bits(f32(x) / f32(c[-1])) for x in c[:-1]]
+            image_op(m, op, a, v, slopes((yield c), lane))
         elif op == 227:
             v[a[1]] = load(v[a[2]])
         elif op == 228:
@@ -572,7 +647,7 @@ def gradient_level(img, coord, dx, dy):
 
 
 def image_op(m, op, a, v, texel):
-    """An instruction on images; a are its words behind the opcode. texel makes pointers for atomics."""
+    """An instruction on images; a are its words behind the opcode. texel: the slopes of the coordinates, for a lookup that finds its level itself."""
     L = lambda x: x if isinstance(x, list) else [x]
     if op == 99:
         img = v[a[0]][0]; c, x = L(v[a[1]]), L(v[a[2]]); o = image_operands(a, 3, v); n = {'1d': 1, 'buffer': 1, '2d': 2, 'cube': 2, '3d': 3}[img.dim]
@@ -598,6 +673,7 @@ def image_op(m, op, a, v, texel):
     if 91 <= op <= 94:
         q = c[-1]; c = [x / q for x in c[:-1]]; dref = dref / q if dref is not None else None
     lod = f32(o['lod']) if o['lod'] is not None else 0.0
+    if texel: k = n if img.dim != 'cube' else 3; lod = gradient_level(img, c[:n], texel[0][:k], texel[1][:k]) + (o['bias'] or 0.0)
     if o['grad']: lod = gradient_level(img, c[:n], *([f32(x) for x in L(g)] for g in o['grad']))
     r = img.output(G.sample(img, smp, c[:n], c[n] if len(c) > n and not 91 <= op <= 94 else 0.0, lod, dref, o['offset'], gather))
     v[out] = r if m.types[a[0]][0] == 23 else r[0]

@@ -169,14 +169,17 @@ class Memory:
         return u32((LOST if q else 0) - at)
 
 
-    def lookup(self, p0, p1, p2, code, args, active):
-        """One lane's image instruction: args in the order of the register codes."""
+    def lookup(self, p0, p1, p2, code, args, active, near=None):
+        """One lane's image instruction: args in the order of the register codes. near: the coordinates of this lane and
+        its neighbours right, left, below and above, for a lookup that finds its level itself."""
         img, smp = self.handles[p0 & ~31]; smp = self.handles[p1 & ~63][1] if p1 >> 3 else None; regs, data = {}, []
         for j, x in enumerate(args):
             c = code >> 4 * j & 15
             if c == G.D: data.append(x)
             else: regs[c] = x
-        return G.lookup(img, smp, p0 & 15, p1, p2, regs, data, active)
+        level = 0.0
+        if near and all(math.isfinite(x) for p in near for x in p): level = R.gradient_level(img, near[0], *([p - q for p, q in zip(near[a], near[a + 1])] for a in (1, 3)))
+        return G.lookup(img, smp, p0 & 15, p1, p2, regs, data, active, level)
 
 
 class Program:
@@ -288,7 +291,7 @@ def compare(name, want, got):
     return bad
 
 
-def compile_all(cc, zt, names, modules, includes='', procedures='', each='Dump()', keep=None):
+def compile_all(cc, zt, names, modules, includes='', procedures='', each='Dump()', keep=None, extra=None):
     """The guest's memory after it compiled every module, and where its names are."""
     sys.path.insert(0, str(zt))
     import zen_native_fixture as FX, zasm_ref as A, zentaji_boot_image as B
@@ -303,6 +306,8 @@ def compile_all(cc, zt, names, modules, includes='', procedures='', each='Dump()
         sym = lambda n: ref.sym['GLOBAL_' + n.upper()]
         at = 0; put = lambda n, k, v: struct.pack_into('<q', m.ram, sym(n) + k * 8, v)
         put('caseCount', 0, len(names))
+        for n, values in (extra or {}).items():
+            for j, x in enumerate(values): put(n, j, x)
         for k, n in enumerate(names):
             blob = modules[n]; put('caseAt', k, at); put('caseBytes', k, len(blob)); m.ram[sym('words') + at * 4:sym('words') + at * 4 + len(blob)] = blob; at += len(blob) // 4 + 3 & ~3
             put('caseStage', k, CASES[n].get('stage', 5) if n in CASES else 5)

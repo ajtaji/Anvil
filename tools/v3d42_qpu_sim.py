@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A V3D 4.2 processor: runs a compute shader's instruction words over a memory, 16 lanes at a time.
+"""A V3D 4.2 processor: runs a shader's instruction words over a memory, 16 lanes at a time.
 
 Names and fields come from tools/v3d42_qpu_decode.py, which reads the words on its own; nothing of Anvil's encoder is
 used. What the chip leaves undefined is filled with rubbish here - accumulators and flags after a thread switch,
@@ -11,6 +11,7 @@ import random
 import struct
 import v3d42_qpu_decode as D
 import spirv_reference as R
+import vulkan_image_model as G
 
 f32, bits, u32, signed = R.f32, R.bits, R.u32, R.signed
 SMALL = {i: i if i < 16 else (i - 32) & 0xFFFFFFFF for i in range(32)} | {32 + i: bits(2.0 ** (i - 8)) for i in range(16)}
@@ -86,7 +87,7 @@ class Program:
             i = D.decode_word(w, at)
             if i.kind == 'branch':
                 off = (w >> 35 & 0x1FFFFF) << 3 | (w >> 24 & 255) << 24
-                self.code.append((i, None, None, dict(cond=w >> 32 & 7, offset=signed(off), ub=w >> 14 & 1, bdi=w >> 12 & 3, bdu=w >> 15 & 7))); continue
+                self.code.append((i, None, None, dict(cond=w >> 32 & 7, offset=signed(off), ub=w >> 14 & 1, bdi=w >> 12 & 3, bdu=w >> 15 & 7, who=w >> 21 & 3))); continue
             c = 0 if i.signal_addr is not None else w >> 46 & 0x7F; ac = mc = apf = mpf = auf = muf = 0
             if c >> 6:
                 mc = (c >> 4 & 3) + 1
@@ -106,7 +107,9 @@ PORTS = {34: 1, 35: 2, 36: 3, 37: 4, 38: 5, 39: 6, 33: 8, 41: 9, 40: 10, 42: 11}
 
 
 class Thread:
-    def __init__(self, program, uniforms, memory, payload, mask, rubbish, number=0, lookup=None):
+    def __init__(self, program, uniforms, memory, payload, mask, rubbish, number=0, lookup=None, vertex=(), vary=(), pixel=None, back=None, single=False):
+        # vertex: the words of the vertex memory; vary: slope and constant part of every input; pixel: x and y; back: 1 for a back side
+        self.vertex, self.vary, self.pixel, self.back, self.single, self.out, self.tile, self.five = vertex, list(vary), pixel, back, single, {}, [], None
         self.lookup, self.setup, self.tex = lookup, [], []
         self.number = number
         self.p, self.u, self.m, self.mask, self.r = program.code, uniforms, memory, mask, rubbish
@@ -124,12 +127,13 @@ class Thread:
 
     def access(self, addr, on, word):
         kind, op, pixel = TYPES[word & 7], word >> 3 & 15, word >> 7 & 1
-        assert word >> 8 == 0xFFFFFF and pixel, 'memory word %08x' % word
+        square = not pixel and op == 15 and self.pixel is not None      # for whole squares of pixels
+        assert word >> 8 == 0xFFFFFF and (pixel or square), 'memory word %08x' % word
         kind = 1 if op == 3 and kind == 2 else 0 if op == 3 else kind       # a compare and swap: two words in, one out
         assert kind, 'a compare and swap of one word'
         out = [self.junk() for _ in range(kind)]
         for k in range(16):
-            if not on(k) or not self.mask[k]:
+            if not on(k) or not (any(self.mask[k & ~3:(k | 3) + 1]) if square else self.mask[k]):
                 continue
             at = addr[k]
             assert at % 4 == 0 and (at & 15) + 4 * kind <= 16, 'lane %d: %d words at %08x' % (k, kind, at)
@@ -152,8 +156,10 @@ class Thread:
         assert 1 < len(self.setup) < 4 and len(self.tex) + len(self.data) <= 8, 'a lookup with %d setup words and %d registers' % (len(self.setup), len(self.tex) + len(self.data))
         p2 = self.setup[2] if len(self.setup) > 2 else 15 << 20; out = []
         order = self.tex[:-1] + [(7, d) for d in self.data] + self.tex[-1:]; code = sum(c << 4 * k for k, (c, _) in enumerate(order))
+        r = dict(order); start = next((c for c in (G.S, G.SCM) if c in r), None)              # a lookup that finds its level itself
+        auto = None if p2 & 130 or start is None else [[f32(x) for x in r[c]] for c in (start, G.T, G.R) if c in r]
         for k in range(16):
-            out.append(self.lookup(self.setup[0], self.setup[1], p2, code, [v[k] for _, v in order], on(k) and self.mask[k]))
+            out.append(self.lookup(self.setup[0], self.setup[1], p2, code, [v[k] for _, v in order], on(k) and self.mask[k], *([[[a[j] for a in auto] for j in (k, k | 1, k & ~1, k | 2, k & ~2)]] if auto else [])))
         n = bin(self.setup[0] & 15).count('1') if (p2 >> 20 & 15) != 15 or not self.data else 0
         self.fifo += [[o[c] for o in out] for c in range(n)]; self.setup, self.tex, self.data = [], [], []
 
@@ -164,7 +170,8 @@ class Thread:
             assert self.steps < 2000000, 'the program does not end'
             if br:
                 assert br['ub'] and br['bdi'] == 1 and br['bdu'] == 1
-                go = {0: lambda: True, 2: lambda: self.a[0], 3: lambda: not self.a[0], 4: lambda: all(self.a), 5: lambda: not all(self.a), 6: lambda: any(self.a), 7: lambda: not any(self.a)}[br['cond']]()
+                go = {0: lambda: True, 2: lambda: self.a[0], 3: lambda: not self.a[0], 4: lambda: all(self.a), 5: lambda: not all(self.a), 6: lambda: any(a and (br['who'] == 0 or any(self.mask[k & ~3:(k | 3) + 1])) for k, a in enumerate(self.a)), 7: lambda: not any(self.a)}[br['cond']]()
+                assert br['who'] in (0, 2) and (br['who'] == 0 or br['cond'] == 6)
                 step = signed(self.u[u]); u += 1
                 if go:
                     link = (ip + 4 + br['offset'] // 8, u + step // 4); slots = 3
@@ -200,7 +207,19 @@ class Thread:
                     result = [int(b) for b in self.mask]; z, n, c = [v == 0 for v in result], [False] * 16, None
                 elif op in ('tidx', 'eidx'):
                     result = [self.number] * 16 if op == 'tidx' else list(range(16)); z = n = c = None
-                elif op in ('tmuwt', 'barrierid'):
+                elif op in ('fdx', 'fdy'):
+                    x = source(i.add_mux_a, ua); s = 1 if op == 'fdx' else 2; result = [TWO['fsub'](x[k | s], x[k & ~s]) for k in range(16)]; z = n = c = None
+                elif op == 'setmsf':
+                    x = source(i.add_mux_a); on = self.lanes(ac); self.mask = [x[k] & 15 if on(k) else self.mask[k] for k in range(16)]; result = [0] * 16; z = n = c = None
+                elif op in ('fxcd', 'fycd', 'xcd', 'ycd'):
+                    v = self.pixel[op[-3] == 'y']; result = [bits(p + 0.5) if op[0] == 'f' else p for p in v]; z = n = c = None
+                elif op == 'revf': result = list(self.back); z = n = c = None
+                elif op == 'ldvpmv_in':
+                    at = source(i.add_mux_a); assert len(set(at)) == 1 and at[0] < len(self.vertex), 'vertex word %s of %d' % (at[0], len(self.vertex)); result = list(self.vertex[at[0]]); z = n = c = None
+                elif op == 'stvpmv':
+                    at = source(i.add_mux_a); assert len(set(at)) == 1 and at[0] not in self.out, 'a result word twice'
+                    self.out[at[0]] = list(source(i.add_mux_b)); result = [0] * 16; z = n = c = None
+                elif op in ('tmuwt', 'barrierid', 'vpmwt'):
                     result = [0] * 16; z = n = c = None
                 else:
                     raise NotImplementedError(op)
@@ -221,12 +240,15 @@ class Thread:
                     product = list(x)
                 if product:
                     late.append((i.mul_waddr, i.mul_magic, product, mc))
-            if op not in ('nop', 'tmuwt'):
+            if op not in ('nop', 'tmuwt', 'setmsf', 'stvpmv', 'vpmwt'):
                 late.append((i.add_waddr, i.add_magic, result, ac))
             if 'ldunif' in sig:
                 late.append((5, True, [word()] * 16, 0)); u += 1
             if 'ldunifrf' in sig:
                 late.append((i.signal_addr, i.signal_magic, [word()] * 16, 0)); u += 1
+            r5, self.five = self.five, None
+            if 'ldvary' in sig:
+                slope, rest = self.vary.pop(0); late.append((i.signal_addr if i.signal_addr is not None else 3, i.signal_magic if i.signal_addr is not None else True, slope, 0)); self.five = rest
             if 'wrtmuc' in sig:
                 self.setup.append(word()); u += 1
             if 'ldtmu' in sig:
@@ -241,18 +263,22 @@ class Thread:
                 elif waddr == 11: self.data.append(value)
                 elif waddr == 12: self.access(value, on, 0xFFFFFFFF)
                 elif waddr == 13: self.access(value, on, word()); u += 1
+                elif waddr in (7, 8):
+                    assert last, 'a color before the last switch'
+                    self.tile.append((word() if waddr == 8 else None, list(value), list(self.mask))); u += waddr == 8
                 elif waddr == 18: wait = True
                 elif waddr == 32: self.setup.append(value[0])
                 elif waddr in PORTS:
                     self.tex.append((PORTS[waddr], value))
                     if waddr in (33, 40, 41, 42): self.image(on)
                 else: assert waddr == 6, 'a write to unit %d' % waddr
+            if r5: self.acc[5] = list(r5)
             if newa:
                 if newa[0] == 'p': self.b = self.a
                 self.a = newa[1]
             if 'thrsw' in sig:
                 assert slots == 0, 'a thread switch behind a branch'
-                if last and ip > seen + 1: end = 3
+                if (last or self.single) and ip > seen + 1: end = 3
                 elif ip == seen + 1: last = True
                 else: switch = 2
                 seen = ip
@@ -288,3 +314,29 @@ def compute(words, uniforms, memory, groups, local, seed=0, lookup=None):
             runs = [(t, r) for t, r in runs if next(r, 'end') != 'end']
         steps += sum(t.steps for t in live)
     return steps
+
+
+def vertices(words, uniforms, memory, inputs, single, seed=0, lookup=None):
+    """A vertex program for 16 vertices; inputs are the words of the vertex memory, a list of 16 each. The words it hands on."""
+    r = random.Random('vertices %d' % seed); t = Thread(Program(words), uniforms, memory, {}, [15] * 16, r, 5, lookup, vertex=inputs, single=single)
+    assert next(t.run(), 'end') == 'end'; return [t.out[k] for k in sorted(t.out)] if sorted(t.out) == list(range(len(t.out))) else t.out
+
+
+def pixels(words, uniforms, memory, inputs, w, z, pixel, mask, back, seed=0, lookup=None):
+    """A fragment program for four squares of pixels. inputs: (interpolation, 16 numbers) in the program's order. Its colors
+    {attachment: four lists}, depth or None, and the coverage in the end."""
+    r = random.Random('pixels %d' % seed); vary = []
+    for how, v in inputs:
+        c = r.uniform(-1, 1)
+        if how & 3 == 1: vary.append(([r.getrandbits(32) for _ in v], list(v)))
+        else: vary.append(([bits((f32(x) - c) / (1 if how & 3 == 2 else p)) for x, p in zip(v, w)], [bits(c)] * 16))
+    lanes = lambda v: [bits(x) for x in v]
+    t = Thread(Program(words), uniforms, memory, {0: lanes(w), 1: lanes(w), 2: lanes(z)}, list(mask), r, 9, lookup, vary=vary, pixel=pixel, back=back)
+    assert next(t.run(), 'end') == 'end' and not t.vary, 'inputs left over'; colors, depth, k = {}, None, 0
+    while k < len(t.tile):
+        config, value, m = t.tile[k]; assert config is not None and config >> 8 == 0xFFFFFF, 'a color without its word'; kind = config >> 6 & 3
+        if kind == 2:
+            assert not colors and config in (0xFFFFFF8C, 0xFFFFFF84); depth = value if config == 0xFFFFFF8C else 'own'; k += 1; continue
+        n = 2 if kind == 3 else (config & 3) + 1; part = t.tile[k:k + n]; assert all(p[0] is None for p in part[1:]) and len(part) == n; k += n
+        colors[7 - (config >> 3 & 7)] = [p[1] for p in part] if kind == 0 else [[bits(R.unhalf(x >> 16 * h)) for x in p[1]] for p in part for h in (0, 1)]
+    return colors, depth, t.mask

@@ -205,7 +205,7 @@ ATOMS = {0: lambda o, x: u32(o + x), 1: lambda o, x: u32(o - x), 2: lambda o, x:
 nibble = lambda v: (v & 15) - (v & 8) * 2
 
 
-def lookup(img, smp, mask, p1, p2, regs, data, active=True):
+def lookup(img, smp, mask, p1, p2, regs, data, active=True, own=0.0):
     """What the unit gives for one lane: the words mask asks for. regs maps register numbers to 32 bits."""
     assert p1 & 1, 'a lookup with 16-bit results'
     op, start = p2 >> 20 & 15, next(r for r in (S, SF, SCM, SLOD) if r in regs); s = regs[start]
@@ -236,7 +236,7 @@ def lookup(img, smp, mask, p1, p2, regs, data, active=True):
     off = [nibble(p2 >> 8 + 4 * k) for k in range(3)]
     if OFF in regs:
         off = [nibble(regs[OFF] >> 4 * k) for k in range(3)]
-    lod = f32(regs.get(B, 0)) if p2 & 2 else 0.0
+    lod = f32(regs.get(B, 0)) + (0.0 if p2 & 2 else own)          # own: the level the unit finds from its neighbours
     if math.isnan(lod) or not math.isfinite(f32(regs.get(I, 0))):
         return rubbish
     c = sample(img, smp, coord, f32(regs.get(I, 0)), lod, f32(regs[DREF]) if DREF in regs else None, off, (p2 >> 5 & 3) if p2 & 128 else None)

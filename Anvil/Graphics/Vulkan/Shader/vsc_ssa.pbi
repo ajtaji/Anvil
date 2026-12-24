@@ -366,7 +366,7 @@ Procedure.i vscDropDead()
     While i<>0
       *d=vscInsAt(i)
       Select *d\op
-        Case #VSC_STORE,#VSC_ATOM,#VSC_BARRIER,#VSC_MEMWAIT,#VSC_OUTPUT,#VSC_OUTBUILTIN,#VSC_KILL,#VSC_IMGST,#VSC_IMGATOM
+        Case #VSC_STORE,#VSC_ATOM,#VSC_BARRIER,#VSC_MEMWAIT,#VSC_OUTPUT,#VSC_OUTBUILTIN,#VSC_KILL,#VSC_IMGST,#VSC_IMGATOM,#VSC_VPMOUT,#VSC_COVER,#VSC_TLBZ,#VSC_TLBC
           PokeA(live+i,1) : PokeL(work+top*4,i) : top=top+1
       EndSelect
       i=*d\nxt
@@ -400,6 +400,7 @@ Procedure.i AnvilVscCompile(*code,bytes.i,stage.i,*entry)
   Protected r.i
   If vscReadModule(*code,bytes,stage,*entry)=0 : ProcedureReturn 0 : EndIf
   If vscTranslate()=0 : ProcedureReturn 0 : EndIf
+  vscStageEnd() : If vscErr<>0 : ProcedureReturn 0 : EndIf
   If vscOrder()=0 Or vscPredecessors()=0 Or vscDominators()=0 : ProcedureReturn 0 : EndIf
   If vscSlotsToValues()=0 : ProcedureReturn 0 : EndIf
   Repeat

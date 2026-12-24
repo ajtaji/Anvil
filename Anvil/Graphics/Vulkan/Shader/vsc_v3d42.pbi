@@ -26,6 +26,17 @@ Global vsvLimit.i=64                             ; registers a program may use; 
 #VSV_LEAVES=2     ; its value leaves a loop: written by running lanes only
 #VSV_WAKE=1       ; by block: some lane may wait for it
 
+; What the driver has to know about a vertex or fragment program.
+Global vsvVary.i,vsvVaryCount.i                  ; fragment: its inputs in the order it takes them: place|interpolation<<16
+Global Dim vsvAttr.a[32]                         ; vertex: how many numbers of the attribute at each location it reads
+Global vsvReads.i                                ; vertex: 1 the instance, 2 the first instance, 4 the vertex number
+Global vsvWritesDepth.i,vsvCovers.i,vsvStores.i  ; fragment: writes a depth, may drop samples, changes memory
+Global vsvSingle.i                               ; vertex: never switches threads
+Global vsvLast.i                                 ; the last switch is made: only results follow
+Global vsvInputs.i                               ; vertex: words read from the vertex memory
+Global Dim vsvSlot.i[32]
+Global Dim vsvHold.i[3]                          ; until where registers 0 to 2 keep what the chip put there
+
 ; What an instruction reads, as the encoder wants it.
 Global vsvMuxA.i,vsvMuxB.i,vsvRa.i,vsvRb.i,vsvImmOn.i,vsvImm.i
 Global vsvPlain.i                                ; 1: no small number, the instruction has another signal
@@ -35,7 +46,7 @@ Procedure vsvOut(rc.i)
   If rc<>0 And vsvErr=0
     vsvErr=rc
     If rc=#V3DQ_ERR_FULL : vscFail(#VSC_ERR_LIMIT,V3dQpuCount(),"the shader's program does not fit the space for it")
-    Else : vscFail(#VSC_ERR_INTERNAL,rc,"the instruction encoder refused what the shader compiler made") : EndIf
+    Else : vscFail(#VSC_ERR_INTERNAL,rc*100-V3dQpuHazardName(),"the instruction encoder refused what the shader compiler made") : EndIf
   EndIf
 EndProcedure
 Procedure vsvUniAdd(kind.i,p.i,q.i)
@@ -178,7 +189,7 @@ Procedure vsvUse(v.i,at.i)
   If v<>0 And vscL(vsvEnd,v)<at : PokeL(vsvEnd+v*4,at) : EndIf
 EndProcedure
 Procedure.i vsvNoRegister(op.i)
-  ProcedureReturn Bool(op=#VSC_CONST Or op=#VSC_UNIF Or op=#VSC_LOAD Or op=#VSC_STORE Or op=#VSC_BARRIER Or op=#VSC_MEMWAIT Or op=#VSC_OUTPUT Or op=#VSC_OUTBUILTIN Or op=#VSC_KILL Or (op>=#VSC_TEX And op<=#VSC_IMGATOM))
+  ProcedureReturn Bool(op=#VSC_CONST Or op=#VSC_UNIF Or op=#VSC_LOAD Or op=#VSC_STORE Or op=#VSC_BARRIER Or op=#VSC_MEMWAIT Or op=#VSC_OUTPUT Or op=#VSC_OUTBUILTIN Or op=#VSC_KILL Or (op>=#VSC_TEX And op<=#VSC_IMGATOM) Or (op>=#VSC_VPMOUT And op<=#VSC_TLBC))
 EndProcedure
 ; A result that may go where an operand was: made by one instruction that reads first.
 Procedure.i vsvOneStep(op.i)
@@ -280,6 +291,7 @@ Procedure.i vsvPlaces()
 EndProcedure
 
 #VSV_SPILLED=-77
+#VSV_OWN=64                                      ; a store of a value without a register
 ; Of the values that hold a register at place p, the one that is wanted again last.
 Procedure.i vsvChoose(p.i,now.i)
   Protected i.i,best.i,far.i=p,e.i,*d.VscIns
@@ -301,10 +313,21 @@ Procedure.i vsvReload(slot.i,before.i,block.i)
 EndProcedure
 ; Keep value v in a slot: behind instruction behind, or at the end of a block.
 Procedure vsvKeep(slot.i,v.i,behind.i,block.i)
-  Protected i.i=vscRaw(#VSC_STORE,3,0,1,0)
+  Protected i.i=vscRaw(#VSC_STORE,3,#VSV_OWN,1,0)
   If i=0 : ProcedureReturn : EndIf
   vscPSet(vscPoolTop-3,vscConst(slot*64)) : vscPSet(vscPoolTop-2,vsvScratch) : vscPSet(vscPoolTop-1,v)
   If behind<>0 : vscInsertAfter(i,behind) : Else : vscAppend(i,block) : EndIf
+EndProcedure
+; Colors go out behind the last thread switch, and a reload switches: what a color
+; needs comes back in front of the first of them.
+Procedure.i vsvBeforeColors(i.i)
+  Protected *d.VscIns=vscInsAt(i),*p.VscIns
+  While *d\op=#VSC_TLBZ Or *d\op=#VSC_TLBC
+    If *d\prv=0 : Break : EndIf
+    *p=vscInsAt(*d\prv) : If *p\op<>#VSC_TLBZ And *p\op<>#VSC_TLBC : Break : EndIf
+    i=*d\prv : *d=*p
+  Wend
+  ProcedureReturn i
 EndProcedure
 ; A phi without a register: every way in leaves its value in one slot, and the lanes
 ; that arrive move it to the slot the phi is read from. Two, because a lane that
@@ -337,7 +360,7 @@ Procedure vsvSpill(v.i)
       For j=0 To *d\n-1
         If vscP(*d\o+j)<>v : Continue : EndIf
         If *d\op=#VSC_PHI : r=vsvReload(slot,0,vscP(*blk\preds+j))       ; at the end of the way in
-        ElseIf r=0 : r=vsvReload(slot,i,0) : EndIf
+        ElseIf r=0 : r=vsvReload(slot,vsvBeforeColors(i),0) : EndIf
         vscPSet(*d\o+j,r)
       Next
       i=nxt
@@ -351,12 +374,12 @@ EndProcedure
 
 ; Registers by a scan over the places. 1, or 0 when limit registers do not do: then
 ; the values that had to make room on the way are listed.
-Procedure.i vsvAllocate(places.i,limit.i,payload.i)
+Procedure.i vsvAllocate(places.i,limit.i)
   Protected heads.i,nxt.i,i.i,p.i,r.i,v.i,*d.VscIns
   Protected Dim busy.i[64]
   heads=vscAlloc((places+2)*4) : nxt=vscAlloc(vscInsCount*4) : vsvVictims=vscTake(1024) : vsvVictimCount=0 : If vscErr<>0 : ProcedureReturn 0 : EndIf
   For r=0 To 63 : busy[r]=-1 : Next
-  busy[0]=payload : busy[1]=payload : busy[2]=payload
+  For r=0 To 2 : busy[r]=vsvHold[r] : Next
   vsvRegisters=0 : vsvWaits=-1
   If vscOrdCount>1
     For r=0 To 2 : If busy[r]<0 : Break : EndIf : Next
@@ -404,14 +427,17 @@ Procedure vsvWaitMemory()
   If vsvPending>0 : vsvOut(V3dQpuAdd0(#V3DQ_A_TMUWT,#V3DQ_WADDR_NOP,1)) : vsvPending=0 : EndIf
 EndProcedure
 ; The memory unit's word: which operation on how many words, lanes on their own.
-Procedure.i vsvMemoryWord(op.i,words.i)
+; Loads of a fragment shader, and what it puts aside, are for whole squares of
+; pixels: the ones beside a triangle need values too, for the slopes.
+Procedure.i vsvMemoryWord(op.i,words.i,square.i)
   Protected t.i=7
   If words>1 : t=words : EndIf
+  If vscStage=#VSC_STAGE_FRAGMENT And square : ProcedureReturn $FFFFFF00|(op<<3)|t : EndIf
   ProcedureReturn $FFFFFF80|(op<<3)|t
 EndProcedure
 ; Hand over offset and base, which starts the access. Only running lanes take part.
-Procedure vsvAccess(offset.i,base.i,op.i,words.i,switch_.i)
-  Protected cond.i,port.i=#V3DQ_WADDR_TMUA,word.i=vsvMemoryWord(op,words)
+Procedure vsvAccess(offset.i,base.i,op.i,words.i,switch_.i,square.i)
+  Protected cond.i,port.i=#V3DQ_WADDR_TMUA,word.i=vsvMemoryWord(op,words,square)
   cond=vsvRunning()
   vsvPlain=switch_ : vsvRead(offset,base) : vsvPlain=0
   If word<>$FFFFFFFF : port=#V3DQ_WADDR_TMUAU : vsvUniAdd(#VSC_U_CONST,word,0) : EndIf
@@ -543,6 +569,7 @@ Procedure.i vsvAddOp(op.i)
     Case #VSC_FCEIL : ProcedureReturn #V3DQ_A_FCEIL
     Case #VSC_FTRUNC : ProcedureReturn #V3DQ_A_FTRUNC
     Case #VSC_FROUND : ProcedureReturn #V3DQ_A_FROUND
+    Case #VSC_FTOC : ProcedureReturn #V3DQ_A_FTOC
     Case #VSC_FDX : ProcedureReturn #V3DQ_A_FDX
     Case #VSC_FDY : ProcedureReturn #V3DQ_A_FDY
     Case #VSC_F2I : ProcedureReturn #V3DQ_A_FTOIZ
@@ -552,6 +579,62 @@ Procedure.i vsvAddOp(op.i)
     Case #VSC_PACKH : ProcedureReturn #V3DQ_A_VFPACK
   EndSelect
   ProcedureReturn -1
+EndProcedure
+
+; A number of a vertex attribute out of the vertex memory.
+Procedure vsvAttribute(i.i)
+  Protected *d.VscIns=vscInsAt(i)
+  vsvRead(vscConst(vsvSlot[*d\imm>>2]+(*d\imm&3)),0)
+  vsvAdd(#V3DQ_A_LDVPMV_IN,vscL(vsvReg,i)-1,0,0,0,0)
+EndProcedure
+; The inputs of a fragment shader come in one order, that of the program. LDVARY
+; gives a slope and leaves the constant part in accumulator 5: a smooth value is
+; slope * W + constant. A run of them overlaps, two instructions each.
+Global vsvVaryDone.i
+Procedure vsvVaryings(i.i)
+  Protected *d.VscIns=vscInsAt(i),how.i,dst.i,before.i=-1,was.i
+  If vscL(vsvPos,i)<=vsvVaryDone : ProcedureReturn : EndIf
+  Repeat
+    V3dQpuReset()
+    If i<>0 And *d\op=#VSC_INPUT : vsvOut(V3dQpuSig(#V3DQ_SIG_LDVARY)) : V3dQpuSigAddr(0,1) : EndIf
+    If before>=0                                  ; the end of the one before
+      Select was&3
+        Case 1 : V3dQpuAdd(#V3DQ_A_OR,before,0,#V3DQ_MUX_R5,#V3DQ_MUX_R5)
+        Case 2 : V3dQpuAdd(#V3DQ_A_FADD,before,0,#V3DQ_MUX_R0,#V3DQ_MUX_R5)
+        Default : V3dQpuAdd(#V3DQ_A_FADD,before,0,#V3DQ_MUX_R1,#V3DQ_MUX_R5)
+      EndSelect
+    EndIf
+    vsvOut(V3dQpuEmit())
+    If i=0 Or *d\op<>#VSC_INPUT : Break : EndIf
+    how=*d\p : was=how : before=vscL(vsvReg,i)-1 : vsvVaryDone=vscL(vsvPos,i)
+    PokeL(vsvVary+vsvVaryCount*4,(*d\imm&$FFFF)|(how<<16)) : vsvVaryCount=vsvVaryCount+1
+    If how&3 : vsvOut(V3dQpuNop())
+    Else : V3dQpuReset() : V3dQpuMul(#V3DQ_M_FMUL,#V3DQ_WADDR_R1,1,#V3DQ_MUX_R0,#V3DQ_MUX_A) : V3dQpuRaddr(Bool(how&4),0) : vsvOut(V3dQpuEmit()) : EndIf
+    i=*d\nxt : If i : *d=vscInsAt(i) : EndIf
+  ForEver
+EndProcedure
+; Results go out behind the last switch. A program that may drop samples hands the
+; rasterizer's depth on itself, or the depth test would have run without knowing;
+; one without any color does the same, because it has to write something.
+Procedure vsvLastSwitch()
+  If vsvLast : ProcedureReturn : EndIf
+  vsvWaitMemory() : vsvLast=1 : If vsvSingle=0 : vsvOut(V3dQpuLastThrsw()) : EndIf
+  If vscStage=#VSC_STAGE_FRAGMENT And vsvWritesDepth=2
+    vsvImmOn=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_A : vsvMuxB=#V3DQ_MUX_A : vsvAdd(#V3DQ_A_OR,#V3DQ_WADDR_TLBU,1,0,0,0) : vsvUniAdd(#VSC_U_CONST,$FFFFFF84,0)
+  EndIf
+EndProcedure
+; A color: four half floats in two words, or up to four words as they are.
+Procedure vsvColor(i.i)
+  Protected *d.VscIns=vscInsAt(i),k.i,n.i=4,a.i=vscArg(i,0),c.i=vscArg(i,2),rt.i=*d\imm
+  If vscKey\raw&(1<<rt)
+    For k=0 To n-1
+      vsvMove(vscArg(i,k),#V3DQ_WADDR_TLB+Bool(k=0),1,0) : If k=0 : vsvUniAdd(#VSC_U_CONST,$FFFFFF3F-(rt<<3),0) : EndIf
+    Next
+  Else
+    If vscKey\swapped&(1<<rt) : k=a : a=c : c=k : EndIf
+    vsvRead(a,vscArg(i,1)) : vsvAdd(#V3DQ_A_VFPACK,#V3DQ_WADDR_TLBU,1,0,0,0) : vsvUniAdd(#VSC_U_CONST,$FFFFFFFF-(rt<<3),0)
+    vsvRead(c,vscArg(i,3)) : vsvAdd(#V3DQ_A_VFPACK,#V3DQ_WADDR_TLB,1,0,0,0)
+  EndIf
 EndProcedure
 
 Procedure vsvInstruction(i.i)
@@ -583,12 +666,12 @@ Procedure vsvInstruction(i.i)
         vsvMove(c,vsvDst,vsvDstMagic,0) : vsvMove(b,vsvDst,vsvDstMagic,#V3DQ_COND_IFA+no*2)
       Case #VSC_LOAD
         If (*d\imm&#VSC_MEM_READONLY)=0 : vsvWaitMemory() : EndIf
-        vsvAccess(a,b,15,*d\p,1) : vsvResults(i,*d\p,15)
+        vsvAccess(a,b,15,*d\p,1,1) : vsvResults(i,*d\p,15)
         ProcedureReturn
       Case #VSC_STORE
         If vsvPending+*d\p>8 : vsvWaitMemory() : EndIf
         For k=0 To *d\p-1 : vsvMove(vscArg(i,2+k),#V3DQ_WADDR_TMUD,1,0) : Next
-        vsvAccess(a,b,15,*d\p,0) : vsvPending=vsvPending+*d\p+1
+        vsvAccess(a,b,15,*d\p,0,Bool(*d\imm&#VSV_OWN)) : vsvPending=vsvPending+*d\p+1
         ProcedureReturn
       Case #VSC_ATOM
         vsvWaitMemory()
@@ -596,7 +679,7 @@ Procedure vsvInstruction(i.i)
         ; gets one back. Any other way stores the wrong word (measured on the chip).
         If *d\n>3 : vsvMove(vscArg(i,3),#V3DQ_WADDR_TMUD,1,0) : EndIf
         vsvMove(c,#V3DQ_WADDR_TMUD,1,0)
-        vsvAccess(a,b,vsvAtomicOp(*d\imm),*d\n-2,1)
+        vsvAccess(a,b,vsvAtomicOp(*d\imm),*d\n-2,1,0)
         vsvOpen(i) : vsvOut(V3dQpuNopSig(#V3DQ_SIG_LDTMU,vsvDst,vsvDstMagic))
       Case #VSC_TEX,#VSC_IMGLD,#VSC_IMGST,#VSC_IMGATOM : vsvImage(i) : ProcedureReturn
       Case #VSC_MEMWAIT : vsvWaitMemory() : ProcedureReturn
@@ -606,6 +689,20 @@ Procedure vsvInstruction(i.i)
         vsvOut(V3dQpuNopSig(#V3DQ_SIG_THRSW,0,0)) : vsvNops(2)
         ProcedureReturn
       Case #VSC_BUILTIN : ProcedureReturn                                 ; read at the start
+      Case #VSC_INPUT : If vscStage=#VSC_STAGE_VERTEX : vsvAttribute(i) : Else : vsvVaryings(i) : EndIf : ProcedureReturn
+      Case #VSC_KILL
+        x=vsvRunning() : If vscIsConst(a)=0 : If x : vsvPushCondition(a,1,1) : Else : no=vsvPushCondition(a,1,0) : x=#V3DQ_COND_IFA+no*2 : EndIf : EndIf
+        vsvImmOn=1 : vsvImm=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_B : vsvMuxB=0 : vsvAdd(#V3DQ_A_SETMSF,#V3DQ_WADDR_NOP,1,x,0,0)
+        ProcedureReturn
+      Case #VSC_COVER
+        vsvOut(V3dQpuAdd0(#V3DQ_A_MSF,#V3DQ_WADDR_R0,1))
+        vsvRead(a,0) : vsvMuxB=#V3DQ_MUX_R0 : vsvAdd(#V3DQ_A_AND,#V3DQ_WADDR_R0,1,0,0,0)
+        vsvImmOn=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=0 : vsvAdd(#V3DQ_A_SETMSF,#V3DQ_WADDR_NOP,1,0,0,0)
+        ProcedureReturn
+      Case #VSC_VPMOUT
+        vsvRead(vscConst(*d\imm),a) : vsvAdd(#V3DQ_A_STVPMV,#V3DQ_WADDR_NOP,1,0,0,0) : ProcedureReturn
+      Case #VSC_TLBZ : vsvLastSwitch() : vsvMove(a,#V3DQ_WADDR_TLBU,1,0) : vsvUniAdd(#VSC_U_CONST,$FFFFFF8C,0) : ProcedureReturn
+      Case #VSC_TLBC : vsvLastSwitch() : vsvColor(i) : ProcedureReturn
       Default : vscFail(#VSC_ERR_UNSUPPORTED,op,"the V3D generator does not have an operation yet") : ProcedureReturn
     EndSelect
   EndIf
@@ -656,10 +753,11 @@ Procedure vsvLeave(b.i,s.i,cond.i)
 EndProcedure
 
 Procedure vsvJumpBack(k.i)
-  Protected at.i
+  Protected at.i,who.i=#V3DQ_MSFIGN_NONE
+  If vscStage=#VSC_STAGE_FRAGMENT : who=#V3DQ_MSFIGN_Q : EndIf          ; nobody waits for squares without a pixel
   vsvPushWaiting(k) : at=V3dQpuCount()
   V3dQpuReset()
-  V3dQpuBranchSet(#V3DQ_BR_ANYA,#V3DQ_MSFIGN_NONE,#V3DQ_BDEST_REL,1,#V3DQ_BDEST_REL,0,(vscL(vsvBlockIp,k)-(at+4))*8,0)
+  V3dQpuBranchSet(#V3DQ_BR_ANYA,who,#V3DQ_BDEST_REL,1,#V3DQ_BDEST_REL,0,(vscL(vsvBlockIp,k)-(at+4))*8,0)
   vsvOut(V3dQpuEmit())
   vsvUniAdd(#VSC_U_CONST,(vscL(vsvBlockUni,k)-(vsvUniCount+1))*4,0)
   vsvNops(3)
@@ -710,18 +808,35 @@ Procedure vsvGatherResults()
   Next
 EndProcedure
 
-; What the chip puts into registers for a compute shader, taken before anything else.
-Procedure.i vsvPayload(emit.i)
-  Protected i.i,last.i=-1,bits.i=6,n.i=vscLocal[0]*vscLocal[1]*vscLocal[2],*blk.VscBlk=vscBlkAt(vscL(vscOrd,0)),*d.VscIns
+; What the chip puts into registers, taken before anything else.
+Procedure vsvPayload(emit.i)
+  Protected i.i,k.i,bits.i=6,n.i=vscLocal[0]*vscLocal[1]*vscLocal[2],*blk.VscBlk=vscBlkAt(vscL(vscOrd,0)),*d.VscIns
   If n>64 : bits=7 : EndIf : If n>128 : bits=8 : EndIf
+  If emit=0 : For k=0 To 2 : vsvHold[k]=-1 : Next : EndIf
   i=*blk\first
   While i<>0
     *d=vscInsAt(i)
-    If *d\op=#VSC_BUILTIN And vscStage=#VSC_STAGE_COMPUTE
-      last=vscL(vsvBlockStart,0)
+    If *d\op=#VSC_INPUT And vscStage=#VSC_STAGE_FRAGMENT And emit=0
+      If (*d\p&3)=0 : k=Bool(*d\p&4) : If vsvHold[k]<vscL(vsvPos,i) : vsvHold[k]=vscL(vsvPos,i) : EndIf : EndIf
+    EndIf
+    If *d\op=#VSC_BUILTIN
+      If emit=0 And vscStage<>#VSC_STAGE_VERTEX : For k=0 To 2 : If vsvHold[k]<vscL(vsvBlockStart,0) : vsvHold[k]=vscL(vsvBlockStart,0) : EndIf : Next : EndIf
       If emit
         vsvOpen(i) : vsvImmOn=1 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_A : vsvMuxB=#V3DQ_MUX_B
         Select *d\imm
+          Case 15                                                          ; the pixel
+            Select *d\p
+              Case 0 : vsvOut(V3dQpuAdd0(#V3DQ_A_FXCD,vsvDst,vsvDstMagic))
+              Case 1 : vsvOut(V3dQpuAdd0(#V3DQ_A_FYCD,vsvDst,vsvDstMagic))
+              Case 2 : vsvMoveRaw(#V3DQ_MUX_A,2,vsvDst,vsvDstMagic,0,0,0)
+              Default : vsvMoveRaw(#V3DQ_MUX_A,0,vsvDst,vsvDstMagic,0,0,0)
+            EndSelect
+          Case #VSC_BUILTIN_PIXEL : If *d\p : vsvOut(V3dQpuAdd0(#V3DQ_A_YCD,vsvDst,vsvDstMagic)) : Else : vsvOut(V3dQpuAdd0(#V3DQ_A_XCD,vsvDst,vsvDstMagic)) : EndIf
+          Case 17 : vsvOut(V3dQpuAdd0(#V3DQ_A_REVF,vsvDst,vsvDstMagic))
+          Case 20 : vsvOut(V3dQpuAdd0(#V3DQ_A_MSF,vsvDst,vsvDstMagic))
+          Case #VSC_BUILTIN_INSTANCE : vsvRead(vscConst(0),0) : vsvAdd(#V3DQ_A_LDVPMV_IN,vsvDst,vsvDstMagic,0,0,0)
+          Case #VSC_BUILTIN_BASEINSTANCE : vsvRead(vscConst(vsvReads&1),0) : vsvAdd(#V3DQ_A_LDVPMV_IN,vsvDst,vsvDstMagic,0,0,0)
+          Case 42 : vsvRead(vscConst((vsvReads&1)+((vsvReads>>1)&1)),0) : vsvAdd(#V3DQ_A_LDVPMV_IN,vsvDst,vsvDstMagic,0,0,0)
           Case 29 : vsvRa=2 : vsvImm=-bits : vsvAdd(#V3DQ_A_SHR,vsvDst,vsvDstMagic,0,0,0)    ; the invocation in its group
           Case 26
             If *d\p=1 : vsvImm=-16 : vsvAdd(#V3DQ_A_SHR,vsvDst,vsvDstMagic,0,0,0)
@@ -739,14 +854,48 @@ Procedure.i vsvPayload(emit.i)
             vsvImmOn=0 : vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=#V3DQ_MUX_R1 : vsvAdd(#V3DQ_A_ADD,#V3DQ_WADDR_R0,1,0,0,0)
             vsvLoadUniform(#VSC_U_SCRATCH,vsvSlots*64,0,3)
             vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=#V3DQ_MUX_R3 : vsvAdd(#V3DQ_A_ADD,vsvDst,vsvDstMagic,0,0,0)
-          Default : vscFail(#VSC_ERR_UNSUPPORTED,*d\imm,"a compute shader reads a built-in this chip does not have")
+          Default : vscFail(#VSC_ERR_UNSUPPORTED,*d\imm,"a shader reads a built-in this chip does not have")
         EndSelect
         vsvClose(i)
       EndIf
     EndIf
     i=*d\nxt
   Wend
-  ProcedureReturn last
+EndProcedure
+
+; What the finished code says about the stage around it.
+Procedure vsvInterface()
+  Protected k.i,i.i,nxt.i,n.i,color.i,own.i,switches.i,*blk.VscBlk,*d.VscIns
+  vsvReads=0 : vsvWritesDepth=0 : vsvCovers=0 : vsvStores=0 : vsvVaryCount=0 : vsvVaryDone=-1 : vsvLast=0 : vsvInputs=0
+  For k=0 To 31 : vsvAttr[k]=0 : vsvSlot[k]=0 : Next
+  vsvVary=vscTake(1024) : If vscErr<>0 : ProcedureReturn : EndIf
+  For k=0 To vscOrdCount-1
+    *blk=vscBlkAt(vscL(vscOrd,k)) : i=*blk\first
+    While i<>0
+      *d=vscInsAt(i) : nxt=*d\nxt
+      Select *d\op
+        Case #VSC_LOAD,#VSC_ATOM,#VSC_TEX,#VSC_IMGLD,#VSC_IMGATOM,#VSC_BARRIER : switches=1 : If *d\op=#VSC_ATOM Or *d\op=#VSC_IMGATOM : vsvStores=1 : EndIf
+        Case #VSC_STORE,#VSC_IMGST : vsvStores=1
+        Case #VSC_KILL,#VSC_COVER : vsvCovers=1
+        Case #VSC_TLBZ : own=1
+        Case #VSC_TLBC : color=1
+        Case #VSC_INPUT
+          If vscStage=#VSC_STAGE_VERTEX
+            If *d\imm>=128 : vscFail(#VSC_ERR_LIMIT,*d\imm>>2,"the vertex shader reads an attribute beyond location 31") : ProcedureReturn : EndIf
+            If vsvAttr[*d\imm>>2]<=(*d\imm&3) : vsvAttr[*d\imm>>2]=(*d\imm&3)+1 : EndIf
+          ElseIf *d\imm>=#VSC_INPUT_POINT And i<>*blk\first
+            vscDetach(i) : vscInsertBefore(i,*blk\first)                    ; the chip hands these over first
+          EndIf
+        Case #VSC_BUILTIN
+          If *d\imm=#VSC_BUILTIN_INSTANCE : vsvReads=vsvReads|1 : ElseIf *d\imm=#VSC_BUILTIN_BASEINSTANCE : vsvReads=vsvReads|2 : ElseIf *d\imm=42 And vscStage=#VSC_STAGE_VERTEX : vsvReads=vsvReads|4 : EndIf
+      EndSelect
+      i=nxt
+    Wend
+  Next
+  vsvInputs=(vsvReads&1)+((vsvReads>>1)&1)+((vsvReads>>2)&1)
+  For k=0 To 31 : vsvSlot[k]=vsvInputs : vsvInputs=vsvInputs+vsvAttr[k] : Next
+  vsvSingle=Bool(vscStage=#VSC_STAGE_VERTEX And switches=0)
+  If own : vsvWritesDepth=1 : ElseIf color=0 Or (vsvCovers And vscEarlyTests=0) : vsvWritesDepth=2 : EndIf
 EndProcedure
 
 ; The program for what AnvilVscCompile left. Its size in bytes, or 0 with vscErr set.
@@ -755,7 +904,7 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   vsvErr=0 : vsvUniCount=0 : vsvPending=0 : vsvScratch=0 : vsvSlots=0 : vsvReloads=0
   vsvBlockStart=vscTake(vscOrdCount*4) : vsvBlockEnd=vscTake(vscOrdCount*4) : vsvBlockIp=vscTake(vscOrdCount*4) : vsvBlockUni=vscTake(vscOrdCount*4)
   vsvUni=vscTake(#VSV_MAX_UNIFORMS*SizeOf(VscUniform)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
-  vsvGatherResults() : mark=vscTop
+  vsvGatherResults() : vsvInterface() : mark=vscTop : If vscErr<>0 : ProcedureReturn 0 : EndIf
   Repeat
     ; Again from the start after each value that had to give way.
     vscTop=mark
@@ -764,14 +913,14 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
     If vscErr<>0 : ProcedureReturn 0 : EndIf
     For k=0 To vscInsCount-1 : PokeL(vsvEnd+k*4,-1) : PokeL(vsvStart+k*4,0) : PokeL(vsvPos+k*4,0) : Next
     places=vsvPlaces() : If vscErr<>0 : ProcedureReturn 0 : EndIf
-    done=vsvAllocate(places,vsvLimit,vsvPayload(0)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
+    vsvPayload(0) : done=vsvAllocate(places,vsvLimit) : If vscErr<>0 : ProcedureReturn 0 : EndIf
     If done=0
       If vsvVictimCount=0 Or vsvSlots>=512 : vscFail(#VSC_ERR_LIMIT,vsvLimit,"the shader needs more registers and memory at once than this chip has") : ProcedureReturn 0 : EndIf
       For k=0 To vsvVictimCount-1 : vsvSpill(vscL(vsvVictims,k)) : Next
     EndIf
   Until done<>0 Or vscErr<>0
-  vsvOut(V3dQpuProgramBegin(code,codeBytes))
-  If vscStage=#VSC_STAGE_COMPUTE : vsvPayload(1) : EndIf
+  If vsvReloads>0 : vsvSingle=0 : EndIf
+  vsvOut(V3dQpuProgramBeginSeg(code,codeBytes,vsvSingle)) : vsvPayload(1)
   If vsvWaits>=0
     ; Every lane runs, except those of a group's last batch that have no invocation.
     vsvImmOn=1 : vsvImm=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_B : vsvMuxB=#V3DQ_MUX_B : vsvAdd(#V3DQ_A_OR,vsvWaits,0,0,0,0)
@@ -782,7 +931,12 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   EndIf
   k=0
   While k<vscOrdCount And vscErr=0 : vsvBlock(k) : k=k+1 : Wend
-  vsvOut(V3dQpuThreadEnd()) : vsvOut(V3dQpuProgramEnd())
+  If vscStage=#VSC_STAGE_COMPUTE : vsvOut(V3dQpuThreadEnd())
+  Else
+    vsvLastSwitch() : If vscStage=#VSC_STAGE_VERTEX : vsvOut(V3dQpuAdd0(#V3DQ_A_VPMWT,#V3DQ_WADDR_NOP,1)) : EndIf
+    vsvOut(V3dQpuProgramEndThrsw())
+  EndIf
+  vsvOut(V3dQpuProgramEnd())
   If vscErr<>0 : ProcedureReturn 0 : EndIf
   ProcedureReturn V3dQpuProgramBytes()
 EndProcedure

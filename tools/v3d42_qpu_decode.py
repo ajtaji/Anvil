@@ -287,12 +287,12 @@ def verify_program(data: bytes | Sequence[int], contract: ProgramContract) -> li
                     _fail(ins, "duplicate last-THRSW marker")
                 last_marker = True
                 last_marker_ip = ins.index
-                thread_end = True
             elif ins.index - last_thrsw < 3:
                 _fail(ins, "THRSW too close to preceding THRSW")
             else:
                 last_thrsw = ins.index
-        if thread_end:
+                thread_end = last_marker
+        if thread_end and ins.index - last_thrsw < 3:
             if ins.add_active and not ins.add_magic and not ins.add_op.startswith("stvpm"):
                 _fail(ins, "register-file ADD write after THREND")
             if ins.mul_active and not ins.mul_magic:

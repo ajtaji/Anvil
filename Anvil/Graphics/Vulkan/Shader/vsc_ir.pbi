@@ -39,6 +39,7 @@ EndStructure
 #VSC_FADD=30 : #VSC_FSUB=31 : #VSC_FMUL=32 : #VSC_FMIN=33 : #VSC_FMAX=34
 #VSC_FNEG=35 : #VSC_FABS=36 : #VSC_FRCP=37 : #VSC_FRSQ=38 : #VSC_FEXP2=39 : #VSC_FLOG2=40
 #VSC_FSINPI=41                  ; sin(pi*x) for x in -0.5..0.5
+#VSC_FTOC=48                   ; a fraction as a coverage of four samples
 #VSC_FFLOOR=42 : #VSC_FCEIL=43 : #VSC_FTRUNC=44 : #VSC_FROUND=45 : #VSC_FDX=46 : #VSC_FDY=47
 #VSC_F2I=50 : #VSC_F2U=51 : #VSC_I2F=52 : #VSC_U2F=53
 #VSC_PACKH=54 : #VSC_UNPKL=55 : #VSC_UNPKH=56
@@ -59,6 +60,11 @@ EndStructure
 #VSC_OUTBUILTIN=103             ; value; imm=builtin, p=component
 #VSC_KILL=104                   ; condition
 #VSC_TEX=110 : #VSC_IMGLD=111 : #VSC_IMGST=112 : #VSC_IMGATOM=113
+#VSC_VPMOUT=120                 ; value; word imm of a vertex program's result
+#VSC_COVER=121                  ; mask: keep only these samples
+#VSC_TLBZ=122 : #VSC_TLBC=123   ; depth; four numbers of color attachment imm
+#VSC_BUILTIN_INSTANCE=1003 : #VSC_BUILTIN_BASEINSTANCE=1004
+#VSC_INPUT_POINT=1000           ; the inputs the chip makes for points, x and y
 
 ; --- the uniform recipe ---------------------------------------------------
 #VSC_U_CONST=1                  ; p
@@ -74,7 +80,7 @@ EndStructure
 #VSC_U_TEX0=11 : #VSC_U_TEX1=12 ; texture and sampler state words, p=resource, q=flags
 #VSC_U_TEXSIZE=13               ; p=resource, q=component; width, height, depth, layers, levels, samples
 #VSC_U_SCRATCH=14               ; memory for values without a register, p bytes for each of 32 threads
-#VSC_U_VIEW=15                  ; viewport words, p says which
+#VSC_U_VIEW=15                  ; the viewport: 0 and 1 half its size in 1/256 pixel, 2 and 3 scale and offset of the depth, 4 its bias a slope
 #VSC_U_FRAGCONFIG=16
 #VSC_U_BUFOUT=17                ; the offset from its address to the place for zeros, or with q=1 for lost writes
 Structure VscUniform Align #PB_Structure_AlignC
