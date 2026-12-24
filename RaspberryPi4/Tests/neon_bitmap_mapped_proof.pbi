@@ -22,7 +22,7 @@ EndProcedure
 
 Procedure.i NbmRefusalClean(freeRows.i)
  Define i.i
- If nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Verts()<>0 Or Neon_Draws()<>0 Or nvcGlyphs<>0 Or nvcRuns<>0 Or avkRecordedDrawFreeCount<>freeRows : ProcedureReturn 0 : EndIf
+ If nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Verts()<>0 Or Neon_Draws()<>0 Or nvcGlyphs<>0 Or nvcRuns<>0 Or AnvilVkDrawRoom()<>freeRows : ProcedureReturn 0 : EndIf
  For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : ProcedureReturn 0 : EndIf : Next
  ProcedureReturn 1
 EndProcedure
@@ -62,11 +62,11 @@ Procedure.i NbmProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
      Neon_ScissorSet(12,8,16,16)
      rc=NeonVkPortText(0,2.0,2.0,"A",1.0,1.0,1.0,1.0,1,1)
     Else
-     oldLimit=nvcMaxVertexQuads : freeRows=avkRecordedDrawFreeCount
+     oldLimit=nvcMaxVertexQuads : freeRows=AnvilVkDrawRoom()
      For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
      nvcMaxVertexQuads=1
      rc=NeonVkPortText(0,2.0,2.0,"AB",1.0,1.0,1.0,1.0,1,1)
-     If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Verts()<>0 Or nvcGlyphs<>0 Or nvcRuns<>0 Or avkRecordedDrawFreeCount<>freeRows : NeonVkChromeAbort() : ProcedureReturn 905 : EndIf
+     If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Verts()<>0 Or nvcGlyphs<>0 Or nvcRuns<>0 Or AnvilVkDrawRoom()<>freeRows : NeonVkChromeAbort() : ProcedureReturn 905 : EndIf
      For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 906 : EndIf : Next
      nvcMaxVertexQuads=oldLimit
      checkRow=$E1C00C00+turn*128

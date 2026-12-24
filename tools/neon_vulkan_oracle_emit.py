@@ -63,7 +63,7 @@ def main(argv=None) -> int:
             fail("execution does not prove successful GPU backend ownership")
         if backend.get("fallback") is not False:
             fail("execution fallback marker is not false")
-        required_api = ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkBackendDraws"]
+        required_api = ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkV3dDraws"]
         if backend.get("api") != required_api:
             fail("execution backend API seam is incomplete")
         if backend.get("execution") != "gpu_submit_wait":

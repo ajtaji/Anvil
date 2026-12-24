@@ -30,7 +30,7 @@ Procedure.i nvcFanListDraw(colour.i)
   If points > #NEON_MAX_VERTS : points = #NEON_MAX_VERTS : EndIf
   count = (nvcPathCount - 2) * 3
   If nvcBoxBatchActive <> 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-  If nvcBudgetCan(0, 1, 0) = 0 Or nvcDrawCount >= nvcMaxQuads Or avkRecordedDrawFreeCount < 1 Or nvcPathCount > nvcMaxVertexQuads * 6 - nvcVertices Or count > points * 3 - nvcFanListIndicesUsed
+  If nvcBudgetCan(0, 1, 0) = 0 Or nvcDrawCount >= nvcMaxQuads Or AnvilVkDrawRoom() < 1 Or nvcPathCount > nvcMaxVertexQuads * 6 - nvcVertices Or count > points * 3 - nvcFanListIndicesUsed
     ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
   EndIf
   If nvcFanListBuffer = 0
@@ -236,7 +236,7 @@ Procedure.i nvcOutlinePrepare(closing.i, rawRows.i)
   delta = nvcPathCount - nvcFanIndexedCached
   needed = (delta * 32 + #NEON_VK_CHROME_VERTEX_BYTES - 1) / #NEON_VK_CHROME_VERTEX_BYTES
   points = nvcOutlinePointLimit()
-  If delta < 0 Or nvcBudgetCan(0, 1, 0) = 0 Or rawRows > nvcMaxQuads - nvcDrawCount Or rawRows > avkRecordedDrawFreeCount Or needed > nvcMaxVertexQuads * 6 - nvcVertices Or delta > points - nvcOutlinePointsUsed
+  If delta < 0 Or nvcBudgetCan(0, 1, 0) = 0 Or rawRows > nvcMaxQuads - nvcDrawCount Or rawRows > AnvilVkDrawRoom() Or needed > nvcMaxVertexQuads * 6 - nvcVertices Or delta > points - nvcOutlinePointsUsed
     ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
   EndIf
   If closing <> 0 And nvcFanIndexedCloseCount <> nvcPathCount And nvcOutlineClosingsUsed >= #NEON_MAX_DRAWS

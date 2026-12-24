@@ -54,10 +54,10 @@ Procedure.i pointProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  PokeI($E1C01040,nvcVertices) : PokeI($E1C01048,Neon_Draws())
  If mode<>0
   If nvcVertices<>262144 : NeonVkChromeAbort() : ProcedureReturn 387 : EndIf
-  verts=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount
+  verts=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom()
   For i=0 To 15 : PokeA(nvcMapped+nvcVertices*24+i,$A5) : Next
   rc=NeonFanBegin() : NeonFanPoint(0,0) : rc=NeonFanEnd($FFFF0000)
-  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>verts Or nvcDrawCount<>draws Or rows<>avkRecordedDrawFreeCount Or Neon_Verts()<>262144 : NeonVkChromeAbort() : ProcedureReturn 388 : EndIf
+  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>verts Or nvcDrawCount<>draws Or rows<>AnvilVkDrawRoom() Or Neon_Verts()<>262144 : NeonVkChromeAbort() : ProcedureReturn 388 : EndIf
   For i=0 To 15
    If PeekA(nvcMapped+nvcVertices*24+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 389 : EndIf
   Next
@@ -82,11 +82,11 @@ Procedure.i pointProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
   PokeI($E1C01060,nvcPathCount) : PokeI($E1C01068,nvcPathError)
   PokeI($E1C01070,(nvcPathCount/2)*6)
   If nvcPathCount<>262144 Or nvcPathError<>0 Or Neon_Verts()<>262144 : NeonVkChromeAbort() : ProcedureReturn 392 : EndIf
-  rows=avkRecordedDrawFreeCount
+  rows=AnvilVkDrawRoom()
   For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
   rc=NeonLinesEnd($FFFFFFFF)
   PokeI($E1C01078,rc) : PokeI($E1C01080,nvcVertices)
-  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or rows<>avkRecordedDrawFreeCount : NeonVkChromeAbort() : ProcedureReturn 393 : EndIf
+  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or rows<>AnvilVkDrawRoom() : NeonVkChromeAbort() : ProcedureReturn 393 : EndIf
   For i=0 To 15
    If PeekA(nvcMapped+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 394 : EndIf
   Next

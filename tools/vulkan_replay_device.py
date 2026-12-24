@@ -1,7 +1,7 @@
 """What the device says about itself, against what the Vulkan 1.0 specification requires of every device: its tables of
 required limits and of mandatory formats, memory types, queues, and the answers about images."""
 import struct
-from vulkan_replay import TYPES, At
+from vulkan_replay import TYPES, At, Handle
 
 S, ST, AT, UT, SB, SA, V, C, B, DS, BS, BD, FL = (1 << k for k in range(13))
 IMAGE, BUFFER = {}, {}
@@ -30,6 +30,8 @@ ARRAYS = dict(maxComputeWorkGroupCount=(65535,) * 3, maxComputeWorkGroupSize=(12
 SAMPLES = {k: 5 for k in ('framebufferColorSampleCounts', 'framebufferDepthSampleCounts', 'framebufferStencilSampleCounts', 'framebufferNoAttachmentsSampleCounts', 'sampledImageColorSampleCounts', 'sampledImageDepthSampleCounts', 'sampledImageStencilSampleCounts')} | {'sampledImageIntegerSampleCounts': 1, 'storageImageSampleCounts': 1}
 FORMATS = sorted(set(IMAGE) | {125, 129} | set(ETC2)); IMAGES = [(f, 1, 0, u, 0) for f in (37, 9, 97, 98, 109, 41, 107) for u in (4, 0x10, 3)] + [(37, 1, 0, 4, 0x10), (37, 2, 0, 4, 0), (37, 0, 0, 4, 0), (124, 1, 0, 0x20, 0), (124, 1, 0, 4, 0), (126, 1, 0, 0x24, 0), (129, 1, 0, 0x20, 0), (37, 1, 1, 3, 0)]
 
+# a feature of a format and the use of an image that needs it: for every tiling both have to be there or neither
+PROMISES = [(f, tiling, usage, bit) for f in FORMATS for tiling in (0, 1) for usage, bit in ((1, 0x4000), (2, 0x8000), (4, S), (8, ST), (0x10, C), (0x20, DS))]
 
 def record(vk):
     size = lambda n: TYPES.fields(n)[1]; phys = vk.physical; tag = 0
@@ -41,9 +43,11 @@ def record(vk):
     for k, f in enumerate(FORMATS): vk.vkGetPhysicalDeviceFormatProperties(phys, f, At(p + 16 * k))
     vk.keep(p, 16 * len(FORMATS), 5); each = size('VkImageFormatProperties') + 8; p = vk.room(each * len(IMAGES))
     for k, (f, kind, tiling, usage, flags) in enumerate(IMAGES):
-        from vulkan_replay import Handle
         vk.vkGetPhysicalDeviceImageFormatProperties(phys, f, kind, tiling, usage, flags, At(p + each * k), answer=Handle(p + each * k + each - 8))
     vk.keep(p, each * len(IMAGES), 6)
+    p = vk.room(each); rcs = vk.room(4 * len(PROMISES))
+    for k, (f, tiling, usage, bit) in enumerate(PROMISES): vk.vkGetPhysicalDeviceImageFormatProperties(phys, f, 1, tiling, usage, 0, At(p), answer=Handle(rcs + 4 * k))
+    vk.keep(rcs, 4 * len(PROMISES), 7)
 
 
 def values(name, raw):
@@ -83,4 +87,7 @@ def judge(got):
         least = {0: (4096, 1, 1), 1: (4096, 4096, 1), 2: (256, 256, 256)}[kind]
         if e['width'] < least[0] or e['height'] < least[1] or e['depth'] < least[2] or r['maxMipLevels'] < (9 if kind == 2 else 13) or r['maxArrayLayers'] < (1 if kind == 2 else 256) or r['maxResourceSize'] < 1 << 31: bad.append('image %s: %s' % (want, r))
         if kind == 1 and not flags and usage & 0x34 and fmt not in (41, 98, 107) and r['sampleCounts'] & 5 != 5: bad.append('image %s has sample counts %d' % (want, r['sampleCounts']))
+    for k, (f, tiling, usage, bit) in enumerate(PROMISES):
+        rc = struct.unpack_from('<i', got[7], 4 * k)[0]; promised = bool(formats[f][1 - tiling] & bit)
+        if promised != (rc == 0): bad.append('format %d, %s: the feature %#x is %s, but an image of usage %#x is %s' % (f, ('optimal', 'linear')[tiling], bit, 'there' if promised else 'not there', usage, 'refused (%d)' % rc if rc else 'accepted'))
     return bad

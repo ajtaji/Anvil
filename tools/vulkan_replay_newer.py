@@ -138,8 +138,8 @@ class Bench:
         vk = self.vk; stages = [vk.S('VkPipelineShaderStageCreateInfo', stage=1, module=self.shader(vs, 'vert'), pName='main')] + ([vk.S('VkPipelineShaderStageCreateInfo', stage=16, module=self.shader(fs, 'frag'), pName='main')] if fs else []); layout = layout or self.layout([]); p = vk.new()
         x, y, pw, ph = viewport or (0, 0, w, h); there = vk.S('VkPipelineRenderingCreateInfo', pNext=more, viewMask=views, colorAttachmentCount=len(formats), pColorAttachmentFormats=list(formats) or None, depthAttachmentFormat=depth, stencilAttachmentFormat=stencil) if render_pass is None else more
         vk.vkCreateGraphicsPipelines(vk.device, None, 1, vk.S('VkGraphicsPipelineCreateInfo', pNext=there, flags=flags, stageCount=len(stages), pStages=stages, pVertexInputState=vk.S('VkPipelineVertexInputStateCreateInfo'), pInputAssemblyState=vk.S('VkPipelineInputAssemblyStateCreateInfo', topology=topology),
-            pViewportState=vk.S('VkPipelineViewportStateCreateInfo', viewportCount=1, pViewports=vk.S('VkViewport', x=float(x), y=float(y), width=float(pw), height=float(ph), maxDepth=1.0), scissorCount=1, pScissors=self.rect(0, 0, w, h)), pRasterizationState=vk.S('VkPipelineRasterizationStateCreateInfo', lineWidth=1.0),
-            pMultisampleState=vk.S('VkPipelineMultisampleStateCreateInfo', rasterizationSamples=samples), pDepthStencilState=parts.get('deep'), pColorBlendState=vk.S('VkPipelineColorBlendStateCreateInfo', attachmentCount=len(formats), pAttachments=[vk.S('VkPipelineColorBlendAttachmentState', colorWriteMask=15) for _ in formats] or None),
+            pViewportState=vk.S('VkPipelineViewportStateCreateInfo', viewportCount=1, pViewports=vk.S('VkViewport', x=float(x), y=float(y), width=float(pw), height=float(ph), maxDepth=1.0), scissorCount=1, pScissors=self.rect(0, 0, w, h)), pRasterizationState=vk.S('VkPipelineRasterizationStateCreateInfo', lineWidth=1.0, **parts.get('raster', {})),
+            pMultisampleState=vk.S('VkPipelineMultisampleStateCreateInfo', rasterizationSamples=samples, **parts.get('coverage', {})), pDepthStencilState=parts.get('deep'), pColorBlendState=vk.S('VkPipelineColorBlendStateCreateInfo', attachmentCount=len(formats), pAttachments=[vk.S('VkPipelineColorBlendAttachmentState', colorWriteMask=15) for _ in formats] or None),
             pDynamicState=vk.S('VkPipelineDynamicStateCreateInfo', dynamicStateCount=len(dynamic), pDynamicStates=list(dynamic)) if dynamic else None, layout=layout, renderPass=render_pass, subpass=subpass), None, vk.out(p)[1]); return p
 
     def rect(self, x, y, w, h): vk = self.vk; return vk.S('VkRect2D', offset=vk.S('VkOffset2D', x=x, y=y), extent=vk.S('VkExtent2D', width=w, height=h))
@@ -229,6 +229,19 @@ def copies(b):
     b.out(d, 8, 5, 4, what='a third as large and turned over', check=same(b''.join(at(data, 22 - 3 * x, 3 * y + 1) for y in range(5) for x in range(8))))
     vk.vkCmdClearColorImage(vk.cmd, m, 1, pack([0.25, 0.5, 0.75, 1.0], 'f'), 1, vk.S('VkImageSubresourceRange', aspectMask=1, levelCount=1, layerCount=1)); b.barrier()
     vk.vkCmdResolveImage2(vk.cmd, vk.S('VkResolveImageInfo2', srcImage=m, srcImageLayout=1, dstImage=c, dstImageLayout=1, regionCount=1, pRegions=vk.S('VkImageResolve2', srcSubresource=z(), dstSubresource=z(), extent=vk.S('VkExtent3D', width=24, height=16, depth=1)))); b.barrier(); b.out(c, 24, 16, 4, what='four samples into one', check=same([0xFFBF8040] * 384)); b.run()
+
+
+@test
+def resolve_layers(b):
+    """Every layer of a multisampled image has its own samples."""
+    vk = b.vk; m, _ = vk.image(37, 24, 16, 0x13, samples=4, layers=4); c, _ = vk.image(37, 24, 16, 3, layers=5); z = lambda first, n: vk.S('VkImageSubresourceLayers', aspectMask=1, baseArrayLayer=first, layerCount=n); vk.begin()
+    everything = vk.S('VkImageSubresourceRange', aspectMask=1, levelCount=1, layerCount=-1); vk.vkCmdPipelineBarrier(vk.cmd, 0x10000, 0x10000, 0, 0, None, 0, None, 2, [vk.S('VkImageMemoryBarrier', dstAccessMask=0x10000, oldLayout=0, newLayout=1, srcQueueFamilyIndex=-1, dstQueueFamilyIndex=-1, image=i, subresourceRange=everything) for i in (m, c)])
+    for k in range(4): vk.vkCmdClearColorImage(vk.cmd, m, 1, pack([(k + 1) / 255, 0.0, 1.0, k / 255], 'f'), 1, vk.S('VkImageSubresourceRange', aspectMask=1, levelCount=1, baseArrayLayer=k, layerCount=1))
+    vk.vkCmdClearColorImage(vk.cmd, c, 1, pack([1.0, 1.0, 1.0, 1.0], 'f'), 1, everything); vk.barrier()
+    vk.vkCmdResolveImage(vk.cmd, m, 1, c, 1, 2, [vk.S('VkImageResolve', srcSubresource=z(first, n), dstSubresource=z(into, n), extent=vk.S('VkExtent3D', width=24, height=16, depth=1)) for first, n, into in ((1, 2, 0), (3, 1, 3))]); vk.barrier()
+    for k, want in enumerate((0x01FF0002, 0x02FF0003, 0xFFFFFFFF, 0x03FF0004, 0xFFFFFFFF)):
+        at = b.room(24 * 16 * 4); vk.vkCmdCopyImageToBuffer(vk.cmd, c, 1, b.mem, 1, vk.S('VkBufferImageCopy', bufferOffset=at, imageSubresource=z(k, 1), imageExtent=vk.S('VkExtent3D', width=24, height=16, depth=1))); b.expect('layer %d' % k, at, 24 * 16 * 4, same([want] * 384))
+    b.run()
 
 
 @test
@@ -685,6 +698,47 @@ def clip_planes(b):
             if topology == 1: wrong = [k for k in wrong if 0 < k % W < W - 1]                # a line's ends
             if wrong: k = wrong[0]; return '%d pixels are wrong, the first %d,%d: %s, not %s' % (len(wrong), k % W, k // W, have[k], want[k])
         b.out(i, W, H, 16, what=name, check=look)
+    b.run()
+
+
+@test
+def faces(b):
+    """Only triangles are culled. A line and a point are always seen from the front, by the fragment shader and by the stencil test."""
+    vk = b.vk; W, H = 16, 12; vk.begin(); side = lambda n: vk.S('VkStencilOpState', passOp=2, compareOp=7, compareMask=255, writeMask=255, reference=n)
+    deep = vk.S('VkPipelineDepthStencilStateCreateInfo', stencilTestEnable=1, front=side(1), back=side(2)); fs = HEAD + 'layout(location=0) out uint o;void main(){o=gl_FrontFacing?1u:2u;}'
+    rows = 'vec2(gl_VertexIndex%%2==0?-1.0:1.0,(float(gl_VertexIndex/2)+0.5)/%d.0*2.0-1.0)' % H; places = {3: 'vec2(gl_VertexIndex==1?3.0:-1.0,gl_VertexIndex==2?3.0:-1.0)', 1: rows, 2: rows, 0: '(vec2(gl_VertexIndex%%%d,gl_VertexIndex/%d)+0.5)/vec2(%d,%d)*2.0-1.0' % (W, W, W, H)}
+    for name, topology, count, times in (('a triangle', 3, 3, 1), ('lines', 1, 2 * H, 1), ('strips', 2, 2, H), ('points', 0, W * H, 1)):
+        vs = HEAD + 'void main(){gl_Position=vec4(%s,0.5,1);gl_PointSize=1.0;}' % places[topology]; p = b.pipeline(vs, fs, W, H, (98,), depth=129, stencil=129, topology=topology, deep=deep, dynamic=(1000267000, 1000267001))
+        for cull in range(4):
+            for clockwise in range(2):
+                ds, _ = vk.image(129, W, H, 0x21); i, _ = vk.image(98, W, H, 0x13); b.barrier((ds, 6, 0, 1), (i, 1, 0, 1)); v = vk.view(ds, 129, 6)
+                b.begin_rendering(W, H, [b.attachment(vk.view(i, 98), 1)], depth=b.attachment(v, 1), stencil=b.attachment(v, 1)); vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdSetCullMode(vk.cmd, cull); vk.vkCmdSetFrontFace(vk.cmd, clockwise)
+                for k in range(times): vk.vkCmdDraw(vk.cmd, count, 1, 2 * k, 0)
+                vk.vkCmdEndRendering(vk.cmd); b.barrier(); front = topology < 3 or clockwise == 1; want = 0 if topology == 3 and cull & (1 if front else 2) else 1 if front else 2          # the triangle runs clockwise on the screen
+                inside = [k for k in range(W * H) if topology not in (1, 2) or 0 < k % W < W - 1]                # without a line's ends
+
+                def look(raw, size, want=want, inside=inside):
+                    have = words(raw) if size == 4 else raw; wrong = [k for k in inside if have[k] != want]
+                    if wrong: return '%d of %d pixels are wrong, the first %d,%d: %d, not %d' % (len(wrong), len(inside), wrong[0] % W, wrong[0] // W, have[wrong[0]], want)
+                what = '%s, cull %d, front %d' % (name, cull, clockwise); b.out(i, W, H, 4, what=what, check=lambda raw, look=look: look(raw, 4)); b.out(ds, W, H, 1, what=what + ', stencil', check=lambda raw, look=look: look(raw, 1), aspect=4)
+    b.run()
+
+
+@test
+def vertices_alone(b):
+    """A vertex shader that writes to a buffer runs for every vertex, also when nothing of its draw can reach the picture; the draw behind it does."""
+    vk = b.vk; W, H, N = 16, 12, 12; vk.begin(); fs = HEAD + 'layout(location=0) out uint o;void main(){o=%du;}'
+    vs = HEAD + 'layout(std430,set=0,binding=0) buffer B{uint seen[];};void main(){int k=gl_InstanceIndex*%d+gl_VertexIndex;seen[k]=uint(k)*7u+3u;gl_PointSize=4.0;gl_Position=vec4(k%%2==0?-0.9:0.9,float(k%%5)*0.4-0.8,0.5,1);}' % N
+    full = b.pipeline(HEAD + 'void main(){gl_Position=vec4(gl_VertexIndex==1?3.0:-1.0,gl_VertexIndex==2?3.0:-1.0,0.5,1);}', fs % 5, W // 2, H)
+    for topology in (3, 1, 0):
+        for what, parts, command in (('no rasterization', dict(raster=dict(rasterizerDiscardEnable=1)), None), ('no rasterization by command', dict(dynamic=(1000377001,)), lambda: vk.vkCmdSetRasterizerDiscardEnable(vk.cmd, 1)),
+                                     ('an empty scissor', dict(dynamic=(1,)), lambda: vk.vkCmdSetScissor(vk.cmd, 0, 1, b.rect(3, 3, 0, 0))), ('no sample', dict(coverage=dict(pSampleMask=[0])), None)):
+            at = b.room(4 * 2 * N); binds = [(0, 7, (at, 4 * 2 * N))]; sl = b.set_layout(binds, 1); layout = b.layout([sl], 1); dset = b.sets(sl, binds)[0]; b.write(dset, binds)
+            p = b.pipeline(vs, None if 'raster' in parts else fs % 1, W, H, layout=layout, topology=topology, **parts); i, _ = vk.image(98, W, H, 0x13); b.barrier((i, 1, 0, 1)); b.begin_rendering(W, H, [b.attachment(vk.view(i, 98), 1)])
+            vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdBindDescriptorSets(vk.cmd, 0, layout, 0, 1, [dset], 0, None)
+            if command: command()
+            vk.vkCmdDraw(vk.cmd, N, 2, 0, 0); vk.vkCmdBindPipeline(vk.cmd, 0, full); vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0); vk.vkCmdEndRendering(vk.cmd); b.barrier()
+            name = '%s, %s' % ({3: 'triangles', 1: 'lines', 0: 'points'}[topology], what); b.expect(name + ': the vertices', at, 4 * 2 * N, same([k * 7 + 3 for k in range(2 * N)])); b.out(i, W, H, 4, what=name + ': the picture', check=same([5 if x < W // 2 else 0 for y in range(H) for x in range(W)]))
     b.run()
 
 

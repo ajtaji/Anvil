@@ -36,6 +36,7 @@ sys.path.insert(0, str(HERE))
 from pmf_compiler import resolve_compiler as _pmf_resolve_compiler  # noqa: E402
 GATE = ROOT / 'RaspberryPi4/Tests/Vulkan/vulkan_spirv_gate.pi4'
 FRONTEND = ROOT / "Anvil" / "Graphics" / "Vulkan" / "vk_spirv.pbi"
+OLDER_FRONTEND = FRONTEND.with_name("vk_older_spirv.pbi")
 
 LOAD = 0x00400000
 STACK = 0x03000000
@@ -1353,14 +1354,16 @@ def main() -> int:
         return 0
 
     print()
-    original = FRONTEND.read_text(encoding="utf-8")
+    originals = {path: path.read_text(encoding="utf-8") for path in (FRONTEND, OLDER_FRONTEND)}
     missed = 0
     for name, fixed, broken in MUTANTS:
+        path = next((p for p, text in originals.items() if fixed in text), FRONTEND)
+        original = originals[path]
         if original.count(fixed) != 1:
             print(f"  STALE  {name} - its anchor appears {original.count(fixed)} times")
             missed += 1
             continue
-        FRONTEND.write_text(original.replace(fixed, broken, 1), encoding="utf-8")
+        path.write_text(original.replace(fixed, broken, 1), encoding="utf-8")
         try:
             mcpu, mrc, _ = execute(a64, build(compiler), build_fixtures())
             mg = grade(mcpu, mrc, build_fixtures())
@@ -1369,7 +1372,7 @@ def main() -> int:
         except SystemExit as exc:
             red, first = True, str(exc).splitlines()[0][:96]
         finally:
-            FRONTEND.write_text(original, encoding="utf-8")
+            path.write_text(original, encoding="utf-8")
         if red:
             print(f"  RED    {name} - {first}")
         else:

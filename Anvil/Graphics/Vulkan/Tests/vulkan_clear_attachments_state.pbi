@@ -2,6 +2,7 @@
 ; Small public API fixture. The state-only backend observes ordered records
 ; and never writes target pixels; the board diagnostic proves V3D pixels.
 ; The composition supplies #VCG_HEAP in its own target memory layout.
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 

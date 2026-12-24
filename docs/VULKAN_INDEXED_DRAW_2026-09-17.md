@@ -58,9 +58,7 @@ Run from the repository root:
 ```text
 py -3 tools/vulkan_indexed_draw_check.py --mutate
 py -3 tools/vulkan_draw_pool_check.py
-py -3 tools/vulkan_v3d_backend_list_check.py
 py -3 tools/vulkan_dispatch_check.py --registry C:\path\to\v1.4.350\registry\vk.xml
-py -3 tools/vulkan_v3d_backend_check.py
 ```
 
 The focused indexed checker covers 32 public-path cells, 12 packet-encoder

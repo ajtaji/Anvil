@@ -25,6 +25,8 @@ Procedure NvgCheck(value.i,wanted.i)
   If nvgFirstFailure=0 : nvgFirstFailure=nvgChecks : EndIf
  EndIf
 EndProcedure
+Global avkRecordedDrawFreeCount.i
+Procedure.i AnvilVkDrawRoom() : ProcedureReturn avkRecordedDrawFreeCount : EndProcedure
 Procedure NvgRecordDraw(kind.i,first.i,count.i,instances.i)
  Define p.i
  If nvgRecords>=64 : nvgProviderFault=1 : ProcedureReturn : EndIf

@@ -2,6 +2,8 @@
 ; Include vk_spirv.pbi, then vk_ir.pbi, then this file.
 ; SPDX-License-Identifier: MIT
 
+CompilerIf #ANVIL_VK_GENERAL = 0
+
 #ANVIL_SPV_IR_ERR_RECORD = -23301
 #ANVIL_SPV_IR_ERR_RANGE  = -23302
 
@@ -496,3 +498,5 @@ Procedure.i AnvilVkSpirvIrAdapt(*out.AvkSpirvIrStorage)
   *out\valid = 1
   ProcedureReturn #ANVIL_IR_OK
 EndProcedure
+
+CompilerEndIf

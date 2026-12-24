@@ -1,6 +1,7 @@
 ; Emitted SPIR-V retained-record -> passive typed-IR seam gate.
 ; Fixtures are supplied by the independent Python oracle.
 
+#ANVIL_VK_GENERAL = 0            ; the older way of drawing (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"

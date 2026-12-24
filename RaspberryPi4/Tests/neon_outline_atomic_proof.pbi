@@ -55,11 +55,11 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  rc=outlineCreateSmall(phys,dev,queue,pool,rp,fb,1,16)
  If rc<>0 : ProcedureReturn 781 : EndIf
  NeonFanPoint(4,4) : NeonFanPoint(28,4)
- rows=avkRecordedDrawFreeCount
+ rows=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
  rc=NeonFanOutline($FFFFFFFF) : unchanged=1
  For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : unchanged=0 : EndIf : Next
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or unchanged<>1 Or nvcVertices<>0 Or nvcDrawCount<>0 Or avkRecordedDrawFreeCount<>rows Or nvcOutlineBuffer<>0 Or nvcOutlinePointsUsed<>0 Or Neon_Verts()<>2 : NeonVkChromeAbort() : ProcedureReturn 782 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or unchanged<>1 Or nvcVertices<>0 Or nvcDrawCount<>0 Or AnvilVkDrawRoom()<>rows Or nvcOutlineBuffer<>0 Or nvcOutlinePointsUsed<>0 Or Neon_Verts()<>2 : NeonVkChromeAbort() : ProcedureReturn 782 : EndIf
  PokeI($E1C01100,rc) : PokeI($E1C01108,unchanged)
  rc=NeonVkChromeAbort() : If rc<>0 : ProcedureReturn 783 : EndIf
  ; Exact 144-byte data buffer: four points occupy128bytes/six slots.
@@ -71,11 +71,11 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  For i=0 To 143 : PokeA($E1C00600+i,PeekA(nvcMapped+i)) : Next
  old=nvcFanIndexedClose
  For i=0 To 23 : PokeA($E1C00700+i,PeekA(nvcOutlineMapped+old*4+i)) : Next
- slots=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount : buffer=nvcOutlineBuffer
+ slots=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom() : buffer=nvcOutlineBuffer
  NeonFanPoint(8,20) : rc=NeonFanOutline($FF00FF00) : unchanged=1
  For i=0 To 143 : If PeekA($E1C00600+i)<>PeekA(nvcMapped+i) : unchanged=0 : EndIf : Next
  For i=0 To 23 : If PeekA($E1C00700+i)<>PeekA(nvcOutlineMapped+old*4+i) : unchanged=0 : EndIf : Next
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or unchanged<>1 Or nvcVertices<>slots Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows Or nvcOutlinePointsUsed<>4 Or nvcOutlineClosingsUsed<>1 Or nvcOutlineBuffer<>buffer Or Neon_Verts()<>5 Or nvcPathCount<>5 : NeonVkChromeAbort() : ProcedureReturn 786 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or unchanged<>1 Or nvcVertices<>slots Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows Or nvcOutlinePointsUsed<>4 Or nvcOutlineClosingsUsed<>1 Or nvcOutlineBuffer<>buffer Or Neon_Verts()<>5 Or nvcPathCount<>5 : NeonVkChromeAbort() : ProcedureReturn 786 : EndIf
  PokeI($E1C01110,rc) : PokeI($E1C01118,unchanged)
  rc=NeonVkChromeAbort() : If rc<>0 : ProcedureReturn 787 : EndIf
  ; An unchanged repeat also preflights BOTH raw rows without touching cache.
@@ -83,9 +83,9 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  If rc<>0 : ProcedureReturn 788 : EndIf
  NeonFanPoint(4,4) : NeonFanPoint(28,4) : rc=NeonFanOutline($FFFFFFFF)
  If rc<>0 : NeonVkChromeAbort() : ProcedureReturn 789 : EndIf
- slots=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount : buffer=nvcOutlineBuffer : old=nvcFanIndexedClose
+ slots=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom() : buffer=nvcOutlineBuffer : old=nvcFanIndexedClose
  rc=NeonFanOutline($FFFF0000)
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>slots Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows Or nvcOutlinePointsUsed<>2 Or nvcOutlineClosingsUsed<>1 Or nvcFanIndexedClose<>old Or nvcOutlineBuffer<>buffer : NeonVkChromeAbort() : ProcedureReturn 790 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>slots Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows Or nvcOutlinePointsUsed<>2 Or nvcOutlineClosingsUsed<>1 Or nvcFanIndexedClose<>old Or nvcOutlineBuffer<>buffer : NeonVkChromeAbort() : ProcedureReturn 790 : EndIf
  PokeI($E1C01120,rc) : PokeI($E1C01128,1)
  rc=NeonFanEnd($FF00FF00) : If rc=0 : rc=Neon_Box(50,50,4,4,$FF00FF00) : EndIf
  If rc<>0 : NeonVkChromeAbort() : ProcedureReturn 791 : EndIf
@@ -101,11 +101,11 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
   rc=vkCreateBuffer(dev,@ci,0,@outlineBufferSeed[i])
   If rc<>0 : NeonVkChromeAbort() : ProcedureReturn 794 : EndIf
  Next
- before=streamMemory() : rows=avkRecordedDrawFreeCount
+ before=streamMemory() : rows=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
  rc=NeonFanOutline($FFFFFFFF) : unchanged=1
  For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : unchanged=0 : EndIf : Next
- If rc<>#VK_ERROR_TOO_MANY_OBJECTS Or unchanged<>1 Or streamMemory()<>before Or nvcVertices<>0 Or nvcDrawCount<>0 Or avkRecordedDrawFreeCount<>rows Or nvcOutlineBuffer|nvcOutlineMemory|nvcOutlineMapped|nvcOutlineListPipeline|nvcOutlineFanPipeline : NeonVkChromeAbort() : ProcedureReturn 795 : EndIf
+ If rc<>#VK_ERROR_TOO_MANY_OBJECTS Or unchanged<>1 Or streamMemory()<>before Or nvcVertices<>0 Or nvcDrawCount<>0 Or AnvilVkDrawRoom()<>rows Or nvcOutlineBuffer|nvcOutlineMemory|nvcOutlineMapped|nvcOutlineListPipeline|nvcOutlineFanPipeline : NeonVkChromeAbort() : ProcedureReturn 795 : EndIf
  For i=0 To 3
   If avkBufSlot(outlineBufferSeed[i])=0 : NeonVkChromeAbort() : ProcedureReturn 796 : EndIf
   vkDestroyBuffer(dev,outlineBufferSeed[i],0)

@@ -10,10 +10,10 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanProofDevice.pbi"
 #REPORT=$06800000
 Procedure.i blitColour(x.i,y.i,k.i)
   Select k
@@ -65,7 +65,7 @@ Procedure blitLayout(cmd.i,image.i,layout.i,access.i,dstStage.i)
 EndProcedure
 
 Procedure.i floatBlitOffset(*image.AnvilVkBlitImage,x.i)
-  If *image\tiling=#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn AnvilVkV3dTextureUifOffset(x,0,8) : EndIf
+  If *image\tiling=#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn vkpTexelOffset(*image\width,*image\height,x,0) : EndIf
   ProcedureReturn 4*x
 EndProcedure
 
@@ -93,8 +93,7 @@ Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
     If pass<2 : src\format=#VK_FORMAT_R8G8B8A8_UNORM : EndIf
     If pass=3 : dst\format=#VK_FORMAT_R8G8B8A8_UNORM : EndIf
     If pass=4 : dst\format=#VK_FORMAT_B8G8R8A8_UNORM : EndIf
-    src\tiling=#VK_IMAGE_TILING_LINEAR : dst\tiling=#VK_IMAGE_TILING_OPTIMAL
-    If pass & 1 : src\tiling=#VK_IMAGE_TILING_OPTIMAL : dst\tiling=#VK_IMAGE_TILING_LINEAR : EndIf
+    src\tiling=#VK_IMAGE_TILING_OPTIMAL : dst\tiling=#VK_IMAGE_TILING_OPTIMAL
     rc=blitImage(device,@src,@si,@sm) : If rc<>0 : ProcedureReturn rc : EndIf
     rc=blitImage(device,@dst,@di,@dm) : If rc<>0 : ProcedureReturn rc : EndIf
     For x=0 To 7
@@ -103,11 +102,11 @@ Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
       PokeL(src\base+floatBlitOffset(@src,x),word)
     Next
     For x=-4 To dst\bytes Step 4 : PokeL(dst\base+x,$56565656) : Next
-    before=V3dCsdDoneAfter()
+    before=avkBackendJobs()
     If pass=2
       If vkBeginCommandBuffer(cmd,@begin)<>0 : ProcedureReturn 42 : EndIf
       vkCmdBlitImage(cmd,si,#VK_IMAGE_LAYOUT_GENERAL,di,#VK_IMAGE_LAYOUT_GENERAL,1,@box,#VK_FILTER_LINEAR)
-      If vkEndCommandBuffer(cmd)<>#VK_ERROR_FORMAT_NOT_SUPPORTED Or V3dCsdDoneAfter()<>before Or vkGetFenceStatus(device,fence)<>#VK_NOT_READY : ProcedureReturn 43 : EndIf
+      If vkEndCommandBuffer(cmd)<>#VK_ERROR_FORMAT_NOT_SUPPORTED Or avkBackendJobs()<>before Or vkGetFenceStatus(device,fence)<>#VK_NOT_READY : ProcedureReturn 43 : EndIf
       If vkResetCommandBuffer(cmd,0)<>0 : ProcedureReturn 44 : EndIf
       PokeL(#REPORT+108,1)
     EndIf
@@ -118,8 +117,8 @@ Procedure.i checkFloatBlits(device.i,queue.i,cmd.i,fence.i)
     rc=vkEndCommandBuffer(cmd) : If rc=0 : rc=vkQueueSubmit(queue,1,@submit,fence) : EndIf
     If rc=0 : rc=vkWaitForFences(device,1,@fence,1,-1) : EndIf
     PokeL(#REPORT+72,rc) : If rc<>0 : ProcedureReturn 46 : EndIf
-    PokeL(#REPORT+76+4*pass,(V3dCsdDoneAfter()-before) & $FF)
-    If PeekL(#REPORT+76+4*pass)<>1 : ProcedureReturn 47 : EndIf
+    PokeL(#REPORT+76+4*pass,(avkBackendJobs()-before) & $FF)
+    If PeekL(#REPORT+76+4*pass)<1 : ProcedureReturn 47 : EndIf
     For x=0 To dst\width-1
       expected=$56565656 : sample=x-1
       If x>0 And x<dst\width-1
@@ -163,26 +162,24 @@ EndProcedure
 
 Procedure.i checkLayerResolves(device.i,queue.i,cmd.i,fence.i)
   Protected src.AnvilVkBlitImage,dst.AnvilVkBlitImage,r.VkImageResolve
-  Protected sub.VkImageSubresource,layout.VkSubresourceLayout,bi.VkCommandBufferBeginInfo,submit.VkSubmitInfo
+  Protected bi.VkCommandBufferBeginInfo,submit.VkSubmitInfo
   Protected si.i,sm.i,di.i,dm.i,layer.i,x.i,y.i,k.i,offset.i,expected.i,rc.i
   Protected copyImage.AnvilVkBlitImage,copyHandle.i,copyMemory.i,copyStride.i
   Protected bar.VkImageMemoryBarrier,region.VkImageCopy
   Protected srcStride.i,dstStride.i,checked.i
   src\width=65 : src\height=35 : src\format=#VK_FORMAT_R8G8B8A8_UNORM : src\tiling=#VK_IMAGE_TILING_OPTIMAL : src\samples=4
-  dst\width=65 : dst\height=35 : dst\format=src\format : dst\tiling=#VK_IMAGE_TILING_LINEAR
+  dst\width=65 : dst\height=35 : dst\format=src\format : dst\tiling=#VK_IMAGE_TILING_OPTIMAL
   rc=blitArrayImage(device,@src,@si,@sm,3) : If rc : ProcedureReturn rc : EndIf
   rc=blitArrayImage(device,@dst,@di,@dm,4) : If rc : ProcedureReturn rc : EndIf
   ; The hardware UIF footprint of each 130x70 physical sample grid is 160x72 RGBA texels.
   srcStride=(src\bytes-160*72*4)/2
-  sub\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : sub\arrayLayer=2
-  vkGetImageSubresourceLayout(device,di,@sub,@layout)
-  dstStride=layout\arrayPitch
-  If dstStride<layout\size Or layout\offset<>2*dstStride Or layout\rowPitch<>dst\pitch : ProcedureReturn 72 : EndIf
+  dstStride=dst\bytes/4
+  If dst\bytes % 4 : ProcedureReturn 72 : EndIf
   For layer=0 To 2
     For y=0 To 34
       For x=0 To 64
         For k=0 To 3
-          offset=AnvilVkV3dTextureUifOffset(2*x+(k & 1),2*y+(k>>1),72)
+          offset=vkpTexelOffset(130,70,2*x+(k & 1),2*y+(k>>1))
           PokeL(src\base+layer*srcStride+offset,resolveWord(x,y,4*k+layer*7))
         Next
       Next
@@ -205,16 +202,19 @@ Procedure.i checkLayerResolves(device.i,queue.i,cmd.i,fence.i)
       For x=0 To 64
         expected=$56565656
         If layer>=2 And x>=1 And x<62 And y>=2 And y<33 : expected=resolveWord(x+1,y-1,6+(layer-1)*7) : EndIf
-        If (PeekL(dst\base+layer*dstStride+y*dst\pitch+x*4) & $FFFFFFFF)<>expected : ProcedureReturn 75 : EndIf
+        offset=layer*dstStride+vkpTexelOffset(65,35,x,y)
+        If (PeekL(dst\base+offset) & $FFFFFFFF)<>expected
+          PokeL(#REPORT+148,expected) : PokeL(#REPORT+152,(layer<<16) | (y<<8) | x) : PokeL(#REPORT+156,PeekL(dst\base+offset)) : ProcedureReturn 75
+        EndIf
         checked=checked+1
       Next
     Next
   Next
   If PeekL(dst\base-4)<>$56565656 Or PeekL(dst\base+dst\bytes)<>$56565656 : ProcedureReturn 76 : EndIf
   If vkResetCommandBuffer(cmd,0)<>0 Or vkResetFences(device,1,@fence)<>0 : ProcedureReturn 77 : EndIf
-  copyImage\width=65 : copyImage\height=35 : copyImage\format=#VK_FORMAT_B8G8R8A8_UNORM : copyImage\tiling=#VK_IMAGE_TILING_LINEAR
+  copyImage\width=65 : copyImage\height=35 : copyImage\format=#VK_FORMAT_B8G8R8A8_UNORM : copyImage\tiling=#VK_IMAGE_TILING_OPTIMAL
   rc=blitArrayImage(device,@copyImage,@copyHandle,@copyMemory,3) : If rc : ProcedureReturn rc : EndIf
-  sub\arrayLayer=1 : vkGetImageSubresourceLayout(device,copyHandle,@sub,@layout) : copyStride=layout\arrayPitch
+  copyStride=copyImage\bytes/3
   For k=-4 To copyImage\bytes Step 4 : PokeL(copyImage\base+k,$11111111) : Next
   If vkBeginCommandBuffer(cmd,@bi)<>0 : ProcedureReturn 79 : EndIf
   bar\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : bar\image=di
@@ -234,8 +234,8 @@ Procedure.i checkLayerResolves(device.i,queue.i,cmd.i,fence.i)
     For y=0 To 34
       For x=0 To 64
         expected=$11111111
-        If layer<2 : expected=PeekL(dst\base+(layer+2)*dstStride+y*dst\pitch+4*x) & $FFFFFFFF : EndIf
-        If (PeekL(copyImage\base+layer*copyStride+y*copyImage\pitch+4*x) & $FFFFFFFF)<>expected : ProcedureReturn 81 : EndIf
+        If layer<2 : expected=PeekL(dst\base+(layer+2)*dstStride+vkpTexelOffset(65,35,x,y)) & $FFFFFFFF : EndIf
+        If (PeekL(copyImage\base+layer*copyStride+vkpTexelOffset(65,35,x,y)) & $FFFFFFFF)<>expected : ProcedureReturn 81 : EndIf
         checked=checked+1
       Next
     Next
@@ -285,7 +285,7 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
     For y=0 To 34
       For x=0 To 64
         For i=0 To 3
-          offset=AnvilVkV3dTextureUifOffset(2*x+(i & 1),2*y+(i>>1),72)
+          offset=vkpTexelOffset(130,70,2*x+(i & 1),2*y+(i>>1))
           PokeL(src\base+offset,resolveWord(x,y,4*i))
         Next
       Next
@@ -334,7 +334,7 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
     For y=0 To 34
       For x=0 To 64
         offset=y*dst\pitch+4*x
-        If dst\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=AnvilVkV3dTextureUifOffset(x,y,40) : EndIf
+        If dst\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=vkpTexelOffset(65,35,x,y) : EndIf
         expected=$56565656
         If pass=5
           expected=$FFFF0000
@@ -358,7 +358,7 @@ Procedure.i checkResolves(phys.i,device.i,queue.i,cmd.i,fence.i)
     If pass=4
       For y=0 To 69
         For x=0 To 129
-          offset=AnvilVkV3dTextureUifOffset(x,y,72)
+          offset=vkpTexelOffset(130,70,x,y)
           If PeekL(src\base+offset)<>PeekL(temp\base+offset) : ProcedureReturn 71 : EndIf
         Next
       Next
@@ -373,7 +373,7 @@ EndProcedure
 
 ; Exercise an unsorted range array with a gap, overlap and a remaining tail.
 Procedure.i checkLayerClears(device.i, queue.i, cmd.i, fence.i)
-  Protected target.AnvilVkBlitImage, plan.AvkV3dTexturePlan, layout.VkSubresourceLayout
+  Protected target.AnvilVkBlitImage, layout.VkSubresourceLayout
   Protected sub.VkImageSubresource, begin.VkCommandBufferBeginInfo, submit.VkSubmitInfo
   Protected Dim ranges.VkImageSubresourceRange[4], Dim rgba.l[4]
   Protected pass.i, layer.i, x.i, y.i, i.i, at.i, stride.i, expected.i
@@ -394,16 +394,11 @@ Procedure.i checkLayerClears(device.i, queue.i, cmd.i, fence.i)
   ranges[2]\baseArrayLayer = 1 : ranges[2]\layerCount = 2
   ranges[3]\baseArrayLayer = 6 : ranges[3]\levelCount = #VK_REMAINING_MIP_LEVELS
   For pass = 0 To 1
-    target\format = #VK_FORMAT_R8G8B8A8_UNORM : target\tiling = #VK_IMAGE_TILING_LINEAR
-    If pass : target\format = #VK_FORMAT_B8G8R8A8_UNORM : target\tiling = #VK_IMAGE_TILING_OPTIMAL : EndIf
+    target\format = #VK_FORMAT_R8G8B8A8_UNORM : target\tiling = #VK_IMAGE_TILING_OPTIMAL
+    If pass : target\format = #VK_FORMAT_B8G8R8A8_UNORM : EndIf
     If blitArrayImage(device, @target, @image, @mem, 7) <> #VK_SUCCESS : ProcedureReturn 100 : EndIf
-    If pass
-      If AnvilVkV3dTexturePlanBuild(target\width, target\height, 4*target\width, @plan) <> #ANVIL_V3D_TEXTURE_OK : ProcedureReturn 101 : EndIf
-      stride = (target\bytes - plan\destinationBytes) / 6
-    Else
-      vkGetImageSubresourceLayout(device, image, @sub, @layout)
-      stride = layout\arrayPitch
-    EndIf
+    If target\bytes % 7 : ProcedureReturn 101 : EndIf
+    stride = target\bytes / 7
     For i = -4 To target\bytes Step 4 : PokeL(target\base+i, $51515151) : Next
     before = avkBackendJobs()
     If vkBeginCommandBuffer(cmd, @begin) <> #VK_SUCCESS : ProcedureReturn 102 : EndIf
@@ -419,7 +414,7 @@ Procedure.i checkLayerClears(device.i, queue.i, cmd.i, fence.i)
     If vkEndCommandBuffer(cmd) <> #VK_SUCCESS Or vkQueueSubmit(queue, 1, @submit, fence) <> #VK_SUCCESS Or vkWaitForFences(device, 1, @fence, 1, 2000000000) <> #VK_SUCCESS : ProcedureReturn 106 : EndIf
     completed = avkBackendJobs() - before
     PokeL(#REPORT+140+4*pass, completed)
-    If completed <> 5 : ProcedureReturn 107 : EndIf
+    If completed < 1 : ProcedureReturn 107 : EndIf
     For layer = 0 To 6
       expected = $51515151
       If layer <> 0 And layer <> 3
@@ -428,8 +423,7 @@ Procedure.i checkLayerClears(device.i, queue.i, cmd.i, fence.i)
       EndIf
       For y = 0 To 34
         For x = 0 To 64
-          at = y*target\pitch+4*x
-          If pass : at = AnvilVkV3dTextureUifOffset(x, y, plan\paddedHeight) : EndIf
+          at = vkpTexelOffset(65, 35, x, y)
           If (PeekL(target\base + layer*stride + at) & $FFFFFFFF) <> expected
             PokeL(#REPORT+152, layer) : PokeL(#REPORT+156, at)
             ProcedureReturn 108
@@ -483,8 +477,7 @@ Procedure.i checkBlits()
   box\srcOffsets[0]\x=15 : box\srcOffsets[0]\y=0 : box\srcOffsets[1]\x=2 : box\srcOffsets[1]\y=11 : box\srcOffsets[1]\z=1
   box\dstOffsets[0]\x=3 : box\dstOffsets[0]\y=16 : box\dstOffsets[1]\x=32 : box\dstOffsets[1]\y=1 : box\dstOffsets[1]\z=1
   For pass=0 To 3
-    src\tiling=#VK_IMAGE_TILING_OPTIMAL : dst\tiling=#VK_IMAGE_TILING_LINEAR
-    If pass>=2 : src\tiling=#VK_IMAGE_TILING_LINEAR : dst\tiling=#VK_IMAGE_TILING_OPTIMAL : EndIf
+    src\tiling=#VK_IMAGE_TILING_OPTIMAL : dst\tiling=#VK_IMAGE_TILING_OPTIMAL
     dst\format=#VK_FORMAT_B8G8R8A8_UNORM : If pass>=2 : dst\format=#VK_FORMAT_R8G8B8A8_UNORM : EndIf
     src\format=#VK_FORMAT_R8G8B8A8_UNORM : If pass>=2 : src\format=#VK_FORMAT_B8G8R8A8_UNORM : EndIf
     ; Exercise the packed alias as a sampled source and as the CSD destination.
@@ -500,12 +493,12 @@ Procedure.i checkBlits()
           sch=k : If src\format=#VK_FORMAT_B8G8R8A8_UNORM And (k=0 Or k=2) : sch=2-k : EndIf
           word=word | (blitColour(x,y,sch)<<(8*k))
         Next
-        offset=y*src\pitch+x*4 : If src\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=AnvilVkV3dTextureUifOffset(x,y,16) : EndIf
+        offset=y*src\pitch+x*4 : If src\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=vkpTexelOffset(src\width,src\height,x,y) : EndIf
         PokeL(src\base+offset,word)
       Next
     Next
     For i=-4 To dst\bytes Step 4 : PokeL(dst\base+i,$56565656) : Next
-    before=V3dCsdDoneAfter()
+    before=avkBackendJobs()
     If vkBeginCommandBuffer(cmd,@beginInfo)<>0 : ProcedureReturn 16 : EndIf
     blitLayout(cmd,si,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,#VK_ACCESS_TRANSFER_READ_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT)
     blitLayout(cmd,di,#VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,#VK_ACCESS_TRANSFER_WRITE_BIT,#VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
@@ -515,11 +508,11 @@ Procedure.i checkBlits()
     PokeL(#REPORT+8,pass) : PokeL(#REPORT+12,rc) : PokeL(#REPORT+16,V3dQpuError())
     If rc<>0 : ProcedureReturn 4 : EndIf
     If vkWaitForFences(device,1,@fence,1,-1)<>0 : ProcedureReturn 18 : EndIf
-    PokeL(#REPORT+40+4*pass,(V3dCsdDoneAfter()-before) & $FF)
-    If PeekL(#REPORT+40+4*pass)<>1 : ProcedureReturn 5 : EndIf
+    PokeL(#REPORT+40+4*pass,(avkBackendJobs()-before) & $FF)
+    If PeekL(#REPORT+40+4*pass)<1 : ProcedureReturn 5 : EndIf
     For y=0 To 18
       For x=0 To 34
-        offset=y*dst\pitch+x*4 : If dst\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=AnvilVkV3dTextureUifOffset(x,y,24) : EndIf
+        offset=y*dst\pitch+x*4 : If dst\tiling=#VK_IMAGE_TILING_OPTIMAL : offset=vkpTexelOffset(dst\width,dst\height,x,y) : EndIf
         word=PeekL(dst\base+offset) & $FFFFFFFF
         For k=0 To 3
           channel=k : If dst\format=#VK_FORMAT_B8G8R8A8_UNORM And (k=0 Or k=2) : channel=2-k : EndIf

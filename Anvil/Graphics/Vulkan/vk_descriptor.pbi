@@ -32,7 +32,7 @@ Declare avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
 
 ; A descriptor type by the number it has here; one there is none for is too large.
 Procedure.i avkDescType(t.i)
-  If t = #VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK And avkStrictChains() = 0 : ProcedureReturn #ANVIL_VK_INLINE_TYPE : EndIf
+  If t = #VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK And #ANVIL_VK_GENERAL = 1 : ProcedureReturn #ANVIL_VK_INLINE_TYPE : EndIf
   If t >= #ANVIL_VK_INLINE_TYPE : ProcedureReturn #ANVIL_VK_DESCRIPTOR_TYPES : EndIf
   ProcedureReturn t
 EndProcedure
@@ -157,12 +157,15 @@ Procedure.i avkSchemaOf(schema.i, descriptor.i)
   Next
   ProcedureReturn 0
 EndProcedure
-Procedure.i avkSchemaHas(token.i, number.i, type.i, stage.i)
-  Define s.i = avkSchemaSlot(token), *b.AvkSchemaBinding
-  If s = 0 : ProcedureReturn 0 : EndIf
-  *b = avkSchemaFind(s, number) : If *b = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool(*b\type = type And *b\count > 0 And (*b\stages & stage) <> 0)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkSchemaHas(token.i, number.i, type.i, stage.i)
+    Define s.i = avkSchemaSlot(token), *b.AvkSchemaBinding
+    If s = 0 : ProcedureReturn 0 : EndIf
+    *b = avkSchemaFind(s, number) : If *b = 0 : ProcedureReturn 0 : EndIf
+    ProcedureReturn Bool(*b\type = type And *b\count > 0 And (*b\stages & stage) <> 0)
+  EndProcedure
+CompilerEndIf
+
 Procedure.i avkIsDynamicDescriptor(t.i)
   ProcedureReturn Bool(t = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC Or t = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
 EndProcedure
@@ -249,7 +252,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   If (*ci\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorSetLayout was given a VkDescriptorSetLayoutCreateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO.")
   EndIf
-  If *ci\pNext <> 0 And avkStrictChains()
+  If *ci\pNext <> 0 And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given a pNext chain (Anvil code -20005, no pNext extension is implemented); no set layout was created.")
   EndIf
   If (*ci\flags & $FFFFFFFF) <> 0
@@ -342,11 +345,6 @@ Procedure AnvilVkDescriptorSetLayoutDestroy(device.i, layout.i)
   avkSchemaDrop(avkDslSchema[s]) : avkDslSchema[s] = 0 : avkDslLive[s] = 0
 EndProcedure
 
-Procedure.i AnvilVkDescriptorSetLayoutBindingCount(layout.i)
-  Define s.i = avkDslSlot(layout)
-  If s = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkSchemaBindings[avkSchemaSlot(avkDslSchema[s])]
-EndProcedure
 Procedure.i AnvilVkSetLayoutDeviceSlotOf(layout.i)
   Define s.i = avkDslSlot(layout)
   If s = 0 : ProcedureReturn 0 : EndIf
@@ -372,7 +370,7 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   If (*ci\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorPool was given a VkDescriptorPoolCreateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO.")
   EndIf
-  If *ci\pNext <> 0 And avkStrictChains()
+  If *ci\pNext <> 0 And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorPool was given a pNext chain (Anvil code -20005, no pNext extension is implemented); no pool was created.")
   EndIf
   If ((*ci\flags & $FFFFFFFF) & (~#VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT)) <> 0
@@ -575,7 +573,7 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
   If (*ai\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkAllocateDescriptorSets was given a VkDescriptorSetAllocateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO.")
   EndIf
-  If *ai\pNext <> 0 And avkStrictChains()
+  If *ai\pNext <> 0 And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkAllocateDescriptorSets was given a pNext chain (Anvil code -20005, no pNext extension is implemented); no set was allocated.")
   EndIf
   If *ai\pSetLayouts = 0
@@ -693,7 +691,7 @@ Procedure.i avkDescWrite(device.i, *w.VkWriteDescriptorSet, commit.i)
   If (*w\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a VkWriteDescriptorSet whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET.")
   EndIf
-  If *w\pNext <> 0 And avkStrictChains()
+  If *w\pNext <> 0 And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkUpdateDescriptorSets was given a pNext chain on its write (Anvil code -20005, no pNext extension is implemented); nothing was updated.")
   EndIf
   s = avkDsSlot(*w\dstSet)
@@ -754,7 +752,7 @@ Procedure.i avkDescCopy(device.i, *copy.VkCopyDescriptorSet, commit.i)
   If (*copy\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets received a VkCopyDescriptorSet with the wrong sType (Anvil code -20001); nothing was updated.")
   EndIf
-  If *copy\pNext <> 0 And avkStrictChains()
+  If *copy\pNext <> 0 And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkUpdateDescriptorSets received an unsupported descriptor-copy pNext chain (Anvil code -20005); nothing was updated.")
   EndIf
   src = avkDsSlot(*copy\srcSet) : dst = avkDsSlot(*copy\dstSet)
@@ -873,11 +871,13 @@ Procedure.i AnvilVkDescriptorSetRange(set.i, binding.i)
   If idx = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn avkDescRange[idx]
 EndProcedure
-Procedure.i AnvilVkDescriptorSetBuffer(set.i, binding.i)
-  Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-  If idx = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkDescBuf[idx]
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i AnvilVkDescriptorSetBuffer(set.i, binding.i)
+    Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+    If idx = 0 : ProcedureReturn 0 : EndIf
+    ProcedureReturn avkDescBuf[idx]
+  EndProcedure
+CompilerEndIf
 
 ; Portable lifetime references captured by the same validation pass as the
 ; backend sample properties. These remain handles, never backend-visible slots.
@@ -903,11 +903,13 @@ Procedure.i avkDescImageSnapshot(idx.i, d.i, *out.AnvilVkBackendSampledImage, *r
   If img = 0 Or avkImgDev[img] <> d Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
   mips = avkDescImageViewRange(view, @baseMip, @layer)
   If mips < 1 : ProcedureReturn 0 : EndIf
-  If layoutCommand <> #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED And img <= #ANVIL_VK_TRACKED_IMAGES
-    For level = baseMip To baseMip + mips - 1
-      If avkRenderMipLayout(layoutCommand, img, layer, level, renderOp) <> avkDescLayout[idx] : ProcedureReturn 0 : EndIf
-    Next
-  EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    If layoutCommand <> #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED
+      For level = baseMip To baseMip + mips - 1
+        If avkRenderMipLayout(layoutCommand, img, layer, level, renderOp) <> avkDescLayout[idx] : ProcedureReturn 0 : EndIf
+      Next
+    EndIf
+  CompilerEndIf
   *out\base = avkImageSubresourceAddress(image, layer, 0)
   If *out\base = 0 : ProcedureReturn 0 : EndIf
   *out\bytes = avkImgLayerBytes[img]
@@ -927,51 +929,47 @@ Procedure.i avkDescImageSnapshot(idx.i, d.i, *out.AnvilVkBackendSampledImage, *r
   ProcedureReturn 1
 EndProcedure
 
-Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences, layoutCommand.i, renderOp.i)
-  Define s.i, idx.i, img.i
-  If *refs <> 0
-    *refs\image = 0 : *refs\sampler = 0 : *refs\view = 0 : *refs\buffer = 0
-  EndIf
-  If *out = 0 : ProcedureReturn 0 : EndIf
-  s = avkDsSlot(set)
-  idx = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
-  If idx : ProcedureReturn avkTexelBufferSnapshot(avkDescView[idx], avkDsDev[s], *out, *refs) : EndIf
-  idx = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-  If idx = 0 : ProcedureReturn 0 : EndIf
-  If avkDescImageSnapshot(idx, avkDsDev[s], *out, *refs, layoutCommand, renderOp) = 0 : ProcedureReturn 0 : EndIf
-  img = avkImgSlot(avkDescImageViewImage(avkDescView[idx]))
-  If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 Or avkSampledImageLayout(avkImgFormat[img], avkDescLayout[idx]) = 0 : ProcedureReturn 0 : EndIf
-  If avkUnfilteredFormat(*out\format) And (*out\magFilter = #VK_FILTER_LINEAR Or *out\minFilter = #VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
-  ProcedureReturn 1
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences, layoutCommand.i, renderOp.i)
+    Define s.i, idx.i, img.i
+    If *refs <> 0
+      *refs\image = 0 : *refs\sampler = 0 : *refs\view = 0 : *refs\buffer = 0
+    EndIf
+    If *out = 0 : ProcedureReturn 0 : EndIf
+    s = avkDsSlot(set)
+    idx = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
+    If idx : ProcedureReturn avkTexelBufferSnapshot(avkDescView[idx], avkDsDev[s], *out, *refs) : EndIf
+    idx = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    If idx = 0 : ProcedureReturn 0 : EndIf
+    If avkDescImageSnapshot(idx, avkDsDev[s], *out, *refs, layoutCommand, renderOp) = 0 : ProcedureReturn 0 : EndIf
+    img = avkImgSlot(avkDescImageViewImage(avkDescView[idx]))
+    If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 Or avkSampledImageLayout(avkImgFormat[img], avkDescLayout[idx]) = 0 : ProcedureReturn 0 : EndIf
+    If avkUnfilteredFormat(*out\format) And (*out\magFilter = #VK_FILTER_LINEAR Or *out\minFilter = #VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
+    ProcedureReturn 1
+  EndProcedure
 
-Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences)
-  ProcedureReturn avkSampledImageSnapshot(set,binding,*out,*refs,0,0)
-EndProcedure
+  Procedure.i AnvilVkDescriptorSetSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences)
+    ProcedureReturn avkSampledImageSnapshot(set,binding,*out,*refs,0,0)
+  EndProcedure
 
-; Preserve the properties-only API and its refusal behavior.
-Procedure.i AnvilVkDescriptorSetSampledImage(set.i, binding.i, *out.AnvilVkBackendSampledImage)
-  ProcedureReturn AnvilVkDescriptorSetSampledImageSnapshot(set, binding, *out, 0)
-EndProcedure
+  ; Preserve the properties-only API and its refusal behavior.
+  Procedure.i AnvilVkDescriptorSetSampledImage(set.i, binding.i, *out.AnvilVkBackendSampledImage)
+    ProcedureReturn AnvilVkDescriptorSetSampledImageSnapshot(set, binding, *out, 0)
+  EndProcedure
 
-; The live objects behind a sampled descriptor, for submission retention.
-Procedure.i AnvilVkDescriptorSetSampledImageHandle(set.i, binding.i)
-  Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER), image.i
-  If idx = 0 Or avkDescImageViewDevice(avkDescView[idx]) <> avkDsDev[avkDsSlot(set)] : ProcedureReturn 0 : EndIf
-  image = avkDescImageViewImage(avkDescView[idx])
-  If avkImgSlot(image) = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn image
-EndProcedure
-Procedure.i AnvilVkDescriptorSetSamplerHandle(set.i, binding.i)
-  Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-  If idx = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkDescSampler[idx]
-EndProcedure
-Procedure.i AnvilVkDescriptorSetImageViewHandle(set.i, binding.i)
-  Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-  If idx = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkDescView[idx]
-EndProcedure
+  Procedure.i AnvilVkDescriptorSetSamplerHandle(set.i, binding.i)
+    Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    If idx = 0 : ProcedureReturn 0 : EndIf
+    ProcedureReturn avkDescSampler[idx]
+  EndProcedure
+
+  Procedure.i AnvilVkDescriptorSetImageViewHandle(set.i, binding.i)
+    Define idx.i = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    If idx = 0 : ProcedureReturn 0 : EndIf
+    ProcedureReturn avkDescView[idx]
+  EndProcedure
+CompilerEndIf
+
 Procedure.i AnvilVkDescriptorSetDeviceSlot(set.i)
   Define s.i = avkDsSlot(set)
   If s = 0 : ProcedureReturn 0 : EndIf

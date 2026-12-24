@@ -121,10 +121,10 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  PokeI($E1C01018,nvcVertices) : PokeI($E1C01020,Neon_Draws()) : PokeI($E1C01028,Neon_Verts())
  PokeI($E1C01030,Neon_TexDraws()) : PokeI($E1C01038,Neon_TexVerts())
  If nvcVertices<>174775 Or nvcDrawCount<>3 Or Neon_TexDraws()<>2 Or Neon_TexVerts()<>12 : NeonVkChromeAbort() : ProcedureReturn 615 : EndIf
- verts=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount
+ verts=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+nvcVertices*24+i,$A5) : Next
  rc=NeonLinesBegin() : NeonLine(0,0,1,1) : rc=NeonLinesEnd($FFFFFFFF)
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>verts Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows Or Neon_Verts()<>262144 : NeonVkChromeAbort() : ProcedureReturn 616 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>verts Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows Or Neon_Verts()<>262144 : NeonVkChromeAbort() : ProcedureReturn 616 : EndIf
  For i=0 To 15 : If PeekA(nvcMapped+nvcVertices*24+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 617 : EndIf : Next
  PokeI($E1C01040,1)
  SafetyWatchdogPet() : start=Micros()
@@ -171,10 +171,10 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  rc=NeonVkChromeBegin(@nwClear[0]) : If rc=0 : rc=NeonLinesBegin() : EndIf
  If rc<>0 : ProcedureReturn 624 : EndIf
  For i=0 To 4 : NeonLine(streamX0[i],streamY0[i],streamX1[i],streamY1[i]) : Next
- rows=avkRecordedDrawFreeCount
+ rows=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
  rc=NeonLinesEnd($FFFFFFFF)
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or rows<>avkRecordedDrawFreeCount : NeonVkChromeAbort() : ProcedureReturn 625 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or rows<>AnvilVkDrawRoom() : NeonVkChromeAbort() : ProcedureReturn 625 : EndIf
  For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 626 : EndIf : Next
  PokeI($E1C01048,1)
  rc=NeonVkChromeAbort() : If rc=0 : rc=NeonVkChromeBegin(@nwClear[0]) : EndIf

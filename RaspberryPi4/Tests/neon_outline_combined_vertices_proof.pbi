@@ -62,7 +62,7 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  If rc=0 : rc=NeonFanEnd($FF00FF00) : EndIf
  If rc<>0 : PokeI($E1C01310,rc) : NeonVkChromeAbort() : ProcedureReturn 793 : EndIf
  For i=0 To #NEON_MAX_TDRAWS-1
-  slots=nvcVertices : rows=avkRecordedDrawFreeCount : draws=nvcDrawCount
+  slots=nvcVertices : rows=AnvilVkDrawRoom() : draws=nvcDrawCount
   rc=Neon_TextTex(#NEON_FONT_UI,0,0,"AAAAAAAA",$FFFFFF00)
   If rc<>0 : Break : EndIf
   accepted=accepted+1
@@ -71,7 +71,7 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  If accepted<#NEON_MAX_TDRAWS
   For i=0 To 15 : PokeA(nvcMapped+slots*24+i,$A5) : Next
   rc=Neon_TextTex(#NEON_FONT_UI,0,0,"AAAAAAAA",$FFFFFF00)
-  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>slots Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows : unchanged=0 : EndIf
+  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>slots Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows : unchanged=0 : EndIf
   For i=0 To 15 : If PeekA(nvcMapped+slots*24+i)<>$A5 : unchanged=0 : EndIf : Next
  Else
   slots=nvcVertices
@@ -80,7 +80,7 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  PokeI($E1C01010,Neon_Verts()) : PokeI($E1C01018,accepted) : PokeI($E1C01020,Neon_TexVerts())
  PokeI($E1C01028,nvcDrawCount) : PokeI($E1C01030,nvcVertices) : PokeI($E1C01038,rc)
  PokeI($E1C01040,unchanged) : PokeI($E1C01048,quads) : PokeI($E1C01050,before)
- PokeI($E1C01058,outlineUsedBytes()) : PokeI($E1C01068,avkRecordedDrawFreeCount)
+ PokeI($E1C01058,outlineUsedBytes()) : PokeI($E1C01068,AnvilVkDrawRoom())
  PokeI($E1C01070,nvcOutlinePointsUsed) : PokeI($E1C01078,nvcOutlineClosingsUsed)
  If accepted<#NEON_MAX_TDRAWS
   If quads<>65536 Or accepted<>910 Or unchanged<>1 Or Neon_Verts()<>262144 Or Neon_TexVerts()<>43680 Or nvcVertices<>393206 : NeonVkChromeAbort() : ProcedureReturn 794 : EndIf

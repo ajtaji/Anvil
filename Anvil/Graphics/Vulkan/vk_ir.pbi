@@ -23,6 +23,8 @@
 ; opcodes are retained only for deterministic diagnostics; the represented
 ; operations use their own target-neutral IR enum.
 
+CompilerIf #ANVIL_VK_GENERAL = 0
+
 #ANVIL_IR_OK              = 0
 #ANVIL_IR_ERR_ARGS        = -23201
 #ANVIL_IR_ERR_BOUNDS      = -23202
@@ -529,7 +531,6 @@ Procedure.i avkIrBlockVec4Offset(*m.AvkIrModule,variableId.i,member.i)
   If isBlock=0 Or offset<0 Or (offset & 15) : ProcedureReturn -1 : EndIf
   ProcedureReturn offset
 EndProcedure
-
 
 ; The byte offset of a 32-bit scalar member of a Block, or -1.
 Procedure.i avkIrBlockScalarOffset(*m.AvkIrModule,variableId.i,member.i)
@@ -1369,3 +1370,5 @@ Procedure.i AnvilVkIrVerify(*m.AvkIrModule)
   rc = avkIrCheckNodes(*m) : If rc <> 0 : ProcedureReturn rc : EndIf
   ProcedureReturn avkIrCheckInterface(*m)
 EndProcedure
+
+CompilerEndIf

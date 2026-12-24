@@ -16,7 +16,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
@@ -292,7 +291,7 @@ Procedure.i Main()
   If nmsWord(16) <> $FFFF0000 Or nmsWord(17) <> $FFFF0000 Or nmsWord(18) <> $FF00FF00 Or nmsWord(19) <> $FF0000FF Or nmsWord(20) <> $FFFFFFFF
     ProcedureReturn nmsReturn(42)
   EndIf
-  If nmsWord(21) <> $FFFF00FF Or nmsWord(22) <> $BF808000 Or nmsWord(23) <> $FF0000FF : ProcedureReturn nmsReturn(43) : EndIf
+  If nmsWord(21) <> $FFFF00FF Or nmsWord(22) <> $FF808000 Or nmsWord(23) <> $FF0000FF : ProcedureReturn nmsReturn(43) : EndIf
 
   nmsReport[2] = 8
   rc = NeonVkChromeImageSpriteReplaceId(16, @nmsPixelsB[0], 2, 2)

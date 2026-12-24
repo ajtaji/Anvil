@@ -42,7 +42,10 @@ draws of every kind for a backend that says `GENERAL_GRAPHICS`;
 `vk_graphics_run.pbi` turns a subpass into one job, and `vk_picture.pbi` makes
 blits and resolves draws of the driver's own. `vk_v3d_graphics.pi4` is the
 V3D 4.2 behind it, with its own tile memory and lists, which grow when a scene
-needs more. Other targets keep the older path of `vk_pipeline.pbi`.
+needs more. The older way of drawing is in the `vk_older_*.pbi` files, for
+Zentaji and the software and test backends. A program is built with one of the
+two, chosen by `#ANVIL_VK_GENERAL` in `vk_sizes.pbi`; the Pi 4 contains only the
+general one.
 
 A subpass runs once for every view or layer. A barrier inside a subpass divides
 it: what was drawn is stored, and the rest is a job of its own that can read it.

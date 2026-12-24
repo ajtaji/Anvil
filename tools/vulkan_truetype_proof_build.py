@@ -34,7 +34,6 @@ EXPORT = OUT / "clean-export"
 
 OVERLAY = (
     "Anvil/Graphics/Vulkan/neon_vk_chrome.pi4",
-    "Anvil/Graphics/Vulkan/vk_v3d_shader.pi4",
     "Anvil/Graphics/truetype.pbi",
     "Anvil/Graphics/truetype_metrics.pbi",
     "Anvil/Graphics/truetype_cmap.pbi",
@@ -291,9 +290,7 @@ EndProcedure''' + scene[pend:]
         + "  nwPut(#NW_S_UPLOAD_MEMORY_ADDRESS, AnvilVkMemoryAddress(nvcUploadMemory))\n"
         + "  nwPut(#NW_S_UPLOAD_MEMORY_SIZE, AnvilVkMemorySize(nvcUploadMemory))\n"
         + "  nwPut(#NW_S_VERTEX_MEMORY_ADDRESS, AnvilVkMemoryAddress(nvcVertexMemory))\n"
-        + "  nwPut(#NW_S_VERTEX_MEMORY_SIZE, AnvilVkMemorySize(nvcVertexMemory))\n"
-        + "  nwPut(#NW_S_LAST_RECORD, AnvilVkV3dLastShaderRecord())\n"
-        + "  nwPut(#NW_S_LAST_RECORD_BYTES, AnvilVkV3dLastShaderRecordBytes())\n",
+        + "  nwPut(#NW_S_VERTEX_MEMORY_SIZE, AnvilVkMemorySize(nvcVertexMemory))\n",
         "TT counters in report",
     )
     proof = replace_once(

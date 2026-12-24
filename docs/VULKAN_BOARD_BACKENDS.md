@@ -127,10 +127,14 @@ The Pi 4 Vulkan backend passed a 256-byte `vkCmdFillBuffer` diagnostic: 16 words
 
 ## GPU runtime ownership and explicit composition - 27 October 2026
 
-The five Pi4 runtime modules live in RaspberryPi4/Lib/Vulkan: vk_v3d_backend.pi4,
-vk_v3d_shader.pi4, vk_v3d_texture.pi4, neon_vk_particle_csd.pi4 and its canvas
-CSD port. The pure typed-IR lowerer remains shared as vk_ir_v3d42.pbi and now
-compiles for UnoQ as well; it produces V3D4.2 code, not an Adreno backend.
+The Pi 4 runtime modules live in RaspberryPi4/Lib/Vulkan: vk_v3d_backend.pi4,
+which includes vk_v3d_format.pi4, vk_v3d_compute.pi4 and vk_v3d_graphics.pi4,
+and neon_vk_particle_csd.pi4 with its canvas CSD port.
+
+A backend belongs to one of two ways of drawing, and #ANVIL_VK_GENERAL in
+vk_sizes.pbi says which one a program is built with: the general one on the
+Pi 4, the older one for Zentaji and the software and test backends. A pairing
+that does not fit is refused by the compiler.
 
 Programs include their backend explicitly. vk_backend_select.pbi compares the
 selected kind with a compile-time identity supplied by the implementation;

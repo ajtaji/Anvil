@@ -4,6 +4,7 @@
 ; SPDX-License-Identifier: MIT
 ; Desk-only. Records are constructed directly, without the SPIR-V parser.
 
+#ANVIL_VK_GENERAL = 0            ; the older way of drawing (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
 
 #IG_MAGIC = $564B4952                ; "VKIR"

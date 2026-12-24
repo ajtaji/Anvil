@@ -3,6 +3,7 @@
 ; keeps, dynamic offsets, push constants of every stage, and the words a dispatch
 ; hands to its program. Run by tools/vulkan_binding_check.py.
 EnableFloatingPoint
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 

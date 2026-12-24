@@ -1,6 +1,10 @@
 ; For backends without general images and render passes: what vk_foundation.pbi
 ; declares for them, answered with no.
 ; SPDX-License-Identifier: MIT
+CompilerIf #ANVIL_VK_GENERAL = 1
+  CompilerError "This Vulkan backend belongs to the older way of drawing: write #ANVIL_VK_GENERAL = 0 above the first Vulkan include"
+CompilerEndIf
+
 Procedure.i avkBackendTextureRecord(at.i, *s.AnvilVkBackendSampledImage)
   ProcedureReturn 0
 EndProcedure

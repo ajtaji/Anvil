@@ -65,11 +65,11 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
   If rc<>0 : NeonVkChromeAbort() : ProcedureReturn 765 : EndIf
   If (i & 127)=0 : SafetyWatchdogPet() : EndIf
  Next
- verts=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount
+ verts=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+verts*24+i,$A5) : Next
  flatRc=Neon_Box(50,50,1,1,$FFFFFFFF)
  textRc=Neon_TextTex(#NEON_FONT_UI,0,0,"A",$FFFF0000)
- If nvcVertices<>verts Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows Or flatRc<>#NEON_VK_CHROME_ERR_CAPACITY Or textRc<>#NEON_VK_CHROME_ERR_CAPACITY : unchanged=0 : EndIf
+ If nvcVertices<>verts Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows Or flatRc<>#NEON_VK_CHROME_ERR_CAPACITY Or textRc<>#NEON_VK_CHROME_ERR_CAPACITY : unchanged=0 : EndIf
  For i=0 To 15 : If PeekA(nvcMapped+verts*24+i)<>$A5 : unchanged=0 : EndIf : Next
  PokeI($E1C01010,Neon_Draws()) : PokeI($E1C01018,Neon_Verts())
  PokeI($E1C01020,Neon_TexDraws()) : PokeI($E1C01028,Neon_TexVerts())
@@ -82,10 +82,9 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  PokeI($E1C01400,rc) : PokeI($E1C01408,nvcSubmitStage) : PokeI($E1C01410,nvcSubmitRc)
  PokeI($E1C01418,avkV3dNative) : PokeI($E1C01420,AnvilVkFaultCode()) : PokeI($E1C01428,AnvilVkFaultText())
  PokeI($E1C01430,avkFlightActive) : PokeI($E1C01438,avkFlightQuarantined)
- PokeI($E1C01440,avkV3dPend) : PokeI($E1C01448,V3dError())
+ PokeI($E1C01440,avkV3dPassBusy) : PokeI($E1C01448,V3dError())
  PokeI($E1C01450,neon_hwInFrame) : PokeI($E1C01458,neon_inFrame)
- PokeI($E1C01460,avkV3dAsync) : PokeI($E1C01468,#AVKQ_MAX_DRAW_SLOTS)
- For i=0 To 5 : PokeI($E1C01500+i*8,avkV3dProf[i]) : Next
+ PokeI($E1C01460,avkV3dAsync)
  start=AnvilVkFaultText()
  If start<>0
   For i=0 To 255
@@ -95,6 +94,6 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  EndIf
  If rc<>0 Or NeonVkChromePresentConsume()<>1 : PokeI($E1C01318,rc) : ProcedureReturn 767 : EndIf
  streamCapture(base,pitch,0) : PokeI($E1C01008,1)
- NeonVkChromeDestroy() : PokeI($E1C01080,avkRecordedDrawFreeCount)
+ NeonVkChromeDestroy() : PokeI($E1C01080,AnvilVkDrawRoom())
  ProcedureReturn 0
 EndProcedure

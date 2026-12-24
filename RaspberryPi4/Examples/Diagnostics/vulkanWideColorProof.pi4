@@ -57,7 +57,7 @@ Procedure.i sourceSide(format.i,floats.i)
   rc=vfpFetch(#TAG_NEAREST,floats,#VK_IMAGE_LAYOUT_GENERAL,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W,#H,format) : If rc : ProcedureReturn rc : EndIf
   ; Twice the size: every weight is one or three quarters.
   rc=vfpBlit(image,0,2,3,18,11,floats,0,0,32,16,#VK_FILTER_LINEAR)
-  If avkUnfilteredFormat(format)
+  If (vfpFeatures(format) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
     vfpStore(#TAG_REFUSED,format,0,0,0,vfpUploadBase,0,rc)
   Else
     If rc : ProcedureReturn rc : EndIf
@@ -104,7 +104,7 @@ Procedure.i prove()
   Next
   rc=vfpSend(#TAG_FLOATS,floats,#VK_FORMAT_R32G32B32A32_SFLOAT,0,#W,#H) : If rc : ProcedureReturn rc : EndIf
   For i=0 To #FORMATS-1
-    If avkTiledBlitDestination(wide[i])=0 : Continue : EndIf
+    If (vfpFeatures(wide[i]) & #VK_FORMAT_FEATURE_BLIT_DST_BIT)=0 : Continue : EndIf
     vfpPut(8,$100+wide[i])
     rc=destinationSide(wide[i],floats) : If rc : ProcedureReturn rc : EndIf
   Next

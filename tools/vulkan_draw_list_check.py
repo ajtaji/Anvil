@@ -23,10 +23,59 @@ from pmf_compiler import resolve_compiler
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 VULKAN = ROOT / "Anvil" / "Graphics" / "Vulkan"
-COMMAND = VULKAN / "vk_command.pbi"
-PIPELINE = VULKAN / "vk_pipeline.pbi"
+COMMAND = VULKAN / "vk_older_commands.pbi"
+PIPELINE = VULKAN / "vk_older_pipeline.pbi"
 TEST_BACKEND = VULKAN / "vk_backend_test.pbi"
-GATE = VULKAN / "Tests" / "vulkan_draw_list_gate.pi4"
+GATE = ROOT / "RaspberryPi4" / "Tests" / "Vulkan" / "vulkan_draw_list_gate.pi4"
+
+# Mutations of the recorded draw list: name, text, broken text.
+DRAW_LIST_COMMAND_MUTANTS = (
+    ("submission skips whole-list preflight before acquiring flight state",
+     "  If avkCbDrawCount[c] > 0\n    job = avkDrawListPreflight(c)\n    If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf\n  EndIf\n",
+     "  If avkCbDrawCount[c] > 99\n    job = avkDrawListPreflight(c)\n    If job <> #ANVIL_VK_OK : ProcedureReturn job : EndIf\n  EndIf\n"),
+    ("submission commits no captured draw-list retain ledger",
+     "  avkFlightRetain(c)\n  avkDrawListRetain(c)\n  avkCopyBufferRetain(c)\n",
+     "  avkFlightRetain(c)\n  avkCopyBufferRetain(c)\n"),
+)
+
+DRAW_LIST_PIPELINE_MUTANTS = (
+    ("vkCmdDraw silently drops every draw after the first",
+     "  If avkRecordedDrawAppend(c, firstVertex, vertexCount, vx, vy, vw, vh, sx, sy, sw, sh, 0, 0, 0) < 1\n",
+     "  If avkCbDrawCount[c] > 0\n    ProcedureReturn\n  EndIf\n  If avkRecordedDrawAppend(c, firstVertex, vertexCount, vx, vy, vw, vh, sx, sy, sw, sh, 0, 0, 0) < 1\n"),
+    ("whole-list preflight validates only the first recorded draw",
+     "  slot = avkCbDrawHead[c]\n  draw = 0\n  While draw < count\n",
+     "  slot = avkCbDrawHead[c]\n  draw = 0\n  While draw < 1\n"),
+    ("closed draw records use the command buffer's later pipeline bind",
+     "    avkFlightDraw[draw]\\pipeline = p\n",
+     "    avkFlightDraw[draw]\\pipeline = avkPipeSlot(avkCbPipe[c])\n"),
+    ("closed draw records use the command buffer's later vertex offset",
+     "      avkFlightBinding[idx]\\base = avkHeapBase + avkMemOffset[bindingMem] + avkBufMemOffset[b] + avkRecordedDraw[slot]\\vertexOffset[k]\n",
+     "      avkFlightBinding[idx]\\base = avkHeapBase + avkMemOffset[bindingMem] + avkBufMemOffset[b] + avkCbVtxOffset[(c * #ANVIL_VK_MAX_BINDINGS) + k]\n"),
+    ("closed backend transaction publishes one draw regardless of list length",
+     "  avkFlightDrawList\\drawCount = count\n",
+     "  avkFlightDrawList\\drawCount = 1\n"),
+    ("aliased pipelines retain only once across the draw list",
+     "    s = avkFlightPipe[draw] : avkPipeInFlight[s] = avkPipeInFlight[s] + 1\n",
+     "    s = avkFlightPipe[draw] : avkPipeInFlight[s] = 1\n"),
+    ("aliased framebuffers retain only once across the draw list",
+     "    s = avkFlightFb[draw] : avkFbInFlight[s] = avkFbInFlight[s] + 1\n",
+     "    s = avkFlightFb[draw] : avkFbInFlight[s] = 1\n"),
+    ("aliased vertex buffers retain only once across the draw list",
+     "        avkBufInFlight[s] = avkBufInFlight[s] + 1\n        avkMemInFlight[avkFlightVertexMem[idx]] = avkMemInFlight[avkFlightVertexMem[idx]] + 1\n",
+     "        avkBufInFlight[s] = 1\n        avkMemInFlight[avkFlightVertexMem[idx]] = 1\n"),
+    ("draw completion releases the command buffer's later pipeline instead of the captured ledger",
+     "    s = avkFlightPipe[draw] : If avkPipeInFlight[s] > 0 : avkPipeInFlight[s] = avkPipeInFlight[s] - 1 : EndIf\n",
+     "    s = avkPipeSlot(avkCbPipe[avkFlightCb]) : If avkPipeInFlight[s] > 0 : avkPipeInFlight[s] = avkPipeInFlight[s] - 1 : EndIf\n"),
+    ("a submitted pipeline may be destroyed while its draw is held",
+     "  If avkPipeInFlight[s] <> 0\n    avkFault(#ANVIL_VK_ERR_STATE, \"vkDestroyPipeline was called while a submitted command buffer still uses this pipeline",
+     "  If avkPipeInFlight[s] < 0\n    avkFault(#ANVIL_VK_ERR_STATE, \"vkDestroyPipeline was called while a submitted command buffer still uses this pipeline"),
+    ("a submitted render pass may be destroyed while its draw is held",
+     "  If avkRpInFlight[s] <> 0\n    avkFault(#ANVIL_VK_ERR_STATE, \"vkDestroyRenderPass was called while one or more submitted draws still use this render pass",
+     "  If avkRpInFlight[s] < 0\n    avkFault(#ANVIL_VK_ERR_STATE, \"vkDestroyRenderPass was called while one or more submitted draws still use this render pass"),
+    ("a submitted framebuffer may be destroyed while its draw is held",
+     "  If avkFbInFlight[s] <> 0\n    avkFault(#ANVIL_VK_ERR_STATE, \"vkDestroyFramebuffer was called while a submitted command buffer still uses this framebuffer",
+     "  If avkFbInFlight[s] < 0\n    avkFault(#ANVIL_VK_ERR_STATE, \"vkDestroyFramebuffer was called while a submitted command buffer still uses this framebuffer"),
+)
 
 DEFAULT_COMPILER = pathlib.Path(
     r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe"
@@ -210,10 +259,9 @@ def main() -> int:
     require_pin(compiler, COMPILER_SHA256, "unified compiler")
     require_pin(registry, REGISTRY_SHA256, "Vulkan registry")
 
-    full = load_module("anvil_vk_pipeline_mutants", HERE / "vulkan_pipeline_check.py")
     mutants = (
-        [(COMMAND, *m) for m in full.DRAW_LIST_COMMAND_MUTANTS]
-        + [(PIPELINE, *m) for m in full.DRAW_LIST_PIPELINE_MUTANTS]
+        [(COMMAND, *m) for m in DRAW_LIST_COMMAND_MUTANTS]
+        + [(PIPELINE, *m) for m in DRAW_LIST_PIPELINE_MUTANTS]
         + [
             (COMMAND,
              "signalled-fence abandon keeps the preflighted draw list",

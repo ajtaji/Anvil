@@ -6,22 +6,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 
-import vulkan_pipeline_check as pipeline
-import vulkan_v3d_backend_check as backend
+import vulkan_gate_run as gate
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", required=True)
     args = parser.parse_args()
-    compiler = pipeline.locate_compiler(args.compiler)
+    compiler = gate.locate_compiler(args.compiler)
     digest = hashlib.sha256(compiler.read_bytes()).hexdigest().upper()
-    a64 = pipeline.load_interpreter(pipeline.ROOT / "tools" / "a64" / "a64_interp.py")
-    source = pipeline.ROOT / "Anvil" / "Graphics" / "Vulkan" / "Tests" / "vulkan_partial_optimal_linear_gate.pi4"
-    image = pipeline.compile_one(compiler, source,
+    a64 = gate.load_interpreter(gate.ROOT / "tools" / "a64" / "a64_interp.py")
+    source = gate.GATES / "vulkan_partial_optimal_linear_gate.pi4"
+    image = gate.compile_one(compiler, source,
                                  "anvil_vk_partial_optimal_linear_gate.img",
-                                 backend.LOAD, backend.STACK)
-    _cpu, result, steps = backend.execute(a64, image)
+                                 gate.LOAD, gate.STACK)
+    _cpu, result, steps = gate.execute(a64, image)
     if result != 0:
         print(f"vulkan_partial_optimal_linear_check: FAIL - checkpoint {result} "
               f"after {steps:,} A64 instructions")

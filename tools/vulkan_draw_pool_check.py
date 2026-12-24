@@ -23,7 +23,7 @@ from pmf_compiler import resolve_compiler
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 VULKAN = ROOT / "Anvil" / "Graphics" / "Vulkan"
-COMMAND = VULKAN / "vk_command.pbi"
+COMMAND = VULKAN / "vk_older_commands.pbi"
 GATE = ROOT / 'RaspberryPi4/Tests/Vulkan/vulkan_draw_pool_gate.pi4'
 
 DEFAULT_COMPILER = pathlib.Path(
@@ -40,7 +40,7 @@ ROWS = 0x06000100
 MAGIC = 0x564B4450
 
 CONTRACTS = (
-    "#ANVIL_VK_MAX_RECORDED_DRAWS = 4096",
+    "#ANVIL_VK_OLDER_DRAWS = 4096",
     "#ANVIL_VK_RECORDED_DRAW_BYTES = 216",
     "Structure AnvilVkRecordedDraw Align #PB_Structure_AlignC",
     "Global Dim avkCbDrawHead.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]",
@@ -103,13 +103,13 @@ MUTANTS = (
     ),
     (
         "the deterministic free list starts at slot two",
-        "  avkRecordedDrawFreeHead = 1\n  avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS\n",
-        "  avkRecordedDrawFreeHead = 2\n  avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS\n",
+        "  avkRecordedDrawFreeHead = 1\n  avkRecordedDrawFreeCount = #ANVIL_VK_OLDER_DRAWS\n",
+        "  avkRecordedDrawFreeHead = 2\n  avkRecordedDrawFreeCount = #ANVIL_VK_OLDER_DRAWS\n",
     ),
     (
         "a 4097th draw is allowed to consume the null slot",
-        "  If s < 1 Or s > #ANVIL_VK_MAX_RECORDED_DRAWS Or avkRecordedDrawFreeCount < 1\n",
-        "  If s < 0 Or s > #ANVIL_VK_MAX_RECORDED_DRAWS Or avkRecordedDrawFreeCount < 0\n",
+        "  If s < 1 Or s > #ANVIL_VK_OLDER_DRAWS Or avkRecordedDrawFreeCount < 1\n",
+        "  If s < 0 Or s > #ANVIL_VK_OLDER_DRAWS Or avkRecordedDrawFreeCount < 0\n",
     ),
 )
 

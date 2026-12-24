@@ -89,7 +89,7 @@ MUTANTS = (
     ),
     (
         "vkCreateImage accepts a color attachment on a transfer-only backend",
-        "vk_memory.pbi",
+        "vk_older_images.pbi",
         "  If (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) <> 0 And AnvilVkBackendCanDraw() = 0\n    avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,",
         "  If (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) <> 0 And AnvilVkBackendCanDraw() < 0\n    avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,",
     ),
@@ -197,13 +197,13 @@ MUTANTS = (
     ),
     (
         "a queue-family ownership transfer is accepted on a one-family device",
-        "vk_command.pbi",
+        "vk_older_commands.pbi",
         "  If Not ((srcQueueFamily = #VK_QUEUE_FAMILY_IGNORED And dstQueueFamily = #VK_QUEUE_FAMILY_IGNORED) Or (srcQueueFamily = #ANVIL_VK_QUEUE_FAMILY And dstQueueFamily = #ANVIL_VK_QUEUE_FAMILY))\n",
         "  If srcQueueFamily < 0\n",
     ),
     (
         "the recorded layout claim is not checked against the recording",
-        "vk_command.pbi",
+        "vk_older_commands.pbi",
         "  If avkRefCur[idx] <> claim : ProcedureReturn 0 : EndIf\n",
         "  If avkRefCur[idx] < -99 : ProcedureReturn 0 : EndIf\n",
     ),
@@ -215,13 +215,13 @@ MUTANTS = (
     ),
     (
         "a clear is accepted in a layout the specification forbids",
-        "vk_command.pbi",
+        "vk_older_commands.pbi",
         "  If imageLayout <> #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL And imageLayout <> #VK_IMAGE_LAYOUT_GENERAL\n",
         "  If imageLayout < 0\n",
     ),
     (
         "a clear is accepted on an image without TRANSFER_DST usage",
-        "vk_command.pbi",
+        "vk_older_commands.pbi",
         "  If (avkImgUsage[s] & #VK_IMAGE_USAGE_TRANSFER_DST_BIT) = 0\n",
         "  If avkImgUsage[s] < 0\n",
     ),
@@ -305,7 +305,7 @@ MUTANTS = (
     ),
     (
         "the bounded optimal transfer image is refused",
-        "vk_memory.pbi",
+        "vk_older_images.pbi",
         "  ElseIf tiling = #VK_IMAGE_TILING_OPTIMAL\n",
         "  ElseIf tiling = -99\n",
     ),

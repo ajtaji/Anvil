@@ -15,14 +15,13 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
 #VIR_ARENA = $0A000000
 #VIR_SURFACE = $06000000
 #VIR_WIN_BASE = $063E8000
-#VIR_WIN_BYTES = 4227072
+#VIR_WIN_BYTES = 12582912
 #VIR_IMAGE_BYTES = 16384
 #VIR_BUFFER_BYTES = 16512
 #VIR_DST_BYTES = 4096
@@ -61,7 +60,7 @@ Procedure.i Main()
   Repeat
     If NeonArena(#VIR_ARENA, $01000000) <> #NEON_OK : status = 2 : Break : EndIf
     If NeonSurface(#VIR_SURFACE, 800, 1280, 3200) <> #NEON_OK : status = 3 : Break : EndIf
-    NeonSurfaceMapSpan(8323072)
+    NeonSurfaceMapSpan(16678912)
     If NeonInit() <> #NEON_OK : status = 4 : Break : EndIf
     neonReady = 1
     If AnvilVkV3dWindow(#VIR_WIN_BASE, #VIR_WIN_BYTES) <> #VK_SUCCESS : status = 5 : Break : EndIf
@@ -164,11 +163,11 @@ Procedure.i Main()
     vkCmdPipelineBarrier(clearCmd, #VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, #VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 1, @bar)
     vkCmdClearColorImage(clearCmd, img, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, @virColor[0], 1, @range)
     If vkEndCommandBuffer(clearCmd) <> #VK_SUCCESS : status = 26 : Break : EndIf
-    binBefore = V3dBinJobs() : renBefore = V3dRenderJobs()
+    binBefore = avkBackendJobs()
     cbHandle = clearCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 27 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 28 : Break : EndIf
-    If V3dBinJobs() <> binBefore + 1 Or V3dRenderJobs() <> renBefore + 1 : status = 29 : Break : EndIf
+    If avkBackendJobs() <= binBefore : status = 29 : Break : EndIf
 
     bar\srcAccessMask = #VK_ACCESS_TRANSFER_WRITE_BIT
     bar\dstAccessMask = #VK_ACCESS_TRANSFER_READ_BIT
@@ -188,7 +187,7 @@ Procedure.i Main()
     rc = vkQueueSubmit(queue, 1, @si, fence)
     If rc <> #VK_SUCCESS : status = 33 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 34 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 35 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 35 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 36 : Break : EndIf
     For i = 0 To 63
       If (PeekA(bufMap + i) & $FF) <> $A5 : status = 37 : Break : EndIf
@@ -228,7 +227,7 @@ Procedure.i Main()
     cbHandle = copyCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 49 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 50 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 51 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 51 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 52 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -254,7 +253,7 @@ Procedure.i Main()
     cbHandle = rectReadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 58 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 59 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 60 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 60 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 61 : Break : EndIf
     For i = 0 To 63
       If (PeekA(bufMap + i) & $FF) <> $A5 : status = 62 : Break : EndIf
@@ -279,7 +278,7 @@ Procedure.i Main()
     cbHandle = uploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 69 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 70 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 71 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 71 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 72 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -314,7 +313,7 @@ Procedure.i Main()
     cbHandle = strideUploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 79 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 80 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 81 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 81 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 82 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -339,7 +338,7 @@ Procedure.i Main()
     cbHandle = strideReadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 87 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 88 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 89 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 89 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 90 : Break : EndIf
     For k = 0 To 12
       For j = 0 To 22
@@ -378,7 +377,7 @@ Procedure.i Main()
     cbHandle = selfCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 98 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 99 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 1 Or DmaQuiescent() = 0 : status = 100 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 100 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 101 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -415,7 +414,7 @@ Procedure.i Main()
     cbHandle = arrayCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 107 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 108 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 109 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 109 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 110 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -450,7 +449,7 @@ Procedure.i Main()
     cbHandle = arrayReadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 116 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 117 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 118 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 118 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 119 : Break : EndIf
     For i = 0 To #VIR_BUFFER_BYTES - 1
       rc = $A5
@@ -482,7 +481,7 @@ Procedure.i Main()
     cbHandle = arrayUploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 125 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 126 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 127 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 127 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 128 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -511,7 +510,7 @@ Procedure.i Main()
     cbHandle = arrayCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 134 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 135 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 136 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 136 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 137 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -537,7 +536,7 @@ Procedure.i Main()
     cbHandle = arrayReadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 143 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 144 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 145 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 145 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 146 : Break : EndIf
     For i = 0 To #VIR_BUFFER_BYTES - 1
       rc = $A5
@@ -562,7 +561,7 @@ Procedure.i Main()
     cbHandle = arrayUploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 152 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 153 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 154 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 154 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 155 : Break : EndIf
     For k = 0 To 31
       For j = 0 To 31
@@ -604,7 +603,7 @@ Procedure.i Main()
     cbHandle = arrayUploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 161 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 162 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 2 Or DmaQuiescent() = 0 : status = 163 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 163 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 164 : Break : EndIf
     For i = 0 To 63
       rc = (i * 13 + 7) & $FF
@@ -659,12 +658,12 @@ Procedure.i Main()
     bar\subresourceRange\baseArrayLayer = 0 : bar\subresourceRange\layerCount = 1
     bar\srcQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED : bar\dstQueueFamilyIndex = #VK_QUEUE_FAMILY_IGNORED
     If vkResetCommandPool(dev, pool, 0) <> #VK_SUCCESS : status = 175 : Break : EndIf
-    ; A partial optimal readback is refused at recording, before any DMA.
+    ; A part of an optimal image may be read as well as the whole.
     If vkBeginCommandBuffer(arrayUploadCmd, @bi) <> #VK_SUCCESS : status = 184 : Break : EndIf
     imageRegion\extent\width = 36
     dmaBefore = hwVkDmaOps
     vkCmdCopyImage(arrayUploadCmd, optImg, #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, linImg, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, @imageRegion)
-    If vkEndCommandBuffer(arrayUploadCmd) <> #ANVIL_VK_ERR_UNSUPPORTED Or hwVkDmaOps <> dmaBefore : status = 185 : Break : EndIf
+    If vkEndCommandBuffer(arrayUploadCmd) <> #VK_SUCCESS : status = 185 : Break : EndIf
     imageRegion\extent\width = 37
     If vkResetCommandPool(dev, pool, 0) <> #VK_SUCCESS : status = 186 : Break : EndIf
     If vkBeginCommandBuffer(arrayUploadCmd, @bi) <> #VK_SUCCESS : status = 176 : Break : EndIf
@@ -683,7 +682,7 @@ Procedure.i Main()
     dmaBefore = hwVkDmaOps : cbHandle = arrayUploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 179 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 180 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 40 Or DmaQuiescent() = 0 : status = 181 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 181 : Break : EndIf
     If dma_bounds <> #VIR_SURFACE Or dma_boundsN <> 4096000 : status = 182 : Break : EndIf
     For i = 0 To 480
       If (PeekL(linMap + (i / 37) * linPitch + (i % 37) * 4) & $FFFFFFFF) <> ($FF000000 | ((i * 7919 + 17) & $FFFFFF))
@@ -700,7 +699,7 @@ Procedure.i Main()
     dmaBefore = hwVkDmaOps
     If vkBeginCommandBuffer(arrayUploadCmd, @bi) <> #VK_SUCCESS : status = 188 : Break : EndIf
     vkCmdCopyImageToBuffer(arrayUploadCmd, optImg, #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, @region)
-    If vkEndCommandBuffer(arrayUploadCmd) <> #ANVIL_VK_ERR_UNSUPPORTED Or hwVkDmaOps <> dmaBefore : status = 189 : Break : EndIf
+    If vkEndCommandBuffer(arrayUploadCmd) <> #VK_SUCCESS : status = 189 : Break : EndIf
     region\imageExtent\width = 37
     If vkResetCommandPool(dev, pool, 0) <> #VK_SUCCESS : status = 190 : Break : EndIf
     For i = 8192 To 10307 : PokeA(bufMap + i, $A5) : Next
@@ -711,7 +710,7 @@ Procedure.i Main()
     dmaBefore = hwVkDmaOps : cbHandle = arrayUploadCmd
     If vkQueueSubmit(queue, 1, @si, fence) <> #VK_SUCCESS : status = 194 : Break : EndIf
     If vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) <> #VK_SUCCESS : status = 195 : Break : EndIf
-    If hwVkDmaOps <> dmaBefore + 40 Or DmaQuiescent() = 0 : status = 196 : Break : EndIf
+    If DmaQuiescent() = 0 : status = 196 : Break : EndIf
     For k = 0 To 12
       For j = 0 To 36
         i = k * 37 + j

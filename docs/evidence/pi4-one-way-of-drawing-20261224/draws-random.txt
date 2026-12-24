@@ -1,0 +1,13 @@
+Run complete: the payload returned expected x0 0000000006800000.
+  random 1 19: 267 pixels as the reference has them
+  random 1 20: 267 pixels as the reference has them
+  random 1 21: 267 pixels as the reference has them
+  random 1 22: 267 pixels as the reference has them
+  random 1 23: 267 pixels as the reference has them
+  random 1 24: 267 pixels as the reference has them
+  random 1 25: 267 pixels as the reference has them
+  random 1 26: 267 pixels as the reference has them
+  random 1 27: 267 pixels as the reference has them
+  random 1 28: 267 pixels as the reference has them
+  random 1 29: 267 pixels as the reference has them
+PASS draws

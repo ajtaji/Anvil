@@ -1,0 +1,12 @@
+Run complete: the payload returned expected x0 0000000006800000.
+      1393 us  a full screen of one color
+      5122 us  eight times
+     14019 us  arithmetic
+      1996 us  one smooth lookup
+     14760 us  eight smooth lookups
+     11417 us  eight, each from the one before
+       534 us  fill a megabyte
+      1351 us  read four words, store one
+      4493 us  a chain of 64 loads
+     14936 us  a thousand multiplications
+PASS speed

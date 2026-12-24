@@ -16,7 +16,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
@@ -348,7 +347,7 @@ Procedure.i Main()
   nmsReport[25] = nmsPixel(base, pitch, 6, 42)
   nmsReport[12] = nmsPixel(base, pitch, 14, 42)
   nmsReport[26] = nmsPixel(base, pitch, 22, 42)
-  If nmsWord(25) <> $FFFF00FF Or nmsWord(12) <> $BF808000 Or nmsWord(26) <> $FF0000FF
+  If nmsWord(25) <> $FFFF00FF Or nmsWord(12) <> $FF808000 Or nmsWord(26) <> $FF0000FF
     ProcedureReturn nmsReturn(52)
   EndIf
   ProcedureReturn nmsReturn(0)

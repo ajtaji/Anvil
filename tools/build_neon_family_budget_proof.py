@@ -16,14 +16,14 @@ Procedure familySnap()
  familyState[0]=nvcFlatDraws : familyState[1]=nvcFlatVertices
  familyState[2]=nvcTexDraws : familyState[3]=nvcTexVertices
  familyState[4]=nvcVertices : familyState[5]=nvcDrawCount
- familyState[6]=avkRecordedDrawFreeCount : familyState[7]=AnvilVkFaultCode()
+ familyState[6]=AnvilVkDrawRoom() : familyState[7]=AnvilVkFaultCode()
  For i=0 To 15 : PokeA(nvcMapped+nvcVertices*24+i,$A5) : Next
 EndProcedure
 
 Procedure.i familySame()
  Define i.i
  If familyState[0]<>nvcFlatDraws Or familyState[1]<>nvcFlatVertices Or familyState[2]<>nvcTexDraws Or familyState[3]<>nvcTexVertices : ProcedureReturn 0 : EndIf
- If familyState[4]<>nvcVertices Or familyState[5]<>nvcDrawCount Or familyState[6]<>avkRecordedDrawFreeCount Or familyState[7]<>AnvilVkFaultCode() : ProcedureReturn 0 : EndIf
+ If familyState[4]<>nvcVertices Or familyState[5]<>nvcDrawCount Or familyState[6]<>AnvilVkDrawRoom() Or familyState[7]<>AnvilVkFaultCode() : ProcedureReturn 0 : EndIf
  For i=0 To 15
   If PeekA(nvcMapped+nvcVertices*24+i)<>$A5 : ProcedureReturn 0 : EndIf
  Next
@@ -94,7 +94,7 @@ Procedure.i familyBudgetProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch
  PokeI($E1C01020,nvcFlatDraws) : PokeI($E1C01028,nvcTexDraws)
  PokeI($E1C01030,nvcFlatVertices) : PokeI($E1C01038,nvcTexVertices)
  rc=NeonVkChromeAbort()
- If rc<>0 Or avkRecordedDrawFreeCount<>6144 Or nvcFlatDraws<>0 Or nvcTexDraws<>0 Or nvcFlatVertices<>0 Or nvcTexVertices<>0 : ProcedureReturn 299 : EndIf
+ If rc<>0 Or AnvilVkDrawRoom()<>6144 Or nvcFlatDraws<>0 Or nvcTexDraws<>0 Or nvcFlatVertices<>0 Or nvcTexVertices<>0 : ProcedureReturn 299 : EndIf
  ; Exhaust texture records first, proving a subsequent flat record still fits.
  SafetyWatchdogPet()
  PokeI($E1C01008,3)

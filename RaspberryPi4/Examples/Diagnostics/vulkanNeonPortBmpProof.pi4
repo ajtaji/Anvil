@@ -18,7 +18,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
@@ -309,9 +308,9 @@ Procedure.i Main()
   If (nbpReport[10] & $FFFFFFFF) <> $FF000000 Or (nbpReport[11] & $FFFFFFFF) <> $FFFF0000 : ProcedureReturn nbpFinish(22) : EndIf
   If (nbpReport[12] & $FFFFFFFF) <> $FF0000FF Or (nbpReport[13] & $FFFFFFFF) <> $FFFF0000 : ProcedureReturn nbpFinish(23) : EndIf
   If (nbpReport[15] & $FFFFFFFF) <> $FFFF0000 Or (nbpReport[16] & $FFFFFFFF) <> $FF000000 : ProcedureReturn nbpFinish(24) : EndIf
-  ; Neon GL and Vulkan chrome use SRC_ALPHA / ONE_MINUS_SRC_ALPHA for both
-  ; color and alpha. Half-alpha white over opaque red yields $BFFF8080.
-  If (nbpReport[14] & $FFFFFFFF) <> $BFFF8080 : ProcedureReturn nbpFinish(28) : EndIf
+  ; Colors blend with SRC_ALPHA / ONE_MINUS_SRC_ALPHA, alpha with ONE instead of
+  ; SRC_ALPHA: half-alpha white over opaque red stays opaque, $FFFF8080.
+  If (nbpReport[14] & $FFFFFFFF) <> $FFFF8080 : ProcedureReturn nbpFinish(28) : EndIf
   nbpReport[2] = 5
   ProcedureReturn nbpFinish(0)
 EndProcedure

@@ -69,6 +69,34 @@ EndStructure
 Structure AvkV3dAttachment Align #PB_Structure_AlignC
   out.i : type.i : bpp.i : clamp.i : swap.i : noAlpha.i : clear.i : clearHigh.i
 EndStructure
+; A target without alpha reads as one. The tile buffer keeps the alpha the
+; shader wrote, so the factors must not look at it.
+Procedure.i avkV3dBlendFactor(factor.i,noAlpha.i)
+  If noAlpha
+    Select factor
+      Case #V3D_BF_DST_ALPHA : ProcedureReturn #V3D_BF_ONE
+      Case #V3D_BF_INV_DST_ALPHA,#V3D_BF_SRC_ALPHA_SAT : ProcedureReturn #V3D_BF_ZERO
+    EndSelect
+  EndIf
+  ProcedureReturn factor
+EndProcedure
+
+; V3D 4.2 depth offset units are based on a 24-bit buffer. D16 uses
+; 256 hardware units per Vulkan unit. This scales binary32 without an FPU.
+Procedure.i avkV3dD16BiasUnits(bits.i)
+  Define sign.i=bits & $80000000, exponent.i=(bits>>23) & 255, mantissa.i=bits & $7FFFFF
+  If exponent=255 : ProcedureReturn bits & $FFFFFFFF : EndIf
+  If exponent=0
+    mantissa=mantissa<<8
+    If mantissa<$800000 : ProcedureReturn sign | mantissa : EndIf
+    exponent=1
+    While mantissa>=$1000000 : mantissa=mantissa>>1 : exponent=exponent+1 : Wend
+    ProcedureReturn sign | (exponent<<23) | (mantissa & $7FFFFF)
+  EndIf
+  If exponent>=247 : ProcedureReturn sign | $7F800000 : EndIf
+  ProcedureReturn sign | ((exponent+8)<<23) | mantissa
+EndProcedure
+
 Procedure.i avkV3dTargetOf(format.i)
   Define *t.AvkV3dTarget = ?avkV3dTargets
   While *t\format
@@ -234,6 +262,9 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  STATE
 ; ----------------------------------------------------------------------
+; A viewport of one pixel, for draws that have none.
+Global avkV3dWhole.AnvilVkFloats
+avkV3dWhole\v[2] = 1.0 : avkV3dWhole\v[3] = 1.0 : avkV3dWhole\v[5] = 1.0
 Procedure.i avkV3dNearest(v.f)
   If v < 0.0 : ProcedureReturn Int(v - 0.5) : EndIf
   ProcedureReturn Int(v + 0.5)
@@ -324,9 +355,10 @@ EndProcedure
 Global avkV3dLastCfg.i, avkV3dTopology.i, avkV3dRestart.i
 ; Culling, depth and stencil tests.
 Procedure.i avkV3dCfg(*g.AnvilVkGraphics, *f.AnvilVkFixed)
-  Define cfg.i, compare.i = #VK_COMPARE_OP_ALWAYS, depth.i = Bool(*g\depthFormat)
+  Define cfg.i, compare.i = #VK_COMPARE_OP_ALWAYS, depth.i = Bool(*g\depthFormat), cull.i = *f\cull
+  If *f\topology < #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : cull = 0 : EndIf          ; only triangles are culled, whole or as lines and points
   If *f\depthTest And depth : compare = *f\depthCompare : EndIf
-  cfg = Bool((*f\cull & #VK_CULL_MODE_FRONT_BIT) = 0) | (Bool((*f\cull & #VK_CULL_MODE_BACK_BIT) = 0) << 1) | (Bool(*f\front = #VK_FRONT_FACE_COUNTER_CLOCKWISE) << 2)
+  cfg = Bool((cull & #VK_CULL_MODE_FRONT_BIT) = 0) | (Bool((cull & #VK_CULL_MODE_BACK_BIT) = 0) << 1) | (Bool(*f\front = #VK_FRONT_FACE_COUNTER_CLOCKWISE) << 2)
   cfg = cfg | (Bool(*g\fill) << 11) | (Bool(*g\fill = 2) << 20)
   ProcedureReturn cfg | (Bool(*f\biasOn And depth And *g\flatDepth = 0) << 3) | (1 << 4) | (Bool(*g\samples = 4) << 6) | (compare << 12) | (Bool(*f\depthTest And *f\depthWrite And depth) << 15) | (Bool(*f\stencilTest And depth) << 18) | (1 << 21)
 EndProcedure
@@ -390,15 +422,20 @@ Procedure avkV3dPipelineState(*g.AnvilVkGraphics, cfg.i)
 EndProcedure
 
 Procedure.i avkBackendPassState(*g.AnvilVkGraphics, *s.AnvilVkDrawState, *m.AnvilVkDrawMemory)
-  Define x.i, y.i, w.i, h.i, k.i, n.i, op.i, word.i
+  Define x.i, y.i, w.i, h.i, k.i, n.i, op.i, word.i, nothing.i
   ; --- where: the scissor inside the render area
   x = *s\scissor[0] : y = *s\scissor[1] : w = x + avkU32(@*s\scissor[2]) : h = y + avkU32(@*s\scissor[3])
   If x < avkV3dPass\x : x = avkV3dPass\x : EndIf : If y < avkV3dPass\y : y = avkV3dPass\y : EndIf
   If w > avkV3dPass\x + avkV3dPass\w : w = avkV3dPass\x + avkV3dPass\w : EndIf : If h > avkV3dPass\y + avkV3dPass\h : h = avkV3dPass\y + avkV3dPass\h : EndIf
-  avkV3dSkip = Bool(*s\fixed\discard Or w <= x Or h <= y Or (*g\samples = 1 And (*g\sampleMask & 1) = 0)) : If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
+  ; A draw that leaves nothing in the picture is left out. If its vertex shader writes to
+  ; memory it still runs, and the chip drops every primitive behind it, facing it or not.
+  nothing = Bool(*s\fixed\discard Or w <= x Or h <= y Or (*g\samples = 1 And (*g\sampleMask & 1) = 0))
+  avkV3dSkip = Bool(nothing And (*g\info[0]\stores | *g\info[1]\stores) = 0) : If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
+  If nothing : x = avkV3dPass\x : y = avkV3dPass\y : w = x + 1 : h = y + 1 : EndIf
   V3dClClipWindow(x, y, w - x, h - y)
-  avkV3dViewport(@*s\viewport[0], *g\flatDepth)
-  n = avkV3dCfg(*g, @*s\fixed) | avkV3dEarly(*g, @*s\fixed) : If avkV3dLastG <> *g Or avkV3dLastCfg <> n : avkV3dPipelineState(*g, n) : avkV3dLastG = *g : avkV3dLastCfg = n : EndIf
+  If nothing = 0 : avkV3dViewport(@*s\viewport[0], *g\flatDepth) : Else : avkV3dViewport(@avkV3dWhole, 0) : EndIf      ; without rasterization there may be none
+  n = avkV3dCfg(*g, @*s\fixed) : If nothing : n = n & ~3 : Else : n = n | avkV3dEarly(*g, @*s\fixed) : EndIf
+  If avkV3dLastG <> *g Or avkV3dLastCfg <> n : avkV3dPipelineState(*g, n) : avkV3dLastG = *g : avkV3dLastCfg = n : EndIf
   avkV3dTopology = *s\fixed\topology : avkV3dRestart = *s\fixed\restart
   If *s\fixed\stencilTest And *g\depthFormat
     For k = 0 To 1

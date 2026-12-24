@@ -31,10 +31,10 @@ Procedure.i bulkRangeProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  values[4]=$2AAAAAAAAAAAAAAB : values[5]=$7FFFFFFFFFFFFFFF : values[6]=$4000000000000000
  values[7]=$5555555555555556
  For i=0 To 7
-  verts=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount
+  verts=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom()
   rc=NeonVkChromeLinesReserve(values[i])
   PokeI($E1C01020+i*24,values[i]) : PokeI($E1C01028+i*24,rc) : PokeI($E1C01030+i*24,nvcVertices-verts)
-  If rc<>-1 Or nvcVertices<>verts Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows : bad=bad+1 : EndIf
+  If rc<>-1 Or nvcVertices<>verts Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows : bad=bad+1 : EndIf
   ; Observe arithmetic only. No write uses the refused/invalid range.
   nvcVertices=verts
  Next
@@ -45,12 +45,12 @@ Procedure.i bulkRangeProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  ; Invalid draws must refuse before recording or changing any cursor.
  values[0]=-1 : values[1]=13 : values[2]=7 : values[3]=0
  For i=0 To 3
-  verts=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount : fault=AnvilVkFaultCode()
+  verts=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom() : fault=AnvilVkFaultCode()
   value=1 : If i=3 : value=$2000000000000000 : EndIf
   rc=NeonVkChromeLinesDraw(values[i],value,$FFFFFFFF)
   PokeI($E1C01100+i*32,values[i]) : PokeI($E1C01108+i*32,value) : PokeI($E1C01110+i*32,rc)
   PokeI($E1C01118+i*32,nvcDrawCount-draws)
-  If rc<>#NEON_VK_CHROME_ERR_ARGS Or nvcVertices<>verts Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows Or AnvilVkFaultCode()<>fault
+  If rc<>#NEON_VK_CHROME_ERR_ARGS Or nvcVertices<>verts Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows Or AnvilVkFaultCode()<>fault
    PokeI($E1C01010,PeekI($E1C01010)+1)
   EndIf
  Next

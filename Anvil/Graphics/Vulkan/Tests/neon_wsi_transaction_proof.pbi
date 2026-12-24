@@ -1,5 +1,6 @@
 ; Actual WSI state engine, adapter bridge and completed-frame record.
 ; No display provider, scanout, GPU, DMA or claimed asynchronous completion.
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_wsi_bridge.pbi"

@@ -46,9 +46,15 @@ currently amounts to and where the files are.
 | `RaspberryPi4/Lib/Vulkan/vk_v3d_format.pi4` | How the V3D 4.2 texture unit reads a Vulkan format, where it expects every level of an image, and the texture and sampler records. |
 | `RaspberryPi4/Lib/Vulkan/vk_v3d_compute.pi4` | The Pi 4 half of compute: runs the compiler and launches dispatches on the compute unit, up to 32 supergroups at once. |
 | `vk_interp_expect.pbi` | What an interpolated varying must be at a named pixel, in exact integers. Target neutral, no floating point, and no hardware. |
-| `RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4` | The Pi 4 QPU emitter for the accepted shader plans, including the V3D 4.2 TMU general vec4 load used by a uniform-buffer descriptor and the bounded combined-sampler texture request. BGRA8 sampling uses the format table's Z,Y,X,W logical swizzle; identity swizzle is a measured red/blue reversal, not an alternative. |
-| `RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4` | The real Pi 4 backend: validated full clears, bounded partial attachment clears and ordered draw lists lowered to one V3D bin/render transaction through Neon, including transition-cached per-draw `CLIP_WINDOW`, blend and varying state; bounded raster-to-`UIF_NO_XOR` uploads, linear-to-optimal image copies, and `UIF_NO_XOR`-to-`UIF_NO_XOR` whole-image copies lowered to the TFU; and buffer copies/fills/updates plus linear image copies/readbacks through guarded DMA. Its bounded optimal-to-linear partial `vkCmdCopyImage` detile path passed the 5×5 edge-tail Pi 4 proof; see `docs/evidence/vulkan-partial-optimal-linear-pi4-20260930/README.md`. A composition without DMA refuses those transfers rather than copying pixels on the CPU. Mapped ranges are validated/coalesced and handed to the V3D cache manager as one barrier batch. Partial attachment clears require even framebuffer dimensions; the full pre-draw load-clear path supports odd dimensions. |
-| `RaspberryPi4/Lib/Vulkan/vk_v3d_texture.pi4` | The Pi 4 backend implements exact raw-four-byte TFU copies from raster staging or a level-zero `UIF_NO_XOR` source to a level-zero `UIF_NO_XOR` destination, reached through validated Vulkan image-transfer commands, including whole linear-to-optimal `vkCmdCopyImage`. The separate bounded optimal-to-optimal partial path uses guarded DMA. The 2026-09-30 Pi 4 proof matched all 16 copied texels, preserved 240 untouched texels, and passed 64 padding and 96 guard checks. TFU stayed at 2, DMA advanced 0→1 and backend jobs 2→3; a later full readback advanced DMA 1→17. An unaligned request returned `-20005` without extra transfer work. See ``docs/evidence/vulkan-partial-optimal-copy-pi4-20260930/README.md`. |
+| `vk_older_*.pbi` | The older way of drawing, for the backends that ask for it (Zentaji, software, test): images, commands, pipelines, the SPIR-V walker, submission and transfers of its own kind. `vk_sizes.pbi` chooses with `#ANVIL_VK_GENERAL`; a program contains one of the two ways, never both. The typed IR (`vk_ir.pbi`, `vk_spirv_ir_adapter.pbi`) belongs to it. |
+| `RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4` | What every job of the Pi 4 shares: the memory window, the V3D lease, memory types, buffer transfers by DMA, the opt-in particle producer's CSD job and the counters. |
+| `RaspberryPi4/Lib/Vulkan/vk_v3d_graphics.pi4` | Render passes on the V3D 4.2: tile memory, control lists, state, draws, resolves and the end of a job. |
+
+The dated entries further down are a record of how the driver grew. Those that
+name `vk_v3d_shader.pi4`, `vk_v3d_texture.pi4`, `vk_ir_v3d42.pbi` or
+`vk_draw_batch.pbi` describe the older way as it ran on the Pi 4. Since
+2026-12-24 the Pi 4 draws only the general way and those files, with the checks
+that were about them alone, are gone.
 
 Exactly one backend file is linked per program. There is no run-time
 registration, so a build with none fails to link and a build with two fails to
@@ -165,8 +171,8 @@ delay slots, four `LDTMU` operations read the components. It deliberately does
 not also assert `WRTMUC`: that would consume a second stream word and displace
 the tile-buffer configuration. The backend proves all
 sixteen source bytes are in its mapped window and cleans that range before
-submission. `tools/vulkan_pipeline_check.py` independently decodes the raw
-eighteen-instruction program and the three-word stream and rejects mutations of
+submission. The desk check of that time independently decoded the raw
+eighteen-instruction program and the three-word stream and rejected mutations of
 the address, configuration, TMU port, signal and source register.
 
 **All three paths are now proved on Pi 4 silicon.** The 2026-09-13 clean-state
@@ -511,7 +517,7 @@ Board-specific compositions now belong under each board Tests/Vulkan tree, while
 
 ## Driver ownership - 27 October 2026
 
-Pi4 runtime/emission/transfer/CSD modules belong to RaspberryPi4/Lib/Vulkan; the typed IR lowerer remains shared as vk_ir_v3d42.pbi. Backend composition explicitly includes one implementation and validates its supplied identity. Exact-image/body comparisons, cross-target compile results, actual software-CPU and current fifteen-scene GPU results are in docs/evidence/vulkan-gpu-owner-20261027/. Architecture/provenance publication gates still refuse; this is not conformance or another-board GPU support.
+Pi4 runtime/emission/transfer/CSD modules belong to RaspberryPi4/Lib/Vulkan; the typed IR lowerer was then shared as vk_ir_v3d42.pbi. Backend composition explicitly includes one implementation and validates its supplied identity. Exact-image/body comparisons, cross-target compile results, actual software-CPU and current fifteen-scene GPU results are in docs/evidence/vulkan-gpu-owner-20261027/. Architecture/provenance publication gates still refuse; this is not conformance or another-board GPU support.
 
 
 ## Shared primitive dispatch - 27 October 2026

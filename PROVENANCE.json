@@ -1492,7 +1492,7 @@
       }
     },
     "classified_files": {
-      "Anvil/Graphics/Vulkan/vk_pipeline.pbi": {
+      "Anvil/Graphics/Vulkan/vk_older_pipeline.pbi": {
         "khronos-vulkan": "consulted"
       },
       "Anvil/Graphics/Vulkan/vk_backend_software.pbi": {
@@ -1587,6 +1587,30 @@
       "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4": {
         "mesa-24.3.4": "consulted",
         "khronos-vulkan": "consulted"
+      },
+      "Anvil/Graphics/Vulkan/vk_core_1_3.pbi": {
+        "khronos-vulkan": "consulted"
+      },
+      "Anvil/Graphics/Vulkan/Shader/vsc_image.pbi": {
+        "mesa-24.3.4": "consulted"
+      },
+      "Anvil/Graphics/Vulkan/Shader/vsc_schedule.pbi": {
+        "mesa-24.3.4": "consulted"
+      },
+      "Anvil/Graphics/Vulkan/Shader/vsc_stages.pbi": {
+        "mesa-24.3.4": "consulted"
+      },
+      "Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi": {
+        "mesa-24.3.4": "consulted"
+      },
+      "RaspberryPi4/Lib/Vulkan/vk_v3d_compute.pi4": {
+        "mesa-24.3.4": "consulted"
+      },
+      "RaspberryPi4/Lib/Vulkan/vk_v3d_format.pi4": {
+        "mesa-24.3.4": "consulted"
+      },
+      "RaspberryPi4/Lib/Vulkan/vk_v3d_graphics.pi4": {
+        "mesa-24.3.4": "consulted"
       },
       "RaspberryPi4/Examples/Diagnostics/pi4CoreWitness.pi4": {
         "vendor-spec": "hardware-facts"
@@ -2127,12 +2151,11 @@
       "Anvil/Graphics/Vulkan/vk_spirv.pbi": {
         "khronos-vulkan": "consulted"
       },
-      "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi": {
+      "Anvil/Graphics/Vulkan/vk_older_spirv.pbi": {
         "khronos-vulkan": "consulted"
       },
-      "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4": {
-        "mesa-24.3.4": "consulted",
-        "py-videocore6": "reference-only"
+      "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi": {
+        "khronos-vulkan": "consulted"
       },
       "RaspberryPi4/Tests/net_xfer_pump_ownership_emitted_gate.pi4": {
         "ietf-rfc": "protocol-facts"
@@ -2536,9 +2559,6 @@
       "Anvil/Graphics/Vulkan/vk_ir.pbi": {
         "khronos-vulkan": "consulted"
       },
-      "RaspberryPi4/Lib/Vulkan/vk_v3d_texture.pi4": {
-        "mesa-24.3.4": "consulted"
-      },
       "Anvil/Storage/filesystem.pbi": {
         "uboot-v2025.01": "interface-facts"
       },
@@ -2809,9 +2829,6 @@
         "vendor-spec": "hardware-facts",
         "rpi-armstub8": "licensed-adaptation",
         "rpi-tfa-bcm2712": "licensed-adaptation"
-      },
-      "Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi": {
-        "mesa-24.3.4": "consulted"
       },
       "Anvil/Crypto/hmac.pbi": {
         "bearssl": "consulted",

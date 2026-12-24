@@ -135,7 +135,7 @@ def mutations(data):
     valid = {"schema": "neon-paired-trace/v1", "producer": "anvil-vulkan-v3d",
              "execution_schema": "neon-vulkan-execution/v1", "backend_gpu": 1,
              "native_error": 0, "fallback": False,
-             "backend_api": ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkBackendDraws"],
+             "backend_api": ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkV3dDraws"],
              "backend_execution": "gpu_submit_wait", "manifest_digest": digest(data).hex(), "scenes": []}
     for s in data["scenes"]:
         e = s["expected"]; span = e["pixel_bytes"]
@@ -171,7 +171,7 @@ def check_trace(path, data, require_vulkan=False, pixels=None):
         if trace.get("execution_schema") != "neon-vulkan-execution/v1": fail("Vulkan execution schema missing")
         if trace.get("backend_gpu") != 1 or trace.get("native_error") != 0: fail("Vulkan trace does not prove a GPU execution")
         if trace.get("fallback") is not False: fail("Vulkan trace fallback marker is not false")
-        if trace.get("backend_api") != ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkBackendDraws"]:
+        if trace.get("backend_api") != ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkV3dDraws"]:
             fail("Vulkan trace backend API seam is incomplete")
         if trace.get("backend_execution") != "gpu_submit_wait": fail("Vulkan trace has no GPU submit/wait completion")
     if trace.get("manifest_digest") != digest(data).hex(): fail("trace manifest digest mismatch")

@@ -13,7 +13,7 @@ TAIL = 0x56415259
 U32 = 0xFFFFFFFF
 BUDGETS = (64, 128, 256)
 WINDOW_BASE = 0x063E8000
-WINDOW_BYTES = 4227072
+WINDOW_BYTES = 12582912
 
 
 def pattern(x: int, y: int, seed: int) -> int:

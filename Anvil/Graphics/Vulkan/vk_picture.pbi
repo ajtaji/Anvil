@@ -128,7 +128,8 @@ Procedure.i avkPictureOf(*w.AnvilVkImageWork, *p.AvkPicture)
   If info\flags & (#ANVIL_VK_FORMAT_SINT | #ANVIL_VK_FORMAT_UINT) : *p\own = *p\own | #ANVIL_VK_OWN_WORDS : EndIf
   If *w\shift : *p\own = *p\own | #ANVIL_VK_OWN_SMOOTH : EndIf
   high = avkImgLayers[a] : If avkImgType[a] = #VK_IMAGE_TYPE_3D : high = avkMipDimension(avkImgD[a], *w\sourceLevel) : EndIf
-  avkPictureSource(*p, @from, format, 0, high) : *p\last = high - 1
+  If kind = 4 : high = 1 : EndIf                       ; four samples are read from one layer: the source begins there
+  avkPictureSource(*p, @from, format, *w\from[2] * Bool(kind = 4), high) : *p\last = high - 1
   If *p\format = 62 Or *p\format = 68 : *p\most[0] = 1023 : *p\most[1] = 3 : EndIf              ; A2R10G10B10_UINT and A2B10G10R10_UINT
   *p\size[0] = avkMipDimension(avkImgW[a], *w\sourceLevel) : *p\size[1] = avkMipDimension(avkImgH[a], *w\sourceLevel)
   For k = 0 To 1 : *p\step[k] = *w\line[k] : *p\step[k] = *p\step[k] / *w\size[k] : *p\from[k] = *w\from[k] : *p\corner[k] = *w\to[k] : Next
@@ -151,6 +152,7 @@ Procedure.i avkFlightPicture(d.i, op.i)
   For k = 0 To *w\size[2] - 1
     p\target\base = base + (*w\to[2] + k) * stride : p\slice = k : p\slice = (p\slice + 0.5) * per + *w\from[2]
     If avkImgType[avkImgSlot(*w\source)] <> #VK_IMAGE_TYPE_3D And avkImgType[avkImgSlot(*w\target)] = #VK_IMAGE_TYPE_3D : p\slice = *w\from[2] + 0.5 : EndIf
+    If *w\mode = #ANVIL_VK_WORK_RESOLVE : p\slice = 0.5 : If k : p\source\image\base = p\source\image\base + p\source\image\layerStride : EndIf : EndIf
     avkPassMemory() : avkFlightBackendAttempted = 1 : rc = avkPictureRun(d, @p) : If rc <> #ANVIL_VK_JOB_DONE : ProcedureReturn -1 : EndIf
   Next
   ProcedureReturn #ANVIL_VK_JOB_DONE

@@ -2,6 +2,7 @@
 ; backend; it never samples an image or claims a Pi 4 pixel result.
 ; Build with --entry-returns. x0 is zero on success or the first failed gate.
 
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 

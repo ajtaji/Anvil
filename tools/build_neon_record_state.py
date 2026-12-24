@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse,re,json,hashlib,subprocess,os
 from pmf_compiler import resolve_compiler
-from build_vulkan_viewport_packets import proc
+from vulkan_source_parts import proc
 
 def main():
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);a=ap.parse_args()

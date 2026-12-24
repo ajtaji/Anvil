@@ -4,9 +4,6 @@
 The public-path fixture covers record/submit validation and captured resource
 lifetimes over the state-only backend. A second fixture executes the production
 V3D packet encoders and compares every emitted byte with the V3D 4.2 layout.
-The hardware backend integration itself is covered by
-vulkan_v3d_backend_list_check.py, whose indexed rows observe its exact packet
-arguments and cache span.
 """
 from __future__ import annotations
 
@@ -27,8 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VULKAN = ROOT / "Anvil/Graphics/Vulkan"
 PUBLIC_GATE = ROOT / 'RaspberryPi4/Tests/Vulkan/vulkan_indexed_draw_gate.pi4'
 PACKET_GATE = ROOT / "RaspberryPi4/Tests/vulkan_index_packet_emitted_gate.pi4"
-PIPELINE = VULKAN / "vk_pipeline.pbi"
-BACKEND = ROOT / 'RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4'
+PIPELINE = VULKAN / "vk_older_pipeline.pbi"
 V3D = ROOT / "RaspberryPi4/Lib/v3d.pi4"
 COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
 INTERP = ROOT / "tools/a64/a64_interp.py"
@@ -67,13 +63,6 @@ CONTRACTS = {
         "#V3D_PKT_INDEX_BUFFER_SETUP    = 44",
         "((indexType & 3) << 6)",
         "Procedure V3dClIndexBufferSetup(address.i, bytes.i)",
-    ),
-    BACKEND: (
-        "V3dClIndexBufferSetup(*d\\indexBase, *d\\indexBytes)",
-        "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 1, *d\\firstVertex * 2, AnvilVkPipelinePrimitiveRestart(pipe))",
-        "V3dClIndexedPrimsRestart(avkV3dPrimitiveMode(pipe), *d\\vertexCount, 2, *d\\firstVertex * 4, AnvilVkPipelinePrimitiveRestart(pipe))",
-        "AnvilVkV3dBuildDrawSlotRecord(pipe, pbase, drawBase, *d, *d\\maxVertex",
-        "avkV3dCacheIntervalAdd(*d\\indexBase + indexOffset, bytes)",
     ),
 }
 

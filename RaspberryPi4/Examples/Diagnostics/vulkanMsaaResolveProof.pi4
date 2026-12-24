@@ -10,8 +10,8 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanProofDevice.pbi"
 
 
 #MR_W=65
@@ -23,7 +23,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 Global Dim mrSource.l[160*72]
 Procedure.i mrOffset(x.i,y.i,memFmt.i,stride.i)
   If memFmt=#V3D_MEMFMT_RASTER : ProcedureReturn y*stride+x*4 : EndIf
-  ProcedureReturn AnvilVkV3dTextureUifOffset(x,y,stride*8)
+  ProcedureReturn vkpTexelOffset(160,stride*8,x,y)
 EndProcedure
 
 Procedure.i mrPixel(x.i,y.i,delta.i)

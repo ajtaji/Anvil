@@ -152,7 +152,7 @@ Procedure.i avkChainSupported(*next, *old)
 EndProcedure
 
 Procedure.i vkEnumerateInstanceVersion(*pApiVersion)
-  PokeL(*pApiVersion, #VK_API_VERSION_1_0) : If avkGeneralGraphics() : PokeL(*pApiVersion, #VK_API_VERSION_1_3) : EndIf
+  PokeL(*pApiVersion, #VK_API_VERSION_1_0) : If #ANVIL_VK_GENERAL = 1 : PokeL(*pApiVersion, #VK_API_VERSION_1_3) : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 Procedure vkGetPhysicalDeviceProperties2(physicalDevice.i, *pProperties)

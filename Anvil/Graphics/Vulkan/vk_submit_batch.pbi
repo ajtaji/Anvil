@@ -37,53 +37,12 @@ Procedure avkBatchDescriptorRefs(descriptorSet.i,delta.i)
 EndProcedure
 
 Procedure avkBatchMemberRefs(c.i, delta.i)
-  Define i.i, img.i, mem.i, fb.i, rp.i, draw.i, op.i
   avkFlightSyncRefs(c,avkPoolDev[avkCmdPool[c]],delta)
   If delta>0 : avkCopyBufferRetain(c) : Else : avkCopyBufferRelease(c) : EndIf
-  For i=0 To avkCbRefCount[c]-1
-    img=avkRefSlot[avkRefIndex(c,i)] : mem=avkImgMemSlot[img]
-    avkImgInFlight[img]=avkImgInFlight[img]+delta
-    avkMemInFlight[mem]=avkMemInFlight[mem]+delta
-  Next
-  draw=avkCbDrawHead[c]
-  While draw
-    Define p.i=avkPipeSlot(avkRecordedDraw[draw]\pipeline),uniformSet.i=0,sampleSet.i=0
-    If p
-      avkPipeInFlight[p]=avkPipeInFlight[p]+delta
-      If avkPipeUsesUniform[p]
-        uniformSet=avkRecordedGraphicsSet(draw,avkPipeUniformSet[p])
-        avkBatchDescriptorRefs(uniformSet,delta)
-      EndIf
-      If avkPipeUsesSample[p]
-        sampleSet=avkRecordedGraphicsSet(draw,avkPipeSampleSet[p])
-        If sampleSet<>uniformSet : avkBatchDescriptorRefs(sampleSet,delta) : EndIf
-      EndIf
-    EndIf
-    avkBatchBufferRefs(avkRecordedDraw[draw]\indirectBuffer,delta)
-    avkBatchBufferRefs(avkRecordedDraw[draw]\indexBuffer,delta)
-    For i=0 To #ANVIL_VK_MAX_BINDINGS-1
-      avkBatchBufferRefs(avkRecordedDraw[draw]\vertexBuffer[i],delta)
-    Next
-    draw=avkRecordedDraw[draw]\next
-  Wend
   avkComputeFlightRefs(c,delta)
-  op=avkCbOpHead[c]
-  While op
-    If avkOpKind[op]=#ANVIL_VK_OP_DRAW_PASS Or avkOpKind[op]=#ANVIL_VK_OP_RENDER_CLEAR
-      fb=avkFbSlot(avkRecordedPass[op]\framebuffer) : rp=avkRpSlot(avkRecordedPass[op]\renderPass)
-      avkFbInFlight[fb]=avkFbInFlight[fb]+delta
-      avkRpInFlight[rp]=avkRpInFlight[rp]+delta
-      If avkRpSignature[rp]\colorTargetCount>1
-        For i=0 To avkFbColorViews[fb]\count-1
-          avkBatchViewRefs(avkFbColorViews[fb]\view[i],delta)
-        Next
-      Else
-        avkBatchViewRefs(avkFbViewHandle[fb],delta)
-        avkBatchViewRefs(avkFbDepthView[fb],delta)
-      EndIf
-    EndIf
-    op=avkOpNext[op]
-  Wend
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    avkOlderMemberRefs(c,delta)
+  CompilerEndIf
 EndProcedure
 
 Procedure avkBatchClear()
@@ -157,22 +116,15 @@ Procedure.i avkBatchAdvance()
 EndProcedure
 
 Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,boundaryCount.i,*boundaries.AnvilVkSemaphoreBoundary)
-  Define q.i=avkQueueSlot(queue),d.i,c.i,i.i,k.i,img.i,layout.i,rc.i,f.i
+  Define q.i=avkQueueSlot(queue),d.i,c.i,i.i,rc.i,f.i
   Define Dim seen.a[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
   If q=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkFlightActive Or avkBatchCount : ProcedureReturn #ANVIL_VK_ERR_STATE : EndIf
   If count<1 Or count>#ANVIL_VK_MAX_COMMAND_BUFFERS Or *commands=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   d=avkQueueDev[q]
-  Define layer.i,level.i,index.i
-  For i=1 To #ANVIL_VK_TRACKED_IMAGES
-    If avkImgLive[i]
-      For level=0 To avkImgLevels[i]-1
-        For layer=0 To avkImgLayers[i]-1
-          index=avkSubresourceIndex(i,layer,level) : avkBatchLayouts[index]=avkImgLayout[index]
-        Next
-      Next
-    EndIf
-  Next
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    avkOlderBatchLayouts()
+  CompilerEndIf
   avkBatchChecking=1 : avkBatchScratchBytes=0
   For i=0 To count-1
     avkBatchCheckIndex=i : avkBatchCommands[i]=PeekI(*commands+i*8)
@@ -184,13 +136,14 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
     seen[c]=1
     rc=AnvilVkQueueSubmitOne(queue,avkBatchCommands[i],0,0)
     If rc<>#VK_SUCCESS : Break : EndIf
-    For k=0 To avkCbRefCount[c]-1
-      img=avkRefSlot[avkRefIndex(c,k)] : layout=avkRefCur[avkRefIndex(c,k)]
-      If layout<>#ANVIL_VK_LAYOUT_UNKNOWN : avkBatchLayouts[avkSubresourceIndex(img,avkRefLayer[avkRefIndex(c,k)],avkRefMip[avkRefIndex(c,k)])]=layout : EndIf
-    Next
+    CompilerIf #ANVIL_VK_GENERAL = 0
+      avkOlderBatchFollow(c)
+    CompilerEndIf
   Next
   avkBatchChecking=0
-  avkDrawListDiscard()
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    avkDrawListDiscard()
+  CompilerEndIf
   If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   If avkBatchScratchBytes
     rc=avkHeapBind()
@@ -327,10 +280,9 @@ Procedure.i avkQueueAppend(queue.i,count.i,*commands,fence.i,opCount.i,*ops.Anvi
       EndIf
     EndIf
     If avkFlightSyncRefs(c,d,0)<>#VK_SUCCESS : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-    For j=0 To avkCbRefCount[c]-1
-      s=avkImgSlot(avkRefImage[avkRefIndex(c,j)])
-      If s=0 Or s<>avkRefSlot[avkRefIndex(c,j)] Or avkImgBound[s]=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-    Next
+    CompilerIf #ANVIL_VK_GENERAL = 0
+      If avkOlderImagesLive(c)=0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    CompilerEndIf
     *entry\commands[i]=handle : seen[c]=1
   Next
   For i=0 To opCount-1

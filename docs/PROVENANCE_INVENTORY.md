@@ -785,9 +785,17 @@ all are `original` and are not listed; `--list-original` enumerates them.
 | `RaspberryPi4/Board/screen_cmd.pi4` | hardware-facts | linux-v6.12 | GPL-2.0 (per file) | cite the document (HVS behaviour read); no notice obligation |
 | `RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4` | consulted | mesa-24.3.4 | MIT | reference read for V3D behaviour; cite; no code taken |
 | `RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | specification read for semantics; cite; no code taken |
+| `RaspberryPi4/Lib/Vulkan/vk_v3d_format.pi4` | consulted | mesa-24.3.4 | MIT | reference read for the image layouts and the texture records; cite; no code taken |
+| `RaspberryPi4/Lib/Vulkan/vk_v3d_graphics.pi4` | consulted | mesa-24.3.4 | MIT | reference read for V3D 4.2 state, control lists and tile loads and stores; cite; no code taken |
+| `RaspberryPi4/Lib/Vulkan/vk_v3d_compute.pi4` | consulted | mesa-24.3.4 | MIT | reference read for the compute unit's registers; cite; no code taken |
+| `Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi` | consulted | mesa-24.3.4 | MIT | reference read for the V3D 4.2 instruction encoding and rules; cite; no code taken |
+| `Anvil/Graphics/Vulkan/Shader/vsc_stages.pbi` | consulted | mesa-24.3.4 | MIT | reference read for what the shader stages find in registers and memory; cite; no code taken |
+| `Anvil/Graphics/Vulkan/Shader/vsc_schedule.pbi` | consulted | mesa-24.3.4 | MIT | reference read for latencies and pairing rules; cite; no code taken |
+| `Anvil/Graphics/Vulkan/Shader/vsc_image.pbi` | consulted | mesa-24.3.4 | MIT | reference read for the texture unit's parameters; cite; no code taken |
+| `Anvil/Graphics/Vulkan/vk_core_1_3.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | vocabulary generated from the registry |
 | `Anvil/Graphics/Vulkan/vk_spirv.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | SPIR-V specification and the Vulkan environment appendix read for the binary layout, the opcode numbers and the enumerants; cite; no code taken |
+| `Anvil/Graphics/Vulkan/vk_older_spirv.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | the walker of the older way of drawing, moved out of `vk_spirv.pbi`; same reading, no code taken |
 | `Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | SPIR-V specification read for the module layout the hand-assembled fixtures follow; cite; no code taken |
-| `RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4` | consulted | mesa-24.3.4 | MIT | reference read for the shaded-vertex layout, the VPM segment rule and the thread-end ordering; cite; no code taken |
 | `Anvil/Graphics/Vulkan/vk_descriptor.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | specification and registry read for the descriptor set layout, pool, allocation and update rules and for the structure members, their order and their widths; cite; no code taken |
 | `Anvil/Graphics/Vulkan/vk_interp_expect.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | specification read for the single-sample fragment sample position and for VK_FORMAT_B8G8R8A8_UNORM's byte order; cite; no code taken |
 | `RaspberryPi4/Examples/Diagnostics/vulkanVaryingProof.pi4` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | specification read for the SPIR-V and Vulkan semantics the diagnostic exercises; cite; no code taken |
@@ -1274,8 +1282,6 @@ all are `original` and are not listed; `--list-original` enumerates them.
 | `Anvil/Core/readback.pbi` | protocol-facts | ietf-rfc | IETF specification | cite the document; no notice obligation |
 | `Anvil/Core/readback.pbi` | interface-facts | uboot-v2025.01 | GPL-2.0-or-later | cite the document; no notice obligation |
 | `Anvil/Graphics/Vulkan/vk_ir.pbi` | consulted | khronos-vulkan | Apache-2.0 OR MIT (registry) | specification and registry read for SPIR-V physical layout, opcode values and enumerants; cite; no code taken |
-| `RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4` | reference-only | py-videocore6 | GPL-2.0-or-later | cite the document; no notice obligation |
-| `RaspberryPi4/Lib/Vulkan/vk_v3d_texture.pi4` | consulted | mesa-24.3.4 | MIT | cite the source; no notice obligation; `licenses/Mesa-MIT.txt` retained as an acknowledgment |
 | `Anvil/Storage/filesystem.pbi` | interface-facts | uboot-v2025.01 | GPL-2.0-or-later | cite the document; no notice obligation |
 | `RaspberryPi3/Lib/framebuffer.pbi` | hardware-facts | linux-v6.12 | GPL-2.0 (per file) | cite the document; no notice obligation |
 | `RaspberryPi3/Lib/lan9514_protocol.pbi` | hardware-facts | linux-dt-bcm2711 | GPL-2.0 | cite the document; no notice obligation |
@@ -1502,7 +1508,6 @@ text is unchanged; no new board execution or boot claim follows.
 
 | `RaspberryPi4/Lib/safety.pi4` | hardware-facts | rpi-tfa-bcm2712 | BSD-3-Clause | BCM2712 reset register base and watchdog write ordering, corroborated by rpi_hw.h and rpi5_pm.c; no new source import |
 
-| `Anvil/Graphics/Vulkan/vk_ir_v3d42.pbi` | consulted | mesa-24.3.4 | MIT | Sin argument reduction and SFU latency; legacy source ID, exact revision 224e91e39836d3ca31f80df2e0379e55c70574f8 inline; independent typed emission, retain Mesa notice |
 
 | `Anvil/Crypto/drbg.pbi` | consulted | bearssl | MIT | Shared algorithm extracted unchanged; original citations retained in RaspberryPi4/Lib/drbg.pi4 |
 | `Anvil/Crypto/drbg.pbi` | hardware-facts | vendor-spec | vendor/standards document | Retained seed-strength and security-standard facts; no notice obligation |
@@ -1617,5 +1622,5 @@ text is unchanged; no new board execution or boot claim follows.
 
 | `Anvil/Network/quic_peer_ids.pbi` | protocol-facts | ietf-rfc | IETF specification | RFC9000 sections5.1/19.15; independent peer CID ownership, duplicates, retirement floor and ACK-based record reclamation. No implementation copied. |
 
-| `Anvil/Graphics/Vulkan/vk_pipeline.pbi` | consulted | khronos-vulkan | MIT (of Apache-2.0 OR MIT) | Normative framebuffer RGB/alpha factor semantics; independently written exact-equation validation, no implementation code copied. |
+| `Anvil/Graphics/Vulkan/vk_older_pipeline.pbi` | consulted | khronos-vulkan | MIT (of Apache-2.0 OR MIT) | Normative framebuffer RGB/alpha factor semantics; independently written exact-equation validation, no implementation code copied. |
 | `Anvil/Graphics/Vulkan/vk_backend_software.pbi` | consulted | khronos-vulkan | MIT (of Apache-2.0 OR MIT) | Normative framebuffer RGB/alpha blend equations; independently written bounded integer arithmetic and single-round UNORM8 output, no implementation code copied. |

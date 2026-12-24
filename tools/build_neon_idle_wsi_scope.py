@@ -206,7 +206,7 @@ EndProcedure
   for line in shader_text.splitlines():
    lines.append(line)
    if 'rc = vkCreateShaderModule(' in line or 'rc = vkCreateGraphicsPipelines(' in line:
-    lines.append('  If rc<>0 : PokeI($E1C03FA0,rc) : PokeI($E1C03FA8,AnvilVkIrV3d42Error()) : PokeI($E1C03FB0,AnvilVkIrV3d42SourceId()) : PokeI($E1C03FB8,AnvilVkIrV3d42SourceOpcode()) : PokeI($E1C03FC0,AnvilVkIrV3d42Stage()) : PokeI($E1C03FC8,avkqError) : PokeI($E1C03FD0,avkqStage) : EndIf')
+    lines.append('  If rc<>0 : PokeI($E1C03FA0,rc) : PokeI($E1C03FA8,AnvilVkFaultCode()) : PokeI($E1C03FB0,AnvilVkFaultText()) : EndIf')
   shader_text='\n'.join(lines)+'\n'
   shader_path=d/'computed_uv_chrome.pbi';shader_path.write_text(shader_text,encoding='utf8',newline='\n')
   old='XIncludeFile "'+shader_name+'"';assert s.count(old)==1

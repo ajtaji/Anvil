@@ -45,6 +45,14 @@ class Session:
    row=self.line()
    if row.startswith('DBG EVENT '):break
   assert 'DBG breakpoint ' in row and f'pc=${pc:X}' in row,row
+ def run_to_shown(self,symbols,mapping,pc):
+  # At the prompt's read the text is written, but not yet drawn: go on until the picture that has all of it was sent.
+  shown=source_pc(mapping,ROOT/'Zentaji/Board/neon_console.pbi','zngPresented=1');self.run_to(pc,step=True);self.breakpoint(shown)
+  for _ in range(8):
+   self.run_to(shown,step=True)
+   if self.q(symbols,'gConDirty')==0:break
+  else:raise AssertionError('The prompt was never drawn completely')
+  self.request(f'unbreak 0 ${shown:X}')
  def memory(self,address,count):
   requests=[f'memory ${address+i:X} {min(256,count-i)}' for i in range(0,count,256)]
   self.process.stdin.write('\n'.join(requests)+'\n');self.process.stdin.flush();out=bytearray()

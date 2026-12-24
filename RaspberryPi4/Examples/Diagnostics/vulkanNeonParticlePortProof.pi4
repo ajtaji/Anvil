@@ -16,7 +16,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
@@ -283,13 +282,13 @@ Procedure.i Main()
   If red <> $FFFF0000 Or blue <> $FF0000FF Or tip <> $FF0000FF Or guard <> $FF000000
     ProcedureReturn nppFinish(25)
   EndIf
-  If (mixed >> 24) <> $BF Or (mixed & $FF) <> 0
+  If (mixed >> 24) <> $FF Or (mixed & $FF) <> 0
     ProcedureReturn nppFinish(26)
   EndIf
   If ((mixed >> 16) & $FF) < 112 Or ((mixed >> 16) & $FF) > 144 Or ((mixed >> 8) & $FF) < 112 Or ((mixed >> 8) & $FF) > 144
     ProcedureReturn nppFinish(27)
   EndIf
-  If (green >> 24) <> $BF Or ((green >> 16) & $FF) <> 0 Or (green & $FF) <> 0 Or ((green >> 8) & $FF) < 112 Or ((green >> 8) & $FF) > 144
+  If (green >> 24) <> $FF Or ((green >> 16) & $FF) <> 0 Or (green & $FF) <> 0 Or ((green >> 8) & $FF) < 112 Or ((green >> 8) & $FF) > 144
     ProcedureReturn nppFinish(28)
   EndIf
   If AnvilVkFaultCount() <> 0 : ProcedureReturn nppFinish(29) : EndIf

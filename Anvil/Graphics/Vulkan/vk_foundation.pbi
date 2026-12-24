@@ -11,9 +11,15 @@
 ; THE BACKEND IS A SEAM AND IT IS STATIC. Exactly one backend file must be
 ; included by the program:
 ;
-;   Anvil/Graphics/Vulkan/vk_backend_none.pbi   no device is enumerated
-;   Anvil/Graphics/Vulkan/vk_backend_test.pbi   state only, owns no GPU
-;   RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4    the real Pi 4 V3D backend
+;   Anvil/Graphics/Vulkan/vk_backend_none.pbi       no device is enumerated
+;   Anvil/Graphics/Vulkan/vk_backend_test.pbi       state only, owns no GPU
+;   Anvil/Graphics/Vulkan/vk_backend_software.pbi   a small subset on the CPU
+;   RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4      the Pi 4's V3D 4.2
+;   Zentaji/Lib/Vulkan/vk_zentaji_backend.pbi       Zentaji's graphics unit
+;
+; There are two ways of drawing and a program contains one of them
+; (#ANVIL_VK_GENERAL, vk_sizes.pbi): the general one, which the Pi 4 uses, and
+; the older one in the vk_older_*.pbi files, for all other backends.
 ;
 ; The seam is Declared here and defined there, so a build that forgets a
 ; backend fails to link rather than quietly enumerating nothing. Including
@@ -60,12 +66,13 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_sizes.pbi"
 Global avkBackendTimedWaits.i
 Global avkBackendRefusalCode.i
 
-Procedure.i avkBackendRefuseBeforeLaunch(code.i)
-  If code >= 0 : code = #VK_ERROR_INITIALIZATION_FAILED : EndIf
-  avkBackendRefusalCode = code
-  ProcedureReturn #ANVIL_VK_JOB_REFUSED
-EndProcedure
-
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkBackendRefuseBeforeLaunch(code.i)
+    If code >= 0 : code = #VK_ERROR_INITIALIZATION_FAILED : EndIf
+    avkBackendRefusalCode = code
+    ProcedureReturn #ANVIL_VK_JOB_REFUSED
+  EndProcedure
+CompilerEndIf
 
 #ANVIL_VK_TYPE_INSTANCE = 1
 #ANVIL_VK_TYPE_PHYSICAL_DEVICE = 2
@@ -305,11 +312,6 @@ EndProcedure
 ; Fractional viewports lie anywhere from -32768 to 32767. Without this bit
 ; their centers have the range of the V3D's clipper registers.
 #ANVIL_VK_MORE_WIDE_VIEWPORT = 64
-; Images of every kind (vk_image_general.pbi), and comparing samplers.
-#ANVIL_VK_MORE_GENERAL_IMAGES = 128
-; Render passes, pipelines and draws of every kind (vk_graphics.pbi). Then every
-; image is a general one.
-#ANVIL_VK_MORE_GENERAL_GRAPHICS = 256
 #ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
@@ -660,17 +662,21 @@ Procedure.i avkEtc2BlockBytes(format.i)
   ProcedureReturn 0
 EndProcedure
 
-Procedure.i avkColorSrgb(format.i)
-  ProcedureReturn Bool(format=#VK_FORMAT_R8G8B8A8_SRGB Or format=#VK_FORMAT_B8G8R8A8_SRGB Or format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkColorSrgb(format.i)
+    ProcedureReturn Bool(format=#VK_FORMAT_R8G8B8A8_SRGB Or format=#VK_FORMAT_B8G8R8A8_SRGB Or format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32)
+  EndProcedure
+CompilerEndIf
 
 Declare.i avkBackendMoreCaps()
 
-; A color format with a texel of its own that this backend draws into as
-; rows. Its transfers, clears and targets go the way of the BGRA8 images.
-Procedure.i avkRasterColor(format.i)
-  ProcedureReturn Bool(format=#VK_FORMAT_R5G6B5_UNORM_PACK16 And (avkBackendMoreCaps() & #ANVIL_VK_MORE_R5G6B5_TARGET))
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; A color format with a texel of its own that this backend draws into as
+  ; rows. Its transfers, clears and targets go the way of the BGRA8 images.
+  Procedure.i avkRasterColor(format.i)
+    ProcedureReturn Bool(format=#VK_FORMAT_R5G6B5_UNORM_PACK16 And (avkBackendMoreCaps() & #ANVIL_VK_MORE_R5G6B5_TARGET))
+  EndProcedure
+CompilerEndIf
 
 ; Color formats that keep their native texel in tiled storage, with their
 ; texel size in bytes. Zero means the format is not stored this way.
@@ -692,17 +698,19 @@ Procedure.i avkTiledColorTexelBytes(format.i)
   ProcedureReturn 0
 EndProcedure
 
-; The formats a uniform texel buffer can hold: what the texture unit decodes
-; as float from plain consecutive texels. Zero means the format is not one.
-Procedure.i avkUniformTexelBytes(format.i)
-  Select format
-    Case #VK_FORMAT_R8G8B8A8_UNORM,#VK_FORMAT_B8G8R8A8_UNORM,#VK_FORMAT_A8B8G8R8_UNORM_PACK32,#VK_FORMAT_R32_SFLOAT,#VK_FORMAT_B10G11R11_UFLOAT_PACK32
-      ProcedureReturn 4
-    Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8_SNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R8G8_SNORM,#VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT,#VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT
-      ProcedureReturn avkTiledColorTexelBytes(format)
-  EndSelect
-  ProcedureReturn 0
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; The formats a uniform texel buffer can hold: what the texture unit decodes
+  ; as float from plain consecutive texels. Zero means the format is not one.
+  Procedure.i avkUniformTexelBytes(format.i)
+    Select format
+      Case #VK_FORMAT_R8G8B8A8_UNORM,#VK_FORMAT_B8G8R8A8_UNORM,#VK_FORMAT_A8B8G8R8_UNORM_PACK32,#VK_FORMAT_R32_SFLOAT,#VK_FORMAT_B10G11R11_UFLOAT_PACK32
+        ProcedureReturn 4
+      Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8_SNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R8G8_SNORM,#VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT,#VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT
+        ProcedureReturn avkTiledColorTexelBytes(format)
+    EndSelect
+    ProcedureReturn 0
+  EndProcedure
+CompilerEndIf
 
 ; How a tiled color format stores one logical RGBA component: its width in
 ; bits, its position in the texel shifted by 8 and its number coding shifted
@@ -713,88 +721,94 @@ EndProcedure
 #ANVIL_VK_CODE_SRGB = 3
 #ANVIL_VK_CODE_SFLOAT = 4
 
-Procedure.i avkTiledColorField(format.i,component.i)
-  Define code.i=#ANVIL_VK_CODE_UNORM,width.i=8,count.i=4,position.i=-1
-  Select format
-    Case #VK_FORMAT_R8_UNORM : count=1
-    Case #VK_FORMAT_R8G8_UNORM : count=2
-    Case #VK_FORMAT_R8_SNORM : count=1 : code=#ANVIL_VK_CODE_SNORM
-    Case #VK_FORMAT_R8G8_SNORM : count=2 : code=#ANVIL_VK_CODE_SNORM
-    Case #VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : code=#ANVIL_VK_CODE_SNORM
-    Case #VK_FORMAT_R8G8B8A8_SRGB,#VK_FORMAT_A8B8G8R8_SRGB_PACK32,#VK_FORMAT_B8G8R8A8_SRGB
-      ; Alpha is linear in every sRGB format.
-      If component<3
-        code=#ANVIL_VK_CODE_SRGB
-        If format=#VK_FORMAT_B8G8R8A8_SRGB : position=8*(2-component) : EndIf
-      EndIf
-    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
-      width=4 : position=4*(component+1) : If component=3 : position=0 : EndIf
-    Case #VK_FORMAT_R5G6B5_UNORM_PACK16
-      count=3 : width=5 : position=0
-      If component=0 : position=11 : ElseIf component=1 : position=5 : width=6 : EndIf
-    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
-      width=5 : position=10-5*component : If component=3 : position=15 : width=1 : EndIf
-    Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
-      width=10 : position=10*component : If component=3 : width=2 : EndIf
-    Case #VK_FORMAT_R16_SFLOAT : count=1 : width=16 : code=#ANVIL_VK_CODE_SFLOAT
-    Case #VK_FORMAT_R16G16_SFLOAT : count=2 : width=16 : code=#ANVIL_VK_CODE_SFLOAT
-    Case #VK_FORMAT_R16G16B16A16_SFLOAT : width=16 : code=#ANVIL_VK_CODE_SFLOAT
-    Case #VK_FORMAT_R32G32_SFLOAT : count=2 : width=32 : code=#ANVIL_VK_CODE_SFLOAT
-    Case #VK_FORMAT_R32G32B32A32_SFLOAT : width=32 : code=#ANVIL_VK_CODE_SFLOAT
-    Default : ProcedureReturn 0
-  EndSelect
-  If component<0 Or component>=count : ProcedureReturn 0 : EndIf
-  If position<0 : position=width*component : EndIf
-  ProcedureReturn width | (position<<8) | (code<<16)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkTiledColorField(format.i,component.i)
+    Define code.i=#ANVIL_VK_CODE_UNORM,width.i=8,count.i=4,position.i=-1
+    Select format
+      Case #VK_FORMAT_R8_UNORM : count=1
+      Case #VK_FORMAT_R8G8_UNORM : count=2
+      Case #VK_FORMAT_R8_SNORM : count=1 : code=#ANVIL_VK_CODE_SNORM
+      Case #VK_FORMAT_R8G8_SNORM : count=2 : code=#ANVIL_VK_CODE_SNORM
+      Case #VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32 : code=#ANVIL_VK_CODE_SNORM
+      Case #VK_FORMAT_R8G8B8A8_SRGB,#VK_FORMAT_A8B8G8R8_SRGB_PACK32,#VK_FORMAT_B8G8R8A8_SRGB
+        ; Alpha is linear in every sRGB format.
+        If component<3
+          code=#ANVIL_VK_CODE_SRGB
+          If format=#VK_FORMAT_B8G8R8A8_SRGB : position=8*(2-component) : EndIf
+        EndIf
+      Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
+        width=4 : position=4*(component+1) : If component=3 : position=0 : EndIf
+      Case #VK_FORMAT_R5G6B5_UNORM_PACK16
+        count=3 : width=5 : position=0
+        If component=0 : position=11 : ElseIf component=1 : position=5 : width=6 : EndIf
+      Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
+        width=5 : position=10-5*component : If component=3 : position=15 : width=1 : EndIf
+      Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
+        width=10 : position=10*component : If component=3 : width=2 : EndIf
+      Case #VK_FORMAT_R16_SFLOAT : count=1 : width=16 : code=#ANVIL_VK_CODE_SFLOAT
+      Case #VK_FORMAT_R16G16_SFLOAT : count=2 : width=16 : code=#ANVIL_VK_CODE_SFLOAT
+      Case #VK_FORMAT_R16G16B16A16_SFLOAT : width=16 : code=#ANVIL_VK_CODE_SFLOAT
+      Case #VK_FORMAT_R32G32_SFLOAT : count=2 : width=32 : code=#ANVIL_VK_CODE_SFLOAT
+      Case #VK_FORMAT_R32G32B32A32_SFLOAT : width=32 : code=#ANVIL_VK_CODE_SFLOAT
+      Default : ProcedureReturn 0
+    EndSelect
+    If component<0 Or component>=count : ProcedureReturn 0 : EndIf
+    If position<0 : position=width*component : EndIf
+    ProcedureReturn width | (position<<8) | (code<<16)
+  EndProcedure
+CompilerEndIf
 
-Procedure.i avkTiledColorTarget(format.i)
-  ProcedureReturn Bool(avkTiledColorTexelBytes(format) And avkRasterColor(format)=0)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkTiledColorTarget(format.i)
+    ProcedureReturn Bool(avkTiledColorTexelBytes(format) And avkRasterColor(format)=0)
+  EndProcedure
+CompilerEndIf
 
-; A shader's color leaves for the tile buffer blue first, the order of the
-; display's texels, and the tile store exchanges the two where the image
-; needs it. The store cannot do that for a format without a blue byte in
-; the same place, so the shaders of a pass with one of these write red first
-; into every target of it.
-Procedure.i avkRedFirstTarget(format.i)
-  Select format
-    Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R5G6B5_UNORM_PACK16,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
-      ProcedureReturn 1
-  EndSelect
-  ProcedureReturn 0
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; A shader's color leaves for the tile buffer blue first, the order of the
+  ; display's texels, and the tile store exchanges the two where the image
+  ; needs it. The store cannot do that for a format without a blue byte in
+  ; the same place, so the shaders of a pass with one of these write red first
+  ; into every target of it.
+  Procedure.i avkRedFirstTarget(format.i)
+    Select format
+      Case #VK_FORMAT_R8_UNORM,#VK_FORMAT_R8G8_UNORM,#VK_FORMAT_R5G6B5_UNORM_PACK16,#VK_FORMAT_A2B10G10R10_UNORM_PACK32,#VK_FORMAT_R16_SFLOAT,#VK_FORMAT_R16G16_SFLOAT,#VK_FORMAT_R16G16B16A16_SFLOAT
+        ProcedureReturn 1
+    EndSelect
+    ProcedureReturn 0
+  EndProcedure
 
-; Colors of 32-bit floats. Shaders write them as they are, red first, and
-; neither the blender nor a resolving tile store takes them.
-Procedure.i avkFloat32Target(format.i)
-  ProcedureReturn Bool(format=#VK_FORMAT_R32_SFLOAT Or format=#VK_FORMAT_R32G32_SFLOAT Or format=#VK_FORMAT_R32G32B32A32_SFLOAT)
-EndProcedure
+  ; Colors of 32-bit floats. Shaders write them as they are, red first, and
+  ; neither the blender nor a resolving tile store takes them.
+  Procedure.i avkFloat32Target(format.i)
+    ProcedureReturn Bool(format=#VK_FORMAT_R32_SFLOAT Or format=#VK_FORMAT_R32G32_SFLOAT Or format=#VK_FORMAT_R32G32B32A32_SFLOAT)
+  EndProcedure
 
-; Vulkan 1.0 requires blits into every one of these but the signed
-; normalized formats.
-Procedure.i avkTiledBlitDestination(format.i)
-  Define field.i=avkTiledColorField(format,0)
-  ProcedureReturn Bool(field And (field>>16)<>#ANVIL_VK_CODE_SNORM)
-EndProcedure
+  ; Vulkan 1.0 requires blits into every one of these but the signed
+  ; normalized formats.
+  Procedure.i avkTiledBlitDestination(format.i)
+    Define field.i=avkTiledColorField(format,0)
+    ProcedureReturn Bool(field And (field>>16)<>#ANVIL_VK_CODE_SNORM)
+  EndProcedure
 
-; The texture unit returns these formats unfiltered.
-Procedure.i avkUnfilteredFormat(format.i)
-  Select format
-    Case #VK_FORMAT_R32_SFLOAT,#VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT,#VK_FORMAT_D16_UNORM : ProcedureReturn 1
-  EndSelect
-  ProcedureReturn 0
-EndProcedure
+  ; The texture unit returns these formats unfiltered.
+  Procedure.i avkUnfilteredFormat(format.i)
+    Select format
+      Case #VK_FORMAT_R32_SFLOAT,#VK_FORMAT_R32G32_SFLOAT,#VK_FORMAT_R32G32B32A32_SFLOAT,#VK_FORMAT_D16_UNORM : ProcedureReturn 1
+    EndSelect
+    ProcedureReturn 0
+  EndProcedure
 
-; Zero means the format uses its regular image transfer path.
-Procedure.i avkTiledTransferBytes(format.i)
-  If avkRasterColor(format) : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkTiledColorTexelBytes(format) | avkEtc2BlockBytes(format)
-EndProcedure
+  ; Zero means the format uses its regular image transfer path.
+  Procedure.i avkTiledTransferBytes(format.i)
+    If avkRasterColor(format) : ProcedureReturn 0 : EndIf
+    ProcedureReturn avkTiledColorTexelBytes(format) | avkEtc2BlockBytes(format)
+  EndProcedure
 
-Procedure.i avkPackedDepthFormat(format.i)
-  ProcedureReturn Bool(format=#VK_FORMAT_D24_UNORM_S8_UINT Or format=#VK_FORMAT_X8_D24_UNORM_PACK32)
-EndProcedure
+  Procedure.i avkPackedDepthFormat(format.i)
+    ProcedureReturn Bool(format=#VK_FORMAT_D24_UNORM_S8_UINT Or format=#VK_FORMAT_X8_D24_UNORM_PACK32)
+  EndProcedure
+CompilerEndIf
 
 Structure AnvilVkBackendDepthTarget Align #PB_Structure_AlignC
   base.i
@@ -990,35 +1004,8 @@ Declare avkBackendRenderAreaGranularity(*out.VkExtent2D)
 ; sampled-image instruction. Zero means no sampling path is implemented.
 Declare.i avkBackendSampledMaxDimension2D(tiling.i)
 Declare.i avkBackendImagePlan(width.i, height.i, format.i, tiling.i, usage.i, *plan.AnvilVkBackendImagePlan)
-Declare.i avkBackendImageCopyValidate(*copy.AnvilVkBackendImageCopy)
-Declare.i avkBackendImageCopyBatchReady()
-Declare.i avkBackendSubmitImageCopy(*copy.AnvilVkBackendImageCopy)
-Declare.i avkBackendTiledImageCopyValidate(*copy.AnvilVkBackendTiledImageCopy)
-Declare.i avkBackendSubmitTiledImageCopy(*copy.AnvilVkBackendTiledImageCopy)
-Declare.i avkBackendTiledRectCopyValidate(*copy.AnvilVkBackendTiledRectCopy)
-Declare.i avkBackendSubmitTiledRectCopy(*copy.AnvilVkBackendTiledRectCopy)
-Declare.i avkBackendTiledEdgeTailCopyValidate(*copy.AnvilVkBackendTiledRectCopy)
-Declare.i avkBackendSubmitTiledEdgeTailCopy(*copy.AnvilVkBackendTiledRectCopy)
-Declare.i avkBackendTiledMicroCopyValidate(*copy.AnvilVkBackendTiledRectCopy)
-Declare.i avkBackendSubmitTiledMicroCopy(*copy.AnvilVkBackendTiledRectCopy)
-Declare.i avkBackendLinearTiledRectCopyValidate(*copy.AnvilVkBackendLinearTiledRectCopy)
-Declare.i avkBackendSubmitLinearTiledRectCopy(*copy.AnvilVkBackendLinearTiledRectCopy)
-Declare.i avkBackendLinearTiledMicroCopyValidate(*copy.AnvilVkBackendLinearTiledRectCopy)
-Declare.i avkBackendSubmitLinearTiledMicroCopy(*copy.AnvilVkBackendLinearTiledRectCopy)
-Declare.i avkBackendLinearTiledGridCopyValidate(*copy.AnvilVkBackendLinearTiledRectCopy)
-Declare.i avkBackendSubmitLinearTiledGridCopy(*copy.AnvilVkBackendLinearTiledRectCopy)
-Declare.i avkBackendTiledReadbackValidate(*copy.AnvilVkBackendTiledReadback)
-Declare.i avkBackendSubmitTiledReadback(*copy.AnvilVkBackendTiledReadback)
-Declare.i avkBackendTiledMicroReadbackValidate(*copy.AnvilVkBackendTiledReadback)
-Declare.i avkBackendSubmitTiledMicroReadback(*copy.AnvilVkBackendTiledReadback)
 Declare.i avkBackendSubmitBufferCopy(source.i, destination.i, bytes.i)
-Declare.i avkBackendSubmitBufferCopyRows(source.i, sourcePitch.i, destination.i, destinationPitch.i, rowBytes.i, rows.i)
 Declare.i avkBackendSubmitBufferFill(destination.i, bytes.i, data.i)
-Declare.i avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
-Declare.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
-Declare.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
-Declare.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
-Declare.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
 Declare.i avkBackendPoll()
 Declare.i avkBackendLastNativeError()
 Declare.i avkBackendTicksUs()
@@ -1222,18 +1209,41 @@ Declare.i avkBackendGpuLeaseQuarantine(owner.i)
 Declare.i avkBackendGpuLeaseState()
 Declare.i avkBackendGpuLeaseRequired()
 
-; The graphics half of the seam. A backend with no #ANVIL_VK_CAP_DRAW bit
-; still defines all four: they answer "not on this backend" rather than
-; being absent, so a build that reaches one links and refuses instead of
-; failing to resolve a symbol at the worst possible moment.
-Declare.i avkBackendPipelineBytes()
-Declare.i avkBackendPipelineBuild(*build.AnvilVkBackendPipelineBuildInfo)
 Declare avkBackendPipelineRelease(pipe.i)
-Declare.i avkBackendDrawSupported(base.i, bytes.i, w.i, h.i, pitch.i)
-Declare.i avkTargetSupported(base.i,bytes.i,w.i,h.i,pitch.i,format.i,draw.i)
-; The payload is AnvilVkBackendDraw on the legacy single-draw capability and
-; AnvilVkBackendDrawList when #ANVIL_VK_CAP_DRAW_LIST is advertised.
-Declare.i avkBackendSubmitDraw(*payload)
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Declare.i avkTargetSupported(base.i,bytes.i,w.i,h.i,pitch.i,format.i,draw.i)
+  Declare.i avkBackendImageCopyValidate(*copy.AnvilVkBackendImageCopy)
+  Declare.i avkBackendImageCopyBatchReady()
+  Declare.i avkBackendSubmitImageCopy(*copy.AnvilVkBackendImageCopy)
+  Declare.i avkBackendTiledImageCopyValidate(*copy.AnvilVkBackendTiledImageCopy)
+  Declare.i avkBackendSubmitTiledImageCopy(*copy.AnvilVkBackendTiledImageCopy)
+  Declare.i avkBackendTiledRectCopyValidate(*copy.AnvilVkBackendTiledRectCopy)
+  Declare.i avkBackendSubmitTiledRectCopy(*copy.AnvilVkBackendTiledRectCopy)
+  Declare.i avkBackendTiledEdgeTailCopyValidate(*copy.AnvilVkBackendTiledRectCopy)
+  Declare.i avkBackendSubmitTiledEdgeTailCopy(*copy.AnvilVkBackendTiledRectCopy)
+  Declare.i avkBackendTiledMicroCopyValidate(*copy.AnvilVkBackendTiledRectCopy)
+  Declare.i avkBackendSubmitTiledMicroCopy(*copy.AnvilVkBackendTiledRectCopy)
+  Declare.i avkBackendLinearTiledRectCopyValidate(*copy.AnvilVkBackendLinearTiledRectCopy)
+  Declare.i avkBackendSubmitLinearTiledRectCopy(*copy.AnvilVkBackendLinearTiledRectCopy)
+  Declare.i avkBackendLinearTiledMicroCopyValidate(*copy.AnvilVkBackendLinearTiledRectCopy)
+  Declare.i avkBackendSubmitLinearTiledMicroCopy(*copy.AnvilVkBackendLinearTiledRectCopy)
+  Declare.i avkBackendLinearTiledGridCopyValidate(*copy.AnvilVkBackendLinearTiledRectCopy)
+  Declare.i avkBackendSubmitLinearTiledGridCopy(*copy.AnvilVkBackendLinearTiledRectCopy)
+  Declare.i avkBackendTiledReadbackValidate(*copy.AnvilVkBackendTiledReadback)
+  Declare.i avkBackendSubmitTiledReadback(*copy.AnvilVkBackendTiledReadback)
+  Declare.i avkBackendTiledMicroReadbackValidate(*copy.AnvilVkBackendTiledReadback)
+  Declare.i avkBackendSubmitTiledMicroReadback(*copy.AnvilVkBackendTiledReadback)
+  Declare.i avkBackendSubmitBufferCopyRows(source.i, sourcePitch.i, destination.i, destinationPitch.i, rowBytes.i, rows.i)
+  Declare.i avkBackendClearSupported(base.i, bytes.i, w.i, h.i, pitch.i)
+  Declare.i avkBackendSubmitClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i)
+  Declare.i avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
+  Declare.i avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
+  Declare.i avkBackendSubmitTargetClear(base.i, bytes.i, w.i, h.i, pitch.i, bgra.i, loadColor.i, *target.AnvilVkBackendTargetLayout)
+  Declare.i avkBackendPipelineBytes()
+  Declare.i avkBackendPipelineBuild(*build.AnvilVkBackendPipelineBuildInfo)
+  Declare.i avkBackendDrawSupported(base.i, bytes.i, w.i, h.i, pitch.i)
+  Declare.i avkBackendSubmitDraw(*payload)
+CompilerEndIf
 
 ; EVERY SLOT TABLE IS ONE ELEMENT LONGER THAN ITS MAXIMUM. Slot 0 means
 ; "no object", so live slots run 1..MAX and a table dimensioned to MAX
@@ -1328,13 +1338,15 @@ Procedure.i AnvilVkFaultCount()
   ProcedureReturn avkFaultCount
 EndProcedure
 
-; Copy word-aligned Vulkan state made up entirely of 32-bit words.
-Procedure avkCopyStateWords(source.i,destination.i,bytes.i)
-  Define offset.i
-  For offset=0 To bytes-4 Step 4
-    PokeL(destination+offset,PeekL(source+offset))
-  Next
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; Copy word-aligned Vulkan state made up entirely of 32-bit words.
+  Procedure avkCopyStateWords(source.i,destination.i,bytes.i)
+    Define offset.i
+    For offset=0 To bytes-4 Step 4
+      PokeL(destination+offset,PeekL(source+offset))
+    Next
+  EndProcedure
+CompilerEndIf
 
 Procedure.i avkApiNameEquals(*actual, expected.i, maxBytes.i)
   Define n.i
@@ -1389,34 +1401,38 @@ Procedure.i avkTokenShape(h.i, kind.i, cap.i)
   ProcedureReturn s
 EndProcedure
 
-; Read a uint32_t member without the sign of PeekL's signed 32-bit load
-; leaking into a 64-bit comparison. VK_QUEUE_FAMILY_IGNORED is $FFFFFFFF
-; and must compare equal to the constant of the same name.
-Procedure.i avkPackedUfloat(format.i)
-  ProcedureReturn Bool(format=#VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 Or format=#VK_FORMAT_B10G11R11_UFLOAT_PACK32)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; Read a uint32_t member without the sign of PeekL's signed 32-bit load
+  ; leaking into a 64-bit comparison. VK_QUEUE_FAMILY_IGNORED is $FFFFFFFF
+  ; and must compare equal to the constant of the same name.
+  Procedure.i avkPackedUfloat(format.i)
+    ProcedureReturn Bool(format=#VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 Or format=#VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+  EndProcedure
 
-Procedure.i avkRgba8Integer(format.i)
-  Select format
-    Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32
-      ProcedureReturn 1
-  EndSelect
-  ProcedureReturn 0
-EndProcedure
+  Procedure.i avkRgba8Integer(format.i)
+    Select format
+      Case #VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+        ProcedureReturn 1
+    EndSelect
+    ProcedureReturn 0
+  EndProcedure
 
-Procedure.i avkR32Integer(format.i)
-  ProcedureReturn Bool(format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT)
-EndProcedure
+  Procedure.i avkR32Integer(format.i)
+    ProcedureReturn Bool(format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT)
+  EndProcedure
+CompilerEndIf
 
-Procedure.i avkIntegerColorClass(format.i)
-  Select format
-    Case #VK_FORMAT_R32_SINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32
-      ProcedureReturn #VK_FORMAT_R32_SINT
-    Case #VK_FORMAT_R32_UINT,#VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32
-      ProcedureReturn #VK_FORMAT_R32_UINT
-  EndSelect
-  ProcedureReturn 0
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkIntegerColorClass(format.i)
+    Select format
+      Case #VK_FORMAT_R32_SINT,#VK_FORMAT_R8G8B8A8_SINT,#VK_FORMAT_A8B8G8R8_SINT_PACK32
+        ProcedureReturn #VK_FORMAT_R32_SINT
+      Case #VK_FORMAT_R32_UINT,#VK_FORMAT_R8G8B8A8_UINT,#VK_FORMAT_A8B8G8R8_UINT_PACK32
+        ProcedureReturn #VK_FORMAT_R32_UINT
+    EndSelect
+    ProcedureReturn 0
+  EndProcedure
+CompilerEndIf
 
 ; The structure of a type in the chain behind *s, or 0. Structures nobody here knows
 ; are passed over, as Vulkan asks.
@@ -1425,42 +1441,40 @@ Procedure.i avkNext(*s, type.i)
   While *n : If (PeekL(*n) & $FFFFFFFF) = type : ProcedureReturn *n : EndIf : *n = PeekI(*n + 8) : Wend
   ProcedureReturn 0
 EndProcedure
-; Structures in a chain are refused only on the older path, which knows none.
-Procedure.i avkStrictChains()
-  ProcedureReturn Bool((avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_GRAPHICS) = 0)
-EndProcedure
 Procedure.i avkU32(*p)
   ProcedureReturn PeekL(*p) & $FFFFFFFF
 EndProcedure
 
-; A binary32 bit pattern as a whole number, or -1 when it is not one.
-;
-; VkViewport's four fields are floats and this slice renders at whole
-; pixel viewports, so a viewport of 799.5 has to be refused rather than
-; rounded - the emitted coordinate shader would scale by a number the
-; caller did not ask for and the triangle would land half a pixel out.
-; Done on the BIT PATTERN for the same reason avkUnorm8FromF32Bits is:
-; the portable layer must not need a live floating-point unit.
-Procedure.i avkIntFromF32Bits(bits.i)
-  Define exp.i
-  Define man.i
-  Define e.i
-  Define shift.i
-  bits = bits & $FFFFFFFF
-  If bits = 0 : ProcedureReturn 0 : EndIf
-  If (bits >> 31) <> 0 : ProcedureReturn -1 : EndIf
-  exp = (bits >> 23) & $FF
-  man = bits & $7FFFFF
-  If exp = 0 : ProcedureReturn -1 : EndIf                 ; subnormal
-  If exp = $FF : ProcedureReturn -1 : EndIf               ; infinity or NaN
-  e = exp - 127
-  If e < 0 : ProcedureReturn -1 : EndIf                   ; below one
-  If e > 15 : ProcedureReturn -1 : EndIf                  ; above 65535
-  man = $800000 | man
-  shift = 23 - e
-  If (man & ((1 << shift) - 1)) <> 0 : ProcedureReturn -1 : EndIf
-  ProcedureReturn man >> shift
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; A binary32 bit pattern as a whole number, or -1 when it is not one.
+  ;
+  ; VkViewport's four fields are floats and this slice renders at whole
+  ; pixel viewports, so a viewport of 799.5 has to be refused rather than
+  ; rounded - the emitted coordinate shader would scale by a number the
+  ; caller did not ask for and the triangle would land half a pixel out.
+  ; Done on the BIT PATTERN for the same reason avkUnorm8FromF32Bits is:
+  ; the portable layer must not need a live floating-point unit.
+  Procedure.i avkIntFromF32Bits(bits.i)
+    Define exp.i
+    Define man.i
+    Define e.i
+    Define shift.i
+    bits = bits & $FFFFFFFF
+    If bits = 0 : ProcedureReturn 0 : EndIf
+    If (bits >> 31) <> 0 : ProcedureReturn -1 : EndIf
+    exp = (bits >> 23) & $FF
+    man = bits & $7FFFFF
+    If exp = 0 : ProcedureReturn -1 : EndIf                 ; subnormal
+    If exp = $FF : ProcedureReturn -1 : EndIf               ; infinity or NaN
+    e = exp - 127
+    If e < 0 : ProcedureReturn -1 : EndIf                   ; below one
+    If e > 15 : ProcedureReturn -1 : EndIf                  ; above 65535
+    man = $800000 | man
+    shift = 23 - e
+    If (man & ((1 << shift) - 1)) <> 0 : ProcedureReturn -1 : EndIf
+    ProcedureReturn man >> shift
+  EndProcedure
+CompilerEndIf
 
 Procedure.i avkInstSlot(h.i)
   Define s.i
@@ -1558,13 +1572,15 @@ Procedure.i AnvilVkBackendIsGpu()
   ProcedureReturn 0
 EndProcedure
 
-; 1 when the linked backend executes a graphics pipeline. A backend that
-; only clears answers 0 here and vkCreateGraphicsPipelines refuses.
-Procedure.i avkPackedDepthUsage(tiling.i,usage.i)
-  Define flags.i=#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-  If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER : flags=flags | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT : EndIf
-  ProcedureReturn Bool(tiling=#VK_IMAGE_TILING_OPTIMAL And usage<>0 And (usage & (~flags))=0)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; 1 when the linked backend executes a graphics pipeline. A backend that
+  ; only clears answers 0 here and vkCreateGraphicsPipelines refuses.
+  Procedure.i avkPackedDepthUsage(tiling.i,usage.i)
+    Define flags.i=#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+    If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER : flags=flags | #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT : EndIf
+    ProcedureReturn Bool(tiling=#VK_IMAGE_TILING_OPTIMAL And usage<>0 And (usage & (~flags))=0)
+  EndProcedure
+CompilerEndIf
 
 Procedure.i AnvilVkBackendCanDraw()
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0
@@ -1573,15 +1589,17 @@ Procedure.i AnvilVkBackendCanDraw()
   ProcedureReturn 0
 EndProcedure
 
-; Blend is useful only together with a graphics draw path. Require DRAW
-; and at least one exact alpha equation, so a malformed capability word cannot
-; advertise a format feature no queue can execute.
-Procedure.i AnvilVkBackendCanBlendSourceOver()
-  If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE)) <> 0
-    ProcedureReturn 1
-  EndIf
-  ProcedureReturn 0
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; Blend is useful only together with a graphics draw path. Require DRAW
+  ; and at least one exact alpha equation, so a malformed capability word cannot
+  ; advertise a format feature no queue can execute.
+  Procedure.i AnvilVkBackendCanBlendSourceOver()
+    If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) <> 0 And (avkBackendCaps() & (#ANVIL_VK_CAP_BLEND_SRC_OVER | #ANVIL_VK_CAP_BLEND_ALPHA_ONE)) <> 0
+      ProcedureReturn 1
+    EndIf
+    ProcedureReturn 0
+  EndProcedure
+CompilerEndIf
 
 Procedure.i AnvilVkBackendName()
   ProcedureReturn avkBackendName()

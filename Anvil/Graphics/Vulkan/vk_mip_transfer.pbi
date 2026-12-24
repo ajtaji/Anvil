@@ -3,6 +3,8 @@
 ; Mip transfers share the queue and memory ownership of other transfer jobs.
 ; The core records coordinates and refs, and the backend interprets tiling.
 
+CompilerIf #ANVIL_VK_GENERAL = 0
+
 Procedure.i avkMipTransferLayer(*sub.VkImageSubresourceLayers,*pos.VkOffset3D,*size.VkExtent3D,img.i)
   Define layer.i=avkU32(@*sub\baseArrayLayer),count.i=avkU32(@*sub\layerCount),level.i=avkU32(@*sub\mipLevel)
   If level>=avkImgLevels[img] Or layer>=avkImgLayers[img] Or count<1 Or count>avkImgLayers[img]-layer : ProcedureReturn 0 : EndIf
@@ -216,3 +218,5 @@ Procedure avkRecordMipClearRanges(c.i,image.i,img.i,layout.i,*pattern,count.i,*r
     Next
   Next
 EndProcedure
+
+CompilerEndIf

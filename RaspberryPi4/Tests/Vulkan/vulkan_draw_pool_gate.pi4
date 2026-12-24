@@ -5,6 +5,7 @@
 ; primitives directly because vkCmdDraw is intentionally not wired to them
 ; until the pipeline/list submission tranche lands.
 
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 
@@ -14,7 +15,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 
 Global vdpChecks.i = 0
 Global vdpFails.i = 0
-Global Dim vdpSeen.a[#ANVIL_VK_MAX_RECORDED_DRAWS + 1]
+Global Dim vdpSeen.a[#ANVIL_VK_OLDER_DRAWS + 1]
 
 Procedure Vdp(ok.i)
   PokeN(#VDP_ROWS + (vdpChecks * 8), ok)
@@ -41,22 +42,22 @@ Procedure.i VdpFreeChainExact()
   Define n.i
   Define k.i
   k = 0
-  While k <= #ANVIL_VK_MAX_RECORDED_DRAWS
+  While k <= #ANVIL_VK_OLDER_DRAWS
     vdpSeen[k] = 0
     k = k + 1
   Wend
   s = avkRecordedDrawFreeHead
   n = 0
   While s <> 0
-    If s < 1 Or s > #ANVIL_VK_MAX_RECORDED_DRAWS : ProcedureReturn 0 : EndIf
+    If s < 1 Or s > #ANVIL_VK_OLDER_DRAWS : ProcedureReturn 0 : EndIf
     If vdpSeen[s] <> 0 : ProcedureReturn 0 : EndIf
     vdpSeen[s] = 1
     n = n + 1
-    If n > #ANVIL_VK_MAX_RECORDED_DRAWS : ProcedureReturn 0 : EndIf
+    If n > #ANVIL_VK_OLDER_DRAWS : ProcedureReturn 0 : EndIf
     s = avkRecordedDraw[s]\next
   Wend
   If n <> avkRecordedDrawFreeCount : ProcedureReturn 0 : EndIf
-  ProcedureReturn Bool(n = #ANVIL_VK_MAX_RECORDED_DRAWS)
+  ProcedureReturn Bool(n = #ANVIL_VK_OLDER_DRAWS)
 EndProcedure
 
 Procedure.i Main()
@@ -95,11 +96,11 @@ Procedure.i Main()
   avkRecordedDrawPoolInit()
   Vdp(avkRecordedDrawPoolReady = 1)
   Vdp(avkRecordedDrawFreeHead = 1)
-  Vdp(avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS)
+  Vdp(avkRecordedDrawFreeCount = #ANVIL_VK_OLDER_DRAWS)
   Vdp(avkRecordedDraw[1]\next = 2)
-  Vdp(avkRecordedDraw[#ANVIL_VK_MAX_RECORDED_DRAWS]\next = 0)
+  Vdp(avkRecordedDraw[#ANVIL_VK_OLDER_DRAWS]\next = 0)
   avkRecordedDrawPoolInit()
-  Vdp(avkRecordedDrawFreeHead = 1 And avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS)
+  Vdp(avkRecordedDrawFreeHead = 1 And avkRecordedDrawFreeCount = #ANVIL_VK_OLDER_DRAWS)
 
   ; Real command-buffer lifecycle owners, over the state-only backend.
   AnvilVkTestBackendHeap($07000000, $00100000)
@@ -157,18 +158,18 @@ Procedure.i Main()
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
   cA = avkCmdSlot(cmdA)
   i = 0
-  While i < #ANVIL_VK_MAX_RECORDED_DRAWS/2
+  While i < #ANVIL_VK_OLDER_DRAWS/2
     slot = avkRecordedDrawAppend(cA, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0)
     If slot <= 0 : vdpFails = vdpFails + 1 : Break : EndIf
     i = i + 1
   Wend
   i = 0
-  While i < #ANVIL_VK_MAX_RECORDED_DRAWS/2
+  While i < #ANVIL_VK_OLDER_DRAWS/2
     slot = avkRecordedDrawAppend(cB, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0)
     If slot <= 0 : vdpFails = vdpFails + 1 : Break : EndIf
     i = i + 1
   Wend
-  Vdp(avkCbDrawCount[cA] = #ANVIL_VK_MAX_RECORDED_DRAWS/2 And avkCbDrawCount[cB] = #ANVIL_VK_MAX_RECORDED_DRAWS/2)
+  Vdp(avkCbDrawCount[cA] = #ANVIL_VK_OLDER_DRAWS/2 And avkCbDrawCount[cB] = #ANVIL_VK_OLDER_DRAWS/2)
   Vdp(avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
   beforeCbCount = avkCbDrawCount[cA]
   Vdp(avkRecordedDrawAppend(cA, 0, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = -1)
@@ -176,7 +177,7 @@ Procedure.i Main()
   Vdp(avkRecordedDrawAppend(cA, 0, 0, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = 0)
   Vdp(avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
   Vdp(AnvilVkCommandBufferReset(cmdA, 0) = #VK_SUCCESS)
-  Vdp(avkRecordedDrawFreeCount = #ANVIL_VK_MAX_RECORDED_DRAWS/2 And avkCbDrawCount[cB] = #ANVIL_VK_MAX_RECORDED_DRAWS/2)
+  Vdp(avkRecordedDrawFreeCount = #ANVIL_VK_OLDER_DRAWS/2 And avkCbDrawCount[cB] = #ANVIL_VK_OLDER_DRAWS/2)
   Vdp(AnvilVkCommandBufferFree(device, pool, cmdB) = #VK_SUCCESS)
   Vdp(VdpFreeChainExact())
 
@@ -184,17 +185,17 @@ Procedure.i Main()
   Vdp(AnvilVkCommandBufferBegin(cmdA, 0) = #VK_SUCCESS)
   cA = avkCmdSlot(cmdA)
   i = 0
-  While i < #ANVIL_VK_MAX_RECORDED_DRAWS
+  While i < #ANVIL_VK_OLDER_DRAWS
     slot = avkRecordedDrawAppend(cA, i, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0)
     If slot <= 0 : vdpFails = vdpFails + 1 : Break : EndIf
     i = i + 1
   Wend
-  Vdp(i = #ANVIL_VK_MAX_RECORDED_DRAWS)
-  Vdp(avkCbDrawCount[cA] = #ANVIL_VK_MAX_RECORDED_DRAWS)
+  Vdp(i = #ANVIL_VK_OLDER_DRAWS)
+  Vdp(avkCbDrawCount[cA] = #ANVIL_VK_OLDER_DRAWS)
   Vdp(avkRecordedDrawFreeHead = 0 And avkRecordedDrawFreeCount = 0)
   beforeCbHead = avkCbDrawHead[cA] : beforeCbTail = avkCbDrawTail[cA]
-  Vdp(avkRecordedDrawAppend(cA, #ANVIL_VK_MAX_RECORDED_DRAWS, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = -1)
-  Vdp(avkCbDrawHead[cA] = beforeCbHead And avkCbDrawTail[cA] = beforeCbTail And avkCbDrawCount[cA] = #ANVIL_VK_MAX_RECORDED_DRAWS)
+  Vdp(avkRecordedDrawAppend(cA, #ANVIL_VK_OLDER_DRAWS, 3, 0, 0, 64, 64, 0, 0, 64, 64, 0, 0, 0, 1, 0, 0, 0, 0) = -1)
+  Vdp(avkCbDrawHead[cA] = beforeCbHead And avkCbDrawTail[cA] = beforeCbTail And avkCbDrawCount[cA] = #ANVIL_VK_OLDER_DRAWS)
   Vdp(AnvilVkCommandBufferReset(cmdA, #VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT) = #VK_SUCCESS)
   Vdp(VdpFreeChainExact())
 

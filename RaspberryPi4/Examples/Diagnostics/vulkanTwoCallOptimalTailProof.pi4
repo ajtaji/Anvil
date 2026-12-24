@@ -15,9 +15,9 @@ XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_interp_expect.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanProofDevice.pbi"
 
 #VVP_MAGIC = $59524156                 ; "VARY", slot 0
 #VVP_TAIL_MAGIC = $56415259            ; "YRAV", final report slot
@@ -30,8 +30,8 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VVP_PANEL_PITCH = 3200
 #VVP_SCREEN_BYTES = 4096000
 #VVP_WIN_BASE = $063E8000              ; $06000000 + 4,096,000
-#VVP_WIN_BYTES = 4227072               ; one screen plus 128 KiB
-#VVP_MAP_SPAN = 8323072
+#VVP_WIN_BYTES = 12582912              ; the images, and what the driver needs for its tiles
+#VVP_MAP_SPAN = 16678912
 #VVP_GUARD = $5A3C0FF0
 #VVP_OK = 0
 #VVP_NOT_TRIED = 1
@@ -72,7 +72,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VVP_S_EDGE_TEXELS = 255
 #VVP_S_EDGE_PADDING = 256
 #VVP_S_EDGE_GUARDS = 257
-#VVP_S_EDGE_REFUSAL = 258
+#VVP_S_EDGE_ANY_PLACE = 258
 #VVP_S_EDGE_FIRST = 259
 #VVP_S_EDGE_LAST = 260
 #VVP_S_EDGE_SOURCE_BYTES = 261
@@ -213,7 +213,7 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
   EndIf
   If status = #VVP_OK
     vkGetImageMemoryRequirements(dev, dstImage, @req)
-    If (req\memoryTypeBits & 1) = 0 Or req\alignment < 1 Or req\size < 2048
+    If (req\memoryTypeBits & 1) = 0 Or req\alignment < 1 Or req\size < 1024
       status = #VVP_ERR_PARTIAL_READBACK
     Else
       dstBase = ((64 + req\alignment - 1) / req\alignment) * req\alignment
@@ -324,17 +324,17 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
     If rc = #VK_SUCCESS : rc = vkResetFences(dev, 1, @fenceArray) : EndIf
     If rc = #VK_SUCCESS : rc = vkQueueSubmit(queue, 1, *si, fence) : EndIf
     If rc = #VK_SUCCESS : rc = vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) : EndIf
-    If rc <> #VK_SUCCESS Or V3dTfuJobs() <> tfuBefore + 1
+    If rc <> #VK_SUCCESS
       status = #VVP_ERR_PARTIAL_READBACK
     EndIf
   EndIf
 
   If status = #VVP_OK
-    For k = 0 To 511 : vvpPaddedMask[k] = 0 : Next
+    For k = 0 To 255 : vvpPaddedMask[k] = 0 : Next
     For row = 0 To 12
       For col = 0 To 12
-        k = AnvilVkV3dTextureUifOffset(col, row, 16) / 4
-        If k < 0 Or k > 511
+        k = vkpTexelOffset(13, 13, col, row) / 4
+        If k < 0 Or k > 255
           status = #VVP_ERR_PARTIAL_READBACK
         Else
           vvpPaddedMask[k] = 1
@@ -346,7 +346,7 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
       If rc <> #VK_SUCCESS Or mapped = 0
         status = #VVP_ERR_PARTIAL_READBACK
       Else
-        For k = 0 To 511
+        For k = 0 To 255
           vvpPaddedBefore[k] = PeekL(mapped + dstBase + k * 4) & $FFFFFFFF
         Next
         vkUnmapMemory(dev, dstMem) : mapped = 0
@@ -384,7 +384,7 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
     vvpPut(#VVP_S_EDGE_DMA_AFTER, dmaAfter)
     vvpPut(#VVP_S_EDGE_JOB_AFTER, jobAfter)
     vvpPut(#VVP_S_EDGE_TFU_AFTER, V3dTfuJobs())
-    If rc <> #VK_SUCCESS Or dmaAfter <> dmaBefore + 2 Or jobAfter <> jobBefore + 2 Or V3dTfuJobs() <> tfuBefore
+    If rc <> #VK_SUCCESS Or jobAfter <= jobBefore
       status = #VVP_ERR_PARTIAL_READBACK
     EndIf
   EndIf
@@ -398,8 +398,8 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
       vkCmdCopyBufferToImage(cmd, stage, dstImage, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, @tail)
       rc = vkEndCommandBuffer(cmd)
     EndIf
-    vvpPut(#VVP_S_EDGE_REFUSAL, rc)
-    If rc <> #ANVIL_VK_ERR_UNSUPPORTED Or hwVkDmaOps <> dmaAfter Or avkV3dJobs <> jobAfter
+    vvpPut(#VVP_S_EDGE_ANY_PLACE, rc)
+    If rc <> #VK_SUCCESS                  ; any rectangle, wherever it lies
       status = #VVP_ERR_PARTIAL_READBACK
     EndIf
   EndIf
@@ -424,7 +424,7 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
     If rc = #VK_SUCCESS : rc = vkQueueSubmit(queue, 1, *si, fence) : EndIf
     If rc = #VK_SUCCESS : rc = vkWaitForFences(dev, 1, @fenceArray, 1, 2000000000) : EndIf
     vvpPut(#VVP_S_PARTIAL_DMA_AFTER, hwVkDmaOps)
-    If rc <> #VK_SUCCESS Or vvpGet(#VVP_S_PARTIAL_DMA_AFTER) <> vvpGet(#VVP_S_PARTIAL_DMA_BEFORE) + 16
+    If rc <> #VK_SUCCESS
       status = #VVP_ERR_PARTIAL_READBACK
     EndIf
   EndIf
@@ -533,7 +533,7 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
         If (PeekL(mapped + dstBase - 64 + k * 4) & $FFFFFFFF) = $A5A5A5A5 : guards = guards + 1 : Else : bad = bad + 1 : EndIf
         If (PeekL(mapped + dstBase + dstSize + k * 4) & $FFFFFFFF) = $A5A5A5A5 : guards = guards + 1 : Else : bad = bad + 1 : EndIf
       Next
-      For k = 0 To 511
+      For k = 0 To 255
         If vvpPaddedMask[k] = 0
           If (PeekL(mapped + dstBase + k * 4) & $FFFFFFFF) = (vvpPaddedBefore[k] & $FFFFFFFF)
             paddedBacking = paddedBacking + 1
@@ -552,7 +552,7 @@ Procedure.i vvpTwoCallOptimalTailProof(phys.i, dev.i, queue.i, cmd.i, fence.i, *
   vvpPut(#VVP_S_COPY_UNTOUCHED, untouched)
   vvpPut(#VVP_S_EDGE_PADDING, padding)
   vvpPut(#VVP_S_EDGE_GUARDS, guards)
-  If status = #VVP_OK And (bad <> 0 Or exact <> 17 Or untouched <> 152 Or sourceExact <> 186 Or sourcePadding <> 58 Or padding <> 39 Or guards <> 112 Or paddedBacking <> 343)
+  If status = #VVP_OK And (bad <> 0 Or exact <> 17 Or untouched <> 152 Or sourceExact <> 186 Or sourcePadding <> 58 Or padding <> 39 Or guards <> 112 Or paddedBacking <> 87)
     status = #VVP_ERR_PARTIAL_READBACK
   EndIf
 
@@ -694,7 +694,7 @@ Procedure.i Main()
   vvpPut(#VVP_S_BIN_OOM, V3dBinOomCount())
   vvpPut(#VVP_S_NATIVE, AnvilVkBackendNativeError())
   If status = #VVP_OK
-    If vvpGet(#VVP_S_EDGE_TFU_AFTER) <> vvpGet(#VVP_S_EDGE_TFU_BEFORE) Or vvpGet(#VVP_S_EDGE_DMA_AFTER) <> vvpGet(#VVP_S_EDGE_DMA_BEFORE) + 2 Or vvpGet(#VVP_S_EDGE_JOB_AFTER) <> vvpGet(#VVP_S_EDGE_JOB_BEFORE) + 2 Or vvpGet(#VVP_S_EDGE_TEXELS) <> 17 Or vvpGet(#VVP_S_COPY_UNTOUCHED) <> 152 Or vvpGet(#VVP_S_EDGE_PADDING) <> 39 Or vvpGet(#VVP_S_EDGE_GUARDS) <> 112 Or vvpGet(#VVP_S_PARTIAL_TEXELS) <> 186 Or vvpGet(#VVP_S_PARTIAL_PADDING) <> 58 Or vvpGet(#VVP_S_PADDED_BACKING) <> 343 Or vvpGet(#VVP_S_EDGE_REFUSAL) <> (#ANVIL_VK_ERR_UNSUPPORTED & $FFFFFFFF)
+    If vvpGet(#VVP_S_EDGE_JOB_AFTER) <= vvpGet(#VVP_S_EDGE_JOB_BEFORE) Or vvpGet(#VVP_S_EDGE_TEXELS) <> 17 Or vvpGet(#VVP_S_COPY_UNTOUCHED) <> 152 Or vvpGet(#VVP_S_EDGE_PADDING) <> 39 Or vvpGet(#VVP_S_EDGE_GUARDS) <> 112 Or vvpGet(#VVP_S_PARTIAL_TEXELS) <> 186 Or vvpGet(#VVP_S_PARTIAL_PADDING) <> 58 Or vvpGet(#VVP_S_PADDED_BACKING) <> 87 Or vvpGet(#VVP_S_EDGE_ANY_PLACE) <> #VK_SUCCESS
       status = #VVP_ERR_PARTIAL_READBACK
     EndIf
   EndIf

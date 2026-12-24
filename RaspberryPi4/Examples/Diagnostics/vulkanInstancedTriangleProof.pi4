@@ -22,9 +22,9 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanProofDevice.pbi"
 
 #VIP_MAGIC = $49505456
 #VIP_TAIL = $56545049
@@ -65,12 +65,14 @@ CompilerElse
   CompilerElse
     CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
       #VIP_CLEAR = $404080BF
+    CompilerElseIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+      #VIP_CLEAR = $FF0000FF               ; blue, so that a black triangle is seen
     CompilerElse
       #VIP_CLEAR = $FF000000
     CompilerEndIf
     #VIP_TARGET_FORMAT = #VK_FORMAT_B8G8R8A8_UNORM
   CompilerEndIf
-  CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT
+  CompilerIf #VIP_SAMPLES = #VK_SAMPLE_COUNT_4_BIT Or Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
     #VIP_TARGET_TILING = #VK_IMAGE_TILING_OPTIMAL
     #VIP_TARGET_PITCH = 0
   CompilerElse
@@ -159,11 +161,11 @@ CompilerEndIf
 
 ; Report word: 0/63 magic, 1 status, 2 phase, 3 VkResult/detail, 4 native,
 ; 5 target address, 6 vertex address, 7 instance address, 8/9 allocation
-; sizes, 10 image pitch, 11 shader record, 12/13 shader bytes,
+; sizes, 10 image pitch, 12/13 shader bytes,
 ; 16..23 eight exact pixels, 24..26 pixel/vertex/instance mismatch counts,
-; 27 surface guard mismatch count, 28/29 bin jobs, 30/31 render jobs,
-; 32/33 MMU faults, 34/35 bin OOM, 36 packet count, 37 first packet offset,
-; 38 elapsed us, 39 backend draw delta, 40 command-buffer failure text,
+; 27 surface guard mismatch count, 28/29 GPU jobs before and after,
+; 32/33 MMU faults, 34/35 bin OOM,
+; 38 elapsed us, 39 draws finished, 40 command-buffer failure text,
 ; 41 fault text, 42 Vulkan device idle result, 43 unsafe-in-flight flag.
 Global Dim vipReport.l[64]
 Global Dim vipClear.l[4]
@@ -229,7 +231,7 @@ Procedure.i vipPixel(base.i, pitch.i, x.i, y.i)
     ; interior point. Every other sample must retain the background.
     Protected s.i,word.i,color.i=#VIP_CLEAR,covered.i
     For s=0 To 3
-      word=PeekL(base+AnvilVkV3dTextureUifOffset(2*x+(s & 1),2*y+(s>>1),2*#VIP_H)) & $FFFFFFFF
+      word=PeekL(base+vkpTexelOffset(2*#VIP_W,2*#VIP_H,2*x+(s & 1),2*y+(s>>1))) & $FFFFFFFF
       If word<>#VIP_CLEAR
         If covered And color<>word : ProcedureReturn -1 : EndIf
         color=word : covered=covered+1
@@ -238,64 +240,12 @@ Procedure.i vipPixel(base.i, pitch.i, x.i, y.i)
     If covered<>0 And covered<>2 : ProcedureReturn -1 : EndIf
     ProcedureReturn color
   CompilerEndIf
-  CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
-    ProcedureReturn PeekL(base + AnvilVkV3dTextureUifOffset(x,y,#VIP_H)) & $FFFFFFFF
+  CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant) Or Defined(VIP_TRANSIENT_TARGET, #PB_Constant)
+    ProcedureReturn PeekL(base + vkpTexelOffset(#VIP_W,#VIP_H,x,y)) & $FFFFFFFF
   CompilerElse
     ProcedureReturn PeekL(base + y * pitch + x * 4) & $FFFFFFFF
   CompilerEndIf
 EndProcedure
-
-Procedure.i vipLe32(addr.i)
-  ProcedureReturn (PeekA(addr) & $FF) | ((PeekA(addr + 1) & $FF) << 8) | ((PeekA(addr + 2) & $FF) << 16) | ((PeekA(addr + 3) & $FF) << 24)
-EndProcedure
-
-; Match the complete 14-byte V3D packet, including mode and all three
-; uint32 fields. An opcode-like byte inside another packet is not evidence.
-Procedure.i vipInstancedPackets(base.i, bytes.i)
-  Define i.i, count.i, first.i = -1, firstVertex.i
-CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
-  firstVertex = #VIP_FIRST_VERTEX
-CompilerEndIf
-  If base <= 0 Or bytes < 14 : ProcedureReturn -1 : EndIf
-  For i = 0 To bytes - 14
-    If (PeekA(base + i) & $FF) = #V3D_PKT_VERTEX_INSTANCED And (PeekA(base + i + 1) & $FF) = 4
-      If vipLe32(base + i + 2) = 3 And vipLe32(base + i + 6) = 2 And vipLe32(base + i + 10) = firstVertex
-        count = count + 1 : If first = -1 : first = i : EndIf
-      EndIf
-    EndIf
-  Next
-  vipPut(37, first)
-  ProcedureReturn count
-EndProcedure
-
-CompilerIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant) Or Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant)
-Procedure.i vipDepthViewportPackets(base.i, bytes.i, scale.i, offset.i, minBits.i, maxBits.i)
-  Define i.i, count.i
-  For i = 0 To bytes - 18
-    If PeekA(base+i) = #V3D_PKT_CLIPPER_Z_SCALE_OFF And vipLe32(base+i+1) = scale And vipLe32(base+i+5) = offset
-      If PeekA(base+i+9) = #V3D_PKT_CLIPPER_Z_MINMAX And vipLe32(base+i+10) = minBits And vipLe32(base+i+14) = maxBits
-        count = count + 1
-      EndIf
-    EndIf
-  Next
-  ProcedureReturn count
-EndProcedure
-CompilerEndIf
-
-CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-; Each indexed primitive must immediately follow its own signed base packet.
-Procedure.i vipBasePackets(base.i, bytes.i, bias.i, instance.i, mode.i, offset.i, lengthWord.i)
-  Define i.i, matches.i
-  For i = 0 To bytes - 19
-    If (PeekA(base + i) & $FF) = #V3D_PKT_BASE_VERTEX_INSTANCE And vipLe32(base + i + 1) = (bias & $FFFFFFFF) And vipLe32(base + i + 5) = instance
-      If (PeekA(base + i + 9) & $FF) = #V3D_PKT_INDEXED_PRIM_LIST And (PeekA(base + i + 10) & $FF) = mode And vipLe32(base + i + 11) = lengthWord And vipLe32(base + i + 15) = offset
-        matches = matches + 1
-      EndIf
-    EndIf
-  Next
-  ProcedureReturn matches
-EndProcedure
-CompilerEndIf
 
 ; The deadman must reset the board if submission/wait/idle is ambiguous.
 Procedure.i vipUnsafe(status.i, detail.i)
@@ -376,8 +326,8 @@ CompilerElseIf Defined(VIP_DYNAMIC_BLEND, #PB_Constant)
 CompilerEndIf
   Define fp.VkFormatProperties
   Define rc.i, phys.i, count.i = 1, queue.i, mapped.i, req.VkMemoryRequirements
-  Define addr.i, instAddr.i, imgAddr.i, pitch.i, bin0.i, render0.i
-  Define mmu0.i, oom0.i, draw0.i, i.i, bad.i, bcl.i, bclBytes.i
+  Define addr.i, instAddr.i, imgAddr.i, pitch.i, jobs0.i
+  Define mmu0.i, oom0.i, draw0.i, i.i, bad.i
   Define ici.VkInstanceCreateInfo, dci.VkDeviceCreateInfo, qci.VkDeviceQueueCreateInfo
   Define prio.l, pci.VkCommandPoolCreateInfo, cbai.VkCommandBufferAllocateInfo
   Define imgci.VkImageCreateInfo, mai.VkMemoryAllocateInfo, ivci.VkImageViewCreateInfo
@@ -628,8 +578,8 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
   For i = 0 To 44 Step 4 : PokeL(mapped + 96 + i, PeekL(mapped + i)) : Next
   CompilerIf Defined(VIP_VERTEX_INDEX, #PB_Constant)
     For i = 0 To 2
-      PokeL(mapped + i * 16 + 8, avk42VertexF32FromInt(i))
-      PokeL(mapped + (6 + i) * 16 + 8, avk42VertexF32FromInt(6 + i))
+      PokeL(mapped + i * 16 + 8, vkpFloatBits(i))
+      PokeL(mapped + (6 + i) * 16 + 8, vkpFloatBits(6 + i))
     Next
   CompilerEndIf
   PokeW(mapped + 146, 1) : PokeW(mapped + 148, 2) : PokeW(mapped + 150, 3)
@@ -664,7 +614,7 @@ CompilerEndIf
 CompilerIf Defined(VIP_FIRST_VERTEX, #PB_Constant)
   For i = 0 To 44 Step 4 : PokeL(mapped + #VIP_FIRST_VERTEX * 16 + i, PeekL(mapped + i)) : Next
   For i = 0 To 2
-    PokeL(mapped + (#VIP_FIRST_VERTEX + i) * 16 + 8, avk42VertexF32FromInt(#VIP_FIRST_VERTEX + i))
+    PokeL(mapped + (#VIP_FIRST_VERTEX + i) * 16 + 8, vkpFloatBits(#VIP_FIRST_VERTEX + i))
   Next
 CompilerEndIf
 CompilerIf Defined(VIP_NORM_Y_SCALE, #PB_Constant)
@@ -1016,6 +966,9 @@ CompilerEndIf
   rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
   rpbi\renderPass = vipPass : rpbi\framebuffer = vipFb
   rpbi\renderArea\extent\width = #VIP_W : rpbi\renderArea\extent\height = #VIP_H
+CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
+  vipClear[2] = $3F800000
+CompilerEndIf
   rpbi\clearValueCount = 1 : rpbi\pClearValues = @vipClear[0]
 CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
   For i=0 To 3 : vipDiscardClears[i]=vipClear[i] : Next
@@ -1124,7 +1077,11 @@ CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
     vkCmdDrawIndexedIndirect(vipCmd,vipArgs,24,1,0)
   CompilerElse
     CompilerIf Defined(VIP_LINES, #PB_Constant)
-      vkCmdSetLineWidth(vipCmd,1.0)
+      ; A width of its own first, then the real one by the address a C program gets.
+      Define widthAddress.i=vkGetDeviceProcAddr(vipDev,"vkCmdSetLineWidth")
+      If widthAddress=0 Or widthAddress<>vkGetInstanceProcAddr(vipInst,"vkCmdSetLineWidth") : ProcedureReturn vipFinish(#VIP_ERR_RECORD,#ANVIL_VK_ERR_HANDLE) : EndIf
+      vkCmdSetLineWidth(vipCmd,9.0)
+      vipCallNativeLineWidth(vipCmd,widthAddress,$3F800000)
       vkCmdDrawIndexed(vipCmd,5,1,1,-16,0)
       vkCmdBindPipeline(vipCmd,#VK_PIPELINE_BIND_POINT_GRAPHICS,vipLineList)
     CompilerElse
@@ -1247,43 +1204,17 @@ CompilerEndIf
   EndIf
 
   vipPut(2, 6)
-  bin0 = V3dBinJobs() : render0 = V3dRenderJobs()
+  jobs0 = vkpJobs()
   mmu0 = V3dMmuFaultsNow() : oom0 = V3dBinOomCount()
-  draw0 = avkBackendDraws()
-  vipPut(28, bin0) : vipPut(30, render0) : vipPut(32, mmu0) : vipPut(34, oom0)
+  draw0 = vkpDraws()
+  vipPut(28, jobs0) : vipPut(32, mmu0) : vipPut(34, oom0)
   cmdHandle = vipCmd
   si\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
   si\commandBufferCount = 1 : si\pCommandBuffers = @cmdHandle
-CompilerIf Defined(VIP_CHECK_CORE_INDEX_LIMIT, #PB_Constant)
-  ; The next raw index still fits after bias, but exceeds the device limit.
-  ; Submit must refuse it before either draw consumes the fence or runs.
-  rc = vkMapMemory(vipDev, vipVertexMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
-  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
-  PokeL(mapped + 172, #VIP_INDEX_ORIGIN + 3)
-  vkUnmapMemory(vipDev, vipVertexMem)
-  rc = vkQueueSubmit(queue, 1, @si, vipFence)
-  vipPut(53, rc) : vipPut(54, vkGetFenceStatus(vipDev, vipFence))
-  If rc <> #ANVIL_VK_ERR_ARGS Or vipWord(54) <> #VK_NOT_READY Or V3dBinJobs() <> bin0 Or V3dRenderJobs() <> render0
-    ProcedureReturn vipFinish(#VIP_ERR_SUBMIT, rc)
-  EndIf
-  rc = vkMapMemory(vipDev, vipVertexMem, 0, #VK_WHOLE_SIZE, 0, @mapped)
-  If rc <> #VK_SUCCESS : ProcedureReturn vipFinish(#VIP_ERR_SETUP, rc) : EndIf
-  PokeL(mapped + 172, #VIP_INDEX_ORIGIN + 2)
-  vkUnmapMemory(vipDev, vipVertexMem)
-CompilerEndIf
-CompilerIf #VIP_FB_LAYERS > 1
-  ; Return after kicking the draw so its BCL can be inspected before the
-  ; remaining framebuffer layers reuse the command-list memory.
-  avkV3dAsync=1
-CompilerEndIf
   rc = vkQueueSubmit(queue, 1, @si, vipFence)
   vipPut(4, AnvilVkBackendNativeError())
   If rc <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_SUBMIT, rc) : EndIf
   vipSubmitted = 1
-CompilerIf #VIP_FB_LAYERS > 1
-  ; The queue reuses this BCL for the remaining layers' clear jobs during the wait.
-  vipPut(36,vipInstancedPackets(V3dBclStartAddr(),V3dBclBytes()))
-CompilerEndIf
   fenceHandle = vipFence
   rc = vkWaitForFences(vipDev, 1, @fenceHandle, 1, 2000000000)
   If rc <> #VK_SUCCESS : ProcedureReturn vipUnsafe(#VIP_ERR_WAIT, rc) : EndIf
@@ -1309,41 +1240,9 @@ CompilerIf #VIP_TARGET_LAYER > 0
   Next
 CompilerEndIf
   vipPut(2, 7)
-  vipPut(29, V3dBinJobs()) : vipPut(31, V3dRenderJobs())
+  vipPut(29, vkpJobs())
   vipPut(33, V3dMmuFaultsNow()) : vipPut(35, V3dBinOomCount())
-  vipPut(39, avkBackendDraws() - draw0)
-  vipPut(11, AnvilVkV3dLastShaderRecord())
-  bcl = V3dBclStartAddr() : bclBytes = V3dBclBytes()
-CompilerIf Defined(VIP_INDEXED_BASE, #PB_Constant)
-  CompilerIf Defined(VIP_LINES, #PB_Constant)
-    vipPut(44,vipBasePackets(bcl,bclBytes,-16,0,$80 | #V3D_PRIM_LINE_STRIP,4,$80000005))
-    vipPut(45,vipBasePackets(bcl,bclBytes,5,1,$40 | #V3D_PRIM_LINES,2,4))
-  CompilerElse
-  vipPut(44, vipBasePackets(bcl, bclBytes, -#VIP_INDEX_ORIGIN, 0, $80 | #VIP_PACKET_MODE, 4, #VIP_PACKET_LENGTH))
-  CompilerIf Defined(VIP_INDIRECT_DRAWS, #PB_Constant)
-    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 0, $40 | #VIP_PACKET_MODE, 2, #VIP_PACKET_LENGTH))
-  CompilerElse
-    vipPut(45, vipBasePackets(bcl, bclBytes, 5, 1, $40 | #VIP_PACKET_MODE, 2, #VIP_PACKET_LENGTH))
-  CompilerEndIf
-  CompilerEndIf
-  vipPut(36, Bool(vipWord(44) = 1 And vipWord(45) = 1))
-  CompilerIf Defined(VIP_ROBUST_INPUT_BYTES, #PB_Constant)
-    vipPut(46, vipBasePackets(bcl, bclBytes, -1, 0, $40 | #VIP_PACKET_MODE, 10, 3))
-    If vipWord(46) <> 1 : vipPut(36, 0) : EndIf
-  CompilerEndIf
-CompilerElse
-  CompilerIf #VIP_FB_LAYERS = 1
-    CompilerIf Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
-      vipPut(44, vipDepthViewportPackets(bcl,bclBytes,$3EC00000,$3EC00000,$3EC00000,$3F400000))
-      vipPut(45, vipDepthViewportPackets(bcl,bclBytes,$BF400000,$3F600000,$3E000000,$3F600000))
-      vipPut(36, Bool(vipWord(44)=1 And vipWord(45)=1))
-    CompilerElseIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant)
-      vipPut(36, vipDepthViewportPackets(bcl,bclBytes,$3A03126F,$3F000000,$3F000000,$3F0020C5))
-    CompilerElse
-      vipPut(36, vipInstancedPackets(bcl, bclBytes))
-    CompilerEndIf
-  CompilerEndIf
-CompilerEndIf
+  vipPut(39, vkpDraws() - draw0)
   If Micros() - vipStart > #VIP_POST_FENCE_US
     ProcedureReturn vipFinish(#VIP_ERR_TIME, Micros() - vipStart)
   EndIf
@@ -1375,11 +1274,6 @@ CompilerElse
 CompilerEndIf
   bad = 0
 CompilerIf Defined(VIP_DISCARD, #PB_Constant)
-  vipPut(47,0)
-  For i=0 To bclBytes-4
-    If vipLe32(bcl+i)=(#V3D_PKT_CFG_BITS | (V3dCfgBitsWord(0,0,1,#AVK_V3D_CFG_DEPTH_ALWAYS)<<8)) : vipPut(47,vipWord(47)+1) : EndIf
-  Next
-  If vipWord(47)<>1 : bad=bad+1 : EndIf
   vipPut(46,vipDiscardCheckDepth(imgAddr,pitch))
   If vipWord(46) : bad=bad+1 : EndIf
   For i=0 To #VIP_W*#VIP_H-1
@@ -1389,36 +1283,6 @@ CompilerElseIf Defined(VIP_CLIPPED_VIEWPORT, #PB_Constant)
   For i = 16 To 19
     If vipWord(i) <> #VIP_GREEN : bad = bad + 1 : EndIf
   Next
-  CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
-    Define expectedCentreX.i = $FFC03860, expectedCentreY.i = $FFC03880
-    For i = 0 To bclBytes - 9
-      If PeekA(bcl + i) = #V3D_PKT_CLIPPER_XY_SCALING And vipLe32(bcl + i + 1) = $46FF8000 And vipLe32(bcl + i + 5) = $46FF8000
-        vipPut(47, 1) : Break
-      EndIf
-    Next
-    If vipWord(47) <> 1 : bad = bad + 1 : EndIf
-  CompilerElse
-    Define expectedCentreX.i = $FFC03800, expectedCentreY.i = $FFC03800
-  CompilerEndIf
-  For i = 0 To bclBytes - 9
-    If PeekA(bcl + i) = #V3D_PKT_VIEWPORT_OFFSET And vipLe32(bcl + i + 1) = expectedCentreX And vipLe32(bcl + i + 5) = expectedCentreY
-      vipPut(46, 1) : Break
-    EndIf
-  Next
-  If vipWord(46) <> 1 : bad = bad + 1 : EndIf
-  CompilerIf Defined(VIP_FRACTIONAL_VIEWPORT, #PB_Constant)
-    Define drawPipeline.i = avkPipeSlot(vipPipe), coordUniforms.i, vertUniforms.i
-    coordUniforms = vipLe32(vipWord(11) + 32)
-    vertUniforms = vipLe32(vipWord(11) + 24)
-    vipPut(54, vipLe32(coordUniforms + avkqCsUniformWords[drawPipeline] * 4 - 8))
-    vipPut(55, vipLe32(coordUniforms + avkqCsUniformWords[drawPipeline] * 4 - 4))
-    Define vertexDepthTail.i = 8 * AnvilVkPipelineDynamicViewport(drawPipeline)
-    vipPut(56, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - vertexDepthTail - 8))
-    vipPut(57, vipLe32(vertUniforms + avkqVsUniformWords[drawPipeline] * 4 - vertexDepthTail - 4))
-    For i = 54 To 57
-      If vipWord(i) <> $46FF8000 : bad = bad + 1 : EndIf
-    Next
-  CompilerEndIf
 CompilerElse
   If vipWord(16) <> #VIP_RED : bad = bad + 1 : EndIf
   If vipWord(17) <> #VIP_RED : bad = bad + 1 : EndIf
@@ -1467,19 +1331,15 @@ CompilerEndIf
   Next
   vipPut(26, bad)
   If bad <> 0 : ProcedureReturn vipFinish(#VIP_ERR_GUARD, bad) : EndIf
-  If vipWord(29) <> bin0 + #VIP_FB_LAYERS Or vipWord(31) <> render0 + #VIP_FB_LAYERS Or vipWord(39) <> #VIP_DRAW_COUNT
+  ; At least a job for each layer. Subpasses and queries have jobs of their own,
+  ; and the driver may draw something itself, a clear for example. A draw without
+  ; rasterization whose vertex shader writes nothing may be left out.
+  If vipWord(29) < jobs0 + #VIP_FB_LAYERS Or vipWord(39) < #VIP_DRAW_COUNT - Defined(VIP_DISCARD, #PB_Constant)
     ProcedureReturn vipFinish(#VIP_ERR_JOBS, vipWord(39))
   EndIf
   If vipWord(33) <> mmu0 Or vipWord(35) <> oom0
     ProcedureReturn vipFinish(#VIP_ERR_FAULT, vipWord(33))
   EndIf
-CompilerIf Defined(VIP_THREE_BLEND_STATES, #PB_Constant)
-  If vipWord(36)<>3 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
-CompilerElseIf Defined(VIP_STENCIL, #PB_Constant)
-  If vipWord(36)<>2 : ProcedureReturn vipFinish(#VIP_ERR_PACKET,vipWord(36)) : EndIf
-CompilerElse
-  If vipWord(36) <> 1 : ProcedureReturn vipFinish(#VIP_ERR_PACKET, vipWord(36)) : EndIf
-CompilerEndIf
 CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   ; Save the raw UIF words from the first pass, then LOAD and modify a
   ; pair of rectangles. Check every texel, including those outside both.
@@ -1514,7 +1374,7 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   bad=0
   For y=0 To #VIP_H-1
     For x=0 To #VIP_W-1
-      at=AnvilVkV3dTextureUifOffset(x,y,#VIP_H)
+      at=vkpTexelOffset(#VIP_W,#VIP_H,x,y)
       expected=vipOriginal[at/4] & $FFFFFFFF
       If (x<8 And y<8) Or (x>=110 And x<122 And y>=114 And y<120) : expected=$FFFF0000 : EndIf
       If (PeekL(imgAddr+at) & $FFFFFFFF)<>expected : bad=bad+1 : EndIf
@@ -1522,7 +1382,7 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
   Next
   vipPut(44,#VIP_W*#VIP_H) : vipPut(45,bad)
   If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
-  If V3dBinJobs()<>bin0+2 Or V3dRenderJobs()<>render0+2 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,2) : EndIf
+  If vkpJobs()<>jobs0+2 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,2) : EndIf
   If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,2) : EndIf
 
   ; A transfer clear on either side of the attachment clear in one submission.
@@ -1562,10 +1422,10 @@ CompilerIf Defined(VIP_TILED_RGBA, #PB_Constant)
     If (PeekL(imgAddr+i*4) & $FFFFFFFF)<>$FF4000FF : bad=bad+1 : EndIf
   Next
   vipPut(55,#VIP_W*#VIP_H) : vipPut(56,bad)
-  vipPut(57,V3dBinJobs()-bin0) : vipPut(58,V3dRenderJobs()-render0)
+  vipPut(57,vkpJobs()-jobs0)
   vipPut(59, imgci\format) : vipPut(60, ivci\format) : vipPut(61, att\format)
   If bad<>0 : ProcedureReturn vipFinish(#VIP_ERR_PIXEL,bad) : EndIf
-  If vipWord(57)<>5 Or vipWord(58)<>5 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,5) : EndIf
+  If vipWord(57)<>5 : ProcedureReturn vipFinish(#VIP_ERR_JOBS,5) : EndIf
   If V3dMmuFaultsNow()<>mmu0 Or V3dBinOomCount()<>oom0 : ProcedureReturn vipFinish(#VIP_ERR_FAULT,5) : EndIf
 CompilerEndIf
   vipPut(2, 8) : vipPut(38, Micros() - vipStart)

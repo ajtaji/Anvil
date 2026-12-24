@@ -1,6 +1,7 @@
-; No complete instance color record. Indexed geometry and translations survive.
+; No complete instance color record: the color is read as zeros and a one.
+; Indexed geometry and translations survive.
 #VIP_ROBUST_INPUT_BYTES = 4
 #VIP_INDEXED_BASE = 1
-#VIP_FIRST_PIXEL = 0
-#VIP_SECOND_PIXEL = 0
+#VIP_FIRST_PIXEL = $FF000000
+#VIP_SECOND_PIXEL = $FF000000
 XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

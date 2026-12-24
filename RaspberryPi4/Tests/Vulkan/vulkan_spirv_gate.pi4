@@ -20,6 +20,7 @@
 ;   PMF_COMPILER=<PureMetalForge.exe> PMF_A64_INTERP=<a64_interp.py> \
 ;       py -3 tools/vulkan_spirv_check.py --mutate
 
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_none.pbi"
 

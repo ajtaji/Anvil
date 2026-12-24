@@ -28,12 +28,12 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
   If (i & 8191)=0 : SafetyWatchdogPet() : EndIf
  Next
  NeonFanPoint(28,-64) : NeonFanPoint(28,28) : NeonFanPoint(-64,28)
- rows=avkRecordedDrawFreeCount : before=streamMemory()
+ rows=AnvilVkDrawRoom() : before=streamMemory()
  For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
  SafetyWatchdogPet() : rc=NeonFanEnd($FF00FF00)
  PokeI($E1C01010,rc) : PokeI($E1C01018,nvcVertices)
  If #FAN_EXPECT_OLD_REFUSAL<>0
-  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>262144 Or avkRecordedDrawFreeCount<>rows Or streamMemory()<>before : ProcedureReturn 804 : EndIf
+  If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>262144 Or AnvilVkDrawRoom()<>rows Or streamMemory()<>before : ProcedureReturn 804 : EndIf
   For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : ProcedureReturn 805 : EndIf : Next
   rc=NeonVkChromeAbort() : NeonVkChromeDestroy()
  Else
@@ -57,11 +57,11 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  If rc<>0 : ProcedureReturn 811 : EndIf
  NeonFanPoint(4,4) : NeonFanPoint(28,4) : NeonFanPoint(28,28) : NeonFanPoint(16,28) : NeonFanPoint(4,28)
  NeonFanPoint(4,20) : NeonFanPoint(4,12)
- slots=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount : before=streamMemory()
+ slots=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom() : before=streamMemory()
  guard=nvcMapped
  For i=0 To 15 : PokeA(guard+i,$A5) : Next
  rc=NeonFanEnd($FFFF0000)
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>slots Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>rows Or streamMemory()<>before Or nvcFanListBuffer<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>7 : ProcedureReturn 812 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>slots Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>rows Or streamMemory()<>before Or nvcFanListBuffer<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>7 : ProcedureReturn 812 : EndIf
  For i=0 To 15 : If PeekA(guard+i)<>$A5 : ProcedureReturn 813 : EndIf : Next
  PokeI($E1C01030,rc) : PokeI($E1C01038,1)
  rc=NeonVkChromeAbort() : NeonVkChromeDestroy()

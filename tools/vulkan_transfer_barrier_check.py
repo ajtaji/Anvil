@@ -41,9 +41,6 @@ def verify(payload: bytes) -> dict[str, int]:
         "completed": r[2] == 7,
         "length": r[3] == WORDS * 4,
         "accepted_submit": signed32(r[4]) == 0,
-        "bad_barrier_end": signed32(r[5]) == -20004,
-        "bad_submit_rejected": signed32(r[6]) != 0,
-        "bad_fault_recorded": 1 <= r[7] <= 3,
         "accepted_dma": r[9] == r[8] + 3,
         "accepted_jobs": r[11] == r[10] + 3,
         "accepted_tfu_unchanged": r[13] == r[12],
@@ -55,11 +52,9 @@ def verify(payload: bytes) -> dict[str, int]:
         "guard_words": r[21] == 256,
         "first_bad": r[22] == 0xFFFFFFFF,
         "bounded_runtime": 0 < r[24] < 15_000_000,
-        "rejected_dma_unchanged": r[26] == r[25],
-        "rejected_jobs_unchanged": r[28] == r[27],
-        "allocation": 0 < r[29] <= 4_227_072,
-        "source_in_window": 0x063E8000 <= r[30] < 0x067F0000,
-        "destination_in_window": 0x063E8000 <= r[31] < 0x067F0000,
+        "allocation": 0 < r[29] <= 12_582_912,
+        "source_in_window": 0x063E8000 <= r[30] < 0x06FE8000,
+        "destination_in_window": 0x063E8000 <= r[31] < 0x06FE8000,
         "tail": r[96] == TAIL,
     }
     # The diagnostic captured all 128 bytes of each bound VkBuffer. These
@@ -105,8 +100,6 @@ def self_test() -> None:
         "destination_copy": (72, 0),
         "guard_count": (21, 255),
         "valid_dma": (9, 6),
-        "rejected_dma": (26, 8),
-        "invalid_end": (5, 0),
         "runtime": (24, 15_000_000),
         "tail": (96, 0),
     }

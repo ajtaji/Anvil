@@ -10,9 +10,6 @@ EndProcedure
 Procedure.i vscNot(a.i)
   ProcedureReturn vsc1(#VSC_NOT,a)
 EndProcedure
-Procedure.i vscMix(c.i,a.i,b.i)                 ; bits of a where c, else b; c all ones or 0
-  ProcedureReturn vscSel(c,a,b)
-EndProcedure
 
 ; --- integers ----------------------------------------------------------------
 ; The high 32 bits of an unsigned product, from four 16-bit products.

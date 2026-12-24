@@ -34,12 +34,12 @@ Procedure.i stateProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  PokeI($E1C01008,nvcFlatDraws) : PokeI($E1C01010,nvcFlatVertices)
  PokeI($E1C01018,nvcTexVertices)
  oldQuads=nvcMaxVertexQuads : nvcMaxVertexQuads=6
- verts=nvcVertices : draws=nvcDrawCount : rows=avkRecordedDrawFreeCount
+ verts=nvcVertices : draws=nvcDrawCount : rows=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+nvcVertices*24+i,$A5) : Next
  rc=Neon_Text(#NEON_FONT_UI,4,20,"A A",$FFFFFFFF)
  nvcMaxVertexQuads=oldQuads
  stateRecord($E1C01220)
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or verts<>nvcVertices Or draws<>nvcDrawCount Or rows<>avkRecordedDrawFreeCount : NeonVkChromeAbort() : ProcedureReturn 354 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or verts<>nvcVertices Or draws<>nvcDrawCount Or rows<>AnvilVkDrawRoom() : NeonVkChromeAbort() : ProcedureReturn 354 : EndIf
  For i=0 To 15
   If PeekA(nvcMapped+nvcVertices*24+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 355 : EndIf
  Next

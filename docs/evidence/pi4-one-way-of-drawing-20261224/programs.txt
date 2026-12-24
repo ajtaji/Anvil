@@ -1,0 +1,176 @@
+ok   vulkanAllocationCapacityProof: status 0
+ok   vulkanAtlasChromeProof: pass: STEP=d
+ok   vulkanBlendEquationsProof: pass
+ok   vulkanBlendProof: pass: P1_IN0=bf80007f STEP=a
+ok   vulkanBufferFillProof: status 0
+ok   vulkanBufferOptimalGrid4MaxProof: pass: STEP=4 PARTIAL_TEXELS=a9 PARTIAL_PADDING=27 COPY_UNTOUCHED=57 EDGE_TEXELS=a9
+ok   vulkanBufferOptimalGrid4Proof: pass: STEP=4 PARTIAL_TEXELS=51 PARTIAL_PADDING=1b COPY_UNTOUCHED=af EDGE_TEXELS=51
+ok   vulkanBufferOptimalGridProof: pass: STEP=4 PARTIAL_TEXELS=19 PARTIAL_PADDING=f COPY_UNTOUCHED=e7 EDGE_TEXELS=19
+ok   vulkanBufferOptimalMicroRectProof: pass: STEP=4 PARTIAL_TEXELS=106 PARTIAL_PADDING=a COPY_UNTOUCHED=fa EDGE_TEXELS=6
+ok   vulkanBufferTransferProof: pass (returns 0)
+ok   vulkanClearAttachmentsProof: pass: P1_IN0=1000 STEP=8
+ok   vulkanClearExtent1024Proof: pass: 
+ok   vulkanClearProof: pass: 
+ok   vulkanClippedViewportProof: pass
+ok   vulkanColorWriteMasksProof: pass
+ok   vulkanComputeProjectionProof: status 0
+ok   vulkanConditionalAtomicProof: status 0
+ok   vulkanConditionalOutputProof: pass
+ok   vulkanCoreIndexLimitProof: pass
+ok   vulkanD16RenderPassProof: status 0
+ok   vulkanD16TileProof: status 0
+ok   vulkanDepthBiasProof: pass
+ok   vulkanDrawIndexedIndirectProof: pass
+ok   vulkanDrawIndirectProof: pass
+ok   vulkanDrawListProof: pass: P1_IN0=ff3380b2 STEP=a
+ok   vulkanDrawListScaleProof: pass: P1_IN0=4000 STEP=8
+ok   vulkanDynamicBlendProof: pass
+ok   vulkanDynamicClippedViewportProof: pass
+ok   vulkanDynamicDepthBiasProof: pass
+ok   vulkanDynamicFractionalViewportProof: pass
+ok   vulkanDynamicGeometryProof: pass (returns 0)
+ok   vulkanDynamicViewportDepthProof: pass
+ok   vulkanFirstVertexIndexProof: pass
+ok   vulkanFourSampleDrawProof: pass
+ok   vulkanFragCoordProof: pass
+ok   vulkanHalfFloatVertexProof: pass
+ok   vulkanImageBlitProof: status 0
+ok   vulkanImageReadbackProof: pass (returns 0)
+ok   vulkanImmutableSamplerProof: status 0
+ok   vulkanIndexedBaseVertexProof: pass
+ok   vulkanIndexedTriangle32Proof: pass: P1_IN0=ffff0000 STEP=a
+ok   vulkanIndexedTriangleProof: pass: P1_IN0=ffff0000 STEP=a
+ok   vulkanIndexedTriangleStripProof: pass (returns 0)
+ok   vulkanIntegerComparisonProof: pass
+ok   vulkanIntegerTargetProof: pass
+ok   vulkanLinePrimitivesProof: pass
+ok   vulkanLinearToOptimalMicroRectProof: pass: STEP=4 PARTIAL_TEXELS=100 COPY_UNTOUCHED=fc EDGE_TEXELS=4
+ok   vulkanMsaaResolveProof: status 0
+ok   vulkanNativeCellProof: status 0
+NOT  vulkanNeonFontPortProof: status 22
+ok   vulkanNeonGridHeightProof: status 0
+NOT  vulkanNeonLifecycleProof: status 12
+ok   vulkanNeonLifecycleRollbackProof: status 0
+ok   vulkanNeonMultiImageProof: status 0
+ok   vulkanNeonMultiImageTransformProof: status 0
+ok   vulkanNeonMultiSpriteProof: status 0
+ok   vulkanNeonParticleCsdExpandProof: status 0
+ok   vulkanNeonParticleCsdFourCornerProof: status 0
+ok   vulkanNeonParticleCsdModule10kProfile: status 0
+ok   vulkanNeonParticleCsdModuleDesk: pass (returns 0)
+ok   vulkanNeonParticleCsdModuleProof: status 0
+ok   vulkanNeonParticleCsdTwoGroupProof: status 0
+ok   vulkanNeonParticleCsdVkBuffer10kProof: status 0
+ok   vulkanNeonParticleCsdVkBufferProof: status 0
+NOT  vulkanNeonParticleMatchedCpuProfile: status 35
+NOT  vulkanNeonParticleMatchedCsdProfile: status 35
+ok   vulkanNeonParticlePaletteProof: status 0
+ok   vulkanNeonParticlePortProof: status 0
+ok   vulkanNeonParticleProfile: status 0
+ok   vulkanNeonPortBmpProof: status 0
+ok   vulkanNeonPortFrameProof: status 0
+NOT  vulkanNeonPortGeometryProof: status 20
+NOT  vulkanNeonRetainedSpriteBatchProof: status 47
+ok   vulkanNeonSeparateSpriteProof: status 0
+ok   vulkanNeonSixteenImageProof: status 0
+ok   vulkanNeonSpriteProof: status 0
+ok   vulkanNeonSpriteTransformProof: status 0
+ok   vulkanNeonTTIndexProof: status 0
+NOT  vulkanNeonTTPartialUploadProof: status 49
+ok   vulkanNeonViewportFrameProof: status 0
+NOT  vulkanNeonViewportGate: status 44
+ok   vulkanNeonWidgetAll15Proof: status 0
+ok   vulkanNeonWidgetProof: status 0
+ok   vulkanNorm16RedProof: pass
+ok   vulkanNorm16RgbaProof: pass
+ok   vulkanNorm8RedProof: pass
+ok   vulkanNorm8RgbaProof: pass
+ok   vulkanOcclusionQueryProof: pass
+ok   vulkanOptimalBufferMicroReadbackProof: pass: STEP=4 PARTIAL_TEXELS=100 PARTIAL_PADDING=10 FULL_PADDING=40 COPY_UNTOUCHED=100 EDGE_TEXELS=4
+ok   vulkanOptimalEdgeTailReadbackProof: pass: STEP=d PARTIAL_TEXELS=10 PARTIAL_PADDING=10 PARTIAL_GUARDS=20 EDGE_TEXELS=19
+ok   vulkanOptimalToLinearMicroRectProof: pass: STEP=4 PARTIAL_TEXELS=100 PARTIAL_PADDING=40 COPY_UNTOUCHED=fc EDGE_TEXELS=4
+ok   vulkanOptimalToOptimalBottomEdgeProof: pass: STEP=4 STAGE_TEXELS=152 STAGE_PADDING=4e PARTIAL_TEXELS=a9 PARTIAL_PADDING=5b COPY_UNTOUCHED=95 EDGE_TEXELS=14
+ok   vulkanOptimalToOptimalEdgeTailProof: pass: STEP=4 STAGE_TEXELS=152 STAGE_PADDING=4e PARTIAL_TEXELS=a9 PARTIAL_PADDING=5b COPY_UNTOUCHED=90 EDGE_TEXELS=19
+ok   vulkanOptimalToOptimalMicroRectProof: pass: STEP=4 PARTIAL_TEXELS=100 PARTIAL_PADDING=40 COPY_UNTOUCHED=fc EDGE_TEXELS=4
+ok   vulkanOptimalToOptimalRightEdgeProof: pass: STEP=4 STAGE_TEXELS=152 STAGE_PADDING=4e PARTIAL_TEXELS=a9 PARTIAL_PADDING=5b COPY_UNTOUCHED=95 EDGE_TEXELS=14
+ok   vulkanOptimalUploadEdgeTailProof: pass: STEP=4 PARTIAL_TEXELS=f6 PARTIAL_PADDING=36 COPY_UNTOUCHED=c4 EDGE_TEXELS=19
+ok   vulkanPacked10VertexProof: pass
+ok   vulkanPackedDepthProof: pass
+ok   vulkanPackedNorm8Proof: pass
+ok   vulkanPartialBufferToOptimalProof: pass: STEP=4 PARTIAL_TEXELS=110 PARTIAL_PADDING=10 COPY_UNTOUCHED=f0 EDGE_TEXELS=10
+ok   vulkanPartialLinearToOptimalProof: pass: STEP=4 PARTIAL_TEXELS=100 COPY_UNTOUCHED=f0 EDGE_TEXELS=10
+ok   vulkanPartialOptimalCopy256Proof: pass: STEP=4
+ok   vulkanPartialOptimalReadbackProof: pass: STEP=d PARTIAL_TEXELS=10 PARTIAL_PADDING=10 PARTIAL_GUARDS=20
+ok   vulkanPartialOptimalToLinearProof: pass: STEP=4 COPY_UNTOUCHED=1c8 EDGE_TEXELS=19
+ok   vulkanPartialOptimalToOptimalProof: pass: STEP=4 COPY_UNTOUCHED=f0 EDGE_TEXELS=10
+ok   vulkanPrimitiveRestartProof: pass
+ok   vulkanPropertiesProof: pass (returns 0)
+NOT  vulkanProportionalGlyphProof: status 4
+ok   vulkanPyramidDemo: pass (returns 0)
+ok   vulkanPyramidDynamicViewportProof: pass (returns 0)
+ok   vulkanPyramidFramebufferResizeProof: pass (returns 0)
+ok   vulkanPyramidStaticScissorProof: pass (returns 0)
+ok   vulkanPyramidStaticViewportScissorProof: pass (returns 0)
+ok   vulkanPyramidTranslatedViewportProof: pass (returns 0)
+ok   vulkanRasterizerDiscardProof: pass
+ok   vulkanRgba8IntegerTargetProof: pass
+ok   vulkanRgba8SignedIntegerTargetProof: pass
+ok   vulkanRobustIndexedInputProof: pass
+ok   vulkanRobustVertexInputProof: pass
+ok   vulkanSampleMaskProof: pass: P1_IN0=1000 STEP=8
+ok   vulkanSamplerCapacityProof: status 0
+ok   vulkanScalarVertexProof: pass
+ok   vulkanSignedIntegerTargetProof: pass
+ok   vulkanSpaceAtlasProof: status 0
+ok   vulkanStaticFractionalViewportProof: pass
+ok   vulkanStaticStoreProof: status 0
+ok   vulkanStaticViewportDepthProof: pass
+ok   vulkanStencilProof: pass
+ok   vulkanSubpassDrawProof: pass
+ok   vulkanTexelBufferProof: status 0
+ok   vulkanTiledPackedAttachmentProof: pass
+ok   vulkanTiledRgbaAttachmentProof: pass
+ok   vulkanTransferBarrierProof: status 0
+ok   vulkanTransientTargetProof: pass
+ok   vulkanTriangleProof: pass: P1_IN0=ffff0000 STEP=a
+ok   vulkanTriangleStripProof: pass (returns 0)
+ok   vulkanTripleResourceProof: pass: STEP=d
+ok   vulkanTwoCallOptimalTailProof: pass: STEP=4 PARTIAL_TEXELS=ba PARTIAL_PADDING=3a COPY_UNTOUCHED=98 EDGE_TEXELS=11
+ok   vulkanTwoPartialOptimalUploads256Proof: pass: STEP=4
+ok   vulkanTwoPartialOptimalUploadsProof: pass: STEP=4 PARTIAL_TEXELS=120 PARTIAL_PADDING=30 COPY_UNTOUCHED=e0 EDGE_TEXELS=20
+ok   vulkanVaryingProof: pass: STEP=d
+ok   vulkanVertexAttributeOffsetProof: pass
+ok   vulkanVertexComponentDefaultsProof: pass
+ok   vulkanVertexIndexProof: pass
+ok   vulkanZeroStrideInputProof: pass
+ok   vulkan_alignc_abi: pass (returns 0)
+ok   vulkan_buffer_tiled_grid_gate: pass (returns 0)
+ok   vulkan_buffer_tiled_micro_gate: pass (returns 0)
+ok   vulkan_buffer_tiled_rect_copy_gate: pass (returns 0)
+NOT  vulkan_clear_abi_gate: returns 1
+NOT  vulkan_clear_attachments_gate: returns 33
+NOT  vulkan_dispatch_gate: returns 1
+NOT  vulkan_draw_list_gate: !! THIS RUN FAILED:    the payload stopped at a complete processor-exception record; evidence was preserved through the deadman-window quiet
+NOT  vulkan_draw_pool_gate: returns 13
+NOT  vulkan_foundation: returns 1
+ok   vulkan_index_packet_emitted_gate: status 0
+ok   vulkan_indexed_draw_gate: status 0
+ok   vulkan_ir_gate: status 0
+ok   vulkan_linear_tiled_micro_gate: pass (returns 0)
+ok   vulkan_linear_tiled_rect_copy_gate: pass (returns 0)
+ok   vulkan_optimal_edge_readback_gate: pass (returns 0)
+ok   vulkan_partial_optimal_linear_gate: pass (returns 0)
+ok   vulkan_partial_optimal_readback_gate: pass (returns 0)
+ok   vulkan_pi4_gpu_lease_gate: pass (returns 0)
+ok   vulkan_production_probe: pass (returns 0)
+ok   vulkan_render_granularity_gate: pass (returns 0)
+NOT  vulkan_resource_emitted_gate: !! THIS RUN FAILED:    the payload stopped at a complete processor-exception record; evidence was preserved through the deadman-window quiet
+ok   vulkan_semaphore_gate: pass (returns 0)
+ok   vulkan_tiled_edge_tail_copy_gate: pass (returns 0)
+ok   vulkan_tiled_micro_copy_gate: pass (returns 0)
+ok   vulkan_tiled_micro_readback_gate: pass (returns 0)
+ok   vulkan_tiled_rect_copy_gate: pass (returns 0)
+ok   vulkan_tiled_to_linear_micro_gate: pass (returns 0)
+ok   vulkan_update_boundary_gate: pass (returns 0)
+NOT  vulkan_v3d_backend_emitted_gate: returns 2
+NOT  vulkan_wsi_gate: returns 4

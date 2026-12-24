@@ -19,7 +19,6 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
@@ -27,8 +26,8 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 #VBTP_ARENA_BYTES = $01000000
 #VBTP_SURFACE = $06000000
 #VBTP_WIN_BASE = $063E8000
-#VBTP_WIN_BYTES = 4227072
-#VBTP_MAP_SPAN = 8323072
+#VBTP_WIN_BYTES = 12582912
+#VBTP_MAP_SPAN = 16678912
 Global Dim vbtpDmaScratch.a[767]
 Global Dim vbtpLargeUpdate.l[16383]
 

@@ -28,7 +28,7 @@ Procedure.i Main(services.i)
  If report=0 : ProcedureReturn 199 : EndIf
  For i=0 To 255 : PokeA($E1C00000+i,PeekA(report+i)) : Next
  For i=1 To #ANVIL_VK_MAX_MEMORY : If avkMemLive[i]<>0 : live=live+1 : EndIf : Next
- PokeI($E1C01078,live) : PokeI($E1C01080,avkRecordedDrawFreeCount)
+ PokeI($E1C01078,live) : PokeI($E1C01080,AnvilVkDrawRoom())
  If PeekL($E1C00004)<>0 : ProcedureReturn 1000+PeekL($E1C00004) : EndIf
  ProcedureReturn PeekI($E1C01000)
 EndProcedure

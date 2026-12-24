@@ -769,7 +769,7 @@ def geometry_source_gate(text: str) -> int:
     checks += 8
     prepare = bodies["nvcOutlinePrepare"]
     prefix = prepare[:prepare.index("PokeI(")]
-    for marker in ("delta < 0", "nvcBudgetCan(0, 1, 0)", "rawRows > nvcMaxQuads - nvcDrawCount", "rawRows > avkRecordedDrawFreeCount", "needed > nvcMaxVertexQuads * 6 - nvcVertices", "delta > points - nvcOutlinePointsUsed", "nvcOutlineClosingsUsed >= #NEON_MAX_DRAWS", "rc = nvcOutlineEnsure()", "If rc <> #VK_SUCCESS : ProcedureReturn nvcFail(rc) : EndIf"):
+    for marker in ("delta < 0", "nvcBudgetCan(0, 1, 0)", "rawRows > nvcMaxQuads - nvcDrawCount", "rawRows > AnvilVkDrawRoom()", "needed > nvcMaxVertexQuads * 6 - nvcVertices", "delta > points - nvcOutlinePointsUsed", "nvcOutlineClosingsUsed >= #NEON_MAX_DRAWS", "rc = nvcOutlineEnsure()", "If rc <> #VK_SUCCESS : ProcedureReturn nvcFail(rc) : EndIf"):
         if marker not in prefix:
             raise AssertionError("indexed outline writes before complete reservation: " + marker)
     if "If nvcOutlineBuffer <> 0 : ProcedureReturn #VK_SUCCESS : EndIf" not in bodies["nvcOutlineEnsure"]:
@@ -783,7 +783,7 @@ def geometry_source_gate(text: str) -> int:
             raise AssertionError("immutable outline draw ranges differ: " + marker)
     fallback = bodies["nvcFanListDraw"]
     prefix = fallback[:fallback.index("nvcVertex(")]
-    for marker in ("nvcBudgetCan(0, 1, 0)", "nvcDrawCount >= nvcMaxQuads", "avkRecordedDrawFreeCount < 1", "nvcPathCount > nvcMaxVertexQuads * 6 - nvcVertices", "count > points * 3 - nvcFanListIndicesUsed"):
+    for marker in ("nvcBudgetCan(0, 1, 0)", "nvcDrawCount >= nvcMaxQuads", "AnvilVkDrawRoom() < 1", "nvcPathCount > nvcMaxVertexQuads * 6 - nvcVertices", "count > points * 3 - nvcFanListIndicesUsed"):
         if marker not in prefix:
             raise AssertionError("fan fallback writes before complete reservation: " + marker)
     if "vkCmdDrawIndexed(nvcCommand, count, 1, nvcFanListIndicesUsed, 0, 0)" not in fallback:

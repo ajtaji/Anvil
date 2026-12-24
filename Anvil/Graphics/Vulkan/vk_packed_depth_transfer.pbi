@@ -1,3 +1,5 @@
+CompilerIf #ANVIL_VK_GENERAL = 0
+
 ; Transfers between a packed attachment and the depth or stencil plane of
 ; a Vulkan buffer have distinct pitches and texel sizes on the two sides.
 Procedure.i avkPackedRowBytes(*p.AnvilVkBackendPackedCopy,source.i)
@@ -118,3 +120,5 @@ Procedure avkPackedRecordCopy(c.i,kind.i,srcImage.i,srcLayout.i,dstImage.i,dstLa
   Define rc.i=avkPackedCopyRegions(c,kind,srcImage,srcLayout,dstImage,dstLayout,buffer,count,*regions)
   If rc<>#VK_SUCCESS : avkCbFail(c,rc,"Invalid or unavailable packed depth/stencil transfer.") : EndIf
 EndProcedure
+
+CompilerEndIf

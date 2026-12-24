@@ -10,8 +10,7 @@ This gate answers two questions and no others:
      vk* surface refuse what it does not implement.
 
 It does NOT prove GPU execution. The behavioural gate for the resource,
-layout, fence and submission engine is tools/vulkan_resource_check.py,
-and the backend link gate is tools/vulkan_v3d_backend_check.py.
+layout, fence and submission engine is tools/vulkan_resource_check.py.
 
   VULKAN_REGISTRY=<pinned v1.4.350 registry/vk.xml> PMF_COMPILER=<PureMetalForge.exe> \\
       py -3 Anvil/Graphics/Vulkan/Tests/vulkan_foundation_check.py

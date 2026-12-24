@@ -26,7 +26,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 VULKAN = ROOT / "Anvil" / "Graphics" / "Vulkan"
 GATE = ROOT / 'RaspberryPi4/Tests/Vulkan/vulkan_spirv_ir_adapter_gate.pi4'
-FRONTEND = VULKAN / "vk_spirv.pbi"
+FRONTEND = VULKAN / "vk_older_spirv.pbi"
 ADAPTER = VULKAN / "vk_spirv_ir_adapter.pbi"
 IR = VULKAN / "vk_ir.pbi"
 EXPECTED_COMPILER = pathlib.Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
@@ -123,8 +123,7 @@ def finalize_snapshot(guard, snapshot: pathlib.Path,
 def compile_input_entries(runtime_keywords: pathlib.Path,
                           interpreter: pathlib.Path) -> dict[str, bytes]:
     entries: dict[str, bytes] = {}
-    roots = [VULKAN / "vk_core_1_0.pbi", VULKAN / "vk_foundation.pbi", IR,
-             FRONTEND, ADAPTER, GATE]
+    roots = [*sorted(VULKAN.glob("vk_*.pbi")), GATE]
     for path in roots:
         entries[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for directory in (ROOT / "RaspberryPi4" / "Intrinsics", ROOT / "Boards"):

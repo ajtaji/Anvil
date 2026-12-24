@@ -15,7 +15,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
@@ -146,6 +145,17 @@ EndDataSection
 #VFP_TEXTURE_BUFFER_BYTES = 648
 #VFP_VERTEX_BYTES = 620
 #VFP_FRAGMENT_BYTES = 452
+
+; What the device says an image of a format can do, and the bytes of one texel.
+Procedure.i vfpFeatures(format.i)
+  Define p.VkFormatProperties
+  vkGetPhysicalDeviceFormatProperties(vfpPhys,format,@p) : ProcedureReturn p\optimalTilingFeatures
+EndProcedure
+Procedure.i vfpTexelBytes(format.i)
+  Define info.AnvilVkFormatInfo
+  If avkBackendFormatInfo(format,@info)=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn info\bytes
+EndProcedure
 
 Procedure vfpPut(word.i,value.i)
   PokeL(#VFP_REPORT+4*word,value)
@@ -283,7 +293,7 @@ Procedure vfpRegion(*copy.VkBufferImageCopy,level.i,w.i,h.i)
 EndProcedure
 
 Procedure.i vfpRowBytes(format.i,w.i)
-  ProcedureReturn (w+#VFP_ROW_EXTRA)*avkImageTexelBytes(format)
+  ProcedureReturn (w+#VFP_ROW_EXTRA)*vfpTexelBytes(format)
 EndProcedure
 
 ; Send the texels the caller wrote after the upload buffer's guard and keep
@@ -333,7 +343,7 @@ Procedure.i floatBits()
 EndProcedure
 
 Procedure fillTexels(format.i,w.i,h.i)
-  Define x.i,y.i,k.i,bytes.i=avkImageTexelBytes(format),pitch.i=vfpRowBytes(format,w),base.i=vfpUploadBase+#VFP_GUARD,texel.i
+  Define x.i,y.i,k.i,bytes.i=vfpTexelBytes(format),pitch.i=vfpRowBytes(format,w),base.i=vfpUploadBase+#VFP_GUARD,texel.i
   For k=0 To pitch*h-4 Step 4 : PokeL(base+k,$EEEEEEEE) : Next
   For y=0 To h-1
     For x=0 To w-1
@@ -492,7 +502,7 @@ Procedure.i vfpBlit(source.i,srcLevel.i,sx0.i,sy0.i,sx1.i,sy1.i,dest.i,dx0.i,dy0
   vfpBarrier(source,#VK_IMAGE_LAYOUT_GENERAL,#VK_IMAGE_LAYOUT_GENERAL)
   vfpBarrier(dest,#VK_IMAGE_LAYOUT_GENERAL,#VK_IMAGE_LAYOUT_GENERAL)
   vkCmdBlitImage(vfpCmd,source,#VK_IMAGE_LAYOUT_GENERAL,dest,#VK_IMAGE_LAYOUT_GENERAL,1,@box,filter)
-  If filter=#VK_FILTER_LINEAR And (avkImageBlitFeatures(avkImgFormat[avkImgSlot(source)]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
+  If filter=#VK_FILTER_LINEAR And (vfpFeatures(avkImgFormat[avkImgSlot(source)]) & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)=0
     rc=vkEndCommandBuffer(vfpCmd)
     If vkResetCommandBuffer(vfpCmd,0)<>0 : ProcedureReturn vfpFail(71,0) : EndIf
     ProcedureReturn rc

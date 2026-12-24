@@ -2,12 +2,10 @@ CompilerIf Defined(VIP_DEPTH_TARGET, #PB_Constant)
 ; Depth attachment and pixel checks shared by the returning diagnostics.
 CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
 #VIP_Z_FORMAT=#VK_FORMAT_D24_UNORM_S8_UINT
-#VIP_Z_TILING=#VK_IMAGE_TILING_OPTIMAL
 #VIP_Z_ASPECTS=#VK_IMAGE_ASPECT_DEPTH_BIT | #VK_IMAGE_ASPECT_STENCIL_BIT
 #VIP_CLEAR_DEPTH=$400000
 CompilerElse
 #VIP_Z_FORMAT=#VK_FORMAT_D16_UNORM
-#VIP_Z_TILING=#VK_IMAGE_TILING_LINEAR
 #VIP_Z_ASPECTS=#VK_IMAGE_ASPECT_DEPTH_BIT
 #VIP_CLEAR_DEPTH=$4000
 CompilerEndIf
@@ -22,7 +20,7 @@ Procedure.i vipDiscardAddDepth(*pass.VkRenderPassCreateInfo,*sub.VkSubpassDescri
   Define ci.VkImageCreateInfo, view.VkImageViewCreateInfo, req.VkMemoryRequirements, rc.i, i.i
   ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=#VK_IMAGE_TYPE_2D : ci\format=#VIP_Z_FORMAT
   ci\extent\width=#VIP_W : ci\extent\height=#VIP_H : ci\extent\depth=1
-  ci\mipLevels=1 : ci\arrayLayers=1 : ci\samples=1 : ci\tiling=#VIP_Z_TILING
+  ci\mipLevels=1 : ci\arrayLayers=1 : ci\samples=1 : ci\tiling=#VK_IMAGE_TILING_OPTIMAL
   ci\usage=#VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
   rc=vkCreateImage(vipDev,@ci,0,@vipDiscardImage) : If rc : ProcedureReturn rc : EndIf
   vkGetImageMemoryRequirements(vipDev,vipDiscardImage,@req)
@@ -62,7 +60,7 @@ EndProcedure
 CompilerEndIf
 
 Procedure.i vipDiscardCheckDepth(color.i,colorPitch.i)
-  Define pitch.i=AnvilVkImageRowPitch(vipDiscardImage), x.i,y.i,errors.i,value.i, pixel.i
+  Define x.i,y.i,errors.i,value.i, pixel.i
 CompilerIf Defined(VIP_STENCIL, #PB_Constant)
   Define stencilRed.i, stencilGreen.i
 CompilerEndIf
@@ -70,7 +68,7 @@ CompilerEndIf
     For x=0 To #VIP_W-1
       Define expectedClear.i=#VIP_CLEAR_DEPTH
 CompilerIf Defined(VIP_PACKED_DEPTH, #PB_Constant)
-      value=PeekL(vipDiscardAddr+y*pitch+x*4) & $FFFFFFFF
+      value=PeekL(vipDiscardAddr+vkpTexelAt(4,#VIP_W,#VIP_H,x,y)) & $FFFFFFFF
       Define expectedStencil.i=$A5
 CompilerIf Defined(VIP_STENCIL, #PB_Constant)
       pixel=PeekL(color+y*colorPitch+x*4) & $FFFFFFFF
@@ -84,7 +82,7 @@ CompilerEndIf
       If (value & 255)<>expectedStencil : errors=errors+1 : EndIf
       value=value>>8
 CompilerElse
-      value=PeekW(vipDiscardAddr+y*pitch+x*2) & $FFFF
+      value=PeekW(vipDiscardAddr+vkpTexelAt(2,#VIP_W,#VIP_H,x,y)) & $FFFF
 CompilerEndIf
 CompilerIf Defined(VIP_STATIC_VIEWPORT_DEPTH, #PB_Constant) Or Defined(VIP_DYNAMIC_VIEWPORT_DEPTH, #PB_Constant)
       pixel=PeekL(color+y*colorPitch+x*4) & $FFFFFFFF

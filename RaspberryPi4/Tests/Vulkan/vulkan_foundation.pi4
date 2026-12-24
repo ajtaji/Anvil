@@ -7,6 +7,7 @@
 ; Everything below goes through the PUBLIC vk* entry points wherever one
 ; exists, because a private shortcut proves the engine and not the API.
 
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 

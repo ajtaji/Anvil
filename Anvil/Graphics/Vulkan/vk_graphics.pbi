@@ -1,15 +1,11 @@
 ; Render passes, framebuffers, graphics pipelines and draws of every kind core
-; Vulkan 1.0 has, for a backend that says GENERAL_GRAPHICS. The older files keep
-; theirs for the others.
+; Vulkan 1.0 has, where #ANVIL_VK_GENERAL is 1 (vk_sizes.pbi). The files
+; vk_older_*.pbi have theirs for the others.
 ; SPDX-License-Identifier: MIT
 ;
 ; A subpass is one job of the backend: what an earlier one wrote is stored and
 ; loaded again. A recorded draw names a snapshot of everything bound; draws in a
 ; row share it, and with it the uniform words and records made for the job.
-
-Procedure.i avkGeneralGraphics()
-  ProcedureReturn Bool(avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_GRAPHICS)
-EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  RENDER PASSES AND FRAMEBUFFERS
@@ -235,6 +231,10 @@ Procedure.i avkGpOf(h.i)
   If avkGp[s]\device = 0 Or avkGp[s]\generation <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
   ProcedureReturn s
 EndProcedure
+Procedure.i avkGpCodeBase(h.i)
+  Define s.i = avkGpOf(h) : If s = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkGp[s]\g\codeBase
+EndProcedure
 ; The states of Vulkan 1.3 have large numbers; they stand from bit 10 on.
 #ANVIL_VK_DYNAMIC_CULL = 10 : #ANVIL_VK_DYNAMIC_FRONT = 11 : #ANVIL_VK_DYNAMIC_TOPOLOGY = 12 : #ANVIL_VK_DYNAMIC_VIEWPORTS = 13 : #ANVIL_VK_DYNAMIC_SCISSORS = 14 : #ANVIL_VK_DYNAMIC_STRIDE = 15
 #ANVIL_VK_DYNAMIC_DEPTH_TEST = 16 : #ANVIL_VK_DYNAMIC_DEPTH_WRITE = 17 : #ANVIL_VK_DYNAMIC_DEPTH_COMPARE = 18 : #ANVIL_VK_DYNAMIC_STENCIL_TEST = 20 : #ANVIL_VK_DYNAMIC_STENCIL_OP = 21
@@ -391,15 +391,16 @@ Procedure.i avkGpFor(g.i, *s.AnvilVkDrawState)
 EndProcedure
 
 Procedure.i avkGpInput(*g.AnvilVkGraphics, *vi.VkPipelineVertexInputStateCreateInfo)
-  Define k.i, n.i, loc.i, how.i, *a.VkVertexInputAttributeDescription, *b.VkVertexInputBindingDescription
+  Define k.i, n.i, loc.i, how.i, described.i, *a.VkVertexInputAttributeDescription, *b.VkVertexInputBindingDescription
   If *vi = 0 : ProcedureReturn 1 : EndIf
   For k = 0 To avkU32(@*vi\vertexBindingDescriptionCount) - 1
     *b = *vi\pVertexBindingDescriptions + k * SizeOf(VkVertexInputBindingDescription) : n = avkU32(@*b\binding) : If n >= #ANVIL_VK_MAX_VERTEX_BINDINGS : ProcedureReturn 0 : EndIf
-    *g\fixed\stride[n] = *b\stride : *g\rate[n] = *b\inputRate
+    *g\fixed\stride[n] = *b\stride : *g\rate[n] = *b\inputRate : described = described | (1 << n)
   Next
   For k = 0 To avkU32(@*vi\vertexAttributeDescriptionCount) - 1
     *a = *vi\pVertexAttributeDescriptions + k * SizeOf(VkVertexInputAttributeDescription) : loc = avkU32(@*a\location)
-    If loc >= #ANVIL_VK_MAX_VERTEX_ATTRIBUTES Or avkU32(@*a\binding) >= #ANVIL_VK_MAX_VERTEX_BINDINGS Or avkBackendVertexFormat(avkU32(@*a\format), @how) = 0 : ProcedureReturn 0 : EndIf
+    n = avkU32(@*a\binding) : If n >= #ANVIL_VK_MAX_VERTEX_BINDINGS : ProcedureReturn 0 : EndIf
+    If loc >= #ANVIL_VK_MAX_VERTEX_ATTRIBUTES Or (described & (1 << n)) = 0 Or avkBackendVertexFormat(avkU32(@*a\format), @how) = 0 : ProcedureReturn 0 : EndIf
     *g\attribute[loc]\format = *a\format : *g\attribute[loc]\binding = *a\binding : *g\attribute[loc]\offset = *a\offset
     If how & $100 : *g\blueFirst = *g\blueFirst | (1 << loc) : EndIf
   Next
@@ -505,7 +506,7 @@ Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo,
       If *cb\logicOpEnable : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Logic operations need a feature this device does not have.") : EndIf
     EndIf
   EndIf
-  If avkGpInput(*g, *ci\pVertexInputState) = 0 : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "A vertex attribute has a format, a location or a binding outside this device's limits.") : EndIf
+  If avkGpInput(*g, *ci\pVertexInputState) = 0 : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "A vertex attribute has a format or a location this device has not, or a binding the pipeline does not describe.") : EndIf
   *g\outputs = (1 << *g\colors) - 1 : If *g\fixed\discard : *fs = 0 : EndIf
   ; A viewport whose depths are (nearly) one has no scale the chip can clip with: then
   ; the fragment shader maps the depth. With a viewport that comes later the shaders
@@ -920,7 +921,7 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ; The features of VkPhysicalDeviceFeatures beyond the older path's, by their place.
 Procedure.i avkGeneralFeature(at.i)
-  If avkGeneralGraphics() = 0 : ProcedureReturn 0 : EndIf
+  If #ANVIL_VK_GENERAL = 0 : ProcedureReturn 0 : EndIf
   Select at
     Case OffsetOf(VkPhysicalDeviceFeatures\imageCubeArray), OffsetOf(VkPhysicalDeviceFeatures\independentBlend), OffsetOf(VkPhysicalDeviceFeatures\multiDrawIndirect) : ProcedureReturn 1
     Case OffsetOf(VkPhysicalDeviceFeatures\drawIndirectFirstInstance), OffsetOf(VkPhysicalDeviceFeatures\depthBiasClamp), OffsetOf(VkPhysicalDeviceFeatures\wideLines) : ProcedureReturn 1

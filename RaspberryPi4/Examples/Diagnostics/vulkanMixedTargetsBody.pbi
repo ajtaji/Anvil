@@ -152,7 +152,7 @@ EndProcedure
 
 ; Read a target back, or the last 67 by 45 texels of a large one.
 Procedure.i readback(name.i,target.i,image.i,format.i)
-  Define k.i,rc.i,copy.VkBufferImageCopy,w.i=vmtW,h.i=vmtH,texel.i=avkImageTexelBytes(format),bytes.i
+  Define k.i,rc.i,copy.VkBufferImageCopy,w.i=vmtW,h.i=vmtH,texel.i=vfpTexelBytes(format),bytes.i
   If vmtFlags & #FLAG_CORNER : w=67 : h=45 : EndIf
   bytes=(w*h*texel+2*#VFP_GUARD+3) & ~3
   For k=0 To bytes-4 Step 4 : PokeL(vfpReadBase+k,#VFP_SENTINEL) : Next

@@ -6,8 +6,6 @@
 ; Vulkan's formats follows v3dvx_formats.c (MIT, licenses/Mesa-MIT.txt).
 
 #AVK_V3D_FMT_FILTER=1 : #AVK_V3D_FMT_SRGB=2 : #AVK_V3D_FMT_SINT=4 : #AVK_V3D_FMT_UINT=8 : #AVK_V3D_FMT_DEPTH=16
-#AVK_V3D_FMT_TARGET=32                    ; the tile buffer has it as a color
-#AVK_V3D_FMT_RAW=64                       ; ... that takes 32-bit numbers as they are
 ; Vulkan format, texture type, swizzle, bytes of a block, its width, its height,
 ; flags. The swizzle has three bits a component, red lowest: 0, 1, or 2 to 5 for
 ; the stored red, green, blue and alpha.
@@ -100,6 +98,20 @@ Data.l 155, 36,$21A,16,4,4, 1   ; EAC_R11G11_UNORM_BLOCK
 Data.l 156, 37,$21A,16,4,4, 1   ; EAC_R11G11_SNORM_BLOCK
 Data.l 0
 EndDataSection
+
+; A V3D utile is 64 bytes. Coordinates are texels for ordinary formats
+; and 4x4 blocks for ETC2 and EAC.
+Procedure.i avkV3dUtileWidth(blockBytes.i)
+  If blockBytes<=2 : ProcedureReturn 8 : EndIf
+  If blockBytes=16 : ProcedureReturn 2 : EndIf
+  ProcedureReturn 4
+EndProcedure
+
+Procedure.i avkV3dUtileHeight(blockBytes.i)
+  If blockBytes=1 : ProcedureReturn 8 : EndIf
+  If blockBytes<=4 : ProcedureReturn 4 : EndIf
+  ProcedureReturn 2
+EndProcedure
 
 Procedure.i avkV3dFormatOf(format.i)
   Protected *f.AvkV3dFormat=?avkV3dFormats

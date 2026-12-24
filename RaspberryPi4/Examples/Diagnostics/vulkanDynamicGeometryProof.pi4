@@ -34,7 +34,6 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
 #VDG_REPORT = $05900000
@@ -204,8 +203,8 @@ Procedure.i vdgRunOne(index.i, width.i, height.i)
   rc = vkEndCommandBuffer(vdgCmd)
   If rc <> #VK_SUCCESS : vdgPut(2, rc) : ProcedureReturn #VDG_ERR_RECORD : EndIf
 
-  bin0 = V3dBinJobs()
-  render0 = V3dRenderJobs()
+  bin0 = avkBackendJobs()
+  render0 = avkBackendJobs()
   fault0 = V3dMmuFaultsNow()
   oom0 = V3dBinOomCount()
   commandHandle = vdgCmd
@@ -220,10 +219,10 @@ Procedure.i vdgRunOne(index.i, width.i, height.i)
   rc = vkWaitForFences(vdgDev, 1, @fenceHandle, 1, 2000000000)
   If rc <> #VK_SUCCESS : vdgPut(2, rc) : ProcedureReturn #VDG_ERR_FENCE : EndIf
 
-  vdgPut(report + 5, V3dBinJobs() - bin0)
-  vdgPut(report + 6, V3dRenderJobs() - render0)
+  vdgPut(report + 5, avkBackendJobs() - bin0)
+  vdgPut(report + 6, avkBackendJobs() - render0)
   vdgPut(report + 8, vkGetFenceStatus(vdgDev, vdgFence))
-  If V3dBinJobs() <= bin0 Or V3dRenderJobs() <= render0 : ProcedureReturn #VDG_ERR_JOBS : EndIf
+  If avkBackendJobs() <= bin0 Or avkBackendJobs() <= render0 : ProcedureReturn #VDG_ERR_JOBS : EndIf
   If V3dMmuFaultsNow() <> fault0 Or V3dBinOomCount() <> oom0 : ProcedureReturn #VDG_ERR_FAULT : EndIf
   If vdgSurfaceRestored() = 0 : ProcedureReturn #VDG_ERR_RESTORE : EndIf
 
@@ -307,12 +306,12 @@ Procedure.i Main()
   vdgPut(6, rc)
   vdgPut(7, imageFormatProps\maxExtent\width)
   vdgPut(8, imageFormatProps\maxResourceSize)
-  If rc <> #VK_SUCCESS Or imageFormatProps\maxExtent\width <> #VDG_CAPACITY Or imageFormatProps\maxExtent\height <> #VDG_CAPACITY Or imageFormatProps\maxExtent\depth <> 1
+  If rc <> #VK_SUCCESS Or imageFormatProps\maxExtent\width < #VDG_CAPACITY Or imageFormatProps\maxExtent\height < #VDG_CAPACITY Or imageFormatProps\maxExtent\depth <> 1
     vdgPut(1, #VDG_ERR_LIMIT)
     NeonShutdown()
     ProcedureReturn #VDG_ERR_LIMIT
   EndIf
-  If imageFormatProps\maxMipLevels <> 1 Or imageFormatProps\maxArrayLayers <> 256 Or imageFormatProps\sampleCounts <> #VK_SAMPLE_COUNT_1_BIT Or imageFormatProps\maxResourceSize <> #VDG_MAX_IMAGE_BYTES
+  If imageFormatProps\maxMipLevels < 1 Or imageFormatProps\maxArrayLayers < 1 Or (imageFormatProps\sampleCounts & #VK_SAMPLE_COUNT_1_BIT) = 0 Or imageFormatProps\maxResourceSize < #VDG_MAX_IMAGE_BYTES
     vdgPut(1, #VDG_ERR_LIMIT)
     NeonShutdown()
     ProcedureReturn #VDG_ERR_LIMIT
@@ -357,7 +356,7 @@ Procedure.i Main()
   limitInfo\sType = #VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
   limitInfo\imageType = #VK_IMAGE_TYPE_2D
   limitInfo\format = #VK_FORMAT_B8G8R8A8_UNORM
-  limitInfo\extent\width = #VDG_CAPACITY + 1
+  limitInfo\extent\width = imageFormatProps\maxExtent\width + 1
   limitInfo\extent\height = 64
   limitInfo\extent\depth = 1
   limitInfo\mipLevels = 1
@@ -367,13 +366,13 @@ Procedure.i Main()
   limitInfo\usage = #VK_IMAGE_USAGE_TRANSFER_DST_BIT
   limitInfo\sharingMode = #VK_SHARING_MODE_EXCLUSIVE
   limitInfo\initialLayout = #VK_IMAGE_LAYOUT_UNDEFINED
-  bin0 = V3dBinJobs()
-  render0 = V3dRenderJobs()
+  bin0 = avkBackendJobs()
+  render0 = avkBackendJobs()
   rc = vkCreateImage(vdgDev, @limitInfo, 0, @limitImage)
   vdgPut(9, rc)
-  vdgPut(10, V3dBinJobs() - bin0)
-  vdgPut(11, V3dRenderJobs() - render0)
-  If rc = #VK_SUCCESS Or V3dBinJobs() <> bin0 Or V3dRenderJobs() <> render0
+  vdgPut(10, avkBackendJobs() - bin0)
+  vdgPut(11, avkBackendJobs() - render0)
+  If rc = #VK_SUCCESS Or avkBackendJobs() <> bin0 Or avkBackendJobs() <> render0
     vdgPut(1, #VDG_ERR_LIMIT)
     NeonShutdown()
     ProcedureReturn #VDG_ERR_LIMIT

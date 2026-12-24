@@ -78,7 +78,7 @@ Procedure avkRecordQuery(commandBuffer.i,kind.i,pool.i,first.i,count.i,buffer.i,
     Case #ANVIL_VK_OP_TIMESTAMP
       If avkQueryType[s]<>#VK_QUERY_TYPE_TIMESTAMP : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A timestamp needs a timestamp pool.") : ProcedureReturn : EndIf
     Case #ANVIL_VK_OP_BEGIN_QUERY
-      If avkQueryType[s]<>#VK_QUERY_TYPE_OCCLUSION Or avkCbQueryPool[c] Or (flags And (flags<>#VK_QUERY_CONTROL_PRECISE_BIT Or avkGeneralGraphics()=0))
+      If avkQueryType[s]<>#VK_QUERY_TYPE_OCCLUSION Or avkCbQueryPool[c] Or (flags And (flags<>#VK_QUERY_CONTROL_PRECISE_BIT Or #ANVIL_VK_GENERAL = 0))
         avkCbFail(c,#ANVIL_VK_ERR_STATE,"Begin an inactive occlusion query with supported control flags.") : ProcedureReturn
       EndIf
     Case #ANVIL_VK_OP_END_QUERY
@@ -105,22 +105,24 @@ Procedure avkRecordQuery(commandBuffer.i,kind.i,pool.i,first.i,count.i,buffer.i,
   EndIf
 EndProcedure
 
-; The backend completes the pass as one job. Publish in-pass query results
-; in recording order after that job has completed.
-Procedure avkPlacePassQueryResults(c.i)
-  Define pass.i=avkCbOpTail[c], op.i=avkCbOpHead[c], previous.i, following.i
-  While op And op<>pass
-    following=avkOpNext[op]
-    If (avkOpKind[op]=#ANVIL_VK_OP_TIMESTAMP Or avkOpKind[op]=#ANVIL_VK_OP_END_QUERY) And avkQueryOp[op]\inPass
-      If previous : avkOpNext[previous]=following : Else : avkCbOpHead[c]=following : EndIf
-      avkOpNext[avkCbOpTail[c]]=op : avkCbOpTail[c]=op : avkOpNext[op]=0
-      avkQueryOp[op]\inPass=0
-    Else
-      previous=op
-    EndIf
-    op=following
-  Wend
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; The backend completes the pass as one job. Publish in-pass query results
+  ; in recording order after that job has completed.
+  Procedure avkPlacePassQueryResults(c.i)
+    Define pass.i=avkCbOpTail[c], op.i=avkCbOpHead[c], previous.i, following.i
+    While op And op<>pass
+      following=avkOpNext[op]
+      If (avkOpKind[op]=#ANVIL_VK_OP_TIMESTAMP Or avkOpKind[op]=#ANVIL_VK_OP_END_QUERY) And avkQueryOp[op]\inPass
+        If previous : avkOpNext[previous]=following : Else : avkCbOpHead[c]=following : EndIf
+        avkOpNext[avkCbOpTail[c]]=op : avkCbOpTail[c]=op : avkOpNext[op]=0
+        avkQueryOp[op]\inPass=0
+      Else
+        previous=op
+      EndIf
+      op=following
+    Wend
+  EndProcedure
+CompilerEndIf
 
 ; Begin a query inside a render pass; one of several views counts in a query of its
 ; own, place behind the first.
@@ -146,7 +148,7 @@ Procedure.i avkExecuteQuery(op.i,d.i)
       For i=0 To *q\count-1 : PokeI(row+i*16,0) : PokeI(row+i*16+8,0) : Next
     Case #ANVIL_VK_OP_BEGIN_QUERY
       ; Inside a general render pass its job has begun the query already.
-      If *q\inPass And op = avkFlightNextOp And avkGeneralGraphics() : ProcedureReturn #VK_SUCCESS : EndIf
+      If *q\inPass And op = avkFlightNextOp And #ANVIL_VK_GENERAL = 1 : ProcedureReturn #VK_SUCCESS : EndIf
       ; The reset row is zero. DMA owns cache maintenance for the counter line.
       avkFlightBackendAttempted=1
       If avkBackendSubmitBufferCopy(row,avkQueryCounterAddress(s,*q\first),4)<>#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf

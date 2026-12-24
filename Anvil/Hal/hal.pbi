@@ -2986,6 +2986,18 @@ EndProcedure
 ;    avkBackendPipelineRelease(pipe.i)
 ;    avkBackendDrawSupported(base.i, bytes.i, w.i, h.i, pitch.i)
 ;    avkBackendSubmitDraw(*payload)
+;    avkBackendClearColor(format.i, *value)
+;    avkBackendColorPassValidate(*pass.AnvilVkBackendColorPass)
+;    avkBackendGraphicsReady(*g.AnvilVkGraphics)
+;    avkBackendMoreCaps()
+;    avkBackendPassClose(*ranges, count.i, stores.i)
+;    avkBackendPassCounter(address.i)
+;    avkBackendPassDrop()
+;    avkBackendPassOpen(*pass.AnvilVkBackendPass)
+;    avkBackendPassState(*g.AnvilVkGraphics, *state.AnvilVkDrawState, *memory.AnvilVkDrawMemory)
+;    avkBackendPassVertices(*g.AnvilVkGraphics, *draw.AnvilVkBackendVertices)
+;    avkBackendSubmitColorPass(*pass.AnvilVkBackendColorPass)
+;    avkBackendVertexFormat(format.i, *how)
 
 
 ; Neon native lifecycle provider. Shared policy is in neon_lifecycle.pbi;

@@ -79,7 +79,7 @@ def main():
    assert s.q(symbols,'avkFaultCount')==0
    results.append(dict(case=case,checks=checks,draws=0 if case==3 else 1,vertices=24 if case==0 else 0 if case==3 else 60000,frame_sha256=hashlib.sha256(actual).hexdigest()))
    print('PASS public particle frame '+str(case)+': all307200 pixels exact; vertex tail unchanged.',flush=True)
-  s.run_to(prompt,step=True)
+  s.run_to_shown(symbols,mapping,prompt)
   assert s.q(symbols,'gGoRc')==0 and s.q(symbols,'avsContext')==0 and s.q(symbols,'nvstContext')==0 and s.q(symbols,'gsrScope')==0
   assert s.q(symbols,'zngUp')==1 and s.q(symbols,'zngFault')==0 and s.q(symbols,'zngSuspended')==0 and s.q(symbols,'avkFaultCount')==0
   assert s.q(symbols,'nvcParticleImage')==0 and s.q(symbols,'nvcParticleMapped')==0 and s.q(symbols,'nvcReady')==1

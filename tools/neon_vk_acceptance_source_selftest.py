@@ -83,7 +83,7 @@ def run():
  mutate('line instance count lost','nvcLineStreamDraw','nvcLineLayout, count)','nvcLineLayout, 1)','compact line draw or state restoration differs')
  mutate('line draw leaves wrong pipeline bound','nvcLineStreamDraw','#VK_PIPELINE_BIND_POINT_GRAPHICS, nvcPipeline)','#VK_PIPELINE_BIND_POINT_GRAPHICS, nvcLinePipeline)','compact line draw or state restoration differs')
  mutate('compact corner component omitted','nvcLineRecordAt','PokeL(p + 28, c3 >> 32)','PokeL(p + 28, c2 >> 32)','drops an exact corner component')
- mutate('outline row reservation removed','nvcOutlinePrepare','rawRows > avkRecordedDrawFreeCount','0 > 1','complete reservation')
+ mutate('outline row reservation removed','nvcOutlinePrepare','rawRows > AnvilVkDrawRoom()','0 > 1','complete reservation')
  mutate('outline point reservation removed','nvcOutlinePrepare','delta > points - nvcOutlinePointsUsed','0 > 1','complete reservation')
  mutate('outline closing reservation removed','nvcOutlinePrepare','nvcOutlineClosingsUsed >= #NEON_MAX_DRAWS','0 > 1','complete reservation')
  mutate('outline cache recreation on reuse','nvcOutlineEnsure','If nvcOutlineBuffer <> 0 : ProcedureReturn #VK_SUCCESS : EndIf','If 0 <> 0 : ProcedureReturn #VK_SUCCESS : EndIf','cache is not retained')

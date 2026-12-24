@@ -11,12 +11,9 @@ CompilerIf Not Defined(ANVIL_VK_MAX_RECORDED_DRAWS, #PB_Constant)
   #ANVIL_VK_MAX_RECORDED_DRAWS = 10240
 CompilerEndIf
 ; That is what Neon plans its frames with. The tables themselves belong to the
-; older path; where the backend has the general one (vk_sizes.pbi), draws are
-; operations of a render pass and these stay small.
-CompilerIf Not Defined(ANVIL_VK_OLDER_DRAWS, #PB_Constant)
-  CompilerIf #ANVIL_VK_WIDE_TABLES = 1
-    #ANVIL_VK_OLDER_DRAWS = 64
-  CompilerElse
+; older path; in the general one (vk_sizes.pbi), draws are operations of a render pass.
+CompilerIf #ANVIL_VK_GENERAL = 0
+  CompilerIf Not Defined(ANVIL_VK_OLDER_DRAWS, #PB_Constant)
     #ANVIL_VK_OLDER_DRAWS = #ANVIL_VK_MAX_RECORDED_DRAWS
   CompilerEndIf
 CompilerEndIf

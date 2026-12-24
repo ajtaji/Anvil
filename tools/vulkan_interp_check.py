@@ -40,9 +40,8 @@ GATE = ROOT / 'RaspberryPi4/Tests/Vulkan/vulkan_interp_gate.pi4'
 EXPECT = ROOT / "Anvil" / "Graphics" / "Vulkan" / "vk_interp_expect.pbi"
 # THE BOARD DIAGNOSTIC IS NOT BUILT HERE, and that is deliberate: it pulls in
 # the SPIR-V front end and the whole pipeline layer, which tools/vulkan_spirv_check.py
-# and tools/vulkan_pipeline_check.py MUTATE while they run. Building it here
-# would make this gate unable to run beside either of them. The diagnostic is
-# built by tools/vulkan_pipeline_check.py, which owns that closure.
+# MUTATES while it runs. Building it here would make this gate unable to run
+# beside that one.
 
 LOAD = 0x00400000
 STACK = 0x03000000

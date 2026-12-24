@@ -3,14 +3,12 @@
 ; and fills of them by the driver's own compute shader.
 ; SPDX-License-Identifier: MIT
 ;
-; These images have slots of their own above the older ones, whose layouts are
-; tracked command by command. Here a layout is only a word: the hardware has one.
-; An image that an older path can hold still goes there; attachments do too.
+; A layout is only a word here: the hardware has one.
 
 ; What a format can do as such an image, as format feature bits.
 Procedure.i avkGeneralFeatures(format.i)
   Define info.AnvilVkFormatInfo, f.i
-  If (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0 Or avkBackendFormatInfo(format, @info) = 0 : ProcedureReturn 0 : EndIf
+  If #ANVIL_VK_GENERAL = 0 Or avkBackendFormatInfo(format, @info) = 0 : ProcedureReturn 0 : EndIf
   f = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
   If info\flags & #ANVIL_VK_FORMAT_FILTER : f = f | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
   ; What a shader can store to: the formats SPIR-V has a name for.
@@ -19,7 +17,7 @@ Procedure.i avkGeneralFeatures(format.i)
       f = f | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT
   EndSelect
   If format = #VK_FORMAT_R32_UINT Or format = #VK_FORMAT_R32_SINT : f = f | #VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT : EndIf
-  If avkGeneralGraphics()
+  If #ANVIL_VK_GENERAL = 1
     f = f | #VK_FORMAT_FEATURE_BLIT_SRC_BIT : If info\flags & (#ANVIL_VK_FORMAT_TARGET | #ANVIL_VK_FORMAT_DEPTH) : f = f | #VK_FORMAT_FEATURE_BLIT_DST_BIT : EndIf
     If info\flags & #ANVIL_VK_FORMAT_TARGET : f = f | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : If (info\flags & #ANVIL_VK_FORMAT_RAW) = 0 : f = f | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT : EndIf : EndIf
     If info\flags & #ANVIL_VK_FORMAT_DEPTH : f = f | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT : EndIf
@@ -32,7 +30,9 @@ Procedure.i avkGeneralImageLimits(format.i, type.i, tiling.i, usage.i, flags.i, 
   Define f.i = avkGeneralFeatures(format), info.AnvilVkFormatInfo, need.i
   If f = 0 Or usage = 0 : ProcedureReturn 0 : EndIf
   need = #VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT | #VK_IMAGE_USAGE_STORAGE_BIT
-  If avkGeneralGraphics() : need = need | #VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    need = need | #VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | #VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+  CompilerEndIf
   If usage & ~need : ProcedureReturn 0 : EndIf
   ; What only a view of another format can do: every color format has one of its size that is stored to and drawn into.
   If (flags & #VK_IMAGE_CREATE_EXTENDED_USAGE_BIT) And (flags & #VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) And avkImageAspect(format) = #VK_IMAGE_ASPECT_COLOR_BIT : f = f | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : EndIf
@@ -40,13 +40,13 @@ Procedure.i avkGeneralImageLimits(format.i, type.i, tiling.i, usage.i, flags.i, 
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And (f & #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
   If tiling = #VK_IMAGE_TILING_LINEAR
     ; Plain rows: to copy, to draw into, to look at. The texture unit cannot read them.
-    If avkGeneralGraphics() = 0 Or type <> #VK_IMAGE_TYPE_2D Or flags Or (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) = 0 : ProcedureReturn 0 : EndIf
+    If #ANVIL_VK_GENERAL = 0 Or type <> #VK_IMAGE_TYPE_2D Or flags Or (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) = 0 : ProcedureReturn 0 : EndIf
     If usage & ~(#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) : ProcedureReturn 0 : EndIf
     If *p : *p\maxExtent\width = #ANVIL_VK_MAX_IMAGE_EXTENT : *p\maxExtent\height = #ANVIL_VK_MAX_IMAGE_EXTENT : *p\maxExtent\depth = 1 : *p\maxArrayLayers = 1 : *p\maxMipLevels = 1 : *p\sampleCounts = 1 : *p\maxResourceSize = $80000000 : EndIf
     ProcedureReturn 1
   EndIf
   If flags & ~(#VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
-    If avkGeneralGraphics() = 0 Or (flags & ~(#VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT | #VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT | #VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT | #VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | #VK_IMAGE_CREATE_ALIAS_BIT)) : ProcedureReturn 0 : EndIf
+    If #ANVIL_VK_GENERAL = 0 Or (flags & ~(#VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT | #VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT | #VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT | #VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | #VK_IMAGE_CREATE_ALIAS_BIT)) : ProcedureReturn 0 : EndIf
   EndIf
   If (usage & #VK_IMAGE_USAGE_STORAGE_BIT) And (f & #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) = 0 : ProcedureReturn 0 : EndIf
   If (flags & #VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) And type <> #VK_IMAGE_TYPE_2D : ProcedureReturn 0 : EndIf
@@ -85,7 +85,7 @@ Procedure.i avkGeneralImageCreate(d.i, *ci.VkImageCreateInfo, *out)
   If (shape\samples & limits\sampleCounts) = 0 Or (shape\samples > 1 And shape\levels > 1) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "The requested sample count is unavailable for this format, tiling and usage.") : EndIf
   rc = avkBackendImageLayout(@shape, @plan[0]) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   If shape\bytes > avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY, "The image exceeds the device's memory heap.") : EndIf
-  s = #ANVIL_VK_TRACKED_IMAGES + 1
+  s = 1
   While s <= #ANVIL_VK_MAX_IMAGES And avkImgLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_IMAGES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkImgGen[s] = avkNextGen(avkImgGen[s]) : avkImgLive[s] = 1 : avkImgDev[s] = d
@@ -99,24 +99,6 @@ Procedure.i avkGeneralImageCreate(d.i, *ci.VkImageCreateInfo, *out)
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_IMAGE, s, avkImgGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
-Procedure.i avkIsGeneral(img.i)
-  ProcedureReturn Bool(img > #ANVIL_VK_TRACKED_IMAGES)
-EndProcedure
-
-; Does an older path hold the image as well? Those are tried first.
-Procedure.i avkTrackedImageTakes(*ci.VkImageCreateInfo)
-  If avkGeneralGraphics() : ProcedureReturn 0 : EndIf
-  Define format.i = avkU32(@*ci\format), usage.i = avkU32(@*ci\usage), type.i = *ci\imageType, levels.i = avkU32(@*ci\mipLevels), layers.i = avkU32(@*ci\arrayLayers)
-  If (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0 : ProcedureReturn 1 : EndIf
-  If *ci\flags <> 0 Or (type <> #VK_IMAGE_TYPE_1D And type <> #VK_IMAGE_TYPE_2D) : ProcedureReturn 0 : EndIf
-  If AnvilVkImageFormatSupport(format, type, *ci\tiling, usage, 0) <> #VK_SUCCESS : ProcedureReturn 0 : EndIf
-  ; A depth image that is only sampled does not need the rows a depth buffer has.
-  If (format = #VK_FORMAT_D16_UNORM Or format = #VK_FORMAT_D32_SFLOAT) And (usage & #VK_IMAGE_USAGE_SAMPLED_BIT) And (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) = 0 And *ci\tiling = #VK_IMAGE_TILING_OPTIMAL : ProcedureReturn 0 : EndIf
-  If layers > avkImageLayerLimit(format, usage) Or (levels > 1 And avkMipImageUsage(type, *ci\tiling, usage) = 0) : ProcedureReturn 0 : EndIf
-  If type = #VK_IMAGE_TYPE_1D And (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn 1
-EndProcedure
-
 ; ----------------------------------------------------------------------
 ;  VIEWS
 ; ----------------------------------------------------------------------
@@ -240,13 +222,7 @@ Procedure.i avkSurfaceOf(image.i, level.i, *s.AnvilVkSurface)
   *s\base = avkImageSubresourceAddress(image, 0, level)
   *s\stride = avkImgLayerStride[img] : *s\layout = *plan\backendLayout : *s\pitch = *plan\rowPitch
   *s\width = *plan\paddedWidth : *s\height = *plan\paddedHeight
-  If avkIsGeneral(img)
-    If avkImgType[img] = #VK_IMAGE_TYPE_3D : *s\stride = *plan\bytes : EndIf
-  ElseIf avkImageStorageTiling(img) = #VK_IMAGE_TILING_LINEAR Or avkRasterStorage(avkImgFormat[img])
-    *s\pitch = avkImgPitch[img]
-  Else
-    *s\pitch = 0
-  EndIf
+  If avkImgType[img] = #VK_IMAGE_TYPE_3D : *s\stride = *plan\bytes : EndIf
   ProcedureReturn Bool(*s\base <> 0)
 EndProcedure
 
@@ -260,7 +236,7 @@ EndProcedure
 Procedure avkLevelBlocks(img.i, level.i, *info.AnvilVkFormatInfo, *wide, *high, *count)
   Define w.i = avkImgW[img] >> level, h.i = avkImgH[img] >> level, n.i = avkImgLayers[img]
   If w < 1 : w = 1 : EndIf : If h < 1 : h = 1 : EndIf
-  If avkIsGeneral(img) And avkImgType[img] = #VK_IMAGE_TYPE_3D : n = avkImgD[img] >> level : If n < 1 : n = 1 : EndIf : EndIf
+  If avkImgType[img] = #VK_IMAGE_TYPE_3D : n = avkImgD[img] >> level : If n < 1 : n = 1 : EndIf : EndIf
   If avkImgSamples[img] = #VK_SAMPLE_COUNT_4_BIT : w = w * 2 : h = h * 2 : EndIf
   PokeI(*wide, (w + *info\blockW - 1) / *info\blockW) : PokeI(*high, (h + *info\blockH - 1) / *info\blockH) : PokeI(*count, n)
 EndProcedure
@@ -270,23 +246,13 @@ Procedure.i avkRegionPlace(img.i, *info.AnvilVkFormatInfo, *sub.VkImageSubresour
   Define w.i, h.i, n.i, level.i = avkU32(@*sub\mipLevel), layer.i = avkU32(@*sub\baseArrayLayer), count.i = avkU32(@*sub\layerCount), scale.i = 1, x.i = *at\x, y.i = *at\y, ew.i = avkU32(@*ext\width), eh.i = avkU32(@*ext\height)
   If level >= avkImgLevels[img] Or x < 0 Or y < 0 Or *at\z < 0 : ProcedureReturn 0 : EndIf
   If avkImgSamples[img] = #VK_SAMPLE_COUNT_4_BIT : scale = 2 : EndIf
-  If avkIsGeneral(img) And avkImgType[img] = #VK_IMAGE_TYPE_3D : layer = *at\z : count = avkU32(@*ext\depth) : EndIf
+  If avkImgType[img] = #VK_IMAGE_TYPE_3D : layer = *at\z : count = avkU32(@*ext\depth) : EndIf
   avkLevelBlocks(img, level, *info, @w, @h, @n)
   If x % *info\blockW Or y % *info\blockH : ProcedureReturn 0 : EndIf
   x = x * scale / *info\blockW : y = y * scale / *info\blockH
   ew = (ew * scale + *info\blockW - 1) / *info\blockW : eh = (eh * scale + *info\blockH - 1) / *info\blockH
   If ew < 1 Or eh < 1 Or count < 1 Or x > w - ew Or y > h - eh Or layer > n - count : ProcedureReturn 0 : EndIf
   PokeI(*to, x) : PokeI(*to + 8, y) : PokeI(*to + 16, layer) : PokeI(*size, ew) : PokeI(*size + 8, eh) : PokeI(*size + 16, count)
-  ProcedureReturn 1
-EndProcedure
-
-; An image of the older kind in such a copy keeps its place in the layout tracking.
-Procedure.i avkWorkClaim(c.i, image.i, *sub.VkImageSubresourceLayers, layout.i)
-  Define img.i = avkImgSlot(image), k.i
-  If avkIsGeneral(img) : ProcedureReturn 1 : EndIf
-  For k = 0 To avkU32(@*sub\layerCount) - 1
-    If avkMipTransferRef(c, image, img, *sub, k, layout) < 0 : ProcedureReturn 0 : EndIf
-  Next
   ProcedureReturn 1
 EndProcedure
 
@@ -330,7 +296,6 @@ Procedure avkGeneralBufferCopy(c.i, buffer.i, image.i, layout.i, count.i, *regio
     If row < w\size[0] Or rows < w\size[1] Or w\line[0] < 0 Or w\line[0] % info\bytes Or ((w\line[0] & 3) And (avkImageAspect(avkImgFormat[img]) & #VK_IMAGE_ASPECT_COLOR_BIT) = 0) Or avkTransferBufferResolve(buffer, d, usage, w\line[0], need, 0) = 0
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "A region of a copy between a buffer and an image has a bad offset, too short rows, or reaches outside the buffer.") : ProcedureReturn
     EndIf
-    If avkWorkClaim(c, image, @*r\imageSubresource, layout) = 0 : avkCbFail(c, #ANVIL_VK_ERR_STATE, "A copied image is in another layout than the copy says.") : ProcedureReturn : EndIf
     If avkWorkAppend(c, @w) = 0 : ProcedureReturn : EndIf
   Next
 EndProcedure
@@ -357,9 +322,6 @@ Procedure avkGeneralImageCopy(c.i, source.i, sourceLayout.i, target.i, targetLay
     If avkImgType[b] = #VK_IMAGE_TYPE_3D And avkImgType[a] <> #VK_IMAGE_TYPE_3D : ext\depth = w\size[2] : EndIf
     If avkRegionPlace(b, @into, @*r\dstSubresource, @*r\dstOffset, @ext, @w\to[0], @other[0]) = 0 Or other[0] <> w\size[0] Or other[1] <> w\size[1] Or other[2] <> w\size[2]
       avkCbFail(c, #ANVIL_VK_ERR_ARGS, "A region of vkCmdCopyImage reaches outside its destination, or has another number of layers there.") : ProcedureReturn
-    EndIf
-    If avkWorkClaim(c, source, @*r\srcSubresource, sourceLayout) = 0 Or avkWorkClaim(c, target, @*r\dstSubresource, targetLayout) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_STATE, "A copied image is in another layout than the copy says.") : ProcedureReturn
     EndIf
     If avkWorkAppend(c, @w) = 0 : ProcedureReturn : EndIf
   Next

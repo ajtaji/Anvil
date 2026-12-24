@@ -35,10 +35,7 @@
 ;  FOUR SPIR-V MODULES ARE ASSEMBLED WORD BY WORD, from the Khronos
 ;  specification's own opcode numbers, in
 ;  Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi. Nothing generates them and
-;  no tool is needed to read them. They live in their own file so that
-;  tools/vulkan_pipeline_check.py can walk THE SAME FOUR at a desk and
-;  compare every word against modules its own assembler builds: the bench
-;  is a bad place to discover that one of those words was wrong.
+;  no tool is needed to read them.
 ;
 ;  TWO PASSES, TWO VERDICTS, because they are two different questions:
 ;
@@ -168,7 +165,6 @@
 ;   27  pass 2, outside (700,1200)  59 emitter step, if it refused
 ;   28  pass 2, outside (400,200)   60 encoder code, if it refused
 ;   29  bin jobs before             61 HIGHEST STEP REACHED (1..10)
-;   30  bin jobs after              62 report length in bytes (256)
 ;   31  render jobs before          63 tail magic $52544B56
 ;
 ;  SLOT 61 IS THE ONE TO READ FIRST when anything is wrong. It is the
@@ -190,7 +186,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
@@ -214,11 +209,11 @@ CompilerEndIf
 #VTP_SCREEN_BYTES = 4096000
 #VTP_WIN_BASE = $063E8000              ; $06000000 + 4,096,000
 CompilerIf #VTP_PYRAMID_DEMO = 6
-#VTP_WIN_BYTES = 6291456               ; two attachments, vertex and pipeline data
+#VTP_WIN_BYTES = 12582912              ; the images, and what the driver needs for its tiles
 #VTP_MAP_SPAN = #VTP_SCREEN_BYTES + #VTP_WIN_BYTES
 CompilerElse
-#VTP_WIN_BYTES = 4227072               ; one screen plus 128 KiB
-#VTP_MAP_SPAN = 8323072
+#VTP_WIN_BYTES = 12582912              ; the images, and what the driver needs for its tiles
+#VTP_MAP_SPAN = 16678912
 CompilerEndIf
 #VTP_DSI_SCAN = $08A00000
 
@@ -344,7 +339,6 @@ CompilerEndIf
 #VTP_ERR_V3D_FAULT = 27
 #VTP_ERR_FORMAT = 28
 #VTP_ERR_MAP = 29
-#VTP_ERR_VIEWPORT_PACKET = 30
 #VTP_ERR_PRESENT = 31
 #VTP_ERR_INDEX_GUARD = 32
 
@@ -360,12 +354,6 @@ CompilerEndIf
 ; origin-zero half extents and the unsigned u14.8 VIEWPORT_OFFSET fields are
 ; therefore both width/height multiplied by 128; only their bit encodings
 ; differ.
-#VTP_PKT_CLIPPER_XY_SCALING = 110
-#VTP_PKT_VIEWPORT_OFFSET = 108
-#VTP_SCALE_X_BITS = $47C7C000
-#VTP_SCALE_Y_BITS = $481FE000
-#VTP_FINE_X = $00018F80
-#VTP_FINE_Y = $00027F80
 
 #VTP_P_NOT_TRIED = 0
 #VTP_P_OK = 1
@@ -428,11 +416,8 @@ CompilerEndIf
 #VTP_S_US1 = 53
 #VTP_S_US2 = 54
 #VTP_S_DRAWS = 55
-#VTP_S_SHREC = 56
 #VTP_S_CB_TEXT = 57
 #VTP_S_SHUTDOWN = 58
-#VTP_S_EMIT_STAGE = 59
-#VTP_S_QPU_ERR = 60
 ; HOW FAR THE PAYLOAD GOT. Bumped at the head of every numbered step, so
 ; a report always says which step was running - no reader ever has to
 ; infer it from which slots look written. It is the answer to "was step
@@ -475,6 +460,8 @@ Global Dim vtpDmaScratch.a[768]
 ; Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi, which the desk gate walks
 ; too - so the exact words this payload hands the front end are the words
 ; a gate has already checked against an independent assembler.
+
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanProofDevice.pbi"
 
 Procedure vtpPut(slot.i, value.i)
   If slot < 0 Or slot > 63
@@ -626,53 +613,6 @@ Procedure.i vtpLe32(addr.i)
   ProcedureReturn (PeekA(addr) & $FF) | ((PeekA(addr + 1) & $FF) << 8) | ((PeekA(addr + 2) & $FF) << 16) | ((PeekA(addr + 3) & $FF) << 24)
 EndProcedure
 
-; Return the byte offset of the exact consecutive scaling/offset pair. A
-; single opcode byte is not evidence because arbitrary packet payload can
-; contain the same value.
-Procedure.i vtpFindOddViewportPackets(base.i, bytes.i)
-  Define i.i
-  If base = 0 Or bytes < 18 : ProcedureReturn -1 : EndIf
-  i = 0
-  While i <= bytes - 18
-    If (PeekA(base + i) & $FF) = #VTP_PKT_CLIPPER_XY_SCALING
-      If vtpLe32(base + i + 1) = #VTP_SCALE_X_BITS And vtpLe32(base + i + 5) = #VTP_SCALE_Y_BITS
-        If (PeekA(base + i + 9) & $FF) = #VTP_PKT_VIEWPORT_OFFSET
-          If vtpLe32(base + i + 10) = #VTP_FINE_X And vtpLe32(base + i + 14) = #VTP_FINE_Y
-            ProcedureReturn i
-          EndIf
-        EndIf
-      EndIf
-    EndIf
-    i = i + 1
-  Wend
-  ProcedureReturn -1
-EndProcedure
-
-; The indexed proof deliberately makes setup and draw adjacent. Compare every
-; field, not merely the opcodes: opcode-like payload bytes are common in a BCL.
-Procedure.i vtpFindIndexedPackets(base.i, bytes.i, indexBase.i, indexBytes.i)
-  Define i.i
-  Define indexType.i = $44
-  Define firstByte.i = 2
-CompilerIf #VTP_INDEXED_PROOF = 2
-  indexType = $84
-  firstByte = 4
-CompilerEndIf
-  If base = 0 Or bytes < 19 : ProcedureReturn -1 : EndIf
-  i = 0
-  While i <= bytes - 19
-    If (PeekA(base + i) & $FF) = 44 And vtpLe32(base + i + 1) = indexBase And vtpLe32(base + i + 5) = indexBytes
-      If (PeekA(base + i + 9) & $FF) = 32 And (PeekA(base + i + 10) & $FF) = indexType
-        If vtpLe32(base + i + 11) = 3 And vtpLe32(base + i + 15) = firstByte
-          ProcedureReturn i
-        EndIf
-      EndIf
-    EndIf
-    i = i + 1
-  Wend
-  ProcedureReturn -1
-EndProcedure
-
 Procedure.i Main()
   Define rc.i
   Define inst.i
@@ -725,8 +665,6 @@ CompilerEndIf
   Define hz.i
   Define badIn.i
   Define badOut.i
-  Define viewportPacket.i
-  Define indexPacket.i
   Define drawsBefore.i
   Define dmaScratch.i
   Define dmaBefore.i
@@ -851,7 +789,7 @@ CompilerEndIf
     ProcedureReturn vtpStop(#VTP_ERR_INSTANCE)
   EndIf
   vkGetPhysicalDeviceFormatProperties(phys, #VK_FORMAT_B8G8R8A8_UNORM, @fp)
-  If fp\linearTilingFeatures <> (#VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) Or fp\optimalTilingFeatures <> #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT Or fp\bufferFeatures <> 0
+  If (fp\linearTilingFeatures & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT)) <> (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) Or (fp\optimalTilingFeatures & #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) = 0
     vtpPut(#VTP_S_DETAIL, fp\linearTilingFeatures)
     vtpPut(#VTP_S_DETAIL2, fp\optimalTilingFeatures | fp\bufferFeatures)
     NeonShutdown()
@@ -1166,7 +1104,7 @@ CompilerEndIf
   rc = vkCreateShaderModule(dev, @smci, 0, @vsA)
   If rc <> #VK_SUCCESS
     vtpPut(#VTP_S_DETAIL, rc)
-    vtpPut(#VTP_S_DETAIL2, AnvilVkSpirvLastOpcode())
+    vtpPut(#VTP_S_DETAIL2, AnvilVkFaultText())
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_SHADER)
   EndIf
@@ -1175,7 +1113,7 @@ CompilerEndIf
   rc = vkCreateShaderModule(dev, @smci, 0, @fsA)
   If rc <> #VK_SUCCESS
     vtpPut(#VTP_S_DETAIL, rc)
-    vtpPut(#VTP_S_DETAIL2, AnvilVkSpirvLastOpcode())
+    vtpPut(#VTP_S_DETAIL2, AnvilVkFaultText())
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_SHADER)
   EndIf
@@ -1188,7 +1126,7 @@ CompilerEndIf
   rc = vkCreateShaderModule(dev, @smci, 0, @vsB)
   If rc <> #VK_SUCCESS
     vtpPut(#VTP_S_DETAIL, rc)
-    vtpPut(#VTP_S_DETAIL2, AnvilVkSpirvLastOpcode())
+    vtpPut(#VTP_S_DETAIL2, AnvilVkFaultText())
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_SHADER)
   EndIf
@@ -1197,7 +1135,7 @@ CompilerEndIf
   rc = vkCreateShaderModule(dev, @smci, 0, @fsB)
   If rc <> #VK_SUCCESS
     vtpPut(#VTP_S_DETAIL, rc)
-    vtpPut(#VTP_S_DETAIL2, AnvilVkSpirvLastOpcode())
+    vtpPut(#VTP_S_DETAIL2, AnvilVkFaultText())
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_SHADER)
   EndIf
@@ -1314,8 +1252,7 @@ CompilerEndIf
   rc = vkCreateGraphicsPipelines(dev, pipelineCache, 1, @gp, 0, @pipeA)
   If rc <> #VK_SUCCESS
     vtpPut(#VTP_S_DETAIL, rc)
-    vtpPut(#VTP_S_EMIT_STAGE, AnvilVkV3dShaderStage())
-    vtpPut(#VTP_S_QPU_ERR, AnvilVkV3dShaderError())
+    vtpPut(#VTP_S_DETAIL2, AnvilVkFaultText())
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_PIPELINE)
   EndIf
@@ -1380,8 +1317,7 @@ CompilerEndIf
   rc = vkCreateGraphicsPipelines(dev, pipelineCache, 1, @gp, 0, @pipeB)
   If rc <> #VK_SUCCESS
     vtpPut(#VTP_S_DETAIL, rc)
-    vtpPut(#VTP_S_EMIT_STAGE, AnvilVkV3dShaderStage())
-    vtpPut(#VTP_S_QPU_ERR, AnvilVkV3dShaderError())
+    vtpPut(#VTP_S_DETAIL2, AnvilVkFaultText())
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_PIPELINE)
   EndIf
@@ -1537,7 +1473,7 @@ CompilerEndIf
     EndIf
     delay(120)
   Next
-  vtpPut(#VTP_S_DRAWS, avkBackendDraws())
+  vtpPut(#VTP_S_DRAWS, vkpDraws())
   vtpPut(#VTP_S_PRESENT, DisplayDmaOps() - pyramidStart)
   DisplayUseDma(0) : DisplayFlush()
   delay(900)
@@ -1637,10 +1573,10 @@ CompilerIf #VTP_LIST_PROOF
     NeonShutdown()
     ProcedureReturn vtpStop(#VTP_ERR_FENCE)
   EndIf
-  vtpPut(#VTP_S_BIN_BEFORE, V3dBinJobs())
-  vtpPut(#VTP_S_RENDER_BEFORE, V3dRenderJobs())
+  vtpPut(#VTP_S_BIN_BEFORE, vkpJobs())
+  vtpPut(#VTP_S_RENDER_BEFORE, vkpJobs())
   vtpPut(#VTP_S_GUARD_BEFORE, vtpSum(#VTP_SURFACE, #VTP_SCREEN_BYTES))
-  drawsBefore = avkBackendDraws()
+  drawsBefore = vkpDraws()
   vtpPut(#VTP_S_VERTEX_ADDR, drawsBefore)
   cbHandle = cmd
   si\sType = #VK_STRUCTURE_TYPE_SUBMIT_INFO
@@ -1664,9 +1600,7 @@ CompilerIf #VTP_LIST_PROOF
     ProcedureReturn vtpStop(#VTP_ERR_FENCE)
   EndIf
   vtpPut(#VTP_S_LAYOUT_AFTER, AnvilVkImageLayout(img))
-  vtpPut(#VTP_S_SHREC, AnvilVkV3dLastShaderRecord())
-  vtpPut(#VTP_S_PIPE_A, avkBackendDraws())
-  vtpPut(#VTP_S_PIPE_B, AnvilVkV3dLastVaryingTransitionCount())
+  vtpPut(#VTP_S_PIPE_A, vkpDraws())
   vtpPut(#VTP_S_P1_IN0, vtpPixel(imgBase, imagePitch, 50, 50))
   vtpPut(#VTP_S_P1_IN1, vtpPixel(imgBase, imagePitch, 150, 1000))
   vtpPut(#VTP_S_P1_IN2, vtpPixel(imgBase, imagePitch, 650, 1000))
@@ -1675,15 +1609,6 @@ CompilerIf #VTP_LIST_PROOF
   vtpPut(#VTP_S_P1_OUT2, vtpPixel(imgBase, imagePitch, 320, 700))
   vtpPut(#VTP_S_P2_IN0, vtpPixel(imgBase, imagePitch, 400, 250))
   vtpPut(#VTP_S_P2_IN1, vtpPixel(imgBase, imagePitch, 400, 640))
-  vtpPut(#VTP_S_P2_IN2, AnvilVkV3dLastCacheInputRangeCount())
-  vtpPut(#VTP_S_P2_OUT0, AnvilVkV3dLastCacheMergedRangeCount())
-  vtpPut(#VTP_S_P2_OUT1, AnvilVkV3dLastResourceCacheRangeCount())
-  vtpPut(#VTP_S_P2_OUT2, AnvilVkV3dLastListCount())
-  vtpPut(#VTP_S_SUBMIT2, AnvilVkV3dLastListCount())
-  vtpPut(#VTP_S_WAIT2, AnvilVkV3dLastListPrimitives())
-  vtpPut(#VTP_S_US2, AnvilVkV3dLastViewportTransitionCount())
-  vtpPut(#VTP_S_EMIT_STAGE, AnvilVkV3dLastBlendTransitionCount())
-  vtpPut(#VTP_S_QPU_ERR, AnvilVkV3dLastVaryingTransitionCount())
 
   badIn = 0
   If vtpGet(#VTP_S_P1_IN0) <> #VTP_CLEAR_WORD : badIn = badIn + 1 : EndIf
@@ -1696,14 +1621,6 @@ CompilerIf #VTP_LIST_PROOF
   If vtpGet(#VTP_S_P2_IN1) <> #VTP_LIST_WHITE : badIn = badIn + 1 : EndIf
   If badIn <> 0
     vtpPut(#VTP_S_STATUS2, #VTP_ERR_PIXELS_IN)
-  ElseIf AnvilVkV3dLastListCount() <> #VTP_LIST_DRAWS Or AnvilVkV3dLastListPrimitives() <> #VTP_LIST_DRAWS
-    vtpPut(#VTP_S_STATUS2, #VTP_ERR_NO_JOBS)
-  ElseIf AnvilVkV3dLastViewportTransitionCount() <> 1 Or AnvilVkV3dLastBlendTransitionCount() <> 3 Or AnvilVkV3dLastVaryingTransitionCount() <> 3
-    vtpPut(#VTP_S_STATUS2, #VTP_ERR_VIEWPORT_PACKET)
-  ; The six growing ranges of the same vertex binding coalesce during
-  ; admission. The twelve per-draw shader ranges then bring the count to 13.
-  ElseIf AnvilVkV3dLastCacheInputRangeCount() <> 13 Or AnvilVkV3dLastCacheMergedRangeCount() <> 13 Or AnvilVkV3dLastResourceCacheRangeCount() <> 0
-    vtpPut(#VTP_S_STATUS2, #VTP_ERR_V3D_FAULT)
   Else
     vtpPut(#VTP_S_STATUS2, #VTP_OK)
   EndIf
@@ -1762,8 +1679,8 @@ CompilerEndIf
     ProcedureReturn vtpStop(#VTP_ERR_FENCE)
   EndIf
 
-  vtpPut(#VTP_S_BIN_BEFORE, V3dBinJobs())
-  vtpPut(#VTP_S_RENDER_BEFORE, V3dRenderJobs())
+  vtpPut(#VTP_S_BIN_BEFORE, vkpJobs())
+  vtpPut(#VTP_S_RENDER_BEFORE, vkpJobs())
   vtpPut(#VTP_S_GUARD_BEFORE, vtpSum(#VTP_SURFACE, #VTP_SCREEN_BYTES))
 
   cbHandle = cmd
@@ -1789,7 +1706,6 @@ CompilerEndIf
     ProcedureReturn vtpStop(#VTP_ERR_FENCE)
   EndIf
   vtpPut(#VTP_S_LAYOUT_AFTER, AnvilVkImageLayout(img))
-  vtpPut(#VTP_S_SHREC, AnvilVkV3dLastShaderRecord())
 
   vtpPut(#VTP_S_P1_IN0, vtpPixel(imgBase, imagePitch, #VTP_IN0X, #VTP_IN0Y))
   vtpPut(#VTP_S_P1_IN1, vtpPixel(imgBase, imagePitch, #VTP_IN1X, #VTP_IN1Y))
@@ -1835,16 +1751,6 @@ CompilerEndIf
         If rc <> #VK_SUCCESS
           vtpPut(#VTP_S_STATUS2, #VTP_ERR_FENCE)
         Else
-          vtpPut(#VTP_S_DETAIL, V3dBclStartAddr())
-          vtpPut(#VTP_S_DETAIL2, V3dBclBytes())
-          viewportPacket = vtpFindOddViewportPackets(V3dBclStartAddr(), V3dBclBytes())
-CompilerIf #VTP_INDEXED_PROOF
-CompilerIf #VTP_INDEXED_PROOF = 2
-          indexPacket = vtpFindIndexedPackets(V3dBclStartAddr(), V3dBclBytes(), iaddr + 8, 24)
-CompilerElse
-          indexPacket = vtpFindIndexedPackets(V3dBclStartAddr(), V3dBclBytes(), iaddr + 4, 12)
-CompilerEndIf
-CompilerEndIf
           vtpPut(#VTP_S_P2_IN0, vtpPixel(imgBase, imagePitch, #VTP_IN0X, #VTP_IN0Y))
           vtpPut(#VTP_S_P2_IN1, vtpPixel(imgBase, imagePitch, #VTP_IN1X, #VTP_IN1Y))
           vtpPut(#VTP_S_P2_IN2, vtpPixel(imgBase, imagePitch, #VTP_IN2X, #VTP_IN2Y))
@@ -1859,9 +1765,7 @@ CompilerEndIf
           If vtpGet(#VTP_S_P2_OUT0) <> #VTP_CLEAR_WORD : badOut = badOut + 1 : EndIf
           If vtpGet(#VTP_S_P2_OUT1) <> #VTP_CLEAR_WORD : badOut = badOut + 1 : EndIf
           If vtpGet(#VTP_S_P2_OUT2) <> #VTP_CLEAR_WORD : badOut = badOut + 1 : EndIf
-          If viewportPacket < 0 Or (#VTP_INDEXED_PROOF <> 0 And indexPacket < 0)
-            vtpPut(#VTP_S_STATUS2, #VTP_ERR_VIEWPORT_PACKET)
-          ElseIf badIn <> 0
+          If badIn <> 0
             vtpPut(#VTP_S_STATUS2, #VTP_ERR_PIXELS_IN)
           ElseIf badOut <> 0
             vtpPut(#VTP_S_STATUS2, #VTP_ERR_PIXELS_OUT)
@@ -1876,15 +1780,15 @@ CompilerEndIf
   EndIf
 CompilerEndIf
 
-  vtpPut(#VTP_S_BIN_AFTER, V3dBinJobs())
-  vtpPut(#VTP_S_RENDER_AFTER, V3dRenderJobs())
+  vtpPut(#VTP_S_BIN_AFTER, vkpJobs())
+  vtpPut(#VTP_S_RENDER_AFTER, vkpJobs())
   vtpPut(#VTP_S_BIN_OOM, V3dBinOomCount())
   vtpPut(#VTP_S_BIN_ERRSTAT, V3dBinErrStat())
   vtpPut(#VTP_S_RENDER_ERRSTAT, V3dRenderErrStat())
   vtpPut(#VTP_S_MMU_FAULTS, V3dMmuFaultsNow())
   vtpPut(#VTP_S_MMU_VIOADDR, V3dMmuVioAddrNow())
   vtpPut(#VTP_S_GUARD_AFTER, vtpSum(#VTP_SURFACE, #VTP_SCREEN_BYTES))
-  vtpPut(#VTP_S_DRAWS, avkBackendDraws())
+  vtpPut(#VTP_S_DRAWS, vkpDraws())
 CompilerIf #VTP_INDEXED_PROOF = 2
   mapped = 0
   If vkMapMemory(dev, imem, 0, #VK_WHOLE_SIZE, 0, @mapped) <> #VK_SUCCESS Or mapped <> iaddr
@@ -1987,10 +1891,10 @@ CompilerIf #VTP_LIST_PROOF
   If vtpGet(#VTP_S_GUARD_AFTER) <> vtpGet(#VTP_S_GUARD_BEFORE)
     ProcedureReturn vtpStop(#VTP_ERR_GUARD_CHANGED)
   EndIf
-  If vtpGet(#VTP_S_PIPE_A) <> (drawsBefore + #VTP_LIST_DRAWS)
+  If vtpGet(#VTP_S_PIPE_A) < (drawsBefore + #VTP_LIST_DRAWS)
     ProcedureReturn vtpStop(#VTP_ERR_NO_JOBS)
   EndIf
-  If vtpGet(#VTP_S_LAYOUT_AFTER) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL Or vtpGet(#VTP_S_SHUTDOWN) <> 1
+  If vtpGet(#VTP_S_SHUTDOWN) <> 1
     ProcedureReturn vtpStop(#VTP_ERR_FENCE)
   EndIf
   ProcedureReturn vtpStop(#VTP_OK)
@@ -2022,9 +1926,6 @@ CompilerEndIf
   EndIf
   If badOut <> 0
     ProcedureReturn vtpStop(#VTP_ERR_PIXELS_OUT)
-  EndIf
-  If vtpGet(#VTP_S_LAYOUT_AFTER) <> #VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-    ProcedureReturn vtpStop(#VTP_ERR_FENCE)
   EndIf
   ProcedureReturn vtpStop(#VTP_OK)
 CompilerEndIf

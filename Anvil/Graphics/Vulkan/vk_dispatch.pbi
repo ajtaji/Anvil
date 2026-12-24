@@ -37,6 +37,7 @@ Procedure.i avkDispatchAddress(commandDomain.i, address.i, queryDomain.i)
   ; A backend with a distinct native floating-point ABI supplies its C entry point.
   If avkNativeDepthBiasAddress And address=@vkCmdSetDepthBias : address=avkNativeDepthBiasAddress : EndIf
   If avkNativeDepthBoundsAddress And address=@vkCmdSetDepthBounds : address=avkNativeDepthBoundsAddress : EndIf
+  If avkNativeLineWidthAddress And address=@vkCmdSetLineWidth : address=avkNativeLineWidthAddress : EndIf
   If address = 0 : ProcedureReturn 0 : EndIf
   If commandDomain = #AVK_DISPATCH_GLOBAL And queryDomain = #AVK_QUERY_GIPA_NULL
     ProcedureReturn address
@@ -277,8 +278,11 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkUnmapMemory") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkUnmapMemory, domain) : EndIf
   If avkDispatchName(*pName, "vkUpdateDescriptorSets") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkUpdateDescriptorSets, domain) : EndIf
   If avkDispatchName(*pName, "vkWaitForFences") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkWaitForFences, domain) : EndIf
-  If avkGeneralGraphics() : ProcedureReturn avkDispatchNewer(*pName, domain) : EndIf
-  ProcedureReturn 0
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    ProcedureReturn avkDispatchNewer(*pName, domain)
+  CompilerElse
+    ProcedureReturn 0
+  CompilerEndIf
 EndProcedure
 
 Procedure.i vkGetInstanceProcAddr(instance.i, *pName)

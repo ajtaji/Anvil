@@ -1,5 +1,6 @@
 ; SPDX-License-Identifier: MIT
 ; Retained SPIR-V types, operands and strict refusal boundaries.
+#ANVIL_VK_GENERAL = 0            ; the older way of drawing (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"

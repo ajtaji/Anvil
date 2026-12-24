@@ -44,12 +44,12 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  rc=NeonVkChromeBegin(@nwClear[0]) : If rc=0 : rc=NeonFanBegin() : EndIf
  If rc<>0 : ProcedureReturn 722 : EndIf
  NeonFanPoint(4,4) : NeonFanPoint(28,4) : NeonFanPoint(28,28) : NeonFanPoint(4,28)
- before=streamMemory() : rows=avkRecordedDrawFreeCount
+ before=streamMemory() : rows=AnvilVkDrawRoom()
  rc=NeonFanOutline($FFFFFFFF)
  PokeI($E1C01008,rc) : PokeI($E1C01010,streamMemory()-before) : PokeI($E1C01018,nvcVertices)
  PokeI($E1C01020,nvcDrawCount) : PokeI($E1C01028,Neon_Verts()) : PokeI($E1C01030,nvcPathCount)
- PokeI($E1C01038,#ANVIL_VK_MAX_PIPELINES) : PokeI($E1C01040,avkRecordedDrawFreeCount-rows)
- If rc<>#VK_ERROR_TOO_MANY_OBJECTS Or streamMemory()<>before Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>4 Or nvcPathCount<>4 Or avkRecordedDrawFreeCount<>rows Or nvcOutlineBuffer|nvcOutlineMemory|nvcOutlineMapped|nvcOutlineListPipeline|nvcOutlineFanPipeline : NeonVkChromeAbort() : ProcedureReturn 723 : EndIf
+ PokeI($E1C01038,#ANVIL_VK_MAX_PIPELINES) : PokeI($E1C01040,AnvilVkDrawRoom()-rows)
+ If rc<>#VK_ERROR_TOO_MANY_OBJECTS Or streamMemory()<>before Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>4 Or nvcPathCount<>4 Or AnvilVkDrawRoom()<>rows Or nvcOutlineBuffer|nvcOutlineMemory|nvcOutlineMapped|nvcOutlineListPipeline|nvcOutlineFanPipeline : NeonVkChromeAbort() : ProcedureReturn 723 : EndIf
  If nvcReady<>1 Or NeonDrawBackendActive()<>1 Or avkPipeSlot(nvcPipeline)=0 Or avkPipeSlot(nvcFanPipeline)=0 Or avkPipeSlot(nvcLinePipeline)=0 : NeonVkChromeAbort() : ProcedureReturn 724 : EndIf
  rc=NeonVkChromeAbort() : NeonVkChromeDestroy()
  ProcedureReturn rc

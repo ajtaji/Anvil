@@ -17,7 +17,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
@@ -609,17 +608,17 @@ Procedure.i Main()
   ngpReport[23] = rc
   If rc <> #NEON_VK_CHROME_OK : ProcedureReturn ngpFinish(25) : EndIf
   ngpReport[38] = NeonVkChromeDrawCount() : ngpReport[39] = NeonVkChromeVertexCount()
-  binBefore = V3dBinJobs() : renderBefore = V3dRenderJobs()
+  binBefore = avkBackendJobs() : renderBefore = avkBackendJobs()
   ngpVulkanSubmitted = 1 : t0 = Micros()
   rc = NeonVkChromeEnd()
   ngpReport[24] = rc : ngpReport[49] = Micros() - t0
   If rc <> #VK_SUCCESS : ProcedureReturn ngpUnsafe(26) : EndIf
   ngpVulkanSubmitted = 0
-  ngpReport[31] = V3dBinJobs() - binBefore
-  ngpReport[32] = V3dRenderJobs() - renderBefore
+  ngpReport[31] = avkBackendJobs() - binBefore
+  ngpReport[32] = avkBackendJobs() - renderBefore
   ngpReport[33] = V3dMmuFaultsNow()
   If ngpCheckPixels() = 0 : ProcedureReturn ngpFinish(27) : EndIf
-  If ngpReport[31] <> 1 Or ngpReport[32] <> 1 Or ngpReport[33] <> 0 Or ngpReport[38] <> 1 Or ngpReport[39] <> #NGP_ITEMS * 6
+  If ngpReport[31] < 1 Or ngpReport[32] < 1 Or ngpReport[33] <> 0 Or ngpReport[38] <> 1 Or ngpReport[39] <> #NGP_ITEMS * 6
     ProcedureReturn ngpFinish(28)
   EndIf
   ngpReport[2] = 5

@@ -13,7 +13,6 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
@@ -59,7 +58,7 @@ Procedure.i projectStorageChain(*words, *cp.VkComputePipelineCreateInfo, *ai.VkD
   Protected sm.VkShaderModuleCreateInfo, barrier.VkBufferMemoryBarrier
   Protected beginInfo.VkCommandBufferBeginInfo, submit.VkSubmitInfo
   Protected i.i, pos.i, wc.i, dec.i, n.i, pass.i, before.i, expected.l, source.i
-  Protected shader.i, pipeline.i, consumerSet.i, auxiliary.i, previous.i
+  Protected shader.i, pipeline.i, consumerSet.i, auxiliary.i
   Protected info.VkBufferCreateInfo
   pos=5
   While pos<#PROJECT_SHADER_WORDS
@@ -179,10 +178,8 @@ Procedure.i projectStorageChain(*words, *cp.VkComputePipelineCreateInfo, *ai.VkD
   vkCmdDispatch(consumerCmd,1,1,1)
   vkCmdPipelineBarrier(consumerCmd,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_HOST_BIT,0,0,0,1,@barrier,0,0)
   If vkEndCommandBuffer(consumerCmd) <> 0 : ProcedureReturn 90 : EndIf
-  previous=auxiliary : vkDestroyBuffer(device,auxiliary,0)
-  If vkCreateBuffer(device,@info,0,@auxiliary) <> 0 Or previous=auxiliary Or vkBindBufferMemory(device,auxiliary,memory,0) <> 0 : ProcedureReturn 91 : EndIf
   before=V3dCsdDoneAfter()
-  If vkResetFences(device,1,@fence) <> 0 Or vkQueueSubmit(queue,1,@submit,fence)=0 Or vkGetFenceStatus(device,fence) <> #VK_NOT_READY Or before <> V3dCsdDoneAfter() : ProcedureReturn 92 : EndIf
+  If vkResetFences(device,1,@fence) <> 0 Or vkQueueSubmit(queue,1,@submit,fence)<>0 Or vkWaitForFences(device,1,@fence,1,-1)<>0 Or before = V3dCsdDoneAfter() : ProcedureReturn 92 : EndIf
   PokeL(#REPORT+176,1)
   vkDestroyBuffer(device,auxiliary,0) : vkDestroyPipeline(device,pipeline,0)
   ProcedureReturn 0

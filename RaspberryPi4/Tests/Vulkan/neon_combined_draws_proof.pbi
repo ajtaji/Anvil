@@ -26,11 +26,11 @@ Procedure.i combinedDrawProof(phys.i,dev.i,queue.i,pool.i,renderPass.i,framebuff
   If rc<>0 : NeonVkChromeAbort() : ProcedureReturn 222 : EndIf
  Next
  PokeI($E1C01010,2048)
- beforeVertices=nvcVertices : beforeDraws=nvcDrawCount : beforeFree=avkRecordedDrawFreeCount
+ beforeVertices=nvcVertices : beforeDraws=nvcDrawCount : beforeFree=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+beforeVertices*24+i,$A5) : Next
  rc=Neon_Box(1,1,1,1,Neon_RGBA(0,0,255,255))
  If rc<>#NEON_VK_CHROME_ERR_CAPACITY : NeonVkChromeAbort() : ProcedureReturn 223 : EndIf
- If nvcVertices<>beforeVertices Or nvcDrawCount<>beforeDraws Or avkRecordedDrawFreeCount<>beforeFree : unchanged=0 : EndIf
+ If nvcVertices<>beforeVertices Or nvcDrawCount<>beforeDraws Or AnvilVkDrawRoom()<>beforeFree : unchanged=0 : EndIf
  For i=0 To 15
   If PeekA(nvcMapped+beforeVertices*24+i)<>$A5 : unchanged=0 : EndIf
  Next
@@ -46,7 +46,7 @@ Procedure.i combinedDrawProof(phys.i,dev.i,queue.i,pool.i,renderPass.i,framebuff
  combinedCapture(imageBase,imagePitch,0)
  SafetyWatchdogPet()
  NeonVkChromeDestroy()
- PokeI($E1C01048,avkRecordedDrawFreeCount)
+ PokeI($E1C01048,AnvilVkDrawRoom())
  rc=NeonVkChromeCreateWithCapacities(phys,dev,queue,pool,renderPass,framebuffer,800,1280,2,4)
  If rc<>0 : ProcedureReturn 227 : EndIf
  rc=NeonVkChromeBegin(@nwClear[0])
@@ -54,11 +54,11 @@ Procedure.i combinedDrawProof(phys.i,dev.i,queue.i,pool.i,renderPass.i,framebuff
  rc=Neon_Box(0,0,1,1,Neon_RGBA(0,0,255,255))
  If rc=0 : rc=Neon_Box(1,0,1,1,Neon_RGBA(255,255,255,255)) : EndIf
  If rc<>0 : NeonVkChromeAbort() : ProcedureReturn 229 : EndIf
- beforeVertices=nvcVertices : beforeDraws=nvcDrawCount : beforeFree=avkRecordedDrawFreeCount
+ beforeVertices=nvcVertices : beforeDraws=nvcDrawCount : beforeFree=AnvilVkDrawRoom()
  For i=0 To 15 : PokeA(nvcMapped+beforeVertices*24+i,$5A) : Next
  rc=Neon_TextTex(#NEON_FONT_UI,0,0,"A",Neon_RGBA(0,255,0,255))
  If rc<>#NEON_VK_CHROME_ERR_CAPACITY : NeonVkChromeAbort() : ProcedureReturn 230 : EndIf
- If nvcVertices<>beforeVertices Or nvcDrawCount<>beforeDraws Or avkRecordedDrawFreeCount<>beforeFree : unchanged=0 : EndIf
+ If nvcVertices<>beforeVertices Or nvcDrawCount<>beforeDraws Or AnvilVkDrawRoom()<>beforeFree : unchanged=0 : EndIf
  For i=0 To 15
   If PeekA(nvcMapped+beforeVertices*24+i)<>$5A : unchanged=0 : EndIf
  Next

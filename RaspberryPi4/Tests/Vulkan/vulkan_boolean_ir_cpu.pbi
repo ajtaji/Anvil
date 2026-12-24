@@ -1,5 +1,6 @@
 ; SPDX-License-Identifier: MIT
 ; Returning CPU validation of shared logical types and selection contracts.
+#ANVIL_VK_GENERAL = 0            ; the older way of drawing (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
 Global bm.AvkIrModule
 Global bb.AvkIrBlock

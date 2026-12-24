@@ -2,4 +2,11 @@
 #VIP_LINES = 1
 #VIP_INDEXED_BASE = 1
 #VIP_RESTART = 1
+; The registers a C program passes a float in.
+Procedure vipCallNativeLineWidth(commandBuffer.i,address.i,widthBits.i)
+  ASM
+    fmov s0, w2
+    blr x1
+  EndASM
+EndProcedure
 XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanInstancedTriangleProof.pi4"

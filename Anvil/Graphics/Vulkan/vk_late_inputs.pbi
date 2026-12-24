@@ -11,6 +11,8 @@
 ; pass is late. It is closed with placeholders first, which checks and retains
 ; its objects, and closed again from memory when its turn comes. The commands
 ; before it have completed by then.
+CompilerIf #ANVIL_VK_GENERAL = 0
+
 #AVK_MAX_PRIOR_WRITES = 128
 Structure AvkPriorWrite Align #PB_Structure_AlignC
   base.i
@@ -18,8 +20,6 @@ Structure AvkPriorWrite Align #PB_Structure_AlignC
 EndStructure
 Global Dim avkPriorWrite.AvkPriorWrite[#AVK_MAX_PRIOR_WRITES]
 Global avkPriorWriteCount.i, avkPriorWritesUnknown.i
-; The pass being closed for the second time, or zero.
-Global avkLateOp.i
 
 Procedure avkAddPriorWrite(base.i,bytes.i)
   If base<=0 Or bytes<1 : ProcedureReturn : EndIf
@@ -113,3 +113,5 @@ Procedure.i avkPassIsLate(c.i,op.i)
   Wend
   ProcedureReturn 0
 EndProcedure
+
+CompilerEndIf

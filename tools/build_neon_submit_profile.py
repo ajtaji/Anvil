@@ -5,7 +5,7 @@ are unchanged; procedure wrappers measure successful and refused returns.
 from pathlib import Path
 import argparse,re,json,hashlib,subprocess,os
 from pmf_compiler import resolve_compiler
-from build_vulkan_viewport_packets import proc
+from vulkan_source_parts import proc
 from vulkan_state_proof_layouts import state_proof_layout,check_linked_layout
 
 def main():
@@ -27,7 +27,7 @@ def main():
   s=s.replace(old,renamed+wrap)
  replacements[name]=s
  name='RaspberryPi4/Tests/Vulkan/neon_paired_boxes.pbi';s=(r/name).read_text(encoding='utf8')
- s=s.replace('  beforeDraws=avkBackendDraws()', '  For i=0 To 3 : submitProfileTicks[i]=0 : submitProfileCalls[i]=0 : Next\n  beforeDraws=avkBackendDraws()')
+ s=s.replace('  beforeDraws=avkV3dDraws', '  For i=0 To 3 : submitProfileTicks[i]=0 : submitProfileCalls[i]=0 : Next\n  beforeDraws=avkV3dDraws')
  s=s.replace('  If kind=1\n', '  For i=0 To 3\n   PokeI(#NP_REPORT+2048+(kind*4+frame)*64+i*8,submitProfileTicks[i])\n   PokeI(#NP_REPORT+2048+(kind*4+frame)*64+32+i*8,submitProfileCalls[i])\n  Next\n  If kind=1\n')
  replacements[name]=s
  pattern=r'(?mi)^(\s*X?IncludeFile\s+)"([^"]+)"'

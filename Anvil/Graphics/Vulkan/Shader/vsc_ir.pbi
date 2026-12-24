@@ -421,9 +421,6 @@ Procedure.i vscSel(c.i,a.i,b.i)
   s=vscSimplify(#VSC_SEL,3,c,a,b) : If s<>0 : ProcedureReturn s : EndIf
   ProcedureReturn vscEmit(#VSC_SEL,3,c,a,b,0,0,0)
 EndProcedure
-Procedure.i vscF(bits.i)
-  ProcedureReturn vscConst(bits)
-EndProcedure
 Procedure.i vscUnif(kind.i,p.i,q.i)
   ProcedureReturn vscEmit(#VSC_UNIF,0,0,0,0,kind,p,q)
 EndProcedure

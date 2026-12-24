@@ -57,7 +57,7 @@ Procedure.i fanTopologyProof(phys.i,dev.i,queue.i,pool.i,renderPass.i,framebuffe
    If Bool(nvcFanPipeline<>0)<>mode : ProcedureReturn 243 : EndIf
    If mode<>0
     If AnvilVkPipelineTopology(avkPipeSlot(nvcFanPipeline))<>#VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN : ProcedureReturn 244 : EndIf
-    PokeI($E1C01048,avkV3dPrimitiveMode(avkPipeSlot(nvcFanPipeline)))
+    PokeI($E1C01048,avkV3dTopology)
    EndIf
    rc=NeonVkChromeRebind(framebuffer,lw,lh,800,1280,pitch,rotation)
    If rc=0 : rc=NeonVkChromeBegin(@nwClear[0]) : EndIf
@@ -76,12 +76,12 @@ Procedure.i fanTopologyProof(phys.i,dev.i,queue.i,pool.i,renderPass.i,framebuffe
     PokeI($E1C01018,nvcVertices)
     If nvcVertices<>23 Or nvcDrawCount<>3 : NeonVkChromeAbort() : ProcedureReturn 248 : EndIf
    Else
-    verts=nvcVertices : draws=nvcDrawCount : freeRows=avkRecordedDrawFreeCount
+    verts=nvcVertices : draws=nvcDrawCount : freeRows=AnvilVkDrawRoom()
     For i=0 To 15 : PokeA(nvcMapped+verts*24+i,$A5) : Next
     rc=NeonFanBegin()
     NeonFanPoint(4,4) : NeonFanPoint(28,4) : NeonFanPoint(28,28) : NeonFanPoint(16,28) : NeonFanPoint(4,28)
     rc=NeonFanEnd(Neon_RGBA(255,0,0,255))
-    If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>verts Or nvcDrawCount<>draws Or avkRecordedDrawFreeCount<>freeRows : NeonVkChromeAbort() : ProcedureReturn 249 : EndIf
+    If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>verts Or nvcDrawCount<>draws Or AnvilVkDrawRoom()<>freeRows : NeonVkChromeAbort() : ProcedureReturn 249 : EndIf
     For i=0 To 15
      If PeekA(nvcMapped+verts*24+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 250 : EndIf
     Next

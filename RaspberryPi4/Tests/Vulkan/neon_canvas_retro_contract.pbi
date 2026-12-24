@@ -55,10 +55,8 @@ Procedure NcuOffset(bits.i)
   rc=NeonVkChromeRetroPrepare()
   If rc<>0
     PokeI($E1C04000,rc)
-    PokeI($E1C04008,AnvilVkIrV3d42Error())
-    PokeI($E1C04010,AnvilVkIrV3d42SourceId())
-    PokeI($E1C04018,AnvilVkIrV3d42SourceOpcode())
-    PokeI($E1C04020,AnvilVkIrV3d42Stage())
+    PokeI($E1C04008,AnvilVkFaultCode())
+    PokeI($E1C04010,AnvilVkFaultText())
     text=AnvilVkFaultText()
     If text<>0
       For k=0 To 1022

@@ -9,7 +9,7 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  Define ca.VkClearAttachment
  Define cr.VkClearRect
  Define sc.VkRect2D
- Define rc.i,x.i,y.i,jobs.i
+ Define rc.i,x.i,y.i,jobs.i,draws.i
  NeonVkChromeDestroy() : SafetyWatchdogStart(15)
  rc=NeonVkChromeCreateWithCapacities(phys,dev,queue,pool,rp,fb,800,1280,16,64)
  If rc<>0 : ProcedureReturn 841 : EndIf
@@ -31,15 +31,14 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  cr\rect\offset\x=28 : cr\rect\offset\y=8
  cr\rect\extent\width=12 : cr\rect\extent\height=8
  vkCmdClearAttachments(nvcCommand,1,@ca,1,@cr)
- jobs=avkV3dJobs
+ jobs=avkV3dJobs : draws=avkV3dDraws
  SafetyWatchdogPet() : rc=NeonVkChromeEnd()
  If rc<>0 Or NeonVkChromePresentConsume()<>1 : PokeI($E1C01310,rc) : ProcedureReturn 844 : EndIf
- If AnvilVkV3dLastListCount()<>4 Or AnvilVkV3dLastListPrimitives()<>4 Or avkV3dJobs<>jobs+1 : ProcedureReturn 845 : EndIf
+ If avkV3dDraws-draws<4 Or avkV3dJobs<>jobs+1 : ProcedureReturn 845 : EndIf
  For y=0 To 63
   For x=0 To 63 : PokeL($E2400000+(y*64+x)*4,PeekL(base+y*pitch+x*4)) : Next
  Next
- PokeI($E1C01008,1) : PokeI($E1C01010,AnvilVkV3dLastListCount())
- PokeI($E1C01018,AnvilVkV3dLastListPrimitives()) : PokeI($E1C01020,avkV3dJobs-jobs)
+ PokeI($E1C01008,1) : PokeI($E1C01010,avkV3dDraws-draws) : PokeI($E1C01020,avkV3dJobs-jobs)
  NeonVkChromeDestroy()
  ProcedureReturn 0
 EndProcedure

@@ -136,21 +136,21 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
   EndIf
   ; Optimization and derivative flags are hints: any answer to them is correct. Any
   ; pipeline can start at another workgroup than the first.
-  If (*ci\pNext <> 0 And avkGeneralGraphics() = 0) Or (*ci\flags & $FFFFFFFF & ~(15 | #VK_PIPELINE_CREATE_DISPATCH_BASE | #VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT | #VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT)) <> 0
+  If (*ci\pNext <> 0 And #ANVIL_VK_GENERAL = 0) Or (*ci\flags & $FFFFFFFF & ~(15 | #VK_PIPELINE_CREATE_DISPATCH_BASE | #VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT | #VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT)) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateComputePipelines was given a flag core Vulkan does not have.")
   EndIf
   *st = @*ci\stage
   If (*st\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO Or (*st\stage & $FFFFFFFF) <> #VK_SHADER_STAGE_COMPUTE_BIT
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines requires one compute shader stage with the correct sType.")
   EndIf
-  If (*st\pNext <> 0 Or (*st\flags & $FFFFFFFF) <> 0) And avkGeneralGraphics() = 0
+  If (*st\pNext <> 0 Or (*st\flags & $FFFFFFFF) <> 0) And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateComputePipelines was given a shader stage with an extension structure or flags.")
   EndIf
   If *st\pName = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines requires the entry point's name.") : EndIf
   sh = avkShSlot(*st\module)
   If sh = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkShDev[sh] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkShStage[sh] <> #SpvExecutionModelGLCompute And avkGeneralGraphics() = 0
+  If avkShStage[sh] <> #SpvExecutionModelGLCompute And #ANVIL_VK_GENERAL = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateComputePipelines was given a module without a compute shader.")
   EndIf
   lay = avkLaySlot(*ci\layout)

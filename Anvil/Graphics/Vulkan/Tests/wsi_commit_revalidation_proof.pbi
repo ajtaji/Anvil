@@ -1,5 +1,6 @@
 ; Actual target-neutral WSI engine, state backend, no GPU or scanout provider.
 ; Provider resize/loss are public state inputs, not writes into engine arrays.
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_wsi.pbi"

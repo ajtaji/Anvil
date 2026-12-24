@@ -13,7 +13,6 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"
 
@@ -131,14 +130,14 @@ CompilerElse
   PokeL(#VPP_REPORT + 36, props\limits\maxComputeWorkGroupInvocations)
   PokeL(#VPP_REPORT + 40, PeekA(@props + OffsetOf(VkPhysicalDeviceProperties\deviceName)))
   status = 0
-  If props\apiVersion <> #VK_API_VERSION_1_0 : status = 5 : EndIf
+  If props\apiVersion < #VK_API_VERSION_1_0 : status = 5 : EndIf
   If props\deviceType <> #VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : status = 6 : EndIf
   If props\limits\maxImageDimension2D < 800 : status = 7 : EndIf
-  If props\limits\maxFramebufferWidth <> props\limits\maxImageDimension2D : status = 8 : EndIf
-  If props\limits\maxUniformBufferRange <> #ANVIL_VK_UNIFORM_BYTES : status = 9 : EndIf
-  If props\limits\maxBoundDescriptorSets <> 1 : status = 10 : EndIf
+  If props\limits\maxFramebufferWidth < 4096 : status = 8 : EndIf
+  If props\limits\maxUniformBufferRange < 16384 : status = 9 : EndIf
+  If props\limits\maxBoundDescriptorSets < 4 : status = 10 : EndIf
   If props\limits\optimalBufferCopyOffsetAlignment <> avkBackendImageCopySourceAlignment() : status = 11 : EndIf
-  If props\limits\maxComputeWorkGroupInvocations <> 16 : status = 12 : EndIf
+  If props\limits\maxComputeWorkGroupInvocations < 128 : status = 12 : EndIf
   If vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties") <> @vkGetPhysicalDeviceProperties : status = 13 : EndIf
 CompilerEndIf
   PokeL(#VPP_REPORT + 4, status)

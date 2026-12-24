@@ -14,7 +14,7 @@ Global Dim color.l[4]
 Global vtbBuffer.i,vtbBase.i,vtbSampler.i,vtbTexture.i
 
 Procedure.i fetchAll(index.i,h.i,target.i)
-  Define format.i=texel[index],bytes.i=avkUniformTexelBytes(format),count.i=#W*h,i.i,rc.i,view.i
+  Define format.i=texel[index],bytes.i=vfpTexelBytes(format),count.i=#W*h,i.i,rc.i,view.i
   Define ci.VkBufferViewCreateInfo
   fillTexels(format,#W-#VFP_ROW_EXTRA,h)          ; rows of 64 texels, the unused ones filled too
   For i=0 To count*bytes-4 Step 4

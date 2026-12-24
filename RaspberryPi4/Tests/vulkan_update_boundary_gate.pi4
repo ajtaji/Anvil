@@ -1,5 +1,6 @@
 ; Emitted A64 proof of the complete core-1.0 vkCmdUpdateBuffer 64 KiB limit.
 ; This links the explicit test backend and touches no GPU or MMIO.
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 

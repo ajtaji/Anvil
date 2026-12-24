@@ -5,6 +5,7 @@
 ; without touching hardware; this gate checks exact function addresses,
 ; lookup domains, spelling, missing names, and stale owner rejection.
 
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"

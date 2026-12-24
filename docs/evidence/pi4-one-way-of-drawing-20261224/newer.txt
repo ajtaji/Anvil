@@ -1,0 +1,7 @@
+Run complete: the payload returned expected x0 0000000006800000.
+  Vulkan11Features: multiview, shaderDrawParameters
+  Vulkan12Features: samplerMirrorClampToEdge, drawIndirectCount, scalarBlockLayout, imagelessFramebuffer, uniformBufferStandardLayout, shaderSubgroupExtendedTypes, separateDepthStencilLayouts, hostQueryReset, timelineSemaphore, bufferDeviceAddress, vulkanMemoryModel, vulkanMemoryModelDeviceScope, subgroupBroadcastDynamicId
+  Vulkan13Features: robustImageAccess, inlineUniformBlock, pipelineCreationCacheControl, privateData, shaderDemoteToHelperInvocation, shaderTerminateInvocation, subgroupSizeControl, computeFullSubgroups, synchronization2, shaderZeroInitializeWorkgroupMemory, dynamicRendering, shaderIntegerDotProduct, maintenance4
+  thirty layers: 5049 us from the front, 108431 us from the back
+  39 tests, 287 answers
+PASS newer

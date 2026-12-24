@@ -1,0 +1,13 @@
+Run complete: the payload returned expected x0 0000000006800000.
+  dropping pixels: 267 pixels as the reference has them
+  its own depth: 267 pixels as the reference has them
+  coverage: 267 pixels as the reference has them
+  textures: 267 pixels as the reference has them
+  memory: 267 pixels as the reference has them
+  many numbers: 267 pixels as the reference has them
+  small formats: 267 pixels as the reference has them
+  nothing out: 267 pixels as the reference has them
+  one lookup: 267 pixels as the reference has them
+  a clear: 267 pixels as the reference has them
+  a clear of words: 267 pixels as the reference has them
+PASS draws

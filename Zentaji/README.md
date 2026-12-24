@@ -326,17 +326,6 @@ ALPHA_ONE blending. Every RGBA pixel and native display CRC is independently
 checked. This qualifies these production components, not ChromeCreate, font
 upload, complete line/outline shader execution or the resident lifecycle.
 
-tools/zentaji_v3d_blend_packets_check.py executes both actual V3D emission
-branches and packet encoders on the Zentaji CPU. Fourteen cases check exact
-command bytes, guards and cached transition sizing for disabled and both alpha
-equations. It also proves the source guard refuses retargeted metadata writes
-and added CPU writes while accepting bounded command-metadata writes.
-tools/zentaji_v3d_list_check.py runs the repaired existing closed-list fixture
-on the native CPU at focused 35/40-list sizes, retaining its independent
-property grader and adding ALPHA_ONE/hostile-mode checks. These V3D checks do
-not execute a Pi4 GPU; that physical pixel proof remains owed. The repaired
-fixture also compiles for Pi4.
-
 The native backend now advertises ordered draw lists and rectangular attachment
 clears. It preflights every record and nested snapshot before launching any item,
 then sends them in one command list with one fence, up to 128 items or 510
@@ -439,8 +428,6 @@ python tools/zentaji_vulkan_texture_check.py --compiler <Forge executable> --zen
 python tools/zentaji_vulkan_ordered_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_vulkan_viewport_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 python tools/zentaji_neon_pipeline_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
-python tools/zentaji_v3d_blend_packets_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
-python tools/zentaji_v3d_list_check.py --compiler <Forge executable> --zen-tools <tools/zentaji directory>
 ```
 
 ## Native text output

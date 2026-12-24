@@ -550,7 +550,7 @@ def resolve_include(includer, target):
     """An include path, as a repo-root path.
 
     A composition writes them repo-root relative and quoted, but not all of
-    them: Anvil/Graphics/Vulkan/vk_ir_v3d42.pi4 reaches its board file with
+    them: Anvil/Graphics/Vulkan/vk_v3d_format.pi4 reaches its board file with
     "../../../RaspberryPi4/Lib/v3dqpu.pi4", and a gate that only understood
     the first spelling would have missed the single known violation of this
     rule in the whole tree.

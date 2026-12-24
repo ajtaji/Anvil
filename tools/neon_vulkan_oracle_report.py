@@ -64,7 +64,7 @@ def parse(report: bytes, pixels: bytes, manifest: dict) -> dict:
                        "pixel_sha256": hashlib.sha256(pixels[start:start + span]).hexdigest()})
     return {"schema": "neon-vulkan-execution/v1", "manifest_digest": digest(manifest).hex(),
             "backend": {"name": "anvil-vulkan-v3d", "gpu": 1, "native_error": 0,
-                        "fallback": False, "api": ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkBackendDraws"],
+                        "fallback": False, "api": ["AnvilVkV3dWindow", "avkBackendPrepare", "avkBackendSubmitDraw", "avkV3dDraws"],
                         "execution": "gpu_submit_wait"}, "scenes": scenes}
 
 

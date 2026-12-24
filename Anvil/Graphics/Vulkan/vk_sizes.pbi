@@ -3,15 +3,22 @@
 ; VK_ERROR_TOO_MANY_OBJECTS.
 ; SPDX-License-Identifier: MIT
 ;
-; The wide tables are for targets whose backend does everything the general way
-; (#ANVIL_VK_MORE_GENERAL_GRAPHICS); the narrow ones for the older path, whose
-; draws have a large table of their own (vk_draw_limits.pbi). A program may say
-; which it wants before it includes the Vulkan library.
-CompilerIf Not Defined(ANVIL_VK_WIDE_TABLES, #PB_Constant)
-  CompilerIf #PMF_CHIP = 2711
-    #ANVIL_VK_WIDE_TABLES = 1
+; The driver has two ways to draw. The general one takes everything Vulkan 1.3 has
+; (vk_graphics.pbi, vk_image_general.pbi, vk_newer.pbi). The older one, in the files
+; vk_older_*.pbi, knows the kinds of draws and images it was built for. A program
+; has one of them: #ANVIL_VK_GENERAL is 1 or 0 for the whole of it, so images,
+; render passes and pipelines are all of one kind, and the other way is not
+; compiled at all. A program may say which it wants before it includes the Vulkan
+; library; the backend has to be of the same kind.
+CompilerIf Not Defined(ANVIL_VK_GENERAL, #PB_Constant)
+  CompilerIf Defined(PMF_CHIP, #PB_Constant)          ; not every target has a number
+    CompilerIf #PMF_CHIP = 2711
+      #ANVIL_VK_GENERAL = 1
+    CompilerElse
+      #ANVIL_VK_GENERAL = 0
+    CompilerEndIf
   CompilerElse
-    #ANVIL_VK_WIDE_TABLES = 0
+    #ANVIL_VK_GENERAL = 0
   CompilerEndIf
 CompilerEndIf
 
@@ -19,7 +26,10 @@ CompilerEndIf
 ; large records some kinds of them need, and those up to #ANVIL_VK_RECORD_OPS the
 ; middle ones (avkOpClass).
 #ANVIL_VK_HEAVY_OPS = 512
-CompilerIf #ANVIL_VK_WIDE_TABLES = 1
+; The library computes in floating point. A fractional number in its sources has
+; to be one, whatever the program that includes it says.
+EnableFloatingPoint
+CompilerIf #ANVIL_VK_GENERAL = 1
   #ANVIL_VK_RECORD_OPS = 4096
   #ANVIL_VK_MAX_OPS = 16384
   #ANVIL_VK_MAX_DRAW_STATES = 10240         ; different states of recorded draws
@@ -31,7 +41,7 @@ CompilerIf #ANVIL_VK_WIDE_TABLES = 1
   #ANVIL_VK_MAX_PIPELINE_CACHES = 64
   #ANVIL_VK_MAX_SHADER_MODULES = 1024
   #ANVIL_VK_MAX_LAYOUTS = 512
-  #ANVIL_VK_MAX_PIPELINES = 512             ; compute pipelines, and the graphics pipelines of the older path
+  #ANVIL_VK_MAX_PIPELINES = 512             ; compute pipelines
   #ANVIL_VK_GRAPHICS_PIPELINES = 1024       ; the driver's own 48 among them
   #ANVIL_VK_PASS_SLOTS = 512
   #ANVIL_VK_FRAME_SLOTS = 512

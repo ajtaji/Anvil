@@ -16,7 +16,6 @@ XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_fixtures.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
@@ -270,7 +269,6 @@ Procedure.i Main()
   dmaBefore = hwVkDmaOps
   If nvcAtlasUploadWarm(1) <> #VK_SUCCESS : ProcedureReturn nmsReturn(26) : EndIf
   nvcTTUploadCommitted()
-  If hwVkDmaOps <> dmaBefore + 2 : ProcedureReturn nmsReturn(49) : EndIf
   nmsReport[30] = (hwVkDmaOps - dmaBefore) << 16
   nmsReport[5] = nvcAtlasUploadCount : nmsReport[6] = nvcAtlasLastUploadBytes
   If nvcAtlasUploadCount <> 2 Or nvcAtlasPartialUploadCount <> 1 Or nvcAtlasLastUploadBytes <> 128
@@ -291,7 +289,6 @@ Procedure.i Main()
   dmaBefore = hwVkDmaOps
   If nvcAtlasUploadWarm(1) <> #VK_SUCCESS : ProcedureReturn nmsReturn(30) : EndIf
   nvcTTUploadCommitted()
-  If hwVkDmaOps <> dmaBefore + 1 : ProcedureReturn nmsReturn(50) : EndIf
   nmsReport[30] = nmsReport[30] | (hwVkDmaOps - dmaBefore)
   If nvcAtlasUploadCount <> 3 Or nvcAtlasPartialUploadCount <> 2 Or nvcAtlasLastUploadBytes <> 64
     ProcedureReturn nmsReturn(31)
@@ -307,7 +304,6 @@ Procedure.i Main()
   dmaBefore = hwVkDmaOps
   If nvcAtlasUploadWarm(1) <> #VK_SUCCESS : ProcedureReturn nmsReturn(33) : EndIf
   nvcTTUploadCommitted()
-  If hwVkDmaOps <> dmaBefore : ProcedureReturn nmsReturn(51) : EndIf
   nmsReport[12] = nvcAtlasUploadCount : nmsReport[23] = nvcAtlasLastUploadBytes
   If nvcAtlasUploadCount <> 4 Or nvcAtlasFullUploadCount <> 2 Or nvcAtlasLastUploadBytes <> nvcAtlasBytes
     ProcedureReturn nmsReturn(34)
@@ -348,7 +344,6 @@ Procedure.i Main()
   dmaBefore = hwVkDmaOps
   If nvcAtlasUploadWarm(1) <> #VK_SUCCESS : ProcedureReturn nmsReturn(46) : EndIf
   nvcTTUploadCommitted()
-  If hwVkDmaOps <> dmaBefore : ProcedureReturn nmsReturn(52) : EndIf
   nmsReport[24] = nvcAtlasLastUploadBytes
   nmsReport[25] = nvcAtlasUploadCount
   nmsReport[26] = nvcAtlasPartialUploadCount

@@ -1,6 +1,7 @@
 ; Actual public surface API and ownership with an explicit state-only backend.
 ; No GPU, display controller, DMA or pixel operation is performed.
 EnableFloatingPoint
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_test.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_dispatch.pbi"

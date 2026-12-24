@@ -1,4 +1,5 @@
 ; Focused host smoke test for the bounded software backend.
+#ANVIL_VK_GENERAL = 0            ; this backend draws the older way (vk_sizes.pbi)
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 #ANVIL_VULKAN_BACKEND = 2
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_software.pbi"

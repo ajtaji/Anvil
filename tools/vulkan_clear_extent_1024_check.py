@@ -6,8 +6,6 @@ import re
 from pathlib import Path
 
 SOURCE = Path("RaspberryPi4/Examples/Diagnostics/vulkanClearExtent1024Proof.pi4")
-COMMAND = Path("Anvil/Graphics/Vulkan/vk_command.pbi")
-BACKEND = Path("Anvil/Graphics/Vulkan/vk_v3d_backend.pi4")
 NEON = Path("RaspberryPi4/Lib/neon.pi4")
 REPORT_BYTES = 64 * 8
 U64 = (1 << 64) - 1
@@ -114,7 +112,7 @@ def procedure(text: str, name: str) -> str:
     return text[match.start():match.end() + end.end()] if end else ""
 
 
-def validate(candidate: str, command: str, backend: str, neon: str) -> list[str]:
+def validate(candidate: str, neon: str) -> list[str]:
     errors: list[str] = []
     required = {
         "target width": "#VCP_TARGET_W = 1024",
@@ -140,31 +138,13 @@ def validate(candidate: str, command: str, backend: str, neon: str) -> list[str]
     if poison < 0 or submit < 0 or poison > submit:
         errors.append("target poison is not before submit")
 
-    clear = procedure(backend, "avkBackendClearSupported")
-    backend_checks = (
-        "Neon_Ready() = 0", "w < 8 Or h < 8",
-        "w > Neon_CapacityPhysicalW() Or h > Neon_CapacityPhysicalH()",
-        "pitch <> (w * 4)", "bytes < (pitch * h)",
-        "base = Neon_SurfaceBase()",
-    )
-    if not clear or any(token not in clear for token in backend_checks):
-        errors.append("current backend clear acceptance predicates changed")
-
-    command_body = procedure(command, "avkRecordColorClearRanges")
-    if not command_body or "avkBackendClearSupported(AnvilVkImageAddress(image)" not in command_body:
-        errors.append("recording does not use the current backend clear gate")
-
-    rebind = procedure(neon, "NeonRebindSurface")
+    rebind = procedure(neon, "NeonHardwareRebindSurface")
     rebind_checks = (
         "pw > neon_capPhysW Or ph > neon_capPhysH",
         "V3dRenderPlanBuild(pw, ph, outFmt, 1, 0, 0, @plan)",
     )
     if not rebind or any(token not in rebind for token in rebind_checks):
         errors.append("current transactional surface rebind rejects or fails to plan the bounded target")
-
-    image_plan = procedure(backend, "avkBackendImagePlan")
-    if not image_plan or "*plan\\rowPitch = avkBackendRowPitchFor(width)" not in image_plan or "*plan\\bytes = *plan\\rowPitch * height" not in image_plan:
-        errors.append("current linear image planner does not use the stated tight row geometry")
 
     surface = procedure(neon, "NeonSurfaceOriented")
     surface_checks = (
@@ -188,7 +168,7 @@ def validate(candidate: str, command: str, backend: str, neon: str) -> list[str]
         if (width, height, pitch, size) != (1024, 768, 4096, 3_145_728):
             errors.append("target does not match the requested geometry")
         if width > capacity or height > capacity or pitch != width * 4 or size != pitch * height:
-            errors.append("target fails the current backend capacity/pitch/size predicates")
+            errors.append("target fails the capacity, pitch and size rules")
         if size > guard_bytes or guard_bytes + size > 2 * guard_bytes:
             errors.append("target does not fit the declared mapped Vulkan window")
     return errors
@@ -200,10 +180,8 @@ def main() -> int:
     parser.add_argument("--report", type=Path, help="exact 512-byte runtime report returned in x0")
     args = parser.parse_args()
     candidate = SOURCE.read_text(encoding="utf-8")
-    command = COMMAND.read_text(encoding="utf-8")
-    backend = BACKEND.read_text(encoding="utf-8")
     neon = NEON.read_text(encoding="utf-8")
-    errors = validate(candidate, command, backend, neon)
+    errors = validate(candidate, neon)
     if errors:
         print("clear-extent-1024 FAIL: " + "; ".join(errors))
         return 1
@@ -228,19 +206,16 @@ def main() -> int:
             (candidate, "NeonSurfaceMapSpan(#VCP_SCREEN_BYTES * 2)", "NeonSurfaceMapSpan(#VCP_SCREEN_BYTES)"),
             (candidate, "vkCmdClearColorImage(cmd, img, #VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL", "vkCmdFillBuffer(cmd, 0, 0, 4, 0"),
             (candidate, "  vcpPut(#VCP_S_PRESENT, #VCP_P_NOT_TRIED)", "  DisplayBlit(imgBase, pitch, 0, 0, w, h)"),
-            (backend, "If w > Neon_CapacityPhysicalW() Or h > Neon_CapacityPhysicalH()", "If w <> Neon_SurfaceW() Or h <> Neon_SurfaceH()"),
             (neon, "If neon_capPhysW < maxDim : neon_capPhysW = maxDim : EndIf", "If neon_capPhysW < maxDim : neon_capPhysW = 0 : EndIf"),
         ]
         caught = 0
         for target, old, new in mutations:
             mutated = target.replace(old, new, 1)
-            values = [candidate, command, backend, neon]
+            values = [candidate, neon]
             if target == candidate:
                 values[0] = mutated
-            elif target == backend:
-                values[2] = mutated
             else:
-                values[3] = mutated
+                values[1] = mutated
             if old not in target or not validate(*values):
                 print(f"self-test mutation escaped: {old}")
                 return 1

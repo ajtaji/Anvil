@@ -12,9 +12,10 @@ def main():
  a=ap.parse_args();zt=a.zen_tools.resolve();td=a.keep.resolve();td.mkdir(parents=True,exist_ok=True);sys.path.insert(0,str(zt))
  import zen_native_fixture as F,zasm_ref as A
  raw,meta,mapping,symbols=monitor(zt)
- src=td/'composed.zentaji';app=td/'composed.zex';report=0x4000000
- src.write_text('#NCA_REPORT=$4000000\n#NCA_SCRIPTED=0\n#NCA_ASSETS=0\n#NCA_NATIVE=1\n#NCA_RETRO=0\n#NCA_PRESENT_PACED=1\n#NCA_FONT_SLOT=4\nXIncludeFile "Anvil/Graphics/Tests/neon_service_composed_app.pbi"\n')
- r=subprocess.run([str(TRACKED_COMPILER),'--compile',str(src),'--entry-returns','--wants-services','--load-addr','0x3000008','--stack-addr','0x3800000','-o',str(app)],cwd=ROOT,env=dict(os.environ,PMF_ROOT=str(ROOT)),capture_output=True,text=True,timeout=180)
+ # Above the monitor, wherever it ends today.
+ stage=(meta['image_end']+4095)&-4096;src=td/'composed.zentaji';app=td/'composed.zex';report=stage+0x1000000
+ src.write_text(f'#NCA_REPORT=${report:X}\n#NCA_SCRIPTED=0\n#NCA_ASSETS=0\n#NCA_NATIVE=1\n#NCA_RETRO=0\n#NCA_PRESENT_PACED=1\n#NCA_FONT_SLOT=4\nXIncludeFile "Anvil/Graphics/Tests/neon_service_composed_app.pbi"\n')
+ r=subprocess.run([str(TRACKED_COMPILER),'--compile',str(src),'--entry-returns','--wants-services','--load-addr',hex(stage+8),'--stack-addr',hex(stage+0x800000),'-o',str(app)],cwd=ROOT,env=dict(os.environ,PMF_ROOT=str(ROOT)),capture_output=True,text=True,timeout=180)
  (td/'compile.log').write_text(r.stdout+r.stderr);assert r.returncode==0,(r.stdout+r.stderr)[-2000:]
  asm=A.Asm();_,body=asm.assemble(Path(str(app)+'.asm').read_text(encoding='utf-8-sig'));assert body==app.read_bytes()[64:]
  appmap=json.loads(Path(str(app)+'.zmap').read_text());appsource=ROOT/'Anvil/Graphics/Tests/neon_service_composed_app.pbi'
@@ -36,7 +37,7 @@ def main():
    frame,w,h=s.frame(symbols);png(td/'composed-first.png',frame,w,h)
    controls=s.request('controls 0');(td/'first-controls.txt').write_text(controls)
    print('Composed first frame captured; '+controls,flush=True)
-   s.request(f'unbreak 0 ${capture:X}');s.run_to(prompt,step=True)
+   s.request(f'unbreak 0 ${capture:X}');s.run_to_shown(symbols,mapping,prompt)
   else:assert f'pc=${prompt:X}' in row,row
   header=s.memory(report,16384);(td/'report.bin').write_bytes(header)
   values=struct.unpack_from('<34q',header)

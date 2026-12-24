@@ -55,13 +55,13 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  Next
  NeonFanPoint(28,-64) : NeonFanPoint(28,28) : NeonFanPoint(-64,28)
  PokeI($E1C01010,nvcPathCount)
- before=outlineUsedBytes() : rows=avkRecordedDrawFreeCount
+ before=outlineUsedBytes() : rows=AnvilVkDrawRoom()
  PokeI($E1C01060,before)
  For i=0 To 15 : PokeA(nvcMapped+i,$A5) : Next
  SafetyWatchdogPet() : start=Micros() : rc=NeonFanOutline($FFFFFFFF)
  PokeI($E1C01018,rc) : PokeI($E1C01020,nvcVertices) : PokeI($E1C01070,Micros()-start)
  If rc<>0
-  If rc<>#VK_ERROR_OUT_OF_DEVICE_MEMORY Or outlineUsedBytes()<>before Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>#NEON_MAX_VERTS Or nvcPathCount<>#NEON_MAX_VERTS Or avkRecordedDrawFreeCount<>rows Or nvcOutlineBuffer|nvcOutlineMemory|nvcOutlineMapped|nvcOutlineListPipeline|nvcOutlineFanPipeline : NeonVkChromeAbort() : ProcedureReturn 753 : EndIf
+  If rc<>#VK_ERROR_OUT_OF_DEVICE_MEMORY Or outlineUsedBytes()<>before Or nvcVertices<>0 Or nvcDrawCount<>0 Or Neon_Draws()<>0 Or Neon_Verts()<>#NEON_MAX_VERTS Or nvcPathCount<>#NEON_MAX_VERTS Or AnvilVkDrawRoom()<>rows Or nvcOutlineBuffer|nvcOutlineMemory|nvcOutlineMapped|nvcOutlineListPipeline|nvcOutlineFanPipeline : NeonVkChromeAbort() : ProcedureReturn 753 : EndIf
   For i=0 To 15 : If PeekA(nvcMapped+i)<>$A5 : NeonVkChromeAbort() : ProcedureReturn 754 : EndIf : Next
   PokeI($E1C01068,outlineUsedBytes())
   rc=NeonVkChromeAbort() : NeonVkChromeDestroy()

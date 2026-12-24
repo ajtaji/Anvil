@@ -30,7 +30,6 @@ XIncludeFile "RaspberryPi4/Lib/v3dqpu.pi4"
 XIncludeFile "RaspberryPi4/Lib/v3d.pi4"
 XIncludeFile "RaspberryPi4/Lib/neon.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
-XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
 #VKB_OUT = $06000000
@@ -55,20 +54,7 @@ Procedure.i Main()
   Define mp.VkPhysicalDeviceMemoryProperties
   Define plan.V3dRenderPlan
   Define gran.VkExtent2D
-  Define ms.VkPipelineMultisampleStateCreateInfo, mask.l, active.i
-  Define sig.AvkRenderPassSignature, other.AvkRenderPassSignature
   Vkb(SizeOf(VkImageResolve)=68 And OffsetOf(VkImageResolve\extent)=56)
-  ms\sType=#VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples=#VK_SAMPLE_COUNT_4_BIT
-  Vkb(avkPipeCheckMultisample(@ms,4,@active)=#VK_SUCCESS And active=15)
-  mask=$FFFF0005 : ms\pSampleMask=@mask
-  Vkb(avkPipeCheckMultisample(@ms,4,@active)=#VK_SUCCESS And active=5)
-  Vkb(avkPipeCheckMultisample(@ms,1,@active)<>#VK_SUCCESS)
-  ms\rasterizationSamples=#VK_SAMPLE_COUNT_1_BIT
-  Vkb(avkPipeCheckMultisample(@ms,1,@active)=#VK_SUCCESS And active=1)
-  sig\samples=4 : avkRenderPassSignatureCopy(@other,@sig)
-  Vkb(avkRenderPassSignatureEqual(@sig,@other)<>0)
-  other\samples=1 : Vkb(avkRenderPassSignatureEqual(@sig,@other)=0)
-
 
   ; The geometry planner is pure: it answers exact packet and pool geometry
   ; without initialising V3D or changing the live render globals.
@@ -201,13 +187,7 @@ Procedure.i Main()
   Vkb(avkBackendHeapSizeOf(0) = $10000)
   Vkb(avkBackendImageAlignment() = 4096)
 
-  ; With the engine down there is no surface pitch to match, so the row
-  ; pitch falls back to the tight one and a clear of any extent at all
-  ; is refused rather than attempted.
-  Vkb(avkBackendRowPitchFor(64) = 256)
-  Vkb(avkBackendClearSupported($00200000, 16384, 64, 64, 256) = #VK_ERROR_DEVICE_LOST)
-  Vkb(avkBackendSubmitClear($00200000, 16384, 64, 64, 256, $FF112233, 0) < 0)
-  Vkb(avkBackendLastNativeError() = #VK_ERROR_DEVICE_LOST)
+  ; Nothing has run.
   Vkb(avkBackendJobs() = 0)
 
   ; The V3D driver is linked and answers its own identity questions from

@@ -38,7 +38,10 @@ EndProcedure
 Procedure.i avkNoPNext(*pNext)
   ; The general path looks for the structures it knows (avkNext) and passes over the
   ; others, as Vulkan asks. The older one knows none.
-  If *pNext = 0 Or avkGeneralGraphics() : ProcedureReturn #VK_SUCCESS : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    ProcedureReturn #VK_SUCCESS
+  CompilerEndIf
+  If *pNext = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "a Vulkan create-info carried a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was created. Every structure this implementation accepts must have pNext set to null, because an ignored extension structure is a silently different request.")
 EndProcedure
 
@@ -84,19 +87,17 @@ Procedure.i vkCreateInstance(*pCreateInfo.VkInstanceCreateInfo, *pAllocator, *pI
     ProcedureReturn avkFault(#VK_ERROR_LAYER_NOT_PRESENT, "vkCreateInstance was asked to enable an instance layer (VkResult -6, VK_ERROR_LAYER_NOT_PRESENT); no instance was created. Anvil has no layer interface, so vkEnumerateInstanceLayerProperties would report none.")
   EndIf
   enabled = 0
-  If *pCreateInfo\enabledExtensionCount <> 0
-    If *pCreateInfo\enabledExtensionCount <> 1
-      ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateInstance supports only VK_KHR_surface; no instance was created.")
-    EndIf
+  ; A name may be in the list more than once.
+  While enabled < (*pCreateInfo\enabledExtensionCount & $FFFFFFFF)
     If *pCreateInfo\ppEnabledExtensionNames = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    name = PeekI(*pCreateInfo\ppEnabledExtensionNames)
+    name = PeekI(*pCreateInfo\ppEnabledExtensionNames + enabled * 8)
     If avkApiNameEquals(name, avkSurfaceExtensionName(), #VK_MAX_EXTENSION_NAME_SIZE) = 0
       ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateInstance was given an unsupported extension name; only VK_KHR_surface is available.")
     EndIf
-    enabled = 1
-  EndIf
+    enabled = enabled + 1
+  Wend
   rc = AnvilVkInstanceCreate(*pInstance)
-  If rc = #VK_SUCCESS : avkInstSurfaceEnabled[avkInstSlot(PeekI(*pInstance))] = enabled : EndIf
+  If rc = #VK_SUCCESS : avkInstSurfaceEnabled[avkInstSlot(PeekI(*pInstance))] = Bool(enabled > 0) : EndIf
   ProcedureReturn rc
 EndProcedure
 
@@ -187,129 +188,139 @@ Procedure vkGetPhysicalDeviceMemoryProperties(physicalDevice.i, *pMemoryProperti
   Wend
 EndProcedure
 
-; Report only format behavior the implementation owns. Linear BGRA8 becomes a
-; colour attachment only when the backend owns drawing. Optimal BGRA8 is a
-; sampled image only when the backend owns both its layout plan and transfer.
-Procedure avkTrackedFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
-  If *pFormatProperties = 0
-    ProcedureReturn
-  EndIf
-  If avkPhysSlot(physicalDevice) = 0
-    avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetPhysicalDeviceFormatProperties was given a VkPhysicalDevice handle that is not live (Anvil code -20002, stale or foreign handle); the structure was left untouched, so do not read it.")
-    ProcedureReturn
-  EndIf
-  *pFormatProperties\linearTilingFeatures = 0
-  *pFormatProperties\optimalTilingFeatures = 0
-  *pFormatProperties\bufferFeatures = 0
-  If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
-    *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
-  EndIf
-  If avkUniformTexelBytes(format) And avkNativeTiledSamplingAvailable() And AnvilVkBackendCanDraw() <> 0
-    *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT
-  EndIf
-  If avkTiledTransferBytes(format)
-    If avkNativeTiledSamplingAvailable()
-      *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; Report only format behavior the implementation owns. Linear BGRA8 becomes a
+  ; colour attachment only when the backend owns drawing. Optimal BGRA8 is a
+  ; sampled image only when the backend owns both its layout plan and transfer.
+  Procedure avkTrackedFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
+    If *pFormatProperties = 0
+      ProcedureReturn
+    EndIf
+    If avkPhysSlot(physicalDevice) = 0
+      avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetPhysicalDeviceFormatProperties was given a VkPhysicalDevice handle that is not live (Anvil code -20002, stale or foreign handle); the structure was left untouched, so do not read it.")
+      ProcedureReturn
+    EndIf
+    *pFormatProperties\linearTilingFeatures = 0
+    *pFormatProperties\optimalTilingFeatures = 0
+    *pFormatProperties\bufferFeatures = 0
+    If avkFormatComponents(format) > 0 And AnvilVkBackendCanDraw() <> 0
+      *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
+    EndIf
+    If avkUniformTexelBytes(format) And avkNativeTiledSamplingAvailable() And AnvilVkBackendCanDraw() <> 0
+      *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT
+    EndIf
+    If avkTiledTransferBytes(format)
+      If avkNativeTiledSamplingAvailable()
+        *pFormatProperties\optimalTilingFeatures=avkImageBlitFeatures(format) | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+        If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw()
+          *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+          If AnvilVkBackendCanBlendSourceOver() And avkFloat32Target(format)=0
+            *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+          EndIf
+        EndIf
+      EndIf
+      ProcedureReturn
+    EndIf
+    If avkPackedUfloat(format)
+      Define packedBlitFeatures.i=avkImageBlitFeatures(format)
+      If packedBlitFeatures
+        *pFormatProperties\optimalTilingFeatures=packedBlitFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+      EndIf
+      ProcedureReturn
+    EndIf
+    If avkRgba8Integer(format) And avkImageFormatAvailable(format)
+      *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
       If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw()
-        *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-        If AnvilVkBackendCanBlendSourceOver() And avkFloat32Target(format)=0
-          *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+        *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+        If avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT
+          *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
         EndIf
       EndIf
+      ProcedureReturn
     EndIf
-    ProcedureReturn
-  EndIf
-  If avkPackedUfloat(format)
-    Define packedBlitFeatures.i=avkImageBlitFeatures(format)
-    If packedBlitFeatures
-      *pFormatProperties\optimalTilingFeatures=packedBlitFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
-    EndIf
-    ProcedureReturn
-  EndIf
-  If avkRgba8Integer(format) And avkImageFormatAvailable(format)
-    *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
-    *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
-    If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw()
-      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-      If avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT
-        *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+    If avkPackedDepthFormat(format) And avkImageFormatAvailable(format)
+      *pFormatProperties\optimalTilingFeatures=#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
+      If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER
+        *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
       EndIf
+      ProcedureReturn
     EndIf
-    ProcedureReturn
-  EndIf
-  If avkPackedDepthFormat(format) And avkImageFormatAvailable(format)
-    *pFormatProperties\optimalTilingFeatures=#VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
-    If avkBackendCaps() & #ANVIL_VK_CAP_PACKED_DEPTH_TRANSFER
-      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+    If format=#VK_FORMAT_D32_SFLOAT And avkImageFormatAvailable(format)
+      *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | avkImageBlitFeatures(format)
+      If avkD32Attachment()
+        *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+      EndIf
+      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
+      If avkD32Attachment()=0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL)>0
+        *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+      EndIf
+      ProcedureReturn
     EndIf
-    ProcedureReturn
-  EndIf
-  If format=#VK_FORMAT_D32_SFLOAT And avkImageFormatAvailable(format)
-    *pFormatProperties\linearTilingFeatures=#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | avkImageBlitFeatures(format)
-    If avkD32Attachment()
-      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
+      *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
+      *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
+      If avkD16Sampled(format,#VK_IMAGE_TILING_OPTIMAL)
+        *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+      EndIf
+      ProcedureReturn
     EndIf
-    *pFormatProperties\optimalTilingFeatures=*pFormatProperties\linearTilingFeatures
-    If avkD32Attachment()=0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL)>0
-      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+    If avkRasterColor(format)
+      *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
+      *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
     EndIf
-    ProcedureReturn
-  EndIf
-  If format = #VK_FORMAT_D16_UNORM And avkImageFormatAvailable(format)
-    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | avkImageBlitFeatures(format)
-    *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
-    If avkD16Sampled(format,#VK_IMAGE_TILING_OPTIMAL)
-      *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
-    EndIf
-    ProcedureReturn
-  EndIf
-  If avkRasterColor(format)
-    *pFormatProperties\linearTilingFeatures = #VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT
-    *pFormatProperties\optimalTilingFeatures = *pFormatProperties\linearTilingFeatures
-  EndIf
-  If avkImageFormatAvailable(format)
-    Define sampledFeatures.i = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
-    If avkBackendMoreCaps() & #ANVIL_VK_MORE_SAMPLED_LINEAR : sampledFeatures = sampledFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
-    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
-      *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | sampledFeatures
-    EndIf
-    If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
-      *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | sampledFeatures
-    EndIf
-    If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
-      *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-      If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
-        *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
-        If avkR32Integer(format) = 0 And avkFloat32Target(format) = 0 And AnvilVkBackendCanBlendSourceOver() <> 0
-          *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+    If avkImageFormatAvailable(format)
+      Define sampledFeatures.i = #VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+      If avkBackendMoreCaps() & #ANVIL_VK_MORE_SAMPLED_LINEAR : sampledFeatures = sampledFeatures | #VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : EndIf
+      If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_LINEAR) > 0
+        *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | sampledFeatures
+      EndIf
+      If avkR32Integer(format) = 0 And avkBackendSampledMaxDimension2D(#VK_IMAGE_TILING_OPTIMAL) > 0
+        *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | sampledFeatures
+      EndIf
+      If avkColorAttachmentFormat(format) And AnvilVkBackendCanDraw() <> 0
+        *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+        If (avkBackendCaps() & #ANVIL_VK_CAP_OPTIMAL_COLOR_ATTACHMENT) <> 0
+          *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+          If avkR32Integer(format) = 0 And avkFloat32Target(format) = 0 And AnvilVkBackendCanBlendSourceOver() <> 0
+            *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+          EndIf
         EndIf
       EndIf
+      If avkR32Integer(format) = 0 And avkFloat32Target(format) = 0 And avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
+        *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+      EndIf
+      Define blitFeatures.i=avkImageBlitFeatures(format)
+      *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | blitFeatures
+      *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | blitFeatures
     EndIf
-    If avkR32Integer(format) = 0 And avkFloat32Target(format) = 0 And avkColorAttachmentFormat(format) And AnvilVkBackendCanBlendSourceOver() <> 0
-      *pFormatProperties\linearTilingFeatures = *pFormatProperties\linearTilingFeatures | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
-    EndIf
-    Define blitFeatures.i=avkImageBlitFeatures(format)
-    *pFormatProperties\linearTilingFeatures=*pFormatProperties\linearTilingFeatures | blitFeatures
-    *pFormatProperties\optimalTilingFeatures=*pFormatProperties\optimalTilingFeatures | blitFeatures
-  EndIf
-EndProcedure
+  EndProcedure
+CompilerEndIf
 
 Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
-  Define more.i, how.i
-  avkTrackedFormatProperties(physicalDevice, format, *pFormatProperties)
-  If *pFormatProperties = 0 Or avkPhysSlot(physicalDevice) = 0 : ProcedureReturn : EndIf
-  more = avkGeneralFeatures(format)
-  If avkGeneralGraphics()
-    *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures & ~#VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
-    If avkBackendVertexFormat(format, @how) : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : EndIf
-  EndIf
-  *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | more
-  ; Texel buffers are read and written like images, except for depth and blocks.
-  If more And avkTexelViewBytes(format)
-    *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT
-    If more & #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : EndIf
-    If more & #VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT : EndIf
-  EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define more.i, how.i
+    If *pFormatProperties = 0 : ProcedureReturn : EndIf
+    If avkPhysSlot(physicalDevice) = 0
+      avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetPhysicalDeviceFormatProperties was given a VkPhysicalDevice handle that is not live (Anvil code -20002, stale or foreign handle); the structure was left untouched.")
+      ProcedureReturn
+    EndIf
+    more = avkGeneralFeatures(format)
+    *pFormatProperties\optimalTilingFeatures = more : *pFormatProperties\linearTilingFeatures = 0 : *pFormatProperties\bufferFeatures = 0
+    ; What an image of plain rows can do (avkGeneralImageLimits): be copied and drawn into.
+    If more & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)
+      *pFormatProperties\linearTilingFeatures = more & (#VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | #VK_FORMAT_FEATURE_TRANSFER_DST_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT)
+    EndIf
+    If avkBackendVertexFormat(format, @how) : *pFormatProperties\bufferFeatures = #VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : EndIf
+    ; Texel buffers are read and written like images, except for depth and blocks.
+    If more And avkTexelViewBytes(format)
+      *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT
+      If more & #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : EndIf
+      If more & #VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT : EndIf
+    EndIf
+  CompilerElse
+    avkTrackedFormatProperties(physicalDevice, format, *pFormatProperties)
+  CompilerEndIf
 EndProcedure
 
 ; Exact core-1.0 query for the bounded VkImageCreateInfo family this
@@ -317,10 +328,6 @@ EndProcedure
 ; owners used by creation and submission; unsupported combinations return the
 ; registry's VK_ERROR_FORMAT_NOT_SUPPORTED and publish no invented capability.
 Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i, imageType.i, tiling.i, usage.i, flags.i, *pImageFormatProperties.VkImageFormatProperties)
-  Define rc.i
-  Define limit.i
-  Define bytes.i, height.i
-  Define plan.AnvilVkBackendImagePlan
   If *pImageFormatProperties = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkPhysSlot(physicalDevice) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetPhysicalDeviceImageFormatProperties was given a VkPhysicalDevice handle that is not live (Anvil code -20002, stale or foreign handle); the properties structure was left untouched, so do not read it.")
@@ -334,47 +341,52 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\sampleCounts = 0
   *pImageFormatProperties\maxResourceSize = 0
 
-  If avkGeneralImageLimits(format, imageType, tiling, usage, flags, *pImageFormatProperties) : ProcedureReturn #VK_SUCCESS : EndIf
-  rc = AnvilVkImageFormatSupport(format, imageType, tiling, usage, flags)
-  If rc <> #VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  limit = avkImageExtentLimit(tiling,usage)
-  height = limit
-  If imageType = #VK_IMAGE_TYPE_1D : height = 1 : EndIf
-  If avkBackendImagePlan(limit, height, avkImageStorageFormat(format), avkImagePlanTiling(imageType,tiling), usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan) <> #VK_SUCCESS
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If avkGeneralImageLimits(format, imageType, tiling, usage, flags, *pImageFormatProperties) : ProcedureReturn #VK_SUCCESS : EndIf
     ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
-  EndIf
-  bytes = plan\bytes
-  If limit < 1 Or bytes < 1 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  *pImageFormatProperties\maxExtent\width = limit
-  *pImageFormatProperties\maxExtent\height = height
-  *pImageFormatProperties\maxExtent\depth = 1
-  *pImageFormatProperties\maxMipLevels = 1
-  If avkMipImageUsage(imageType,tiling,usage)
-    Define mipCount.i=avkMipLevelCount(limit,height)
-    Define Dim slices.AnvilVkBackendImagePlan[#ANVIL_VK_MAX_MIP_LEVELS]
-    slices[0]\mipLevels=mipCount : slices[0]\offset=0
-    If mipCount>1 And avkBackendImagePlan(limit,height,avkImageStorageFormat(format),tiling,usage | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN,@slices[0])=#VK_SUCCESS And slices[0]\offset>0
-      bytes=slices[0]\offset+slices[0]\bytes
-      If bytes>avkBackendHeapBytes() : bytes=avkBackendHeapBytes() : EndIf
-      *pImageFormatProperties\maxMipLevels=mipCount
+  CompilerElse
+    Define rc.i, limit.i, bytes.i, height.i, plan.AnvilVkBackendImagePlan
+    rc = AnvilVkImageFormatSupport(format, imageType, tiling, usage, flags)
+    If rc <> #VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    limit = avkImageExtentLimit(tiling,usage)
+    height = limit
+    If imageType = #VK_IMAGE_TYPE_1D : height = 1 : EndIf
+    If avkBackendImagePlan(limit, height, avkImageStorageFormat(format), avkImagePlanTiling(imageType,tiling), usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), @plan) <> #VK_SUCCESS
+      ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
     EndIf
-  EndIf
-  *pImageFormatProperties\maxArrayLayers = avkImageLayerLimit(format,usage)
-  *pImageFormatProperties\sampleCounts = #VK_SAMPLE_COUNT_1_BIT
-  If imageType = #VK_IMAGE_TYPE_2D
-    *pImageFormatProperties\sampleCounts = avkImageSampleCounts(format, tiling, usage)
-  EndIf
-  If *pImageFormatProperties\sampleCounts & #VK_SAMPLE_COUNT_4_BIT
-    If avkBackendImagePlan(limit,limit,avkImageStorageFormat(format),tiling,(usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES,@plan)<>#VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-    bytes=plan\bytes
-  EndIf
-  If *pImageFormatProperties\maxArrayLayers>1 And avkBackendHeapBytes()>bytes
-    Define layerStride.i=((bytes+plan\alignment-1)/plan\alignment)*plan\alignment
-    bytes=bytes+(*pImageFormatProperties\maxArrayLayers-1)*layerStride
-    If bytes>avkBackendHeapBytes() : bytes=avkBackendHeapBytes() : EndIf
-  EndIf
-  *pImageFormatProperties\maxResourceSize = bytes
-  ProcedureReturn #VK_SUCCESS
+    bytes = plan\bytes
+    If limit < 1 Or bytes < 1 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+    *pImageFormatProperties\maxExtent\width = limit
+    *pImageFormatProperties\maxExtent\height = height
+    *pImageFormatProperties\maxExtent\depth = 1
+    *pImageFormatProperties\maxMipLevels = 1
+    If avkMipImageUsage(imageType,tiling,usage)
+      Define mipCount.i=avkMipLevelCount(limit,height)
+      Define Dim slices.AnvilVkBackendImagePlan[#ANVIL_VK_MAX_MIP_LEVELS]
+      slices[0]\mipLevels=mipCount : slices[0]\offset=0
+      If mipCount>1 And avkBackendImagePlan(limit,height,avkImageStorageFormat(format),tiling,usage | #ANVIL_VK_IMAGE_PLAN_MIP_CHAIN,@slices[0])=#VK_SUCCESS And slices[0]\offset>0
+        bytes=slices[0]\offset+slices[0]\bytes
+        If bytes>avkBackendHeapBytes() : bytes=avkBackendHeapBytes() : EndIf
+        *pImageFormatProperties\maxMipLevels=mipCount
+      EndIf
+    EndIf
+    *pImageFormatProperties\maxArrayLayers = avkImageLayerLimit(format,usage)
+    *pImageFormatProperties\sampleCounts = #VK_SAMPLE_COUNT_1_BIT
+    If imageType = #VK_IMAGE_TYPE_2D
+      *pImageFormatProperties\sampleCounts = avkImageSampleCounts(format, tiling, usage)
+    EndIf
+    If *pImageFormatProperties\sampleCounts & #VK_SAMPLE_COUNT_4_BIT
+      If avkBackendImagePlan(limit,limit,avkImageStorageFormat(format),tiling,(usage & (~#VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) | #ANVIL_VK_IMAGE_PLAN_4_SAMPLES,@plan)<>#VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+      bytes=plan\bytes
+    EndIf
+    If *pImageFormatProperties\maxArrayLayers>1 And avkBackendHeapBytes()>bytes
+      Define layerStride.i=((bytes+plan\alignment-1)/plan\alignment)*plan\alignment
+      bytes=bytes+(*pImageFormatProperties\maxArrayLayers-1)*layerStride
+      If bytes>avkBackendHeapBytes() : bytes=avkBackendHeapBytes() : EndIf
+    EndIf
+    *pImageFormatProperties\maxResourceSize = bytes
+    ProcedureReturn #VK_SUCCESS
+  CompilerEndIf
 EndProcedure
 
 ; One queue family. Transfer is implemented by every live backend.
@@ -431,7 +443,11 @@ Procedure vkGetPhysicalDeviceFeatures(physicalDevice.i, *pFeatures.VkPhysicalDev
   If avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS
     *pFeatures\robustBufferAccess = #VK_TRUE
   EndIf
-  If avkNativeTiledSamplingAvailable() : *pFeatures\textureCompressionETC2=#VK_TRUE : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    *pFeatures\textureCompressionETC2=#VK_TRUE
+  CompilerElse
+    If avkNativeTiledSamplingAvailable() : *pFeatures\textureCompressionETC2=#VK_TRUE : EndIf
+  CompilerEndIf
   For i = 0 To SizeOf(VkPhysicalDeviceFeatures) - 4 Step 4 : If avkGeneralFeature(i) : PokeL(*pFeatures + i, #VK_TRUE) : EndIf : Next
 EndProcedure
 
@@ -445,7 +461,9 @@ Procedure.i avkFeaturesSupported(*pFeatures.VkPhysicalDeviceFeatures)
         Case OffsetOf(VkPhysicalDeviceFeatures\robustBufferAccess)
           If (avkBackendCaps() & #ANVIL_VK_CAP_ROBUST_BUFFER_ACCESS)=0 : ProcedureReturn 0 : EndIf
         Case OffsetOf(VkPhysicalDeviceFeatures\textureCompressionETC2)
-          If avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+          CompilerIf #ANVIL_VK_GENERAL = 0
+            If avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+          CompilerEndIf
         Default
           If avkGeneralFeature(i) = 0 : ProcedureReturn 0 : EndIf
       EndSelect
@@ -472,11 +490,11 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
     ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateDevice was asked to enable a device extension (VkResult -7, VK_ERROR_EXTENSION_NOT_PRESENT); no device was created. Anvil implements no device extensions, so VK_KHR_swapchain in particular is not available.")
   EndIf
   *features = *pCreateInfo\pEnabledFeatures
-  If avkGeneralGraphics()
+  CompilerIf #ANVIL_VK_GENERAL = 1
     Define chained.i
     If avkChainSupported(*pCreateInfo\pNext, @chained) = 0 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateDevice was asked in its pNext chain for a feature this device does not have; no device was created.") : EndIf
     If chained : *features = chained : EndIf
-  EndIf
+  CompilerEndIf
   If avkFeaturesSupported(*features) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateDevice was asked to enable a VkPhysicalDeviceFeatures bit this device reports false (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no device was created. Query vkGetPhysicalDeviceFeatures and leave every unsupported member false.")
   EndIf
@@ -617,7 +635,7 @@ Procedure.i avkCoherentMappedRanges(device.i, memoryRangeCount.i, *pMemoryRanges
   i = 0
   While i < memoryRangeCount
     *range = *pMemoryRanges + i * SizeOf(VkMappedMemoryRange)
-    If *range\sType <> #VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE Or (*range\pNext <> 0 And avkStrictChains())
+    If *range\sType <> #VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE Or (*range\pNext <> 0 And #ANVIL_VK_GENERAL = 0)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "a mapped-memory range has a wrong sType or non-null pNext (Anvil code -20001); use VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE and a null pNext.")
     EndIf
     s = avkMemSlot(*range\memory)
@@ -663,24 +681,25 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   EndIf
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  If avkTrackedImageTakes(*pCreateInfo) = 0
+  CompilerIf #ANVIL_VK_GENERAL = 1
     PokeI(*pImage, #VK_NULL_HANDLE) : rc = avkDevSlot(device) : If rc = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     If *pCreateInfo\initialLayout <> #VK_IMAGE_LAYOUT_UNDEFINED And *pCreateInfo\initialLayout <> #VK_IMAGE_LAYOUT_PREINITIALIZED : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "An image begins undefined or preinitialized.") : EndIf
     ProcedureReturn avkGeneralImageCreate(rc, *pCreateInfo, *pImage)
-  EndIf
-  If *pCreateInfo\flags <> 0
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was given VkImageCreateFlags (Anvil code -20005, unsupported image creation flags); sparse binding, aliasing, cube-compatible and mutable-format images are all unimplemented, so flags must be zero.")
-  EndIf
-  If *pCreateInfo\imageType <> #VK_IMAGE_TYPE_1D And *pCreateInfo\imageType <> #VK_IMAGE_TYPE_2D
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Unsupported image dimensionality.")
-  EndIf
-  If *pCreateInfo\extent\depth <> 1 Or (*pCreateInfo\imageType = #VK_IMAGE_TYPE_1D And *pCreateInfo\extent\height <> 1)
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Unused image extent dimensions must equal one.")
-  EndIf
-  If *pCreateInfo\sharingMode <> #VK_SHARING_MODE_EXCLUSIVE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); this device has one queue family, so an image can only ever be exclusive to it.")
-  EndIf
-  ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers,*pCreateInfo\imageType,avkU32(@*pCreateInfo\mipLevels))
+  CompilerElse
+    If *pCreateInfo\flags <> 0
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was given VkImageCreateFlags (Anvil code -20005, unsupported image creation flags); sparse binding, aliasing, cube-compatible and mutable-format images are all unimplemented, so flags must be zero.")
+    EndIf
+    If *pCreateInfo\imageType <> #VK_IMAGE_TYPE_1D And *pCreateInfo\imageType <> #VK_IMAGE_TYPE_2D
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "Unsupported image dimensionality.")
+    EndIf
+    If *pCreateInfo\extent\depth <> 1 Or (*pCreateInfo\imageType = #VK_IMAGE_TYPE_1D And *pCreateInfo\extent\height <> 1)
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "Unused image extent dimensions must equal one.")
+    EndIf
+    If *pCreateInfo\sharingMode <> #VK_SHARING_MODE_EXCLUSIVE
+      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); this device has one queue family, so an image can only ever be exclusive to it.")
+    EndIf
+    ProcedureReturn avkCreateImageSamples(device, *pCreateInfo\extent\width, *pCreateInfo\extent\height, *pCreateInfo\format, *pCreateInfo\tiling, *pCreateInfo\usage, *pCreateInfo\initialLayout, *pImage, *pCreateInfo\samples,*pCreateInfo\arrayLayers,*pCreateInfo\imageType,avkU32(@*pCreateInfo\mipLevels))
+  CompilerEndIf
 EndProcedure
 
 Procedure vkGetImageMemoryRequirements(device.i, image.i, *pMemoryRequirements.VkMemoryRequirements)
@@ -908,9 +927,9 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
     *inherit=*pBeginInfo\pInheritanceInfo
     If *inherit=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If *inherit\sType<>#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    If (*inherit\pNext And avkStrictChains()) Or (*inherit\occlusionQueryEnable And avkGeneralGraphics()=0) Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If (*inherit\pNext And #ANVIL_VK_GENERAL = 0) Or (*inherit\occlusionQueryEnable And #ANVIL_VK_GENERAL = 0) Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If *pBeginInfo\flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
-      If avkGeneralGraphics()
+      CompilerIf #ANVIL_VK_GENERAL = 1
         ; Without a render pass it goes on inside vkCmdBeginRendering.
         If *inherit\renderPass
           c = avkPassOf(*inherit\renderPass) : If c = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
@@ -918,19 +937,19 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
         EndIf
         rc = AnvilVkCommandBufferBegin(commandBuffer, *pBeginInfo\flags) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
         c = avkHandleRecord[id] : avkCbRpActive[c] = 1 : avkCbRpHandle[c] = *inherit\renderPass : avkCbSubNow[c] = avkU32(@*inherit\subpass)
-        ProcedureReturn #VK_SUCCESS
-      EndIf
-      Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkHandlePool[id]]
-      If rp=0 Or avkRpDev[rp]<>d Or (*inherit\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-      If *inherit\framebuffer And (fb=0 Or avkFbDev[fb]<>d Or avkRenderPassSignatureEqual(@avkFbSignature[fb],@avkRpSignature[rp])=0)
-        ProcedureReturn #ANVIL_VK_ERR_ARGS
-      EndIf
-      rc=AnvilVkCommandBufferBegin(commandBuffer,*pBeginInfo\flags)
-      If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
-      c=avkHandleRecord[id]
-      avkCbSubpass[c]=*inherit\subpass & $FFFFFFFF
-      avkCbRpActive[c]=1 : avkCbRpHandle[c]=*inherit\renderPass
-      avkCbFb[c]=fb : avkCbFbHandle[c]=*inherit\framebuffer
+      CompilerElse
+        Define rp.i=avkRpSlot(*inherit\renderPass),fb.i=avkFbSlot(*inherit\framebuffer),d.i=avkPoolDev[avkHandlePool[id]]
+        If rp=0 Or avkRpDev[rp]<>d Or (*inherit\subpass & $FFFFFFFF)>=avkRpSignature[rp]\subpassCount : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        If *inherit\framebuffer And (fb=0 Or avkFbDev[fb]<>d Or avkRenderPassSignatureEqual(@avkFbSignature[fb],@avkRpSignature[rp])=0)
+          ProcedureReturn #ANVIL_VK_ERR_ARGS
+        EndIf
+        rc=AnvilVkCommandBufferBegin(commandBuffer,*pBeginInfo\flags)
+        If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
+        c=avkHandleRecord[id]
+        avkCbSubpass[c]=*inherit\subpass & $FFFFFFFF
+        avkCbRpActive[c]=1 : avkCbRpHandle[c]=*inherit\renderPass
+        avkCbFb[c]=fb : avkCbFbHandle[c]=*inherit\framebuffer
+      CompilerEndIf
       ProcedureReturn #VK_SUCCESS
     EndIf
   EndIf
@@ -975,138 +994,141 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
   memoryBarrierCount = memoryBarrierCount & $FFFFFFFF
   bufferMemoryBarrierCount = bufferMemoryBarrierCount & $FFFFFFFF
   imageMemoryBarrierCount = imageMemoryBarrierCount & $FFFFFFFF
-  If avkGeneralGraphics() : avkGeneralBarrier(commandBuffer, bufferMemoryBarrierCount, *pBufferMemoryBarriers, imageMemoryBarrierCount, *pImageMemoryBarriers) : ProcedureReturn : EndIf
-  c = avkCmdSlot(commandBuffer)
-  If c = 0
-    avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdPipelineBarrier was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
-    ProcedureReturn
-  EndIf
-  If (dependencyFlags & (~#VK_DEPENDENCY_BY_REGION_BIT)) <> 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier was given a dependency flag that core Vulkan 1.0 does not define (Anvil code -20001, invalid argument); the only bit is VK_DEPENDENCY_BY_REGION_BIT.")
-    ProcedureReturn
-  EndIf
-  If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
-    avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdPipelineBarrier requires a recording command buffer (Anvil code -20004, wrong recording state); call vkBeginCommandBuffer first.")
-    ProcedureReturn
-  EndIf
-  If avkStagesKnown(srcStageMask) = 0 Or avkStagesKnown(dstStageMask) = 0
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a stage mask this implementation does not track (Anvil code -20005, unsupported stage); both stage masks must name supported, nonzero stages.")
-    ProcedureReturn
-  EndIf
-  If ((srcStageMask | dstStageMask) & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) And (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0
-    avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "This queue cannot execute a compute stage.")
-    ProcedureReturn
-  EndIf
-  If memoryBarrierCount > 8 Or bufferMemoryBarrierCount > 8
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier accepts up to eight global and eight buffer barriers per call (Anvil code -20005, bounded barrier arrays); split a larger dependency across calls.")
-    ProcedureReturn
-  EndIf
-  If imageMemoryBarrierCount > #ANVIL_VK_MAX_CB_REFS Or (imageMemoryBarrierCount > 0 And *pImageMemoryBarriers = 0)
-    avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier requires a non-null image barrier array within the image reference capacity (Anvil code -20005, bounded image barrier array); split larger arrays across calls.")
-    ProcedureReturn
-  EndIf
-  If memoryBarrierCount > 0 Or bufferMemoryBarrierCount > 0
-    If avkCbRpActive[c] <> 0
-      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "Global and buffer barriers inside a render pass require a supported subpass dependency.")
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralBarrier(commandBuffer, bufferMemoryBarrierCount, *pBufferMemoryBarriers, imageMemoryBarrierCount, *pImageMemoryBarriers)
+  CompilerElse
+    c = avkCmdSlot(commandBuffer)
+    If c = 0
+      avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdPipelineBarrier was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
       ProcedureReturn
     EndIf
-    If (memoryBarrierCount > 0 And *pMemoryBarriers = 0) Or (bufferMemoryBarrierCount > 0 And *pBufferMemoryBarriers = 0)
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier was given a null global or buffer barrier array with a nonzero count (Anvil code -20001, invalid argument); Pass a real array for every nonzero barrier count.")
+    If (dependencyFlags & (~#VK_DEPENDENCY_BY_REGION_BIT)) <> 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier was given a dependency flag that core Vulkan 1.0 does not define (Anvil code -20001, invalid argument); the only bit is VK_DEPENDENCY_BY_REGION_BIT.")
       ProcedureReturn
     EndIf
-  EndIf
-  d = avkPoolDev[avkCmdPool[c]]
-  i = 0
-  While i < memoryBarrierCount
-    *memory = *pMemoryBarriers + i * SizeOf(VkMemoryBarrier)
-    If *memory\sType <> #VK_STRUCTURE_TYPE_MEMORY_BARRIER
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier has a VkMemoryBarrier with the wrong sType (Anvil code -20001, invalid argument).")
+    If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
+      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdPipelineBarrier requires a recording command buffer (Anvil code -20004, wrong recording state); call vkBeginCommandBuffer first.")
       ProcedureReturn
     EndIf
-    If *memory\pNext <> 0 Or avkStageAccessKnown(srcStageMask,*memory\srcAccessMask)=0 Or avkStageAccessKnown(dstStageMask,*memory\dstAccessMask)=0
-      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A memory dependency names an access outside its pipeline stages.")
+    If avkStagesKnown(srcStageMask) = 0 Or avkStagesKnown(dstStageMask) = 0
+      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given a stage mask this implementation does not track (Anvil code -20005, unsupported stage); both stage masks must name supported, nonzero stages.")
       ProcedureReturn
     EndIf
-    i = i + 1
-  Wend
-  i = 0
-  While i < bufferMemoryBarrierCount
-    *bufferBarrier = *pBufferMemoryBarriers + i * SizeOf(VkBufferMemoryBarrier)
-    If *bufferBarrier\sType <> #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier has a VkBufferMemoryBarrier with the wrong sType (Anvil code -20001, invalid argument).")
+    If ((srcStageMask | dstStageMask) & #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) And (avkBackendCaps() & #ANVIL_VK_CAP_COMPUTE) = 0
+      avkCbFail(c, #VK_ERROR_FEATURE_NOT_PRESENT, "This queue cannot execute a compute stage.")
       ProcedureReturn
     EndIf
-    If *bufferBarrier\pNext <> 0 Or avkStageAccessKnown(srcStageMask,*bufferBarrier\srcAccessMask)=0 Or avkStageAccessKnown(dstStageMask,*bufferBarrier\dstAccessMask)=0
-      avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A memory dependency names an access outside its pipeline stages.")
+    If memoryBarrierCount > 8 Or bufferMemoryBarrierCount > 8
+      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier accepts up to eight global and eight buffer barriers per call (Anvil code -20005, bounded barrier arrays); split a larger dependency across calls.")
       ProcedureReturn
     EndIf
-    If Not (((*bufferBarrier\srcQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED And (*bufferBarrier\dstQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED) Or (*bufferBarrier\srcQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY And *bufferBarrier\dstQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY))
-      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier cannot transfer buffer ownership between queue families on this one-family device (Anvil code -20005, unsupported ownership transfer).")
+    If imageMemoryBarrierCount > #ANVIL_VK_MAX_CB_REFS Or (imageMemoryBarrierCount > 0 And *pImageMemoryBarriers = 0)
+      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier requires a non-null image barrier array within the image reference capacity (Anvil code -20005, bounded image barrier array); split larger arrays across calls.")
       ProcedureReturn
     EndIf
-    If avkBufferBarrierResolve(*bufferBarrier\buffer, d, *bufferBarrier\offset, *bufferBarrier\size, @actualBytes) = 0
-      avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdPipelineBarrier needs a live, bound same-device buffer and an in-range nonempty span (Anvil code -20004, invalid buffer barrier range).")
-      ProcedureReturn
-    EndIf
-    i = i + 1
-  Wend
-  i = 0
-  While i < imageMemoryBarrierCount
-    *bar = *pImageMemoryBarriers + i * SizeOf(VkImageMemoryBarrier)
-    If *bar\sType <> #VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER
-      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier was given a VkImageMemoryBarrier whose sType is wrong (Anvil code -20001, wrong sType); every entry must be VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER.")
-      ProcedureReturn
-    EndIf
-    If *bar\pNext <> 0
-      avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given an image memory barrier with a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was recorded, because an ignored extension structure is a silently different dependency.")
-      ProcedureReturn
-    EndIf
-    j = 0
-    While j < i
-      *other = *pImageMemoryBarriers + j * SizeOf(VkImageMemoryBarrier)
-      If *other\image = *bar\image
-        avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier has two barriers for the same image in one call (Anvil code -20005, overlapping barriers); use separate calls for successive layout transitions.")
+    If memoryBarrierCount > 0 Or bufferMemoryBarrierCount > 0
+      If avkCbRpActive[c] <> 0
+        avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "Global and buffer barriers inside a render pass require a supported subpass dependency.")
         ProcedureReturn
       EndIf
-      j = j + 1
+      If (memoryBarrierCount > 0 And *pMemoryBarriers = 0) Or (bufferMemoryBarrierCount > 0 And *pBufferMemoryBarriers = 0)
+        avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier was given a null global or buffer barrier array with a nonzero count (Anvil code -20001, invalid argument); Pass a real array for every nonzero barrier count.")
+        ProcedureReturn
+      EndIf
+    EndIf
+    d = avkPoolDev[avkCmdPool[c]]
+    i = 0
+    While i < memoryBarrierCount
+      *memory = *pMemoryBarriers + i * SizeOf(VkMemoryBarrier)
+      If *memory\sType <> #VK_STRUCTURE_TYPE_MEMORY_BARRIER
+        avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier has a VkMemoryBarrier with the wrong sType (Anvil code -20001, invalid argument).")
+        ProcedureReturn
+      EndIf
+      If *memory\pNext <> 0 Or avkStageAccessKnown(srcStageMask,*memory\srcAccessMask)=0 Or avkStageAccessKnown(dstStageMask,*memory\dstAccessMask)=0
+        avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A memory dependency names an access outside its pipeline stages.")
+        ProcedureReturn
+      EndIf
+      i = i + 1
     Wend
-    i = i + 1
-  Wend
-  ; The ordered coherent transfer stream executes operations in this same
-  ; sequence, so these transfer-scoped dependencies need no backend cache
-  ; operation. Keep each entry in the stream for capacity and lifetime checks.
-  i = 0
-  While i < memoryBarrierCount
-    o = avkOpAppend(c, #ANVIL_VK_OP_MEMORY_BARRIER)
-    If o = 0
-      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool cannot retain every global memory barrier (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
-      ProcedureReturn
-    EndIf
-    i = i + 1
-  Wend
-  i = 0
-  While i < bufferMemoryBarrierCount
-    *bufferBarrier = *pBufferMemoryBarriers + i * SizeOf(VkBufferMemoryBarrier)
-    o = avkOpAppend(c, #ANVIL_VK_OP_BUFFER_BARRIER)
-    If o = 0
-      avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool cannot retain every buffer memory barrier (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
-      ProcedureReturn
-    EndIf
-    avkBufferBarrierResolve(*bufferBarrier\buffer, d, *bufferBarrier\offset, *bufferBarrier\size, @actualBytes)
-    avkOpBuffer[o] = *bufferBarrier\buffer
-    avkOpBufferOffset[o] = *bufferBarrier\offset
-    avkOpSourceBytes[o] = actualBytes
-    i = i + 1
-  Wend
-  i = 0
-  While i < imageMemoryBarrierCount
-    *bar = *pImageMemoryBarriers + i * SizeOf(VkImageMemoryBarrier)
-    AnvilVkCmdImageBarrier(commandBuffer, srcStageMask, dstStageMask, *bar)
-    If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
-      ProcedureReturn
-    EndIf
-    i = i + 1
-  Wend
+    i = 0
+    While i < bufferMemoryBarrierCount
+      *bufferBarrier = *pBufferMemoryBarriers + i * SizeOf(VkBufferMemoryBarrier)
+      If *bufferBarrier\sType <> #VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER
+        avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier has a VkBufferMemoryBarrier with the wrong sType (Anvil code -20001, invalid argument).")
+        ProcedureReturn
+      EndIf
+      If *bufferBarrier\pNext <> 0 Or avkStageAccessKnown(srcStageMask,*bufferBarrier\srcAccessMask)=0 Or avkStageAccessKnown(dstStageMask,*bufferBarrier\dstAccessMask)=0
+        avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"A memory dependency names an access outside its pipeline stages.")
+        ProcedureReturn
+      EndIf
+      If Not (((*bufferBarrier\srcQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED And (*bufferBarrier\dstQueueFamilyIndex & $FFFFFFFF) = #VK_QUEUE_FAMILY_IGNORED) Or (*bufferBarrier\srcQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY And *bufferBarrier\dstQueueFamilyIndex = #ANVIL_VK_QUEUE_FAMILY))
+        avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier cannot transfer buffer ownership between queue families on this one-family device (Anvil code -20005, unsupported ownership transfer).")
+        ProcedureReturn
+      EndIf
+      If avkBufferBarrierResolve(*bufferBarrier\buffer, d, *bufferBarrier\offset, *bufferBarrier\size, @actualBytes) = 0
+        avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdPipelineBarrier needs a live, bound same-device buffer and an in-range nonempty span (Anvil code -20004, invalid buffer barrier range).")
+        ProcedureReturn
+      EndIf
+      i = i + 1
+    Wend
+    i = 0
+    While i < imageMemoryBarrierCount
+      *bar = *pImageMemoryBarriers + i * SizeOf(VkImageMemoryBarrier)
+      If *bar\sType <> #VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER
+        avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdPipelineBarrier was given a VkImageMemoryBarrier whose sType is wrong (Anvil code -20001, wrong sType); every entry must be VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER.")
+        ProcedureReturn
+      EndIf
+      If *bar\pNext <> 0
+        avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier was given an image memory barrier with a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was recorded, because an ignored extension structure is a silently different dependency.")
+        ProcedureReturn
+      EndIf
+      j = 0
+      While j < i
+        *other = *pImageMemoryBarriers + j * SizeOf(VkImageMemoryBarrier)
+        If *other\image = *bar\image
+          avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdPipelineBarrier has two barriers for the same image in one call (Anvil code -20005, overlapping barriers); use separate calls for successive layout transitions.")
+          ProcedureReturn
+        EndIf
+        j = j + 1
+      Wend
+      i = i + 1
+    Wend
+    ; The ordered coherent transfer stream executes operations in this same
+    ; sequence, so these transfer-scoped dependencies need no backend cache
+    ; operation. Keep each entry in the stream for capacity and lifetime checks.
+    i = 0
+    While i < memoryBarrierCount
+      o = avkOpAppend(c, #ANVIL_VK_OP_MEMORY_BARRIER)
+      If o = 0
+        avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool cannot retain every global memory barrier (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
+        ProcedureReturn
+      EndIf
+      i = i + 1
+    Wend
+    i = 0
+    While i < bufferMemoryBarrierCount
+      *bufferBarrier = *pBufferMemoryBarriers + i * SizeOf(VkBufferMemoryBarrier)
+      o = avkOpAppend(c, #ANVIL_VK_OP_BUFFER_BARRIER)
+      If o = 0
+        avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool cannot retain every buffer memory barrier (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
+        ProcedureReturn
+      EndIf
+      avkBufferBarrierResolve(*bufferBarrier\buffer, d, *bufferBarrier\offset, *bufferBarrier\size, @actualBytes)
+      avkOpBuffer[o] = *bufferBarrier\buffer
+      avkOpBufferOffset[o] = *bufferBarrier\offset
+      avkOpSourceBytes[o] = actualBytes
+      i = i + 1
+    Wend
+    i = 0
+    While i < imageMemoryBarrierCount
+      *bar = *pImageMemoryBarriers + i * SizeOf(VkImageMemoryBarrier)
+      AnvilVkCmdImageBarrier(commandBuffer, srcStageMask, dstStageMask, *bar)
+      If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING
+        ProcedureReturn
+      EndIf
+      i = i + 1
+    Wend
+  CompilerEndIf
 EndProcedure
 
 ; Report the limits this bounded device can actually execute. In particular,
@@ -1131,7 +1153,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     PokeA(*pProperties + i, 0)
     i = i + 1
   Wend
-  *pProperties\apiVersion = #VK_API_VERSION_1_0 : If avkGeneralGraphics() : *pProperties\apiVersion = #VK_API_VERSION_1_3 : EndIf
+  *pProperties\apiVersion = #VK_API_VERSION_1_0 + #ANVIL_VK_GENERAL * (#VK_API_VERSION_1_3 - #VK_API_VERSION_1_0)
   *pProperties\driverVersion = 1
   *pProperties\deviceType = #VK_PHYSICAL_DEVICE_TYPE_OTHER
   If AnvilVkBackendIsGpu() <> 0
@@ -1145,16 +1167,17 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     i = i + 1
   Wend
   dimension = avkBackendMaxImageDimension2D()
-  If AnvilVkImageFormatSupport(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_TYPE_1D,#VK_IMAGE_TILING_LINEAR,#VK_IMAGE_USAGE_TRANSFER_DST_BIT,0) = #VK_SUCCESS
-    *pProperties\limits\maxImageDimension1D = dimension
-  EndIf
-  *pProperties\limits\maxImageDimension2D = dimension
-  *pProperties\limits\maxImageArrayLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-  If avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES
+  CompilerIf #ANVIL_VK_GENERAL = 1
     *pProperties\limits\maxImageDimension1D = #ANVIL_VK_MAX_IMAGE_EXTENT : *pProperties\limits\maxImageDimension2D = #ANVIL_VK_MAX_IMAGE_EXTENT
     *pProperties\limits\maxImageDimension3D = #ANVIL_VK_MAX_IMAGE_EXTENT : *pProperties\limits\maxImageDimensionCube = #ANVIL_VK_MAX_IMAGE_EXTENT
     *pProperties\limits\maxImageArrayLayers = #ANVIL_VK_MAX_IMAGE_LAYERS
-  EndIf
+  CompilerElse
+    If AnvilVkImageFormatSupport(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_TYPE_1D,#VK_IMAGE_TILING_LINEAR,#VK_IMAGE_USAGE_TRANSFER_DST_BIT,0) = #VK_SUCCESS
+      *pProperties\limits\maxImageDimension1D = dimension
+    EndIf
+    *pProperties\limits\maxImageDimension2D = dimension
+    *pProperties\limits\maxImageArrayLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+  CompilerEndIf
   *pProperties\limits\maxTexelBufferElements = #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS
   *pProperties\limits\minTexelBufferOffsetAlignment = #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
@@ -1207,7 +1230,11 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   If (avkBackendCaps() & #ANVIL_VK_CAP_TEXTURE_SUBTEXEL_4) <> 0
     *pProperties\limits\subTexelPrecisionBits = 4
   EndIf
-  If avkNativeSamplerLod()
+  Define mipmaps.i = 1
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    mipmaps = avkNativeSamplerLod()
+  CompilerEndIf
+  If mipmaps
     *pProperties\limits\mipmapPrecisionBits = 4
     PokeL(@*pProperties\limits\maxSamplerLodBias, $41600000)     ; 14.0, two below the sampler field's own end
   EndIf
@@ -1230,20 +1257,26 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   EndIf
   *pProperties\limits\maxFramebufferWidth = dimension
   *pProperties\limits\maxFramebufferHeight = dimension
-  *pProperties\limits\maxFramebufferLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    *pProperties\limits\maxFramebufferLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+  CompilerEndIf
   *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT
   If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X : *pProperties\limits\framebufferColorSampleCounts = #VK_SAMPLE_COUNT_1_BIT | #VK_SAMPLE_COUNT_4_BIT : EndIf
   Define depthSamples.i = #VK_SAMPLE_COUNT_1_BIT
   If avkBackendCaps() & #ANVIL_VK_CAP_DEPTH_ATTACHMENT_4X
     depthSamples = depthSamples | #VK_SAMPLE_COUNT_4_BIT
   EndIf
-  If avkImageFormatAvailable(#VK_FORMAT_D16_UNORM) Or avkImageFormatAvailable(#VK_FORMAT_X8_D24_UNORM_PACK32) Or avkD32Attachment()
-    *pProperties\limits\framebufferDepthSampleCounts = depthSamples
-  EndIf
-  If avkImageFormatAvailable(#VK_FORMAT_D24_UNORM_S8_UINT)
-    *pProperties\limits\framebufferDepthSampleCounts = depthSamples
-    *pProperties\limits\framebufferStencilSampleCounts = depthSamples
-  EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    *pProperties\limits\framebufferDepthSampleCounts = depthSamples : *pProperties\limits\framebufferStencilSampleCounts = depthSamples
+  CompilerElse
+    If avkImageFormatAvailable(#VK_FORMAT_D16_UNORM) Or avkImageFormatAvailable(#VK_FORMAT_X8_D24_UNORM_PACK32) Or avkD32Attachment()
+      *pProperties\limits\framebufferDepthSampleCounts = depthSamples
+    EndIf
+    If avkImageFormatAvailable(#VK_FORMAT_D24_UNORM_S8_UINT)
+      *pProperties\limits\framebufferDepthSampleCounts = depthSamples
+      *pProperties\limits\framebufferStencilSampleCounts = depthSamples
+    EndIf
+  CompilerEndIf
   If AnvilVkBackendCanDraw()
     *pProperties\limits\framebufferNoAttachmentsSampleCounts = #VK_SAMPLE_COUNT_1_BIT
     If avkBackendCaps() & #ANVIL_VK_CAP_COLOR_RESOLVE_4X
@@ -1266,86 +1299,96 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   *ranges = *pProperties + OffsetOf(VkPhysicalDeviceProperties\limits) + OffsetOf(VkPhysicalDeviceLimits\lineWidthRange)
   PokeL(*ranges, $3F800000)
   PokeL(*ranges + 4, $3F800000)
-  If avkGeneralGraphics() : avkGeneralLimits(@*pProperties\limits) : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralLimits(@*pProperties\limits)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
   Define c.i = avkCmdSlot(commandBuffer)
-  If c And avkIsGeneral(avkImgSlot(image)) : avkGeneralClear(c, image, *value, count, *ranges) : ProcedureReturn : EndIf
-  AnvilVkCmdClearDepthStencilImage(commandBuffer,image,imageLayout,*value,count,*ranges)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If c : avkGeneralClear(c, image, *value, count, *ranges) : EndIf
+  CompilerElse
+    AnvilVkCmdClearDepthStencilImage(commandBuffer,image,imageLayout,*value,count,*ranges)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
   Define c.i = avkCmdSlot(commandBuffer)
-  If c And avkIsGeneral(avkImgSlot(image)) : avkGeneralClear(c, image, *pColor, rangeCount, *pRanges) : ProcedureReturn : EndIf
-  avkRecordColorClearRanges(commandBuffer, image, imageLayout, *pColor, rangeCount, *pRanges)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If c : avkGeneralClear(c, image, *pColor, rangeCount, *pRanges) : EndIf
+  CompilerElse
+    avkRecordColorClearRanges(commandBuffer, image, imageLayout, *pColor, rangeCount, *pRanges)
+  CompilerEndIf
 EndProcedure
 
-; Exact core Vulkan 1.0 signature. Linear BGRA8 accepts a bounded region
-; array; the full optimal-image TFU transaction still accepts one region.
-Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*regions.VkBufferImageCopy,upload.i)
-  Protected s.i=avkImgSlot(image),c.i=avkCmdSlot(cmd),i.i,j.i,k.i,total.i
-  Protected *r.VkBufferImageCopy, rowLength.i,imageHeight.i,stride.i
-  Protected Dim slices.VkBufferImageCopy[#ANVIL_VK_HEAVY_OPS]
-  If count<1 Or count>#ANVIL_VK_HEAVY_OPS Or *regions=0 Or c=0 Or s=0
-    If c : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid buffer/image transfer arguments.") : Else : avkFault(#ANVIL_VK_ERR_HANDLE,"Invalid transfer command buffer.") : EndIf
-    ProcedureReturn
-  EndIf
-  For i=0 To count-1
-    *r=*regions+i*SizeOf(VkBufferImageCopy)
-    If *r\imageSubresource\layerCount<1 Or (*r\imageSubresource\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *r\imageSubresource\layerCount>avkImgLayers[s]-*r\imageSubresource\baseArrayLayer
-      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer transfer layer range exceeds the image.") : ProcedureReturn
+CompilerIf #ANVIL_VK_GENERAL = 0
+  ; Exact core Vulkan 1.0 signature. Linear BGRA8 accepts a bounded region
+  ; array; the full optimal-image TFU transaction still accepts one region.
+  Procedure avkRecordLayerBufferTransfer(cmd.i,image.i,layout.i,buffer.i,count.i,*regions.VkBufferImageCopy,upload.i)
+    Protected s.i=avkImgSlot(image),c.i=avkCmdSlot(cmd),i.i,j.i,k.i,total.i
+    Protected *r.VkBufferImageCopy, rowLength.i,imageHeight.i,stride.i
+    Protected Dim slices.VkBufferImageCopy[#ANVIL_VK_HEAVY_OPS]
+    If count<1 Or count>#ANVIL_VK_HEAVY_OPS Or *regions=0 Or c=0 Or s=0
+      If c : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Invalid buffer/image transfer arguments.") : Else : avkFault(#ANVIL_VK_ERR_HANDLE,"Invalid transfer command buffer.") : EndIf
+      ProcedureReturn
     EndIf
-    If *r\imageSubresource\layerCount>#ANVIL_VK_HEAVY_OPS-total : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The layer transfer exceeds the command storage.") : ProcedureReturn : EndIf
-    rowLength=*r\bufferRowLength : If rowLength=0 : rowLength=*r\imageExtent\width : EndIf
-    imageHeight=*r\bufferImageHeight : If imageHeight=0 : imageHeight=*r\imageExtent\height : EndIf
-    If rowLength<*r\imageExtent\width Or imageHeight<*r\imageExtent\height Or rowLength<1 Or imageHeight<1
-      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer slice pitch does not cover its image extent.") : ProcedureReturn
-    EndIf
-    If rowLength>$7FFFFFFF/imageHeight/avkImageTexelBytes(avkImgFormat[s])
-      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer slice pitch exceeds the transfer address space.") : ProcedureReturn
-    EndIf
-    stride=rowLength*imageHeight*avkImageTexelBytes(avkImgFormat[s])
-    For j=0 To *r\imageSubresource\layerCount-1
-      For k=0 To SizeOf(VkBufferImageCopy)-4 Step 4 : PokeL(@slices[total]+k,PeekL(*r+k)) : Next
-      slices[total]\bufferOffset=*r\bufferOffset+j*stride
-      slices[total]\imageSubresource\baseArrayLayer=*r\imageSubresource\baseArrayLayer+j : slices[total]\imageSubresource\layerCount=1
-      slices[total]\bufferImageHeight=0
-      total=total+1
+    For i=0 To count-1
+      *r=*regions+i*SizeOf(VkBufferImageCopy)
+      If *r\imageSubresource\layerCount<1 Or (*r\imageSubresource\baseArrayLayer & $FFFFFFFF)>=avkImgLayers[s] Or *r\imageSubresource\layerCount>avkImgLayers[s]-*r\imageSubresource\baseArrayLayer
+        avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer transfer layer range exceeds the image.") : ProcedureReturn
+      EndIf
+      If *r\imageSubresource\layerCount>#ANVIL_VK_HEAVY_OPS-total : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The layer transfer exceeds the command storage.") : ProcedureReturn : EndIf
+      rowLength=*r\bufferRowLength : If rowLength=0 : rowLength=*r\imageExtent\width : EndIf
+      imageHeight=*r\bufferImageHeight : If imageHeight=0 : imageHeight=*r\imageExtent\height : EndIf
+      If rowLength<*r\imageExtent\width Or imageHeight<*r\imageExtent\height Or rowLength<1 Or imageHeight<1
+        avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer slice pitch does not cover its image extent.") : ProcedureReturn
+      EndIf
+      If rowLength>$7FFFFFFF/imageHeight/avkImageTexelBytes(avkImgFormat[s])
+        avkCbFail(c,#ANVIL_VK_ERR_ARGS,"The buffer slice pitch exceeds the transfer address space.") : ProcedureReturn
+      EndIf
+      stride=rowLength*imageHeight*avkImageTexelBytes(avkImgFormat[s])
+      For j=0 To *r\imageSubresource\layerCount-1
+        For k=0 To SizeOf(VkBufferImageCopy)-4 Step 4 : PokeL(@slices[total]+k,PeekL(*r+k)) : Next
+        slices[total]\bufferOffset=*r\bufferOffset+j*stride
+        slices[total]\imageSubresource\baseArrayLayer=*r\imageSubresource\baseArrayLayer+j : slices[total]\imageSubresource\layerCount=1
+        slices[total]\bufferImageHeight=0
+        total=total+1
+      Next
     Next
-  Next
-  If avkImageStorageTiling(s)=#VK_IMAGE_TILING_LINEAR
-    If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,total,@slices[0]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,total,@slices[0]) : EndIf
-  Else
-    For i=0 To total-1
-      If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,1,@slices[i]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,1,@slices[i]) : EndIf
-    Next
-  EndIf
-EndProcedure
+    If avkImageStorageTiling(s)=#VK_IMAGE_TILING_LINEAR
+      If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,total,@slices[0]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,total,@slices[0]) : EndIf
+    Else
+      For i=0 To total-1
+        If upload : AnvilVkCmdCopyBufferToImage(cmd,buffer,image,layout,1,@slices[i]) : Else : AnvilVkCmdCopyImageToBuffer(cmd,image,layout,buffer,1,@slices[i]) : EndIf
+      Next
+    EndIf
+  EndProcedure
 
-Procedure.i avkSingleSampleColorWord(img.i)
-  If img=0 Or avkImgSamples[img]<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn 0 : EndIf
-  Define format.i=avkImgFormat[img]
-  ProcedureReturn Bool(avkImageAspect(format)=#VK_IMAGE_ASPECT_COLOR_BIT And avkImageTexelBytes(format)=4)
-EndProcedure
+  Procedure.i avkSingleSampleColorWord(img.i)
+    If img=0 Or avkImgSamples[img]<>#VK_SAMPLE_COUNT_1_BIT : ProcedureReturn 0 : EndIf
+    Define format.i=avkImgFormat[img]
+    ProcedureReturn Bool(avkImageAspect(format)=#VK_IMAGE_ASPECT_COLOR_BIT And avkImageTexelBytes(format)=4)
+  EndProcedure
 
-Procedure.i avkUseOptimalBufferRegions(img.i,regionCount.i,*first.VkBufferImageCopy,upload.i)
-  If avkSingleSampleColorWord(img)=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
-  If avkImageStorageTiling(img)<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn 0 : EndIf
+  Procedure.i avkUseOptimalBufferRegions(img.i,regionCount.i,*first.VkBufferImageCopy,upload.i)
+    If avkSingleSampleColorWord(img)=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+    If avkImageStorageTiling(img)<>#VK_IMAGE_TILING_OPTIMAL : ProcedureReturn 0 : EndIf
 
-  ; A whole level with a compatible buffer uses the existing TFU or DMA
-  ; path. Other public Vulkan regions use the per-subresource recorder.
-  If regionCount>1 Or avkImgLevels[img]>1 Or avkImgLayers[img]>1 : ProcedureReturn 1 : EndIf
-  If *first\imageOffset\x Or *first\imageOffset\y Or *first\imageExtent\width<>avkImgW[img] Or *first\imageExtent\height<>avkImgH[img]
-    ProcedureReturn 1
-  EndIf
-  If upload
-    Define alignment.i=avkImageCopyAlignment(img)
-    If alignment<1 : ProcedureReturn 1 : EndIf
-    ProcedureReturn Bool(*first\bufferOffset % alignment)
-  EndIf
-  ProcedureReturn Bool((avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)=0 Or avkU32(@*first\bufferRowLength)>8191)
-EndProcedure
+    ; A whole level with a compatible buffer uses the existing TFU or DMA
+    ; path. Other public Vulkan regions use the per-subresource recorder.
+    If regionCount>1 Or avkImgLevels[img]>1 Or avkImgLayers[img]>1 : ProcedureReturn 1 : EndIf
+    If *first\imageOffset\x Or *first\imageOffset\y Or *first\imageExtent\width<>avkImgW[img] Or *first\imageExtent\height<>avkImgH[img]
+      ProcedureReturn 1
+    EndIf
+    If upload
+      Define alignment.i=avkImageCopyAlignment(img)
+      If alignment<1 : ProcedureReturn 1 : EndIf
+      ProcedureReturn Bool(*first\bufferOffset % alignment)
+    EndIf
+    ProcedureReturn Bool((avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)=0 Or avkU32(@*first\bufferRowLength)>8191)
+  EndProcedure
+CompilerEndIf
 
 Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkBufferImageCopy)
   Define c.i
@@ -1354,21 +1397,24 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdCopyBufferToImage was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkIsGeneral(avkImgSlot(dstImage)) : avkGeneralBufferCopy(c, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions, 1) : ProcedureReturn : EndIf
-  If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
-    ProcedureReturn
-  EndIf
-  Define imageSlot.i=avkImgSlot(dstImage)
-  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalBufferRegions(imageSlot,regionCount,*pRegions,1)
-    avkRecordMipTransfer(c,#ANVIL_VK_MIP_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions)
-    ProcedureReturn
-  EndIf
-  ; The tiled transfer recorder owns texel and block layer strides.
-  If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
-    avkRecordLayerBufferTransfer(commandBuffer,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions,1) : ProcedureReturn
-  EndIf
-  AnvilVkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralBufferCopy(c, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions, 1)
+  CompilerElse
+    If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
+      ProcedureReturn
+    EndIf
+    Define imageSlot.i=avkImgSlot(dstImage)
+    If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalBufferRegions(imageSlot,regionCount,*pRegions,1)
+      avkRecordMipTransfer(c,#ANVIL_VK_MIP_UPLOAD,0,0,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions)
+      ProcedureReturn
+    EndIf
+    ; The tiled transfer recorder owns texel and block layer strides.
+    If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
+      avkRecordLayerBufferTransfer(commandBuffer,dstImage,dstImageLayout,srcBuffer,regionCount,*pRegions,1) : ProcedureReturn
+    EndIf
+    AnvilVkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions)
+  CompilerEndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -1389,7 +1435,7 @@ Procedure.i vkCreateSemaphore(device.i, *pCreateInfo.VkSemaphoreCreateInfo, *pAl
   If rc = #VK_SUCCESS
     Define s.i = avkSemaphoreSlot(PeekI(*pSemaphore)), *kind.VkSemaphoreTypeCreateInfo = avkNext(*pCreateInfo, #VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO)
     avkSemTimeline[s] = 0 : avkSemValue[s] = 0
-    If *kind And avkGeneralGraphics() : avkSemTimeline[s] = Bool(*kind\semaphoreType = #VK_SEMAPHORE_TYPE_TIMELINE) : avkSemValue[s] = *kind\initialValue : EndIf
+    If *kind And #ANVIL_VK_GENERAL = 1 : avkSemTimeline[s] = Bool(*kind\semaphoreType = #VK_SEMAPHORE_TYPE_TIMELINE) : avkSemValue[s] = *kind\initialValue : EndIf
   EndIf
   ProcedureReturn rc
 EndProcedure
@@ -1646,10 +1692,10 @@ EndProcedure
 
 Procedure vkCmdWaitEvents(commandBuffer.i,eventCount.i,*pEvents,srcStageMask.i,dstStageMask.i,memoryBarrierCount.i,*pMemoryBarriers,bufferMemoryBarrierCount.i,*pBufferMemoryBarriers,imageMemoryBarrierCount.i,*pImageMemoryBarriers.VkImageMemoryBarrier)
   Define c.i = avkCmdSlot(commandBuffer)
-  If c And avkGeneralGraphics()
+  CompilerIf #ANVIL_VK_GENERAL = 1
     ; Inside a pass only events of earlier commands are waited for, and those are set.
-    If avkCbRpActive[c] : avkGeneralBarrier(commandBuffer,0,0,0,0) : ProcedureReturn : EndIf
-  EndIf
+    If c : If avkCbRpActive[c] : avkGeneralBarrier(commandBuffer,0,0,0,0) : ProcedureReturn : EndIf : EndIf
+  CompilerEndIf
   If avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_WAIT,srcStageMask & $FFFFFFFF,eventCount & $FFFFFFFF,*pEvents)
     vkCmdPipelineBarrier(commandBuffer,srcStageMask,dstStageMask,0,memoryBarrierCount,*pMemoryBarriers,bufferMemoryBarrierCount,*pBufferMemoryBarriers,imageMemoryBarrierCount,*pImageMemoryBarriers)
   EndIf
@@ -1756,9 +1802,11 @@ EndProcedure
 ; With timeline semaphores every group is a submission of its own.
 Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
   Define group.i, timed.i, last.i, rc.i
-  If submitCount > 1 And *pSubmits And avkGeneralGraphics()
-    For group = 0 To submitCount - 1 : timed = timed | Bool(avkNext(*pSubmits + group * SizeOf(VkSubmitInfo), #VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)) : Next
-  EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If submitCount > 1 And *pSubmits
+      For group = 0 To submitCount - 1 : timed = timed | Bool(avkNext(*pSubmits + group * SizeOf(VkSubmitInfo), #VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)) : Next
+    EndIf
+  CompilerEndIf
   If timed = 0 : ProcedureReturn avkSubmitGroups(queue, submitCount, *pSubmits, fence) : EndIf
   For group = 0 To submitCount - 1
     If group = submitCount - 1 : last = fence : EndIf
@@ -1811,9 +1859,9 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
   If (avkBufUsage[b] & (#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) = 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  If avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES
+  CompilerIf #ANVIL_VK_GENERAL = 1
     texelBytes = avkTexelViewBytes(avkU32(@*ci\format)) : If texelBytes = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
-  Else
+  CompilerElse
   Select *ci\format
     Case #VK_FORMAT_R8_UNORM : texelBytes = 1
     Case #VK_FORMAT_R8G8_UNORM : texelBytes = 2
@@ -1825,7 +1873,7 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
       texelBytes = avkUniformTexelBytes(*ci\format)
       If texelBytes = 0 Or avkNativeTiledSamplingAvailable() = 0 Or (avkBufUsage[b] & #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   EndSelect
-  EndIf
+  CompilerEndIf
   If *ci\offset < 0 Or *ci\offset >= avkBufSize[b] Or *ci\offset % #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
@@ -2018,32 +2066,34 @@ Procedure vkDestroyPipelineLayout(device.i, pipelineLayout.i, *pAllocator)
   AnvilVkPipelineLayoutDestroy(device, pipelineLayout)
 EndProcedure
 
-Procedure.i avkSubpassReferenceMatch(*a.VkAttachmentReference,*b.VkAttachmentReference)
-  If *a
-    If avkU32(*a)=$FFFFFFFF : *a=0 : EndIf
-  EndIf
-  If *b
-    If avkU32(*b)=$FFFFFFFF : *b=0 : EndIf
-  EndIf
-  If *a=0 Or *b=0 : ProcedureReturn Bool(*a=*b) : EndIf
-  ProcedureReturn Bool(*a\attachment=*b\attachment And *a\layout=*b\layout)
-EndProcedure
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkSubpassReferenceMatch(*a.VkAttachmentReference,*b.VkAttachmentReference)
+    If *a
+      If avkU32(*a)=$FFFFFFFF : *a=0 : EndIf
+    EndIf
+    If *b
+      If avkU32(*b)=$FFFFFFFF : *b=0 : EndIf
+    EndIf
+    If *a=0 Or *b=0 : ProcedureReturn Bool(*a=*b) : EndIf
+    ProcedureReturn Bool(*a\attachment=*b\attachment And *a\layout=*b\layout)
+  EndProcedure
 
-Procedure.i avkSubpassTargetsMatch(*first.VkSubpassDescription,*sub.VkSubpassDescription)
-  If *sub\pipelineBindPoint<>#VK_PIPELINE_BIND_POINT_GRAPHICS Or *sub\flags<>*first\flags : ProcedureReturn 0 : EndIf
-  If *sub\inputAttachmentCount Or *sub\preserveAttachmentCount Or *sub\colorAttachmentCount<>*first\colorAttachmentCount : ProcedureReturn 0 : EndIf
-  If *sub\colorAttachmentCount
-    If *sub\colorAttachmentCount<>1 Or avkSubpassReferenceMatch(*first\pColorAttachments,*sub\pColorAttachments)=0 : ProcedureReturn 0 : EndIf
-    If avkSubpassReferenceMatch(*sub\pResolveAttachments,0)=0 : ProcedureReturn 0 : EndIf
-  EndIf
-  ProcedureReturn avkSubpassReferenceMatch(*first\pDepthStencilAttachment,*sub\pDepthStencilAttachment)
-EndProcedure
+  Procedure.i avkSubpassTargetsMatch(*first.VkSubpassDescription,*sub.VkSubpassDescription)
+    If *sub\pipelineBindPoint<>#VK_PIPELINE_BIND_POINT_GRAPHICS Or *sub\flags<>*first\flags : ProcedureReturn 0 : EndIf
+    If *sub\inputAttachmentCount Or *sub\preserveAttachmentCount Or *sub\colorAttachmentCount<>*first\colorAttachmentCount : ProcedureReturn 0 : EndIf
+    If *sub\colorAttachmentCount
+      If *sub\colorAttachmentCount<>1 Or avkSubpassReferenceMatch(*first\pColorAttachments,*sub\pColorAttachments)=0 : ProcedureReturn 0 : EndIf
+      If avkSubpassReferenceMatch(*sub\pResolveAttachments,0)=0 : ProcedureReturn 0 : EndIf
+    EndIf
+    ProcedureReturn avkSubpassReferenceMatch(*first\pDepthStencilAttachment,*sub\pDepthStencilAttachment)
+  EndProcedure
 
-Procedure.i avkTileDependencyScope(stages.i,access.i)
-  Define tileStages.i=#VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-  If stages=0 Or (stages & (~tileStages)) : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkStageAccessKnown(stages,access)
-EndProcedure
+  Procedure.i avkTileDependencyScope(stages.i,access.i)
+    Define tileStages.i=#VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | #VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+    If stages=0 Or (stages & (~tileStages)) : ProcedureReturn 0 : EndIf
+    ProcedureReturn avkStageAccessKnown(stages,access)
+  EndProcedure
+CompilerEndIf
 
 Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *pAllocator, *pRenderPass)
   Define rc.i
@@ -2056,79 +2106,95 @@ Procedure.i vkCreateRenderPass(device.i, *pCreateInfo.VkRenderPassCreateInfo, *p
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateRenderPass was given a VkRenderPassCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no render pass was created.")
   EndIf
-  If avkGeneralGraphics() : ProcedureReturn avkGeneralPassCreate(device, *pCreateInfo, *pRenderPass) : EndIf
-  PokeI(*pRenderPass,0)
-  Define count.i=avkU32(@*pCreateInfo\subpassCount),deps.i=avkU32(@*pCreateInfo\dependencyCount)
-  Define *first.VkSubpassDescription=*pCreateInfo\pSubpasses,*sub.VkSubpassDescription,*dep.VkSubpassDependency
-  Define i.i,rp.i,source.i,destination.i
-  If count=0 Or *first=0 Or (deps And *pCreateInfo\pDependencies=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If *pCreateInfo\flags : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  If deps>#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-  ; The Pi 4 can keep these attachments in one tile job throughout the pass.
-  If count>1 And *first\colorAttachmentCount
-    If avkSubpassReferenceMatch(*first\pResolveAttachments,0)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  EndIf
-  For i=1 To count-1
-    *sub=*first+i*SizeOf(VkSubpassDescription)
-    If avkSubpassTargetsMatch(*first,*sub)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-  Next
-  For i=0 To deps-1
-    *dep=*pCreateInfo\pDependencies+i*SizeOf(VkSubpassDependency)
-    source=avkU32(@*dep\srcSubpass) : destination=avkU32(@*dep\dstSubpass)
-    If source>=count Or destination>=count Or source>=destination : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    If *dep\dependencyFlags<>#VK_DEPENDENCY_BY_REGION_BIT : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
-    If avkTileDependencyScope(*dep\srcStageMask,*dep\srcAccessMask)=0 Or avkTileDependencyScope(*dep\dstStageMask,*dep\dstAccessMask)=0
-      ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    ProcedureReturn avkGeneralPassCreate(device, *pCreateInfo, *pRenderPass)
+  CompilerElse
+    PokeI(*pRenderPass,0)
+    Define count.i=avkU32(@*pCreateInfo\subpassCount),deps.i=avkU32(@*pCreateInfo\dependencyCount)
+    Define *first.VkSubpassDescription=*pCreateInfo\pSubpasses,*sub.VkSubpassDescription,*dep.VkSubpassDependency
+    Define i.i,rp.i,source.i,destination.i
+    If count=0 Or *first=0 Or (deps And *pCreateInfo\pDependencies=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If *pCreateInfo\flags : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If deps>#ANVIL_VK_MAX_SUBPASS_DEPENDENCIES : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+    ; The Pi 4 can keep these attachments in one tile job throughout the pass.
+    If count>1 And *first\colorAttachmentCount
+      If avkSubpassReferenceMatch(*first\pResolveAttachments,0)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     EndIf
-  Next
-  If *pCreateInfo\attachmentCount=0
-    rc=avkAttachmentlessRenderPassCreate(device,*first,*pRenderPass)
-  ElseIf avkU32(@*first\colorAttachmentCount)>1
-    rc=avkRenderPassCreateColorTargets(device,avkU32(@*pCreateInfo\attachmentCount),*pCreateInfo\pAttachments,*first,*pRenderPass)
-  ElseIf *pCreateInfo\attachmentCount=1 And *first\colorAttachmentCount=0
-    rc=avkDepthOnlyRenderPassCreate(device,*pCreateInfo\pAttachments,*first,*pRenderPass)
-  Else
-    rc=avkRenderPassCreateAttachments(device,avkU32(@*pCreateInfo\attachmentCount),*pCreateInfo\pAttachments,*first,*pRenderPass)
-  EndIf
-  If rc=#VK_SUCCESS
-    rp=avkRpSlot(PeekI(*pRenderPass))
-    avkRpSignature[rp]\subpassCount=count : avkRpSignature[rp]\dependencyCount=deps
-    avkCopyRecordedData(@avkRpSignature[rp]\dependencies[0],*pCreateInfo\pDependencies,deps*SizeOf(VkSubpassDependency))
-  EndIf
-  ProcedureReturn rc
+    For i=1 To count-1
+      *sub=*first+i*SizeOf(VkSubpassDescription)
+      If avkSubpassTargetsMatch(*first,*sub)=0 : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    Next
+    For i=0 To deps-1
+      *dep=*pCreateInfo\pDependencies+i*SizeOf(VkSubpassDependency)
+      source=avkU32(@*dep\srcSubpass) : destination=avkU32(@*dep\dstSubpass)
+      If source>=count Or destination>=count Or source>=destination : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      If *dep\dependencyFlags<>#VK_DEPENDENCY_BY_REGION_BIT : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      If avkTileDependencyScope(*dep\srcStageMask,*dep\srcAccessMask)=0 Or avkTileDependencyScope(*dep\dstStageMask,*dep\dstAccessMask)=0
+        ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
+      EndIf
+    Next
+    If *pCreateInfo\attachmentCount=0
+      rc=avkAttachmentlessRenderPassCreate(device,*first,*pRenderPass)
+    ElseIf avkU32(@*first\colorAttachmentCount)>1
+      rc=avkRenderPassCreateColorTargets(device,avkU32(@*pCreateInfo\attachmentCount),*pCreateInfo\pAttachments,*first,*pRenderPass)
+    ElseIf *pCreateInfo\attachmentCount=1 And *first\colorAttachmentCount=0
+      rc=avkDepthOnlyRenderPassCreate(device,*pCreateInfo\pAttachments,*first,*pRenderPass)
+    Else
+      rc=avkRenderPassCreateAttachments(device,avkU32(@*pCreateInfo\attachmentCount),*pCreateInfo\pAttachments,*first,*pRenderPass)
+    EndIf
+    If rc=#VK_SUCCESS
+      rp=avkRpSlot(PeekI(*pRenderPass))
+      avkRpSignature[rp]\subpassCount=count : avkRpSignature[rp]\dependencyCount=deps
+      avkCopyRecordedData(@avkRpSignature[rp]\dependencies[0],*pCreateInfo\pDependencies,deps*SizeOf(VkSubpassDependency))
+    EndIf
+    ProcedureReturn rc
+  CompilerEndIf
 EndProcedure
 
 Procedure vkDestroyRenderPass(device.i, renderPass.i, *pAllocator)
-  If avkGeneralGraphics() : avkGeneralPassDestroy(device, renderPass) : ProcedureReturn : EndIf
-  If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
-    ProcedureReturn
-  EndIf
-  AnvilVkRenderPassDestroy(device, renderPass)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralPassDestroy(device, renderPass)
+  CompilerElse
+    If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
+      ProcedureReturn
+    EndIf
+    AnvilVkRenderPassDestroy(device, renderPass)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdResolveImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageResolve)
-  If avkGeneralGraphics() : Define c.i = avkRecording(commandBuffer, 0) : If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, 0, 1) : EndIf : ProcedureReturn : EndIf
-  avkRecordColorTransfer(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,1)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define c.i = avkRecording(commandBuffer, 0)
+    If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, 0, 1) : EndIf
+  CompilerElse
+    avkRecordColorTransfer(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,1)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdBlitImage(commandBuffer.i,srcImage.i,srcImageLayout.i,dstImage.i,dstImageLayout.i,regionCount.i,*pRegions.VkImageBlit,filter.i)
-  If avkGeneralGraphics() : Define c.i = avkRecording(commandBuffer, 0) : If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, filter, 0) : EndIf : ProcedureReturn : EndIf
-  AnvilVkCmdBlitImage(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,filter)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define c.i = avkRecording(commandBuffer, 0)
+    If c : avkGeneralBlit(c, srcImage, dstImage, regionCount, *pRegions, filter, 0) : EndIf
+  CompilerElse
+    AnvilVkCmdBlitImage(commandBuffer,srcImage,srcImageLayout,dstImage,dstImageLayout,regionCount,*pRegions,filter)
+  CompilerEndIf
 EndProcedure
 
-Procedure.i avkUseOptimalImageRegions(src.i,dst.i,regionCount.i,*first.VkImageCopy)
-  If avkSingleSampleColorWord(src)=0 Or avkSingleSampleColorWord(dst)=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
-  If avkImgType[src]<>#VK_IMAGE_TYPE_2D Or avkImgType[dst]<>#VK_IMAGE_TYPE_2D : ProcedureReturn 0 : EndIf
-  Define srcOptimal.i=Bool(avkImageStorageTiling(src)=#VK_IMAGE_TILING_OPTIMAL)
-  Define dstOptimal.i=Bool(avkImageStorageTiling(dst)=#VK_IMAGE_TILING_OPTIMAL)
-  If (srcOptimal | dstOptimal)=0 : ProcedureReturn 0 : EndIf
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Procedure.i avkUseOptimalImageRegions(src.i,dst.i,regionCount.i,*first.VkImageCopy)
+    If avkSingleSampleColorWord(src)=0 Or avkSingleSampleColorWord(dst)=0 Or avkNativeTiledSamplingAvailable()=0 : ProcedureReturn 0 : EndIf
+    If avkImgType[src]<>#VK_IMAGE_TYPE_2D Or avkImgType[dst]<>#VK_IMAGE_TYPE_2D : ProcedureReturn 0 : EndIf
+    Define srcOptimal.i=Bool(avkImageStorageTiling(src)=#VK_IMAGE_TILING_OPTIMAL)
+    Define dstOptimal.i=Bool(avkImageStorageTiling(dst)=#VK_IMAGE_TILING_OPTIMAL)
+    If (srcOptimal | dstOptimal)=0 : ProcedureReturn 0 : EndIf
 
-  ; The whole-image hardware paths require a single compatible surface pair.
-  If regionCount>1 Or src=dst Or avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkImgLayers[src]>1 Or avkImgLayers[dst]>1 : ProcedureReturn 1 : EndIf
-  If avkImgFormat[src]<>avkImgFormat[dst] Or avkImgW[src]<>avkImgW[dst] Or avkImgH[src]<>avkImgH[dst] : ProcedureReturn 1 : EndIf
-  If *first\srcOffset\x Or *first\srcOffset\y Or *first\dstOffset\x Or *first\dstOffset\y Or *first\extent\width<>avkImgW[src] Or *first\extent\height<>avkImgH[src] : ProcedureReturn 1 : EndIf
-  ProcedureReturn Bool(srcOptimal<>dstOptimal And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)=0)
-EndProcedure
+    ; The whole-image hardware paths require a single compatible surface pair.
+    If regionCount>1 Or src=dst Or avkImgLevels[src]>1 Or avkImgLevels[dst]>1 Or avkImgLayers[src]>1 Or avkImgLayers[dst]>1 : ProcedureReturn 1 : EndIf
+    If avkImgFormat[src]<>avkImgFormat[dst] Or avkImgW[src]<>avkImgW[dst] Or avkImgH[src]<>avkImgH[dst] : ProcedureReturn 1 : EndIf
+    If *first\srcOffset\x Or *first\srcOffset\y Or *first\dstOffset\x Or *first\dstOffset\y Or *first\extent\width<>avkImgW[src] Or *first\extent\height<>avkImgH[src] : ProcedureReturn 1 : EndIf
+    ProcedureReturn Bool(srcOptimal<>dstOptimal And (avkBackendCaps() & #ANVIL_VK_CAP_LINEAR_TRANSFER)=0)
+  EndProcedure
+CompilerEndIf
 
 Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage.i, dstImageLayout.i, regionCount.i, *pRegions.VkImageCopy)
   Define c.i
@@ -2137,16 +2203,19 @@ Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdCopyImage was given a stale command buffer (Anvil code -20002); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkIsGeneral(avkImgSlot(srcImage)) Or avkIsGeneral(avkImgSlot(dstImage)) : avkGeneralImageCopy(c, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions) : ProcedureReturn : EndIf
-  If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
-    ProcedureReturn
-  EndIf
-  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalImageRegions(avkImgSlot(srcImage),avkImgSlot(dstImage),regionCount,*pRegions)
-    avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcImageLayout,dstImage,dstImageLayout,0,regionCount,*pRegions)
-    ProcedureReturn
-  EndIf
-  AnvilVkCmdCopyImage(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralImageCopy(c, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions)
+  CompilerElse
+    If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
+      ProcedureReturn
+    EndIf
+    If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalImageRegions(avkImgSlot(srcImage),avkImgSlot(dstImage),regionCount,*pRegions)
+      avkRecordMipTransfer(c,#ANVIL_VK_MIP_IMAGE_COPY,srcImage,srcImageLayout,dstImage,dstImageLayout,0,regionCount,*pRegions)
+      ProcedureReturn
+    EndIf
+    AnvilVkCmdCopyImage(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, dstBuffer.i, regionCount.i, *pRegions.VkBufferImageCopy)
@@ -2156,21 +2225,24 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdCopyImageToBuffer was given a stale command buffer (Anvil code -20002); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkIsGeneral(avkImgSlot(srcImage)) : avkGeneralBufferCopy(c, dstBuffer, srcImage, srcImageLayout, regionCount, *pRegions, 0) : ProcedureReturn : EndIf
-  If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
-    avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
-    ProcedureReturn
-  EndIf
-  Define imageSlot.i=avkImgSlot(srcImage)
-  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalBufferRegions(imageSlot,regionCount,*pRegions,0)
-    avkRecordMipTransfer(c,#ANVIL_VK_MIP_READBACK,srcImage,srcImageLayout,0,0,dstBuffer,regionCount,*pRegions)
-    ProcedureReturn
-  EndIf
-  ; The tiled transfer recorder owns texel and block layer strides.
-  If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
-    avkRecordLayerBufferTransfer(commandBuffer,srcImage,srcImageLayout,dstBuffer,regionCount,*pRegions,0) : ProcedureReturn
-  EndIf
-  AnvilVkCmdCopyImageToBuffer(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, *pRegions)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralBufferCopy(c, dstBuffer, srcImage, srcImageLayout, regionCount, *pRegions, 0)
+  CompilerElse
+    If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
+      avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
+      ProcedureReturn
+    EndIf
+    Define imageSlot.i=avkImgSlot(srcImage)
+    If avkCmdState[c]=#ANVIL_VK_CB_RECORDING And avkCbRpActive[c]=0 And avkUseOptimalBufferRegions(imageSlot,regionCount,*pRegions,0)
+      avkRecordMipTransfer(c,#ANVIL_VK_MIP_READBACK,srcImage,srcImageLayout,0,0,dstBuffer,regionCount,*pRegions)
+      ProcedureReturn
+    EndIf
+    ; The tiled transfer recorder owns texel and block layer strides.
+    If avkImgLayers[imageSlot]>1 And avkTiledTransferBytes(avkImgFormat[imageSlot])=0
+      avkRecordLayerBufferTransfer(commandBuffer,srcImage,srcImageLayout,dstBuffer,regionCount,*pRegions,0) : ProcedureReturn
+    EndIf
+    AnvilVkCmdCopyImageToBuffer(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, *pRegions)
+  CompilerEndIf
 EndProcedure
 
 ; The portable recorder folds an early whole clear into the load operation or
@@ -2186,13 +2258,16 @@ Procedure vkCmdClearAttachments(commandBuffer.i, attachmentCount.i, *pAttachment
     avkCbFail(c, #ANVIL_VK_ERR_UNSUPPORTED, "vkCmdClearAttachments requires nonempty attachment and rectangle arrays.")
     ProcedureReturn
   EndIf
-  If avkGeneralGraphics() : avkGeneralClearAttachments(commandBuffer, attachmentCount, *pAttachments, rectCount, *pRects) : ProcedureReturn : EndIf
-  For a=0 To attachmentCount-1
-    For i=0 To rectCount-1
-      AnvilVkCmdClearAttachments(commandBuffer, *pAttachments + a*SizeOf(VkClearAttachment), *pRects + i*SizeOf(VkClearRect))
-      If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralClearAttachments(commandBuffer, attachmentCount, *pAttachments, rectCount, *pRects)
+  CompilerElse
+    For a=0 To attachmentCount-1
+      For i=0 To rectCount-1
+        AnvilVkCmdClearAttachments(commandBuffer, *pAttachments + a*SizeOf(VkClearAttachment), *pRects + i*SizeOf(VkClearRect))
+        If avkCmdState[c] <> #ANVIL_VK_CB_RECORDING : ProcedureReturn : EndIf
+      Next
     Next
-  Next
+  CompilerEndIf
 EndProcedure
 
 ; The granularity is a performance hint for the render-pass configuration.
@@ -2204,18 +2279,21 @@ Procedure vkGetRenderAreaGranularity(device.i, renderPass.i, *pGranularity.VkExt
     avkFault(#ANVIL_VK_ERR_ARGS, "vkGetRenderAreaGranularity needs a writable VkExtent2D output (Anvil code -20001, null pGranularity).")
     ProcedureReturn
   EndIf
-  If avkGeneralGraphics() : If avkPassOf(renderPass) : avkBackendRenderAreaGranularity(*pGranularity) : EndIf : ProcedureReturn : EndIf
-  d = avkDevSlot(device)
-  rp = avkRpSlot(renderPass)
-  If d = 0 Or rp = 0
-    avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetRenderAreaGranularity was given a stale device or render pass (Anvil code -20002); the output was left untouched.")
-    ProcedureReturn
-  EndIf
-  If avkRpDev[rp] <> d
-    avkFault(#ANVIL_VK_ERR_OWNER, "vkGetRenderAreaGranularity was given a render pass from another VkDevice (Anvil code -20003); the output was left untouched.")
-    ProcedureReturn
-  EndIf
-  avkBackendRenderAreaGranularity(*pGranularity)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If avkPassOf(renderPass) : avkBackendRenderAreaGranularity(*pGranularity) : EndIf
+  CompilerElse
+    d = avkDevSlot(device)
+    rp = avkRpSlot(renderPass)
+    If d = 0 Or rp = 0
+      avkFault(#ANVIL_VK_ERR_HANDLE, "vkGetRenderAreaGranularity was given a stale device or render pass (Anvil code -20002); the output was left untouched.")
+      ProcedureReturn
+    EndIf
+    If avkRpDev[rp] <> d
+      avkFault(#ANVIL_VK_ERR_OWNER, "vkGetRenderAreaGranularity was given a render pass from another VkDevice (Anvil code -20003); the output was left untouched.")
+      ProcedureReturn
+    EndIf
+    avkBackendRenderAreaGranularity(*pGranularity)
+  CompilerEndIf
 EndProcedure
 
 Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAllocator, *pView)
@@ -2231,7 +2309,7 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   EndIf
   Define swizzle.i = avkViewSwizzle(@*pCreateInfo\components)
   If swizzle < 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "An image view was given a component mapping outside VkComponentSwizzle.") : EndIf
-  If swizzle And (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.") : EndIf
+  If swizzle And #ANVIL_VK_GENERAL = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.") : EndIf
   Define aspects.i=*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF
   If aspects=0 Or (aspects & (~avkImageAspect(*pCreateInfo\format)))
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect inconsistent with the view format (Anvil code -20001).")
@@ -2265,30 +2343,36 @@ Procedure.i vkCreateFramebuffer(device.i, *pCreateInfo.VkFramebufferCreateInfo, 
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateFramebuffer was given a VkFramebufferCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no framebuffer was created.")
   EndIf
-  If avkGeneralGraphics() : ProcedureReturn avkGeneralFrameCreate(device, *pCreateInfo, *pFramebuffer) : EndIf
-  Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i, resolve.i
-  If rp=0 Or (count And *pCreateInfo\pAttachments=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  If avkRpSignature[rp]\colorTargetCount>1
-    ProcedureReturn avkFramebufferCreateColorViews(device,*pCreateInfo\renderPass,count,*pCreateInfo\pAttachments,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
-  EndIf
-  If avkRpColors[rp]\targets[0]\attachment<0
-    If count<>Bool(avkRpSignature[rp]\depthFormat) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    If count : depth=PeekI(*pCreateInfo\pAttachments) : EndIf
-    ProcedureReturn avkPrivateColorFramebufferCreate(device,*pCreateInfo\renderPass,depth,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
-  EndIf
-  If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpColors[rp]\targets[0]\resolveAttachment>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  color=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\attachment*SizeOf(.i))
-  If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+avkRpDepthIndex[rp]*SizeOf(.i)) : EndIf
-  If avkRpColors[rp]\targets[0]\resolveAttachment>=0 : resolve=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\resolveAttachment*SizeOf(.i)) : EndIf
-  ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,resolve,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    ProcedureReturn avkGeneralFrameCreate(device, *pCreateInfo, *pFramebuffer)
+  CompilerElse
+    Define rp.i=avkRpSlot(*pCreateInfo\renderPass), count.i=avkU32(@*pCreateInfo\attachmentCount), color.i, depth.i, resolve.i
+    If rp=0 Or (count And *pCreateInfo\pAttachments=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If avkRpSignature[rp]\colorTargetCount>1
+      ProcedureReturn avkFramebufferCreateColorViews(device,*pCreateInfo\renderPass,count,*pCreateInfo\pAttachments,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
+    EndIf
+    If avkRpColors[rp]\targets[0]\attachment<0
+      If count<>Bool(avkRpSignature[rp]\depthFormat) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+      If count : depth=PeekI(*pCreateInfo\pAttachments) : EndIf
+      ProcedureReturn avkPrivateColorFramebufferCreate(device,*pCreateInfo\renderPass,depth,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
+    EndIf
+    If count<>1+Bool(avkRpSignature[rp]\depthFormat<>0)+Bool(avkRpColors[rp]\targets[0]\resolveAttachment>=0) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    color=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\attachment*SizeOf(.i))
+    If avkRpSignature[rp]\depthFormat : depth=PeekI(*pCreateInfo\pAttachments+avkRpDepthIndex[rp]*SizeOf(.i)) : EndIf
+    If avkRpColors[rp]\targets[0]\resolveAttachment>=0 : resolve=PeekI(*pCreateInfo\pAttachments+avkRpColors[rp]\targets[0]\resolveAttachment*SizeOf(.i)) : EndIf
+    ProcedureReturn avkFramebufferCreateViews(device,*pCreateInfo\renderPass,color,depth,resolve,*pCreateInfo\width & $FFFFFFFF,*pCreateInfo\height & $FFFFFFFF,*pCreateInfo\layers & $FFFFFFFF,*pFramebuffer)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkDestroyFramebuffer(device.i, framebuffer.i, *pAllocator)
-  If avkGeneralGraphics() : avkGeneralFrameDestroy(device, framebuffer) : ProcedureReturn : EndIf
-  If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
-    ProcedureReturn
-  EndIf
-  AnvilVkFramebufferDestroy(device, framebuffer)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralFrameDestroy(device, framebuffer)
+  CompilerElse
+    If avkNoAllocator(*pAllocator, 0) <> #VK_SUCCESS
+      ProcedureReturn
+    EndIf
+    AnvilVkFramebufferDestroy(device, framebuffer)
+  CompilerEndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2308,7 +2392,7 @@ Procedure.i vkCreatePipelineCache(device.i, *pCreateInfo.VkPipelineCacheCreateIn
   EndIf
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  If *pCreateInfo\flags <> 0 And (avkGeneralGraphics() = 0 Or *pCreateInfo\flags <> #VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT) : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  If *pCreateInfo\flags <> 0 And (#ANVIL_VK_GENERAL = 0 Or *pCreateInfo\flags <> #VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT) : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If *pCreateInfo\initialDataSize < 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If *pCreateInfo\initialDataSize > 0 And *pCreateInfo\pInitialData = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   ; Imported data is a hint. This implementation starts with an empty cache.
@@ -2337,7 +2421,9 @@ EndProcedure
 ; What a pipeline's flags ask for before it is made: 0 to go on, else the answer.
 ; There is no cache to find one in, so every pipeline has to be compiled.
 Procedure.i avkPipelineAsked(*ci)
-  If avkGeneralGraphics() = 0 : ProcedureReturn 0 : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    ProcedureReturn 0
+  CompilerEndIf
   avkPipeFromDevice = Bool(avkU32(*ci + 16) & #VK_PIPELINE_CREATE_VIEW_INDEX_FROM_DEVICE_INDEX_BIT)
   If avkU32(*ci + 16) & #VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT : ProcedureReturn #VK_PIPELINE_COMPILE_REQUIRED : EndIf
   ProcedureReturn 0
@@ -2345,7 +2431,10 @@ EndProcedure
 ; Afterwards: how long it took since start. Comes back with whether to stop here.
 Procedure.i avkPipelineMade(*ci, start.i, rc.i)
   Define *told.VkPipelineCreationFeedbackCreateInfo, *each.VkPipelineCreationFeedback, k.i
-  avkPipeFromDevice = 0 : If avkGeneralGraphics() = 0 : ProcedureReturn 0 : EndIf
+  avkPipeFromDevice = 0
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    ProcedureReturn 0
+  CompilerEndIf
   *told = avkNext(*ci, #VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO)
   If *told
     *each = *told\pPipelineCreationFeedback : *each\flags = 0 : *each\duration = 0
@@ -2383,11 +2472,12 @@ Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount
   While i < createInfoCount
     Define start.i = avkBackendTicksUs()
     rc = avkPipelineAsked(createInfoBase + i * SizeOf(VkGraphicsPipelineCreateInfo))
-    If rc
-    ElseIf avkGeneralGraphics()
-      rc = avkGeneralPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
-    Else
-      rc = AnvilVkGraphicsPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
+    If rc = 0
+      CompilerIf #ANVIL_VK_GENERAL = 1
+        rc = avkGeneralPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
+      CompilerElse
+        rc = AnvilVkGraphicsPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
+      CompilerEndIf
     EndIf
     If rc <> #VK_SUCCESS And firstError = #VK_SUCCESS : firstError = rc : EndIf
     If avkPipelineMade(createInfoBase + i * SizeOf(VkGraphicsPipelineCreateInfo), start, rc) : Break : EndIf
@@ -2450,9 +2540,13 @@ Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBe
     avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown subpass contents.")
     ProcedureReturn
   EndIf
-  If avkGeneralGraphics() : avkGeneralBegin(commandBuffer, *pRenderPassBegin) : avkCbSecondaryContents[c] = Bool(contents = #VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS) : ProcedureReturn : EndIf
-  AnvilVkCmdBeginRenderPass(commandBuffer, *pRenderPassBegin\renderPass, *pRenderPassBegin\framebuffer, @*pRenderPassBegin\renderArea, *pRenderPassBegin\clearValueCount & $FFFFFFFF, *pRenderPassBegin\pClearValues)
-  If avkCmdState[c]=#ANVIL_VK_CB_RECORDING : avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS) : EndIf
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralBegin(commandBuffer, *pRenderPassBegin)
+    avkCbSecondaryContents[c] = Bool(contents = #VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS)
+  CompilerElse
+    AnvilVkCmdBeginRenderPass(commandBuffer, *pRenderPassBegin\renderPass, *pRenderPassBegin\framebuffer, @*pRenderPassBegin\renderArea, *pRenderPassBegin\clearValueCount & $FFFFFFFF, *pRenderPassBegin\pClearValues)
+    If avkCmdState[c]=#ANVIL_VK_CB_RECORDING : avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS) : EndIf
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)
@@ -2460,8 +2554,12 @@ Procedure vkCmdBindPipeline(commandBuffer.i, pipelineBindPoint.i, pipeline.i)
     AnvilVkCmdBindComputePipeline(commandBuffer, pipeline)
     ProcedureReturn
   EndIf
-  If avkGeneralGraphics() : Define c.i = avkRecording(commandBuffer, -1) : If c : avkGeneralBind(c, pipeline) : EndIf : ProcedureReturn : EndIf
-  AnvilVkCmdBindPipeline(commandBuffer, pipelineBindPoint, pipeline)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define c.i = avkRecording(commandBuffer, -1)
+    If c : avkGeneralBind(c, pipeline) : EndIf
+  CompilerElse
+    AnvilVkCmdBindPipeline(commandBuffer, pipelineBindPoint, pipeline)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdDispatch(commandBuffer.i, groupCountX.i, groupCountY.i, groupCountZ.i)
@@ -2494,21 +2592,29 @@ Procedure vkCmdDispatchIndirect(commandBuffer.i, buffer.i, offset.i)
 EndProcedure
 
 #AVK_DEPTH_BIAS_COMMAND_LINKED = 1
+; The three functions of core Vulkan that take floats by value. A C program
+; passes them in other registers than Forge does, so a backend has an entry point
+; of its own for each, which vk_dispatch.pbi hands out. Both come to the same
+; procedures here, with the bits of the numbers.
 Global avkNativeDepthBiasAddress.i
 Global avkNativeDepthBoundsAddress.i
+Global avkNativeLineWidthAddress.i
 
 Procedure avkRecordDepthBiasBits(commandBuffer.i,constantBits.i,clampBits.i,slopeBits.i)
+CompilerIf #ANVIL_VK_GENERAL = 1
+  Define Dim bias.l[3]
+  bias[0]=constantBits : bias[1]=clampBits : bias[2]=slopeBits
+  avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\bias), @bias[0], 3)
+CompilerElse
   Define c.i=avkCmdSlot(commandBuffer)
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetDepthBias requires a live command buffer.") : ProcedureReturn : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Depth bias requires a recording command buffer.") : ProcedureReturn : EndIf
   If clampBits & $7FFFFFFF : avkCbFail(c,#VK_ERROR_FEATURE_NOT_PRESENT,"The device does not support a nonzero depth bias clamp.") : ProcedureReturn : EndIf
   avkCbBiasConstant[c]=constantBits : avkCbBiasSlope[c]=slopeBits : avkCbBiasSet[c]=1
+CompilerEndIf
 EndProcedure
 
 Procedure vkCmdSetDepthBias(commandBuffer.i,depthBiasConstantFactor.f,depthBiasClamp.f,depthBiasSlopeFactor.f)
-  Define Dim bias.l[3]
-  bias[0]=PeekL(@depthBiasConstantFactor) : bias[1]=PeekL(@depthBiasClamp) : bias[2]=PeekL(@depthBiasSlopeFactor)
-  If avkGeneralGraphics() : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\bias), @bias[0], 3) : ProcedureReturn : EndIf
   avkRecordDepthBiasBits(commandBuffer,PeekL(@depthBiasConstantFactor),PeekL(@depthBiasClamp),PeekL(@depthBiasSlopeFactor))
 EndProcedure
 
@@ -2527,21 +2633,24 @@ Procedure vkCmdSetDepthBounds(commandBuffer.i,minDepthBounds.f,maxDepthBounds.f)
 EndProcedure
 
 Procedure avkRecordStencilValue(commandBuffer.i,faceMask.i,state.i,value.i)
-  If avkGeneralGraphics() : avkGeneralStencil(commandBuffer, faceMask, state - #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, value) : ProcedureReturn : EndIf
-  Define c.i=avkCmdSlot(commandBuffer),face.i
-  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"Dynamic stencil requires a live command buffer.") : ProcedureReturn : EndIf
-  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Dynamic stencil requires a recording command buffer.") : ProcedureReturn : EndIf
-  If (faceMask & $FFFFFFFF)>#VK_STENCIL_FACE_FRONT_AND_BACK : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown stencil face mask.") : ProcedureReturn : EndIf
-  For face=0 To 1
-    If faceMask & (1<<face)
-      Select state
-        Case #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK : avkCbStencil[c]\compareMask[face]=value
-        Case #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK : avkCbStencil[c]\writeMask[face]=value
-        Case #VK_DYNAMIC_STATE_STENCIL_REFERENCE : avkCbStencil[c]\reference[face]=value
-      EndSelect
-      avkCbStencil[c]\defined[face]=avkCbStencil[c]\defined[face] | (1<<state)
-    EndIf
-  Next
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralStencil(commandBuffer, faceMask, state - #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, value)
+  CompilerElse
+    Define c.i=avkCmdSlot(commandBuffer),face.i
+    If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"Dynamic stencil requires a live command buffer.") : ProcedureReturn : EndIf
+    If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Dynamic stencil requires a recording command buffer.") : ProcedureReturn : EndIf
+    If (faceMask & $FFFFFFFF)>#VK_STENCIL_FACE_FRONT_AND_BACK : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown stencil face mask.") : ProcedureReturn : EndIf
+    For face=0 To 1
+      If faceMask & (1<<face)
+        Select state
+          Case #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK : avkCbStencil[c]\compareMask[face]=value
+          Case #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK : avkCbStencil[c]\writeMask[face]=value
+          Case #VK_DYNAMIC_STATE_STENCIL_REFERENCE : avkCbStencil[c]\reference[face]=value
+        EndSelect
+        avkCbStencil[c]\defined[face]=avkCbStencil[c]\defined[face] | (1<<state)
+      EndIf
+    Next
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdSetStencilCompareMask(commandBuffer.i,faceMask.i,compareMask.i)
@@ -2557,33 +2666,49 @@ Procedure vkCmdSetStencilReference(commandBuffer.i,faceMask.i,reference.i)
 EndProcedure
 
 Procedure vkCmdSetBlendConstants(commandBuffer.i,*blendConstants)
-  If avkGeneralGraphics() : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\constants), *blendConstants, 4) : ProcedureReturn : EndIf
-  Define c.i=avkCmdSlot(commandBuffer)
-  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetBlendConstants requires a live command buffer.") : ProcedureReturn : EndIf
-  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Blend constants require a recording command buffer.") : ProcedureReturn : EndIf
-  If *blendConstants=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Blend constants require four floats.") : ProcedureReturn : EndIf
-  avkCbBlendConstants01[c]=PeekQ(*blendConstants)
-  avkCbBlendConstants23[c]=PeekQ(*blendConstants+8)
-  avkCbBlendSet[c]=1
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\constants), *blendConstants, 4)
+  CompilerElse
+    Define c.i=avkCmdSlot(commandBuffer)
+    If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetBlendConstants requires a live command buffer.") : ProcedureReturn : EndIf
+    If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Blend constants require a recording command buffer.") : ProcedureReturn : EndIf
+    If *blendConstants=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Blend constants require four floats.") : ProcedureReturn : EndIf
+    avkCbBlendConstants01[c]=PeekQ(*blendConstants)
+    avkCbBlendConstants23[c]=PeekQ(*blendConstants+8)
+    avkCbBlendSet[c]=1
+  CompilerEndIf
 EndProcedure
 
+Procedure avkRecordLineWidthBits(commandBuffer.i, bits.i)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    Define width.l = bits
+    avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\lineWidth), @width, 1)
+  CompilerElse
+    Define c.i=avkCmdSlot(commandBuffer)
+    If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetLineWidth requires a live command buffer.") : ProcedureReturn : EndIf
+    If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdSetLineWidth requires a recording command buffer.") : ProcedureReturn : EndIf
+    ; The physical device exposes wideLines=VK_FALSE. Every valid call sets 1.0.
+    avkCbLineWidthSet[c]=1
+  CompilerEndIf
+EndProcedure
 Procedure vkCmdSetLineWidth(commandBuffer.i, lineWidth.f)
-  If avkGeneralGraphics() : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\lineWidth), @lineWidth, 1) : ProcedureReturn : EndIf
-  Define c.i=avkCmdSlot(commandBuffer)
-  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdSetLineWidth requires a live command buffer.") : ProcedureReturn : EndIf
-  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"vkCmdSetLineWidth requires a recording command buffer.") : ProcedureReturn : EndIf
-  ; The physical device exposes wideLines=VK_FALSE. Every valid call sets 1.0.
-  avkCbLineWidthSet[c]=1
+  avkRecordLineWidthBits(commandBuffer, PeekL(@lineWidth))
 EndProcedure
 
 Procedure vkCmdSetViewport(commandBuffer.i, firstViewport.i, viewportCount.i, *pViewports.VkViewport)
-  If avkGeneralGraphics() : If firstViewport = 0 And viewportCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\viewport), *pViewports, 6) : EndIf : ProcedureReturn : EndIf
-  AnvilVkCmdSetViewport(commandBuffer, firstViewport, viewportCount, *pViewports)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If firstViewport = 0 And viewportCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\viewport), *pViewports, 6) : EndIf
+  CompilerElse
+    AnvilVkCmdSetViewport(commandBuffer, firstViewport, viewportCount, *pViewports)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdSetScissor(commandBuffer.i, firstScissor.i, scissorCount.i, *pScissors.VkRect2D)
-  If avkGeneralGraphics() : If firstScissor = 0 And scissorCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\scissor), *pScissors, 4) : EndIf : ProcedureReturn : EndIf
-  AnvilVkCmdSetScissor(commandBuffer, firstScissor, scissorCount, *pScissors)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    If firstScissor = 0 And scissorCount > 0 : avkGeneralSet(commandBuffer, OffsetOf(AnvilVkDrawState\scissor), *pScissors, 4) : EndIf
+  CompilerElse
+    AnvilVkCmdSetScissor(commandBuffer, firstScissor, scissorCount, *pScissors)
+  CompilerEndIf
 EndProcedure
 
 ; The registry's own signature: a first binding, a count, and two arrays.
@@ -2598,23 +2723,29 @@ Procedure vkCmdBindVertexBuffers(commandBuffer.i, firstBinding.i, bindingCount.i
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers was given a null pBuffers or pOffsets (Anvil code -20001, invalid argument); nothing was recorded.")
     ProcedureReturn
   EndIf
-  If avkGeneralGraphics() : avkGeneralVertexBuffers(commandBuffer, firstBinding, bindingCount, *pBuffers, *pOffsets) : ProcedureReturn : EndIf
-  If bindingCount < 1 Or firstBinding < 0 Or firstBinding >= #ANVIL_VK_VERTEX_BINDING_SLOTS Or bindingCount > #ANVIL_VK_VERTEX_BINDING_SLOTS-firstBinding
-    avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The vertex binding range exceeds the device limit.")
-    ProcedureReturn
-  EndIf
-  ; VkDeviceSize is uint64_t and the native integer is 64 bits on this
-  ; part, so one PeekI reads a whole offset.
-  k = 0
-  While k < bindingCount
-    AnvilVkCmdBindVertexBuffer(commandBuffer, firstBinding + k, PeekI(*pBuffers + (k * 8)), PeekI(*pOffsets + (k * 8)))
-    k = k + 1
-  Wend
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralVertexBuffers(commandBuffer, firstBinding, bindingCount, *pBuffers, *pOffsets)
+  CompilerElse
+    If bindingCount < 1 Or firstBinding < 0 Or firstBinding >= #ANVIL_VK_VERTEX_BINDING_SLOTS Or bindingCount > #ANVIL_VK_VERTEX_BINDING_SLOTS-firstBinding
+      avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"The vertex binding range exceeds the device limit.")
+      ProcedureReturn
+    EndIf
+    ; VkDeviceSize is uint64_t and the native integer is 64 bits on this
+    ; part, so one PeekI reads a whole offset.
+    k = 0
+    While k < bindingCount
+      AnvilVkCmdBindVertexBuffer(commandBuffer, firstBinding + k, PeekI(*pBuffers + (k * 8)), PeekI(*pOffsets + (k * 8)))
+      k = k + 1
+    Wend
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdBindIndexBuffer(commandBuffer.i, buffer.i, offset.i, indexType.i)
-  If avkGeneralGraphics() : avkGeneralIndexBuffer(commandBuffer, buffer, offset, indexType) : ProcedureReturn : EndIf
-  AnvilVkCmdBindIndexBuffer(commandBuffer, buffer, offset, indexType)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralIndexBuffer(commandBuffer, buffer, offset, indexType)
+  CompilerElse
+    AnvilVkCmdBindIndexBuffer(commandBuffer, buffer, offset, indexType)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offset.i, size.i, *pValues)
@@ -2622,50 +2753,68 @@ Procedure vkCmdPushConstants(commandBuffer.i, layout.i, stageFlags.i, offset.i, 
 EndProcedure
 
 Procedure vkCmdDraw(commandBuffer.i, vertexCount.i, instanceCount.i, firstVertex.i, firstInstance.i)
-  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 0, vertexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstVertex & $FFFFFFFF, 0, firstInstance & $FFFFFFFF, 0, 0, 1, 0) : ProcedureReturn : EndIf
-  AnvilVkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralDraw(commandBuffer, 0, vertexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstVertex & $FFFFFFFF, 0, firstInstance & $FFFFFFFF, 0, 0, 1, 0)
+  CompilerElse
+    AnvilVkCmdDraw(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdDrawIndexed(commandBuffer.i, indexCount.i, instanceCount.i, firstIndex.i, vertexOffset.l, firstInstance.i)
-  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 1, indexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstIndex & $FFFFFFFF, vertexOffset, firstInstance & $FFFFFFFF, 0, 0, 1, 0) : ProcedureReturn : EndIf
-  AnvilVkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralDraw(commandBuffer, 1, indexCount & $FFFFFFFF, instanceCount & $FFFFFFFF, firstIndex & $FFFFFFFF, vertexOffset, firstInstance & $FFFFFFFF, 0, 0, 1, 0)
+  CompilerElse
+    AnvilVkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdDrawIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
-  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 0, 0, 0, 0, 0, 0, buffer, offset, drawCount & $FFFFFFFF, stride & $FFFFFFFF) : ProcedureReturn : EndIf
-  avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,0)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralDraw(commandBuffer, 0, 0, 0, 0, 0, 0, buffer, offset, drawCount & $FFFFFFFF, stride & $FFFFFFFF)
+  CompilerElse
+    avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,0)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdDrawIndexedIndirect(commandBuffer.i, buffer.i, offset.q, drawCount.l, stride.l)
-  If avkGeneralGraphics() : avkGeneralDraw(commandBuffer, 1, 0, 0, 0, 0, 0, buffer, offset, drawCount & $FFFFFFFF, stride & $FFFFFFFF) : ProcedureReturn : EndIf
-  avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,1)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralDraw(commandBuffer, 1, 0, 0, 0, 0, 0, buffer, offset, drawCount & $FFFFFFFF, stride & $FFFFFFFF)
+  CompilerElse
+    avkRecordIndirectDraw(commandBuffer,buffer,offset,drawCount,1)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdNextSubpass(commandBuffer.i, contents.i)
-  If avkGeneralGraphics() : avkGeneralNext(commandBuffer, contents) : ProcedureReturn : EndIf
-  Define c.i=avkCmdSlot(commandBuffer),rp.i
-  If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdNextSubpass requires a live command buffer.") : ProcedureReturn : EndIf
-  If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY Or avkCbRpActive[c]=0
-    avkCbFail(c,#ANVIL_VK_ERR_STATE,"Only a recording primary inside a render pass can advance the subpass.") : ProcedureReturn
-  EndIf
-  rp=avkRpSlot(avkCbRpHandle[c])
-  If rp=0 Or avkCbSubpass[c]+1>=avkRpSignature[rp]\subpassCount
-    avkCbFail(c,#ANVIL_VK_ERR_STATE,"No following subpass exists in this render pass.") : ProcedureReturn
-  EndIf
-  If contents<>#VK_SUBPASS_CONTENTS_INLINE And contents<>#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS
-    avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown subpass contents.") : ProcedureReturn
-  EndIf
-  If avkCbQueryInPass[c]
-    avkCbFail(c,#ANVIL_VK_ERR_STATE,"An in-subpass occlusion query must end before advancing.") : ProcedureReturn
-  EndIf
-  ; Compatible targets stay in tile memory. The existing stream preserves primitive order.
-  avkCbSubpass[c]=avkCbSubpass[c]+1
-  avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralNext(commandBuffer, contents)
+  CompilerElse
+    Define c.i=avkCmdSlot(commandBuffer),rp.i
+    If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"vkCmdNextSubpass requires a live command buffer.") : ProcedureReturn : EndIf
+    If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING Or avkCmdLevel[c]<>#VK_COMMAND_BUFFER_LEVEL_PRIMARY Or avkCbRpActive[c]=0
+      avkCbFail(c,#ANVIL_VK_ERR_STATE,"Only a recording primary inside a render pass can advance the subpass.") : ProcedureReturn
+    EndIf
+    rp=avkRpSlot(avkCbRpHandle[c])
+    If rp=0 Or avkCbSubpass[c]+1>=avkRpSignature[rp]\subpassCount
+      avkCbFail(c,#ANVIL_VK_ERR_STATE,"No following subpass exists in this render pass.") : ProcedureReturn
+    EndIf
+    If contents<>#VK_SUBPASS_CONTENTS_INLINE And contents<>#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS
+      avkCbFail(c,#ANVIL_VK_ERR_ARGS,"Unknown subpass contents.") : ProcedureReturn
+    EndIf
+    If avkCbQueryInPass[c]
+      avkCbFail(c,#ANVIL_VK_ERR_STATE,"An in-subpass occlusion query must end before advancing.") : ProcedureReturn
+    EndIf
+    ; Compatible targets stay in tile memory. The existing stream preserves primitive order.
+    avkCbSubpass[c]=avkCbSubpass[c]+1
+    avkCbSecondaryContents[c]=Bool(contents=#VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS)
+  CompilerEndIf
 EndProcedure
 
 Procedure vkCmdEndRenderPass(commandBuffer.i)
-  If avkGeneralGraphics() : avkGeneralEnd(commandBuffer) : ProcedureReturn : EndIf
-  AnvilVkCmdEndRenderPass(commandBuffer)
+  CompilerIf #ANVIL_VK_GENERAL = 1
+    avkGeneralEnd(commandBuffer)
+  CompilerElse
+    AnvilVkCmdEndRenderPass(commandBuffer)
+  CompilerEndIf
 EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_newer.pbi"

@@ -69,13 +69,13 @@ Procedure.i streamProof(phys.i,dev.i,queue.i,pool.i,rp.i,fb.i,base.i,pitch.i)
  rc=NeonVkChromeBegin(@nwClear[0]) : If rc<>0 : ProcedureReturn 921 : EndIf
  rc=lifetimeFan(4,4,16,16,$FF00FF00) : If rc<>0 : ProcedureReturn 922 : EndIf
  indexBuffer=nvcFanListBuffer : vertices=nvcVertices : draws=nvcDrawCount : indices=nvcFanListIndicesUsed
- rows=avkRecordedDrawFreeCount : memory=streamMemory() : guard=nvcMapped+vertices*24
+ rows=AnvilVkDrawRoom() : memory=streamMemory() : guard=nvcMapped+vertices*24
  For i=0 To 5 : saved[i]=PeekL(nvcFanListMapped+i*4) : Next
  For i=0 To 15 : PokeA(guard+i,$A5) : PokeA(nvcFanListMapped+24+i,$5A) : Next
  rc=NeonFanBegin() : If rc<>0 : ProcedureReturn 923 : EndIf
  NeonFanPoint(32,4) : NeonFanPoint(48,4) : NeonFanPoint(48,20)
  rc=NeonFanEnd($FFFF0000) : PokeI($E1C01040,rc)
- If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>vertices Or nvcDrawCount<>draws Or nvcFanListIndicesUsed<>indices Or nvcFanListBuffer<>indexBuffer Or avkRecordedDrawFreeCount<>rows Or streamMemory()<>memory : ProcedureReturn 924 : EndIf
+ If rc<>#NEON_VK_CHROME_ERR_CAPACITY Or nvcVertices<>vertices Or nvcDrawCount<>draws Or nvcFanListIndicesUsed<>indices Or nvcFanListBuffer<>indexBuffer Or AnvilVkDrawRoom()<>rows Or streamMemory()<>memory : ProcedureReturn 924 : EndIf
  For i=0 To 5 : If PeekL(nvcFanListMapped+i*4)<>saved[i] : ProcedureReturn 925 : EndIf : Next
  For i=0 To 15 : If PeekA(guard+i)<>$A5 Or PeekA(nvcFanListMapped+24+i)<>$5A : ProcedureReturn 926 : EndIf : Next
  PokeI($E1C01048,1)

@@ -18,7 +18,7 @@ Procedure.i NpFrames(kind.i,base.i,pitch.i)
  If (MmuSctlr() & $1005)<>$1005 : ProcedureReturn NpFinish(203) : EndIf
  PokeI(#NP_REPORT+24,#NP_SCENE)
  For frame=0 To 3
-  beforeDraws=avkBackendDraws()
+  beforeDraws=avkV3dDraws
   t0=V3dTicks() : rc=NeonFrameBegin($FF000000)
   If rc<>0 : ProcedureReturn NpFinish(rc) : EndIf
   Neon_ScissorClear()
@@ -45,16 +45,7 @@ Procedure.i NpFrames(kind.i,base.i,pitch.i)
   PokeI(out+48,MmuSctlr() & $1005)
   If kind=1
    PokeI(out+56,NeonVkChromePresentConsume())
-   PokeI(#NP_REPORT+1344+frame*32,AnvilVkV3dLastBatchCount())
-   PokeI(#NP_REPORT+1344+frame*32+8,AnvilVkV3dLastListCount())
-   PokeI(#NP_REPORT+1344+frame*32+16,AnvilVkV3dLastListPrimitives())
-   PokeI(#NP_REPORT+1344+frame*32+24,avkBackendDraws()-beforeDraws)
-   ; Existing backend phase clocks, copied after synchronous completion.
-   For i=0 To 5 : PokeI(#NP_REPORT+1024+frame*64+i*8,avkV3dProf[i]) : Next
-   PokeI(#NP_REPORT+1024+frame*64+48,avkV3dLastCacheInputRanges)
-   PokeI(#NP_REPORT+1024+frame*64+56,avkV3dLastCacheMergedRanges)
-   PokeI(#NP_REPORT+1280+frame*16,avkV3dProf[6])
-   PokeI(#NP_REPORT+1280+frame*16+8,avkV3dProf[7])
+   PokeI(#NP_REPORT+1344+frame*32+24,avkV3dDraws-beforeDraws)
   EndIf
  Next
  dest=#NP_PIXELS+kind*#NP_BYTES
