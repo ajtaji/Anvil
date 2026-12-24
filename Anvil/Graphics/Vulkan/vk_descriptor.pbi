@@ -25,6 +25,8 @@ Declare.i avkDescBufferDevice(buffer.i)
 Declare.i avkDescImageViewDevice(view.i)
 Declare.i avkDescImageViewImage(view.i)
 Declare.i avkDescImageViewRange(view.i,*baseMip,*layer)
+Declare.i avkDescImageViewLayers(view.i)
+Declare avkDescViewState(view.i, *out.AnvilVkBackendSampledImage)
 Declare.i avkDescSamplerDevice(sampler.i)
 Declare avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
 
@@ -811,72 +813,55 @@ Declare.i avkTexelBufferSnapshot(view.i, deviceSlot.i, *out.AnvilVkBackendSample
 ; slot to resolve the layout at its render pass, or zero for live queue state.
 #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED = -1
 
+; The image and sampler behind descriptor idx, as the backend describes them. A
+; descriptor without a sampler leaves the sampler's fields at zero.
+Procedure.i avkDescImageSnapshot(idx.i, d.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences, layoutCommand.i, renderOp.i)
+  Define sampler.i = avkDescSampler[idx], view.i = avkDescView[idx], image.i, img.i, level.i, baseMip.i, layer.i, mips.i, k.i
+  For k = 0 To SizeOf(AnvilVkBackendSampledImage) - 8 Step 8 : PokeI(*out + k, 0) : Next
+  If avkDescImageViewDevice(view) <> d Or (sampler <> 0 And avkDescSamplerDevice(sampler) <> d) : ProcedureReturn 0 : EndIf
+  image = avkDescImageViewImage(view) : img = avkImgSlot(image)
+  If img = 0 Or avkImgDev[img] <> d Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
+  mips = avkDescImageViewRange(view, @baseMip, @layer)
+  If mips < 1 : ProcedureReturn 0 : EndIf
+  If layoutCommand <> #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED And img <= #ANVIL_VK_TRACKED_IMAGES
+    For level = baseMip To baseMip + mips - 1
+      If avkRenderMipLayout(layoutCommand, img, layer, level, renderOp) <> avkDescLayout[idx] : ProcedureReturn 0 : EndIf
+    Next
+  EndIf
+  *out\base = avkImageSubresourceAddress(image, layer, 0)
+  If *out\base = 0 : ProcedureReturn 0 : EndIf
+  *out\bytes = avkImgLayerBytes[img]
+  *out\baseMip = baseMip : *out\maxMip = baseMip + mips - 1
+  *out\layers = avkDescImageViewLayers(view) : *out\layerStride = avkImgLayerStride[img]
+  *out\cacheBase = avkImageSubresourceAddress(image, layer, *out\maxMip)
+  *out\cacheBytes = *out\base + *out\bytes - *out\cacheBase
+  If *out\layers > 1 : *out\cacheBase = *out\base : *out\cacheBytes = (*out\layers - 1) * *out\layerStride + *out\bytes : EndIf
+  *out\width = avkImgW[img] : *out\height = avkImgH[img] : *out\pitch = avkImgPitch[img]
+  *out\format = avkImageStorageFormat(avkImgFormat[img])
+  *out\layout = avkDescLayout[idx]
+  *out\tiling = avkImgTiling[img] : *out\backendLayout = avkImgBackendLayout[img]
+  *out\paddedWidth = avkImgPaddedW[img] : *out\paddedHeight = avkImgPaddedH[img]
+  avkDescViewState(view, *out)
+  If sampler : avkDescSamplerState(sampler, *out) : EndIf
+  If *refs : *refs\image = image : *refs\sampler = sampler : *refs\view = view : EndIf
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i avkSampledImageSnapshot(set.i, binding.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences, layoutCommand.i, renderOp.i)
-  Define s.i
-  Define idx.i
-  Define sampler.i
-  Define view.i
-  Define image.i
-  Define img.i
+  Define s.i, idx.i, img.i
   If *refs <> 0
     *refs\image = 0 : *refs\sampler = 0 : *refs\view = 0 : *refs\buffer = 0
   EndIf
   If *out = 0 : ProcedureReturn 0 : EndIf
-  *out\base = 0
-  *out\bytes = 0
-  *out\width = 0
-  *out\height = 0
-  *out\pitch = 0
-  *out\format = 0
-  *out\layout = 0
-  *out\magFilter = 0
-  *out\minFilter = 0
-  *out\hasAddressModes = 0 : *out\addressModeU = 0 : *out\addressModeV = 0
-  *out\addressModeW = 0 : *out\borderColor = 0
-  *out\tiling = 0
-  *out\backendLayout = 0
-  *out\paddedWidth = 0
-  *out\paddedHeight = 0
-  *out\texels = 0
   s = avkDsSlot(set)
   idx = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
   If idx : ProcedureReturn avkTexelBufferSnapshot(avkDescView[idx], avkDsDev[s], *out, *refs) : EndIf
   idx = avkDescOfType(set, binding, #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
   If idx = 0 : ProcedureReturn 0 : EndIf
-  sampler = avkDescSampler[idx]
-  view = avkDescView[idx]
-  If avkDescSamplerDevice(sampler) <> avkDsDev[s] Or avkDescImageViewDevice(view) <> avkDsDev[s] : ProcedureReturn 0 : EndIf
-  image = avkDescImageViewImage(view)
-  img = avkImgSlot(image)
-  If img = 0 Or avkImgDev[img] <> avkDsDev[s] Or avkImgBound[img] = 0 : ProcedureReturn 0 : EndIf
-  If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 : ProcedureReturn 0 : EndIf
-  Define level.i,baseMip.i,layer.i,mips.i=avkDescImageViewRange(view,@baseMip,@layer)
-  If mips<1 Or avkSampledImageLayout(avkImgFormat[img],avkDescLayout[idx])=0 : ProcedureReturn 0 : EndIf
-  If layoutCommand<>#ANVIL_VK_SAMPLE_LAYOUT_DEFERRED
-    For level=baseMip To baseMip+mips-1
-      If avkRenderMipLayout(layoutCommand,img,layer,level,renderOp)<>avkDescLayout[idx] : ProcedureReturn 0 : EndIf
-    Next
-  EndIf
-  *out\base=avkImageSubresourceAddress(image,layer,0)
-  If *out\base=0 : ProcedureReturn 0 : EndIf
-  *out\bytes=avkImgLayerBytes[img]
-  *out\baseMip=baseMip : *out\maxMip=baseMip+mips-1
-  *out\cacheBase=avkImageSubresourceAddress(image,layer,*out\maxMip)
-  *out\cacheBytes=*out\base+*out\bytes-*out\cacheBase
-  *out\width = avkImgW[img]
-  *out\height = avkImgH[img]
-  *out\pitch = avkImgPitch[img]
-  *out\format = avkImageStorageFormat(avkImgFormat[img])
-  *out\layout = avkDescLayout[idx]
-  avkDescSamplerState(sampler,*out)
-  If avkUnfilteredFormat(*out\format) And (*out\magFilter=#VK_FILTER_LINEAR Or *out\minFilter=#VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
-  *out\tiling = avkImgTiling[img]
-  *out\backendLayout = avkImgBackendLayout[img]
-  *out\paddedWidth = avkImgPaddedW[img]
-  *out\paddedHeight = avkImgPaddedH[img]
-  If *refs <> 0
-    *refs\image = image : *refs\sampler = sampler : *refs\view = view
-  EndIf
+  If avkDescImageSnapshot(idx, avkDsDev[s], *out, *refs, layoutCommand, renderOp) = 0 : ProcedureReturn 0 : EndIf
+  img = avkImgSlot(avkDescImageViewImage(avkDescView[idx]))
+  If (avkImgUsage[img] & #VK_IMAGE_USAGE_SAMPLED_BIT) = 0 Or avkSampledImageLayout(avkImgFormat[img], avkDescLayout[idx]) = 0 : ProcedureReturn 0 : EndIf
+  If avkUnfilteredFormat(*out\format) And (*out\magFilter = #VK_FILTER_LINEAR Or *out\minFilter = #VK_FILTER_LINEAR) : ProcedureReturn 0 : EndIf
   ProcedureReturn 1
 EndProcedure
 

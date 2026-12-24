@@ -52,9 +52,6 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_ir.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_spirv_ir_adapter.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ir.pbi"
-Declare.i avkHostAlloc(bytes.i)
-Declare avkHostFree(b.i)
-Declare.i avkHostAddress(b.i)
 Declare.i avkSpirvModels(*code, bytes.i)
 Declare avkBatchDescriptorRefs(descriptorSet.i, delta.i)
 Declare avkBatchBufferRefs(handle.i, delta.i)
@@ -72,7 +69,7 @@ Declare avkBatchBufferRefs(handle.i, delta.i)
 ; exactly on refuses the next honest use of it.
 #ANVIL_VK_MAX_LAYOUTS = 32
 #ANVIL_VK_MAX_RENDER_PASSES = 4
-#ANVIL_VK_MAX_IMAGE_VIEWS = 4 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
+#ANVIL_VK_MAX_IMAGE_VIEWS = 4 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS + 192
 #ANVIL_VK_MAX_FRAMEBUFFERS = 4 + #ANVIL_VK_RENDER_TARGET_SLOTS
 ; Chrome keeps three ordinary pipelines and lazily adds indexed outline/fill.
 #ANVIL_VK_MAX_PIPELINES = 5
@@ -194,6 +191,9 @@ Global Dim avkIvMipCount.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImage.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvImgSlot.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 Global Dim avkIvInFlight.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvType.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvFormat.i[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
+Global Dim avkIvSwizzle.l[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 
 ; Samplers are target-neutral Vulkan state. The V3D backend will translate
 ; these values into its sampler-state record when the combined-image
@@ -218,6 +218,8 @@ Structure AnvilVkSamplerAddress
   borderColor.a
 EndStructure
 Global Dim avkSampAddress.AnvilVkSamplerAddress[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampCompare.a[#ANVIL_VK_MAX_SAMPLERS + 1]
+Global Dim avkSampPlain.a[#ANVIL_VK_MAX_SAMPLERS + 1]               ; coordinates in texels
 Global Dim avkSampInFlight.l[#ANVIL_VK_MAX_SAMPLERS + 1]
 
 Structure AvkFramebufferColorViews Align #PB_Structure_AlignC
@@ -423,13 +425,26 @@ Procedure.i avkResolveTexelView(view.i, deviceSlot.i, descriptorType.i)
   ProcedureReturn s
 EndProcedure
 
+; Bytes of a texel for a buffer view, 0 if the device has no such view.
+Procedure.i avkTexelViewBytes(format.i)
+  Define info.AnvilVkFormatInfo
+  If avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES
+    If avkBackendFormatInfo(format, @info) = 0 Or info\blockW > 1 Or (info\flags & (#ANVIL_VK_FORMAT_DEPTH | #ANVIL_VK_FORMAT_SRGB)) : ProcedureReturn 0 : EndIf
+    ProcedureReturn info\bytes
+  EndIf
+  ProcedureReturn avkUniformTexelBytes(format)
+EndProcedure
+
 ; The live texel range behind a buffer view, in the record a sampled image
 ; uses. A one-dimensional texture carries its length in the width field and,
 ; above 14 bits, in the height field.
 Procedure.i avkTexelBufferSnapshot(view.i, deviceSlot.i, *out.AnvilVkBackendSampledImage, *refs.AnvilVkSampledImageReferences)
   Define s.i = avkResolveTexelView(view, deviceSlot, #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER), bytes.i, texels.i
+  If s < 1 : s = avkResolveTexelView(view, deviceSlot, #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) : EndIf
   If s < 1 : ProcedureReturn 0 : EndIf
-  bytes = avkUniformTexelBytes(avkBufferViews[s]\format)
+  Define k.i
+  For k = 0 To SizeOf(AnvilVkBackendSampledImage) - 8 Step 8 : PokeI(*out + k, 0) : Next
+  bytes = avkTexelViewBytes(avkBufferViews[s]\format)
   If bytes = 0 : ProcedureReturn 0 : EndIf
   texels = avkBufferViews[s]\bytes / bytes
   If texels < 1 Or texels > #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS : ProcedureReturn 0 : EndIf
@@ -514,6 +529,19 @@ Procedure.i avkDescImageViewRange(view.i,*baseMip,*layer)
   ProcedureReturn avkIvMipCount[s]
 EndProcedure
 
+Declare avkGeneralSnapshot(iv.i, *out.AnvilVkBackendSampledImage)
+; What only the view knows, and all of a general image.
+Procedure avkDescViewState(view.i, *out.AnvilVkBackendSampledImage)
+  Define s.i=avkIvSlot(view)
+  *out\swizzle=avkIvSwizzle[s] : *out\samples=avkImgSamples[avkIvImgSlot[s]]
+  If avkIvImgSlot[s] > #ANVIL_VK_TRACKED_IMAGES : avkGeneralSnapshot(s,*out) : EndIf
+EndProcedure
+Procedure.i avkDescImageViewLayers(view.i)
+  Define s.i=avkIvSlot(view)
+  If s=0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn avkIvLayerCount[s]
+EndProcedure
+
 Procedure.i avkDescSamplerDevice(sampler.i)
   Define s.i
   s = avkSamplerSlot(sampler)
@@ -549,6 +577,7 @@ Procedure avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
   *out\addressModeV = avkSampAddress[s]\v
   *out\addressModeW = avkSampAddress[s]\w
   *out\borderColor = avkSampAddress[s]\borderColor
+  *out\compareOp = avkSampCompare[s] : *out\unnormalized = avkSampPlain[s]
 EndProcedure
 
 ; ======================================================================
@@ -627,9 +656,11 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires a core border color when an axis uses clamp-to-border.")
     EndIf
   EndIf
-  If *ci\anisotropyEnable <> #VK_FALSE Or *ci\compareEnable <> #VK_FALSE Or *ci\unnormalizedCoordinates <> #VK_FALSE
-    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requested anisotropy, comparison sampling or unnormalized coordinates (Anvil code -20005, unsupported sampler mode); leave all three disabled for normalized colour sampling.")
+  If *ci\anisotropyEnable <> #VK_FALSE : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateSampler was asked for anisotropic filtering, which needs the samplerAnisotropy feature.") : EndIf
+  If (*ci\compareEnable <> #VK_FALSE Or *ci\unnormalizedCoordinates <> #VK_FALSE) And (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend has no comparing samplers and no unnormalized coordinates.")
   EndIf
+  If *ci\compareEnable <> #VK_FALSE And avkU32(@*ci\compareOp) > #VK_COMPARE_OP_ALWAYS : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler was given a comparison outside VkCompareOp.") : EndIf
   s = avkSampFreeHead[d]
   If s <> 0
     avkSampFreeHead[d] = avkSampFreeNext[s]
@@ -670,6 +701,8 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   If usesBorder <> 0
     avkSampAddress[s]\borderColor = *ci\borderColor
   EndIf
+  avkSampCompare[s] = 0 : If *ci\compareEnable : avkSampCompare[s] = *ci\compareOp : EndIf
+  avkSampPlain[s] = Bool(*ci\unnormalizedCoordinates)
   avkSampInFlight[s] = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_SAMPLER, s, avkSampGen[s]))
   ProcedureReturn #VK_SUCCESS
@@ -2035,6 +2068,7 @@ EndProcedure
 ; ======================================================================
 ;  IMAGE VIEW and FRAMEBUFFER
 ; ======================================================================
+Declare.i avkGeneralViewCheck(img.i, type.i, format.i, layer.i, count.i, baseMip.i, mips.i)
 Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i,count.i,baseMip.i,mips.i)
   Define d.i
   Define s.i
@@ -2047,6 +2081,9 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
   If avkImgDev[img] <> d
     ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkCreateImageView was given an image that belongs to a different VkDevice (Anvil code -20003, wrong parent); create the view on the device that created the image.")
   EndIf
+  If img > #ANVIL_VK_TRACKED_IMAGES
+    s=avkGeneralViewCheck(img,viewType,format,layer,count,baseMip,mips) : If s<>#VK_SUCCESS : ProcedureReturn s : EndIf
+  Else
   If layer<0 Or layer>=avkImgLayers[img] Or count<1 Or count>avkImgLayers[img]-layer : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If avkImgType[img] = #VK_IMAGE_TYPE_1D
     If viewType <> #VK_IMAGE_VIEW_TYPE_1D And viewType <> #VK_IMAGE_VIEW_TYPE_1D_ARRAY
@@ -2072,6 +2109,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
   If format<>avkImgFormat[img]
     ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image view must match the format of its image.")
   EndIf
+  EndIf
   s = 1
   While s <= #ANVIL_VK_MAX_IMAGE_VIEWS And avkIvLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_IMAGE_VIEWS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
@@ -2083,6 +2121,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
   avkIvImage[s] = image
   avkIvImgSlot[s] = img
   avkIvInFlight[s] = 0
+  avkIvType[s]=viewType : avkIvFormat[s]=format : avkIvSwizzle[s]=0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_IMAGE_VIEW, s, avkIvGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
@@ -3308,6 +3347,7 @@ Procedure.i AnvilVkGraphicsPipelineCreate(device.i, *ci.VkGraphicsPipelineCreate
 EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_compute.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_image_general.pbi"
 
 Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   Define d.i

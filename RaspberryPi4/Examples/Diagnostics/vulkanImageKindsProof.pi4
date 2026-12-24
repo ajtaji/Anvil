@@ -1,0 +1,150 @@
+; Images of every kind through the public Vulkan interface: one, two and three
+; dimensions, layers, levels, 28 formats, the older attachment images among them.
+; vulkanImageKindsProofCheck.py writes random copies, clears and transfers between
+; them into the include, and works out on plain arrays what they have to give.
+XIncludeFile "vulkanFormatProofBody.pbi"
+XIncludeFile "vulkanImageKindsProofCases.pbi"
+
+#IMAGE_WORDS = 11 : #OP_WORDS = 16
+#GPU_BYTES = 12582912
+Global gpuBuffer.i,gpuBase.i,gpuTop.i
+Global Dim picture.i[4]
+Global Dim memory.i[4]
+
+Procedure.i num(at.i) : ProcedureReturn PeekL(at) & $FFFFFFFF : EndProcedure
+; The same bytes as noise() in the check.
+Procedure fillNoise(at.i,seed.i,bytes.i)
+  Protected k.i,j.i,x.i=seed & $FFFFFFFF,v.i
+  While k<bytes
+    x=(x*1103515245+12345) & $FFFFFFFF : v=x!(x>>15) : j=0
+    While j<4 And k<bytes : PokeA(at+k,(v>>(j*8)) & 255) : k=k+1 : j=j+1 : Wend
+  Wend
+EndProcedure
+Procedure.i place(bytes.i)
+  Protected at.i=gpuTop
+  gpuTop=(at+bytes+511) & ~255
+  ProcedureReturn at
+EndProcedure
+Procedure.i extentAt(n.i,level.i)
+  n=n>>level : If n<1 : n=1 : EndIf
+  ProcedureReturn n
+EndProcedure
+Procedure.i levelBytes(im.i,level.i)
+  Protected b.i=num(im+40),n.i=num(im+20)
+  If num(im)=2 : n=extentAt(num(im+16),level) : EndIf
+  ProcedureReturn ((extentAt(num(im+8),level)+b-1)/b)*((extentAt(num(im+12),level)+b-1)/b)*n*num(im+32)
+EndProcedure
+Procedure.i aspectOf(im.i)
+  If num(im+4)=#VK_FORMAT_D16_UNORM Or num(im+4)=#VK_FORMAT_D32_SFLOAT : ProcedureReturn #VK_IMAGE_ASPECT_DEPTH_BIT : EndIf
+  ProcedureReturn #VK_IMAGE_ASPECT_COLOR_BIT
+EndProcedure
+; Everything between two commands happens in order and is seen.
+Procedure between()
+  Protected mb.VkMemoryBarrier
+  mb\sType=#VK_STRUCTURE_TYPE_MEMORY_BARRIER : mb\srcAccessMask=#VK_ACCESS_TRANSFER_WRITE_BIT : mb\dstAccessMask=#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT
+  vkCmdPipelineBarrier(vfpCmd,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,@mb,0,0,0,0)
+EndProcedure
+Procedure.i makeImage(k.i,im.i)
+  Protected ci.VkImageCreateInfo,req.VkMemoryRequirements,ai.VkMemoryAllocateInfo,rc.i,b.VkImageMemoryBarrier
+  ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=num(im) : ci\format=num(im+4) : ci\extent\width=num(im+8) : ci\extent\height=num(im+12) : ci\extent\depth=num(im+16)
+  ci\arrayLayers=num(im+20) : ci\mipLevels=num(im+24) : ci\samples=1 : ci\tiling=#VK_IMAGE_TILING_OPTIMAL : ci\usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT
+  If num(im+28)=0 : ci\usage=ci\usage | #VK_IMAGE_USAGE_SAMPLED_BIT : ElseIf num(im+28)=1 : ci\usage=ci\usage | #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : Else : ci\tiling=#VK_IMAGE_TILING_LINEAR : EndIf
+  rc=vkCreateImage(vfpDev,@ci,0,@picture[k]) : If rc : ProcedureReturn rc : EndIf
+  vkGetImageMemoryRequirements(vfpDev,picture[k],@req) : ai\sType=#VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : ai\allocationSize=req\size
+  rc=vkAllocateMemory(vfpDev,@ai,0,@memory[k]) : If rc : ProcedureReturn rc : EndIf
+  rc=vkBindImageMemory(vfpDev,picture[k],memory[k],0) : If rc : ProcedureReturn rc : EndIf
+  b\sType=#VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER : b\oldLayout=#VK_IMAGE_LAYOUT_UNDEFINED : b\newLayout=#VK_IMAGE_LAYOUT_GENERAL : b\srcQueueFamilyIndex=-1 : b\dstQueueFamilyIndex=-1 : b\image=picture[k]
+  b\dstAccessMask=#VK_ACCESS_TRANSFER_READ_BIT | #VK_ACCESS_TRANSFER_WRITE_BIT
+  b\subresourceRange\aspectMask=aspectOf(im) : b\subresourceRange\levelCount=num(im+24) : b\subresourceRange\layerCount=num(im+20)
+  vkCmdPipelineBarrier(vfpCmd,#VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,0,0,0,1,@b)
+  ProcedureReturn 0
+EndProcedure
+; All levels of image k between the buffer at offset at and the image.
+Procedure whole(k.i,im.i,at.i,upload.i)
+  Protected r.VkBufferImageCopy,level.i
+  r\imageSubresource\aspectMask=aspectOf(im) : r\imageSubresource\layerCount=num(im+20)
+  For level=0 To num(im+24)-1
+    r\bufferOffset=at : r\imageSubresource\mipLevel=level : r\imageExtent\width=extentAt(num(im+8),level) : r\imageExtent\height=extentAt(num(im+12),level) : r\imageExtent\depth=extentAt(num(im+16),level)
+    If upload : vkCmdCopyBufferToImage(vfpCmd,gpuBuffer,picture[k],#VK_IMAGE_LAYOUT_GENERAL,1,@r) : Else : vkCmdCopyImageToBuffer(vfpCmd,picture[k],#VK_IMAGE_LAYOUT_GENERAL,gpuBuffer,1,@r) : EndIf
+    at=at+((levelBytes(im,level)+15) & ~15)
+  Next
+EndProcedure
+
+Procedure.i scene(s.i,at.i)
+  Protected images.i=num(at),ops.i=num(at+4),im.i=at+8,op.i=im+images*#IMAGE_WORDS*4,k.i,j.i,n.i,i.i,o.i,rc.i,strips.i,size.i
+  Protected Dim from.i[4], Dim back.i[4], Dim strip.i[16], Dim stripBytes.i[16]
+  Protected c.VkImageCopy,range.VkImageSubresourceRange,r.VkBufferImageCopy
+  gpuTop=0 : If vfpBegin()<>0 : ProcedureReturn vfpFail(100+s,0) : EndIf
+  For k=0 To images-1
+    i=im+k*#IMAGE_WORDS*4 : size=0 : For j=0 To num(i+24)-1 : size=size+((levelBytes(i,j)+15) & ~15) : Next
+    from[k]=place(size) : back[k]=place(size) : n=from[k]
+    For j=0 To num(i+24)-1 : fillNoise(gpuBase+n,num(i+36)+j,levelBytes(i,j)) : n=n+((levelBytes(i,j)+15) & ~15) : Next
+    rc=makeImage(k,i) : If rc : ProcedureReturn vfpFail(200+s,rc) : EndIf
+    whole(k,i,from[k],1)
+  Next
+  For o=0 To ops-1
+    j=op+o*#OP_WORDS*4 : i=im+num(j+4)*#IMAGE_WORDS*4 : between()
+    Select num(j)
+      Case 1
+        c\srcSubresource\aspectMask=aspectOf(i) : c\dstSubresource\aspectMask=aspectOf(im+num(j+8)*#IMAGE_WORDS*4) : c\srcSubresource\mipLevel=num(j+12) : c\dstSubresource\mipLevel=num(j+16)
+        c\srcOffset\x=num(j+20) : c\srcOffset\y=num(j+24) : c\dstOffset\x=num(j+32) : c\dstOffset\y=num(j+36) : c\extent\width=num(j+44) : c\extent\height=num(j+48) : c\extent\depth=1
+        c\srcSubresource\layerCount=num(j+52) : c\dstSubresource\layerCount=num(j+52) : c\srcSubresource\baseArrayLayer=num(j+28) : c\dstSubresource\baseArrayLayer=num(j+40) : c\srcOffset\z=0 : c\dstOffset\z=0
+        If num(j+56) : c\srcOffset\z=num(j+28) : c\srcSubresource\baseArrayLayer=0 : c\srcSubresource\layerCount=1 : c\extent\depth=num(j+52) : EndIf
+        If num(j+60) : c\dstOffset\z=num(j+40) : c\dstSubresource\baseArrayLayer=0 : c\dstSubresource\layerCount=1 : c\extent\depth=num(j+52) : EndIf
+        vkCmdCopyImage(vfpCmd,picture[num(j+4)],#VK_IMAGE_LAYOUT_GENERAL,picture[num(j+8)],#VK_IMAGE_LAYOUT_GENERAL,1,@c)
+      Case 2
+        range\aspectMask=aspectOf(i) : range\baseMipLevel=num(j+12) : range\levelCount=num(j+16) : range\baseArrayLayer=num(j+20) : range\layerCount=num(j+24)
+        If num(j+8) : vkCmdClearDepthStencilImage(vfpCmd,picture[num(j+4)],#VK_IMAGE_LAYOUT_GENERAL,j+32,1,@range) : Else : vkCmdClearColorImage(vfpCmd,picture[num(j+4)],#VK_IMAGE_LAYOUT_GENERAL,j+32,1,@range) : EndIf
+      Default
+        n=place(num(j+44)+num(j+52)) : r\bufferOffset=n+num(j+44) : r\bufferRowLength=num(j+36) : r\bufferImageHeight=num(j+40)
+        r\imageSubresource\aspectMask=aspectOf(i) : r\imageSubresource\mipLevel=num(j+8) : r\imageSubresource\baseArrayLayer=num(j+20) : r\imageSubresource\layerCount=num(j+32)
+        r\imageOffset\x=num(j+12) : r\imageOffset\y=num(j+16) : r\imageOffset\z=0 : r\imageExtent\width=num(j+24) : r\imageExtent\height=num(j+28) : r\imageExtent\depth=1
+        If num(j+56) : r\imageOffset\z=num(j+20) : r\imageSubresource\baseArrayLayer=0 : r\imageSubresource\layerCount=1 : r\imageExtent\depth=num(j+32) : EndIf
+        If num(j)=3
+          fillNoise(gpuBase+n+num(j+44),num(j+48),num(j+52)) : vkCmdCopyBufferToImage(vfpCmd,gpuBuffer,picture[num(j+4)],#VK_IMAGE_LAYOUT_GENERAL,1,@r)
+        Else
+          For k=0 To num(j+52)-1 : PokeA(gpuBase+n+num(j+44)+k,$AD) : Next : strip[strips]=n+num(j+44) : stripBytes[strips]=num(j+52) : strips=strips+1
+          vkCmdCopyImageToBuffer(vfpCmd,picture[num(j+4)],#VK_IMAGE_LAYOUT_GENERAL,gpuBuffer,1,@r)
+        EndIf
+    EndSelect
+  Next
+  between() : For k=0 To images-1 : whole(k,im+k*#IMAGE_WORDS*4,back[k],0) : Next
+  If gpuTop>#GPU_BYTES : ProcedureReturn vfpFail(300+s,gpuTop) : EndIf
+  If vfpFinish(400+s*4) : ProcedureReturn 1 : EndIf
+  For k=0 To images-1
+    ; The levels stand 16 bytes apart in the buffer, and a word apart in the report.
+    i=im+k*#IMAGE_WORDS*4 : n=back[k] : size=back[k]
+    For j=0 To num(i+24)-1
+      For o=0 To levelBytes(i,j)-1 : PokeA(gpuBase+size+o,PeekA(gpuBase+n+o)) : Next
+      size=size+levelBytes(i,j) : While size & 3 : PokeA(gpuBase+size,0) : size=size+1 : Wend
+      n=n+((levelBytes(i,j)+15) & ~15)
+    Next
+    vfpStore(s,k,0,0,0,gpuBase+back[k],size-back[k],0)
+    vkDestroyImage(vfpDev,picture[k],0) : vkFreeMemory(vfpDev,memory[k],0)
+  Next
+  For k=0 To strips-1
+    n=stripBytes[k] : While n & 3 : PokeA(gpuBase+strip[k]+n,0) : n=n+1 : Wend
+    If strip[k] & 3 : ProcedureReturn vfpFail(700+s,0) : EndIf
+    vfpStore(s,images+k,0,0,0,gpuBase+strip[k],n,0)
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Protected s.i,at.i=?kindScenes+4,rc.i
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  If vfpBuffer(#GPU_BYTES,#VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT,@gpuBuffer,@gpuBase)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
+  For s=0 To PeekL(?kindScenes)-1
+    vfpPut(8,s) : rc=scene(s,at) : If rc : Break : EndIf
+    at=at+8+num(at)*#IMAGE_WORDS*4+num(at+4)*#OP_WORDS*4
+  Next
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(12)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

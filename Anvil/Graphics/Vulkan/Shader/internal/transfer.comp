@@ -1,0 +1,47 @@
+#version 450
+// Copies between buffers and images, between images, and fills of images. Texels
+// are plain words here: SOURCE, TARGET and SHIFT are set when the driver makes a
+// pipeline of it, and an image is bound as a whole-number image of the same texel
+// size, or as words if its rows lie one after another.
+// tools/build_vulkan_internal_shaders.py turns this file into vk_internal_shaders.pbi.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const uint SOURCE = 0;   // 0 words, 1 an image, 2 the value
+layout(constant_id = 1) const uint TARGET = 0;   // 0 words, 1 an image
+layout(constant_id = 2) const uint SHIFT = 2;    // a texel has 1 << SHIFT bytes
+layout(binding = 0) writeonly uniform uimage2DArray targetImage;
+layout(binding = 1) uniform usampler2DArray sourceImage;
+layout(std430, binding = 2) readonly buffer Source { uint sourceWord[]; };
+layout(std430, binding = 3) buffer Target { uint targetWord[]; };
+layout(push_constant) uniform P {
+  uvec4 to, from, size;                          // texel, texel, layer
+  uvec4 toRows, fromRows;                        // first byte, bytes from row to row, from layer to layer
+  uvec4 value;
+} p;
+
+uint place(uvec4 rows, uvec3 i) { return rows.x + i.z * rows.z + i.y * rows.y + (i.x << SHIFT); }
+
+void main() {
+  uvec3 i = gl_GlobalInvocationID;
+  if (any(greaterThanEqual(i, p.size.xyz))) return;
+  uint mask = (1u << ((8u << SHIFT) & 31u)) - 1u;          // for texels smaller than a word
+  uvec4 v = p.value;
+  if (SOURCE == 0u) {
+    uint at = place(p.fromRows, i), w = at >> 2;
+    v.x = sourceWord[w];
+    if (SHIFT < 2u) v.x = (v.x >> ((at & 3u) * 8u)) & mask;
+    if (SHIFT > 2u) v.y = sourceWord[w + 1u];
+    if (SHIFT > 3u) { v.z = sourceWord[w + 2u]; v.w = sourceWord[w + 3u]; }
+  }
+  if (SOURCE == 1u) v = texelFetch(sourceImage, ivec3(p.from.xyz + i), 0);
+  if (TARGET == 1u) { imageStore(targetImage, ivec3(p.to.xyz + i), v); return; }
+  uint at = place(p.toRows, i), w = at >> 2, s = (at & 3u) * 8u;
+  if (SHIFT < 2u) {
+    // Neighbours share the word, so only this texel's bits may change.
+    atomicAnd(targetWord[w], ~(mask << s));
+    atomicOr(targetWord[w], (v.x & mask) << s);
+  } else {
+    targetWord[w] = v.x;
+    if (SHIFT > 2u) targetWord[w + 1u] = v.y;
+    if (SHIFT > 3u) { targetWord[w + 2u] = v.z; targetWord[w + 3u] = v.w; }
+  }
+}

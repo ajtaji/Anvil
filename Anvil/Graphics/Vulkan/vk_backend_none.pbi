@@ -36,10 +36,18 @@ Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   *job\error = "This device compiles no shaders of this kind."
   ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
 EndProcedure
-Procedure avkBackendProgramReady(base.i, bytes.i)
-EndProcedure
-Procedure.i avkBackendHostStorage(*bytes)
+Procedure.i avkBackendTextureRecord(at.i,*s.AnvilVkBackendSampledImage)
   ProcedureReturn 0
+EndProcedure
+Procedure avkBackendSamplerRecord(at.i,*s.AnvilVkBackendSampledImage)
+EndProcedure
+Procedure.i avkBackendFormatInfo(format.i,*info.AnvilVkFormatInfo)
+  ProcedureReturn 0
+EndProcedure
+Procedure.i avkBackendImageLayout(*shape.AnvilVkBackendImageShape,*levels)
+  ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+EndProcedure
+Procedure avkBackendProgramReady(base.i, bytes.i)
 EndProcedure
 Procedure.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
   ProcedureReturn -1

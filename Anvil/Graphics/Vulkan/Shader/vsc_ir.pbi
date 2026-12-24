@@ -161,7 +161,8 @@ Procedure.i vscIrBegin()
   ; Half for instructions, an eighth for operands; the rest for later passes.
   vscInsMax=left/2/SizeOf(VscIns) : vscIns=vscTake(vscInsMax*SizeOf(VscIns))
   vscPoolMax=left/8/4 : vscPool=vscTake(vscPoolMax*4) : If vscErr<>0 : ProcedureReturn 0 : EndIf
-  *z=vscIns : *z\op=0 : *z\n=0 : *z\imm=0
+  ; Instruction 0 stands for none and must name nothing, whatever the memory held.
+  *z=vscIns : *z\op=0 : *z\n=0 : *z\o=0 : *z\imm=0 : *z\p=0 : *z\q=0 : *z\blk=0 : *z\nxt=0 : *z\prv=0 : *z\aux=0
   vscInsCount=1 : vscBlkCount=1 : vscPoolTop=1 : vscCur=0 : vscSlotCount=0
   ProcedureReturn Bool(vscErr=0)
 EndProcedure

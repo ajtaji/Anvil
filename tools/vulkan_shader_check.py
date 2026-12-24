@@ -18,6 +18,7 @@ import sys
 import tempfile
 from pmf_compiler import resolve_compiler
 import spirv_reference as R
+import vulkan_image_model as G
 from vulkan_shader_cases import CASES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +72,8 @@ EndProcedure
 Procedure.i Main(table.i,source.i,context.i)
  Protected k.i,t.i
  If AnvilVscBind((@arena[0]+15)&~15,16777200)=0 : ProcedureReturn 1 : EndIf
+ ; The compiler may not count on what its memory holds.
+ For k=0 To 2097151 : arena[k]=$5A5B5C5D5E5F6061 : Next
  For k=0 To caseCount-1
   vscSpecMap=@words[caseSpec[k]] : vscSpecCount=caseSpecCount[k] : vscSpecData=vscSpecMap+vscSpecCount*16 : vscSpecBytes=vscSpecCount*4
   t=HwMicros()
@@ -86,8 +89,8 @@ OPS = {v: k for k, v in dict(
     CLZ=24, INEG=25, UMUL24=26, FADD=30, FSUB=31, FMUL=32, FMIN=33, FMAX=34, FNEG=35, FABS=36, FRCP=37, FRSQ=38, FEXP2=39, FLOG2=40, FSINPI=41, FFLOOR=42, FCEIL=43,
     FTRUNC=44, FROUND=45, FDX=46, FDY=47, F2I=50, F2U=51, I2F=52, U2F=53, PACKH=54, UNPKL=55, UNPKH=56, FEQ=60, FNE=61, FLT=62, FGE=63, IEQ=64, INE=65, ILT=66,
     IGE=67, ULT=68, UGE=69, SEL=70, UNIF=80, LOAD=90, RES=91, STORE=92, ATOM=93, BARRIER=94, MEMWAIT=95, INPUT=100, BUILTIN=101, OUTPUT=102, OUTBUILTIN=103,
-    KILL=104).items()}
-UNIFORM = {1: 'const', 2: 'push', 3: 'address', 4: 'at', 5: 'end', 17: 'outside', 6: 'size', 7: 'shared', 8: 'pushes', 9: 'groups', 14: 'scratch'}
+    KILL=104, TEX=110, IMGLD=111, IMGST=112, IMGATOM=113).items()}
+UNIFORM = {1: 'const', 2: 'push', 3: 'address', 4: 'at', 5: 'end', 17: 'outside', 6: 'size', 7: 'shared', 8: 'pushes', 9: 'groups', 14: 'scratch', 11: 'texture', 12: 'sampler', 13: 'extent'}
 f32, bits, u32, signed, F, C, S = R.f32, R.bits, R.u32, R.signed, R.F, R.C, R.S
 all_ones = lambda v: 0xFFFFFFFF if v else 0
 PURE = dict(IADD=lambda a, b: u32(a + b), ISUB=lambda a, b: u32(a - b), IMUL=lambda a, b: u32(a * b), AND=lambda a, b: a & b, OR=lambda a, b: a | b, XOR=lambda a, b: a ^ b,
@@ -112,8 +115,11 @@ class Memory:
     def __init__(self, resources, buffers, push, shared, groups, instances):
         self.ram, self.scratch = bytearray(4096), 0
         self.where, self.push, self.groups, self.resources = {}, push, groups, resources
+        self.handles = {}                                     # state addresses: what stands behind them
         for key, b in buffers.items():
             for e, part in enumerate(b if isinstance(b, list) else [b]):
+                if isinstance(part, tuple):
+                    at = 0x40000000 + 64 * len(self.handles); self.handles[at] = part; self.where[key, e] = (at, part[0]); continue
                 self.where[key, e] = (self.place(part), len(part))
         self.pushes = self.place(push + bytes(256))
         self.shared = self.place(bytes(shared * instances))
@@ -125,6 +131,8 @@ class Memory:
     def back(self, buffers):
         for key, b in buffers.items():
             for e, part in enumerate(b if isinstance(b, list) else [b]):
+                if isinstance(part, tuple):
+                    continue
                 at, n = self.where[key, e]; part[:] = self.ram[at:at + n]
                 assert not any(self.ram[at + n:at + n + 64]), 'the shader wrote behind buffer %s' % (key,)
 
@@ -145,6 +153,12 @@ class Memory:
         r = self.resources[p & 0xFFFF]; at, size = self.where[(r[2], r[3]), p >> 16]; q = u32(q)
         if name == 'address':
             return at
+        if name == 'texture':
+            return at | q & 15
+        if name == 'sampler':
+            return at + 32 | q & 7
+        if name == 'extent':
+            return (size.w, size.h, size.d, size.layers, size.levels, size.samples)[q]
         if name == 'size':
             return size
         inside = size & ~3
@@ -153,6 +167,16 @@ class Memory:
         if name == 'end':
             return inside
         return u32((LOST if q else 0) - at)
+
+
+    def lookup(self, p0, p1, p2, code, args, active):
+        """One lane's image instruction: args in the order of the register codes."""
+        img, smp = self.handles[p0 & ~31]; smp = self.handles[p1 & ~63][1] if p1 >> 3 else None; regs, data = {}, []
+        for j, x in enumerate(args):
+            c = code >> 4 * j & 15
+            if c == G.D: data.append(x)
+            else: regs[c] = x
+        return G.lookup(img, smp, p0 & 15, p1, p2, regs, data, active)
 
 
 class Program:
@@ -205,6 +229,9 @@ class Program:
                 elif op == 'ATOM':
                     at = u32(v[a[0]] + v[a[1]]); v[i] = old = struct.unpack_from('<I', m.ram, at)[0]
                     struct.pack_into('<I', m.ram, at, (v[a[2]] if old == v[a[3]] else old) if imm == 4 else ATOMS[imm](old, v[a[2]]))
+                elif op in ('TEX', 'IMGLD', 'IMGST', 'IMGATOM'):
+                    p2 = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 10}[imm] << 20 if op == 'IMGATOM' else imm
+                    p0 = v[a[0]] & ~15 | (1 << p) - 1; v[i] = m.lookup(p0, v[a[1]], p2, q & 0xFFFFFFFF, [v[x] for x in a[3:]], not a[2] or v[a[2]] != 0)
                 elif op == 'BARRIER':
                     yield
                 elif op not in ('PHI', 'MEMWAIT'):
@@ -231,6 +258,8 @@ def buffers(name, seed):
         b[c['uniform']] = small(128)
     if 'extra' in c:
         b[c['extra']] = bytearray(b[0, 0]) if c.get('same') else w(160)
+    for key, make in c.get('images', {}).items():
+        x = make(r); b[key] = x
     if 'array' in c:
         s, k, count = c['array']; b[s, k] = [w(64) for _ in range(count)]
     return b, bytes(small(c.get('push', 0) // 4))
@@ -239,6 +268,11 @@ def buffers(name, seed):
 def compare(name, want, got):
     c = CASES[name]; bad = []
     for key in want:
+        if isinstance(want[key], tuple) or isinstance(want[key], list) and isinstance(want[key][0], tuple):
+            for e, (a, b) in enumerate(zip(*(x if isinstance(x, list) else [x] for x in (want[key], got[key])))):
+                if a[0] is not None:
+                    bad += [(key, e, level, k, x, y) for level, (p, q) in enumerate(zip(a[0].data, b[0].data)) for k, (x, y) in enumerate(zip(p, q)) if x != y]
+            continue
         if key == c.get('loose'):
             continue
         parts = zip(want[key], got[key]) if isinstance(want[key], list) else [(want[key], got[key])]

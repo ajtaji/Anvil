@@ -3,40 +3,6 @@
 ; holds. The compiler is in Shader/; the backend launches what it produced.
 ; SPDX-License-Identifier: MIT
 
-; ----------------------------------------------------------------------
-;  HOST STORAGE for shader words and uniform recipes, in one piece of memory
-;  the backend gives. Freeing closes the gap, so a block has a number and its
-;  address holds only until the next free.
-; ----------------------------------------------------------------------
-#ANVIL_VK_MAX_HOST_BLOCKS = 256
-Global Dim avkHostAt.i[#ANVIL_VK_MAX_HOST_BLOCKS + 1]
-Global Dim avkHostBytes.i[#ANVIL_VK_MAX_HOST_BLOCKS + 1]
-Global avkHostBase.i, avkHostSize.i, avkHostUsed.i
-
-Procedure.i avkHostAlloc(bytes.i)
-  Define b.i = 1
-  If avkHostBase = 0 : avkHostBase = avkBackendHostStorage(@avkHostSize) : EndIf
-  bytes = (bytes + 7) & ~7
-  If bytes < 8 Or avkHostBase = 0 Or bytes > avkHostSize - avkHostUsed : ProcedureReturn 0 : EndIf
-  While b <= #ANVIL_VK_MAX_HOST_BLOCKS And avkHostBytes[b] <> 0 : b = b + 1 : Wend
-  If b > #ANVIL_VK_MAX_HOST_BLOCKS : ProcedureReturn 0 : EndIf
-  avkHostAt[b] = avkHostUsed : avkHostBytes[b] = bytes : avkHostUsed = avkHostUsed + bytes
-  ProcedureReturn b
-EndProcedure
-Procedure avkHostFree(b.i)
-  Define at.i, bytes.i, k.i
-  If b < 1 Or b > #ANVIL_VK_MAX_HOST_BLOCKS Or avkHostBytes[b] = 0 : ProcedureReturn : EndIf
-  at = avkHostBase + avkHostAt[b] : bytes = avkHostBytes[b]
-  avkHostUsed = avkHostUsed - bytes : avkHostBytes[b] = 0
-  For k = at To avkHostBase + avkHostUsed - 8 Step 8 : PokeQ(k, PeekQ(k + bytes)) : Next
-  For k = 1 To #ANVIL_VK_MAX_HOST_BLOCKS
-    If avkHostBytes[k] And avkHostAt[k] > avkHostAt[b] : avkHostAt[k] = avkHostAt[k] - bytes : EndIf
-  Next
-EndProcedure
-Procedure.i avkHostAddress(b.i)
-  ProcedureReturn avkHostBase + avkHostAt[b]
-EndProcedure
-
 ; A bit for every execution model the module has an entry point for, -1 when the
 ; words are not a SPIR-V module.
 Procedure.i avkSpirvModels(*code, bytes.i)
@@ -70,9 +36,10 @@ Structure AnvilVkComputeProgram Align #PB_Structure_AlignC
   sharedBytes.i
   threadBytes.i                        ; memory for values without a register, all threads
   sets.i                               ; a bit per set it reads
+  records.i                            ; texture and sampler records it needs
 EndStructure
 Structure AnvilVkProgramResource Align #PB_Structure_AlignC
-  set.l : binding.l : count.l : spare.l
+  set.l : binding.l : count.l : kind.l
 EndStructure
 Global Dim avkPipeProgram.AnvilVkComputeProgram[#ANVIL_VK_MAX_PIPELINES + 1]
 
@@ -80,28 +47,38 @@ Procedure avkProgramRelease(p.i)
   avkHostFree(avkPipeProgram[p]\store) : avkPipeProgram[p]\store = 0
 EndProcedure
 
+; May a descriptor of type stand behind a resource of kind?
+Procedure.i avkKindTakes(kind.i, type.i)
+  Select kind
+    Case #VSC_RES_UNIFORM : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER Or type = #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
+    Case #VSC_RES_STORAGE : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER Or type = #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+    Case #VSC_RES_COMBINED : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    Case #VSC_RES_IMAGE : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE Or type = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    Case #VSC_RES_SAMPLER : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_SAMPLER Or type = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    Case #VSC_RES_STORAGEIMAGE : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+    Case #VSC_RES_UNIFORMTEXEL : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
+    Case #VSC_RES_STORAGETEXEL : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER)
+    Case #VSC_RES_INPUTATTACHMENT : ProcedureReturn Bool(type = #VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
 ; Is the binding what the shader declares it to be?
-Procedure.i avkProgramBinding(lay.i, *r.VscRes)
-  Define token.i, count.i, *b.AvkSchemaBinding
+Procedure.i avkProgramBinding(lay.i, *r.VscRes, stage.i)
+  Define s.i, *b.AvkSchemaBinding
   If *r\set < 0 Or *r\set >= avkLaySetCount[lay] : ProcedureReturn 0 : EndIf
-  token = avkLaySchema[lay * #ANVIL_VK_MAX_BOUND_SETS + *r\set]
-  If *r\kind = #VSC_RES_UNIFORM
-    count = avkSchemaHas(token, *r\binding, #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, #VK_SHADER_STAGE_COMPUTE_BIT) | avkSchemaHas(token, *r\binding, #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, #VK_SHADER_STAGE_COMPUTE_BIT)
-  ElseIf *r\kind = #VSC_RES_STORAGE
-    count = avkSchemaHas(token, *r\binding, #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, #VK_SHADER_STAGE_COMPUTE_BIT) | avkSchemaHas(token, *r\binding, #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, #VK_SHADER_STAGE_COMPUTE_BIT)
-  EndIf
-  If count = 0 : ProcedureReturn 0 : EndIf
-  *b = avkSchemaFind(avkSchemaSlot(token), *r\binding)
-  ProcedureReturn Bool(*r\count <= *b\count)
+  s = avkSchemaSlot(avkLaySchema[lay * #ANVIL_VK_MAX_BOUND_SETS + *r\set])
+  If s = 0 : ProcedureReturn 0 : EndIf
+  *b = avkSchemaFind(s, *r\binding) : If *b = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool((*b\stages & stage) <> 0 And *r\count <= *b\count And avkKindTakes(*r\kind, *b\type))
 EndProcedure
 
-; Keep what the compiler made for pipeline p. The recipe is checked against the
-; layout here, so a launch has nothing left to refuse but the descriptors.
-Procedure.i avkProgramKeep(p.i, lay.i, *job.AnvilVkBackendProgram)
-  Define k.i, at.i, words.i = *job\recipeWords, resources.i = *job\resourceCount, pushBytes.i
-  Define *u.VscUniform, *r.VscRes, *to.AnvilVkProgramResource, *prog.AnvilVkComputeProgram = @avkPipeProgram[p]
-  pushBytes = avkLayPushBytesOf(lay, #VK_SHADER_STAGE_COMPUTE_BIT)
-  *prog\sets = 0
+; Keep what the compiler made in *prog. The recipe is checked against the
+; layout here (none, -1, for the driver's own shaders), so a launch has nothing left to refuse but the descriptors.
+Procedure.i avkProgramKeep(*prog.AnvilVkComputeProgram, lay.i, *job.AnvilVkBackendProgram)
+  Define k.i, j.i, at.i, words.i = *job\recipeWords, resources.i = *job\resourceCount, pushBytes.i
+  Define *u.VscUniform, *v.VscUniform, *r.VscRes, *to.AnvilVkProgramResource
+  pushBytes = #ANVIL_VK_PUSH_WORDS * 4 : If lay >= 0 : pushBytes = avkLayPushBytesOf(lay, #VK_SHADER_STAGE_COMPUTE_BIT) : EndIf
+  *prog\sets = 0 : *prog\records = 0
   For k = 0 To words - 1
     *u = *job\recipe + k * SizeOf(VscUniform)
     Select *u\kind
@@ -109,15 +86,23 @@ Procedure.i avkProgramKeep(p.i, lay.i, *job.AnvilVkBackendProgram)
         If pushBytes = 0 Or (*u\kind = #VSC_U_PUSH And *u\p + 4 > pushBytes)
           ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The compute shader reads push constants outside the ranges the pipeline layout has for its stage.")
         EndIf
-      Case #VSC_U_BUFADDR, #VSC_U_BUFAT, #VSC_U_BUFEND, #VSC_U_BUFSIZE, #VSC_U_BUFOUT
+      Case #VSC_U_BUFADDR, #VSC_U_BUFAT, #VSC_U_BUFEND, #VSC_U_BUFSIZE, #VSC_U_BUFOUT, #VSC_U_TEX0, #VSC_U_TEX1, #VSC_U_TEXSIZE
         *r = *job\resources + (*u\p & $FFFF) * SizeOf(VscRes)
-        If avkProgramBinding(lay, *r) = 0
-          ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The compute shader reads a buffer the pipeline layout does not have at that set and binding, or not for the compute stage.")
+        If lay >= 0 And avkProgramBinding(lay, *r, #VK_SHADER_STAGE_COMPUTE_BIT) = 0
+          ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "The compute shader reads a resource the pipeline layout does not have at that set and binding, or not of that type or for the compute stage.")
         EndIf
         *prog\sets = *prog\sets | (1 << *r\set)
+        If *u\kind = #VSC_U_TEX0 Or *u\kind = #VSC_U_TEX1
+          ; Lookups of one texture share its record: the number stands above q's flags.
+          For j = 0 To k - 1
+            *v = *job\recipe + j * SizeOf(VscUniform)
+            If *v\kind = *u\kind And *v\p = *u\p And (*v\q & 16) = (*u\q & 16) : Break : EndIf
+          Next
+          If j < k : *u\q = (*u\q & 255) | (*v\q & ~255) : Else : *u\q = (*u\q & 255) | (*prog\records << 8) : *prog\records = *prog\records + 1 : EndIf
+        EndIf
       Case #VSC_U_CONST, #VSC_U_SHARED, #VSC_U_NUMGROUPS, #VSC_U_BASEGROUP, #VSC_U_SCRATCH
       Default
-        ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The compute shader reads an image or a sampler, which this driver's compute stage does not have yet.")
+        ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "The compute shader needs something at its start that a compute shader does not get.")
     EndSelect
   Next
   *prog\store = avkHostAlloc(words * SizeOf(VscUniform) + resources * SizeOf(AnvilVkProgramResource) + 8)
@@ -126,7 +111,7 @@ Procedure.i avkProgramKeep(p.i, lay.i, *job.AnvilVkBackendProgram)
   avkCopyRecordedData(at, *job\recipe, words * SizeOf(VscUniform))
   For k = 0 To resources - 1
     *r = *job\resources + k * SizeOf(VscRes) : *to = at + words * SizeOf(VscUniform) + k * SizeOf(AnvilVkProgramResource)
-    *to\set = *r\set : *to\binding = *r\binding : *to\count = *r\count
+    *to\set = *r\set : *to\binding = *r\binding : *to\count = *r\count : *to\kind = *r\kind
   Next
   *prog\words = words : *prog\resources = resources : *prog\codeBytes = *job\programBytes
   *prog\invocations = *job\invocations : *prog\groupsTogether = *job\groupsTogether : *prog\slots = *job\slots
@@ -183,7 +168,7 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   mem = avkInternalAlloc(job\programBytes)
   If mem = 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
-  rc = avkProgramKeep(s, lay, @job)
+  rc = avkProgramKeep(@avkPipeProgram[s], lay, @job)
   If rc <> #VK_SUCCESS : avkInternalFree(mem) : ProcedureReturn rc : EndIf
   avkPipeCodeMem[s] = mem : avkPipeCodeBase[s] = avkInternalBase(mem) : avkPipeCodeBytes[s] = job\programBytes
   avkCopyRecordedData(avkPipeCodeBase[s], job\program, job\programBytes)
@@ -246,18 +231,18 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ; Memory of one launch: the uniform words, the push constants for computed
 ; indices, a page of zeros and one for lost writes, then workgroup and register
-; memory.
+; memory, then the records of its textures and samplers.
 #ANVIL_VK_DISPATCH_PAGE = 256
 
 Procedure.i avkDispatchBytes(*prog.AnvilVkComputeProgram)
-  ProcedureReturn ((*prog\words * 4 + 255) & ~255) + 3 * #ANVIL_VK_DISPATCH_PAGE + ((*prog\sharedBytes * *prog\slots + 255) & ~255) + *prog\threadBytes
+  ProcedureReturn ((*prog\words * 4 + 255) & ~255) + 3 * #ANVIL_VK_DISPATCH_PAGE + ((*prog\sharedBytes * *prog\slots + 255) & ~255) + *prog\threadBytes + *prog\records * 32
 EndProcedure
 
 ; Everything a recorded dispatch names must still be there. Answers how much
 ; memory its launch takes.
 Procedure.i avkDispatchCheck(d.i, op.i, *bytes)
   Define *rec.AnvilVkRecordedCompute = @avkDispatch[op], *prog.AnvilVkComputeProgram, *r.AnvilVkProgramResource
-  Define p.i = avkPipeSlot(*rec\pipeline), n.i, k.i, e.i, idx.i
+  Define p.i = avkPipeSlot(*rec\pipeline), n.i, k.i, e.i, idx.i, live.i, image.AnvilVkBackendSampledImage
   If p = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded dispatch names a compute pipeline that is no longer live.") : EndIf
   If avkPipeDev[p] <> d Or avkPipeKind[p] <> 1 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded dispatch names a pipeline this device cannot run.") : EndIf
   *prog = @avkPipeProgram[p]
@@ -274,9 +259,14 @@ Procedure.i avkDispatchCheck(d.i, op.i, *bytes)
     For e = 0 To *r\count - 1
       idx = avkDescAt(*rec\sets[*r\set], *r\binding, e)
       If idx = 0 : Break : EndIf                         ; declared, but not used by this entry point
-      If avkDescBufferLive(avkDescBuf[idx]) = 0
-        ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A dispatch reads a descriptor whose buffer was never written to it, or is gone.")
-      EndIf
+      Select *r\kind
+        Case #VSC_RES_UNIFORM, #VSC_RES_STORAGE : live = avkDescBufferLive(avkDescBuf[idx])
+        Case #VSC_RES_SAMPLER : live = Bool(avkDescSamplerDevice(avkDescSampler[idx]) = d)
+        Case #VSC_RES_UNIFORMTEXEL : live = Bool(avkResolveTexelView(avkDescView[idx], d, #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) > 0)
+        Case #VSC_RES_STORAGETEXEL : live = Bool(avkResolveTexelView(avkDescView[idx], d, #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) > 0)
+        Default : live = avkDescImageSnapshot(idx, d, @image, 0, #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED, 0)
+      EndSelect
+      If live = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A dispatch reads a descriptor that was never written, or whose buffer, image or sampler is gone.") : EndIf
     Next
   Next
   If *rec\indirect And avkTransferBufferResolve(*rec\indirect, d, #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, *rec\indirectOffset, SizeOf(VkDispatchIndirectCommand), 0) = 0
@@ -289,6 +279,7 @@ EndProcedure
 Procedure avkComputeFlightRefs(c.i, delta.i)
   Define op.i = avkCbOpHead[c], p.i, n.i, *rec.AnvilVkRecordedCompute
   While op
+    If avkOpKind[op] = #ANVIL_VK_OP_IMAGE_WORK : avkWorkRefs(op, delta) : EndIf
     If avkOpKind[op] = #ANVIL_VK_OP_DISPATCH
       *rec = @avkDispatch[op] : p = avkPipeSlot(*rec\pipeline)
       If p : avkPipeInFlight[p] = avkPipeInFlight[p] + delta : EndIf
@@ -301,53 +292,87 @@ Procedure avkComputeFlightRefs(c.i, delta.i)
   Wend
 EndProcedure
 
-; The buffer a recipe word is about. One buffer usually has several words in a
-; row, so the last answer is kept.
-Global avkRunWhich.i, avkRunBase.i, avkRunBytes.i, avkRunRanges.i
+; Memory the program may read or write, so that it is seen in and out of caches.
+Global avkRunRanges.i
 Global Dim avkRunRange.i[128]
-Procedure avkRunBuffer(*rec.AnvilVkRecordedCompute, resources.i, which.i)
-  Define *r.AnvilVkProgramResource = resources + (which & $FFFF) * SizeOf(AnvilVkProgramResource), k.i
-  avkRunWhich = which : avkRunBase = 0 : avkRunBytes = 0
-  If avkDescBufferSpan(*rec\sets[*r\set], *r\binding, which >> 16, @*rec\dynamic[*r\set * #ANVIL_VK_MAX_DYNAMIC], @avkRunBase, @avkRunBytes) = 0 : ProcedureReturn : EndIf
+Procedure avkRunSpan(base.i, bytes.i)
+  Define k.i
   For k = 0 To avkRunRanges - 1
-    If avkRunRange[k * 2] = avkRunBase And avkRunRange[k * 2 + 1] = avkRunBytes : ProcedureReturn : EndIf
+    If avkRunRange[k * 2] = base And avkRunRange[k * 2 + 1] = bytes : ProcedureReturn : EndIf
   Next
   If avkRunRanges < 64
-    avkRunRange[avkRunRanges * 2] = avkRunBase : avkRunRange[avkRunRanges * 2 + 1] = avkRunBytes : avkRunRanges = avkRunRanges + 1
+    avkRunRange[avkRunRanges * 2] = base : avkRunRange[avkRunRanges * 2 + 1] = bytes : avkRunRanges = avkRunRanges + 1
   Else
-    avkRunRange[0] = avkHeapBase : avkRunRange[1] = avkHeapBytes        ; many buffers: all of the heap
+    avkRunRange[0] = avkHeapBase : avkRunRange[1] = avkHeapBytes        ; many: all of the heap
   EndIf
 EndProcedure
+; What a recipe word is about. One resource usually has several words in a row,
+; so the last answer is kept: a buffer's place, or an image with its sampler.
+Global avkRunWhich.i, avkRunBase.i, avkRunBytes.i
+Global avkRunImage.AnvilVkBackendSampledImage
+; Or, for the driver's own shaders, what they are given instead of descriptors.
+Structure AnvilVkOwnBinding Align #PB_Structure_AlignC
+  base.i : bytes.i
+  image.AnvilVkBackendSampledImage
+EndStructure
+Global avkRunOwn.i
+Procedure avkRunBuffer(*rec.AnvilVkRecordedCompute, resources.i, which.i)
+  Define *r.AnvilVkProgramResource = resources + (which & $FFFF) * SizeOf(AnvilVkProgramResource)
+  Define *own.AnvilVkOwnBinding = avkRunOwn + *r\binding * SizeOf(AnvilVkOwnBinding)
+  avkRunWhich = which : avkRunBase = 0 : avkRunBytes = 0
+  If avkRunOwn : avkRunBase = *own\base : avkRunBytes = *own\bytes : avkRunSpan(avkRunBase, avkRunBytes) : ProcedureReturn : EndIf
+  If avkDescBufferSpan(*rec\sets[*r\set], *r\binding, which >> 16, @*rec\dynamic[*r\set * #ANVIL_VK_MAX_DYNAMIC], @avkRunBase, @avkRunBytes) : avkRunSpan(avkRunBase, avkRunBytes) : EndIf
+EndProcedure
+Procedure avkRunTexture(*rec.AnvilVkRecordedCompute, resources.i, which.i, d.i)
+  Define *r.AnvilVkProgramResource = resources + (which & $FFFF) * SizeOf(AnvilVkProgramResource), idx.i, *own.AnvilVkOwnBinding = avkRunOwn + *r\binding * SizeOf(AnvilVkOwnBinding)
+  avkRunWhich = which
+  If avkRunOwn : avkCopyRecordedData(@avkRunImage, @*own\image, SizeOf(AnvilVkBackendSampledImage)) : avkRunSpan(avkRunImage\cacheBase, avkRunImage\cacheBytes) : ProcedureReturn : EndIf
+  idx = avkDescAt(*rec\sets[*r\set], *r\binding, which >> 16)
+  Select *r\kind
+    Case #VSC_RES_UNIFORMTEXEL, #VSC_RES_STORAGETEXEL : avkTexelBufferSnapshot(avkDescView[idx], d, @avkRunImage, 0)
+    Case #VSC_RES_SAMPLER : avkDescSamplerState(avkDescSampler[idx], @avkRunImage) : ProcedureReturn
+    Default : avkDescImageSnapshot(idx, d, @avkRunImage, 0, #ANVIL_VK_SAMPLE_LAYOUT_DEFERRED, 0)
+  EndSelect
+  avkRunSpan(avkRunImage\cacheBase, avkRunImage\cacheBytes)
+EndProcedure
+; A part of the image in hand: width, height, depth, layers, levels or samples.
+Procedure.i avkRunExtent(part.i)
+  Define n.i = 1
+  Select part
+    Case 0
+      If avkRunImage\texels : ProcedureReturn avkRunImage\texels : EndIf
+      n = avkRunImage\width >> avkRunImage\baseMip : If avkRunImage\samples = 4 : n = n >> 1 : EndIf
+    Case 1 : n = avkRunImage\height >> avkRunImage\baseMip : If avkRunImage\samples = 4 : n = n >> 1 : EndIf
+    Case 2 : n = avkRunImage\depth >> avkRunImage\baseMip
+    Case 3 : n = avkRunImage\layers : If avkRunImage\cube : n = n / 6 : EndIf
+    Case 5 : n = avkRunImage\samples
+    Case 4 : n = avkRunImage\maxMip - avkRunImage\baseMip + 1
+  EndSelect
+  If n < 1 : n = 1 : EndIf
+  ProcedureReturn n
+EndProcedure
 
-Procedure.i avkFlightDispatch(d.i, op.i)
-  Define *rec.AnvilVkRecordedCompute = @avkDispatch[op], *prog.AnvilVkComputeProgram, *u.VscUniform, job.AnvilVkBackendDispatch
-  Define p.i = avkPipeSlot(*rec\pipeline), at.i, push.i, zero.i, lost.i, groupMemory.i, threads.i, recipe.i, resources.i, k.i, v.i, n.i, args.i
-  Define Dim groups.i[3]
-  *prog = @avkPipeProgram[p]
-  For k = 0 To 2 : groups[k] = *rec\groups[k] : Next
-  If *rec\indirect
-    ; What a command before this one wrote, so it is read only now.
-    avkTransferBufferResolve(*rec\indirect, d, #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, *rec\indirectOffset, SizeOf(VkDispatchIndirectCommand), @args)
-    For k = 0 To 2 : groups[k] = PeekL(args + k * 4) & $FFFFFFFF : Next
-    If groups[0] = 0 Or groups[1] = 0 Or groups[2] = 0 : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
-    If groups[0] > #ANVIL_VK_MAX_WORKGROUPS Or groups[1] > #ANVIL_VK_MAX_WORKGROUPS Or groups[2] > #ANVIL_VK_MAX_WORKGROUPS
-      avkFlightComplete(0)
-      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "An indirect dispatch asked for more workgroups than maxComputeWorkGroupCount.")
-    EndIf
-  EndIf
+; Fill in the recipe and run a program: with the descriptors, dynamic offsets of
+; *rec, or with the bindings at *own. *pushed are 32 words, *groups three numbers.
+Procedure.i avkLaunch(d.i, *prog.AnvilVkComputeProgram, codeBase.i, *rec.AnvilVkRecordedCompute, *own, *pushed, *groups)
+  Define *u.VscUniform, job.AnvilVkBackendDispatch, at.i, push.i, zero.i, lost.i, groupMemory.i, threads.i, records.i, made.i, recipe.i, resources.i, k.i, v.i
   at = avkInternalBase(avkFlightComputeScratch)
   push = at + ((*prog\words * 4 + 255) & ~255) : zero = push + #ANVIL_VK_DISPATCH_PAGE : lost = zero + #ANVIL_VK_DISPATCH_PAGE
   groupMemory = lost + #ANVIL_VK_DISPATCH_PAGE : threads = groupMemory + ((*prog\sharedBytes * *prog\slots + 255) & ~255)
-  For k = 0 To #ANVIL_VK_PUSH_WORDS - 1 : PokeL(push + k * 4, *rec\push[k]) : Next
+  records = threads + *prog\threadBytes
+  For k = 0 To #ANVIL_VK_PUSH_WORDS - 1 : PokeL(push + k * 4, PeekL(*pushed + k * 4)) : Next
   For k = #ANVIL_VK_PUSH_WORDS * 4 To 3 * #ANVIL_VK_DISPATCH_PAGE - 8 Step 8 : PokeQ(push + k, 0) : Next
   recipe = avkHostAddress(*prog\store) : resources = recipe + *prog\words * SizeOf(VscUniform)
-  avkRunWhich = -1 : avkRunRanges = 0
+  avkRunWhich = -1 : avkRunRanges = 0 : avkRunOwn = *own
   For k = 0 To *prog\words - 1
     *u = recipe + k * SizeOf(VscUniform)
-    If ((*u\kind >= #VSC_U_BUFADDR And *u\kind <= #VSC_U_BUFSIZE) Or *u\kind = #VSC_U_BUFOUT) And *u\p <> avkRunWhich : avkRunBuffer(*rec, resources, *u\p) : EndIf
+    If *u\p <> avkRunWhich
+      If (*u\kind >= #VSC_U_BUFADDR And *u\kind <= #VSC_U_BUFSIZE) Or *u\kind = #VSC_U_BUFOUT : avkRunBuffer(*rec, resources, *u\p)
+      ElseIf *u\kind >= #VSC_U_TEX0 And *u\kind <= #VSC_U_TEXSIZE : avkRunTexture(*rec, resources, *u\p, d) : EndIf
+    EndIf
     Select *u\kind
       Case #VSC_U_CONST : v = *u\p
-      Case #VSC_U_PUSH : v = *rec\push[*u\p >> 2]
+      Case #VSC_U_PUSH : v = PeekL(*pushed + *u\p)
       Case #VSC_U_BUFADDR : v = avkRunBase
       Case #VSC_U_BUFAT
         v = avkRunBase + (*u\q & $FFFFFF)
@@ -357,16 +382,30 @@ Procedure.i avkFlightDispatch(d.i, op.i)
       Case #VSC_U_BUFOUT : v = zero - avkRunBase : If *u\q : v = lost - avkRunBase : EndIf
       Case #VSC_U_SHARED : v = groupMemory
       Case #VSC_U_PUSHADDR : v = push
-      Case #VSC_U_NUMGROUPS : v = groups[*u\p]
+      Case #VSC_U_NUMGROUPS : v = PeekI(*groups + *u\p * 8)
       Case #VSC_U_BASEGROUP : v = 0
       Case #VSC_U_SCRATCH : v = threads
+      Case #VSC_U_TEX0
+        v = records + (*u\q >> 8) * 32
+        If *u\q >> 8 = made
+          made = made + 1 : avkRunImage\asStorage = Bool(*u\q & 16)
+          If avkBackendTextureRecord(v, @avkRunImage) = 0
+            avkFlightComplete(0) : ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "A dispatch samples an image of a format the texture unit cannot read.")
+          EndIf
+        EndIf
+        v = v | (*u\q & 15)
+      Case #VSC_U_TEX1
+        v = records + (*u\q >> 8) * 32
+        If *u\q >> 8 = made : made = made + 1 : avkBackendSamplerRecord(v, @avkRunImage) : EndIf
+        v = v | (*u\q & 7) : If avkRunImage\unnormalized : v = v | 2 : EndIf
+      Case #VSC_U_TEXSIZE : v = avkRunExtent(*u\q)
     EndSelect
     PokeL(at + k * 4, v)
   Next
-  job\codeBase = avkPipeCodeBase[p] : job\codeBytes = *prog\codeBytes
+  job\codeBase = codeBase : job\codeBytes = *prog\codeBytes
   job\uniformBase = at : job\uniformBytes = *prog\words * 4
-  job\memoryBase = push : job\memoryBytes = threads + *prog\threadBytes - push
-  job\groupsX = groups[0] : job\groupsY = groups[1] : job\groupsZ = groups[2]
+  job\memoryBase = push : job\memoryBytes = records + *prog\records * 32 - push
+  job\groupsX = PeekI(*groups) : job\groupsY = PeekI(*groups + 8) : job\groupsZ = PeekI(*groups + 16)
   job\invocations = *prog\invocations : job\groupsTogether = *prog\groupsTogether : job\slots = *prog\slots
   job\ranges = @avkRunRange[0] : job\rangeCount = avkRunRanges : job\timeoutUs = 10000000
   If avkBackendSubmitDispatch(@job) <> #ANVIL_VK_JOB_DONE
@@ -378,4 +417,21 @@ Procedure.i avkFlightDispatch(d.i, op.i)
     ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "The backend refused a dispatch before its launch.")
   EndIf
   ProcedureReturn #ANVIL_VK_JOB_DONE
+EndProcedure
+
+Procedure.i avkFlightDispatch(d.i, op.i)
+  Define *rec.AnvilVkRecordedCompute = @avkDispatch[op], p.i = avkPipeSlot(*rec\pipeline), k.i, args.i
+  Define Dim groups.i[3]
+  For k = 0 To 2 : groups[k] = *rec\groups[k] : Next
+  If *rec\indirect
+    ; What a command before this one wrote, so it is read only now.
+    avkTransferBufferResolve(*rec\indirect, d, #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, *rec\indirectOffset, SizeOf(VkDispatchIndirectCommand), @args)
+    For k = 0 To 2 : groups[k] = PeekL(args + k * 4) & $FFFFFFFF : Next
+    If groups[0] = 0 Or groups[1] = 0 Or groups[2] = 0 : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
+    If groups[0] > #ANVIL_VK_MAX_WORKGROUPS Or groups[1] > #ANVIL_VK_MAX_WORKGROUPS Or groups[2] > #ANVIL_VK_MAX_WORKGROUPS
+      avkFlightComplete(0)
+      ProcedureReturn avkFault(#VK_ERROR_DEVICE_LOST, "An indirect dispatch asked for more workgroups than maxComputeWorkGroupCount.")
+    EndIf
+  EndIf
+  ProcedureReturn avkLaunch(d, @avkPipeProgram[p], avkPipeCodeBase[p], *rec, 0, @*rec\push[0], @groups[0])
 EndProcedure

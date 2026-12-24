@@ -186,7 +186,7 @@ EndProcedure
 ; Report only format behavior the implementation owns. Linear BGRA8 becomes a
 ; colour attachment only when the backend owns drawing. Optimal BGRA8 is a
 ; sampled image only when the backend owns both its layout plan and transfer.
-Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
+Procedure avkTrackedFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
   If *pFormatProperties = 0
     ProcedureReturn
   EndIf
@@ -290,6 +290,20 @@ Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pForm
   EndIf
 EndProcedure
 
+Procedure vkGetPhysicalDeviceFormatProperties(physicalDevice.i, format.i, *pFormatProperties.VkFormatProperties)
+  Define more.i
+  avkTrackedFormatProperties(physicalDevice, format, *pFormatProperties)
+  If *pFormatProperties = 0 Or avkPhysSlot(physicalDevice) = 0 : ProcedureReturn : EndIf
+  more = avkGeneralFeatures(format)
+  *pFormatProperties\optimalTilingFeatures = *pFormatProperties\optimalTilingFeatures | more
+  ; Texel buffers are read and written like images, except for depth and blocks.
+  If more And avkTexelViewBytes(format)
+    *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT
+    If more & #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : EndIf
+    If more & #VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT : *pFormatProperties\bufferFeatures = *pFormatProperties\bufferFeatures | #VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT : EndIf
+  EndIf
+EndProcedure
+
 ; Exact core-1.0 query for the bounded VkImageCreateInfo family this
 ; implementation can create. Every maximum comes from the same backend geometry/row-pitch
 ; owners used by creation and submission; unsupported combinations return the
@@ -312,6 +326,7 @@ Procedure.i vkGetPhysicalDeviceImageFormatProperties(physicalDevice.i, format.i,
   *pImageFormatProperties\sampleCounts = 0
   *pImageFormatProperties\maxResourceSize = 0
 
+  If avkGeneralImageLimits(format, imageType, tiling, usage, flags, *pImageFormatProperties) : ProcedureReturn #VK_SUCCESS : EndIf
   rc = AnvilVkImageFormatSupport(format, imageType, tiling, usage, flags)
   If rc <> #VK_SUCCESS : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   limit = avkImageExtentLimit(tiling,usage)
@@ -634,6 +649,11 @@ Procedure.i vkCreateImage(device.i, *pCreateInfo.VkImageCreateInfo, *pAllocator,
   EndIf
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  If avkTrackedImageTakes(*pCreateInfo) = 0
+    PokeI(*pImage, #VK_NULL_HANDLE) : rc = avkDevSlot(device) : If rc = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+    If *pCreateInfo\initialLayout <> #VK_IMAGE_LAYOUT_UNDEFINED And *pCreateInfo\initialLayout <> #VK_IMAGE_LAYOUT_PREINITIALIZED : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "An image begins undefined or preinitialized.") : EndIf
+    ProcedureReturn avkGeneralImageCreate(rc, *pCreateInfo, *pImage)
+  EndIf
   If *pCreateInfo\flags <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImage was given VkImageCreateFlags (Anvil code -20005, unsupported image creation flags); sparse binding, aliasing, cube-compatible and mutable-format images are all unimplemented, so flags must be zero.")
   EndIf
@@ -1105,6 +1125,11 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
   EndIf
   *pProperties\limits\maxImageDimension2D = dimension
   *pProperties\limits\maxImageArrayLayers = avkImageLayerLimit(#VK_FORMAT_R8G8B8A8_UNORM,#VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+  If avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES
+    *pProperties\limits\maxImageDimension1D = #ANVIL_VK_MAX_IMAGE_EXTENT : *pProperties\limits\maxImageDimension2D = #ANVIL_VK_MAX_IMAGE_EXTENT
+    *pProperties\limits\maxImageDimension3D = #ANVIL_VK_MAX_IMAGE_EXTENT : *pProperties\limits\maxImageDimensionCube = #ANVIL_VK_MAX_IMAGE_EXTENT
+    *pProperties\limits\maxImageArrayLayers = #ANVIL_VK_MAX_IMAGE_LAYERS
+  EndIf
   *pProperties\limits\maxTexelBufferElements = #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS
   *pProperties\limits\minTexelBufferOffsetAlignment = #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT
   *pProperties\limits\maxUniformBufferRange = #ANVIL_VK_UNIFORM_BYTES
@@ -1219,10 +1244,14 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
 EndProcedure
 
 Procedure vkCmdClearDepthStencilImage(commandBuffer.i, image.i, imageLayout.i, *value.VkClearDepthStencilValue, count.i, *ranges.VkImageSubresourceRange)
+  Define c.i = avkCmdSlot(commandBuffer)
+  If c And avkIsGeneral(avkImgSlot(image)) : avkGeneralClear(c, image, *value, count, *ranges) : ProcedureReturn : EndIf
   AnvilVkCmdClearDepthStencilImage(commandBuffer,image,imageLayout,*value,count,*ranges)
 EndProcedure
 
 Procedure vkCmdClearColorImage(commandBuffer.i, image.i, imageLayout.i, *pColor, rangeCount.i, *pRanges.VkImageSubresourceRange)
+  Define c.i = avkCmdSlot(commandBuffer)
+  If c And avkIsGeneral(avkImgSlot(image)) : avkGeneralClear(c, image, *pColor, rangeCount, *pRanges) : ProcedureReturn : EndIf
   avkRecordColorClearRanges(commandBuffer, image, imageLayout, *pColor, rangeCount, *pRanges)
 EndProcedure
 
@@ -1299,6 +1328,7 @@ Procedure vkCmdCopyBufferToImage(commandBuffer.i, srcBuffer.i, dstImage.i, dstIm
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdCopyBufferToImage was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
     ProcedureReturn
   EndIf
+  If avkIsGeneral(avkImgSlot(dstImage)) : avkGeneralBufferCopy(c, srcBuffer, dstImage, dstImageLayout, regionCount, *pRegions, 1) : ProcedureReturn : EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyBufferToImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
@@ -1725,6 +1755,9 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
   If (avkBufUsage[b] & (#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) = 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
+  If avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES
+    texelBytes = avkTexelViewBytes(avkU32(@*ci\format)) : If texelBytes = 0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  Else
   Select *ci\format
     Case #VK_FORMAT_R8_UNORM : texelBytes = 1
     Case #VK_FORMAT_R8G8_UNORM : texelBytes = 2
@@ -1736,6 +1769,7 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
       texelBytes = avkUniformTexelBytes(*ci\format)
       If texelBytes = 0 Or avkNativeTiledSamplingAvailable() = 0 Or (avkBufUsage[b] & #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT) : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
   EndSelect
+  EndIf
   If *ci\offset < 0 Or *ci\offset >= avkBufSize[b] Or *ci\offset % #ANVIL_VK_TEXEL_BUFFER_ALIGNMENT <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
@@ -2043,6 +2077,7 @@ Procedure vkCmdCopyImage(commandBuffer.i, srcImage.i, srcImageLayout.i, dstImage
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdCopyImage was given a stale command buffer (Anvil code -20002); nothing was recorded.")
     ProcedureReturn
   EndIf
+  If avkIsGeneral(avkImgSlot(srcImage)) Or avkIsGeneral(avkImgSlot(dstImage)) : avkGeneralImageCopy(c, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, *pRegions) : ProcedureReturn : EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImage requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
@@ -2061,6 +2096,7 @@ Procedure vkCmdCopyImageToBuffer(commandBuffer.i, srcImage.i, srcImageLayout.i, 
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdCopyImageToBuffer was given a stale command buffer (Anvil code -20002); nothing was recorded.")
     ProcedureReturn
   EndIf
+  If avkIsGeneral(avkImgSlot(srcImage)) : avkGeneralBufferCopy(c, dstBuffer, srcImage, srcImageLayout, regionCount, *pRegions, 0) : ProcedureReturn : EndIf
   If regionCount < 1 Or regionCount > #ANVIL_VK_MAX_OPS Or *pRegions = 0
     avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdCopyImageToBuffer requires a bounded non-null region array (Anvil code -20001); no partial array was copied.")
     ProcedureReturn
@@ -2131,13 +2167,9 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   If avkNoPNext(*pCreateInfo\pNext) <> #VK_SUCCESS
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateImageView was given a VkImageViewCreateInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); no view was created.")
   EndIf
-  Define channel.i, swizzle.i
-  For channel = 0 To 3
-    swizzle = PeekL(@*pCreateInfo\components + channel*4) & $FFFFFFFF
-    If swizzle <> #VK_COMPONENT_SWIZZLE_IDENTITY And swizzle <> #VK_COMPONENT_SWIZZLE_R + channel
-      ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.")
-    EndIf
-  Next
+  Define swizzle.i = avkViewSwizzle(@*pCreateInfo\components)
+  If swizzle < 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "An image view was given a component mapping outside VkComponentSwizzle.") : EndIf
+  If swizzle And (avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_IMAGES) = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED,"Image views currently require an identity component mapping.") : EndIf
   Define aspects.i=*pCreateInfo\subresourceRange\aspectMask & $FFFFFFFF
   If aspects=0 Or (aspects & (~avkImageAspect(*pCreateInfo\format)))
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateImageView was given a subresource aspect inconsistent with the view format (Anvil code -20001).")
@@ -2148,7 +2180,9 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   Define levels.i=avkU32(@*pCreateInfo\subresourceRange\levelCount)
   If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[img]-layer : EndIf
   If levels=#VK_REMAINING_MIP_LEVELS : levels=avkImgLevels[img]-baseMip : EndIf
-  ProcedureReturn avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers,baseMip,levels)
+  rc = avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers,baseMip,levels)
+  If rc = #VK_SUCCESS : avkIvSwizzle[avkIvSlot(PeekI(*pView))] = swizzle : EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure vkDestroyImageView(device.i, imageView.i, *pAllocator)

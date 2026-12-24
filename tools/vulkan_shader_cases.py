@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from vulkan_image_model import Image, Sampler, random_texels
 
 HEAD = '''#version 450
 layout(local_size_x=16) in;
@@ -130,6 +131,70 @@ case('early return', '''if((U(0)&3u)==0u)return;O(0,1u);for(uint k=0u;k<40u;k++)
 case('pressure', '''float a[12];for(int k=0;k<12;k++)a[k]=X(uint(k));vec4 p=vec4(a[0],a[1],a[2],a[3]),q=vec4(a[4],a[5],a[6],a[7]),r=vec4(a[8],a[9],a[10],a[11]);
 vec4 s=p*q+r,t=q*r+p,u=r*p+q,v=s*t+u,w=t*u+s,x=u*s+t;mat4 m=mat4(s,t,u,v)*0.001,n=mat4(w,x,p,q)*0.001;mat4 z=m*n+n*m;for(int k=0;k<16;k++)G(k,z[k/4][k%4]);
 vec4 y=v*w+x+s*u+t;G(16,y.x);G(17,y.y);G(18,y.z);G(19,y.w);G(20,dot(p,q)+dot(r,s)+dot(t,u)+dot(v,w));''', 1e-4, absolute=1e-2)
+
+
+# --- images: a function of the random numbers gives (image, sampler) for a binding, or a list of them
+def view(dim, fmt, size, sampler=None, **more):
+    return lambda r: (Image(dim, fmt, size, fill=random_texels(r), **more), Sampler(**sampler) if sampler is not None else None)
+
+
+OF = 'layout(binding=%d) uniform '
+def bound(*names):
+    return ''.join(OF % (5 + k) + n + ';' for k, n in enumerate(names))
+
+
+case('texel fetch', '''ivec2 p=ivec2(I(0)&31,I(1)&15);uvec4 c=floatBitsToUint(texelFetch(a,p,0));O(0,c.x);O(1,c.y);O(2,c.z);O(3,c.w);O(4,floatBitsToUint(texelFetch(a,p>>1,1).y));O(5,floatBitsToUint(texelFetch(a,p>>3,3).z));
+uvec4 d=texelFetch(b,ivec3(p&7,I(2)&3),0);O(6,d.x);O(7,d.y);O(8,d.z);O(9,d.w);ivec4 e=texelFetch(c3,ivec3(I(3),I(4),I(5))&7,0);O(10,e.x);O(11,e.w);G(12,texelFetch(d1,I(6)&63,0).x);
+G(13,texelFetch(bu,I(7)&255).z);O(14,texelFetch(bi,I(8)&511).x);O(15,floatBitsToUint(texelFetchOffset(a,p&15,0,ivec2(3,-0)).x));if((id&1u)!=0u)O(16,floatBitsToUint(texelFetch(a,p,0).w));''', 1e-5,
+     outside=bound('sampler2D a', 'usampler2DArray b', 'isampler3D c3', 'sampler1D d1', 'samplerBuffer bu', 'usamplerBuffer bi'),
+     images={(0, 5): view('2d', 'rgba8', (32, 16), levels=5), (0, 6): view('2d', 'rgba16ui', (8, 8), layers=4), (0, 7): view('3d', 'rgba8i', (8, 8, 8)), (0, 8): view('1d', 'r32f', (64,)),
+             (0, 9): view('buffer', 'rgba16f', (256,)), (0, 10): view('buffer', 'r32ui', (512,))})
+case('every level', '''int l=int(id)&3;ivec3 v=ivec3(I(0),I(1),I(2))&0xffff;ivec3 s=textureSize(a,l);vec4 c=texelFetch(a,v%s,l);G(0,c.x);G(1,c.w);s=textureSize(b,l);c=texelFetch(b,v%s,l);G(2,c.x);G(3,c.y);ivec2 t=textureSize(d,l);G(4,texelFetch(d,v.xy%t,l).x);
+uvec4 u=texelFetch(e,v.xy%textureSize(e,l),l);O(5,u.x);O(6,u.w);s=textureSize(g,l+4);O(7,texelFetch(g,v%s,l+4).x);t=textureSize(h,l+3);u=texelFetch(h,v.xy%t,l+3);O(8,u.x);O(9,u.z);s=textureSize(k,l);G(10,texelFetch(k,v%s,l).x);O(11,textureQueryLevels(a));O(12,textureQueryLevels(h));''', 1e-5,
+     outside=bound('sampler3D a', 'sampler2DArray b', 'sampler1DArray d', 'usampler2D e', 'usampler2DArray g', 'usampler2D h', 'sampler3D k'),
+     images={(0, 5): view('3d', 'rgba8', (13, 9, 11), levels=4), (0, 6): view('2d', 'rgba16f', (37, 21), layers=3, levels=6), (0, 7): view('1d', 'r32f', (59,), layers=4, levels=5), (0, 8): view('2d', 'rgba32ui', (70, 57), levels=7),
+             (0, 9): view('2d', 'r8ui', (201, 77), layers=2, levels=8), (0, 10): view('2d', 'rgba8ui', (90, 230), levels=8), (0, 11): view('3d', 'r16f', (21, 34, 7), levels=6)})
+NEAR, LINEAR = dict(wrap='rme'), dict(mag='l', min='l', mip='l', wrap='rrr')
+case('sampling', '''vec2 p=vec2(ivec2(I(0),I(1))>>20)*(1.0/256.0);float l=float(I(2)&15)*0.25;vec4 c=textureLod(a,p,0.0);G(0,c.x);G(1,c.y);G(2,c.z);G(3,c.w);c=textureLod(a,p,l);G(4,c.x);G(5,c.w);
+G(6,textureLod(b,p,l).x);G(7,textureLod(b,p,0.0).y);G(8,texture(b,p).z);G(9,textureLodOffset(b,p,1.0,ivec2(-3,5)).w);G(10,textureProjLod(b,vec3(p*2.0,2.0),0.0).x);G(11,textureProjLod(b,vec4(p*4.0,9.0,4.0),1.0).y);
+G(12,textureLod(ar,vec3(p,float(I(3)&7)*0.75),0.0).x);G(13,textureLod(v,vec3(p,float(I(4)>>24)*0.125),0.0).y);G(14,textureLod(bo,p*3.0,0.0).x);G(15,textureLod(bo,p*3.0,0.0).w);
+G(16,textureLod(sampler2D(t,s0),p,0.0).x);G(17,textureLod(sampler2D(t,s1),p,0.0).x);if((id&3u)==1u)G(18,textureLod(b,p*0.5,2.0).x);''', 1e-5, absolute=2e-2,
+     outside=bound('sampler2D a', 'sampler2D b', 'sampler2DArray ar', 'sampler3D v', 'sampler2D bo', 'texture2D t', 'sampler s0', 'sampler s1'),
+     images={(0, 5): view('2d', 'rgba8', (32, 32), NEAR, levels=6), (0, 6): view('2d', 'rgba8', (16, 16), LINEAR, levels=5), (0, 7): view('2d', 'rgba16f', (16, 8), NEAR, layers=5),
+             (0, 8): view('3d', 'rgba8', (8, 8, 8), LINEAR), (0, 9): view('2d', 'rgba8', (8, 8), dict(mag='l', min='l', wrap='bbb', border=1)), (0, 10): view('2d', 'rgba8', (16, 16)),
+             (0, 11): lambda r: (None, Sampler(**NEAR)), (0, 12): lambda r: (None, Sampler(**LINEAR))})
+case('gradients and cubes', '''vec2 p=vec2(ivec2(I(0),I(1))>>20)*(1.0/256.0);vec2 dx=vec2(ivec2(I(2),I(3))>>24)*(1.0/1024.0)+0.001,dy=vec2(ivec2(I(4),I(5))>>24)*(1.0/1024.0);G(0,textureGrad(b,p,dx,dy).x);
+G(1,textureGrad(b,p,dx*4.0,dy).w);vec3 q=vec3(ivec3(I(6),I(7),I(8))>>22)*(1.0/64.0)+vec3(0.013,0.017,0.0191);G(2,textureLod(cu,q,0.0).x);G(3,textureLod(cu,q,1.0).y);G(4,textureLod(cu,q*0.01,0.0).z);
+G(5,textureGrad(cu,q,q.yzx*0.05,q.zxy*0.02).x);G(6,textureLod(ca,vec4(q,float(I(9)&1)),0.0).x);ivec2 z=textureSize(b,2);O(7,z.x);O(8,z.y);ivec3 y=textureSize(ca,0);O(9,y.x);O(10,y.z);O(11,textureQueryLevels(b));O(12,textureSize(cu,1).x);''',
+     1e-5, absolute=3e-2, outside=bound('sampler2D b', 'samplerCube cu', 'samplerCubeArray ca'),
+     images={(0, 5): view('2d', 'rgba8', (64, 32), LINEAR, levels=7), (0, 6): view('cube', 'rgba8', (16, 16), dict(), levels=5), (0, 7): view('cube', 'rgba8', (8, 8), dict(), layers=2)})
+case('comparing and gathering', '''vec2 p=vec2(ivec2(I(0),I(1))>>20)*(1.0/256.0)+1.0/1024.0;float r=float(U(2)&1023u)*(1.0/1024.0);G(0,textureLod(sh,vec3(p,r),0.0));G(1,textureProjLod(sh,vec4(p*2.0,r*2.0,2.0),0.0));
+vec4 g=textureGather(a,p);G(2,g.x);G(3,g.y);G(4,g.z);G(5,g.w);g=textureGather(a,p,2);G(6,g.x);G(7,g.w);g=textureGatherOffset(a,p,ivec2(1,-2),3);G(8,g.y);g=textureGather(sh,p,r);G(9,g.x);G(10,g.y);G(11,g.z);G(12,g.w);
+G(13,textureLod(sd,vec3(p,r),0.0));uvec4 u=textureGather(ui,p,1);O(14,u.x);O(15,u.w);''', 1e-5, absolute=1e-2, outside=bound('sampler2D a', 'sampler2DShadow sh', 'sampler2DShadow sd', 'usampler2D ui'),
+     images={(0, 5): view('2d', 'rgba8', (16, 16), dict(wrap='rrr')), (0, 6): view('2d', 'd16', (16, 16), dict(wrap='rrr', compare=3)), (0, 7): view('2d', 'd32f', (16, 16), dict(wrap='eee', compare=4)),
+             (0, 8): view('2d', 'rgba8ui', (16, 16), dict(wrap='rrr'))})
+case('gathering whole numbers', '''vec2 p=(vec2(ivec2(id,I(0)&15))+1.0)*0.0625;uvec4 u=textureGather(a,p,0);O(0,u.x);O(1,u.y);O(2,u.z);O(3,u.w);u=textureGather(a,p,1);O(4,u.x);O(5,u.y);O(6,u.z);O(7,u.w);u=uvec4(textureGather(b,p,2));O(8,u.x);O(9,u.y);O(10,u.z);O(11,u.w);
+u=textureGather(c,p,3);O(12,u.x);O(13,u.y);O(14,u.z);O(15,u.w);u=textureGather(d,p);O(16,u.x);O(17,u.y);O(18,u.z);O(19,u.w);u=textureGather(e,p,1);O(20,u.x);O(21,u.y);O(22,u.z);O(23,u.w);vec4 v=textureGather(g,p,0);G(0,v.x);G(1,v.y);G(2,v.z);G(3,v.w);
+v=textureGather(h,p,1);G(4,v.x);G(5,v.y);G(6,v.z);G(7,v.w);v=textureGather(k,p,3);G(8,v.x);G(9,v.y);G(10,v.z);G(11,v.w);v=textureGather(l,p,1);G(12,v.x);G(13,v.y);G(14,v.z);G(15,v.w);''', 1e-5, absolute=1e-2,
+     outside=bound('usampler2D a', 'isampler2D b', 'usampler2D c', 'usampler2D d', 'usampler2D e', 'sampler2D g', 'sampler2D h', 'sampler2D k', 'sampler2D l'),
+     images={(0, 5 + k): view('2d', f, (16, 16), dict(wrap='rrr')) for k, f in enumerate(('rgba8ui', 'rgba16i', 'rgba32ui', 'r32ui', 'rg32ui', 'r32f', 'rgba16f', 'rgba32f', 'rg16'))})
+case('storing texels', '''ivec2 p=ivec2(id&7u,id>>3);vec4 v=vec4(X(0),X(1),X(2),X(3))*0.0625;uvec4 u=uvec4(U(4),U(5),U(6),U(7));imageStore(a,p,v);imageStore(b,p,v);imageStore(c,p,v);imageStore(d,p,u);imageStore(e,p,ivec4(u));
+imageStore(fa,ivec3(p,id&3u),v);imageStore(g,ivec3(p&3,id>>4),v);imageStore(h,int(id),v);imageStore(a,ivec2(p.x+8,p.y),v);imageStore(a,ivec2(p.x-8,p.y),v);imageStore(k,p,v);imageStore(l,p,u);imageStore(m,p,v);
+O(0,imageSize(a).x);O(1,imageSize(fa).z);O(2,imageSize(g).z);O(3,imageSize(h));memoryBarrierImage();vec4 r=imageLoad(n,p);G(4,r.x);G(5,r.w);uvec4 s=imageLoad(o4,p);O(6,s.x);O(7,s.w);O(8,imageLoad(o4,ivec2(-1,3)).y);
+O(9,imageLoad(o4,ivec2(p.x,99)).x);G(10,imageLoad(bf,int(id)).y);''', 1e-5,
+     outside=''.join('layout(binding=%d,%s) uniform %s;' % x for x in ((5, 'rgba8', 'writeonly image2D a'), (6, 'rgba16f', 'writeonly image2D b'), (7, 'r32f', 'writeonly image2D c'), (8, 'rgba16ui', 'writeonly uimage2D d'),
+       (9, 'rgba8i', 'writeonly iimage2D e'), (10, 'rgba8_snorm', 'writeonly image2DArray fa'), (11, 'rgba32f', 'writeonly image3D g'), (12, 'rgba8', 'writeonly imageBuffer h'), (13, 'rgba8_snorm', 'readonly image2D n'),
+       (14, 'rgba32ui', 'readonly uimage2D o4'), (15, 'rgba16f', 'readonly imageBuffer bf'), (16, 'r11f_g11f_b10f', 'writeonly image2D k'), (17, 'rgb10_a2ui', 'writeonly uimage2D l'), (18, 'rg16', 'writeonly image2D m'))),
+     images={(0, 5): view('2d', 'rgba8', (8, 4)), (0, 6): view('2d', 'rgba16f', (8, 4)), (0, 7): view('2d', 'r32f', (8, 4)), (0, 8): view('2d', 'rgba16ui', (8, 4)), (0, 9): view('2d', 'rgba8i', (8, 4)),
+             (0, 10): view('2d', 'rgba8_snorm', (8, 4), layers=4), (0, 11): view('3d', 'rgba32f', (4, 4, 2)), (0, 12): view('buffer', 'rgba8', (32,)), (0, 13): view('2d', 'rgba8_snorm', (8, 4)),
+             (0, 14): view('2d', 'rgba32ui', (8, 4)), (0, 15): view('buffer', 'rgba16f', (32,)), (0, 16): view('2d', 'r11f_g11f_b10f', (8, 4)), (0, 17): view('2d', 'rgb10_a2ui', (8, 4)), (0, 18): view('2d', 'rg16', (8, 4))})
+case('texel atomics', '''ivec2 p=ivec2(id,0),q=ivec2(id,1);O(0,imageAtomicAdd(a,p,U(0)));O(1,imageAtomicMax(b,p,I(1)));O(2,imageAtomicCompSwap(a,q,id,U(2)));O(3,imageAtomicExchange(b,q,I(3)));imageAtomicOr(a,ivec2(0,2),1u<<id);
+imageAtomicMin(b,ivec2(0,2),I(4));imageAtomicAdd(a,ivec2(1,2),1u);imageAtomicAnd(a,ivec2(2,2),~(1u<<id));imageAtomicXor(a,ivec2(3,2),U(5));O(4,imageAtomicAdd(c,int(id),2u));imageAtomicAdd(a,ivec2(-1,0),1u);''',
+     outside='layout(binding=5,r32ui) uniform uimage2D a;layout(binding=6,r32i) uniform iimage2D b;layout(binding=7,r32ui) uniform uimageBuffer c;',
+     images={(0, 5): view('2d', 'r32ui', (32, 3)), (0, 6): view('2d', 'r32i', (32, 3)), (0, 7): view('buffer', 'r32ui', (32,))})
+case('arrays of images', '''vec2 p=vec2(ivec2(I(0),I(1))>>20)*(1.0/256.0);G(0,textureLod(a[0],p,0.0).x);G(1,textureLod(a[2],p,0.0).y);int k=int(gl_WorkGroupID.x)+1;G(2,textureLod(a[k],p,0.0).z);O(3,textureSize(a[2],0).x);
+O(4,textureSize(a[k],0).x);G(5,textureLod(sampler2D(t[1],s),p,0.0).x);''', 1e-5, absolute=1e-2, outside='layout(binding=5) uniform sampler2D a[3];layout(binding=6) uniform texture2D t[2];layout(binding=7) uniform sampler s;',
+     images={(0, 5): lambda r: [view('2d', 'rgba8', (8 << k, 8), dict(wrap='rrr'))(r) for k in range(3)], (0, 6): lambda r: [view('2d', 'rgba8', (8, 8))(r) for _ in range(2)], (0, 7): lambda r: (None, Sampler(wrap='mmm'))})
 
 
 def build():

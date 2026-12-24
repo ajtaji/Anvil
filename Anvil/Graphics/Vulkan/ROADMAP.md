@@ -25,13 +25,15 @@ recognizing patterns: any types of 32 bits, function calls, every structured
 branch and loop, specialization constants, all of GLSL.std.450 but the
 interpolation functions, buffers with their layouts, workgroup memory, barriers
 and atomic operations. A read past the end of a buffer finds zeros and a write
-there is lost. Values that do not fit 64 registers go to memory. Every compute
-pipeline goes through it. It has no images yet, and vertex and fragment shaders
-still go through `vk_spirv.pbi` and the lowerers behind it.
+there is lost. Values that do not fit 64 registers go to memory. Images are
+sampled, fetched, gathered, compared, loaded, stored and changed atomically,
+with every dimension and all storage formats. Every compute pipeline goes
+through it. Vertex and fragment shaders still go through `vk_spirv.pbi` and the
+lowerers behind it.
 
-`tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 28
+`tools/vulkan_shader_check.py` and `tools/vulkan_shader_v3d_check.py` run 37
 shaders against an interpreter written from the specification. The
-[board run](../../../docs/evidence/pi4-general-compute-20261223/README.md) has
+[board run](../../../docs/evidence/pi4-general-images-20261223/README.md) has
 the same shaders on a Raspberry Pi 4, through the public Vulkan calls.
 
 ## The implemented slice

@@ -22,8 +22,8 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 ; stored result. The results follow from #VFP_DATA.
 #VFP_REPORT = $06800000
 #VFP_MAGIC = $31504656
-#VFP_ENTRIES = 126
-#VFP_DATA = $06801000
+#VFP_ENTRIES = 510
+#VFP_DATA = $06804000
 #VFP_DATA_END = $06A00000
 #VFP_HEAP = $06A00000
 #VFP_HEAP_BYTES = $01000000
@@ -151,9 +151,18 @@ Procedure vfpPut(word.i,value.i)
 EndProcedure
 
 ; Name the failing step and keep the library's own fault code beside it.
+; The driver's sentence about the failure, as the data of an entry with tag 255.
+Procedure vfpTellFault()
+  Define text.i=AnvilVkFaultText(),i.i,entry.i=#VFP_REPORT+64+32*vfpEntry
+  If text=0 Or vfpEntry>=#VFP_ENTRIES Or vfpData+512>#VFP_DATA_END : ProcedureReturn : EndIf
+  While i<511 And PeekA(text+i)<>0 : PokeA(vfpData+i,PeekA(text+i)) : i=i+1 : Wend
+  PokeA(vfpData+i,0) : PokeL(entry,255) : PokeL(entry+20,vfpData-#VFP_REPORT) : PokeL(entry+24,i)
+  vfpData=vfpData+512 : vfpEntry=vfpEntry+1 : vfpPut(6,vfpEntry) : vfpPut(7,vfpData-#VFP_REPORT)
+EndProcedure
 Procedure.i vfpFail(place.i,rc.i)
   If PeekL(#VFP_REPORT+4)=0
     vfpPut(1,place) : vfpPut(3,rc) : vfpPut(4,AnvilVkFaultCode()) : vfpPut(5,V3dQpuError())
+    vfpTellFault()
   EndIf
   ProcedureReturn place
 EndProcedure
@@ -500,6 +509,6 @@ EndProcedure
 
 Procedure vfpStart(kind.i)
   Define i.i
-  For i=0 To 4092 Step 4 : PokeL(#VFP_REPORT+i,0) : Next
+  For i=0 To 16380 Step 4 : PokeL(#VFP_REPORT+i,0) : Next
   vfpPut(0,#VFP_MAGIC) : vfpPut(2,kind)
 EndProcedure

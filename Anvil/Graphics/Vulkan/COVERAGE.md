@@ -37,7 +37,10 @@ currently amounts to and where the files are.
 | `vk_backend_test.pbi` | The explicit test backend: state and a call log, **no GPU and no pixels ever written**. |
 | `vk_descriptor.pbi` | Set layouts, pools and sets with any bindings, arrays and all eleven descriptor types. The contents of a set layout are one shared record that sets, pipeline layouts, pipelines and bound sets refer to; equal records mean compatible. |
 | `vk_compute.pbi` | Compute pipelines and dispatches: keeps shader modules, checks a compiled program's resources against the layout, records dispatches, and fills in the words a launch hands to the program. |
-| `Shader/` | The general shader compiler: SPIR-V reader, translation into scalar code, optimization, and the V3D 4.2 code generator. |
+| `Shader/` | The general shader compiler: SPIR-V reader, translation into scalar code, images, optimization, and the V3D 4.2 code generator. |
+| `vk_image_general.pbi` | Images of every kind the texture unit reads: one, two and three dimensions, cubes, layers, all levels, 82 formats, storage images, views of other types, formats and component orders, and copies and clears of them by the driver's own compute shader (`Shader/internal`). |
+| `vk_host.pbi` | Memory for what an application may forget after a call: shader words, uniform recipes, buffer updates. |
+| `RaspberryPi4/Lib/Vulkan/vk_v3d_format.pi4` | How the V3D 4.2 texture unit reads a Vulkan format, where it expects every level of an image, and the texture and sampler records. |
 | `RaspberryPi4/Lib/Vulkan/vk_v3d_compute.pi4` | The Pi 4 half of compute: runs the compiler and launches dispatches on the compute unit, up to 32 supergroups at once. |
 | `vk_interp_expect.pbi` | What an interpolated varying must be at a named pixel, in exact integers. Target neutral, no floating point, and no hardware. |
 | `RaspberryPi4/Lib/Vulkan/vk_v3d_shader.pi4` | The Pi 4 QPU emitter for the accepted shader plans, including the V3D 4.2 TMU general vec4 load used by a uniform-buffer descriptor and the bounded combined-sampler texture request. BGRA8 sampling uses the format table's Z,Y,X,W logical swizzle; identity swizzle is a measured red/blue reversal, not an alternative. |

@@ -8,10 +8,82 @@ XIncludeFile "vulkanFormatProofBody.pbi"
 XIncludeFile "vulkanShaderCompilerProofCases.pbi"
 
 #CASE_WORDS = 16
-#BUFFER_WORDS = 6
+#BUFFER_WORDS = 8
+#K_UNIFORM = 1 : #K_COMBINED = 2 : #K_SAMPLED = 3 : #K_SAMPLER = 4 : #K_STORAGE = 5 : #K_TEXELS = 6 : #K_STORETEXELS = 7
 #GPU_BYTES = 8388608
 #GUARD = $5EA51DE5
 Global gpuBuffer.i,gpuBase.i,gpuTop.i
+Global Dim picture.i[24]
+Global Dim pictureMemory.i[24]
+Global Dim view.i[24]
+Global Dim smp.i[24]
+Global Dim texels.i[24]
+
+; What a row's kind is as a descriptor type.
+Procedure.i typeOf(kind.i,dynamic.i)
+  Select kind
+    Case 0 : ProcedureReturn #VK_DESCRIPTOR_TYPE_STORAGE_BUFFER+dynamic*2
+    Case #K_UNIFORM : ProcedureReturn #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER+dynamic*2
+    Case #K_COMBINED : ProcedureReturn #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    Case #K_SAMPLED : ProcedureReturn #VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+    Case #K_SAMPLER : ProcedureReturn #VK_DESCRIPTOR_TYPE_SAMPLER
+    Case #K_STORAGE : ProcedureReturn #VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+    Case #K_TEXELS : ProcedureReturn #VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER
+  EndSelect
+  ProcedureReturn #VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
+EndProcedure
+; The image, view and sampler of row i, from the record at r. 0, or the driver's refusal.
+Procedure.i makeImage(i.i,kind.i,r.i,buffer.i,offset.i,bytes.i)
+  Protected ci.VkImageCreateInfo,vi.VkImageViewCreateInfo,si.VkSamplerCreateInfo,bi.VkBufferViewCreateInfo,req.VkMemoryRequirements,ai.VkMemoryAllocateInfo,rc.i,shape.i=PeekL(r)
+  If kind=#K_TEXELS Or kind=#K_STORETEXELS
+    bi\sType=#VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO : bi\buffer=buffer : bi\format=PeekL(r+4) : bi\offset=offset : bi\range=bytes
+    ProcedureReturn vkCreateBufferView(vfpDev,@bi,0,@texels[i])
+  EndIf
+  If kind<>#K_SAMPLER
+    ci\sType=#VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO : ci\imageType=shape : If shape=3 : ci\imageType=#VK_IMAGE_TYPE_2D : ci\flags=#VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : EndIf
+    ci\format=PeekL(r+4) : ci\extent\width=PeekL(r+8) : ci\extent\height=PeekL(r+12) : ci\extent\depth=PeekL(r+16) : ci\arrayLayers=PeekL(r+20) : ci\mipLevels=PeekL(r+24)
+    ci\samples=PeekL(r+28) : ci\tiling=#VK_IMAGE_TILING_OPTIMAL : ci\usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_SAMPLED_BIT
+    If kind=#K_STORAGE : ci\usage=#VK_IMAGE_USAGE_TRANSFER_SRC_BIT | #VK_IMAGE_USAGE_TRANSFER_DST_BIT | #VK_IMAGE_USAGE_STORAGE_BIT : EndIf
+    rc=vkCreateImage(vfpDev,@ci,0,@picture[i]) : If rc : ProcedureReturn rc : EndIf
+    vkGetImageMemoryRequirements(vfpDev,picture[i],@req) : ai\sType=#VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO : ai\allocationSize=req\size
+    rc=vkAllocateMemory(vfpDev,@ai,0,@pictureMemory[i]) : If rc : ProcedureReturn rc : EndIf
+    rc=vkBindImageMemory(vfpDev,picture[i],pictureMemory[i],0) : If rc : ProcedureReturn rc : EndIf
+    vi\sType=#VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO : vi\image=picture[i] : vi\format=ci\format : vi\viewType=shape
+    If PeekL(r+36) : vi\viewType=#VK_IMAGE_VIEW_TYPE_1D_ARRAY+shape : If shape=3 : vi\viewType=#VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : EndIf : EndIf
+    vi\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : If ci\format>=124 And ci\format<=130 : vi\subresourceRange\aspectMask=#VK_IMAGE_ASPECT_DEPTH_BIT : EndIf
+    vi\subresourceRange\levelCount=ci\mipLevels : vi\subresourceRange\layerCount=ci\arrayLayers
+    rc=vkCreateImageView(vfpDev,@vi,0,@view[i]) : If rc : ProcedureReturn rc : EndIf
+  EndIf
+  If kind=#K_SAMPLER Or kind=#K_COMBINED
+    si\sType=#VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO : si\magFilter=PeekL(r+40) : si\minFilter=PeekL(r+44) : si\mipmapMode=PeekL(r+48)
+    si\addressModeU=PeekL(r+52) : si\addressModeV=PeekL(r+56) : si\addressModeW=PeekL(r+60) : si\borderColor=PeekL(r+64)
+    si\compareEnable=PeekL(r+68) : si\compareOp=PeekL(r+72) : PokeL(@si\mipLodBias,PeekL(r+76)) : PokeL(@si\minLod,PeekL(r+80)) : PokeL(@si\maxLod,PeekL(r+84))
+    rc=vkCreateSampler(vfpDev,@si,0,@smp[i]) : If rc : ProcedureReturn rc : EndIf
+  EndIf
+  ProcedureReturn 0
+EndProcedure
+; Copies all levels between the buffer at offset and the image of row i.
+Procedure copyImage(i.i,r.i,offset.i,upload.i)
+  Protected region.VkBufferImageCopy,level.i,w.i,h.i,d.i,layers.i=PeekL(r+20)
+  region\imageSubresource\aspectMask=#VK_IMAGE_ASPECT_COLOR_BIT : If PeekL(r+4)>=124 And PeekL(r+4)<=130 : region\imageSubresource\aspectMask=#VK_IMAGE_ASPECT_DEPTH_BIT : EndIf
+  region\imageSubresource\layerCount=layers
+  For level=0 To PeekL(r+24)-1
+    w=PeekL(r+8)>>level : h=PeekL(r+12)>>level : d=PeekL(r+16)>>level : If w<1 : w=1 : EndIf : If h<1 : h=1 : EndIf : If d<1 : d=1 : EndIf
+    region\bufferOffset=offset : region\imageSubresource\mipLevel=level : region\imageExtent\width=w : region\imageExtent\height=h : region\imageExtent\depth=d
+    If upload : vkCmdCopyBufferToImage(vfpCmd,gpuBuffer,picture[i],#VK_IMAGE_LAYOUT_GENERAL,1,@region) : Else : vkCmdCopyImageToBuffer(vfpCmd,picture[i],#VK_IMAGE_LAYOUT_GENERAL,gpuBuffer,1,@region) : EndIf
+    offset=offset+((w*h*d*layers*PeekL(r+32)+3) & ~3)
+  Next
+EndProcedure
+Procedure dropImages()
+  Protected i.i
+  For i=0 To 23
+    If view[i] : vkDestroyImageView(vfpDev,view[i],0) : view[i]=0 : EndIf
+    If picture[i] : vkDestroyImage(vfpDev,picture[i],0) : picture[i]=0 : EndIf
+    If pictureMemory[i] : vkFreeMemory(vfpDev,pictureMemory[i],0) : pictureMemory[i]=0 : EndIf
+    If smp[i] : vkDestroySampler(vfpDev,smp[i],0) : smp[i]=0 : EndIf
+    If texels[i] : vkDestroyBufferView(vfpDev,texels[i],0) : texels[i]=0 : EndIf
+  Next
+EndProcedure
 
 ; Room in the buffer, between two guard words.
 Procedure.i place(bytes.i)
@@ -31,10 +103,10 @@ Procedure.i runCase(k.i)
   Protected table.i=?vscCases+4+k*#CASE_WORDS*4,blob.i=?vscCaseWords,rows.i=blob+PeekL(table+40)*4,count.i=PeekL(table+36)
   Protected i.i,j.i,n.i,s.i,rc.i,t.i,spent.i,ran.i,sets.i,kind.i,dynamics.i,pushBytes.i=PeekL(table+32),args.i
   Protected sm.VkShaderModuleCreateInfo,cp.VkComputePipelineCreateInfo,spec.VkSpecializationInfo,pl.VkPipelineLayoutCreateInfo,range.VkPushConstantRange
-  Protected dsl.VkDescriptorSetLayoutCreateInfo,pci.VkDescriptorPoolCreateInfo,ai.VkDescriptorSetAllocateInfo,info.VkDescriptorBufferInfo,w.VkWriteDescriptorSet,copy.VkBufferCopy
+  Protected dsl.VkDescriptorSetLayoutCreateInfo,pci.VkDescriptorPoolCreateInfo,ai.VkDescriptorSetAllocateInfo,info.VkDescriptorBufferInfo,im.VkDescriptorImageInfo,w.VkWriteDescriptorSet,copy.VkBufferCopy
   Protected shader.i,layout.i,pipeline.i,pool.i
-  Protected Dim binding.VkDescriptorSetLayoutBinding[8], Dim setLayout.i[4], Dim set.i[4], Dim size.VkDescriptorPoolSize[4]
-  Protected Dim at.i[16], Dim from.i[16], Dim back.i[16], Dim dynamic.l[16]
+  Protected Dim binding.VkDescriptorSetLayoutBinding[24], Dim setLayout.i[4], Dim set.i[4], Dim size.VkDescriptorPoolSize[10], Dim kindOf.i[24]
+  Protected Dim at.i[24], Dim from.i[24], Dim back.i[24], Dim dynamic.l[24]
   sm\sType=#VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO : sm\pCode=blob+PeekL(table)*4 : sm\codeSize=PeekL(table+4)
   rc=vkCreateShaderModule(vfpDev,@sm,0,@shader) : If rc : ProcedureReturn vfpFail(100+k,rc) : EndIf
   ; the interface: a set layout for every set up to the last one used
@@ -46,8 +118,7 @@ Procedure.i runCase(k.i)
       j=rows+i*#BUFFER_WORDS*4
       If PeekL(j)<>s : Continue : EndIf
       If PeekL(j+8) : binding[n-1]\descriptorCount=PeekL(j+8)+1 : Continue : EndIf
-      kind=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : If PeekL(j+20) : kind=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : EndIf
-      If k & 1 : kind=kind+2 : EndIf                              ; its dynamic form
+      kind=typeOf(PeekL(j+20),k & 1)                              ; odd shaders: dynamic buffers
       binding[n]\binding=PeekL(j+4) : binding[n]\descriptorType=kind : binding[n]\descriptorCount=1 : binding[n]\stageFlags=#VK_SHADER_STAGE_COMPUTE_BIT
       binding[n]\pImmutableSamplers=0 : n=n+1
     Next
@@ -70,7 +141,7 @@ Procedure.i runCase(k.i)
   ; the buffers: their first contents, the place the shader sees, a copy to read
   gpuTop=0
   For i=0 To count-1
-    j=rows+i*#BUFFER_WORDS*4 : n=PeekL(j+12) : from[i]=place(n) : at[i]=place(n) : back[i]=place(n)
+    j=rows+i*#BUFFER_WORDS*4 : n=PeekL(j+12) : kindOf[i]=PeekL(j+20) : from[i]=place(n) : at[i]=place(n) : back[i]=place(n)
     For t=0 To n-4 Step 4 : PokeL(gpuBase+at[i]+t,$BADBAD00) : PokeL(gpuBase+back[i]+t,$BADBAD01) : Next
     If PeekL(j+16)=-1
       For t=0 To n-4 Step 4 : PokeL(gpuBase+from[i]+t,0) : Next
@@ -78,28 +149,38 @@ Procedure.i runCase(k.i)
       For t=0 To n-4 Step 4 : PokeL(gpuBase+from[i]+t,PeekL(blob+PeekL(j+16)*4+t)) : Next
     EndIf
   Next
+  For i=0 To count-1
+    If kindOf[i]<#K_COMBINED : Continue : EndIf
+    rc=makeImage(i,kindOf[i],blob+PeekL(rows+i*#BUFFER_WORDS*4+24)*4,gpuBuffer,at[i],PeekL(rows+i*#BUFFER_WORDS*4+12))
+    If rc
+      vfpStore(k,$7FFFFFFF,PeekL(rows+i*#BUFFER_WORDS*4+4),PeekL(blob+PeekL(rows+i*#BUFFER_WORDS*4+24)*4+4),rc,gpuBase,0,0) : dropImages() : vkDestroyPipeline(vfpDev,pipeline,0) : ProcedureReturn 0
+    EndIf
+  Next
   args=place(16) : If gpuTop>#GPU_BYTES-256 : ProcedureReturn vfpFail(250+k,gpuTop) : EndIf
   For i=0 To 2 : PokeL(gpuBase+args+i*4,PeekL(table+16+i*4)) : Next
-  For i=0 To 3
-    size[i]\type=PeekL(?poolTypes+i*4) : size[i]\descriptorCount=16
-  Next
-  pci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pci\maxSets=4 : pci\poolSizeCount=4 : pci\pPoolSizes=@size[0]
+  For i=0 To 9 : size[i]\type=i : size[i]\descriptorCount=16 : Next
+  pci\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO : pci\maxSets=4 : pci\poolSizeCount=10 : pci\pPoolSizes=@size[0]
   rc=vkCreateDescriptorPool(vfpDev,@pci,0,@pool) : If rc : ProcedureReturn vfpFail(300+k,rc) : EndIf
   ai\sType=#VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO : ai\descriptorPool=pool : ai\descriptorSetCount=sets : ai\pSetLayouts=@setLayout[0]
   rc=vkAllocateDescriptorSets(vfpDev,@ai,@set[0]) : If rc : ProcedureReturn vfpFail(350+k,rc) : EndIf
   For i=0 To count-1
     j=rows+i*#BUFFER_WORDS*4
-    kind=#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : If PeekL(j+20) : kind=#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : EndIf
+    kind=typeOf(kindOf[i],k & 1)
     info\buffer=gpuBuffer : info\offset=at[i] : info\range=PeekL(j+12)
-    If k & 1 : kind=kind+2 : info\offset=at[i]-256 : dynamic[dynamics]=256 : dynamics=dynamics+1 : EndIf
+    If (k & 1) And kindOf[i]<=#K_UNIFORM : info\offset=at[i]-256 : dynamic[dynamics]=256 : dynamics=dynamics+1 : EndIf
+    im\sampler=smp[i] : im\imageView=view[i] : im\imageLayout=#VK_IMAGE_LAYOUT_GENERAL : w\pImageInfo=@im : w\pTexelBufferView=@texels[i]
     w\sType=#VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET : w\dstSet=set[PeekL(j)] : w\dstBinding=PeekL(j+4) : w\dstArrayElement=PeekL(j+8)
     w\descriptorCount=1 : w\descriptorType=kind : w\pBufferInfo=@info
-    vkUpdateDescriptorSets(vfpDev,1,@w,0,0)
+    rc=AnvilVkDescriptorSetsUpdate(vfpDev,1,@w,0,0) : If rc : ProcedureReturn vfpFail(450+k,rc) : EndIf
   Next
   ; one command buffer: contents in, dispatch, contents out
   If vfpBegin()<>0 : ProcedureReturn vfpFail(400+k,0) : EndIf
   For i=0 To count-1
-    copy\srcOffset=from[i] : copy\dstOffset=at[i] : copy\size=PeekL(rows+i*#BUFFER_WORDS*4+12) : vkCmdCopyBuffer(vfpCmd,gpuBuffer,gpuBuffer,1,@copy)
+    If picture[i]
+      vfpBarrier(picture[i],#VK_IMAGE_LAYOUT_UNDEFINED,#VK_IMAGE_LAYOUT_GENERAL) : copyImage(i,blob+PeekL(rows+i*#BUFFER_WORDS*4+24)*4,from[i],1)
+    ElseIf PeekL(rows+i*#BUFFER_WORDS*4+12)
+      copy\srcOffset=from[i] : copy\dstOffset=at[i] : copy\size=PeekL(rows+i*#BUFFER_WORDS*4+12) : vkCmdCopyBuffer(vfpCmd,gpuBuffer,gpuBuffer,1,@copy)
+    EndIf
   Next
   barrier(#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_ACCESS_TRANSFER_WRITE_BIT,#VK_ACCESS_SHADER_READ_BIT | #VK_ACCESS_SHADER_WRITE_BIT)
   vkCmdBindPipeline(vfpCmd,#VK_PIPELINE_BIND_POINT_COMPUTE,pipeline)
@@ -108,7 +189,10 @@ Procedure.i runCase(k.i)
   If k % 3=2 : vkCmdDispatchIndirect(vfpCmd,gpuBuffer,args) : Else : vkCmdDispatch(vfpCmd,PeekL(table+16),PeekL(table+20),PeekL(table+24)) : EndIf
   barrier(#VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,#VK_PIPELINE_STAGE_TRANSFER_BIT,#VK_ACCESS_SHADER_WRITE_BIT,#VK_ACCESS_TRANSFER_READ_BIT)
   For i=0 To count-1
-    copy\srcOffset=at[i] : copy\dstOffset=back[i] : copy\size=PeekL(rows+i*#BUFFER_WORDS*4+12) : vkCmdCopyBuffer(vfpCmd,gpuBuffer,gpuBuffer,1,@copy)
+    If picture[i] : copyImage(i,blob+PeekL(rows+i*#BUFFER_WORDS*4+24)*4,back[i],0)
+    ElseIf PeekL(rows+i*#BUFFER_WORDS*4+12)
+      copy\srcOffset=at[i] : copy\dstOffset=back[i] : copy\size=PeekL(rows+i*#BUFFER_WORDS*4+12) : vkCmdCopyBuffer(vfpCmd,gpuBuffer,gpuBuffer,1,@copy)
+    EndIf
   Next
   ran=V3dTicks() : If vfpFinish(500+k*4) : ProcedureReturn 1 : EndIf : ran=(V3dTicks()-ran)*1000000/V3dCounterHz()
   For i=0 To count-1
@@ -116,7 +200,7 @@ Procedure.i runCase(k.i)
     If PeekL(gpuBase+at[i]-4)<>#GUARD Or PeekL(gpuBase+at[i]+((n+3) & ~3))<>#GUARD : ProcedureReturn vfpFail(700+k,i) : EndIf
     vfpStore(k,0,spent,ran,i,gpuBase+back[i],n,vsvRegisters | ((avkPipeCodeBytes[avkPipeSlot(pipeline)]/8)<<8) | (vsvSlots<<24))
   Next
-  vkDestroyPipeline(vfpDev,pipeline,0) : vkDestroyDescriptorPool(vfpDev,pool,0) : vkDestroyPipelineLayout(vfpDev,layout,0)
+  dropImages() : vkDestroyPipeline(vfpDev,pipeline,0) : vkDestroyDescriptorPool(vfpDev,pool,0) : vkDestroyPipelineLayout(vfpDev,layout,0)
   For s=0 To sets-1 : vkDestroyDescriptorSetLayout(vfpDev,setLayout[s],0) : Next
   ProcedureReturn 0
 EndProcedure
@@ -124,7 +208,7 @@ EndProcedure
 Procedure.i prove()
   Protected k.i,rc.i
   rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
-  If vfpBuffer(#GPU_BYTES,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT,@gpuBuffer,@gpuBase)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
+  If vfpBuffer(#GPU_BYTES,#VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT,@gpuBuffer,@gpuBase)<>0 : ProcedureReturn vfpFail(20,0) : EndIf
   For k=0 To PeekL(?vscCases)-1
     vfpPut(8,k) : rc=runCase(k) : If rc : Break : EndIf
   Next
@@ -138,8 +222,3 @@ Procedure.i Main()
   vfpPut(15,#VFP_MAGIC)
   ProcedureReturn #VFP_REPORT
 EndProcedure
-
-DataSection
-poolTypes:
-Data.l #VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,#VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,#VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC
-EndDataSection

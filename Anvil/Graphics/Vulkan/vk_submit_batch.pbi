@@ -164,7 +164,7 @@ Procedure.i avkSubmitBatch(queue.i,count.i,*commands,fence.i,reservation.i,bound
   If count<1 Or count>#ANVIL_VK_MAX_COMMAND_BUFFERS Or *commands=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   d=avkQueueDev[q]
   Define layer.i,level.i,index.i
-  For i=1 To #ANVIL_VK_MAX_IMAGES
+  For i=1 To #ANVIL_VK_TRACKED_IMAGES
     If avkImgLive[i]
       For level=0 To avkImgLevels[i]-1
         For layer=0 To avkImgLayers[i]-1

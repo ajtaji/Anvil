@@ -664,9 +664,18 @@ and [upstream QPA](evidence/pi4-compute-local-size-20261204/results.qpa.gz).
 Compute no longer has a list of accepted shader shapes. A module is kept as it is, compiled for the V3D 4.2
 processor when its pipeline is created, and a dispatch runs in order with the copies, clears, blits and render
 passes of its command buffer. Descriptor sets, dynamic offsets, push constants of 128 bytes and specialization
-constants follow Vulkan 1.0. Images and samplers in compute shaders, and the vertex and fragment stages of the
-general compiler, are the next steps. The sections about compute below describe the state before this one.
+constants follow Vulkan 1.0. The vertex and fragment stages of the general compiler are the next step. The sections about compute below describe the state before this one.
 [Board results](evidence/pi4-general-compute-20261223/README.md).
+
+## Images of every kind (2026-12-23)
+
+`vkCreateImage` makes one-, two- and three-dimensional images and cubes with up to 2,048 layers, 4,096 texels a
+side and every level, in the 82 formats the texture unit reads, for sampling, storage and transfer. Views choose a
+type, levels, layers, another compatible format and an order of components. Compute shaders sample, fetch, gather
+and compare them, store to them and change texels atomically; samplers may compare. Copies between buffers and
+images, between images, and clears of these images have no restrictions on regions, levels, layers or row lengths.
+Attachments still have the images described below; those become general with the render passes.
+[Board results](evidence/pi4-general-images-20261223/README.md).
 
 ## Indirect compute dispatch
 

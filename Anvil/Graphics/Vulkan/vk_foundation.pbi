@@ -310,6 +310,8 @@ EndProcedure
 ; Fractional viewports lie anywhere from -32768 to 32767. Without this bit
 ; their centers have the range of the V3D's clipper registers.
 #ANVIL_VK_MORE_WIDE_VIEWPORT = 64
+; Images of every kind (vk_image_general.pbi), and comparing samplers.
+#ANVIL_VK_MORE_GENERAL_IMAGES = 128
 #ANVIL_VK_MAX_COLOR_TARGETS = 4
 #ANVIL_VK_VIEWPORT_DEPTH_DEFAULT = $3F80000000000000
 #ANVIL_VK_VIEWPORT_FRACTION_BITS = 7
@@ -418,7 +420,30 @@ Structure AnvilVkBackendSampledImage Align #PB_Structure_AlignC
   cacheBase.i
   cacheBytes.i
   texels.i             ; the elements of a uniform texel buffer, zero for an image
+  layers.i             ; of an array view, zero like one
+  layerStride.i
+  depth.i              ; of a 3D image, else zero
+  pad.i                ; what the first level's layout adds to its height, in the backend's blocks
+  swizzle.i            ; a view's order of components: 0 as stored, else three bits each, red lowest: 0, 1, 2 to 5 for red to alpha
+  compareOp.a          ; of a comparing sampler, else zero
+  unnormalized.a
+  cube.a               ; 1 for a cube, 2 for an array of cubes; layers counts faces
+  oneRow.a             ; a one-dimensional image
+  samples.a
+  asStorage.a          ; for loads and stores instead of sampling
 EndStructure
+; What the backend knows of a format: a block's bytes and size in texels.
+Structure AnvilVkFormatInfo Align #PB_Structure_AlignC
+  bytes.i : blockW.i : blockH.i : flags.i
+EndStructure
+#ANVIL_VK_FORMAT_FILTER=1 : #ANVIL_VK_FORMAT_SRGB=2 : #ANVIL_VK_FORMAT_SINT=4 : #ANVIL_VK_FORMAT_UINT=8 : #ANVIL_VK_FORMAT_DEPTH=16 : #ANVIL_VK_FORMAT_TARGET=32
+; An image to be laid out, and what that comes to.
+Structure AnvilVkBackendImageShape Align #PB_Structure_AlignC
+  format.i : type.i : width.i : height.i : depth.i : layers.i : levels.i : samples.i
+  bytes.i : stride.i : alignment.i
+EndStructure
+#ANVIL_VK_MAX_IMAGE_EXTENT = 4096
+#ANVIL_VK_MAX_IMAGE_LAYERS = 2048
 
 ; Closed resource plan returned by the backend that owns the physical image
 ; layout. Portable Vulkan code retains the values but never interprets the
@@ -436,6 +461,7 @@ Structure AnvilVkBackendImagePlan Align #PB_Structure_AlignC
   ; the following entries receive the smaller slices. Offset is zero for
   ; an ordinary image and nonzero for a successfully planned mip chain.
   mipLevels.i
+  pad.i                ; what the layout adds to the height, in the backend's blocks
 EndStructure
 
 ; One already-validated whole-image transfer. No Vulkan handles cross the
@@ -1021,12 +1047,18 @@ Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
   slots.i                              ; workgroups whose memory exists at once
   sharedBytes.i                        ; workgroup memory
   threadBytes.i                        ; memory for all threads together
+  rawWords.i                           ; the driver's own shaders: words an image store without a format writes
 EndStructure
 Declare.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
+; The 32 bytes the texture unit reads about an image and about a sampler. The first
+; answers 0 for a format the unit does not read.
+Declare.i avkBackendTextureRecord(at.i,*s.AnvilVkBackendSampledImage)
+Declare.i avkBackendFormatInfo(format.i,*info.AnvilVkFormatInfo)
+; Offsets, tiling and sizes of every level into the plans at *levels.
+Declare.i avkBackendImageLayout(*shape.AnvilVkBackendImageShape,*levels)
+Declare avkBackendSamplerRecord(at.i,*s.AnvilVkBackendSampledImage)
 ; The program was written to this GPU memory.
 Declare avkBackendProgramReady(base.i, bytes.i)
-; Memory for shader words and recipes, 0 where the backend compiles no shaders.
-Declare.i avkBackendHostStorage(*bytes)
 
 ; One dispatch. The queue owns the memory and every buffer in ranges. A failed
 ; call can be rolled back only while mayHaveLaunched is zero.

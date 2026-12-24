@@ -239,7 +239,6 @@ EndProcedure
 ; dispatch is remembered and not run.
 Global avkTbProgram.AnvilVkBackendProgram
 Global avkTbDispatch.AnvilVkBackendDispatch
-Global Dim avkTbHostStore.q[8192]
 Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   If avkTbComputeMode = 0 Or avkTbProgram\error
     *job\error = "This device compiles no shaders of this kind."
@@ -252,12 +251,18 @@ Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   *job\sharedBytes = avkTbProgram\sharedBytes : *job\threadBytes = avkTbProgram\threadBytes
   ProcedureReturn #VK_SUCCESS
 EndProcedure
-Procedure avkBackendProgramReady(base.i, bytes.i)
+Procedure.i avkBackendTextureRecord(at.i,*s.AnvilVkBackendSampledImage)
+  ProcedureReturn 0
 EndProcedure
-Procedure.i avkBackendHostStorage(*bytes)
-  If avkTbComputeMode = 0 : ProcedureReturn 0 : EndIf
-  PokeI(*bytes, 65536)
-  ProcedureReturn @avkTbHostStore[0]
+Procedure avkBackendSamplerRecord(at.i,*s.AnvilVkBackendSampledImage)
+EndProcedure
+Procedure.i avkBackendFormatInfo(format.i,*info.AnvilVkFormatInfo)
+  ProcedureReturn 0
+EndProcedure
+Procedure.i avkBackendImageLayout(*shape.AnvilVkBackendImageShape,*levels)
+  ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED
+EndProcedure
+Procedure avkBackendProgramReady(base.i, bytes.i)
 EndProcedure
 Procedure.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
   Define k.i

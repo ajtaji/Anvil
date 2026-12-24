@@ -1,0 +1,228 @@
+; How the V3D 4.2 texture unit reads a Vulkan format, and the records it wants:
+; one table and two procedures for every image, sampler and texel buffer.
+; SPDX-License-Identifier: MIT
+;
+; Types and field positions are those of Mesa's v3d_packet.xml; the pairing with
+; Vulkan's formats follows v3dvx_formats.c (MIT, licenses/Mesa-MIT.txt).
+
+#AVK_V3D_FMT_FILTER=1 : #AVK_V3D_FMT_SRGB=2 : #AVK_V3D_FMT_SINT=4 : #AVK_V3D_FMT_UINT=8 : #AVK_V3D_FMT_DEPTH=16
+#AVK_V3D_FMT_TARGET=32                    ; the tile buffer has it as a color
+; Vulkan format, texture type, swizzle, bytes of a block, its width, its height,
+; flags. The swizzle has three bits a component, red lowest: 0, 1, or 2 to 5 for
+; the stored red, green, blue and alpha.
+Structure AvkV3dFormat Align #PB_Structure_AlignC
+  format.l : type.l : swizzle.l : bytes.l : blockW.l : blockH.l : flags.l
+EndStructure
+DataSection
+avkV3dFormats:
+Data.l   2,  7,$B1A, 2,1,1,33   ; R4G4B4A4_UNORM_PACK16
+Data.l   3,  7,$A9C, 2,1,1,33   ; B4G4R4A4_UNORM_PACK16
+Data.l   4,  6,$31A, 2,1,1,33   ; R5G6B5_UNORM_PACK16
+Data.l   5,  6,$29C, 2,1,1,33   ; B5G6R5_UNORM_PACK16
+Data.l   6,  8,$B1A, 2,1,1,33   ; R5G5B5A1_UNORM_PACK16
+Data.l   7,  8,$A9C, 2,1,1,33   ; B5G5R5A1_UNORM_PACK16
+Data.l   8,115,$A9C, 2,1,1,33   ; A1R5G5B5_UNORM_PACK16
+Data.l   9,  0,$202, 1,1,1,33   ; R8_UNORM
+Data.l  10,  1,$202, 1,1,1, 1   ; R8_SNORM
+Data.l  13, 97,$202, 1,1,1,40   ; R8_UINT
+Data.l  14, 96,$202, 1,1,1,36   ; R8_SINT
+Data.l  16,  2,$21A, 2,1,1,33   ; R8G8_UNORM
+Data.l  17,  3,$21A, 2,1,1, 1   ; R8G8_SNORM
+Data.l  20, 99,$21A, 2,1,1,40   ; R8G8_UINT
+Data.l  21, 98,$21A, 2,1,1,36   ; R8G8_SINT
+Data.l  37,  4,$B1A, 4,1,1,33   ; R8G8B8A8_UNORM
+Data.l  38,  5,$B1A, 4,1,1, 1   ; R8G8B8A8_SNORM
+Data.l  41,101,$B1A, 4,1,1,40   ; R8G8B8A8_UINT
+Data.l  42,100,$B1A, 4,1,1,36   ; R8G8B8A8_SINT
+Data.l  43,  4,$B1A, 4,1,1,35   ; R8G8B8A8_SRGB
+Data.l  44,  4,$A9C, 4,1,1,33   ; B8G8R8A8_UNORM
+Data.l  45,  5,$A9C, 4,1,1, 1   ; B8G8R8A8_SNORM
+Data.l  48,101,$A9C, 4,1,1,40   ; B8G8R8A8_UINT
+Data.l  49,100,$A9C, 4,1,1,36   ; B8G8R8A8_SINT
+Data.l  50,  4,$A9C, 4,1,1,35   ; B8G8R8A8_SRGB
+Data.l  51,  4,$B1A, 4,1,1,33   ; A8B8G8R8_UNORM_PACK32
+Data.l  52,  5,$B1A, 4,1,1, 1   ; A8B8G8R8_SNORM_PACK32
+Data.l  55,101,$B1A, 4,1,1,40   ; A8B8G8R8_UINT_PACK32
+Data.l  56,100,$B1A, 4,1,1,36   ; A8B8G8R8_SINT_PACK32
+Data.l  57,  4,$B1A, 4,1,1,35   ; A8B8G8R8_SRGB_PACK32
+Data.l  58,  9,$A9C, 4,1,1,33   ; A2R10G10B10_UNORM_PACK32
+Data.l  62,114,$A9C, 4,1,1,40   ; A2R10G10B10_UINT_PACK32
+Data.l  64,  9,$B1A, 4,1,1,33   ; A2B10G10R10_UNORM_PACK32
+Data.l  68,114,$B1A, 4,1,1,40   ; A2B10G10R10_UINT_PACK32
+Data.l  70, 10,$202, 2,1,1, 1   ; R16_UNORM
+Data.l  71, 11,$202, 2,1,1, 1   ; R16_SNORM
+Data.l  74,103,$202, 2,1,1,40   ; R16_UINT
+Data.l  75,102,$202, 2,1,1,36   ; R16_SINT
+Data.l  76, 16,$202, 2,1,1,33   ; R16_SFLOAT
+Data.l  77, 12,$21A, 4,1,1, 1   ; R16G16_UNORM
+Data.l  78, 13,$21A, 4,1,1, 1   ; R16G16_SNORM
+Data.l  81,105,$21A, 4,1,1,40   ; R16G16_UINT
+Data.l  82,104,$21A, 4,1,1,36   ; R16G16_SINT
+Data.l  83, 17,$21A, 4,1,1,33   ; R16G16_SFLOAT
+Data.l  91, 14,$B1A, 8,1,1, 1   ; R16G16B16A16_UNORM
+Data.l  92, 15,$B1A, 8,1,1, 1   ; R16G16B16A16_SNORM
+Data.l  95,107,$B1A, 8,1,1,40   ; R16G16B16A16_UINT
+Data.l  96,106,$B1A, 8,1,1,36   ; R16G16B16A16_SINT
+Data.l  97, 18,$B1A, 8,1,1,33   ; R16G16B16A16_SFLOAT
+Data.l  98,109,$202, 4,1,1,40   ; R32_UINT
+Data.l  99,108,$202, 4,1,1,36   ; R32_SINT
+Data.l 100, 29,$202, 4,1,1,32   ; R32_SFLOAT
+Data.l 101,111,$21A, 8,1,1,40   ; R32G32_UINT
+Data.l 102,110,$21A, 8,1,1,36   ; R32G32_SINT
+Data.l 103, 30,$21A, 8,1,1,32   ; R32G32_SFLOAT
+Data.l 107,113,$B1A,16,1,1,40   ; R32G32B32A32_UINT
+Data.l 108,112,$B1A,16,1,1,36   ; R32G32B32A32_SINT
+Data.l 109, 31,$B1A,16,1,1,32   ; R32G32B32A32_SFLOAT
+Data.l 122, 19,$31A, 4,1,1,33   ; B10G11R11_UFLOAT_PACK32
+Data.l 123, 20,$31A, 4,1,1, 1   ; E5B9G9R9_UFLOAT_PACK32
+Data.l 124, 21,$202, 2,1,1,17   ; D16_UNORM
+Data.l 125, 24,$202, 4,1,1,17   ; X8_D24_UNORM_PACK32
+Data.l 126, 23,$202, 4,1,1,17   ; D32_SFLOAT
+Data.l 129, 24,$202, 4,1,1,17   ; D24_UNORM_S8_UINT
+Data.l 131, 48,$31A, 8,4,4, 1   ; BC1_RGB_BLOCK
+Data.l 132, 48,$31A, 8,4,4, 3   ; BC1_RGB_SRGB_BLOCK
+Data.l 133, 48,$B1A, 8,4,4, 1   ; BC1_RGBA_BLOCK
+Data.l 134, 48,$B1A, 8,4,4, 3   ; BC1_RGBA_SRGB_BLOCK
+Data.l 135, 49,$B1A,16,4,4, 1   ; BC2_BLOCK
+Data.l 136, 49,$B1A,16,4,4, 3   ; BC2_SRGB_BLOCK
+Data.l 137, 50,$B1A,16,4,4, 1   ; BC3_BLOCK
+Data.l 138, 50,$B1A,16,4,4, 3   ; BC3_SRGB_BLOCK
+Data.l 147, 32,$31A, 8,4,4, 1   ; ETC2_R8G8B8_UNORM_BLOCK
+Data.l 148, 32,$31A, 8,4,4, 3   ; ETC2_R8G8B8_SRGB_BLOCK
+Data.l 149, 33,$B1A, 8,4,4, 1   ; ETC2_R8G8B8A1_UNORM_BLOCK
+Data.l 150, 33,$B1A, 8,4,4, 3   ; ETC2_R8G8B8A1_SRGB_BLOCK
+Data.l 151, 38,$B1A,16,4,4, 1   ; ETC2_R8G8B8A8_UNORM_BLOCK
+Data.l 152, 38,$B1A,16,4,4, 3   ; ETC2_R8G8B8A8_SRGB_BLOCK
+Data.l 153, 34,$202, 8,4,4, 1   ; EAC_R11_UNORM_BLOCK
+Data.l 154, 35,$202, 8,4,4, 1   ; EAC_R11_SNORM_BLOCK
+Data.l 155, 36,$21A,16,4,4, 1   ; EAC_R11G11_UNORM_BLOCK
+Data.l 156, 37,$21A,16,4,4, 1   ; EAC_R11G11_SNORM_BLOCK
+Data.l 0
+EndDataSection
+
+Procedure.i avkV3dFormatOf(format.i)
+  Protected *f.AvkV3dFormat=?avkV3dFormats
+  While *f\format<>0
+    If *f\format=format : ProcedureReturn *f : EndIf
+    *f=*f+SizeOf(AvkV3dFormat)
+  Wend
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i avkBackendFormatInfo(format.i,*info.AnvilVkFormatInfo)
+  Protected *f.AvkV3dFormat=avkV3dFormatOf(format)
+  If *f=0 : ProcedureReturn 0 : EndIf
+  *info\bytes=*f\bytes : *info\blockW=*f\blockW : *info\blockH=*f\blockH : *info\flags=*f\flags
+  ProcedureReturn 1
+EndProcedure
+
+; Where the texture unit expects every level of an image: the smallest first,
+; each in the tiling its size asks for, level 0 last on a page. The rules are
+; those of Mesa's v3d_setup_slices (MIT, licenses/Mesa-MIT.txt): from level 2 on
+; sizes follow the power of two over level 1's, in blocks of a compressed format.
+Procedure.i avkV3dLevelExtent(extent.i,level.i,block.i)
+  Protected n.i=extent>>level,p.i=1
+  If level<2 : If n<1 : n=1 : EndIf : ProcedureReturn (n+block-1)/block : EndIf
+  n=extent>>1 : If n<1 : n=1 : EndIf : n=(n+block-1)/block
+  While p<n : p=p<<1 : Wend
+  n=(p*block)>>(level-1) : If n<1 : n=1 : EndIf
+  ProcedureReturn (n+block-1)/block
+EndProcedure
+Procedure.i avkBackendImageLayout(*shape.AnvilVkBackendImageShape,*levels)
+  Protected *f.AvkV3dFormat=avkV3dFormatOf(*shape\format),*p.AnvilVkBackendImagePlan,level.i,w.i,h.i,n.i,tileW.i,tileH.i,rows.i,past.i,offset.i,size.i,bytes.i,k.i,four.i=Bool(*shape\samples=#VK_SAMPLE_COUNT_4_BIT)
+  If *f=0 : ProcedureReturn #VK_ERROR_FORMAT_NOT_SUPPORTED : EndIf
+  bytes=*f\bytes : tileW=avkV3dUtileWidth(bytes) : tileH=avkV3dUtileHeight(bytes)
+  For level=*shape\levels-1 To 0 Step -1
+    *p=*levels+level*SizeOf(AnvilVkBackendImagePlan)
+    w=avkV3dLevelExtent(*shape\width,level,*f\blockW) : h=avkV3dLevelExtent(*shape\height,level,*f\blockH)
+    ; Slices follow the power of two from level 1 on: level 1 has level 2's twice.
+    n=*shape\depth : If level : n=1 : While n<*shape\depth>>1 : n=n<<1 : Wend : n=n>>(level-1) : If n<1 : n=1 : EndIf : EndIf
+    If four : w=w*2 : h=h*2 : EndIf
+    *p\pad=0 : *p\rowPitch=0 : *p\alignment=4096
+    If *shape\type=#VK_IMAGE_TYPE_1D
+      ; One-dimensional images are plain rows of whole 64-byte units.
+      w=(w+64/bytes-1) & ~(64/bytes-1) : *p\backendLayout=#V3D_MEMFMT_RASTER : *p\rowPitch=w*bytes
+    ElseIf four=0 And (w<=tileW Or h<=tileH)
+      *p\backendLayout=#V3D_MEMFMT_LINEARTILE : w=(w+tileW-1) & ~(tileW-1) : h=(h+tileH-1) & ~(tileH-1)
+    ElseIf four=0 And w<=4*tileW
+      *p\backendLayout=#V3D_MEMFMT_UBLINEAR_1 : If w>2*tileW : *p\backendLayout=#V3D_MEMFMT_UBLINEAR_2 : EndIf
+      w=(w+2*tileW-1) & ~(2*tileW-1) : h=(h+2*tileH-1) & ~(2*tileH-1)
+    Else
+      ; Rows of UIF blocks: 32 of them fill the page cache, so odd columns must
+      ; not begin near a multiple of that, or exactly at one with XOR.
+      w=(w+8*tileW-1) & ~(8*tileW-1) : rows=(h+2*tileH-1)/(2*tileH) : past=rows & 31
+      If past>0 And past<6 And rows>=32 : *p\pad=6-past : ElseIf past>26 : *p\pad=32-past : EndIf
+      rows=rows+*p\pad : h=rows*2*tileH
+      *p\backendLayout=#V3D_MEMFMT_UIF_NO_XOR : If (rows & 31)=0 : *p\backendLayout=#V3D_MEMFMT_UIF_XOR : EndIf
+    EndIf
+    *p\paddedWidth=w : *p\paddedHeight=h : *p\bytes=w*h*bytes : *p\offset=offset
+    size=*p\bytes*n
+    ; Level 1 begins on a page if it or a smaller one can use XOR.
+    If level=1 And w>8*tileW And h>26*2*tileH : size=(size+4095) & ~4095 : EndIf
+    offset=offset+size
+  Next
+  ; Every level moves up so that level 0 begins on a page.
+  *p=*levels : k=((*p\offset+4095) & ~4095)-*p\offset
+  For level=0 To *shape\levels-1 : *p=*levels+level*SizeOf(AnvilVkBackendImagePlan) : *p\offset=*p\offset+k : Next
+  *p=*levels : offset=offset+k : *shape\alignment=4096
+  If *shape\type=#VK_IMAGE_TYPE_3D
+    *shape\stride=*p\bytes : *shape\bytes=offset
+  Else
+    *shape\stride=(offset+63) & ~63 : *shape\bytes=(*shape\layers-1)* *shape\stride+offset
+  EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; Six words for the texture unit from an image's description. 0 for a format it
+; does not read.
+Procedure.i avkBackendTextureRecord(at.i,*s.AnvilVkBackendSampledImage)
+  Protected *f.AvkV3dFormat=avkV3dFormatOf(*s\format),base.i=*s\base,layers.i=*s\layers,height.i=*s\height,k.i,w.i,swizzle.i,view.i,strict.i
+  If *f=0 : ProcedureReturn 0 : EndIf
+  If layers<1 : layers=1 : EndIf
+  If *s\depth>1 : layers=*s\depth : EndIf
+  ; Lookups count an array's cubes, loads and stores its faces.
+  If *s\cube=2 And *s\asStorage=0 : layers=layers/6 : EndIf
+  If *s\oneRow : height=*s\width>>14 : EndIf          ; where one dimension keeps the upper bits of its width
+  If *f\flags&#AVK_V3D_FMT_SRGB : base=base|8 : EndIf
+  ; A view's own order of components on top of the format's.
+  swizzle=*f\swizzle
+  If *s\swizzle
+    view=*s\swizzle : swizzle=0
+    For k=0 To 3
+      w=(view>>(k*3))&7 : If w>=2 : w=(*f\swizzle>>((w-2)*3))&7 : EndIf
+      swizzle=swizzle|(w<<(k*3))
+    Next
+  EndIf
+  PokeL(at,base)
+  PokeL(at+4,((*s\layerStride>>6)&$3FFFFFF)|((*s\width&$3F)<<26))
+  PokeL(at+8,((*s\width>>6)&$FF)|((height&$3FFF)<<8)|((layers&$3FF)<<22))
+  w=((layers>>10)&15)|(*f\type<<4)|(swizzle<<12)|(*s\maxMip<<24)|(*s\baseMip<<28)
+  ; Level 0 is said to be strictly UIF, with the padding and the XOR its layout
+  ; has. A smaller tiling the unit finds by itself, from the size.
+  strict=Bool(*s\tiling=#VK_IMAGE_TILING_OPTIMAL And *s\oneRow=0 And (*s\backendLayout<#V3D_MEMFMT_LINEARTILE Or *s\backendLayout>#V3D_MEMFMT_UBLINEAR_2))
+  If strict : w=w|(1<<11) : EndIf
+  PokeL(at+12,w)
+  w=0 : If strict : w=(1<<6)|(*s\pad&15) : If *s\backendLayout=#V3D_MEMFMT_UIF_XOR : w=w|(1<<4) : EndIf : EndIf
+  PokeL(at+16,w) : PokeL(at+20,0) : PokeL(at+24,0) : PokeL(at+28,0)
+  ProcedureReturn 1
+EndProcedure
+
+; V3D wrap order is repeat, clamp, mirror, border.
+Procedure.i avkV3dWrap(mode.i)
+  If mode=#VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : ProcedureReturn 2 : EndIf
+  If mode=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : ProcedureReturn 1 : EndIf
+  ProcedureReturn mode
+EndProcedure
+; Six words of sampler state. sRGB is decided by the texture's record alone.
+Procedure avkBackendSamplerRecord(at.i,*s.AnvilVkBackendSampledImage)
+  Protected w.i,u.i=*s\addressModeU,v.i=*s\addressModeV,r.i=*s\addressModeW
+  If *s\hasAddressModes=0 : u=#VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : v=u : r=u : EndIf       ; the blit's own lookups
+  w=(*s\minLod<<8)|(*s\maxLod<<20)|((*s\compareOp&7)<<4)
+  If *s\mipFilter=#VK_SAMPLER_MIPMAP_MODE_NEAREST : w=w|4 : EndIf
+  If *s\minFilter=#VK_FILTER_NEAREST : w=w|2 : EndIf
+  If *s\magFilter=#VK_FILTER_NEAREST : w=w|1 : EndIf
+  PokeL(at,w)
+  w=(avkV3dWrap(u)<<16)|(avkV3dWrap(v)<<19)|(avkV3dWrap(r)<<22)|((*s\borderColor>>1)<<26)
+  PokeL(at+4,w|(*s\lodBias&$FFFF))
+  PokeQ(at+8,0) : PokeQ(at+16,0) : PokeQ(at+24,0)
+EndProcedure

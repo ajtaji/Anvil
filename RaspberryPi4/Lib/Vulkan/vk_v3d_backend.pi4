@@ -216,7 +216,11 @@ Procedure.i avkBackendCaps()
 EndProcedure
 
 Procedure.i avkBackendMoreCaps()
-  ProcedureReturn 0
+  CompilerIf #PMF_CHIP = 2711
+    ProcedureReturn #ANVIL_VK_MORE_GENERAL_IMAGES
+  CompilerElse
+    ProcedureReturn 0
+  CompilerEndIf
 EndProcedure
 
 Procedure.i avkBackendName()

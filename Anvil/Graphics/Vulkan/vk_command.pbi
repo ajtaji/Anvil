@@ -23,15 +23,16 @@
 ;                                     whatever the image format is
 ; No implementation source was consulted or translated.
 ;
+XIncludeFile "Anvil/Graphics/Vulkan/vk_host.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_sync.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_semaphore.pbi"
 
 ; Ops are drawn from ONE pool rather than reserved per command buffer, so
 ; running out of them is a real VK_ERROR_OUT_OF_HOST_MEMORY that a test
 ; can provoke, and so a hundred idle command buffers cost nothing.
-#ANVIL_VK_MAX_OPS = 64
+#ANVIL_VK_MAX_OPS = 512
 #ANVIL_VK_MAX_UPDATE_BYTES = 65536
-#ANVIL_VK_MAX_CB_REFS = #ANVIL_VK_MAX_COLOR_LAYERS + #ANVIL_VK_MAX_IMAGES
+#ANVIL_VK_MAX_CB_REFS = #ANVIL_VK_MAX_COLOR_LAYERS + #ANVIL_VK_TRACKED_IMAGES
 
 ; One shared pool holds every non-empty vkCmdDraw snapshot recorded by every
 ; command buffer. Native Neon has 4096 flat plus 2048 textured draw records.
@@ -122,6 +123,7 @@ EndStructure
 #ANVIL_VK_OP_END_QUERY = 24
 #ANVIL_VK_OP_RESOLVE_ATTACHMENT = 25
 #ANVIL_VK_OP_MIP_TRANSFER = 26
+#ANVIL_VK_OP_IMAGE_WORK = 27
 Global Dim avkCbQueryPool.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryIndex.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
 Global Dim avkCbQueryInPass.i[#ANVIL_VK_MAX_COMMAND_BUFFERS+1]
@@ -179,9 +181,18 @@ Global Dim avkOpSourcePitch.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpBufferPitch.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpRows.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpCopyGroup.i[#ANVIL_VK_MAX_OPS + 1]
-; Each possible update operation owns the complete Vulkan 1.0 maximum so
-; its source bytes survive caller mutation until reset or submission.
-Global Dim avkOpUpdateData.a[#ANVIL_VK_MAX_OPS * #ANVIL_VK_MAX_UPDATE_BYTES]
+; The host block with an update's bytes, which the application may change at once.
+Global Dim avkOpUpdate.i[#ANVIL_VK_MAX_OPS + 1]
+; A copy or fill by the driver's own compute shader, in blocks of 1 << shift bytes.
+Structure AnvilVkImageWork Align #PB_Structure_AlignC
+  mode.i : shift.i
+  source.i : target.i : buffer.i
+  sourceLevel.i : targetLevel.i
+  to.i[3] : from.i[3] : size.i[3]                                    ; column, row, layer or slice
+  line.i[3]                                                          ; first byte in the buffer, blocks in a row, rows in a layer
+  value.l[4]
+EndStructure
+Global Dim avkWork.AnvilVkImageWork[#ANVIL_VK_MAX_OPS + 1]
 
 Global Dim avkCbOpHead.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCbOpTail.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
@@ -645,6 +656,10 @@ Global avkCompleteCount.i = 0
 Declare avkComputeFlightRefs(c.i, delta.i)
 Declare.i avkFlightDispatch(d.i, op.i)
 Declare.i avkDispatchCheck(d.i, op.i, *bytes)
+Declare.i avkFlightImageWork(d.i, op.i)
+Declare.i avkWorkCheck(d.i, op.i, *bytes)
+Declare avkWorkRefs(op.i, delta.i)
+Declare avkCopyRecordedData(*dst,*src,bytes.i)
 
 Procedure.i avkRefIndex(c.i, k.i)
   ProcedureReturn ((c - 1) * #ANVIL_VK_MAX_CB_REFS) + k
@@ -690,6 +705,7 @@ Procedure avkOpsRelease(c.i)
   While o <> 0
     n = avkOpNext[o]
     avkOpLive[o] = 0
+    If avkOpUpdate[o] : avkHostFree(avkOpUpdate[o]) : avkOpUpdate[o] = 0 : EndIf
     avkOpNext[o] = 0
     avkOpKind[o] = #ANVIL_VK_OP_NONE
     avkOpBuffer[o] = 0
@@ -899,17 +915,15 @@ Procedure AnvilVkCmdUpdateBuffer(commandBuffer.i, dstBuffer.i, dstOffset.i, data
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdUpdateBuffer needs a live, bound same-device transfer-destination buffer covering the complete range (Anvil code -20004, invalid buffer); repair the binding or range.")
     ProcedureReturn
   EndIf
-  o = avkOpAppend(c, #ANVIL_VK_OP_UPDATE_BUFFER)
+  i = avkHostAlloc(dataSize) : o = 0
+  If i : o = avkOpAppend(c, #ANVIL_VK_OP_UPDATE_BUFFER) : EndIf
   If o = 0
-    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool ran out of recorded-command storage for vkCmdUpdateBuffer (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); reset unused command buffers.")
+    If i : avkHostFree(i) : EndIf
+    avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "the command pool ran out of storage for vkCmdUpdateBuffer (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY); reset command buffers that are no longer needed.")
     ProcedureReturn
   EndIf
-  *payload = @avkOpUpdateData[(o - 1) * #ANVIL_VK_MAX_UPDATE_BYTES]
-  i = 0
-  While i < dataSize
-    PokeA(*payload + i, PeekA(*pData + i))
-    i = i + 1
-  Wend
+  avkOpUpdate[o] = i
+  avkCopyRecordedData(avkHostAddress(i), *pData, dataSize)
   avkOpBuffer[o] = dstBuffer
   avkOpBufferOffset[o] = dstOffset
   avkOpSourceBytes[o] = dataSize
@@ -2451,6 +2465,8 @@ Procedure AnvilVkCmdImageBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i
     avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdPipelineBarrier was given an image that belongs to a different VkDevice from the command buffer's pool (Anvil code -20003, wrong parent); every object in one command buffer must share one device.")
     ProcedureReturn
   EndIf
+  ; Of a general image nothing is tracked: every job is over before the next begins.
+  If s > #ANVIL_VK_TRACKED_IMAGES : ProcedureReturn : EndIf
   If avkImgBound[s] = 0
     avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdPipelineBarrier was given an image with no memory bound to it (Anvil code -20004, image not bound); call vkBindImageMemory before recording any command that touches the image.")
     ProcedureReturn
@@ -3031,6 +3047,9 @@ Procedure.i avkFlightAdvance()
       Case #ANVIL_VK_OP_DISPATCH
         job = avkFlightDispatch(avkPoolDev[avkCmdPool[avkFlightCb]], op)
         If job < 0 : ProcedureReturn job : EndIf
+      Case #ANVIL_VK_OP_IMAGE_WORK
+        job = avkFlightImageWork(avkPoolDev[avkCmdPool[avkFlightCb]], op)
+        If job < 0 : ProcedureReturn job : EndIf
       Case #ANVIL_VK_OP_RESET_QUERIES,#ANVIL_VK_OP_TIMESTAMP,#ANVIL_VK_OP_COPY_QUERIES,#ANVIL_VK_OP_BEGIN_QUERY,#ANVIL_VK_OP_END_QUERY
         job=avkExecuteQuery(op,avkPoolDev[avkCmdPool[avkFlightCb]])
         If job=#VK_NOT_READY
@@ -3352,6 +3371,10 @@ Procedure.i AnvilVkQueueSubmitOne(queue.i, commandBuffer.i, fence.i, semaphoreRe
       bufferCopies = bufferCopies + 1
     ElseIf avkOpKind[o] = #ANVIL_VK_OP_DISPATCH
       job = avkDispatchCheck(d, o, @dispatchBytes)
+      If job <> #VK_SUCCESS : ProcedureReturn job : EndIf
+      If blitBytes < dispatchBytes : blitBytes = dispatchBytes : EndIf
+    ElseIf avkOpKind[o] = #ANVIL_VK_OP_IMAGE_WORK
+      job = avkWorkCheck(d, o, @dispatchBytes)
       If job <> #VK_SUCCESS : ProcedureReturn job : EndIf
       If blitBytes < dispatchBytes : blitBytes = dispatchBytes : EndIf
     EndIf

@@ -208,7 +208,7 @@ EndProcedure
 ; --- the walk ----------------------------------------------------------------------
 Procedure.i vscCapability(c.i)
   Select c
-    Case 0,1,27,28,30,32,33,34,35,40,43,44,46,47,49,50,51,52,55,56,57 : ProcedureReturn 1
+    Case 0,1,25,27,28,29,30,31,32,33,34,35,40,45,48,43,44,46,47,49,50,51,52,55,56,57 : ProcedureReturn 1
     Case 5345,4427,4441,4442 : ProcedureReturn 1        ; Vulkan memory model, draw parameters, variable pointers
   EndSelect
   ProcedureReturn 0

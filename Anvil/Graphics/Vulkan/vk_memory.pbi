@@ -30,7 +30,10 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 #ANVIL_VK_DEVICE_MEMORY_LIMIT = 4096
 #ANVIL_VK_PUBLIC_MEMORY_SLOTS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_MEMORY_LIMIT
 #ANVIL_VK_MAX_MEMORY = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + 16 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
-#ANVIL_VK_MAX_IMAGES = 8 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
+; Images whose layouts are tracked, and above them the general ones of
+; vk_image_general.pbi.
+#ANVIL_VK_TRACKED_IMAGES = 8 + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
+#ANVIL_VK_MAX_IMAGES = #ANVIL_VK_TRACKED_IMAGES + 192
 
 ; BGRA8 is four bytes per texel. This is the one format this slice knows,
 ; and the constant exists so the arithmetic below names it rather than
@@ -95,6 +98,8 @@ Global Dim avkImgSamples.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgType.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgW.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgH.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgD.i[#ANVIL_VK_MAX_IMAGES + 1]
+Global Dim avkImgFlags.l[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgFormat.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgTiling.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgUsage.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -111,7 +116,7 @@ Global Dim avkImgLayerBytes.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgLayerStride.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgLevels.a[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgMipPlan.AnvilVkBackendImagePlan[(#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_MIP_LEVELS]
-#ANVIL_VK_SUBRESOURCE_COUNT = (#ANVIL_VK_MAX_IMAGES + 1) * #ANVIL_VK_MAX_COLOR_LAYERS * #ANVIL_VK_MAX_MIP_LEVELS
+#ANVIL_VK_SUBRESOURCE_COUNT = (#ANVIL_VK_TRACKED_IMAGES + 1) * #ANVIL_VK_MAX_COLOR_LAYERS * #ANVIL_VK_MAX_MIP_LEVELS
 Global Dim avkImgLayout.l[#ANVIL_VK_SUBRESOURCE_COUNT]
 Global Dim avkImgOwnerQf.i[#ANVIL_VK_MAX_IMAGES + 1]
 Global Dim avkImgInFlight.i[#ANVIL_VK_MAX_IMAGES + 1]
@@ -519,9 +524,10 @@ Procedure.i avkD16Sampled(format.i,tiling.i)
   ProcedureReturn 0
 EndProcedure
 
+; The layouts an image may be read in. The texture unit sees no difference.
 Procedure.i avkSampledImageLayout(format.i,layout.i)
-  If layout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL Or ((format=#VK_FORMAT_D32_SFLOAT Or avkTiledTransferBytes(format)) And layout=#VK_IMAGE_LAYOUT_GENERAL) : ProcedureReturn 1 : EndIf
-  ProcedureReturn Bool(format=#VK_FORMAT_D16_UNORM And (layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL Or layout=#VK_IMAGE_LAYOUT_GENERAL))
+  If layout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL Or layout=#VK_IMAGE_LAYOUT_GENERAL : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)<>0)
 EndProcedure
 
 Procedure.i avkImageCopyAlignment(img.i)
@@ -801,7 +807,7 @@ EndProcedure
 ;  IMAGES.
 ; ----------------------------------------------------------------------
 Procedure.i avkSubresourceIndex(s.i,layer.i,level.i)
-  ProcedureReturn (level * #ANVIL_VK_MAX_COLOR_LAYERS + layer) * (#ANVIL_VK_MAX_IMAGES + 1) + s
+  ProcedureReturn (level * #ANVIL_VK_MAX_COLOR_LAYERS + layer) * (#ANVIL_VK_TRACKED_IMAGES + 1) + s
 EndProcedure
 
 Procedure.i avkMipIndex(s.i,level.i)
@@ -940,14 +946,14 @@ Procedure.i avkCreateImageSamples(device.i, width.i, height.i, format.i, tiling.
   Define imageBytes.i=(layers-1)*stride+chainBytes
   If (layers>1 Or mips>1) And imageBytes>avkBackendHeapBytes() : ProcedureReturn avkFault(#VK_ERROR_OUT_OF_DEVICE_MEMORY,"The complete image exceeds the backend memory heap.") : EndIf
   s = 1
-  While s <= #ANVIL_VK_MAX_IMAGES And avkImgLive[s] <> 0 : s = s + 1 : Wend
-  If s > #ANVIL_VK_MAX_IMAGES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  While s <= #ANVIL_VK_TRACKED_IMAGES And avkImgLive[s] <> 0 : s = s + 1 : Wend
+  If s > #ANVIL_VK_TRACKED_IMAGES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkImgGen[s] = avkNextGen(avkImgGen[s])
   avkImgLive[s] = 1
   avkImgDev[s] = d
   avkImgSamples[s] = samples
   avkImgW[s] = width
-  avkImgH[s] = height
+  avkImgH[s] = height : avkImgD[s] = 1 : avkImgFlags[s] = 0
   avkImgFormat[s] = format
   avkImgTiling[s] = tiling
   avkImgUsage[s] = usage

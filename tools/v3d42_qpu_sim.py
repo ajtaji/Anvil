@@ -102,8 +102,12 @@ class Program:
             self.code.append((i, exact_name(i), (ac, mc, apf, mpf, auf, muf), None))
 
 
+PORTS = {34: 1, 35: 2, 36: 3, 37: 4, 38: 5, 39: 6, 33: 8, 41: 9, 40: 10, 42: 11}      # the texture unit's registers, by vsc_image.pbi's numbers
+
+
 class Thread:
-    def __init__(self, program, uniforms, memory, payload, mask, rubbish, number=0):
+    def __init__(self, program, uniforms, memory, payload, mask, rubbish, number=0, lookup=None):
+        self.lookup, self.setup, self.tex = lookup, [], []
         self.number = number
         self.p, self.u, self.m, self.mask, self.r = program.code, uniforms, memory, mask, rubbish
         self.rf = [self.junk() for _ in range(64)]; self.acc = [self.junk() for _ in range(6)]
@@ -143,6 +147,15 @@ class Thread:
         if not self.data or op != 15:
             self.fifo += out
         self.data = []
+
+    def image(self, on):
+        assert 1 < len(self.setup) < 4 and len(self.tex) + len(self.data) <= 8, 'a lookup with %d setup words and %d registers' % (len(self.setup), len(self.tex) + len(self.data))
+        p2 = self.setup[2] if len(self.setup) > 2 else 15 << 20; out = []
+        order = self.tex[:-1] + [(7, d) for d in self.data] + self.tex[-1:]; code = sum(c << 4 * k for k, (c, _) in enumerate(order))
+        for k in range(16):
+            out.append(self.lookup(self.setup[0], self.setup[1], p2, code, [v[k] for _, v in order], on(k) and self.mask[k]))
+        n = bin(self.setup[0] & 15).count('1') if (p2 >> 20 & 15) != 15 or not self.data else 0
+        self.fifo += [[o[c] for o in out] for c in range(n)]; self.setup, self.tex, self.data = [], [], []
 
     def run(self):
         ip, u, link, slots, switch, end, last, seen = 0, 0, None, 0, None, None, False, -9
@@ -214,6 +227,8 @@ class Thread:
                 late.append((5, True, [word()] * 16, 0)); u += 1
             if 'ldunifrf' in sig:
                 late.append((i.signal_addr, i.signal_magic, [word()] * 16, 0)); u += 1
+            if 'wrtmuc' in sig:
+                self.setup.append(word()); u += 1
             if 'ldtmu' in sig:
                 late.append((i.signal_addr, i.signal_magic, self.fifo.pop(0), 0))
             wait = False
@@ -227,6 +242,10 @@ class Thread:
                 elif waddr == 12: self.access(value, on, 0xFFFFFFFF)
                 elif waddr == 13: self.access(value, on, word()); u += 1
                 elif waddr == 18: wait = True
+                elif waddr == 32: self.setup.append(value[0])
+                elif waddr in PORTS:
+                    self.tex.append((PORTS[waddr], value))
+                    if waddr in (33, 40, 41, 42): self.image(on)
                 else: assert waddr == 6, 'a write to unit %d' % waddr
             if newa:
                 if newa[0] == 'p': self.b = self.a
@@ -255,7 +274,7 @@ class Thread:
                     ip, u = link
 
 
-def compute(words, uniforms, memory, groups, local, seed=0):
+def compute(words, uniforms, memory, groups, local, seed=0, lookup=None):
     """Run a dispatch. uniforms(group) gives the stream as numbers; memory is changed in place. Instructions run."""
     p = Program(words); lx, ly, lz = local; size = lx * ly * lz; nx, ny, nz = groups; steps = 0; shift = 32 - (6 if size <= 64 else 7 if size <= 128 else 8)
     for g in range(nx * ny * nz):
@@ -263,7 +282,7 @@ def compute(words, uniforms, memory, groups, local, seed=0):
         for t in range((size + 15) // 16):
             lane = [t * 16 + k for k in range(16)]; r = random.Random('%d %d %d' % (seed, g, t))
             payload = {0: [x | y << 16] * 16, 2: [z | (g & (1 << shift - 16) - 1) << 16 | u32(n << shift) for n in lane]}
-            live.append(Thread(p, uniforms(g), memory, payload, [n < size for n in lane], r, (g * 5 + t * 3) % 32))
+            live.append(Thread(p, uniforms(g), memory, payload, [n < size for n in lane], r, (g * 5 + t * 3) % 32, lookup))
         runs = [(t, t.run()) for t in live]
         while runs:
             runs = [(t, r) for t, r in runs if next(r, 'end') != 'end']

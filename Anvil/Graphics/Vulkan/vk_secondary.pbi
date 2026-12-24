@@ -67,7 +67,10 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
       Case #ANVIL_VK_OP_BLIT_IMAGE
         avkCopyRecordedData(@avkOpBlit[dst],@avkOpBlit[src],SizeOf(AnvilVkBackendBlit))
       Case #ANVIL_VK_OP_UPDATE_BUFFER
-        avkCopyRecordedData(@avkOpUpdateData[(dst-1)*#ANVIL_VK_MAX_UPDATE_BYTES],@avkOpUpdateData[(src-1)*#ANVIL_VK_MAX_UPDATE_BYTES],avkOpSourceBytes[src])
+        avkOpUpdate[dst]=avkHostAlloc(avkOpSourceBytes[src]) : If avkOpUpdate[dst]=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+        avkCopyRecordedData(avkHostAddress(avkOpUpdate[dst]),avkHostAddress(avkOpUpdate[src]),avkOpSourceBytes[src])
+      Case #ANVIL_VK_OP_IMAGE_WORK
+        avkCopyRecordedData(@avkWork[dst],@avkWork[src],SizeOf(AnvilVkImageWork))
       Case #ANVIL_VK_OP_EVENT_SET,#ANVIL_VK_OP_EVENT_RESET,#ANVIL_VK_OP_EVENT_WAIT
         If kind<>#ANVIL_VK_OP_EVENT_WAIT
           avkOpEventStage[dst]=avkOpEventStage[src] : avkOpEventWrites[dst]=avkOpEventWrites[src]

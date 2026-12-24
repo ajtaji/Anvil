@@ -171,6 +171,8 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_draw_limits.pbi"
 #AVKQ_PRIM_TRIANGLE_FAN = 6
 
 ; Per-pipeline state, indexed by the backend's own pipeline slot.
+XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_format.pi4"
+
 Global Dim avkqBase.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqRecords.i[#ANVIL_VK_MAX_PIPELINES + 1]
 Global Dim avkqReadsVertexId.i[#ANVIL_VK_MAX_PIPELINES + 1]
@@ -1678,155 +1680,13 @@ Procedure.i avkqFragmentArgumentsValid(pipe.i, *push, uniformBase.i, *sampled.An
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
-; V3D wrap order is repeat, clamp, mirror, border.
-Procedure.i avkqWrapMode(mode.i)
-  Select mode
-    Case #VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : ProcedureReturn 2
-    Case #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : ProcedureReturn 1
-  EndSelect
-  ProcedureReturn mode
-EndProcedure
-
-; V3D 4.2 texture data formats from Mesa v3d_packet.xml.
-#V3D_TEXFMT_R11F_G11F_B10F = 19
-#V3D_TEXFMT_RGB9_E5 = 20
-
-; Patch one already-private fragment stream and its private texture/sampler
-; records. The addresses are explicit rather than reconstructed from a common
-; base, which is the property the split pipeline/draw ABI needs.
-#V3D_TEXFMT_R8 = 0
-#V3D_TEXFMT_R8_SNORM = 1
-#V3D_TEXFMT_RG8 = 2
-#V3D_TEXFMT_RG8_SNORM = 3
-#V3D_TEXFMT_RGBA8_SNORM = 5
-#V3D_TEXFMT_RGB565 = 6
-#V3D_TEXFMT_RGBA4 = 7
-#V3D_TEXFMT_RGB10_A2 = 9
-#V3D_TEXFMT_R16F = 16
-#V3D_TEXFMT_RG16F = 17
-#V3D_TEXFMT_RGBA16F = 18
-#V3D_TEXFMT_RG32F = 30
-#V3D_TEXFMT_RGBA32F = 31
-#V3D_TEXFMT_A1_RGB5 = 115
-
-#V3D_TEXFMT_ETC2_RGB8 = 32
-#V3D_TEXFMT_ETC2_RGB8_A1 = 33
-#V3D_TEXFMT_EAC_R11 = 34
-#V3D_TEXFMT_EAC_SIGNED_R11 = 35
-#V3D_TEXFMT_EAC_RG11 = 36
-#V3D_TEXFMT_EAC_SIGNED_RG11 = 37
-#V3D_TEXFMT_ETC2_RGBA8 = 38
-
+; The texture and sampler record of one draw. textureOffset leads to a tiled copy
+; of a raster depth image, which the unit reads as plain 16-bit fractions.
 Procedure avkqWriteTextureSampler(textureBase.i,samplerBase.i,*sampled.AnvilVkBackendSampledImage,textureOffset.i)
-  Protected k.i
-  ; Clear the whole state records before writing the bounded fields. This is
-  ; per-draw state: no byte from a previous sampler can survive a rebinding.
-  k = 0
-  While k < 8
-    avkqPoke32(textureBase + (k * 4), 0)
-    avkqPoke32(samplerBase + (k * 4), 0)
-    k = k + 1
-  Wend
-  Define textureAddress.i=(*sampled\base+textureOffset) & $FFFFFFFF,srgb.i=avkColorSrgb(*sampled\format)
-  Select *sampled\format
-    Case #VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK,#VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK,#VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
-      srgb=1
-  EndSelect
-  If srgb : textureAddress=textureAddress | 8 : EndIf
-  avkqPoke32(textureBase+0,textureAddress)
-  ; Image Width is 14 bits split across words 1 and 2: the low six
-  ; bits occupy word1[31:26], while the remaining eight occupy word2[7:0].
-  ; Omitting the high part aliases widths 64..16383 to a narrow texture.
-  avkqPoke32(textureBase + 4, ((*sampled\width & $3F) << 26) & $FFFFFFFF)
-  avkqPoke32(textureBase + 8, (((*sampled\width >> 6) & $FF) | ((*sampled\height << 8) & $003FFF00) | (1 << 22)) & $FFFFFFFF)
-  ; The hardware texture type is RGBA8, but Vulkan B8G8R8A8's logical
-  ; channels are Z,Y,X,W relative to those stored bytes. Mesa 24.3.4's
-  ; v3dx_format_table.c:62 owns that format contract, and
-  ; v3d_translate_pipe_swizzle() maps Z,Y,X,W to hardware selectors
-  ; 4,3,2,5. XYZW here is not an equivalent byte-order choice: silicon
-  ; returns B,G,R,A to the shader and reverses red and blue.
-  k = (4 << 4) | (4 << 12) | (3 << 15) | (2 << 18) | (5 << 21)
-  If *sampled\format = #VK_FORMAT_R8G8B8A8_UNORM Or *sampled\format=#VK_FORMAT_R8G8B8A8_SRGB Or *sampled\format=#VK_FORMAT_A8B8G8R8_SRGB_PACK32
-    k = (#V3D_TEXFMT_RGBA8 << 4) | (2 << 12) | (3 << 15) | (4 << 18) | (5 << 21)
-  ElseIf avkPackedUfloat(*sampled\format)
-    Define textureType.i=#V3D_TEXFMT_RGB9_E5
-    If *sampled\format=#VK_FORMAT_B10G11R11_UFLOAT_PACK32 : textureType=#V3D_TEXFMT_R11F_G11F_B10F : EndIf
-    k=(textureType<<4) | (2<<12) | (3<<15) | (4<<18) | (1<<21)
-  ElseIf *sampled\format = #VK_FORMAT_R32_SFLOAT
-    ; R32F uses X, zero, zero, one. The shader requests 32-bit TMU results.
-    k = (#V3D_TEXFMT_R32F << 4) | (2 << 12) | (1 << 21)
-  ElseIf *sampled\format = #VK_FORMAT_D16_UNORM
-    k = (#V3D_TEXFMT_R16 << 4) | (2 << 12) | (1 << 21)
-  EndIf
-  Select *sampled\format
-    Case #VK_FORMAT_R8_UNORM
-      k=(#V3D_TEXFMT_R8<<4) | (2<<12) | (1<<21)
-    Case #VK_FORMAT_R8_SNORM
-      k=(#V3D_TEXFMT_R8_SNORM<<4) | (2<<12) | (1<<21)
-    Case #VK_FORMAT_R8G8_UNORM
-      k=(#V3D_TEXFMT_RG8<<4) | (2<<12) | (3<<15) | (1<<21)
-    Case #VK_FORMAT_R8G8_SNORM
-      k=(#V3D_TEXFMT_RG8_SNORM<<4) | (2<<12) | (3<<15) | (1<<21)
-    Case #VK_FORMAT_R8G8B8A8_SNORM,#VK_FORMAT_A8B8G8R8_SNORM_PACK32
-      k=(#V3D_TEXFMT_RGBA8_SNORM<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
-    Case #VK_FORMAT_A2B10G10R10_UNORM_PACK32
-      k=(#V3D_TEXFMT_RGB10_A2<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
-    Case #VK_FORMAT_R16_SFLOAT
-      k=(#V3D_TEXFMT_R16F<<4) | (2<<12) | (1<<21)
-    Case #VK_FORMAT_R16G16_SFLOAT
-      k=(#V3D_TEXFMT_RG16F<<4) | (2<<12) | (3<<15) | (1<<21)
-    Case #VK_FORMAT_R16G16B16A16_SFLOAT
-      k=(#V3D_TEXFMT_RGBA16F<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
-    Case #VK_FORMAT_R32G32_SFLOAT
-      k=(#V3D_TEXFMT_RG32F<<4) | (2<<12) | (3<<15) | (1<<21)
-    Case #VK_FORMAT_R32G32B32A32_SFLOAT
-      k=(#V3D_TEXFMT_RGBA32F<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
-    Case #VK_FORMAT_B4G4R4A4_UNORM_PACK16
-      k=(#V3D_TEXFMT_RGBA4<<4) | (4<<12) | (3<<15) | (2<<18) | (5<<21)
-    Case #VK_FORMAT_R5G6B5_UNORM_PACK16
-      k=(#V3D_TEXFMT_RGB565<<4) | (2<<12) | (3<<15) | (4<<18) | (1<<21)
-    Case #VK_FORMAT_A1R5G5B5_UNORM_PACK16
-      k=(#V3D_TEXFMT_A1_RGB5<<4) | (4<<12) | (3<<15) | (2<<18) | (5<<21)
-    Case #VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK
-      k=(#V3D_TEXFMT_ETC2_RGB8<<4) | (2<<12) | (3<<15) | (4<<18) | (1<<21)
-    Case #VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK
-      k=(#V3D_TEXFMT_ETC2_RGB8_A1<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
-    Case #VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,#VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
-      k=(#V3D_TEXFMT_ETC2_RGBA8<<4) | (2<<12) | (3<<15) | (4<<18) | (5<<21)
-    Case #VK_FORMAT_EAC_R11_UNORM_BLOCK
-      k=(#V3D_TEXFMT_EAC_R11<<4) | (2<<12) | (1<<21)
-    Case #VK_FORMAT_EAC_R11_SNORM_BLOCK
-      k=(#V3D_TEXFMT_EAC_SIGNED_R11<<4) | (2<<12) | (1<<21)
-    Case #VK_FORMAT_EAC_R11G11_UNORM_BLOCK
-      k=(#V3D_TEXFMT_EAC_RG11<<4) | (2<<12) | (3<<15) | (1<<21)
-    Case #VK_FORMAT_EAC_R11G11_SNORM_BLOCK
-      k=(#V3D_TEXFMT_EAC_SIGNED_RG11<<4) | (2<<12) | (3<<15) | (1<<21)
-  EndSelect
-  If *sampled\tiling = #VK_IMAGE_TILING_OPTIMAL
-    ; V3D 4.2 Texture Shader State: Extended is bit 107 (word 3,
-    ; bit 11), Level 0 is strictly UIF is bit 134 (word 4, bit 6).
-    ; UIF_NO_XOR keeps Level 0 XOR enable clear. This is the exact state
-    ; paired with the TFU destination layout, not a heuristic based on size.
-    k = k | (1 << 11)
-    avkqPoke32(textureBase + 16, (1 << 6))
-  EndIf
-  ; Texture levels are absolute within the image. Sampler LOD is relative
-  ; to the view base, with the two clamps packed as unsigned 4.8 values.
-  avkqPoke32(textureBase + 12, k | (*sampled\maxMip << 24) | (*sampled\baseMip << 28))
-  k = (*sampled\minLod << 8) | (*sampled\maxLod << 20)
-  ; The sampler's sRGB disable bit must agree with the texture packet.
-  If srgb=0 : k=k | $80 : EndIf
-  If *sampled\mipFilter=#VK_SAMPLER_MIPMAP_MODE_NEAREST : k=k | 4 : EndIf
-  If *sampled\magFilter = #VK_FILTER_NEAREST : k = k | 1 : EndIf
-  If *sampled\minFilter = #VK_FILTER_NEAREST : k = k | 2 : EndIf
-  avkqPoke32(samplerBase + 0, k)
-  ; V3D 4.2 Sampler State bits 48, 51 and 54 select S, T and R.
-  ; The three built-in colors at bit 58 are 0000, 0001 and 1111.
-  k = (1 << 16) | (1 << 19)
-  If *sampled\hasAddressModes <> 0
-    k = (avkqWrapMode(*sampled\addressModeU) << 16) | (avkqWrapMode(*sampled\addressModeV) << 19) | (avkqWrapMode(*sampled\addressModeW) << 22) | ((*sampled\borderColor >> 1) << 26)
-  EndIf
-  avkqPoke32(samplerBase + 4, k | (*sampled\lodBias & $FFFF))
+  Protected base.i=*sampled\base
+  *sampled\base=base+textureOffset
+  avkBackendTextureRecord(textureBase,*sampled) : avkBackendSamplerRecord(samplerBase,*sampled)
+  *sampled\base=base
 EndProcedure
 
 Procedure.i avkqPatchClosedFragmentUniforms(pipe.i, fragmentBase.i, textureBase.i, samplerBase.i, *push, uniformBase.i, *sampled.AnvilVkBackendSampledImage, textureOffset.i)

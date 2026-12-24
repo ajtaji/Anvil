@@ -348,6 +348,13 @@ EndProcedure
 
 ; --- memory --------------------------------------------------------------------------
 Global vscBase.i,vscOffset.i      ; what vscAddress found
+; The image in hand: its pointer and its sampler's, and what its type says.
+Global vscImg.i,vscSmp.i,vscImgDim.i,vscImgLayered.i,vscImgSamples.i,vscImgFormat.i,vscImgAxes.i
+Global vscRawWords.i                             ; not 0: a store without a format writes this many words as they are
+Declare vscImageType(at.i)
+Declare.i vscImageRead(c.i,sample.i,out.i,n.i)
+Declare vscImageWrite(c.i,sample.i,v.i)
+Declare.i vscImageAtomic(*p.VscId,kind.i,data.i,other.i)
 ; A recipe word about the buffer behind *p, chosen among the elements of its array.
 Procedure.i vscBufWord(*p.VscId,kind.i,q.i)
   Protected *r.VscRes=vscRes+*p\b*SizeOf(VscRes),v.i,k.i
@@ -393,6 +400,8 @@ Procedure.i vscLoad(*p.VscId,typ.i)
   Select *p\a
     Case #VSC_SPACE_INPUT,#VSC_SPACE_OUTPUT,#VSC_SPACE_PRIVATE,#VSC_SPACE_FUNCTION
       For k=0 To n-1 : vscPSet(out+k,vscSlotLoad(*p,k)) : Next
+    Case #VSC_SPACE_IMAGE                                    ; an atomic load
+      vscImg=vscId(*p\b) : vscSmp=vscImg : vscImageType(*p\d) : vscImageRead(*p\c,vscP(*p\e),out,n)
     Case #VSC_SPACE_SHARED,#VSC_SPACE_PUSH,#VSC_SPACE_UNIFORM,#VSC_SPACE_STORAGE
       If *p\a=#VSC_SPACE_SHARED
         list=vscPoolGet(n) : If vscErr<>0 : ProcedureReturn 0 : EndIf
@@ -423,6 +432,8 @@ Procedure vscStore(*p.VscId,typ.i,at.i)
   Select *p\a
     Case #VSC_SPACE_OUTPUT,#VSC_SPACE_PRIVATE,#VSC_SPACE_FUNCTION
       For k=0 To n-1 : vscSlotStore(*p,k,vscP(at+k)) : Next
+    Case #VSC_SPACE_IMAGE
+      vscImg=vscId(*p\b) : vscSmp=vscImg : vscImageType(*p\d) : vscImageWrite(*p\c,vscP(*p\e),at)
     Case #VSC_SPACE_SHARED,#VSC_SPACE_STORAGE
       If *p\a=#VSC_SPACE_SHARED
         list=vscPoolGet(n) : If vscErr<>0 : ProcedureReturn : EndIf
@@ -449,6 +460,8 @@ Procedure.i vscPointer(at.i)                    ; the pointer whose id is in wor
   ProcedureReturn *p
 EndProcedure
 
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_image.pbi"
+
 #VSC_AT_ADD=1 : #VSC_AT_SUB=2 : #VSC_AT_SWAP=3 : #VSC_AT_CMPSWAP=4 : #VSC_AT_UMIN=5 : #VSC_AT_UMAX=6
 #VSC_AT_IMIN=7 : #VSC_AT_IMAX=8 : #VSC_AT_AND=9 : #VSC_AT_OR=10 : #VSC_AT_XOR=11
 Procedure.i vscAtomic(op.i,at.i)                ; at: the word of the instruction
@@ -470,6 +483,7 @@ Procedure.i vscAtomic(op.i,at.i)                ; at: the word of the instructio
     Case 242 : kind=#VSC_AT_XOR
   EndSelect
   If data=0 : data=vscV(at+6,0) : EndIf
+  If *p\a=#VSC_SPACE_IMAGE : ProcedureReturn vscImageAtomic(*p,kind,data,other) : EndIf
   If *p\a<>#VSC_SPACE_STORAGE And *p\a<>#VSC_SPACE_SHARED : vscFail(#VSC_ERR_UNSUPPORTED,op,"the shader has an atomic operation outside buffers and shared memory") : ProcedureReturn 0 : EndIf
   vscAddress(*p,0,1,1)
   i=vscRaw(#VSC_ATOM,3+Bool(other<>0),kind,0,0) : If i=0 : ProcedureReturn 0 : EndIf
@@ -814,7 +828,7 @@ Procedure vscBody()
         x=vscAtomic(op,at) : out=vscPoolGet(1) : If vscErr=0 : vscPSet(out,x) : vscSetValue(vscW(at+2),vscW(at+1),out,1) : EndIf
       Default
         ; Everything left is arithmetic with a result.
-        If op>=86 And op<=107 : vscFail(#VSC_ERR_UNSUPPORTED,op,"this compiler has no images yet") : ProcedureReturn : EndIf
+        If op=60 Or (op>=86 And op<=107) : vscImageInstruction(op,at,words) : at=at+words : Continue : EndIf
         *t=vscTypeOf(vscW(at+1)) : If vscErr<>0 : ProcedureReturn : EndIf
         out=vscCompute(op,at+3,words-3,vscW(at+1))
         If out=0 : vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+2),"the shader has an instruction this compiler does not have") : ProcedureReturn : EndIf

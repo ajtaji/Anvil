@@ -8,6 +8,7 @@ GLSL functions are the C library's, so a comparison has to allow what Vulkan all
 """
 import math
 import struct
+import vulkan_image_model as G
 
 
 def f32(bits):
@@ -405,6 +406,13 @@ def glsl(m, f, typ, a, v, store):
     raise NotImplementedError('GLSL.std.450 function %d' % f)
 
 
+class Texel:
+    """A pointer to one texel."""
+
+    def __init__(self, img, at):
+        self.img, self.at = img, at
+
+
 ATOMIC = {229: lambda o, x: x, 234: lambda o, x: u32(o + x), 235: lambda o, x: u32(o - x), 236: S(min), 237: min, 238: S(max), 239: max,
           240: lambda o, x: o & x, 241: lambda o, x: o | x, 242: lambda o, x: o ^ x}
 
@@ -415,12 +423,18 @@ def invocation(m, entry, inputs, shared, buffers, push):
     private = {}
 
     def load(p):
+        if isinstance(p, Texel):
+            return p.img.output(p.img.read(*p.at))[0]
         if isinstance(p.home, bytearray):
             return m.read(p)
+        if p.space == 0:
+            return p.home[0]
         return copied(p.home[p.at])
 
     def store(ptr, value):
-        p = v[ptr] if not isinstance(ptr, Pointer) else ptr
+        p = v[ptr] if not isinstance(ptr, (Pointer, Texel)) else ptr
+        if isinstance(p, Texel):
+            p.img.write([value] * 4, *p.at); return
         if isinstance(p.home, bytearray):
             m.write(p, value)
         elif p.at < len(p.home):
@@ -430,7 +444,7 @@ def invocation(m, entry, inputs, shared, buffers, push):
         inner = m.types[t][1][1]
         if space == 1:
             v[g] = Pointer([inputs[m.dec[g][11]]], 0, inner, space)
-        elif space in (2, 12, 9):
+        elif space in (0, 2, 12, 9):
             if space == 9:
                 v[g] = Pointer(push, 0, inner, space)
             else:
@@ -447,6 +461,8 @@ def invocation(m, entry, inputs, shared, buffers, push):
                 n = m.const[m.types[t][1][1]] if m.types[t][0] == 28 else 1
                 element = element * n + path[0]; path = path[1:]; t = m.types[t][1][0]
             home = buffers[(s, b)]
+            if space == 0 or m.types[t][0] in (25, 26, 27):    # images and samplers are what a load gives
+                x = home[element] if isinstance(home, list) else home; return Pointer([x], 0, t, 0)
             p = Pointer(home[element] if isinstance(home, list) else home, 0, t, space)
         for i in path:
             if isinstance(p.home, bytearray):
@@ -511,6 +527,11 @@ def invocation(m, entry, inputs, shared, buffers, push):
             v[a[1]] = load(v[a[2]])
         elif op == 228:
             store(a[0], v[a[3]])
+        elif op == 60:
+            img = load(chain(v[a[2]], []))[0]; c = [signed(x) for x in (v[a[3]] if isinstance(v[a[3]], list) else [v[a[3]]])]; n = {'1d': 1, 'buffer': 1, '2d': 2, 'cube': 2, '3d': 3}[img.dim]
+            v[a[1]] = Texel(img, tuple(c[:n] + [0] * (3 - n) + [c[n] if len(c) > n else 0]))
+        elif 86 <= op <= 107:
+            image_op(m, op, a, v, None)
         elif op in ATOMIC or op in (230, 232, 233):
             p = v[a[2]]; old = load(p)
             if op == 230:
@@ -524,6 +545,62 @@ def invocation(m, entry, inputs, shared, buffers, push):
             pass
         else:
             v[a[1]] = compute(m, op, a[0], a[2:], v)
+
+
+def image_operands(a, k, v):
+    """The operands behind the mask in word k: bias, level, gradients, offset, sample."""
+    o = dict(bias=None, lod=None, grad=None, offset=(0, 0, 0), sample=0)
+    if k < len(a):
+        mask = a[k]; k += 1
+        if mask & 1: o['bias'] = f32(v[a[k]]); k += 1
+        if mask & 2: o['lod'] = v[a[k]]; k += 1
+        if mask & 4: o['grad'] = v[a[k]], v[a[k + 1]]; k += 2
+        if mask & 24: x = v[a[k]]; x = x if isinstance(x, list) else [x]; o['offset'] = tuple(signed(y) for y in x) + (0,) * (3 - len(x)); k += 1
+        if mask & 64: o['sample'] = v[a[k]]; k += 1
+    return o
+
+
+def gradient_level(img, coord, dx, dy):
+    if img.dim == 'cube':                                     # the movement on the face, by small steps along the gradients
+        f, s, t = G.face_of(*coord); out = []
+        for d in (dx, dy):
+            e = 1e-6; q = [c + e * g for c, g in zip(coord, d)]; ax = 'xyz'[[0, 0, 1, 1, 2, 2][f]]; k = 'xyz'.index(ax)
+            others = [i for i in range(3) if i != k]; step = [(q[i] / abs(q[k]) - coord[i] / abs(coord[k])) / 2 / e * img.w for i in others]; out.append(math.hypot(*step))
+    else:
+        size = (img.w, img.h, img.d); out = [math.sqrt(sum((g * n) ** 2 for g, n in zip(d, size))) for d in (dx, dy)]
+    return math.log2(max(out)) if max(out) > 0 else -math.inf
+
+
+def image_op(m, op, a, v, texel):
+    """An instruction on images; a are its words behind the opcode. texel makes pointers for atomics."""
+    L = lambda x: x if isinstance(x, list) else [x]
+    if op == 99:
+        img = v[a[0]][0]; c, x = L(v[a[1]]), L(v[a[2]]); o = image_operands(a, 3, v); n = {'1d': 1, 'buffer': 1, '2d': 2, 'cube': 2, '3d': 3}[img.dim]
+        p = [signed(k) for k in c[:n]] + [0] * (3 - n); img.write(x + [0] * (4 - len(x)), *p, signed(c[n]) if len(c) > n else 0, o['sample']); return
+    out, v_ = a[1], v[a[2]]
+    if op == 86: v[out] = (v_[0], v[a[3]][1]); return
+    if op == 100: v[out] = (v_[0], None); return
+    img, smp = v_; n = {'1d': 1, 'buffer': 1, '2d': 2, 'cube': 3 if op not in (95, 98) else 2, '3d': 3}[img.dim]
+    if op in (95, 98):
+        c = [signed(x) for x in L(v[a[3]])]; o = image_operands(a, 4, v); p = [x + y for x, y in zip(c[:n] + [0] * (3 - n), o['offset'])]
+        r = img.output(img.read(*p, c[n] if len(c) > n else 0, o['lod'] or 0, o['sample'])); v[out] = r if m.types[a[0]][0] == 23 else r[0]; return
+    if op in (103, 104):
+        w = img.size(v[a[3]] if op == 103 else 0); k = {'1d': 1, 'buffer': 1, '2d': 2, 'cube': 2, '3d': 3}[img.dim]; r = list(w[:k])
+        if m.types[a[0]][0] == 23 and m.types[a[0]][1][1] > k: r.append(img.layers)
+        v[out] = r if m.types[a[0]][0] == 23 else r[0]; return
+    if op == 106: v[out] = img.levels; return
+    if op == 107: v[out] = img.samples; return
+    c = [f32(x) for x in L(v[a[3]])]; k = 4; dref = gather = None
+    if op in (89, 90, 93, 94, 97): dref = f32(v[a[k]]); k += 1
+    if op == 97: gather = 0
+    if op == 96: gather = v[a[k]]; k += 1
+    o = image_operands(a, k, v)
+    if 91 <= op <= 94:
+        q = c[-1]; c = [x / q for x in c[:-1]]; dref = dref / q if dref is not None else None
+    lod = f32(o['lod']) if o['lod'] is not None else 0.0
+    if o['grad']: lod = gradient_level(img, c[:n], *([f32(x) for x in L(g)] for g in o['grad']))
+    r = img.output(G.sample(img, smp, c[:n], c[n] if len(c) > n and not 91 <= op <= 94 else 0.0, lod, dref, o['offset'], gather))
+    v[out] = r if m.types[a[0]][0] == 23 else r[0]
 
 
 def dispatch(blob, buffers, groups=(1, 1, 1), push=b'', specialize=None, name=5):

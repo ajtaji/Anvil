@@ -12,21 +12,13 @@ XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_translate.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_ssa.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_v3d42.pbi"
 
-; The compiler's working memory, the program it makes, and the store for shader
-; words and recipes: ordinary cached memory, because a compile reads all of it
-; many times.
+; The compiler's working memory and the program it makes: ordinary cached memory,
+; because a compile reads all of it many times.
 #AVK_V3D_COMPILER_BYTES = 6291456
 #AVK_V3D_PROGRAM_BYTES = 262144
-#AVK_V3D_HOST_BYTES = 2097152
 #AVK_V3D_THREADS = 32
 Global Dim avkV3dCompilerMemory.q[#AVK_V3D_COMPILER_BYTES / 8 + 2]
 Global Dim avkV3dProgramMemory.q[#AVK_V3D_PROGRAM_BYTES / 8 + 2]
-Global Dim avkV3dHostMemory.q[#AVK_V3D_HOST_BYTES / 8 + 2]
-
-Procedure.i avkBackendHostStorage(*bytes)
-  PokeI(*bytes, #AVK_V3D_HOST_BYTES)
-  ProcedureReturn (@avkV3dHostMemory[0] + 15) & ~15
-EndProcedure
 
 ; How many workgroups fill the lanes of a supergroup best. At a barrier all its
 ; threads wait for each other, so it may then take no more than half of them.
@@ -45,7 +37,7 @@ EndProcedure
 Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   Protected program.i = (@avkV3dProgramMemory[0] + 15) & ~15, size.i, together.i, rc.i
   AnvilVscBind((@avkV3dCompilerMemory[0] + 15) & ~15, #AVK_V3D_COMPILER_BYTES)
-  vscSpecMap = *job\specMap : vscSpecCount = *job\specCount : vscSpecData = *job\specData : vscSpecBytes = *job\specBytes
+  vscSpecMap = *job\specMap : vscSpecCount = *job\specCount : vscSpecData = *job\specData : vscSpecBytes = *job\specBytes : vscRawWords = *job\rawWords
   AnvilVscCompile(*job\code, *job\codeBytes, *job\stage, *job\entry)
   If vscErr = 0 : *job\programBytes = AnvilVscGenerate(program, #AVK_V3D_PROGRAM_BYTES) : EndIf
   If vscErr

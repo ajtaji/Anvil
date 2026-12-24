@@ -59,7 +59,7 @@ def main():
             m = K.Memory(p.resources, got, push, p.shared, c['groups'], c['groups'][0] * c['groups'][1] * c['groups'][2])
             try:
                 stream = [m.uniform(*u) & 0xFFFFFFFF for u in recipe]
-                steps += Q.compute(code, lambda g: stream, m.ram, c['groups'], p.local, seed)
+                steps += Q.compute(code, lambda g: stream, m.ram, c['groups'], p.local, seed, m.lookup)
             except (AssertionError, IndexError, NotImplementedError, KeyError) as e:
                 bad = ['%s: %s' % (type(e).__name__, e)]; break
             m.back(got); bad += K.compare(n, want, got)
