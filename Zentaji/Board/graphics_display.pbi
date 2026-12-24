@@ -235,13 +235,23 @@ EndProcedure
 
 ; 1 means the selected image has actually reached scanout, 0 still pending,
 ; -1 means ownership/error failure. A deadline never retires a pending image.
-Procedure.i ZentajiGraphicsDisplayPoll()
+Procedure.i ZentajiGraphicsDisplayLatched()
  If ZentajiGraphicsDisplayOwned()=0 : ProcedureReturn -1 : EndIf
  If zgdPending=0 : ProcedureReturn 1 : EndIf
  If (PeekQ(#ZEN_GFX_DISPLAY+8)&1)<>0 : ProcedureReturn 0 : EndIf
  If PeekQ(#ZEN_GFX_DISPLAY+$90)<>zgdRequested : zgdLost=1 : ProcedureReturn -1 : EndIf
  zgdShown=zgdRequested : zgdPending=0 : zgdSequence=zgdSequence+1
  ProcedureReturn 1
+EndProcedure
+
+; The producer's image was copied to its plane and is needed no longer, whenever the refresh comes. A producer that
+; sets zgdSourceOnly gets that answer, 1 as soon as the plane is requested, and can draw its next picture meanwhile.
+; It must see ZentajiGraphicsDisplayLatched() return 1 before it presents again. For everyone else this is the latch.
+Global zgdSourceOnly.i
+Procedure.i ZentajiGraphicsDisplayPoll()
+ Protected status.i=ZentajiGraphicsDisplayLatched()
+ If status=0 And zgdSourceOnly<>0 : ProcedureReturn 1 : EndIf
+ ProcedureReturn status
 EndProcedure
 
 Procedure.i ZentajiGraphicsDisplayWait(microseconds.i)

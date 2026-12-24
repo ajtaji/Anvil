@@ -20,7 +20,7 @@ def main():
    path=Path(source['path']).resolve();assert path.is_relative_to(ROOT.resolve())
    assert hashlib.sha256(path.read_bytes().replace(b'\r',b'')).hexdigest()==source['sha256'],path
  else:raw,meta,mapping,symbols=monitor(zt)
- checkpoint=source_pc(mapping,ROOT/'Zentaji/Board/neon_console.pbi','zngPresented=1')
+ checkpoint=source_pc(mapping,ROOT/'Zentaji/Board/neon_console.pbi','zngSent=1')
  m=F.Fixture(ram_size=128<<20,cores=2,hostfiles=[['anvil.zex',bytearray(raw),False]],display_modes=[(640,480,60000)])
  m.input_feed(1000000000,'key',27,1,1,0,88)
  m.input_feed(1000100000,'key',27,0,1,0,0)
@@ -43,7 +43,7 @@ def main():
    if saved_lines is None:saved_lines=lines
    assert lines==saved_lines,('Session text changed during resize',w,h,lines,saved_lines)
    if (w,h) in seen:continue
-   frame,fw,fh=s.frame(symbols);assert (w,h)==(fw,fh)
+   frame,fw,fh=s.frame(symbols,'zgdRequested');assert (w,h)==(fw,fh)
    assert frame[:4]==bytes((40,0,0,255))
    assert all(frame[(114*w+x)*4:(114*w+x)*4+4]==bytes((48,148,255,255)) for x in range(24,w-24))
    # The immutable logo occupies the same76x74 pixels at the new right edge.

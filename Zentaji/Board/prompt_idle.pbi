@@ -126,6 +126,7 @@ EndProcedure
 #ZEN_IDLE_SERIAL=$FFFF000000100000
 #ZEN_IDLE_INPUT=$FFFF0000000A0000
 #ZEN_IDLE_KEY_IRQ=1
+#ZEN_IDLE_TOUCH_IRQ=16
 #ZEN_IDLE_GRAPHICS=$FFFF0000000E0000
 #ZEN_IDLE_GRAPHICS_LINE=$280
 #ZEN_IDLE_GRAPHICS_BIT=$1000
@@ -138,7 +139,7 @@ Procedure.i ZentajiPromptEventIdleReady()
 EndProcedure
 
 Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i,graphicsPending.i=0)
- Protected status.i,enabled.q,wakeMask.q,priority.i,route.q,period.q,graphicsWake.i
+ Protected status.i,enabled.q,wakeMask.q,priority.i,route.q,period.q,graphicsWake.i,inputWake.i=#ZEN_IDLE_KEY_IRQ
  If HwPromptIdleReady()=0 : ProcedureReturn : EndIf
  status=ZenCpuIrqDisable()
  If HwPromptIdleReady()=0 : ZenCpuSwapStatus(status) : ProcedureReturn : EndIf
@@ -164,11 +165,17 @@ Procedure ZentajiPromptEventIdleWaitFor(intervalUs.i,graphicsPending.i=0)
  PokeQ(#ZEN_IDLE_INTC+$F008,enabled|wakeMask)
  ; The command-line provider drains the keyboard FIFO. A pending pointer
  ; reason belongs to the UI provider and must not keep the prompt awake.
- PokeQ(#ZEN_IDLE_SERIAL+$20,1) : PokeQ(#ZEN_IDLE_INPUT+$20,#ZEN_IDLE_KEY_IRQ)
+ ; A touch wakes the prompt like a key, for the keyboard on the screen. Its
+ ; reason stays set after the FIFO was read: acknowledge it once the FIFO is
+ ; empty. Contacts nobody reads now do not keep the prompt awake either.
+ If PeekQ(#ZEN_IDLE_INPUT+$200)=$31484354 And PeekQ(#ZEN_IDLE_INPUT+$210)=0
+  PokeQ(#ZEN_IDLE_INPUT+$18,#ZEN_IDLE_TOUCH_IRQ) : inputWake=inputWake|#ZEN_IDLE_TOUCH_IRQ
+ EndIf
+ PokeQ(#ZEN_IDLE_SERIAL+$20,1) : PokeQ(#ZEN_IDLE_INPUT+$20,inputWake)
  If graphicsWake<>0 : PokeQ(#ZEN_IDLE_GRAPHICS+$20,3) : EndIf
  PokeQ(#ZEN_IDLE_TIMER,Ticks()+period) : PokeQ(#ZEN_IDLE_TIMER+$10,3)
  ; Completion may already be visible when the interrupt is enabled.
- If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 And PeekQ(#ZEN_IDLE_INPUT+$48)=0 And (PeekQ(#ZEN_IDLE_INPUT+$18)&#ZEN_IDLE_KEY_IRQ)=0
+ If PeekQ(#ZEN_IDLE_SERIAL+$50)=0 And PeekQ(#ZEN_IDLE_INPUT+$48)=0 And (PeekQ(#ZEN_IDLE_INPUT+$18)&inputWake)=0 And ((inputWake&#ZEN_IDLE_TOUCH_IRQ)=0 Or PeekQ(#ZEN_IDLE_INPUT+$210)=0)
   If graphicsWake=0 Or (PeekQ(#ZEN_IDLE_GRAPHICS+8)&1)<>0 : ZenCpuWait() : EndIf
  EndIf
  If graphicsWake<>0 : PokeQ(#ZEN_IDLE_GRAPHICS+$20,0) : EndIf

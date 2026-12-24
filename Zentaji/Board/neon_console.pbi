@@ -258,12 +258,41 @@ EndProcedure
 ; rows so deleting text or moving over ink cannot leave a trail. The bundled
 ;16-pixel face fits the measured line box; each dirty row is restored in full.
 ; This is the same public Chrome transaction layer used by the Pi4 monitor.
-; 1 retired (or no frame), 0 still pending, -1 failed.
+;
+; THE REFRESH RATE IS NOT THE CONSOLE'S CLOCK. A picture that has been copied to its plane waits there for the refresh
+; by itself. A letter typed meanwhile is drawn at once; only its own copy has to wait until the plane before it is on
+; the screen, so no key ever waits for two refreshes.
+Global zngSent.i,zngSentAt.q,zngSentStart.i,zngSentKind.i,zngSentBuild.i,zngSentDraw.i
+; 1 the last picture is on the screen (or there is none), 0 it waits for the refresh, -1 it was lost.
+Procedure.i zngSettle()
+ Protected rc.i,now.q
+ If zngSent=0 : ProcedureReturn 1 : EndIf
+ rc=ZentajiGraphicsDisplayLatched()
+ If rc=0
+  now=HwMicros()
+  If now<zngSentAt Or now-zngSentAt>=250000 : rc=-1 : EndIf
+ ElseIf rc=1
+  zngSent=0
+  zngPresented=1 : zngFirstFrameComplete=1
+  If zngSentKind<>0
+   zngStats[zngSentKind]\count=zngStats[zngSentKind]\count+1
+   zngStats[zngSentKind]\build=zngStats[zngSentKind]\build+zngSentBuild
+   zngStats[zngSentKind]\draw=zngStats[zngSentKind]\draw+zngSentDraw
+   zngStats[zngSentKind]\present=zngStats[zngSentKind]\present+(Ticks()-zngSentStart)
+  EndIf
+ EndIf
+ If rc<0 : zngFault=7 : EndIf
+ ProcedureReturn rc
+EndProcedure
+
+; 1 the console may draw (or no frame), 0 still pending, -1 failed.
 Procedure.i zngRetireFrame(waitForDraw.i=0)
- Protected rc.i
+ Protected rc.i,settled.i=zngSettle()
+ If settled<0 : ProcedureReturn -1 : EndIf
  If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
  zngPainting=1
  If znsPresentToken=0
+  If settled=0 : zngPainting=0 : ProcedureReturn 0 : EndIf
   avkZenPollNoSleep=Bool(waitForDraw=0)
   rc=NeonVkChromeFinishWithin(0) : zngLastDrawWait=rc
   avkZenPollNoSleep=0
@@ -274,22 +303,17 @@ Procedure.i zngRetireFrame(waitForDraw.i=0)
   If rc<>#VK_SUCCESS
    zngFault=6 : zngPainting=0 : ProcedureReturn -1
   EndIf
-  If zngFrameKind<>0 : zngPresentStart=Ticks() : EndIf
+  zngPresentStart=Ticks()
   If zngFrameBands<>-1 : ZentajiGraphicsDisplayChanged(zngFrameBands) : EndIf
   If ZentajiNeonSurfacePresentStart()<>1
    zngFault=7 : zngPainting=0 : ProcedureReturn -1
   EndIf
  EndIf
- rc=ZentajiNeonSurfacePresentPoll()
+ zgdSourceOnly=1 : rc=ZentajiNeonSurfacePresentPoll() : zgdSourceOnly=0
  If rc>0
-  zngPresented=1 : zngFirstFrameComplete=1
-  If zngFrameKind<>0
-   zngStats[zngFrameKind]\count=zngStats[zngFrameKind]\count+1
-   zngStats[zngFrameKind]\build=zngStats[zngFrameKind]\build+(zngSubmitStart-zngBuildStart)
-   zngStats[zngFrameKind]\draw=zngStats[zngFrameKind]\draw+(zngPresentStart-zngSubmitStart)
-   zngStats[zngFrameKind]\present=zngStats[zngFrameKind]\present+(Ticks()-zngPresentStart)
-   zngFrameKind=0
-  EndIf
+  zngSent=1 : zngSentAt=HwMicros() : zngSentStart=zngPresentStart : zngSentKind=zngFrameKind
+  zngSentBuild=zngSubmitStart-zngBuildStart : zngSentDraw=zngPresentStart-zngSubmitStart
+  zngFrameKind=0
  EndIf
  If rc<0 : zngFault=7 : EndIf
  zngPainting=0
@@ -300,14 +324,27 @@ EndProcedure
 ; A long list can exceed the ordinary fence timeout while making progress.
 ; During ownership handoff, give each successive draw the same stall budget.
 ; Backend polling sleeps on the board timer while a native draw is pending.
+; A drained console is on the screen: whoever asks takes the display over, or
+; reads the plane that is shown.
+Procedure.i zngDrainShown()
+ Protected rc.i
+ Repeat
+  rc=zngSettle()
+  If rc<>0 : ProcedureReturn Bool(rc=1) : EndIf
+  If HwPromptIdleReady()=0 : zngFault=6 : ProcedureReturn 0 : EndIf
+  HwPromptIdleWait()
+ ForEver
+EndProcedure
 Procedure.i zngDrainFrame()
  Protected draw.i=avkZenListIndex,result.i,polls.i
  Protected stalledSince.q=HwMicros(),now.q,stallLimit.q=#NEON_VK_CHROME_WAIT_NS/#ANVIL_VK_NS_PER_US
  If zngFirstFrameComplete=0 : stallLimit=#ZNG_FIRST_FRAME_STALL_US : EndIf
- If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn 1 : EndIf
+ If znsPresentToken=0 And NeonVkChromeFramePending()=0 : ProcedureReturn zngDrainShown() : EndIf
  For polls=1 To #ANVIL_VK_WAIT_MAX_POLLS
+  If zngDrainShown()<>1 : ProcedureReturn 0 : EndIf
   result=zngRetireFrame(1)
-  If result<>0 : ProcedureReturn Bool(result=1) : EndIf
+  If result<0 : ProcedureReturn 0 : EndIf
+  If result=1 : ProcedureReturn zngDrainShown() : EndIf
   If znsPresentToken<>0
    If HwPromptIdleReady()=0 : Break : EndIf
    HwPromptIdleWait()
@@ -329,6 +366,8 @@ Procedure zngPaint()
  Protected row.i,col.i,count.i,style.i,x.f,y.f,r.f,g.f,b.f,cursor.i,pen.i
  Protected started.i,kind.i,keyItems.i,bands.q,scrolled.i,letters.i
  Protected full.i,moved.i,rows.i,py.i,clock.i,glint.i,logoX.i,sourceX.i,sourceY.i,colour.i
+ ; The first picture must be on the screen before a part of it can be drawn again.
+ If zngPresented=0 And zngSent<>0 : ProcedureReturn : EndIf
  If zngUp=0 Or zngBlanked<>0 Or (zngSuspended<>0 And zngSuspended<>#ZNG_FORGE_PAYLOAD) Or zngFault<>0 Or zngPainting<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 : ProcedureReturn : EndIf
  If zngClockPoll()<>1 : zngFault=10 : ProcedureReturn : EndIf
  zngGlintPoll()
@@ -592,7 +631,7 @@ Procedure.i ZentajiNeonConsoleResume()
 EndProcedure
 Procedure.i ZentajiNeonConsoleReady()
  If zngUp=0 Or zngBlanked<>0 Or zngSuspended<>0 Or zngFault<>0 Or zngPainting<>0 : ProcedureReturn 0 : EndIf
- ProcedureReturn Bool(znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 Or gConDirty<>0 Or UartMirrorCount()<>0)
+ ProcedureReturn Bool(zngSent<>0 Or znsPresentToken<>0 Or NeonVkChromeFramePending()<>0 Or gConDirty<>0 Or UartMirrorCount()<>0)
 EndProcedure
 
 ; The prompt checks input between bounded screen turns. Keep its event wait

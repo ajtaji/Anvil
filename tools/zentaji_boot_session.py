@@ -53,8 +53,10 @@ class Session:
    data=bytes.fromhex(' '.join(fields[3:]));assert len(data)==min(256,count-i),row;out.extend(data)
   return bytes(out)
  def q(self,symbols,name):return struct.unpack('<q',self.memory(symbols['GLOBAL_'+name.upper()],8))[0]
- def frame(self,symbols):
-  base,span,shown,pitch,w,h=[self.q(symbols,n) for n in ['zgdBase','zgdSpan','zgdShown','zgdPitch','zgdWidth','zgdHeight']]
+ def frame(self,symbols,plane='zgdShown'):
+  # zgdRequested: the picture just sent. The console's own state describes that one: it may draw the next before the
+  # refresh shows it.
+  base,span,shown,pitch,w,h=[self.q(symbols,n) for n in ['zgdBase','zgdSpan',plane,'zgdPitch','zgdWidth','zgdHeight']]
   assert 0<=shown<3 and pitch>=w*4
   raw=self.memory(base+shown*span,pitch*h)
   return b''.join(raw[y*pitch:y*pitch+w*4] for y in range(h)),w,h

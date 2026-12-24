@@ -24,6 +24,9 @@ console, is drawn row by row. After a scroll every row is painted again. The cop
 to the display planes moves only the bands of rows that a plane still lacks: the
 console says what a frame changed, and a producer that says nothing gets a full
 copy. `tools/zentaji_console_scroll_check.py` checks the scrolled picture.
+Input does not wait for the display's refresh. A key or a touch wakes the prompt
+at once, and what it changes is drawn while the picture before it still waits
+for its refresh; only the copy of the new picture waits for that plane.
 Payload handoff and monitor shutdown drain the pending console frame before
 releasing graphics ownership. Each retired native draw renews the two-second
 stall budget for the next draw. A stalled queue retains its resources and

@@ -43,7 +43,7 @@ def main():
   assert sha(reference_frame)==rr['frame_sha256']
  tick=int(re.search(r'^END .* time=([0-9A-Fa-f]+)',(proof/'native.log').read_text(),re.M)[1],16)
  prompt=source_pc(mapping,ROOT/'Anvil/Core/command_loop.pbi','ReadLine()')
- frame_pc=source_pc(mapping,ROOT/'Zentaji/Board/neon_console.pbi','zngPresented=1')
+ frame_pc=source_pc(mapping,ROOT/'Zentaji/Board/neon_console.pbi','zngSent=1')
  m=F.Fixture(ram_size=128<<20,cores=2,hostfiles=[['anvil.zex',bytearray(raw),False]],display_modes=[(640,480,60000)])
  def key(at,char):
   if char=='\r':usage,mods,scalar=40,0,0
@@ -80,7 +80,7 @@ def main():
    mask=s.memory(symbols['GLOBAL_ZNGROWS'],rows);dirty={i for i,v in enumerate(mask) if v}
    clock=struct.unpack('<4q',s.memory(symbols['GLOBAL_ZNGBANNER']+80,32))
    cx,cy,cw,ch=clock;assert cx>=52 and (cy,ch)==(94,16) and cw>0 and cx+cw==640-76-28,clock
-   frame,w,h=s.frame(symbols);assert (w,h)==(640,480)
+   frame,w,h=s.frame(symbols,'zgdRequested');assert (w,h)==(640,480)
    phase=s.q(symbols,'zngGlintPhase');phases.add(phase);assert_logo(frame,w,phase)
    glint_time=s.q(symbols,'zngGlintTime')
    if frames and phase!=frames[-1]['glint_phase']:
