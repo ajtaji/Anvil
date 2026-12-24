@@ -108,10 +108,17 @@ CompilerEndIf
 #ANVIL_VK_CB_PENDING = 3
 #ANVIL_VK_CB_INVALID = 4
 
-#ANVIL_VK_MAX_INSTANCES = 4
-#ANVIL_VK_MAX_PHYSICAL_DEVICES = 4
-#ANVIL_VK_MAX_DEVICES = 4
-#ANVIL_VK_MAX_QUEUES = 4
+CompilerIf #ANVIL_VK_GENERAL = 1
+  #ANVIL_VK_MAX_INSTANCES = 40
+CompilerElse
+  #ANVIL_VK_MAX_INSTANCES = 4
+CompilerEndIf
+#ANVIL_VK_MAX_PHYSICAL_DEVICES = #ANVIL_VK_MAX_INSTANCES
+#ANVIL_VK_MAX_DEVICES = #ANVIL_VK_MAX_INSTANCES
+#ANVIL_VK_MAX_QUEUES = #ANVIL_VK_MAX_INSTANCES
+; Memory and samplers are counted for each device and kept in one table for all: it
+; has room for so many devices that each use as many as a device may.
+#ANVIL_VK_FULL_DEVICES = 4
 #ANVIL_VK_MAX_COMMAND_HANDLES = $FFFF
 #ANVIL_VK_MAX_MIP_LEVELS = 13
 #ANVIL_VK_MAX_BOUND_SETS = 4
@@ -145,7 +152,7 @@ CompilerEndIf
 #ANVIL_VK_DESCRIPTOR_TYPES = 12           ; the eleven of Vulkan 1.0, and inline uniform blocks
 #ANVIL_VK_INLINE_TYPE = 11
 #ANVIL_VK_DEVICE_SAMPLER_LIMIT = 4000
-#ANVIL_VK_MAX_SAMPLERS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_SAMPLER_LIMIT
+#ANVIL_VK_MAX_SAMPLERS = #ANVIL_VK_FULL_DEVICES * #ANVIL_VK_DEVICE_SAMPLER_LIMIT
 
 ; The block a uniform-buffer descriptor supplies: one four-component
 ; colour, the same sixteen bytes the push-constant path carries, so the
@@ -1366,12 +1373,33 @@ Procedure.i avkApiNameEquals(*actual, expected.i, maxBytes.i)
   ProcedureReturn 0
 EndProcedure
 
+CompilerIf #ANVIL_VK_GENERAL = 1
+  Declare avkPrivateSweep()                          ; vk_newer.pbi
+CompilerEndIf
 Procedure.i avkNextGen(v.i)
   v = (v + 1) & $FFFF
-  If v = 0 : v = 1 : EndIf
+  If v = 0                                           ; the numbers of this place come round again:
+    CompilerIf #ANVIL_VK_GENERAL = 1 : avkPrivateSweep() : CompilerEndIf      ; no value may wait for an old one
+    v = 1
+  EndIf
   ProcedureReturn v
 EndProcedure
 
+; A free place in a table of objects, from the one taken last on, so that a full table is walked once and not for
+; every object. *used is where place 0 says whether it is taken: a byte, or eight if a place has more; bytes from
+; one place to the next. A number above most if every place is taken.
+Global Dim avkPlaceLast.i[17]
+Procedure.i avkPlace(table.i, *used, bytes.i, most.i)
+  Define s.i, n.i, taken.i
+  CompilerIf #ANVIL_VK_GENERAL = 1 : s = avkPlaceLast[table] : CompilerEndIf          ; small tables give the lowest one
+  While n < most
+    s = s + 1 : If s > most : s = 1 : EndIf
+    If bytes = 1 : taken = PeekA(*used + s) : Else : taken = PeekI(*used + s * bytes) : EndIf
+    If taken = 0 : avkPlaceLast[table] = s : ProcedureReturn s : EndIf
+    n = n + 1
+  Wend
+  ProcedureReturn most + 1
+EndProcedure
 Procedure.i avkToken(kind.i, slot.i, gen.i)
   ProcedureReturn #ANVIL_VK_TOKEN_MAGIC | ((kind & $FF) << 40) | ((gen & $FFFF) << 16) | (slot & $FFFF)
 EndProcedure
@@ -1869,8 +1897,7 @@ Procedure.i AnvilVkCommandPoolCreate(device.i, flags.i, *out)
   If (flags & (~(#VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | #VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT))) <> 0
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  p = 1
-  While p <= #ANVIL_VK_MAX_COMMAND_POOLS And avkPoolLive[p] <> 0 : p = p + 1 : Wend
+  p = avkPlace(8, @avkPoolLive[0], 1, #ANVIL_VK_MAX_COMMAND_POOLS)
   If p > #ANVIL_VK_MAX_COMMAND_POOLS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkPoolGen[p] = avkNextGen(avkPoolGen[p])
   avkPoolLive[p] = 1

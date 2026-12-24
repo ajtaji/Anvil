@@ -46,7 +46,7 @@ SAME = {'vkGetPhysicalDeviceFeatures', 'vkGetPhysicalDeviceProperties', 'vkGetPh
 BY_HAND = {'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkMapMemory', 'vkUnmapMemory', 'vkAllocateMemory', 'vkFreeMemory', 'vkCreateDescriptorUpdateTemplate', 'vkUpdateDescriptorSetWithTemplate',
            'vkCreateInstance', 'vkAllocateCommandBuffers', 'vkBeginCommandBuffer', 'vkCreateBuffer', 'vkCreateImage', 'vkBindBufferMemory', 'vkBindImageMemory', 'vkBindBufferMemory2', 'vkBindImageMemory2',
            'vkGetBufferMemoryRequirements', 'vkGetImageMemoryRequirements', 'vkQueueSubmit', 'vkQueueSubmit2', 'vkGetDeviceQueue', 'vkGetDeviceQueue2', 'vkCreateSemaphore', 'vkWaitForFences', 'vkWaitSemaphores', 'vkGetFenceStatus', 'vkQueueWaitIdle', 'vkDeviceWaitIdle',
-           'vkEnumerateDeviceExtensionProperties', 'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceVersion', 'vkGetPhysicalDeviceProperties', 'vkGetPhysicalDeviceProperties2'}
+           'vkEnumerateDeviceExtensionProperties', 'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceVersion', 'vkGetPhysicalDeviceProperties', 'vkGetPhysicalDeviceProperties2', 'vkCreatePrivateDataSlot', 'vkDestroyPrivateDataSlot', 'vkGetPrivateData'}
 
 
 def own(e): return 'vulkan' in e.get('api', 'vulkan').split(',')
@@ -154,7 +154,7 @@ def main():
                 if q.text0 and q.stars == 1: count = '1'
                 do.append('c.made(%s,%s);' % (q.name, count) if made else 'c.arg(%s);' % pointer(q, q.name, count, '0'))
             elif q.type == 'float' or t == 'float': do.append('c.real(%s);' % q.name)
-            elif t in handles: do.append('c.handle((uint64_t)%s);' % q.name)
+            elif t in handles or q.name == 'objectHandle': do.append('c.handle((uint64_t)%s);' % q.name)      # private data: a handle of any kind, as a number
             else: do.append('c.plain(%s);' % q.name)
         if n in PUSH: do.insert(0, 'push();')
         head = 'static %s make_%s(%s)' % (back, n, decl); flags = '2' if n in PULL_ALWAYS else '1' if n in PULL else '0'

@@ -60,6 +60,8 @@ XIncludeFile "Anvil/Network/udp_payload.pbi"
 #VR_FRAME = $39A00000
 #VR_TABLE = $3A000000                  ; handles and mapped addresses by the other end's numbers, two million places
 #VR_TABLE_BYTES = $01000000
+#VR_HOST = $40000000                  ; what the driver keeps for itself: sixteen thousand pipelines at a time
+#VR_HOST_BYTES = $08000000
 
 ; A datagram: eight words (what it is, session, message, part, parts, bytes, and whether it is sent again and wants an answer),
 ; then up to VR_PART bytes.
@@ -370,6 +372,7 @@ Procedure.i Main()
   ElseIf NeonInit()<>#NEON_OK : rc=3
   Else
     If DmaSetScratch((@vrDmaScratch[0]+255) & ~255,#DMA_SCRATCH_BYTES)=0 Or DmaSetBounds(#VR_SCREEN,#VR_SCREEN_BYTES)=0 Or DmaInit()=0 : rc=4
+    ElseIf AnvilVkHostMemory(#VR_HOST,#VR_HOST_BYTES)=0 : rc=6
     ElseIf AnvilVkV3dWindow(#VR_HEAP,#VR_HEAP_BYTES)<>#VK_SUCCESS : rc=5
     Else : rc=vrServe() : EndIf
     If vrWired : GenetStop() : EndIf

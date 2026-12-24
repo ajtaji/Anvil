@@ -79,7 +79,7 @@ EndProcedure
 ; A place for a pass with zeros in it: its slot, or an error below 0.
 Procedure.i avkPassMake(d.i, attachments.i, subs.i)
   Define s.i, k.i, bytes.i = attachments * SizeOf(AvkPassAttachment) + subs * SizeOf(AvkPassSub), at.i
-  s = 1 : While s <= #ANVIL_VK_PASS_SLOTS And avkPasses[s]\device : s = s + 1 : Wend
+  s = avkPlace(0, @avkPasses[0]\device, SizeOf(AvkPassObject), #ANVIL_VK_PASS_SLOTS)
   If s > #ANVIL_VK_PASS_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkPasses[s]\block = avkHostAlloc(bytes) : If avkPasses[s]\block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   at = avkHostAddress(avkPasses[s]\block) : For k = 0 To bytes - 4 Step 4 : PokeL(at + k, 0) : Next
@@ -153,7 +153,7 @@ Procedure.i avkGeneralContinuation(device.i, renderPass.i, *out)
   PokeI(*out, #VK_NULL_HANDLE)
   If p = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkPasses[p]\device <> avkDevSlot(device) : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  s = 1 : While s <= #ANVIL_VK_PASS_SLOTS And avkPasses[s]\device : s = s + 1 : Wend
+  s = avkPlace(0, @avkPasses[0]\device, SizeOf(AvkPassObject), #ANVIL_VK_PASS_SLOTS)
   If s > #ANVIL_VK_PASS_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   bytes = avkPasses[p]\attachments * SizeOf(AvkPassAttachment) + avkPasses[p]\subs * SizeOf(AvkPassSub)
   avkPasses[s]\block = avkHostAlloc(bytes) : If avkPasses[s]\block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
@@ -179,7 +179,7 @@ Procedure.i avkGeneralFrameCreate(device.i, *ci.VkFramebufferCreateInfo, *out)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateFramebuffer was given a view that does not fit its attachment: another format or sample count, more than one level, or smaller than the framebuffer.")
     EndIf
   Next
-  s = 1 : While s <= #ANVIL_VK_FRAME_SLOTS And avkFrames[s]\device : s = s + 1 : Wend
+  s = avkPlace(1, @avkFrames[0]\device, SizeOf(AvkFrameObject), #ANVIL_VK_FRAME_SLOTS)
   If s > #ANVIL_VK_FRAME_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkFrames[s]\block = avkHostAlloc(n * 8 + 8) : If avkFrames[s]\block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   If later = 0 : avkCopyRecordedData(avkHostAddress(avkFrames[s]\block), *ci\pAttachments, n * 8) : EndIf
@@ -222,18 +222,43 @@ Structure AvkGraphicsPipeline Align #PB_Structure_AlignC
   g.AnvilVkGraphics
   program.AnvilVkComputeProgram[3]        ; binning, vertex, fragment
 EndStructure
-Global Dim avkGp.AvkGraphicsPipeline[#ANVIL_VK_GRAPHICS_PIPELINES + 1]
+; A pipeline's record is made with it and goes with it: 2,350 bytes that sixteen
+; thousand places would take all the time. What outlives it is the count of its
+; place, so that a handle of the one before is not taken for the next.
+Global Dim avkGpAt.i[#ANVIL_VK_GRAPHICS_PIPELINES + 1]
+Global Dim avkGpStore.i[#ANVIL_VK_GRAPHICS_PIPELINES + 1]
+Global Dim avkGpGen.l[#ANVIL_VK_GRAPHICS_PIPELINES + 1]
+; A free place with an empty record that belongs to device d; 0 when there is none, *rc says why.
+Procedure.i avkGpNew(d.i, *rc)
+  Define s.i, k.i, *p.AvkGraphicsPipeline
+  s = avkPlace(12, @avkGpStore[0], SizeOf(.i), #ANVIL_VK_GRAPHICS_PIPELINES)
+  If s > #ANVIL_VK_GRAPHICS_PIPELINES : PokeI(*rc, #VK_ERROR_TOO_MANY_OBJECTS) : ProcedureReturn 0 : EndIf
+  avkGpStore[s] = avkHostAlloc(SizeOf(AvkGraphicsPipeline))
+  If avkGpStore[s] = 0 : PokeI(*rc, #VK_ERROR_OUT_OF_HOST_MEMORY) : ProcedureReturn 0 : EndIf
+  *p = avkHostAddress(avkGpStore[s]) : For k = 0 To SizeOf(AvkGraphicsPipeline) - 8 Step 8 : PokeI(*p + k, 0) : Next
+  avkGpAt[s] = *p : *p\device = d
+  ProcedureReturn s
+EndProcedure
+Procedure avkGpGone(s.i)
+  avkHostFree(avkGpStore[s]) : avkGpStore[s] = 0 : avkGpAt[s] = 0
+EndProcedure
+Procedure.i avkGpName(s.i)               ; its handle, new for this place
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
+  avkGpGen[s] = avkNextGen(avkGpGen[s]) : *gp_s\generation = avkGpGen[s]
+  ProcedureReturn avkToken(#ANVIL_VK_TYPE_PIPELINE, #ANVIL_VK_MAX_PIPELINES + s, avkGpGen[s])
+EndProcedure
 #ANVIL_VK_BINNING = 0 : #ANVIL_VK_VERTEX = 1 : #ANVIL_VK_FRAGMENT = 2
 
 Procedure.i avkGpOf(h.i)
   Define s.i = avkTokenShape(h, #ANVIL_VK_TYPE_PIPELINE, #ANVIL_VK_MAX_PIPELINES + #ANVIL_VK_GRAPHICS_PIPELINES) - #ANVIL_VK_MAX_PIPELINES
   If s < 1 : ProcedureReturn 0 : EndIf
-  If avkGp[s]\device = 0 Or avkGp[s]\generation <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
+  If avkGpAt[s] = 0 Or avkGpGen[s] <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
   ProcedureReturn s
 EndProcedure
 Procedure.i avkGpCodeBase(h.i)
   Define s.i = avkGpOf(h) : If s = 0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn avkGp[s]\g\codeBase
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
+  ProcedureReturn *gp_s\g\codeBase
 EndProcedure
 ; The states of Vulkan 1.3 have large numbers; they stand from bit 10 on.
 #ANVIL_VK_DYNAMIC_CULL = 10 : #ANVIL_VK_DYNAMIC_FRONT = 11 : #ANVIL_VK_DYNAMIC_TOPOLOGY = 12 : #ANVIL_VK_DYNAMIC_VIEWPORTS = 13 : #ANVIL_VK_DYNAMIC_SCISSORS = 14 : #ANVIL_VK_DYNAMIC_STRIDE = 15
@@ -304,11 +329,12 @@ EndProcedure
 ; Compile one stage and keep its recipe. What it says about itself stands in *job\info.
 ; Without *st it is one of the driver's own.
 Procedure.i avkStageCompile(s.i, which.i, *st.VkPipelineShaderStageCreateInfo, lay.i, *job.AnvilVkBackendProgram, own.i)
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
   Define rc.i, bit.i = #VK_SHADER_STAGE_VERTEX_BIT, kept.i
   *job\stage = #SpvExecutionModelVertex : If which = #ANVIL_VK_FRAGMENT : *job\stage = #SpvExecutionModelFragment : bit = #VK_SHADER_STAGE_FRAGMENT_BIT : EndIf
-  If avkGp[s]\source And lay < 0 : kept = avkKeptSource(avkGp[s]\source, Bool(which = #ANVIL_VK_FRAGMENT), *job) : EndIf
+  If *gp_s\source And lay < 0 : kept = avkKeptSource(*gp_s\source, Bool(which = #ANVIL_VK_FRAGMENT), *job) : EndIf
   If *st
-    rc = avkStageSource(avkGp[s]\device, *st, *job) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+    rc = avkStageSource(*gp_s\device, *st, *job) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   ElseIf kept = 0
     *job\entry = "main"
     If which < #ANVIL_VK_FRAGMENT : *job\code = ?avkShader_clear : *job\codeBytes = #ANVIL_VK_CLEAR_BYTES
@@ -316,31 +342,35 @@ Procedure.i avkStageCompile(s.i, which.i, *st.VkPipelineShaderStageCreateInfo, l
       *job\code = ?avkShader_picture_float : *job\codeBytes = #ANVIL_VK_PICTURE_FLOAT_BYTES : If own & #ANVIL_VK_OWN_WORDS : *job\code = ?avkShader_picture_word : *job\codeBytes = #ANVIL_VK_PICTURE_WORD_BYTES : EndIf
       avkOwnMap[2] = 4 : avkOwnMap[4] = 1 : avkOwnMap[5] = 4 : avkOwnMap[6] = 4 : avkOwnData[0] = own >> #ANVIL_VK_OWN_KIND : avkOwnData[1] = Bool(own & #ANVIL_VK_OWN_SMOOTH)
       *job\specMap = @avkOwnMap[0] : *job\specCount = 2 : *job\specData = @avkOwnData[0] : *job\specBytes = 8
-    ElseIf own = 1 And avkGp[s]\g\colors : *job\code = ?avkShader_clear_float : *job\codeBytes = #ANVIL_VK_CLEAR_FLOAT_BYTES
-    ElseIf own = 2 And avkGp[s]\g\colors : *job\code = ?avkShader_clear_word : *job\codeBytes = #ANVIL_VK_CLEAR_WORD_BYTES
+    ElseIf own = 1 And *gp_s\g\colors : *job\code = ?avkShader_clear_float : *job\codeBytes = #ANVIL_VK_CLEAR_FLOAT_BYTES
+    ElseIf own = 2 And *gp_s\g\colors : *job\code = ?avkShader_clear_word : *job\codeBytes = #ANVIL_VK_CLEAR_WORD_BYTES
     Else : *job\code = ?avkShader_nothing : *job\codeBytes = #ANVIL_VK_NOTHING_BYTES : EndIf      ; a pipeline without a fragment shader still runs one
   EndIf
   rc = avkBackendProgramCompile(*job) : If rc <> #VK_SUCCESS : ProcedureReturn avkFault(rc, *job\error) : EndIf
-  ProcedureReturn avkProgramKeep(@avkGp[s]\program[which], lay, *job, bit)
+  ProcedureReturn avkProgramKeep(@*gp_s\program[which], lay, *job, bit)
 EndProcedure
 
 Procedure avkGpFree(s.i)
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
   Define k.i
-  For k = 0 To 2 : If avkGp[s]\program[k]\store : avkHostFree(avkGp[s]\program[k]\store) : avkGp[s]\program[k]\store = 0 : EndIf : Next
-  If avkGp[s]\code : avkInternalFree(avkGp[s]\code) : avkGp[s]\code = 0 : EndIf
-  If avkGp[s]\source : avkHostFree(avkGp[s]\source) : avkGp[s]\source = 0 : EndIf
-  avkGp[s]\device = 0
+  For k = 0 To 2 : If *gp_s\program[k]\store : avkHostFree(*gp_s\program[k]\store) : *gp_s\program[k]\store = 0 : EndIf : Next
+  If *gp_s\code : avkInternalFree(*gp_s\code) : *gp_s\code = 0 : EndIf
+  If *gp_s\source : avkHostFree(*gp_s\source) : *gp_s\source = 0 : EndIf
+  avkGpGone(s)
 EndProcedure
 Procedure avkGpDrop(s.i)
-  Define t.i = avkGp[s]\twin
-  If t : avkGp[t]\source = 0 : avkGp[s]\twin = 0 : avkGpFree(t) : EndIf
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
+  Define t.i = *gp_s\twin
+  Define *gp_t.AvkGraphicsPipeline = avkGpAt[t]
+  If t : *gp_t\source = 0 : *gp_s\twin = 0 : avkGpFree(t) : EndIf
   avkGpFree(s)
 EndProcedure
 
 ; The three programs of a pipeline whose fixed part is filled in, and the attributes'
 ; default values behind them. The pipeline is gone when it fails.
 Procedure.i avkGpBuild(s.i, *vs.VkPipelineShaderStageCreateInfo, *fs.VkPipelineShaderStageCreateInfo, lay.i, own.i, first.i)
-  Define k.i, n.i, rc.i, bytes.i, base.i, *g.AnvilVkGraphics = @avkGp[s]\g, *st, Dim job.AnvilVkBackendProgram[3], Dim list.l[#ANVIL_VK_MAX_VARYINGS], Dim at.i[3]
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
+  Define k.i, n.i, rc.i, bytes.i, base.i, *g.AnvilVkGraphics = @*gp_s\g, *st, Dim job.AnvilVkBackendProgram[3], Dim list.l[#ANVIL_VK_MAX_VARYINGS], Dim at.i[3]
   ; --- the programs: the fragment shader says what the vertex shader hands on
   For n = 2 To 0 Step -1
     job[n]\key\points = Bool(*g\fixed\topology = #VK_PRIMITIVE_TOPOLOGY_POINT_LIST) : job[n]\key\samples = *g\samples : job[n]\key\alphaCover = *g\alphaCover : job[n]\key\alphaOne = *g\alphaOne : job[n]\key\clip = *g\clip : job[n]\key\blueFirst = *g\blueFirst : job[n]\key\first = first : job[n]\key\flatDepth = *g\flatDepth
@@ -359,9 +389,9 @@ Procedure.i avkGpBuild(s.i, *vs.VkPipelineShaderStageCreateInfo, *fs.VkPipelineS
   Next
   For n = 0 To 2 : *g\codeAt[n] = bytes : bytes = (bytes + job[n]\programBytes + 63) & ~63 : Next
   *g\defaultsAt = bytes : bytes = bytes + #ANVIL_VK_MAX_VERTEX_ATTRIBUTES * 16
-  rc = avkHeapBind() : If rc = #VK_SUCCESS : avkGp[s]\code = avkInternalAlloc(bytes) : If avkGp[s]\code = 0 : rc = #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf : EndIf
+  rc = avkHeapBind() : If rc = #VK_SUCCESS : *gp_s\code = avkInternalAlloc(bytes) : If *gp_s\code = 0 : rc = #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf : EndIf
   If rc = #VK_SUCCESS
-    base = avkInternalBase(avkGp[s]\code)
+    base = avkInternalBase(*gp_s\code)
     For n = 0 To 2 : avkCopyRecordedData(base + *g\codeAt[n], avkHostAddress(at[n]), job[n]\programBytes) : Next
     *g\codeBase = base : avkBackendGraphicsReady(*g) : avkBackendProgramReady(base, bytes)
   EndIf
@@ -377,16 +407,18 @@ EndProcedure
 ; The pipeline a state runs with: its own, or the twin that maps the depth. 0 when
 ; that cannot be made.
 Procedure.i avkGpFor(g.i, *s.AnvilVkDrawState)
-  Define t.i, k.i
-  If avkGp[g]\source = 0 Or avkGp[g]\g\flatDepth : ProcedureReturn g : EndIf
+  Define *gp_t.AvkGraphicsPipeline
+  Define *gp_g.AvkGraphicsPipeline = avkGpAt[g]
+  Define t.i, k.i, rc.i
+  If *gp_g\source = 0 Or *gp_g\g\flatDepth : ProcedureReturn g : EndIf
   If avkNearlyFlat(@*s\viewport[0]) = 0 : ProcedureReturn g : EndIf
-  If avkGp[g]\twin : ProcedureReturn avkGp[g]\twin : EndIf
-  t = 1 : While t <= #ANVIL_VK_GRAPHICS_PIPELINES And avkGp[t]\device : t = t + 1 : Wend
-  If t > #ANVIL_VK_GRAPHICS_PIPELINES : avkFault(#VK_ERROR_TOO_MANY_OBJECTS, "A viewport with equal depths needs a pipeline of its own, and there are too many.") : ProcedureReturn 0 : EndIf
-  avkGp[t]\device = avkGp[g]\device : avkGp[t]\inFlight = 0 : avkGp[t]\code = 0 : avkGp[t]\twin = 0 : avkGp[t]\source = avkGp[g]\source : For k = 0 To 2 : avkGp[t]\program[k]\store = 0 : Next
-  avkCopyRecordedData(@avkGp[t]\g, @avkGp[g]\g, SizeOf(AnvilVkGraphics)) : avkGp[t]\g\flatDepth = 1
-  k = avkGp[g]\source : If avkGpBuild(t, 0, 0, -1, 0, 0) <> #VK_SUCCESS : avkGp[g]\source = 0 : ProcedureReturn 0 : EndIf
-  avkGp[g]\twin = t
+  If *gp_g\twin : ProcedureReturn *gp_g\twin : EndIf
+  t = avkGpNew(*gp_g\device, @rc) : *gp_t = avkGpAt[t]
+  If t = 0 : avkFault(rc, "A viewport with equal depths needs a pipeline of its own, and there is no room for it.") : ProcedureReturn 0 : EndIf
+  *gp_t\source = *gp_g\source
+  avkCopyRecordedData(@*gp_t\g, @*gp_g\g, SizeOf(AnvilVkGraphics)) : *gp_t\g\flatDepth = 1
+  k = *gp_g\source : If avkGpBuild(t, 0, 0, -1, 0, 0) <> #VK_SUCCESS : *gp_g\source = 0 : ProcedureReturn 0 : EndIf
+  *gp_g\twin = t
   ProcedureReturn t
 EndProcedure
 
@@ -440,6 +472,7 @@ Procedure.i avkClipDistances(*code, words.i)
 EndProcedure
 
 Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo, *out)
+  Define *gp_s.AvkGraphicsPipeline
   Define d.i = avkDevSlot(device), s.i, k.i, rc.i, lay.i = avkLaySlot(*ci\layout), pass.i = avkPassOf(*ci\renderPass), *g.AnvilVkGraphics, *sub.AvkPassSub, *a.AvkPassAttachment
   Define *st.VkPipelineShaderStageCreateInfo, *vs.VkPipelineShaderStageCreateInfo, *fs.VkPipelineShaderStageCreateInfo, *ia.VkPipelineInputAssemblyStateCreateInfo = *ci\pInputAssemblyState
   Define *rs.VkPipelineRasterizationStateCreateInfo = *ci\pRasterizationState, *vp.VkPipelineViewportStateCreateInfo = *ci\pViewportState, *ms.VkPipelineMultisampleStateCreateInfo = *ci\pMultisampleState
@@ -459,10 +492,8 @@ Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo,
     EndSelect
   Next
   If *vs = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A graphics pipeline needs a vertex shader.") : EndIf
-  s = 1 : While s <= #ANVIL_VK_GRAPHICS_PIPELINES And avkGp[s]\device : s = s + 1 : Wend
-  If s > #ANVIL_VK_GRAPHICS_PIPELINES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  *g = @avkGp[s]\g : For k = 0 To SizeOf(AnvilVkGraphics) - 8 Step 8 : PokeI(*g + k, 0) : Next
-  avkGp[s]\device = d : avkGp[s]\inFlight = 0 : avkGp[s]\code = 0 : For k = 0 To 2 : avkGp[s]\program[k]\store = 0 : Next
+  s = avkGpNew(d, @rc) : *gp_s = avkGpAt[s] : If s = 0 : ProcedureReturn rc : EndIf
+  *g = @*gp_s\g
   ; --- fixed functions
   *g\fixed\topology = *ia\topology : *g\fixed\restart = *ia\primitiveRestartEnable : *g\fixed\discard = *rs\rasterizerDiscardEnable
   *g\fixed\cull = *rs\cullMode : *g\fixed\front = *rs\frontFace : *g\fixed\biasOn = *rs\depthBiasEnable : *g\bias[0] = PeekL(@*rs\depthBiasConstantFactor) : *g\bias[1] = PeekL(@*rs\depthBiasClamp) : *g\bias[2] = PeekL(@*rs\depthBiasSlopeFactor) : *g\lineWidth = PeekL(@*rs\lineWidth)
@@ -513,19 +544,19 @@ Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo,
   ; are kept, in case that needs such a twin.
   If *g\depthFormat And *g\fixed\discard = 0
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_VIEWPORT) = 0 : *g\flatDepth = avkNearlyFlat(@*g\viewport[0])
-    Else : avkGp[s]\source = avkKeepStages(d, *vs, *fs) : If avkGp[s]\source = 0 : avkGpDrop(s) : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf : EndIf
+    Else : *gp_s\source = avkKeepStages(d, *vs, *fs) : If *gp_s\source = 0 : avkGpDrop(s) : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf : EndIf
   EndIf
   k = avkShSlot(*vs\module) : If k : *g\clip = avkClipDistances(avkHostAddress(avkShCode[k]), avkShWords[k]) : EndIf
   rc = avkGpBuild(s, *vs, *fs, lay, 0, 0) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkPipeTakeLayout(#ANVIL_VK_MAX_PIPELINES + s, lay)
-  avkGp[s]\generation = avkNextGen(avkGp[s]\generation)
-  PokeI(*out, avkToken(#ANVIL_VK_TYPE_PIPELINE, #ANVIL_VK_MAX_PIPELINES + s, avkGp[s]\generation))
+  PokeI(*out, avkGpName(s))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 Procedure avkGeneralPipelineDestroy(device.i, h.i)
   Define s.i = avkGpOf(h)
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
   If s = 0 : avkFault(#ANVIL_VK_ERR_HANDLE, "vkDestroyPipeline was given a pipeline that is not live.") : ProcedureReturn : EndIf
-  If avkGp[s]\device <> avkDevSlot(device) Or avkGp[s]\inFlight : avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyPipeline was given a pipeline of another device, or one a submission still uses.") : ProcedureReturn : EndIf
+  If *gp_s\device <> avkDevSlot(device) Or *gp_s\inFlight : avkFault(#ANVIL_VK_ERR_STATE, "vkDestroyPipeline was given a pipeline of another device, or one a submission still uses.") : ProcedureReturn : EndIf
   avkPipeDropLayout(#ANVIL_VK_MAX_PIPELINES + s) : avkGpDrop(s)
 EndProcedure
 
@@ -650,8 +681,9 @@ EndProcedure
 
 Procedure avkGeneralBind(c.i, h.i)
   Define s.i = avkGpOf(h)
+  Define *gp_s.AvkGraphicsPipeline = avkGpAt[s]
   If s = 0 : avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBindPipeline was given a graphics pipeline that is not live.") : ProcedureReturn : EndIf
-  If avkGp[s]\device <> avkPoolDev[avkCmdPool[c]] : avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindPipeline was given a pipeline of another device.") : ProcedureReturn : EndIf
+  If *gp_s\device <> avkPoolDev[avkCmdPool[c]] : avkCbFail(c, #ANVIL_VK_ERR_OWNER, "vkCmdBindPipeline was given a pipeline of another device.") : ProcedureReturn : EndIf
   avkGs[c]\bind\pipeline = h : avkGsSaved[c] = 0
 EndProcedure
 ; Dynamic state: count words at *from into the current state.
@@ -705,11 +737,12 @@ EndProcedure
 ; The state as it is now, as a snapshot. 0 when something the pipeline needs is missing.
 Procedure.i avkSnapshot(c.i)
   Define gp.i = avkGpOf(avkGs[c]\bind\pipeline), n.i, k.i, bound.i, sets.i, *s.AnvilVkDrawState, *g.AnvilVkGraphics, i.i
+  Define *gp_gp.AvkGraphicsPipeline = avkGpAt[gp]
   If avkGsSaved[c] : ProcedureReturn avkGsSaved[c] : EndIf
   If gp = 0 : avkCbFail(c, #ANVIL_VK_ERR_STATE, "A draw needs a bound, live graphics pipeline.") : ProcedureReturn 0 : EndIf
   i = 1 : While i <= #ANVIL_VK_MAX_DRAW_STATES : avkSnapNext = avkSnapNext % #ANVIL_VK_MAX_DRAW_STATES + 1 : If avkSnapUses[avkSnapNext] = 0 : Break : EndIf : i = i + 1 : Wend
   If i > #ANVIL_VK_MAX_DRAW_STATES : avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "The recorded draws have more different states than the device keeps.") : ProcedureReturn 0 : EndIf
-  *s = @avkSnap[avkSnapNext] : *g = @avkGp[gp]\g : avkCopyRecordedData(*s, @avkGs[c], SizeOf(AnvilVkDrawState))
+  *s = @avkSnap[avkSnapNext] : *g = @*gp_gp\g : avkCopyRecordedData(*s, @avkGs[c], SizeOf(AnvilVkDrawState))
   ; What is not dynamic comes from the pipeline.
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_VIEWPORT) = 0 : avkCopyRecordedData(@*s\viewport[0], @*g\viewport[0], 24) : EndIf
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_SCISSOR) = 0 : avkCopyRecordedData(@*s\scissor[0], @*g\scissor[0], 16) : EndIf
@@ -722,7 +755,7 @@ Procedure.i avkSnapshot(c.i)
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK) = 0 : *s\stencil[k * 3 + 1] = *g\stencil[k]\writeMask : EndIf
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_STENCIL_REFERENCE) = 0 : *s\stencil[k * 3 + 2] = *g\stencil[k]\reference : EndIf
   Next
-  sets = avkGp[gp]\program[0]\sets | avkGp[gp]\program[1]\sets | avkGp[gp]\program[2]\sets
+  sets = *gp_gp\program[0]\sets | *gp_gp\program[1]\sets | *gp_gp\program[2]\sets
   For n = 0 To #ANVIL_VK_MAX_BOUND_SETS - 1
     *s\bind\sets[n] = 0
     If (sets & (1 << n)) = 0 : Continue : EndIf
@@ -835,7 +868,7 @@ Procedure avkGeneralBeginRendering(commandBuffer.i, *ri.VkRenderingInfo)
   If *stencil : If *stencil\imageView = 0 : *stencil = 0 : EndIf : EndIf
   If colors > #ANVIL_VK_MAX_COLOR_TARGETS : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRendering has more colors than the device.") : ProcedureReturn : EndIf
   s = avkPassMake(d, 10, 1) : If s < 1 : avkCbFail(c, s, "No memory for one more render pass.") : ProcedureReturn : EndIf
-  f = 1 : While f <= #ANVIL_VK_FRAME_SLOTS And avkFrames[f]\device : f = f + 1 : Wend
+  f = avkPlace(1, @avkFrames[0]\device, SizeOf(AvkFrameObject), #ANVIL_VK_FRAME_SLOTS)
   block = avkHostAlloc(240) : If f > #ANVIL_VK_FRAME_SLOTS Or block = 0 : avkHostFree(avkPasses[s]\block) : avkHostFree(block) : avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "No memory for one more render pass.") : ProcedureReturn : EndIf
   avkFrames[f]\block = avkHostAlloc(8) : avkFrames[f]\later = 1
   values = avkHostAddress(block) : views = values + 160 : For k = 0 To 232 Step 8 : PokeI(values + k, 0) : Next

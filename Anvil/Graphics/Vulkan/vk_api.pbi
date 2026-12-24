@@ -1512,9 +1512,7 @@ Procedure.i vkCreateQueryPool(device.i,*pCreateInfo.VkQueryPoolCreateInfo,*pAllo
     Default
       ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndSelect
-  For s=1 To #ANVIL_VK_MAX_QUERY_POOLS
-    If avkQueryOwner[s]=0 : Break : EndIf
-  Next
+  s=avkPlace(11,@avkQueryOwner[0],SizeOf(.i),#ANVIL_VK_MAX_QUERY_POOLS)
   If s>#ANVIL_VK_MAX_QUERY_POOLS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   rc=avkHeapBind() : If rc<>#VK_SUCCESS : ProcedureReturn rc : EndIf
   mem=avkInternalAlloc(allocation)
@@ -1949,8 +1947,8 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
     ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
   If bytes / texelBytes > #ANVIL_VK_MAX_TEXEL_BUFFER_ELEMENTS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-  For s = 1 To #ANVIL_VK_MAX_BUFFER_VIEWS
-    If avkBufferViews[s]\device = 0
+  s = avkPlace(7, @avkBufferViews[0]\device, SizeOf(AnvilVkBufferView), #ANVIL_VK_MAX_BUFFER_VIEWS)
+    If s <= #ANVIL_VK_MAX_BUFFER_VIEWS
       avkBufferViews[s]\generation = avkNextGen(avkBufferViews[s]\generation)
       avkBufferViews[s]\device = device
       avkBufferViews[s]\buffer = *ci\buffer
@@ -1960,7 +1958,6 @@ Procedure.i vkCreateBufferView(device.i, *ci.VkBufferViewCreateInfo, *pAllocator
       PokeI(*out, avkToken(#ANVIL_VK_TYPE_BUFFER_VIEW, s, avkBufferViews[s]\generation))
       ProcedureReturn #VK_SUCCESS
     EndIf
-  Next
   ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS
 EndProcedure
 

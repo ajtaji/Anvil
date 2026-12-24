@@ -156,8 +156,7 @@ Procedure.i AnvilVkComputePipelineCreate(device.i, *ci.VkComputePipelineCreateIn
   lay = avkLaySlot(*ci\layout)
   If lay = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If avkLayDev[lay] <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_PIPELINES And avkPipeLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(14, @avkPipeLive[0], 1, #ANVIL_VK_MAX_PIPELINES)
   If s > #ANVIL_VK_MAX_PIPELINES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   job\stage = #SpvExecutionModelGLCompute
   job\code = avkHostAddress(avkShCode[sh]) : job\codeBytes = avkShWords[sh] * 4 : job\entry = *st\pName

@@ -391,42 +391,138 @@ Procedure vkDestroySamplerYcbcrConversion(device.i, ycbcrConversion.i, *pAllocat
 EndProcedure
 
 ; ----------------------------------------------------------------------
-;  PRIVATE DATA: 64 bits for any object, by its handle.
+;  PRIVATE DATA: 64 bits for any object, by its kind and handle.
+;
+;  A value is found by a hash of slot and object, and a slot's values are
+;  chained, so that destroying it costs what it holds. A value whose object is
+;  gone stays until its slot goes, until the table is full, or until a handle
+;  is about to come round again (avkNextGen): then one walk drops them all.
 ; ----------------------------------------------------------------------
 Structure AvkPrivate Align #PB_Structure_AlignC
-  slot.i : object.i : value.q
+  slot.i : object.i : value.q              ; slot 0: free
+  kind.i : device.l : hashNext.l           ; hashNext chains the free ones too
+  slotNext.i
 EndStructure
-#ANVIL_VK_PRIVATE_SLOTS = 32 : #ANVIL_VK_PRIVATE_VALUES = 4096
+#ANVIL_VK_PRIVATE_SLOTS = 1024 : #ANVIL_VK_PRIVATE_VALUES = 16384 : #ANVIL_VK_PRIVATE_HEADS = 16384
 Global Dim avkPrivateLive.i[#ANVIL_VK_PRIVATE_SLOTS + 1]
 Global Dim avkPrivateGen.i[#ANVIL_VK_PRIVATE_SLOTS + 1]
-Global Dim avkPrivate.AvkPrivate[#ANVIL_VK_PRIVATE_VALUES]
-Global avkPrivateUsed.i
+Global Dim avkPrivateFirst.l[#ANVIL_VK_PRIVATE_SLOTS + 1]
+Global Dim avkPrivateHead.l[#ANVIL_VK_PRIVATE_HEADS]
+Global Dim avkPrivate.AvkPrivate[#ANVIL_VK_PRIVATE_VALUES + 1]
+Global avkPrivateHigh.i, avkPrivateFree.i
+Procedure.i avkPrivateSlotOf(h.i)
+  Define s.i = avkTokenShape(h, #ANVIL_VK_TYPE_PRIVATE_SLOT, #ANVIL_VK_PRIVATE_SLOTS)
+  If s = 0 : ProcedureReturn 0 : EndIf
+  If avkPrivateLive[s] = 0 Or avkPrivateGen[s] <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
+  ProcedureReturn s
+EndProcedure
+Procedure.i avkPrivateHashOf(slot.i, object.i, kind.i)
+  ProcedureReturn (((object * 2654435761) >> 20) ! ((slot * 2246822519) >> 18) ! kind) & (#ANVIL_VK_PRIVATE_HEADS - 1)
+EndProcedure
+Procedure.i avkPrivateFind(slot.i, object.i, kind.i)
+  Define k.i = avkPrivateHead[avkPrivateHashOf(slot, object, kind)]
+  While k
+    If avkPrivate[k]\object = object And avkPrivate[k]\slot = slot And avkPrivate[k]\kind = kind : Break : EndIf
+    k = avkPrivate[k]\hashNext
+  Wend
+  ProcedureReturn k
+EndProcedure
+Procedure avkPrivateLink(k.i)
+  Define h.i = avkPrivateHashOf(avkPrivate[k]\slot, avkPrivate[k]\object, avkPrivate[k]\kind), s.i = avkTokenSlot(avkPrivate[k]\slot)
+  avkPrivate[k]\hashNext = avkPrivateHead[h] : avkPrivateHead[h] = k
+  avkPrivate[k]\slotNext = avkPrivateFirst[s] : avkPrivateFirst[s] = k
+EndProcedure
+; Is the object a value was set for still there? A kind this does not know is.
+Procedure.i avkPrivateAlive(kind.i, h.i, d.i)
+  Select kind
+    Case #VK_OBJECT_TYPE_INSTANCE : ProcedureReturn avkInstSlot(h)
+    Case #VK_OBJECT_TYPE_PHYSICAL_DEVICE : ProcedureReturn avkPhysSlot(h)
+    Case #VK_OBJECT_TYPE_DEVICE : ProcedureReturn avkDevSlot(h)
+    Case #VK_OBJECT_TYPE_QUEUE : ProcedureReturn avkQueueSlot(h)
+    Case #VK_OBJECT_TYPE_SEMAPHORE : ProcedureReturn avkSemaphoreSlot(h)
+    Case #VK_OBJECT_TYPE_COMMAND_BUFFER : ProcedureReturn avkCmdSlot(h)
+    Case #VK_OBJECT_TYPE_FENCE : ProcedureReturn avkFenceSlot(h)
+    Case #VK_OBJECT_TYPE_DEVICE_MEMORY : ProcedureReturn avkMemSlot(h)
+    Case #VK_OBJECT_TYPE_BUFFER : ProcedureReturn avkBufSlot(h)
+    Case #VK_OBJECT_TYPE_IMAGE : ProcedureReturn avkImgSlot(h)
+    Case #VK_OBJECT_TYPE_EVENT : ProcedureReturn avkEventSlot(h)
+    Case #VK_OBJECT_TYPE_QUERY_POOL : ProcedureReturn avkQuerySlot(h, d)
+    Case #VK_OBJECT_TYPE_BUFFER_VIEW : ProcedureReturn avkBufferViewSlot(h)
+    Case #VK_OBJECT_TYPE_IMAGE_VIEW : ProcedureReturn avkIvSlot(h)
+    Case #VK_OBJECT_TYPE_SHADER_MODULE : ProcedureReturn avkShSlot(h)
+    Case #VK_OBJECT_TYPE_PIPELINE_CACHE : ProcedureReturn avkCacheSlot(h)
+    Case #VK_OBJECT_TYPE_PIPELINE_LAYOUT : ProcedureReturn avkLaySlot(h)
+    Case #VK_OBJECT_TYPE_RENDER_PASS : ProcedureReturn avkPassOf(h)
+    Case #VK_OBJECT_TYPE_PIPELINE : ProcedureReturn Bool(avkPipeSlot(h) Or avkGpOf(h))
+    Case #VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT : ProcedureReturn avkDslSlot(h)
+    Case #VK_OBJECT_TYPE_SAMPLER : ProcedureReturn avkSamplerSlot(h)
+    Case #VK_OBJECT_TYPE_DESCRIPTOR_POOL : ProcedureReturn avkDpSlot(h)
+    Case #VK_OBJECT_TYPE_DESCRIPTOR_SET : ProcedureReturn avkDsSlot(h)
+    Case #VK_OBJECT_TYPE_FRAMEBUFFER : ProcedureReturn avkFrameOf(h)
+    Case #VK_OBJECT_TYPE_COMMAND_POOL : ProcedureReturn avkPoolSlot(h)
+    Case #VK_OBJECT_TYPE_DESCRIPTOR_UPDATE_TEMPLATE : ProcedureReturn avkTemplateOf(h)
+    Case #VK_OBJECT_TYPE_PRIVATE_DATA_SLOT : ProcedureReturn avkPrivateSlotOf(h)
+  EndSelect
+  ProcedureReturn 1
+EndProcedure
+; Every value of an object that is gone goes; the chains are made anew.
+Procedure avkPrivateSweep()
+  Define k.i
+  If avkPrivateHigh = 0 : ProcedureReturn : EndIf
+  For k = 0 To #ANVIL_VK_PRIVATE_HEADS - 1 : avkPrivateHead[k] = 0 : Next
+  For k = 0 To #ANVIL_VK_PRIVATE_SLOTS : avkPrivateFirst[k] = 0 : Next
+  avkPrivateFree = 0
+  For k = 1 To avkPrivateHigh
+    If avkPrivate[k]\slot : If avkPrivateAlive(avkPrivate[k]\kind, avkPrivate[k]\object, avkPrivate[k]\device) = 0 : avkPrivate[k]\slot = 0 : EndIf : EndIf
+    If avkPrivate[k]\slot : avkPrivateLink(k) : Else : avkPrivate[k]\hashNext = avkPrivateFree : avkPrivateFree = k : EndIf
+  Next
+EndProcedure
 Procedure.i vkCreatePrivateDataSlot(device.i, *pCreateInfo, *pAllocator, *pPrivateDataSlot)
-  Define s.i = 1
+  Define s.i
   PokeI(*pPrivateDataSlot, 0) : If avkDevSlot(device) = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  While s <= #ANVIL_VK_PRIVATE_SLOTS And avkPrivateLive[s] : s = s + 1 : Wend : If s > #ANVIL_VK_PRIVATE_SLOTS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  s = avkPlace(16, @avkPrivateLive[0], SizeOf(.i), #ANVIL_VK_PRIVATE_SLOTS) : If s > #ANVIL_VK_PRIVATE_SLOTS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   avkPrivateLive[s] = 1 : avkPrivateGen[s] = avkNextGen(avkPrivateGen[s]) : PokeI(*pPrivateDataSlot, avkToken(#ANVIL_VK_TYPE_PRIVATE_SLOT, s, avkPrivateGen[s]))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 Procedure vkDestroyPrivateDataSlot(device.i, privateDataSlot.i, *pAllocator)
-  Define s.i = avkTokenShape(privateDataSlot, #ANVIL_VK_TYPE_PRIVATE_SLOT, #ANVIL_VK_PRIVATE_SLOTS), k.i, n.i
+  Define s.i = avkPrivateSlotOf(privateDataSlot), k.i, n.i, p.i, h.i
   If s = 0 : ProcedureReturn : EndIf
+  k = avkPrivateFirst[s] : avkPrivateFirst[s] = 0
+  While k
+    n = avkPrivate[k]\slotNext
+    h = avkPrivateHashOf(avkPrivate[k]\slot, avkPrivate[k]\object, avkPrivate[k]\kind) : p = avkPrivateHead[h]
+    If p = k
+      avkPrivateHead[h] = avkPrivate[k]\hashNext
+    Else
+      While avkPrivate[p]\hashNext <> k : p = avkPrivate[p]\hashNext : Wend
+      avkPrivate[p]\hashNext = avkPrivate[k]\hashNext
+    EndIf
+    avkPrivate[k]\slot = 0 : avkPrivate[k]\hashNext = avkPrivateFree : avkPrivateFree = k : k = n
+  Wend
   avkPrivateLive[s] = 0
-  For k = 0 To avkPrivateUsed - 1 : If avkPrivate[k]\slot <> privateDataSlot : If n <> k : avkCopyRecordedData(@avkPrivate[n], @avkPrivate[k], SizeOf(AvkPrivate)) : EndIf : n = n + 1 : EndIf : Next
-  avkPrivateUsed = n
 EndProcedure
 Procedure.i vkSetPrivateData(device.i, objectType.i, objectHandle.i, privateDataSlot.i, dataValue.q)
   objectType = objectType & $FFFFFFFF
-  Define k.i
-  While k < avkPrivateUsed : If avkPrivate[k]\slot = privateDataSlot And avkPrivate[k]\object = objectHandle : Break : EndIf : k = k + 1 : Wend
-  If k = avkPrivateUsed : If k >= #ANVIL_VK_PRIVATE_VALUES : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf : avkPrivateUsed = k + 1 : EndIf
-  avkPrivate[k]\slot = privateDataSlot : avkPrivate[k]\object = objectHandle : avkPrivate[k]\value = dataValue
+  Define k.i = avkPrivateFind(privateDataSlot, objectHandle, objectType)
+  If k = 0
+    If avkPrivateSlotOf(privateDataSlot) = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "vkSetPrivateData was given a slot that is not live.") : EndIf
+    If avkPrivateFree = 0 And avkPrivateHigh = #ANVIL_VK_PRIVATE_VALUES : avkPrivateSweep() : EndIf
+    If avkPrivateFree
+      k = avkPrivateFree : avkPrivateFree = avkPrivate[k]\hashNext
+    ElseIf avkPrivateHigh < #ANVIL_VK_PRIVATE_VALUES
+      avkPrivateHigh = avkPrivateHigh + 1 : k = avkPrivateHigh
+    Else
+      ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY
+    EndIf
+    avkPrivate[k]\slot = privateDataSlot : avkPrivate[k]\object = objectHandle : avkPrivate[k]\kind = objectType : avkPrivate[k]\device = avkDevSlot(device)
+    avkPrivateLink(k)
+  EndIf
+  avkPrivate[k]\value = dataValue
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 Procedure vkGetPrivateData(device.i, objectType.i, objectHandle.i, privateDataSlot.i, *pData)
-  objectType = objectType & $FFFFFFFF
-  Define k.i
-  PokeQ(*pData, 0) : For k = 0 To avkPrivateUsed - 1 : If avkPrivate[k]\slot = privateDataSlot And avkPrivate[k]\object = objectHandle : PokeQ(*pData, avkPrivate[k]\value) : EndIf : Next
+  Define k.i = avkPrivateFind(privateDataSlot, objectHandle, objectType & $FFFFFFFF)
+  If k : PokeQ(*pData, avkPrivate[k]\value) : Else : PokeQ(*pData, 0) : EndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------

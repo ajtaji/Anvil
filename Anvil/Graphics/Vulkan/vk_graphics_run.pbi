@@ -14,12 +14,11 @@ Global avkPassJob.i                                                    ; counts 
 ; format: what attachment `at` has, 0 for a depth or stencil clear. aspects as bits.
 ; own is 0 for a clear, else a picture's; mask the components it writes.
 Procedure.i avkOwnPipeline(d.i, format.i, at.i, depthFormat.i, aspects.i, samples.i, own.i, mask.i)
+  Define *gp_s.AvkGraphicsPipeline
   Define key.i = format | (at << 12) | (depthFormat << 16) | (aspects << 28) | (samples << 32) | (mask << 36) | (d << 40) | (own << 48), k.i, s.i, n.i, rc.i, *g.AnvilVkGraphics, info.AnvilVkFormatInfo
   For k = 1 To #ANVIL_VK_CLEAR_PIPELINES : If avkClearKey[k] = key And avkGpOf(avkClearPipe[k]) : avkClearUsed[k] = avkPassJob : ProcedureReturn avkGpOf(avkClearPipe[k]) : EndIf : Next
-  s = 1 : While s <= #ANVIL_VK_GRAPHICS_PIPELINES And avkGp[s]\device : s = s + 1 : Wend
-  If s > #ANVIL_VK_GRAPHICS_PIPELINES : ProcedureReturn 0 : EndIf
-  *g = @avkGp[s]\g : For k = 0 To SizeOf(AnvilVkGraphics) - 8 Step 8 : PokeI(*g + k, 0) : Next
-  avkGp[s]\device = d : avkGp[s]\inFlight = 0 : avkGp[s]\code = 0 : For k = 0 To 2 : avkGp[s]\program[k]\store = 0 : Next
+  s = avkGpNew(d, @rc) : *gp_s = avkGpAt[s] : If s = 0 : ProcedureReturn 0 : EndIf
+  *g = @*gp_s\g
   *g\fixed\topology = #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : *g\samples = samples : *g\sampleMask = -1 : *g\lineWidth = $3F800000 : *g\depthFormat = depthFormat
   If format
     *g\colors = at + 1 : *g\format[at] = format : *g\outputs = 1 << at : *g\blend[at]\colorWriteMask = mask
@@ -32,11 +31,10 @@ Procedure.i avkOwnPipeline(d.i, format.i, at.i, depthFormat.i, aspects.i, sample
   EndIf
   If own = 0 : avkBackendFormatInfo(format, @info) : own = 1 + Bool(info\flags & #ANVIL_VK_FORMAT_RAW) : EndIf
   rc = avkGpBuild(s, 0, 0, -1, own, at) : If rc <> #VK_SUCCESS : ProcedureReturn 0 : EndIf
-  avkGp[s]\generation = avkNextGen(avkGp[s]\generation)
   ; The one that was not asked for the longest gives way. A job has room for all of its own.
   n = 1 : For k = 2 To #ANVIL_VK_CLEAR_PIPELINES : If avkClearUsed[k] < avkClearUsed[n] : n = k : EndIf : Next
   k = avkGpOf(avkClearPipe[n]) : If k : avkGpDrop(k) : EndIf
-  avkClearKey[n] = key : avkClearUsed[n] = avkPassJob : avkClearPipe[n] = avkToken(#ANVIL_VK_TYPE_PIPELINE, #ANVIL_VK_MAX_PIPELINES + s, avkGp[s]\generation)
+  avkClearKey[n] = key : avkClearUsed[n] = avkPassJob : avkClearPipe[n] = avkGpName(s)
   ProcedureReturn s
 EndProcedure
 
@@ -44,20 +42,23 @@ EndProcedure
 ;  CHECKS AND MEMORY
 ; ----------------------------------------------------------------------
 Procedure.i avkStateBytes(g.i)
+  Define *gp_g.AvkGraphicsPipeline = avkGpAt[g]
   Define k.i, bytes.i = 256 + 64, *p.AnvilVkComputeProgram
-  For k = 0 To 2 : *p = @avkGp[g]\program[k] : bytes = bytes + ((*p\words * 4 + 31) & ~31) + *p\records * 32 + *p\threadBytes : Next
+  For k = 0 To 2 : *p = @*gp_g\program[k] : bytes = bytes + ((*p\words * 4 + 31) & ~31) + *p\records * 32 + *p\threadBytes : Next
   ProcedureReturn bytes + 64 + (#ANVIL_VK_MAX_VERTEX_ATTRIBUTES + 1) * 16
 EndProcedure
 Procedure.i avkStateCheck(d.i, n.i)
+  Define *gp_run.AvkGraphicsPipeline
   Define *s.AnvilVkDrawState = @avkSnap[n], g.i = avkGpOf(*s\bind\pipeline), run.i, k.i, rc.i, b.i
+  Define *gp_g.AvkGraphicsPipeline = avkGpAt[g]
   If g = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded draw names a graphics pipeline that is no longer live.") : EndIf
-  run = avkGpFor(g, *s) : If run = 0 : ProcedureReturn avkFaultCode : EndIf
+  run = avkGpFor(g, *s) : *gp_run = avkGpAt[run] : If run = 0 : ProcedureReturn avkFaultCode : EndIf
   For k = 0 To 2
-    rc = avkProgramCheck(d, @avkGp[run]\program[k], @*s\bind, @avkPipeSchema[(#ANVIL_VK_MAX_PIPELINES + g) * #ANVIL_VK_MAX_BOUND_SETS]) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+    rc = avkProgramCheck(d, @*gp_run\program[k], @*s\bind, @avkPipeSchema[(#ANVIL_VK_MAX_PIPELINES + g) * #ANVIL_VK_MAX_BOUND_SETS]) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   Next
   For k = 0 To #ANVIL_VK_MAX_VERTEX_ATTRIBUTES - 1
-    If avkGp[g]\g\info[1]\attribute[k]
-      b = avkBufSlot(*s\vertexBuffer[avkGp[g]\g\attribute[k]\binding])
+    If *gp_g\g\info[1]\attribute[k]
+      b = avkBufSlot(*s\vertexBuffer[*gp_g\g\attribute[k]\binding])
       If b = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded draw names a vertex buffer that is gone.") : EndIf
       If avkBufBound[b] = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded draw names a vertex buffer without memory.") : EndIf
     EndIf
@@ -85,6 +86,7 @@ Global avkPassParts.i                        ; of a subpass a barrier divides: 1
 Declare.i avkPassTargets(op.i, p.i, f.i, sub.i, *job.AnvilVkBackendPass)
 Declare.i avkPassLater(d.i, op.i, p.i, *sub.AvkPassSub, *bytes)
 Procedure.i avkPassCheck(d.i, op.i, *bytes)
+  Define *gp_g.AvkGraphicsPipeline
   Define p.i = avkPassOf(avkDraw[op]\pass), f.i = avkFrameOf(avkDraw[op]\framebuffer), k.i, o.i, which.i, g.i, last.i, rc.i, now.i, most.i, iv.i, img.i, *sub.AvkPassSub, *a.AvkPassAttachment, job.AnvilVkBackendPass, clears.i, colors.i, aspects.i, each.i
   If p = 0 Or f = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "A recorded render pass names a render pass or framebuffer that is no longer live.") : EndIf
   For k = 0 To avkFrames[f]\views - 1
@@ -101,7 +103,7 @@ Procedure.i avkPassCheck(d.i, op.i, *bytes)
       now = now + avkPasses[p]\attachments * 16 + 16 : clears = avkPassTargets(op, p, f, which, @job) : colors = *sub\colors
       For k = 0 To colors
         aspects = Bool(clears & (1 << k)) * #VK_IMAGE_ASPECT_COLOR_BIT : If k = colors : aspects = (clears >> colors) << 1 : EndIf
-        If aspects : g = avkClearFor(d, p, avkPassSubAt(p, which), aspects, k) : If g : now = now + avkStateBytes(g) : EndIf : EndIf
+        If aspects : g = avkClearFor(d, p, avkPassSubAt(p, which), aspects, k) : *gp_g = avkGpAt[g] : If g : now = now + avkStateBytes(g) : EndIf : EndIf
       Next
       *sub = avkPassSubAt(p, which)
     EndIf
@@ -109,13 +111,13 @@ Procedure.i avkPassCheck(d.i, op.i, *bytes)
       Case #ANVIL_VK_OP_DRAW
         If avkDraw[o]\state <> last
           last = avkDraw[o]\state : rc = avkStateCheck(d, last) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-          g = avkGpFor(avkGpOf(avkSnap[last]\bind\pipeline), @avkSnap[last]) : now = now + avkStateBytes(g)
-          each = 0 : If avkGp[g]\program[0]\everyDraw | avkGp[g]\program[1]\everyDraw : each = avkStateBytes(g) : EndIf
+          g = avkGpFor(avkGpOf(avkSnap[last]\bind\pipeline), @avkSnap[last]) : *gp_g = avkGpAt[g] : now = now + avkStateBytes(g)
+          each = 0 : If *gp_g\program[0]\everyDraw | *gp_g\program[1]\everyDraw : each = avkStateBytes(g) : EndIf
         EndIf
         now = now + each * avkDraw[o]\draws
       Case #ANVIL_VK_OP_CLEAR_RECT
         If (avkDraw[o]\count & #VK_IMAGE_ASPECT_COLOR_BIT) Or *sub\depth >= 0
-          g = avkClearFor(d, p, *sub, avkDraw[o]\count, avkDraw[o]\first) : If g : now = now + avkStateBytes(g) : last = 0 : EndIf
+          g = avkClearFor(d, p, *sub, avkDraw[o]\count, avkDraw[o]\first) : *gp_g = avkGpAt[g] : If g : now = now + avkStateBytes(g) : last = 0 : EndIf
         EndIf
       Case #ANVIL_VK_OP_NEXT, #ANVIL_VK_OP_PASS_END : If now > most : most = now : EndIf : now = 512 : last = 0 : which = which + 1 - avkDraw[o]\own
     EndSelect
@@ -127,6 +129,7 @@ Procedure.i avkPassCheck(d.i, op.i, *bytes)
 EndProcedure
 
 Procedure avkGraphicsRefs(op.i, delta.i)
+  Define *gp_n.AvkGraphicsPipeline
   Define k.i, n.i, iv.i, *s.AnvilVkDrawState
   Select avkOpKind[op]
     Case #ANVIL_VK_OP_PASS
@@ -135,7 +138,7 @@ Procedure avkGraphicsRefs(op.i, delta.i)
       avkFrames[n]\inFlight = avkFrames[n]\inFlight + delta
       For k = 0 To avkFrames[n]\views - 1 : iv = avkIvSlot(avkOpView(op, k)) : If iv : avkIvInFlight[iv] = avkIvInFlight[iv] + delta : avkWorkImageRefs(avkIvImage[iv], delta) : EndIf : Next
     Case #ANVIL_VK_OP_DRAW
-      *s = @avkSnap[avkDraw[op]\state] : n = avkGpOf(*s\bind\pipeline) : If n : avkGp[n]\inFlight = avkGp[n]\inFlight + delta : EndIf
+      *s = @avkSnap[avkDraw[op]\state] : n = avkGpOf(*s\bind\pipeline) : *gp_n = avkGpAt[n] : If n : *gp_n\inFlight = *gp_n\inFlight + delta : EndIf
       For k = 0 To #ANVIL_VK_MAX_BOUND_SETS - 1 : If *s\bind\sets[k] : avkBatchDescriptorRefs(*s\bind\sets[k], delta) : EndIf : Next
       For k = 0 To #ANVIL_VK_MAX_VERTEX_BINDINGS - 1 : avkBatchBufferRefs(*s\vertexBuffer[k], delta) : Next
       avkBatchBufferRefs(*s\indexBuffer, delta) : avkBatchBufferRefs(avkDraw[op]\buffer, delta)
@@ -162,7 +165,8 @@ EndProcedure
 ; Uniform words, records and buffer addresses of a state, in the job's memory.
 Global avkDrawFirst.i, avkDrawNumber.i       ; what gl_BaseVertex and gl_DrawID say of the draw being made ready
 Procedure.i avkStateReady(d.i, gp.i, *s.AnvilVkDrawState)
-  Define k.i, rc.i, push.i, *p.AnvilVkComputeProgram, *g.AnvilVkGraphics = @avkGp[gp]\g, b.i, Dim view.f[8], Dim flat.f[8], unit.f, *place, low.f, high.f, *port.AnvilVkFloats = @*s\viewport[0]
+  Define *gp_gp.AvkGraphicsPipeline = avkGpAt[gp]
+  Define k.i, rc.i, push.i, *p.AnvilVkComputeProgram, *g.AnvilVkGraphics = @*gp_gp\g, b.i, Dim view.f[8], Dim flat.f[8], unit.f, *place, low.f, high.f, *port.AnvilVkFloats = @*s\viewport[0]
   push = avkTake(256, 16) : For k = 0 To #ANVIL_VK_PUSH_WORDS - 1 : PokeL(push + k * 4, *s\bind\push[k]) : Next : For k = #ANVIL_VK_PUSH_WORDS * 4 To 248 Step 8 : PokeQ(push + k, 0) : Next
   low = *port\v[4] : high = *port\v[5]
   view[0] = *port\v[2] * 128.0 : view[1] = *port\v[3] * 128.0 : view[2] = high - low : view[3] = low : view[4] = 0.0 : PokeL(@view[5], avkPassLayerNow) : PokeL(@flat[5], avkPassLayerNow) : PokeL(@view[6], avkDrawFirst) : PokeL(@view[7], avkDrawNumber)       ; gl_ViewIndex
@@ -177,7 +181,7 @@ Procedure.i avkStateReady(d.i, gp.i, *s.AnvilVkDrawState)
   EndIf
   For k = 0 To 2
     *place = @view[0] : If k = 2 And *g\flatDepth : *place = @flat[0] : EndIf
-    *p = @avkGp[gp]\program[k]
+    *p = @*gp_gp\program[k]
     avkReady\uniforms[k] = avkTake(*p\words * 4, 16)
     rc = avkFillWords(d, *p, @*s\bind, avkPassOwn, @*s\bind\push[0], 0, *place, avkReady\uniforms[k], push, avkPassZero, 0, avkTake(*p\threadBytes, 16), avkTake(*p\records * 32, 32))
     If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
@@ -201,8 +205,9 @@ Procedure.i avkStateReady(d.i, gp.i, *s.AnvilVkDrawState)
 EndProcedure
 
 Procedure.i avkPassDraw(d.i, op.i, *last)
+  Define *gp_g.AvkGraphicsPipeline
   Define n.i = avkDraw[op]\state, *s.AnvilVkDrawState = @avkSnap[n], rc.i, at.i, b.i, g.i, draw.AnvilVkBackendVertices, args.i, many.i = 1, k.i, each.i
-  g = avkGpFor(avkGpOf(*s\bind\pipeline), *s) : each = avkGp[g]\program[0]\everyDraw | avkGp[g]\program[1]\everyDraw
+  g = avkGpFor(avkGpOf(*s\bind\pipeline), *s) : *gp_g = avkGpAt[g] : each = *gp_g\program[0]\everyDraw | *gp_g\program[1]\everyDraw
   If each = 0 And PeekI(*last) <> n : rc = avkStateReady(d, g, *s) : PokeI(*last, n) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf : EndIf
   draw\count = avkDraw[op]\count : draw\instances = avkDraw[op]\instances : draw\first = avkDraw[op]\first : draw\vertexOffset = avkDraw[op]\vertexOffset : draw\firstInstance = avkDraw[op]\firstInstance
   If avkDraw[op]\buffer
@@ -227,7 +232,7 @@ Procedure.i avkPassDraw(d.i, op.i, *last)
       avkDrawFirst = draw\first : If avkDraw[op]\indexed : avkDrawFirst = draw\vertexOffset : EndIf : avkDrawNumber = k - 1
       rc = avkStateReady(d, g, *s) : PokeI(*last, 0) : If rc <> #VK_SUCCESS : Break : EndIf
     EndIf
-    If draw\count And draw\instances : rc = avkBackendPassVertices(@avkGp[g]\g, @draw) : If rc <> #VK_SUCCESS : Break : EndIf : EndIf
+    If draw\count And draw\instances : rc = avkBackendPassVertices(@*gp_g\g, @draw) : If rc <> #VK_SUCCESS : Break : EndIf : EndIf
   Next
   ProcedureReturn rc
 EndProcedure
@@ -236,20 +241,21 @@ EndProcedure
 Global avkClearState.AnvilVkDrawState
 Procedure.i avkPassClear(d.i, p.i, f.i, *sub.AvkPassSub, aspects.i, at.i, x.i, y.i, w.i, h.i, *value)
   Define g.i = avkClearFor(d, p, *sub, aspects, at), k.i, rc.i, draw.AnvilVkBackendVertices, one.f = 1.0, size.f
+  Define *gp_g.AvkGraphicsPipeline = avkGpAt[g]
   If g = 0 : ProcedureReturn #VK_SUCCESS : EndIf
   For k = 0 To SizeOf(AnvilVkDrawState) - 8 Step 8 : PokeI(@avkClearState + k, 0) : Next
   size = avkFrames[f]\width : avkClearState\viewport[2] = PeekL(@size) : size = avkFrames[f]\height : avkClearState\viewport[3] = PeekL(@size) : avkClearState\viewport[5] = PeekL(@one)
   avkClearState\scissor[0] = x : avkClearState\scissor[1] = y : avkClearState\scissor[2] = w : avkClearState\scissor[3] = h : avkClearState\lineWidth = PeekL(@one)
   If aspects & #VK_IMAGE_ASPECT_COLOR_BIT
-    For k = 0 To 3 : avkClearState\bind\push[k] = PeekL(*value + k * 4) : Next : avkBackendClearColor(avkGp[g]\g\format[at], @avkClearState\bind\push[0])
+    For k = 0 To 3 : avkClearState\bind\push[k] = PeekL(*value + k * 4) : Next : avkBackendClearColor(*gp_g\g\format[at], @avkClearState\bind\push[0])
   Else
     avkClearState\bind\push[4] = PeekL(*value)
     For k = 0 To 1 : avkClearState\stencil[k * 3] = 255 : avkClearState\stencil[k * 3 + 1] = 255 : avkClearState\stencil[k * 3 + 2] = PeekL(*value + 4) & 255 : Next
   EndIf
-  avkFixedState(@avkClearState\fixed, @avkGp[g]\g\fixed, 0)
+  avkFixedState(@avkClearState\fixed, @*gp_g\g\fixed, 0)
   rc = avkStateReady(d, g, @avkClearState) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   draw\count = 4 : draw\instances = 1
-  ProcedureReturn avkBackendPassVertices(@avkGp[g]\g, @draw)
+  ProcedureReturn avkBackendPassVertices(@*gp_g\g, @draw)
 EndProcedure
 
 ; View k of the pass as a surface of the job, the layer in hand.

@@ -138,17 +138,19 @@ Global Dim avkOpColor.i[#ANVIL_VK_MAX_OPS + 1]
 CompilerIf #ANVIL_VK_GENERAL = 0
   Global Dim avkOpClearLayerCount.i[#ANVIL_VK_MAX_OPS + 1]
 CompilerEndIf
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Global Dim avkOpImageX.i[#ANVIL_VK_MAX_OPS + 1]
+  Global Dim avkOpImageY.i[#ANVIL_VK_MAX_OPS + 1]
+  Global Dim avkOpSourcePitch.i[#ANVIL_VK_MAX_OPS + 1]
+  Global Dim avkOpBufferPitch.i[#ANVIL_VK_MAX_OPS + 1]
+  Global Dim avkOpRows.i[#ANVIL_VK_MAX_OPS + 1]
+  Global Dim avkOpCopyGroup.i[#ANVIL_VK_MAX_OPS + 1]
+CompilerEndIf
 Global Dim avkOpBuffer.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpBufferOffset.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpDstBuffer.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpDstOffset.i[#ANVIL_VK_MAX_OPS + 1]
-Global Dim avkOpImageX.i[#ANVIL_VK_MAX_OPS + 1]
-Global Dim avkOpImageY.i[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkOpSourceBytes.i[#ANVIL_VK_MAX_OPS + 1]
-Global Dim avkOpSourcePitch.i[#ANVIL_VK_MAX_OPS + 1]
-Global Dim avkOpBufferPitch.i[#ANVIL_VK_MAX_OPS + 1]
-Global Dim avkOpRows.i[#ANVIL_VK_MAX_OPS + 1]
-Global Dim avkOpCopyGroup.i[#ANVIL_VK_MAX_OPS + 1]
 ; The host block with an update's bytes, which the application may change at once.
 Global Dim avkOpUpdate.i[#ANVIL_VK_MAX_OPS + 1]
 ; A copy or fill by the driver's own compute shader, in blocks of 1 << shift bytes.
@@ -413,13 +415,15 @@ Procedure avkOpsRelease(c.i)
     avkOpBufferOffset[o] = 0
     avkOpDstBuffer[o] = 0
     avkOpDstOffset[o] = 0
-    avkOpImageX[o] = 0
-    avkOpImageY[o] = 0
     avkOpSourceBytes[o] = 0
-    avkOpSourcePitch[o] = 0
-    avkOpBufferPitch[o] = 0
-    avkOpRows[o] = 0
-    avkOpCopyGroup[o] = 0
+    CompilerIf #ANVIL_VK_GENERAL = 0
+      avkOpImageX[o] = 0
+      avkOpImageY[o] = 0
+      avkOpSourcePitch[o] = 0
+      avkOpBufferPitch[o] = 0
+      avkOpRows[o] = 0
+      avkOpCopyGroup[o] = 0
+    CompilerEndIf
     o = n
   Wend
   avkCbOpHead[c] = 0

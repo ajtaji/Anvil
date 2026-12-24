@@ -22,7 +22,9 @@ import time
 
 BEGIN = re.compile(r"^Test case '([^']+)'"); SAID = re.compile(r'^  (Pass|Fail|NotSupported|QualityWarning|CompatibilityWarning|InternalError|ResourceError|Pending|Waiver|DeviceLost|Crash|Timeout) ?(?:\((.*)\))?')
 # Groups about the calls themselves, which may well fail: every call waits for its answer.
-STRICT = re.compile(r'dEQP-VK\.(api\.(?!copy_and_blit|image_clearing|ds_color_copy|info\.)|memory\.allocation|wsi\.)')
+STRICT = re.compile(r'dEQP-VK\.(api\.(?!copy_and_blit|image_clearing|ds_color_copy|info\.|object_management\.(max_concurrent|private_data))|memory\.allocation|wsi\.)')
+# A case of these makes 470,000 calls: more than its time, even with the reads fetched ahead.
+SLOW = re.compile(r'dEQP-VK\.api\.object_management\.private_data\.')
 GOOD = {'Pass', 'NotSupported', 'QualityWarning', 'CompatibilityWarning', 'Waiver'}
 
 
@@ -74,7 +76,7 @@ def main():
         now, at, said, sick = None, time.time(), [], ''; sel = selectors.DefaultSelector(); sel.register(p.stdout, selectors.EVENT_READ); rest = b''
         while True:
             if not sel.select(5):
-                if time.time() - at > a.patience: sick = 'Timeout'; p.kill(); break
+                if time.time() - at > a.patience * (10 if now and SLOW.match(now) else 1): sick = 'Timeout'; p.kill(); break
                 continue
             piece = os.read(p.stdout.fileno(), 65536)
             if not piece: break
@@ -88,7 +90,7 @@ def main():
         p.wait()
         if now and p.returncode == 87 and not strict: careful.add(now); todo.remove(now); todo.append(now); print('again, strictly: %s: %s' % (now, ' | '.join(said[-1:])), flush=True)
         elif now: note(now, sick or 'Crash', time.time() - at, ('exit %s ' % p.returncode) + ' | '.join(said[-3:]))
-        elif not any(c in done for c in batch) and p.returncode != 87: sys.exit('the test program does not run: ' + ' | '.join(said[-5:]))
+        elif not any(c in done for c in batch) and p.returncode != 87: sys.exit('the test program ended with %s before its first case; its last lines: %s' % (p.returncode, ' | '.join(said[-5:])))
         before = len(todo); todo = [c for c in todo if c not in done]
         if now or p.returncode not in (0, 1): server.again()          # 1: it ran to its end, and cases failed
         if len(todo) == before and not (p.returncode == 87 and not strict): sys.exit('no case of the batch was run')

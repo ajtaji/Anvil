@@ -296,8 +296,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   If total > #ANVIL_VK_MAX_DESCRIPTORS
     ProcedureReturn avkFault(#VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateDescriptorSetLayout was given more descriptors than the descriptor table holds (VkResult -1, VK_ERROR_OUT_OF_HOST_MEMORY).")
   EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_SET_LAYOUTS And avkDslLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(5, @avkDslLive[0], 1, #ANVIL_VK_MAX_SET_LAYOUTS)
   If s > #ANVIL_VK_MAX_SET_LAYOUTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   ; By ascending binding number, whatever order they came in.
   last = -1 : total = 0 : samplers = 0
@@ -394,8 +393,7 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
     EndIf
     capacity[t] = capacity[t] + count
   Next
-  s = 1
-  While s <= #ANVIL_VK_MAX_DESCRIPTOR_POOLS And avkDpLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(10, @avkDpLive[0], 1, #ANVIL_VK_MAX_DESCRIPTOR_POOLS)
   If s > #ANVIL_VK_MAX_DESCRIPTOR_POOLS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkDpGen[s] = avkNextGen(avkDpGen[s])
   avkDpDev[s] = d : avkDpFlags[s] = *ci\flags & $FFFFFFFF
@@ -429,17 +427,17 @@ EndProcedure
 
 ; 1 when a set of the pool is used by work that has not finished.
 Procedure.i avkDescPoolBusy(p.i)
-  Define k.i
-  For k = 1 To #ANVIL_VK_MAX_DESCRIPTOR_SETS
-    If avkDsLive[k] <> 0 And avkDsPool[k] = p And avkDsInFlight[k] <> 0 : ProcedureReturn 1 : EndIf
-  Next
+  Define k.i, left.i = avkDpSetsOut[p]
+  While left > 0 And k < #ANVIL_VK_MAX_DESCRIPTOR_SETS
+    k = k + 1 : If avkDsLive[k] <> 0 And avkDsPool[k] = p : left = left - 1 : If avkDsInFlight[k] <> 0 : ProcedureReturn 1 : EndIf : EndIf
+  Wend
   ProcedureReturn 0
 EndProcedure
 Procedure avkDescFreePoolSets(p.i)
-  Define k.i
-  For k = 1 To #ANVIL_VK_MAX_DESCRIPTOR_SETS
-    If avkDsLive[k] <> 0 And avkDsPool[k] = p : avkDescClearSet(k) : EndIf
-  Next
+  Define k.i, left.i = avkDpSetsOut[p]
+  While left > 0 And k < #ANVIL_VK_MAX_DESCRIPTOR_SETS
+    k = k + 1 : If avkDsLive[k] <> 0 And avkDsPool[k] = p : left = left - 1 : avkDescClearSet(k) : EndIf
+  Wend
 EndProcedure
 
 Procedure.i AnvilVkDescriptorPoolReset(device.i, pool.i)
@@ -528,8 +526,8 @@ Procedure.i avkDescFindRun(n.i)
 EndProcedure
 
 Procedure.i avkDescAllocateOne(d.i, p.i, token.i, *out)
-  Define s.i = 1, schema.i = avkSchemaSlot(token), first.i, k.i, j.i, inline.i, *b.AvkSchemaBinding
-  While s <= #ANVIL_VK_MAX_DESCRIPTOR_SETS And avkDsLive[s] <> 0 : s = s + 1 : Wend
+  Define s.i, schema.i = avkSchemaSlot(token), first.i, k.i, j.i, inline.i, *b.AvkSchemaBinding
+  s = avkPlace(6, @avkDsLive[0], 1, #ANVIL_VK_MAX_DESCRIPTOR_SETS)
   If s > #ANVIL_VK_MAX_DESCRIPTOR_SETS : ProcedureReturn #VK_ERROR_OUT_OF_POOL_MEMORY : EndIf
   first = avkDescFindRun(avkSchemaDescriptors[schema]) : If first = 0 : ProcedureReturn #VK_ERROR_OUT_OF_POOL_MEMORY : EndIf
   For k = 0 To avkSchemaBindings[schema] - 1 : *b = avkSchemaAt(schema, k) : inline = inline + ((*b\bytes + 15) & ~15) : Next

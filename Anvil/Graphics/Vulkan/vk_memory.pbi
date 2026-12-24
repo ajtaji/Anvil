@@ -25,10 +25,10 @@
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_foundation.pbi"
 
-; Each logical device has its own 4096 public handles. Driver scratch and
-; shader allocations have separate slots and share the same physical heap.
+; Each logical device may have 4096 public handles, out of one table. Driver scratch
+; and shader allocations have separate slots and share the same physical heap.
 #ANVIL_VK_DEVICE_MEMORY_LIMIT = 4096
-#ANVIL_VK_PUBLIC_MEMORY_SLOTS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_MEMORY_LIMIT
+#ANVIL_VK_PUBLIC_MEMORY_SLOTS = #ANVIL_VK_FULL_DEVICES * #ANVIL_VK_DEVICE_MEMORY_LIMIT
 #ANVIL_VK_MAX_MEMORY = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + #ANVIL_VK_DRIVER_MEMORY_SLOTS + #ANVIL_VK_SPRITE_RESOURCE_SLOTS + #ANVIL_VK_SPRITE_STAGING_SLOTS + #ANVIL_VK_RENDER_TARGET_SLOTS
 CompilerIf #ANVIL_VK_GENERAL = 1
   #ANVIL_VK_MAX_IMAGES = #ANVIL_VK_GENERAL_IMAGES
@@ -87,7 +87,7 @@ Global Dim avkMemInternal.a[#ANVIL_VK_MAX_MEMORY + 1]
 ; Address-ordered live spans. Slot zero links the first and last spans.
 Global Dim avkMemPrev.u[#ANVIL_VK_MAX_MEMORY + 1]
 Global Dim avkMemNext.u[#ANVIL_VK_MAX_MEMORY + 1]
-Global Dim avkMemNextPublic.i[#ANVIL_VK_MAX_DEVICES + 1]
+Global Dim avkMemCount.i[#ANVIL_VK_MAX_DEVICES + 1]     ; how many a device has
 Global avkHeapHasHoles.i
 
 Global Dim avkImgLive.a[#ANVIL_VK_MAX_IMAGES + 1]
@@ -201,7 +201,7 @@ Procedure avkHeapRelease(slot.i)
     If after <> 0 : avkHeapHasHoles = 1 : EndIf
     If avkMemNext[0] = 0 : avkHeapHasHoles = 0 : EndIf
   EndIf
-  If owner > 0 And slot < avkMemNextPublic[owner] : avkMemNextPublic[owner] = slot : EndIf
+  If owner > 0 And avkMemLive[slot] : avkMemCount[owner] = avkMemCount[owner] - 1 : EndIf
   avkMemLive[slot] = 0
 EndProcedure
 
@@ -219,7 +219,6 @@ Procedure.i AnvilVkMemoryAllocate(device.i, size.i, typeIndex.i, *out)
   Define d.i
   Define s.i
   Define off.i
-  Define last.i
   Define rc.i
   If *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
@@ -233,11 +232,9 @@ Procedure.i AnvilVkMemoryAllocate(device.i, size.i, typeIndex.i, *out)
   EndIf
   rc = avkHeapBind()
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  last = d * #ANVIL_VK_DEVICE_MEMORY_LIMIT
-  s = avkMemNextPublic[d]
-  If s = 0 : s = last - #ANVIL_VK_DEVICE_MEMORY_LIMIT + 1 : EndIf
-  While s <= last And avkMemLive[s] <> 0 : s = s + 1 : Wend
-  If s > last : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  If avkMemCount[d] >= #ANVIL_VK_DEVICE_MEMORY_LIMIT : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  s = avkPlace(15, @avkMemLive[0], 1, #ANVIL_VK_PUBLIC_MEMORY_SLOTS)
+  If s > #ANVIL_VK_PUBLIC_MEMORY_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   ; A lazy object owns a handle and a size. Its first image bind commits the span.
   off=-1
   If size>avkHeapBytes : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
@@ -245,7 +242,7 @@ Procedure.i AnvilVkMemoryAllocate(device.i, size.i, typeIndex.i, *out)
     off = avkHeapAlloc(s, size, avkBackendImageAlignment())
     If off < 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
   EndIf
-  avkMemNextPublic[d] = s + 1
+  avkMemCount[d] = avkMemCount[d] + 1
   avkMemGen[s] = avkNextGen(avkMemGen[s])
   avkMemLive[s] = 1
   avkMemDev[s] = d
@@ -284,8 +281,7 @@ Procedure.i avkInternalAlloc(bytes.i)
   Define off.i
   If bytes <= 0 : ProcedureReturn 0 : EndIf
   If avkHeapReady = 0 : ProcedureReturn 0 : EndIf
-  s = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + 1
-  While s <= #ANVIL_VK_MAX_MEMORY And avkMemLive[s] <> 0 : s = s + 1 : Wend
+  s = #ANVIL_VK_PUBLIC_MEMORY_SLOTS + avkPlace(13, @avkMemLive[#ANVIL_VK_PUBLIC_MEMORY_SLOTS], 1, #ANVIL_VK_MAX_MEMORY - #ANVIL_VK_PUBLIC_MEMORY_SLOTS)
   If s > #ANVIL_VK_MAX_MEMORY : ProcedureReturn 0 : EndIf
   off = avkHeapAlloc(s, bytes, avkBackendImageAlignment())
   If off < 0 : ProcedureReturn 0 : EndIf
@@ -527,13 +523,16 @@ Procedure AnvilVkMemoryFree(device.i, memory.i)
       If avkBufLive[resource] And avkBufBound[resource] And avkBufMemSlot[resource] = s
         avkBufBound[resource] = 0 : avkBufMemSlot[resource] = 0
         avkBufMemOffset[resource] = #ANVIL_VK_RELEASED_BINDING
+        avkMemBinds[s] = avkMemBinds[s] - 1 : If avkMemBinds[s] < 1 : Break : EndIf
       EndIf
     Next
     For resource = 1 To #ANVIL_VK_MAX_IMAGES
+      If avkMemBinds[s] < 1 : Break : EndIf
       If avkImgLive[resource] And avkImgBound[resource] And avkImgMemSlot[resource] = s
         avkImgBound[resource] = 0 : avkImgMemSlot[resource] = 0
         avkImgMemOffset[resource] = #ANVIL_VK_RELEASED_BINDING
         avkImgMemory[resource] = #VK_NULL_HANDLE
+        avkMemBinds[s] = avkMemBinds[s] - 1
       EndIf
     Next
     avkMemBinds[s] = 0

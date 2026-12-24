@@ -48,6 +48,7 @@ EndProcedure
 ; One picture as a job, from the free memory at avkPassTop on.
 Procedure.i avkPictureRun(d.i, *p.AvkPicture)
   Define job.AnvilVkBackendPass, g.i = avkPicturePipeline(d, *p), k.i, rc.i, draw.AnvilVkBackendVertices, one.f = 1.0, size.f, Dim own.AnvilVkOwnBinding[3]
+  Define *gp_g.AvkGraphicsPipeline = avkGpAt[g]
   If g = 0 : ProcedureReturn -1 : EndIf
   For k = 0 To SizeOf(AnvilVkBackendPass) - 8 Step 8 : PokeI(@job + k, 0) : Next
   job\width = *p\width : job\height = *p\height : job\samples = 1 : job\colors = 1 : job\draws = 1 : job\needed = 1 : job\wait = 1
@@ -61,9 +62,9 @@ Procedure.i avkPictureRun(d.i, *p.AvkPicture)
   avkClearState\scissor[0] = *p\x : avkClearState\scissor[1] = *p\y : avkClearState\scissor[2] = *p\w : avkClearState\scissor[3] = *p\h : avkClearState\lineWidth = PeekL(@one)
   avkCopyRecordedData(@avkClearState\bind\push[8], @*p\from[0], 56)
   For k = 0 To 2 : avkCopyRecordedData(@own[k], @*p\source, SizeOf(AnvilVkOwnBinding)) : Next
-  avkFixedState(@avkClearState\fixed, @avkGp[g]\g\fixed, 0)
+  avkFixedState(@avkClearState\fixed, @*gp_g\g\fixed, 0)
   avkPassOwn = @own[0] : rc = avkStateReady(d, g, @avkClearState) : avkPassOwn = 0
-  If rc = #VK_SUCCESS : draw\count = 4 : draw\instances = 1 : rc = avkBackendPassVertices(@avkGp[g]\g, @draw) : EndIf
+  If rc = #VK_SUCCESS : draw\count = 4 : draw\instances = 1 : rc = avkBackendPassVertices(@*gp_g\g, @draw) : EndIf
   If rc <> #VK_SUCCESS : avkBackendPassDrop() : ProcedureReturn -1 : EndIf
   avkRunSpan(avkPassZero, avkPassTop - avkPassZero)
   ProcedureReturn avkBackendPassClose(@avkRunRange[0], avkRunRanges, avkPassStored)

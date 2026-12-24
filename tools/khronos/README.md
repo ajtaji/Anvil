@@ -9,6 +9,8 @@ The Khronos conformance tests are a large C++ program. It runs on a computer, an
 - `RaspberryPi4/Examples/Diagnostics/vulkanRemote.pi4` runs on the board. It asks `vkGetInstanceProcAddr` for every
   function and calls it as a C program does, with whatever is left in the unused half of a register.
 - `run_khronos.py` runs lists of cases, writes down each verdict and goes on after a crash.
+- Private data is read ahead: the client asks for an object's next slots in the same message, each with a call of its own on
+  the board, and forgets them at any other call. One case of `api.object_management.private_data` makes 470,000 calls.
 - `vulkan_remote_ctl.py` says hello or goodbye to the board.
 - `vulkan_remote_here.cpp` does the board's part on the computer with a driver of its own, such as Mesa's lavapipe. What
   passes that way and fails on the board is the board's fault. 1,379 of 5,052 cases taken from everywhere passed so, the

@@ -14,9 +14,9 @@ and has every feature the 1.3 specification requires of a device, so it reports
 version 1.3. Anvil's own checks cover all of it. The Khronos conformance tests run
 on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 5,052
 cases from every group of core Vulkan, 736 pass, 4,315 are about optional features
-and extensions the device does not have, and one fails: it wants 16,384 render
-passes at the same time, and there is room for 512. The whole suite has not run, so
-this is not a conformant implementation.
+and extensions the device does not have. The one that failed wanted 16,384 render
+passes at the same time; there is room for that many of every kind of object now, and
+it passes. The whole suite has not run, so this is not a conformant implementation.
 
 | Version | What is there |
 | --- | --- |

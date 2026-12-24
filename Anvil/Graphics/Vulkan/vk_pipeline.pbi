@@ -80,7 +80,9 @@ Global Dim avkShIrGen.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShCode.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]            ; the host block of a compute module's words
 Global Dim avkShStage.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
 Global Dim avkShWords.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
-Global Dim avkShInstr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Global Dim avkShInstr.i[#ANVIL_VK_MAX_SHADER_MODULES + 1]
+CompilerEndIf
 
 ; ----------------------------------------------------------------------
 ;  PIPELINE LAYOUTS, RENDER PASSES, IMAGE VIEWS, FRAMEBUFFERS
@@ -157,8 +159,8 @@ Global Dim avkIvAspect.a[#ANVIL_VK_MAX_IMAGE_VIEWS + 1]
 ; descriptor path lands; object ownership does not belong in that backend.
 ; A logical device consumes fresh slots in its own range and reuses freed
 ; slots from its own list. A zero owner marks a slot as available.
-Global Dim avkSampUsed.u[#ANVIL_VK_MAX_DEVICES + 1]
-Global Dim avkSampFreeHead.u[#ANVIL_VK_MAX_DEVICES + 1]
+Global avkSampUsed.i                    ; so many places were ever taken; what came back since is a list
+Global avkSampFreeHead.i
 Global Dim avkSampFreeNext.u[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampGen.u[#ANVIL_VK_MAX_SAMPLERS + 1]
 Global Dim avkSampDev.a[#ANVIL_VK_MAX_SAMPLERS + 1]
@@ -202,24 +204,22 @@ Global Dim avkPipeKind.i[#ANVIL_VK_MAX_PIPELINES + 1] ; 0 graphics, 1 compute
 Global Dim avkPipePushKey.i[((#ANVIL_VK_MAX_PIPELINES+#ANVIL_VK_GRAPHICS_PIPELINES) + 1) * 2]
 Global Dim avkPipeSetCount.i[(#ANVIL_VK_MAX_PIPELINES+#ANVIL_VK_GRAPHICS_PIPELINES) + 1]
 Global Dim avkPipeSchema.i[((#ANVIL_VK_MAX_PIPELINES+#ANVIL_VK_GRAPHICS_PIPELINES) + 1) * #ANVIL_VK_MAX_BOUND_SETS]
-Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
-CompilerIf #ANVIL_VK_GENERAL = 0
+CompilerIf #ANVIL_VK_GENERAL = 0                      ; what the older way keeps of a graphics pipeline
+  Global Dim avkPipeRestart.a[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeTopology.i[#ANVIL_VK_MAX_PIPELINES + 1]
   Global Dim avkPipeUniformBytes.i[#ANVIL_VK_MAX_PIPELINES+1]
   Global Dim avkPipeSampleSet.i[#ANVIL_VK_MAX_PIPELINES+1]
   Global Dim avkPipeSampleBinding.i[#ANVIL_VK_MAX_PIPELINES + 1]
-CompilerEndIf
-Global Dim avkPipeDiscard.a[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeDynamicBias.a[#ANVIL_VK_MAX_PIPELINES+1]
-Global Dim avkPipeDynamicBlend.a[#ANVIL_VK_MAX_PIPELINES+1]
-Global Dim avkPipeDynamicLineWidth.a[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeDynamicViewport.a[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeDynamicScissor.a[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeScissorX.i[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeScissorY.i[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeScissorW.i[#ANVIL_VK_MAX_PIPELINES + 1]
-Global Dim avkPipeScissorH.i[#ANVIL_VK_MAX_PIPELINES + 1]
-CompilerIf #ANVIL_VK_GENERAL = 0
+  Global Dim avkPipeDiscard.a[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeDynamicBias.a[#ANVIL_VK_MAX_PIPELINES+1]
+  Global Dim avkPipeDynamicBlend.a[#ANVIL_VK_MAX_PIPELINES+1]
+  Global Dim avkPipeDynamicLineWidth.a[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeDynamicViewport.a[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeDynamicScissor.a[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeScissorX.i[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeScissorY.i[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeScissorW.i[#ANVIL_VK_MAX_PIPELINES + 1]
+  Global Dim avkPipeScissorH.i[#ANVIL_VK_MAX_PIPELINES + 1]
   Global Dim avkPipeDepthCompare.i[#ANVIL_VK_MAX_PIPELINES+1]
   Global Dim avkPipeDepthWrite.i[#ANVIL_VK_MAX_PIPELINES+1]
   Global Dim avkPipeCullMode.i[#ANVIL_VK_MAX_PIPELINES+1]
@@ -496,13 +496,13 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "This backend has no comparing samplers and no unnormalized coordinates.")
   EndIf
   If *ci\compareEnable <> #VK_FALSE And avkU32(@*ci\compareOp) > #VK_COMPARE_OP_ALWAYS : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler was given a comparison outside VkCompareOp.") : EndIf
-  s = avkSampFreeHead[d]
+  If avkDevSamplerCount[d] >= #ANVIL_VK_DEVICE_SAMPLER_LIMIT : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  s = avkSampFreeHead
   If s <> 0
-    avkSampFreeHead[d] = avkSampFreeNext[s]
+    avkSampFreeHead = avkSampFreeNext[s]
   Else
-    If avkSampUsed[d] >= #ANVIL_VK_DEVICE_SAMPLER_LIMIT : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-    avkSampUsed[d] = avkSampUsed[d] + 1
-    s = (d - 1) * #ANVIL_VK_DEVICE_SAMPLER_LIMIT + avkSampUsed[d]
+    If avkSampUsed >= #ANVIL_VK_MAX_SAMPLERS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+    avkSampUsed = avkSampUsed + 1 : s = avkSampUsed
   EndIf
   avkSampGen[s] = avkNextGen(avkSampGen[s])
   avkSampDev[s] = d
@@ -568,8 +568,8 @@ Procedure AnvilVkSamplerDestroy(device.i, sampler.i)
   EndIf
   avkSampDev[s] = 0
   avkDevSamplerCount[d] = avkDevSamplerCount[d] - 1
-  avkSampFreeNext[s] = avkSampFreeHead[d]
-  avkSampFreeHead[d] = s
+  avkSampFreeNext[s] = avkSampFreeHead
+  avkSampFreeHead = s
 EndProcedure
 
 Procedure.i avkPipeSlot(h.i)
@@ -600,8 +600,7 @@ Procedure.i AnvilVkBufferCreate(device.i, size.i, usage.i, sharing.i, *out)
   If (usage = 0 And address = 0) Or (usage & (~(#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for an unsupported usage; core 1.0 defines transfer, texel, uniform, storage, index, vertex and indirect buffer usages.")
   EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_BUFFERS And avkBufLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(2, @avkBufLive[0], 1, #ANVIL_VK_MAX_BUFFERS)
   If s > #ANVIL_VK_MAX_BUFFERS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkBufGen[s] = avkNextGen(avkBufGen[s])
   avkBufLive[s] = 1
@@ -815,15 +814,15 @@ EndProcedure
 ; the specialization constants are known.
 Procedure.i avkShaderModuleKeep(d.i, *code, bytes.i, *out)
   Define s.i
-  s = #ANVIL_VK_MAX_SHADER_MODULES
-  While s > 0 And avkShLive[s] <> 0 : s = s - 1 : Wend
-  If s = 0 : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  s = avkPlace(9, @avkShLive[0], 1, #ANVIL_VK_MAX_SHADER_MODULES)
+  If s > #ANVIL_VK_MAX_SHADER_MODULES : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkShCode[s] = avkHostAlloc(bytes)
   If avkShCode[s] = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   avkCopyRecordedData(avkHostAddress(avkShCode[s]), *code, bytes)
   avkShGen[s] = avkNextGen(avkShGen[s]) : avkShIrGen[s] = 0
   avkShDev[s] = d : avkShStage[s] = #SpvExecutionModelGLCompute
-  avkShWords[s] = bytes / 4 : avkShInstr[s] = 0
+  avkShWords[s] = bytes / 4
+  CompilerIf #ANVIL_VK_GENERAL = 0 : avkShInstr[s] = 0 : CompilerEndIf
   avkShLive[s] = 1
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_SHADER_MODULE, s, avkShGen[s]))
   ProcedureReturn #VK_SUCCESS
@@ -926,8 +925,7 @@ Procedure.i AnvilVkPipelineLayoutCreate(device.i, setCount.i, *setLayouts, pushC
       If k=5 : key1=word : Else : key0=key0 | (word<<(k*12)) : EndIf
     Next
   Next
-  s = 1
-  While s <= #ANVIL_VK_MAX_LAYOUTS And avkLayLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(3, @avkLayLive[0], 1, #ANVIL_VK_MAX_LAYOUTS)
   If s > #ANVIL_VK_MAX_LAYOUTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkLayGen[s] = avkNextGen(avkLayGen[s])
   avkLayDev[s] = d : avkLaySetCount[s] = setCount
@@ -1055,8 +1053,7 @@ Procedure.i avkCreateLayerView(device.i,image.i,viewType.i,format.i,*out,layer.i
       ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED,"This image view must match the format of its image.")
     EndIf
   CompilerEndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_IMAGE_VIEWS And avkIvLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(4, @avkIvLive[0], 1, #ANVIL_VK_MAX_IMAGE_VIEWS)
   If s > #ANVIL_VK_MAX_IMAGE_VIEWS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkIvGen[s] = avkNextGen(avkIvGen[s])
   avkIvLive[s] = 1
@@ -1198,15 +1195,17 @@ Procedure AnvilVkPipelineDestroy(device.i, pipeline.i)
   avkPipeDropLayout(s)
   avkPipeLive[s] = 0
   avkPipeKind[s] = 0
-  avkPipeRestart[s] = 0 : avkPipeTopology[s] = 0
-  avkPipeDiscard[s] = 0
-  avkPipeDynamicBias[s]=0
-  avkPipeDynamicBlend[s] = 0
-  avkPipeDynamicLineWidth[s] = 0
-  avkPipeDynamicViewport[s] = 0
-  avkPipeDynamicScissor[s] = 0
-  avkPipeScissorX[s] = 0 : avkPipeScissorY[s] = 0
-  avkPipeScissorW[s] = 0 : avkPipeScissorH[s] = 0
+  CompilerIf #ANVIL_VK_GENERAL = 0
+    avkPipeRestart[s] = 0 : avkPipeTopology[s] = 0
+    avkPipeDiscard[s] = 0
+    avkPipeDynamicBias[s]=0
+    avkPipeDynamicBlend[s] = 0
+    avkPipeDynamicLineWidth[s] = 0
+    avkPipeDynamicViewport[s] = 0
+    avkPipeDynamicScissor[s] = 0
+    avkPipeScissorX[s] = 0 : avkPipeScissorY[s] = 0
+    avkPipeScissorW[s] = 0 : avkPipeScissorH[s] = 0
+  CompilerEndIf
 EndProcedure
 
 Procedure.i AnvilVkPipelineCodeBase(pipeline.i)

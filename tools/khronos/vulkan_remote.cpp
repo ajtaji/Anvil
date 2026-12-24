@@ -211,9 +211,11 @@ static std::vector<uint8_t> flush() {
   p = head[2]; for (uint64_t k = 0; k < head[1]; k++) { uint64_t e[3]; memcpy(e, &back[p], 24); page(e[0], (int64_t)e[1], &back[p + 24], e[2]); p += 24 + e[2]; }
   calls.clear(); w.block.assign(64, 0); w.records.clear(); w.filled.clear(); w.results = 0; back.resize(64 + ((size_t)h[3]) * 8); return back;
 }
+static bool looking = false; struct Ahead { VkDevice d; VkObjectType t; uint64_t o; VkPrivateDataSlot s; uint64_t v; };
+static std::vector<Ahead> ahead;                                             // private data read before it is asked for
 struct Call {
   int f; bool same, swapped = false; size_t filled; std::vector<uint64_t> args, reals; std::vector<std::pair<int, uint64_t>> ours; Writer before;
-  Call(int f, bool same) : f(f), same(same && !strict), filled(writer.filled.size()) { if (this->same) { std::swap(before, writer); swapped = true; filled = 0; } }
+  Call(int f, bool same) : f(f), same(same && !strict), filled(writer.filled.size()) { if (!looking) ahead.clear(); if (this->same) { std::swap(before, writer); swapped = true; filled = 0; } }
   ~Call() { if (swapped) std::swap(before, writer); }
   void arg(uint64_t v) { args.push_back(v); }
   // A C compiler leaves anything in the upper half of a register that carries 32 bits, and so does this.
@@ -353,6 +355,23 @@ static VkResult hand_vkGetFenceStatus(VkDevice d, VkFence f) { Lock l; VkResult 
 // waiting in slices for a fence behind everything in it, and only then the call itself.
 static std::vector<std::pair<uint64_t, VkQueue>> queues; static bool timelines = false;
 static void queueOf(VkDevice d, VkQueue q) { for (auto& p : queues) if (p.first == (uint64_t)d && p.second == q) return; queues.push_back({(uint64_t)d, q}); }
+// Private data is mostly read slot after slot, and every read waits for its answer. So the driver is asked for the object's
+// next slots in the same message, each with a call of its own; any other call made here forgets what they gave.
+static std::vector<std::pair<VkDevice, VkPrivateDataSlot>> slots;
+static VkResult hand_vkCreatePrivateDataSlot(VkDevice d, const VkPrivateDataSlotCreateInfo* i, const VkAllocationCallbacks* c, VkPrivateDataSlot* s) {
+  Lock l; VkResult r = make_vkCreatePrivateDataSlot(d, i, c, s); if (r == VK_SUCCESS) slots.push_back({d, *s}); return r;
+}
+static void hand_vkDestroyPrivateDataSlot(VkDevice d, VkPrivateDataSlot s, const VkAllocationCallbacks* c) {
+  Lock l; make_vkDestroyPrivateDataSlot(d, s, c); auto k = std::find(slots.begin(), slots.end(), std::make_pair(d, s)); if (k != slots.end()) slots.erase(k);
+}
+static void hand_vkGetPrivateData(VkDevice d, VkObjectType t, uint64_t o, VkPrivateDataSlot s, uint64_t* data) {
+  Lock l; if (strict) { make_vkGetPrivateData(d, t, o, s, data); return; }
+  for (Ahead& a : ahead) if (a.d == d && a.t == t && a.o == o && a.s == s) { *data = a.v; return; }
+  ahead.assign(1, {d, t, o, s, *data}); auto k = std::find(slots.begin(), slots.end(), std::make_pair(d, s));
+  for (size_t n = 1; k != slots.end() && ++k != slots.end() && k->first == d && n < 64; n++) ahead.push_back({d, t, o, k->second, *data});
+  looking = true; for (Ahead& a : ahead) { Call c(F_vkGetPrivateData, false); c.handle((uint64_t)d); c.plain(t); c.handle(o); c.handle((uint64_t)a.s); c.arg(items(writer, &a.v, 1, 1)); c.put(); }
+  flush(); looking = false; *data = ahead[0].v;
+}
 static void hand_vkGetDeviceQueue(VkDevice d, uint32_t f, uint32_t i, VkQueue* q) { Lock l; make_vkGetDeviceQueue(d, f, i, q); queueOf(d, *q); }
 static void hand_vkGetDeviceQueue2(VkDevice d, const VkDeviceQueueInfo2* i, VkQueue* q) { Lock l; make_vkGetDeviceQueue2(d, i, q); if (*q) queueOf(d, *q); }
 static VkResult hand_vkCreateSemaphore(VkDevice d, const VkSemaphoreCreateInfo* i, const VkAllocationCallbacks* c, VkSemaphore* s) {

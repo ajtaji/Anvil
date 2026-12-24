@@ -37,7 +37,9 @@ CompilerIf #ANVIL_VK_GENERAL = 0
   EndProcedure
 CompilerEndIf
 
-Global Dim avkOpCopied.w[#ANVIL_VK_MAX_OPS+1]          ; what became of the operations of the stream being copied
+CompilerIf #ANVIL_VK_GENERAL = 0
+  Global Dim avkOpCopied.w[#ANVIL_VK_MAX_OPS+1]          ; what became of the operations of the stream being copied
+CompilerEndIf
 Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
   Define src.i,dst.i,kind.i,i.i
   CompilerIf #ANVIL_VK_GENERAL = 0
@@ -49,8 +51,8 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
     kind=avkOpKind[src]
     dst=avkOpAppend(parent,kind)
     If dst=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-    avkOpCopied[src]=dst
     CompilerIf #ANVIL_VK_GENERAL = 0
+      avkOpCopied[src]=dst
       If avkOpRef[src]>=0 And avkOpRef[src]<avkCbRefCount[child] : avkOpRef[dst]=refs[avkOpRef[src]] : EndIf
       If avkOpDstRef[src]>=0 And avkOpDstRef[src]<avkCbRefCount[child] : avkOpDstRef[dst]=refs[avkOpDstRef[src]] : EndIf
       avkOpCopyGroup[dst]=avkOpCopied[avkOpCopyGroup[src]]
