@@ -120,7 +120,8 @@ def source():
  ; The shared flight ledger must retain the exact generations, even if the
  ; hardware has already finished but its completion has not been retired.
  sampleReport[19]=Bool(avkSampInFlight[avkSamplerSlot(sampler)]>0 And avkIvInFlight[avkIvSlot(view)]>0 And avkImgInFlight[avkImgSlot(image)]>0)
- sampleReport[5]=vkWaitForFences(device,1,@fence,1,250000000)
+ ; UINT64_MAX: on the host's graphics card the fence may still be open at the first look.
+ sampleReport[5]=vkWaitForFences(device,1,@fence,1,-1)
  sampleReport[6]=avkBackendLastNativeError() : sampleReport[7]=AnvilVkFaultCount()
  If sampleReport[5]<>0 : ProcedureReturn 69 : EndIf
  ; Closed-record invalid-input probes must refuse without changing the queue.

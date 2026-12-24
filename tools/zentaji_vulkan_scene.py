@@ -99,7 +99,7 @@ Procedure.i ScFinish()
  gCmd=gCmds[0] : gSecond=0
  gLastResult=vkQueueSubmit(gQueue,1,@submit,gFence)
  If gLastResult<>0 : ProcedureReturn gLastResult : EndIf
- gLastResult=vkWaitForFences(gDevice,1,@gFence,1,250000000)
+ gLastResult=vkWaitForFences(gDevice,1,@gFence,1,-1)
  If gLastResult<>0 : ProcedureReturn gLastResult : EndIf
  gLastResult=vkResetFences(gDevice,1,@gFence)
  ProcedureReturn gLastResult

@@ -38,7 +38,9 @@ Procedure.i AnvilVkZentajiWindow(base.i,bytes.i)
  If base<1 Or (base&4095)<>0 Or bytes<#AVK_ZEN_PRIVATE_BYTES+4096 Or (bytes&4095)<>0 Or base>ram Or bytes>ram-base : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
  If AnvilVkZentajiQueueBind(base)=0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
  avkZenPrivate=base
- avkZenHeapBase=base+#AVK_ZEN_PRIVATE_BYTES : avkZenHeapBytes=bytes-#AVK_ZEN_PRIVATE_BYTES : avkZenUp=1
+ avkZenHeapBase=base+#AVK_ZEN_PRIVATE_BYTES : avkZenHeapBytes=bytes-#AVK_ZEN_PRIVATE_BYTES
+ ; The unit ends every list with DONE or ERROR, so a wait needs no poll limit.
+ avkBackendTimedWaits=1 : avkZenUp=1
  ; A foreign DMA channel leaves graphics usable with transfer caps absent.
  ; Leave the retired GPU fence at +2048 intact for display provenance.
  ZentajiDmaBind(@avkZenDma,base,2048)

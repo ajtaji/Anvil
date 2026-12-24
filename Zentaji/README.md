@@ -207,8 +207,8 @@ The native Vulkan backend now advertises opaque drawing and attachment loads.
 Pipeline creation publishes two immutable native shader entries, retaining
 resource extents rather than shader-module pointers. Submission rechecks target,
 index and binding intervals, push/UBO extents, viewport/scissor and queue ownership
-before launch. Draw metadata and scratch stay in the protected command page.
-Each clear resets full-target scissor state left by earlier draws.
+before launch. Commands, draw metadata and scratch stay in the driver's own 80 KB at the start
+of the graphics window. Each clear resets full-target scissor state left by earlier draws.
 
 Depth attachments are D32_SFLOAT, the unit's one depth format, stored as rows in
 both tilings. `avkBackendMoreCaps()` offers them to the shared layer; other
@@ -251,7 +251,7 @@ independent headless frame CRC. Per-instance attribute addressing is implemented
 but is not claimed as qualified by the instance-count case.
 
 Public combined-image descriptors now resolve to a frozen ROM texture table in
-its own region of the protected command page. Pipeline publication checks the
+the draw's record in the driver's own memory. Pipeline publication checks the
 fragment binding against the portable descriptor contract. Sampling supports
 BGRA8 and R5G6B5, normalized coordinates, equal nearest or linear min/mag filters,
 and repeat, mirrored repeat or clamp to edge, the same for U and V. Different min/mag filters are refused before launch. Linear images use
@@ -330,7 +330,9 @@ fixture also compiles for Pi4.
 
 The native backend now advertises ordered draw lists and rectangular attachment
 clears. It preflights every record and nested snapshot before launching any item,
-then reuses its pinned command page only after the preceding real GPU fence.
+then sends them in one command list with one fence, up to 128 items or 510
+commands. A longer pass continues in another list after that fence. Equal
+viewport, scissor, pipeline and texture commands are sent once a list.
 Only the first item applies the render-pass clear; later items preserve pixels.
 The public fence signals only after final retirement. A later fault quarantines
 the lease and all flight resources until reset instead of permitting retry/free.
