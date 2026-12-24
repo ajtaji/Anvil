@@ -150,7 +150,10 @@ $ErrorActionPreference='Stop'
 $r=Get-Content -LiteralPath $Request -Raw | ConvertFrom-Json
 function Assert-Signature([string]$path) {
   $s=Get-AuthenticodeSignature -LiteralPath $path
-  if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Thumbprint -ne $r.thumbprint) {
+  # The project's identity is self-signed. A computer that has not added it to its trusted roots gives this one
+  # status for an unchanged file; a changed file or another signer gives a different one and is refused.
+  $untrustedRoot=$s.Status -eq 'UnknownError' -and $s.StatusMessage -match 'not trusted by the trust provider'
+  if (($s.Status -ne 'Valid' -and -not $untrustedRoot) -or $s.SignerCertificate.Thumbprint -ne $r.thumbprint) {
     throw ('Signature verification failed: '+$path)
   }
 }
