@@ -6,14 +6,32 @@
 #ANVIL_WIFI_SCAN_BUDGET_MS = 5000
 #ANVIL_WIFI_SCAN_SLICE_MS  = 50
 
-; Preserve the 2.4 GHz / 5 GHz order within the requested network and
-; among fallback networks. Starting at pass 2 gives the original policy
-; when no explicit preference is stored.
-Procedure.i AnvilWifiCandidateInPass(slot.i, channel.i, preferredSlot.i, pass.i)
-  If slot = 0 Or Bool(slot = preferredSlot) <> Bool(pass < 2)
+; The order of the networks: those of the preferred slot, then the others, and
+; of each first a 5 GHz access point that is heard well enough to be the faster
+; one, then 2.4 GHz, then 5 GHz that is heard badly. Without a preference it
+; starts at the others.
+#ANVIL_WIFI_PASSES = 6
+#ANVIL_WIFI_OTHERS = 3
+#ANVIL_WIFI_GOOD_DBM = -78            ; measured: at -73 dBm twice the speed of 2.4 GHz heard well
+; The row of the scan a candidate callback is asked about, for a board that joins
+; exactly that access point, and whether this board can do WPA3.
+Global gAnvilWifiCandidateRow.i = -1
+Global gAnvilWifiWpa3.i = 0
+Procedure.i AnvilWifiCandidateInPass(slot.i, channel.i, preferredSlot.i, pass.i, rssi.i)
+  Define band.i = 1
+  If slot = 0 Or Bool(slot = preferredSlot) <> Bool(pass < #ANVIL_WIFI_OTHERS)
     ProcedureReturn 0
   EndIf
-  ProcedureReturn Bool(Bool(channel > 14) = (pass & 1))
+  If channel > 14
+    band = 0 : If rssi < #ANVIL_WIFI_GOOD_DBM : band = 2 : EndIf
+  EndIf
+  ProcedureReturn Bool(pass % #ANVIL_WIFI_OTHERS = band)
+EndProcedure
+
+; 0 for a network that says its ways to a key and has none this board knows.
+Procedure.i AnvilWifiCanKey(keys.i)
+  If keys = 0 Or (keys & #CYW43_KEYS_PSK) <> 0 : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool((keys & #CYW43_KEYS_SAE) <> 0 And gAnvilWifiWpa3 <> 0)
 EndProcedure
 
 ; The find callback writes the matching stored slot to its output argument
@@ -55,7 +73,7 @@ Procedure.i AnvilWifiJoinKnownScan(*findFn, *candidateFn, *progressFn, *slotOut,
   Wend
 
   found = Cyw43ScanCount()
-  For pass = 2 * Bool(preferredSlot = 0) To 3
+  For pass = #ANVIL_WIFI_OTHERS * Bool(preferredSlot = 0) To #ANVIL_WIFI_PASSES - 1
     i = 0
     While i < found
       ssid = Cyw43ScanSsid(i)
@@ -65,7 +83,8 @@ Procedure.i AnvilWifiJoinKnownScan(*findFn, *candidateFn, *progressFn, *slotOut,
         findFn(ssid, ssidLen, @storedSlot)
       EndIf
       slot = storedSlot
-      If AnvilWifiCandidateInPass(slot, Cyw43ScanChannel(i), preferredSlot, pass) <> 0
+      If AnvilWifiCandidateInPass(slot, Cyw43ScanChannel(i), preferredSlot, pass, Cyw43ScanRssi(i)) <> 0 And AnvilWifiCanKey(Cyw43ScanKeys(i)) <> 0
+        gAnvilWifiCandidateRow = i
         If candidateFn(slot, ssid, ssidLen) <> 0
           PokeL(*slotOut, slot)
           PokeI(*ssidOut, ssid)

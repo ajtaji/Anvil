@@ -227,6 +227,15 @@
 ;  STATE. Flat Global arrays, house style. Everything with a `sec`
 ;  prefix is key material and Wpa2SupWipe clears all of it.
 ; ----------------------------------------------------------------------
+; For WPA3; Anvil/Crypto/aes.pbi has to be before this file, as for WPA2.
+XIncludeFile "Anvil/Core/sha256.pbi"
+XIncludeFile "Anvil/Crypto/hmac.pbi"
+XIncludeFile "Anvil/Crypto/kdf80211.pbi"
+XIncludeFile "Anvil/Crypto/cmac.pbi"
+#WPA2SUP_AKM_PSK = 2
+#WPA2SUP_AKM_SAE = 8
+#WPA2SUP_E_NOIGTK = -13        ; WPA3 without a key for the management frames
+#WPA2SUP_E_PLAIN  = -14        ; WPA3 key data that were not encrypted
 Global Dim secWpaPmk.a[#WPA2_PMK_LEN]
 Global Dim secWpaPtk.a[#WPA2_PTK_LEN]
 Global Dim secWpaGtk.a[#WPA2_GTK_MAX]
@@ -262,6 +271,16 @@ Global wpaLastErr.i  = 0
 Global wpaGrpSeen.i  = 0      ; group-key rekeys serviced this session
 Global wpaPtkRe.i    = 0      ; mid-session PTK rekeys serviced this session
 Global wpaReqCtr.i   = 0      ; EAPOL-Key Requests sent this association
+; The way the keys are made and the frames are signed: #WPA2SUP_AKM_PSK, or
+; #WPA2SUP_AKM_SAE for WPA3-Personal, whose key descriptor version is 0, whose
+; pairwise key comes from KDF-SHA256 and whose MIC is AES-128-CMAC (IEEE
+; 802.11-2020 table 12-10). With it the access point also gives the key of the
+; protected broadcast management frames, the IGTK, and has to.
+Global wpaAkm.i      = 2
+Global wpaIgtkLen.i  = 0
+Global wpaIgtkIndex.i = 0
+Global Dim secWpaIgtk.a[16]
+Global Dim wpaIgtkIpn.a[6]
 
 ; ----------------------------------------------------------------------
 ;  Little helpers. Big-endian, because everything in 802.1X is.
@@ -409,6 +428,12 @@ Procedure.i wpa_DerivePtk()
     wpa_Copy(b + off + #WPA2_NONCE_LEN, @wpaAnonce[0], #WPA2_NONCE_LEN)
   EndIf
 
+  If wpaAkm = #WPA2SUP_AKM_SAE
+    HmacKey(@secWpaPmk[0], #WPA2_PMK_LEN)
+    Kdf80211(?wpaPkeLabel, 22, b, 76, @secWpaPtk[0], #WPA2_PTK_LEN * 8)
+    wpa_Zero(b, 76)
+    ProcedureReturn 1
+  EndIf
   If Wpa2Prf(@secWpaPmk[0], #WPA2_PMK_LEN, ?wpaPkeLabel, 22, b, 76, @secWpaPtk[0], #WPA2_PTK_LEN) <> #WPA2_PTK_LEN
     ProcedureReturn 0
   EndIf
@@ -471,10 +496,14 @@ Procedure wpa_Mic(frame.i, keyDataLen.i, dst.i)
     PokeB(frame + #WPA2_K_MIC + i, 0)
   Next
 
+  If wpaAkm = #WPA2SUP_AKM_SAE
+    AesCmac(@secWpaPtk[0] + #WPA2_KCK_OFF, #WPA2_KCK_LEN, frame + #WPA2_1X_VER, pduLen, @secWpaCalc[0])
+  Else
   HmacSha1Key(@secWpaPtk[0] + #WPA2_KCK_OFF, #WPA2_KCK_LEN)
   HmacSha1Begin()
   HmacSha1Update(frame + #WPA2_1X_VER, pduLen)
   HmacSha1End(@secWpaCalc[0], #WPA2_MIC_LEN)
+  EndIf
 
   For i = 0 To #WPA2_MIC_LEN - 1
     PokeB(frame + #WPA2_K_MIC + i, secWpaSave[i] & 255)
@@ -499,6 +528,57 @@ EndProcedure
 ;  one-character mistake that some access points tolerate and others
 ;  reject, which is the worst kind.
 ; ----------------------------------------------------------------------
+Procedure.i wpa_Version()
+  If wpaAkm = #WPA2SUP_AKM_SAE : ProcedureReturn 0 : EndIf
+  ProcedureReturn #WPA2_KDV_SHA1
+EndProcedure
+
+; The group keys out of the opened key data: 0, or the error. Shared by message
+; 3 and by a renewal of the group key.
+Procedure.i wpa_TakeGroupKeys(plain.i)
+  Define i.i
+  Define k.i
+  Define l.i
+  Define p.i
+  Define t.i
+  wpaGtkLen = 0
+  wpaIgtkLen = 0
+  p = @secWpaKd[0]
+  i = 0
+  While i + 2 <= plain
+    t = PeekA(p + i)
+    l = PeekA(p + i + 1)
+    If t = 0 Or (i + 2 + l) > plain
+      Break                       ; padding, or a length that lies
+    EndIf
+    If t = $DD And l >= 6
+      If PeekA(p + i + 2) = $00 And PeekA(p + i + 3) = $0F And PeekA(p + i + 4) = $AC
+        k = PeekA(p + i + 5)
+        If k = $01
+          wpaGtkLen = l - 6
+          If wpaGtkLen > #WPA2_GTK_MAX
+            wpaGtkLen = 0
+            ProcedureReturn #WPA2SUP_E_BIG
+          EndIf
+          wpaGtkIndex = PeekA(p + i + 6) & 3
+          wpaGtkTx    = (PeekA(p + i + 6) >> 2) & 1
+          wpa_Copy(@secWpaGtk[0], p + i + 8, wpaGtkLen)
+        ElseIf k = $09 And l = 28 And wpaAkm = #WPA2SUP_AKM_SAE
+          wpaIgtkIndex = PeekA(p + i + 6) | (PeekA(p + i + 7) << 8)
+          wpa_Copy(@wpaIgtkIpn[0], p + i + 8, 6)
+          wpa_Copy(@secWpaIgtk[0], p + i + 14, 16)
+          If wpaIgtkIndex = 4 Or wpaIgtkIndex = 5 : wpaIgtkLen = 16 : EndIf
+        EndIf
+      EndIf
+    EndIf
+    i = i + 2 + l
+  Wend
+  If wpaGtkLen = 0
+    ProcedureReturn #WPA2SUP_E_NOGTK
+  EndIf
+  ProcedureReturn 0
+EndProcedure
+
 Procedure wpa_BuildReply(keyInfo.i, keyDataLen.i)
   Define total.i
   Define i.i
@@ -561,6 +641,8 @@ Procedure.i Wpa2SupBegin(*pmk32, *ourMac, *apMac, *rsnIe, rsnIeLen.i)
   wpa_Zero(@wpaReplay[0], 8)
   wpa_Zero(@wpaGtkRsc[0], #WPA2_RSC_LEN)
   wpaGtkLen = 0
+  wpaIgtkLen = 0
+  wpaIgtkIndex = 0
   wpaGtkIndex = 0
   wpaGtkTx = 0
   wpaTxLen = 0
@@ -633,7 +715,7 @@ Procedure.i Wpa2SupHandle(*frame, len.i)
 
   info = wpa_Be16(*frame + #WPA2_K_INFO)
   kdv  = info & #WPA2_KI_VERSION
-  If kdv <> #WPA2_KDV_SHA1
+  If kdv <> wpa_Version()
     wpaLastErr = #WPA2SUP_E_KDV
     ProcedureReturn #WPA2SUP_E_KDV
   EndIf
@@ -687,7 +769,7 @@ Procedure.i Wpa2SupHandle(*frame, len.i)
       ProcedureReturn #WPA2SUP_E_BIG
     EndIf
 
-    keyInfo = #WPA2_KDV_SHA1 | #WPA2_KI_PAIRWISE | #WPA2_KI_MIC
+    keyInfo = wpa_Version() | #WPA2_KI_PAIRWISE | #WPA2_KI_MIC
     wpa_BuildReply(keyInfo, wpaRsnIeLen)
     wpa_Copy(@wpaTx[0] + #WPA2_K_NONCE, @wpaSnonce[0], #WPA2_NONCE_LEN)
     wpa_Copy(@wpaTx[0] + #WPA2_K_DATA, @wpaRsnIe[0], wpaRsnIeLen)
@@ -758,6 +840,9 @@ Procedure.i Wpa2SupHandle(*frame, len.i)
       wpaLastErr = #WPA2SUP_E_UNWRAP
       ProcedureReturn #WPA2SUP_E_UNWRAP
     EndIf
+  ElseIf wpaAkm = #WPA2SUP_AKM_SAE
+    wpaLastErr = #WPA2SUP_E_PLAIN
+    ProcedureReturn #WPA2SUP_E_PLAIN
   Else
     wpa_Copy(@secWpaKd[0], *frame + #WPA2_K_DATA, kdl)
     plain = kdl
@@ -767,35 +852,13 @@ Procedure.i Wpa2SupHandle(*frame, len.i)
   ; length, body. A KDE is id $DD with the OUI 00-0F-AC, and data type
   ; 1 inside it is the GTK - two bytes of key id and flags, then the
   ; key itself.
-  wpaGtkLen = 0
-  p = @secWpaKd[0]
-  i = 0
-  While i + 2 <= plain
-    t = PeekA(p + i)
-    l = PeekA(p + i + 1)
-    If t = 0 Or (i + 2 + l) > plain
-      Break                       ; padding, or a length that lies
-    EndIf
-    If t = $DD And l >= 6
-      If PeekA(p + i + 2) = $00 And PeekA(p + i + 3) = $0F And PeekA(p + i + 4) = $AC And PeekA(p + i + 5) = $01
-        wpaGtkLen = l - 6
-        If wpaGtkLen > #WPA2_GTK_MAX
-          wpaGtkLen = 0
-          wpaLastErr = #WPA2SUP_E_BIG
-          ProcedureReturn #WPA2SUP_E_BIG
-        EndIf
-        wpaGtkIndex = PeekA(p + i + 6) & 3
-        wpaGtkTx    = (PeekA(p + i + 6) >> 2) & 1
-        wpa_Copy(@secWpaGtk[0], p + i + 8, wpaGtkLen)
-      EndIf
-    EndIf
-    i = i + 2 + l
-  Wend
-
-  If wpaGtkLen = 0
+  i = wpa_TakeGroupKeys(plain)
+  If i = 0 And wpaAkm = #WPA2SUP_AKM_SAE And wpaIgtkLen = 0 : i = #WPA2SUP_E_NOIGTK : EndIf
+  If i <> 0
+    wpa_Zero(@secWpaKd[0], #WPA2_KD_MAX)
     wpaState = #WPA2SUP_FAILED
-    wpaLastErr = #WPA2SUP_E_NOGTK
-    ProcedureReturn #WPA2SUP_E_NOGTK
+    wpaLastErr = i
+    ProcedureReturn i
   EndIf
 
   ; The group key's receive sequence counter travels in message 3's
@@ -804,7 +867,7 @@ Procedure.i Wpa2SupHandle(*frame, len.i)
   ; silently, for ever.
   wpa_Copy(@wpaGtkRsc[0], *frame + #WPA2_K_RSC, #WPA2_RSC_LEN)
 
-  keyInfo = #WPA2_KDV_SHA1 | #WPA2_KI_PAIRWISE | #WPA2_KI_MIC | #WPA2_KI_SECURE
+  keyInfo = wpa_Version() | #WPA2_KI_PAIRWISE | #WPA2_KI_MIC | #WPA2_KI_SECURE
   wpa_BuildReply(keyInfo, 0)
   wpa_Mic(@wpaTx[0], 0, @wpaTx[0] + #WPA2_K_MIC)
 
@@ -882,7 +945,7 @@ Procedure.i Wpa2SupBuildRequest(pairwise.i)
     wpaLastErr = #WPA2SUP_E_NOTREADY
     ProcedureReturn 0
   EndIf
-  keyInfo = #WPA2_KDV_SHA1 | #WPA2_KI_MIC | #WPA2_KI_SECURE | #WPA2_KI_REQUEST
+  keyInfo = wpa_Version() | #WPA2_KI_MIC | #WPA2_KI_SECURE | #WPA2_KI_REQUEST
   If pairwise <> 0
     keyInfo = keyInfo | #WPA2_KI_PAIRWISE
   EndIf
@@ -979,7 +1042,7 @@ Procedure.i Wpa2SupHandleSession(*frame, len.i)
 
   info = wpa_Be16(*frame + #WPA2_K_INFO)
   kdv  = info & #WPA2_KI_VERSION
-  If kdv <> #WPA2_KDV_SHA1
+  If kdv <> wpa_Version()
     wpaLastErr = #WPA2SUP_E_KDV
     ProcedureReturn #WPA2SUP_E_KDV
   EndIf
@@ -1071,40 +1134,20 @@ Procedure.i Wpa2SupHandleSession(*frame, len.i)
       wpaLastErr = #WPA2SUP_E_UNWRAP
       ProcedureReturn #WPA2SUP_E_UNWRAP
     EndIf
+  ElseIf wpaAkm = #WPA2SUP_AKM_SAE
+    wpaLastErr = #WPA2SUP_E_PLAIN
+    ProcedureReturn #WPA2SUP_E_PLAIN
   Else
     wpa_Copy(@secWpaKd[0], *frame + #WPA2_K_DATA, kdl)
     plain = kdl
   EndIf
 
   ; Walk the key data for the GTK KDE, exactly as message 3 does.
-  wpaGtkLen = 0
-  p = @secWpaKd[0]
-  i = 0
-  While i + 2 <= plain
-    t = PeekA(p + i)
-    l = PeekA(p + i + 1)
-    If t = 0 Or (i + 2 + l) > plain
-      Break
-    EndIf
-    If t = $DD And l >= 6
-      If PeekA(p + i + 2) = $00 And PeekA(p + i + 3) = $0F And PeekA(p + i + 4) = $AC And PeekA(p + i + 5) = $01
-        wpaGtkLen = l - 6
-        If wpaGtkLen > #WPA2_GTK_MAX
-          wpaGtkLen = 0
-          wpaLastErr = #WPA2SUP_E_BIG
-          ProcedureReturn #WPA2SUP_E_BIG
-        EndIf
-        wpaGtkIndex = PeekA(p + i + 6) & 3
-        wpaGtkTx    = (PeekA(p + i + 6) >> 2) & 1
-        wpa_Copy(@secWpaGtk[0], p + i + 8, wpaGtkLen)
-      EndIf
-    EndIf
-    i = i + 2 + l
-  Wend
-
-  If wpaGtkLen = 0
-    wpaLastErr = #WPA2SUP_E_NOGTK
-    ProcedureReturn #WPA2SUP_E_NOGTK
+  i = wpa_TakeGroupKeys(plain)
+  If i <> 0
+    wpa_Zero(@secWpaKd[0], #WPA2_KD_MAX)
+    wpaLastErr = i
+    ProcedureReturn i
   EndIf
 
   ; The group key's receive sequence counter travels in group message
@@ -1114,7 +1157,7 @@ Procedure.i Wpa2SupHandleSession(*frame, len.i)
 
   ; GROUP MESSAGE 2: group (PAIRWISE CLEAR), MIC, Secure. Key length 0,
   ; no key data, replay counter echoed - wpa_supplicant_send_2_of_2.
-  keyInfo = #WPA2_KDV_SHA1 | #WPA2_KI_MIC | #WPA2_KI_SECURE
+  keyInfo = wpa_Version() | #WPA2_KI_MIC | #WPA2_KI_SECURE
   wpa_BuildReply(keyInfo, 0)
   wpa_Mic(@wpaTx[0], 0, @wpaTx[0] + #WPA2_K_MIC)
 
@@ -1193,6 +1236,19 @@ EndProcedure
 Procedure.i Wpa2SupGtkLen()
   ProcedureReturn wpaGtkLen
 EndProcedure
+
+; The key of the protected broadcast management frames, its number (4 or 5) and
+; the packet number it starts at; 0 bytes when there is none.
+Procedure.i Wpa2SupIgtk() : ProcedureReturn @secWpaIgtk[0] : EndProcedure
+Procedure.i Wpa2SupIgtkLen() : ProcedureReturn wpaIgtkLen : EndProcedure
+Procedure.i Wpa2SupIgtkIndex() : ProcedureReturn wpaIgtkIndex : EndProcedure
+Procedure.i Wpa2SupIgtkIpn() : ProcedureReturn @wpaIgtkIpn[0] : EndProcedure
+; Before Wpa2SupBegin, and it stays until it is set again.
+Procedure Wpa2SupSetAkm(akm.i)
+  wpaAkm = #WPA2SUP_AKM_PSK
+  If akm = #WPA2SUP_AKM_SAE : wpaAkm = akm : EndIf
+EndProcedure
+Procedure.i Wpa2SupAkm() : ProcedureReturn wpaAkm : EndProcedure
 
 Procedure.i Wpa2SupGtkIndex()
   ProcedureReturn wpaGtkIndex
@@ -1292,8 +1348,12 @@ Procedure Wpa2SupWipe()
   For i = 0 To #WPA2_TX_MAX - 1
     wpaTx[i] = 0
   Next
+  For i = 0 To 15
+    secWpaIgtk[i] = 0
+  Next
   wpaTxLen = 0
   wpaGtkLen = 0
+  wpaIgtkLen = 0
   wpaHaveNonce = 0
   For i = 0 To #WPA2_NONCE_LEN - 1
     wpaSnonce[i] = 0

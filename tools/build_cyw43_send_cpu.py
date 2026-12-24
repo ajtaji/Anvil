@@ -22,6 +22,9 @@ def build(compiler,out):
  vectors=[
  ('try one byte',[0,1,0,1,1,1,0,1,0,1,1,0]),
  ('try padded',[0,63,7,8,8,1,0,1,0,8,1,0]),
+ ('try a block and no more',[0,496,3,4,4,1,0,1,0,4,1,0]),
+ ('try a byte over a block',[0,497,3,4,4,1,0,1,0,4,1,0]),
+ ('try two blocks and some',[0,1262,3,4,4,1,0,1,0,4,1,0]),
  ('try max',[0,1514,254,255,255,1,0,1,0,255,1,0]),
  ('try wrap',[0,64,255,0,0,1,0,1,0,0,1,0]),
  ('try closed',[0,64,7,7,8,1,-8,0,0,7,0,0]),
@@ -37,29 +40,30 @@ def build(compiler,out):
  s+=r"""
 Global cyw43_credit.i,cyw43_seq.i,cyw43_creditPolls.i,cyw43_stalls.i,cyw43_txFrames.i
 Global Dim cyw43_tx.a[#CYW43_TXBUF]
-Global fakeCredit.i,fakeBus.i,transfers.i,polls.i
+Global fakeCredit.i,fakeBus.i,transfers.i,polls.i,moved.i
+Global cyw43_useBlocks.i=1,cyw43_f2Blk.i=512
 Procedure cyw43_Trace(code.i)
 EndProcedure
 Procedure.i cyw43_Poll(id.i,event.i,ms.i,context.i)
  polls=polls+1 : cyw43_credit=fakeCredit : ProcedureReturn 0
 EndProcedure
 Procedure.i cyw43_F2Xfer(write.i,p.i,n.i)
- transfers=transfers+1 : ProcedureReturn fakeBus
+ transfers=transfers+1 : moved=n : ProcedureReturn fakeBus
 EndProcedure
 """
- s+=proc('cyw43_DataCreditReady')+'\n'+proc('Cyw43TrySend')+'\n'+proc('Cyw43Send')+'\n'+r"""
+ s+=proc('cyw43_DataCreditReady')+'\n'+proc('cyw43_WholeBlocks')+'\n'+proc('Cyw43TrySend')+'\n'+proc('Cyw43Send')+'\n'+r"""
 Procedure SendFixture(index.i,row.i)
  Define rc.i,p.i,i.i
  cyw43_seq=PeekI(row+16) : cyw43_credit=PeekI(row+24)
  fakeCredit=PeekI(row+32) : fakeBus=PeekI(row+40)
- transfers=0 : polls=0 : cyw43_creditPolls=0 : cyw43_stalls=0 : cyw43_txFrames=0
+ transfers=0 : polls=0 : moved=0 : cyw43_creditPolls=0 : cyw43_stalls=0 : cyw43_txFrames=0
  For i=0 To #CYW43_TXBUF-1 : cyw43_tx[i]=$A5 : Next
  For i=0 To 1513 : cyw43_tx[16+i]=(i*7+3) & 255 : Next
  If PeekI(row)=0 : rc=Cyw43TrySend(PeekI(row+8)) : Else : rc=Cyw43Send(PeekI(row+8)) : EndIf
  p=$E1C00100+index*2048
  PokeI(p,rc) : PokeI(p+8,transfers) : PokeI(p+16,polls)
  PokeI(p+24,cyw43_seq) : PokeI(p+32,cyw43_txFrames) : PokeI(p+40,cyw43_stalls)
- PokeI(p+48,cyw43_creditPolls)
+ PokeI(p+48,cyw43_creditPolls) : PokeI(p+56,moved)
  For i=0 To #CYW43_TXBUF-1 : PokeA(p+64+i,cyw43_tx[i]) : Next
 EndProcedure
 Procedure.i Main()

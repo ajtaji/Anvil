@@ -10,8 +10,11 @@ def check(raw,cases):
         expected=bytearray([165]*1536)
         expected[16:1530]=bytes((j*7+3)&255 for j in range(1514))
         sync,n,seq,credit,after,bus=c['input']
+        moved=struct.unpack_from('<q',raw,p+56)[0]
         if actual[1]:
             total=n+16;pad=(total+3)&~3
+            if pad>512:pad=(pad+511)//512*512                     # whole blocks, so that one command moves the frame
+            assert moved==pad,(c['name'],'bytes on the bus',moved,pad)
             struct.pack_into('<HH',expected,0,total,(~total)&65535)
             expected[4:10]=bytes([seq,2,0,12,0,0])
             expected[12:16]=bytes([32,0,0,0]);expected[total:pad]=bytes(pad-total)

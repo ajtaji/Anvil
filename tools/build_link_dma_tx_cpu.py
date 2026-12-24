@@ -12,7 +12,7 @@ def build(compiler,out):
 #HW_LINK_WIRED=1
 #HW_LINK_WIFI=2
 Global gLinkTxPending.i,gLinkTxCompleted.i,gLinkTxDropped.i,gLinkTxBusy.i,gLinkTxFail.i
-Global fakeReady.i=1,fakeDevice.i=1,fakeAddress.i=1,fakeTime.i,fakeDone.i,fakePending.i,fakePollError.i,fakeTryError.i
+Global fakeReady.i=1,fakeDevice.i=1,fakeAddress.i=1,fakeTime.i,fakeDone.i,fakePending.i,fakePollError.i,fakeTryError.i,fakeInstant.i
 Global tries.i,wireBytes.i
 Global hwLinkDmaActive.i,hwLinkDmaResult.i,hwLinkDmaEpoch.i
 Global Dim hwLinkDmaShort.a[60]
@@ -42,7 +42,7 @@ Procedure.i GenetTrySend(p.i,n.i)
  If GenetPollSend()=0 : ProcedureReturn -1 : EndIf
  For i=0 To 1513 : wireFrame[i]=0 : Next
  For i=0 To n-1 : wireFrame[i]=PeekA(p+i) : Next
- wireBytes=n : fakePending=1 : fakeDone=0
+ wireBytes=n : fakePending=1 : fakeDone=fakeInstant
  If fakeTryError<>0 : ProcedureReturn 0 : EndIf
  ProcedureReturn 1
 EndProcedure
@@ -75,7 +75,7 @@ Procedure Save(index.i,rc.i)
  For i=0 To 1513 : PokeA(p+80+i,wireFrame[i]) : Next
 EndProcedure
 Procedure.i Main()
- Define i.i,rc.i,receipt.i,oldReceipt.i
+ Define i.i,k.i,rc.i,receipt.i,oldReceipt.i
  For i=0 To 131071 : PokeA($E1C00000+i,0) : Next
  PokeI($E1C00000,$444D5131)
  MmuClearNc() : rc=MmuBuildTables($4F80000) : If rc<>0 : ProcedureReturn 2 : EndIf
@@ -88,33 +88,33 @@ Procedure.i Main()
  ('reuse caller', 'Fill(9) : LinkDmaTxProgress(1) : rc=0', [0, 1, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
  ('second', 'rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 2, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
  ('third', 'Fill(11) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 3, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
- ('fourth', 'Fill(12) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 4, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
- ('full', 'Fill(13) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [0, 4, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
- ('complete first', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 3, 1, 0, 0, 1, 60, 0, 1, 1], 3, 14),
- ('submit second', 'LinkDmaTxProgress(1) : rc=0', [0, 3, 1, 0, 0, 2, 60, 1, 1, 0], 9, 60),
- ('console interleaves after completion', 'fakeDone=1 : rc=HwLinkSend(1,@inputFrame[0],60,10)', [1, 3, 1, 0, 0, 3, 60, 1, 1, 1], 13, 60),
- ('queue consumes latched result', 'LinkDmaTxProgress(1) : rc=0', [0, 2, 2, 0, 0, 3, 60, 0, 1, 1], 13, 60),
- ('third submits in order', 'LinkDmaTxProgress(1) : rc=0', [0, 2, 2, 0, 0, 4, 60, 1, 1, 0], 11, 60),
- ('down invalidates all', 'fakeReady=0 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 2, 2, 4, 60, 0, 1, 0], 11, 60),
- ('down refuses', 'rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [0, 0, 2, 2, 2, 4, 60, 0, 1, 0], 11, 60),
- ('restart new generation', 'fakeReady=1 : fakeDevice=2 : fakePending=0 : Fill(20) : fakeTime=0 : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 2, 2, 2, 5, 60, 1, 1, 0], 20, 60),
- ('active timeout', 'fakeTime=102 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 3, 3, 5, 60, 0, 1, 0], 20, 60),
- ('old DMA still owns buffer', 'Fill(21) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 2, 3, 3, 5, 60, 0, 1, 0], 20, 60),
- ('old completes before new submit', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 1, 2, 3, 3, 6, 60, 1, 1, 0], 21, 60),
- ('device generation invalidates', 'fakeDevice=3 : fakePending=0 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 4, 4, 6, 60, 0, 1, 0], 21, 60),
- ('wrap submit', 'fakeTime=$FFFFFFF0 : Fill(22) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 2, 4, 4, 7, 60, 1, 1, 0], 22, 60),
- ('wrap still pending', 'fakeTime=40 : LinkDmaTxProgress(1) : rc=0', [0, 1, 2, 4, 4, 7, 60, 1, 1, 0], 22, 60),
- ('wrap timeout', 'fakeTime=90 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 5, 5, 7, 60, 0, 1, 0], 22, 60),
- ('maximum frame', 'fakeDone=1 : Fill(30) : rc=LinkDmaTxSubmit(1,@inputFrame[0],1514)', [1, 1, 2, 5, 5, 8, 1514, 1, 1, 0], 30, 1514),
- ('poll failure drops without replay', 'fakePollError=1 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 6, 6, 8, 1514, 0, 1, -1], 30, 1514),
- ('driver still busy after poll failure', 'fakePollError=0 : Fill(31) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 2, 6, 6, 9, 1514, 0, 0, 0], 30, 1514),
- ('retained DMA completes', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 1, 2, 6, 6, 10, 60, 1, 1, 0], 31, 60),
- ('address generation invalidates', 'fakeAddress=2 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 7, 7, 10, 60, 0, 1, 0], 31, 60),
- ('ambiguous submission', 'fakeDone=1 : fakeTryError=1 : Fill(32) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 0, 2, 8, 8, 11, 60, 0, 0, 0], 32, 60),
- ('ambiguous submission cannot replay', 'fakeTryError=0 : Fill(33) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 2, 8, 8, 12, 60, 0, 0, 0], 32, 60),
- ('down discards unsent', 'fakeReady=0 : LinkDmaTxProgress(1) : rc=0', [0, 0, 2, 9, 9, 12, 60, 0, 0, 0], 32, 60),
- ('unsupported delegates', 'rc=LinkDmaTxSubmit(2,@inputFrame[0],60)', [-2, 0, 2, 9, 9, 12, 60, 0, 0, 0], 32, 60),
- ('configure cannot replace owner', 'rc=LinkDmaTxConfigure(1,@HwLinkDmaTry,@HwLinkDmaPoll,@HwLinkDmaReady,@HwLinkDmaGeneration)', [0, 0, 2, 9, 9, 12, 60, 0, 0, 0], 32, 60),]
+ ('fill the rest', 'For k=12 To 40 : Fill(k) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60) : Next', [1, 32, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
+ ('full', 'rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [0, 32, 0, 0, 0, 1, 60, 1, 1, 0], 3, 14),
+ ('the first ends and the second begins', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 31, 1, 0, 0, 2, 60, 1, 1, 0], 9, 60),
+ ('console interleaves after completion', 'fakeDone=1 : rc=HwLinkSend(1,@inputFrame[0],60,10)', [1, 31, 1, 0, 0, 3, 60, 1, 1, 1], 40, 60),
+ ('queue consumes latched result', 'LinkDmaTxProgress(1) : rc=0', [0, 30, 2, 0, 0, 4, 60, 1, 1, 0], 11, 60),
+ ('a fast wire takes the rest in one call', 'fakeInstant=1 : fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 0, 0, 33, 60, 0, 1, 1], 40, 60),
+ ('two more', 'fakeInstant=0 : Fill(15) : LinkDmaTxSubmit(1,@inputFrame[0],60) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 2, 32, 0, 0, 34, 60, 1, 1, 0], 15, 60),
+ ('down invalidates all', 'fakeReady=0 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 2, 2, 34, 60, 0, 1, 0], 15, 60),
+ ('down refuses', 'rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [0, 0, 32, 2, 2, 34, 60, 0, 1, 0], 15, 60),
+ ('restart new generation', 'fakeReady=1 : fakeDevice=2 : fakePending=0 : Fill(20) : fakeTime=0 : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 32, 2, 2, 35, 60, 1, 1, 0], 20, 60),
+ ('active timeout', 'fakeTime=102 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 3, 3, 35, 60, 0, 1, 0], 20, 60),
+ ('old DMA still owns buffer', 'Fill(21) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 32, 3, 3, 35, 60, 0, 1, 0], 20, 60),
+ ('old completes before new submit', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 1, 32, 3, 3, 36, 60, 1, 1, 0], 21, 60),
+ ('device generation invalidates', 'fakeDevice=3 : fakePending=0 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 4, 4, 36, 60, 0, 1, 0], 21, 60),
+ ('wrap submit', 'fakeTime=$FFFFFFF0 : Fill(22) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 32, 4, 4, 37, 60, 1, 1, 0], 22, 60),
+ ('wrap still pending', 'fakeTime=40 : LinkDmaTxProgress(1) : rc=0', [0, 1, 32, 4, 4, 37, 60, 1, 1, 0], 22, 60),
+ ('wrap timeout', 'fakeTime=90 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 5, 5, 37, 60, 0, 1, 0], 22, 60),
+ ('maximum frame', 'fakeDone=1 : Fill(30) : rc=LinkDmaTxSubmit(1,@inputFrame[0],1514)', [1, 1, 32, 5, 5, 38, 1514, 1, 1, 0], 30, 1514),
+ ('poll failure drops without replay', 'fakePollError=1 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 6, 6, 38, 1514, 0, 1, -1], 30, 1514),
+ ('driver still busy after poll failure', 'fakePollError=0 : Fill(31) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 32, 6, 6, 39, 1514, 0, 0, 0], 30, 1514),
+ ('retained DMA completes', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=0', [0, 1, 32, 6, 6, 40, 60, 1, 1, 0], 31, 60),
+ ('address generation invalidates', 'fakeAddress=2 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 7, 7, 40, 60, 0, 1, 0], 31, 60),
+ ('ambiguous submission', 'fakeDone=1 : fakeTryError=1 : Fill(32) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 0, 32, 8, 8, 41, 60, 0, 0, 0], 32, 60),
+ ('ambiguous submission cannot replay', 'fakeTryError=0 : Fill(33) : rc=LinkDmaTxSubmit(1,@inputFrame[0],60)', [1, 1, 32, 8, 8, 42, 60, 0, 0, 0], 32, 60),
+ ('down discards unsent', 'fakeReady=0 : LinkDmaTxProgress(1) : rc=0', [0, 0, 32, 9, 9, 42, 60, 0, 0, 0], 32, 60),
+ ('unsupported delegates', 'rc=LinkDmaTxSubmit(2,@inputFrame[0],60)', [-2, 0, 32, 9, 9, 42, 60, 0, 0, 0], 32, 60),
+ ('configure cannot replace owner', 'rc=LinkDmaTxConfigure(1,@HwLinkDmaTry,@HwLinkDmaPoll,@HwLinkDmaReady,@HwLinkDmaGeneration)', [0, 0, 32, 9, 9, 42, 60, 0, 0, 0], 32, 60),]
  for k,(_,code,_,_,_) in enumerate(steps):s+=code+f"\n Save({k},rc)\n"
  receipt_cases=['fakeReady=1 : fakeDevice=fakeDevice+1 : fakePending=0 : fakeTime=0 : receipt=LinkDmaTxSubmitReceipt(1,@inputFrame[0],60) : rc=LinkDmaTxReceipt(1,receipt)', 'rc=0 : If receipt>0 : rc=1 : EndIf', 'rc=LinkDmaTxReceipt(2,receipt)', 'rc=LinkDmaTxReceipt(1,receipt+1)', 'fakeDone=1 : LinkDmaTxProgress(1) : rc=LinkDmaTxReceipt(1,receipt)', 'oldReceipt=receipt : receipt=LinkDmaTxSubmitReceipt(1,@inputFrame[0],60) : rc=LinkDmaTxReceipt(1,receipt)', 'rc=LinkDmaTxReceipt(1,oldReceipt)', 'fakePollError=1 : LinkDmaTxProgress(1) : rc=LinkDmaTxReceipt(1,receipt)', 'fakeDevice=fakeDevice+1 : rc=LinkDmaTxReceipt(1,oldReceipt)', 'fakePollError=0 : fakePending=0 : fakeTryError=1 : receipt=LinkDmaTxSubmitReceipt(1,@inputFrame[0],60) : rc=LinkDmaTxReceipt(1,receipt)', 'fakeReady=0 : rc=LinkDmaTxReceipt(1,receipt)', 'rc=LinkDmaTxSubmitReceipt(2,@inputFrame[0],60)', 'rc=LinkDmaTxReceipt(1,0)']
  for k,code in enumerate(receipt_cases):s+=code+f"\n PokeI($E1C10000+{k}*8,rc)\n"

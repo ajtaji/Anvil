@@ -121,7 +121,7 @@ Procedure WifiRxReadyStatus()
       PrintN("Wi-Fi receive-readiness capture is OFF, but exact SDIO restoration is still pending.")
       PrintN("Type wifi rxready disable to retry restoration through the old transport.")
     Else
-      PrintN("Wi-Fi receive-readiness capture is OFF. It is never armed at boot.")
+      PrintN("Wi-Fi receive-readiness is OFF: the radio is asked on every pass. It is armed when the radio starts.")
     EndIf
     ProcedureReturn
   EndIf
@@ -159,7 +159,10 @@ Procedure WifiRxReadyStatus()
   Print("  quiet nonempty post-read host pending/quiet/failure ") : PrintDec(WifiRxReadyQPostPendingDelta())
   Print("/") : PrintDec(WifiRxReadyQPostQuietDelta()) : Print("/") : PrintDec(WifiRxReadyQPostFailDelta()) : PrintNl()
   PrintN("  Post-read host status is correlation only; it does not prove which cause produced the frame.")
-  PrintN("  Observation only: the legacy F2 read still runs on every receive pass.")
+  Print("  passes the quiet line answered without a read ") : PrintDec(Cyw43RxSpared())
+  Print(", frames read whole by their announced length ") : PrintDec(Cyw43RxAheadReads())
+  Print(", wrongly announced ") : PrintDec(Cyw43RxAheadWrong()) : PrintNl()
+  PrintN("  The line gates the reads; every 10 ms of quiet the header is read all the same.")
 EndProcedure
 
 Procedure CmdWifi()

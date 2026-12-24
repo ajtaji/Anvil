@@ -1286,6 +1286,8 @@ CompilerEndIf
 #SDIO_CCCR_IF      = $07           ; s:95   bus interface control
 #SDIO_CCCR_CAPS    = $08           ; s:108
 #SDIO_CCCR_SPEED   = $13           ; s:134
+#SDIO_SPEED_SHS    = $01           ; s:136  the card supports High Speed
+#SDIO_SPEED_EHS    = $02           ; High Speed enabled
 
 ; CCCR IENx/INTx, SDIO Simplified Specification 3.00 section 6.9. Bit zero
 ; is the master enable; bits one and two are the function-1 and function-2
@@ -1337,8 +1339,9 @@ CompilerEndIf
 #SDIO_CLK_IDENT_KHZ = 400          ; identification. The SD physical
                                    ; layer's 400 kHz limit, the same
                                    ; number emmc.pi4 uses.
-#SDIO_CLK_XFER_KHZ  = 25000        ; Default Speed. Not 50 MHz: high
-                                   ; speed is not enabled here.
+#SDIO_CLK_XFER_KHZ  = 25000        ; Default Speed, the ceiling until the
+                                   ; card has been put in High Speed.
+#SDIO_CLK_HIGH_KHZ  = 50000        ; High Speed's ceiling
 
 ; ----------------------------------------------------------------------
 ;  Timeouts, in milliseconds. Every wait in this file is bounded.
@@ -1662,6 +1665,7 @@ Global sdio_mem.i    = 0       ; memory present bit
 Global sdio_18v.i    = 0       ; 1.8V present bit - reported, never used
 Global sdio_rca.i    = 0
 Global sdio_width4.i = 0       ; 1 once the bus is four bits wide
+Global sdio_highSpeed.i = 0    ; 1 once the card and the clock are in High Speed
 
 Global sdio_resp0.i = 0
 Global sdio_resp1.i = 0
@@ -4119,6 +4123,38 @@ Procedure.i sdio_SetBusWidth4()
 EndProcedure
 
 
+; ----------------------------------------------------------------------
+;  sdio_SetHighSpeed - put the card in High Speed and raise the clock.
+;
+;  The order of mmc_sdio_switch_hs and its caller (Linux v6.12
+;  drivers/mmc/core/sdio.c): read CCCR $13, leave the card as it is
+;  unless SHS (bit 0) says it can, write EHS (bit 1), and only then
+;  raise the clock. The clock is never raised for a card that did not
+;  keep the bit. Answers 1 when the bus runs at the higher clock, and 0
+;  when it goes on at Default Speed, which every card has to work at.
+; ----------------------------------------------------------------------
+Procedure.i sdio_SetHighSpeed()
+  Define speed.i
+
+  speed = SdioCmd52Read(0, #SDIO_CCCR_SPEED)
+  If speed < 0 Or (speed & #SDIO_SPEED_SHS) = 0
+    ProcedureReturn 0
+  EndIf
+  If SdioCmd52Write(0, #SDIO_CCCR_SPEED, speed | #SDIO_SPEED_EHS) = 0
+    ProcedureReturn 0
+  EndIf
+  speed = SdioCmd52Read(0, #SDIO_CCCR_SPEED)
+  If speed < 0 Or (speed & #SDIO_SPEED_EHS) = 0
+    ProcedureReturn 0
+  EndIf
+  If sdio_SetClock(#SDIO_CLK_HIGH_KHZ) = 0
+    ProcedureReturn 0
+  EndIf
+  sdio_highSpeed = 1
+  ProcedureReturn 1
+EndProcedure
+
+
 ; ======================================================================
 ;  PUBLIC - configuration a caller supplies.
 ; ======================================================================
@@ -4217,6 +4253,7 @@ Procedure.i SdioInit()
   sdio_ready = 0
   sdio_err   = #SDIO_ERR_NONE
   sdio_width4 = 0
+  sdio_highSpeed = 0
   sdio_rca   = 0
   sdio_ocr   = 0
   sdio_nfunc = 0
@@ -4465,6 +4502,13 @@ CompilerEndIf
   ; afterwards so a caller does not read a stale failure out of
   ; SdioLastError() on a successful init.
   If sdio_SetBusWidth4() = 0
+    sdio_err = #SDIO_ERR_NONE
+  EndIf
+
+  ; --- 17 --------------------------------------------------------------
+  ; Not fatal either: a card without High Speed goes on at the clock of
+  ; step 15.
+  If sdio_SetHighSpeed() = 0
     sdio_err = #SDIO_ERR_NONE
   EndIf
 

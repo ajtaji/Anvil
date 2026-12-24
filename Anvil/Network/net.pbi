@@ -1,3 +1,4 @@
+XIncludeFile "Anvil/Network/byte_move.pbi"
 XIncludeFile "Anvil/Network/internet_checksum.pbi"
 XIncludeFile "Anvil/Network/byte_order.pbi"
 XIncludeFile "Anvil/Network/ipv6_tcp.pbi"
@@ -1117,23 +1118,9 @@ EndProcedure
 ; Deliberately local rather than pulled from memory.pi4 or string.pi4: a
 ; library includes no library, and these are three loops.
 ; ----------------------------------------------------------------------
-Procedure net_Copy(*dst, *src, n.i)
-  Protected i.i
-  i = 0
-  While i < n
-    PokeB(*dst + i, PeekA(*src + i))
-    i = i + 1
-  Wend
-EndProcedure
+Procedure net_Copy(*dst, *src, n.i) : NetMove(*dst,*src,n) : EndProcedure
 
-Procedure net_Zero(*dst, n.i)
-  Protected i.i
-  i = 0
-  While i < n
-    PokeB(*dst + i, 0)
-    i = i + 1
-  Wend
-EndProcedure
+Procedure net_Zero(*dst, n.i) : NetZero(*dst,n) : EndProcedure
 
 ; 1 if the n bytes match. Not constant time and does not need to be -
 ; nothing here compares a secret.

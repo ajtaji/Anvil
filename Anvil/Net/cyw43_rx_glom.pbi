@@ -66,6 +66,7 @@ Global cyw43_rxg_outerLen.i = 0
 Global cyw43_rxg_outerSeq.i = 0
 Global cyw43_rxg_outerFlow.i = 0
 Global cyw43_rxg_outerWindow.i = 0
+Global cyw43_rxg_outerNext.i = 0
 Global cyw43_rxg_lastError.i = 0
 
 Procedure.i cyw43_rxg_U8(*p)
@@ -111,6 +112,7 @@ Procedure.i cyw43_rxg_Fail(code.i)
   cyw43_rxg_outerSeq = 0
   cyw43_rxg_outerFlow = 0
   cyw43_rxg_outerWindow = 0
+  cyw43_rxg_outerNext = 0
   cyw43_rxg_lastError = code
   ProcedureReturn code
 EndProcedure
@@ -129,6 +131,7 @@ Procedure Cyw43RxGlomReset()
   cyw43_rxg_outerSeq = 0
   cyw43_rxg_outerFlow = 0
   cyw43_rxg_outerWindow = 0
+  cyw43_rxg_outerNext = 0
   cyw43_rxg_lastError = 0
 EndProcedure
 
@@ -329,6 +332,7 @@ Procedure.i Cyw43RxGlomAcceptSuperframe(bytesRead.i)
   cyw43_rxg_outerSeq = cyw43_rxg_U8(*base + 4)
   cyw43_rxg_outerFlow = cyw43_rxg_U8(*base + 8)
   cyw43_rxg_outerWindow = cyw43_rxg_U8(*base + 9)
+  cyw43_rxg_outerNext = cyw43_rxg_U8(*base + 6) * 16
   cyw43_rxg_descReady = 0
   cyw43_rxg_superReady = 1
   cyw43_rxg_lastError = 0
@@ -428,6 +432,11 @@ EndProcedure
 
 Procedure.i Cyw43RxGlomOuterFlowControl()
   ProcedureReturn cyw43_rxg_outerFlow
+EndProcedure
+
+; The bytes of the frame behind this superframe, or 0 when it does not say.
+Procedure.i Cyw43RxGlomOuterNextBytes()
+  ProcedureReturn cyw43_rxg_outerNext
 EndProcedure
 
 Procedure.i Cyw43RxGlomOuterWindow()

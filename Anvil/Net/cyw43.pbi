@@ -1603,7 +1603,7 @@
 ; than invented so the two files agree, and it leaves 60 bytes of head
 ; room above the largest payload either of them builds. The two 128-byte
 ; text GETs still fix the floor.
-#CYW43_ARGBUF = 192
+#CYW43_ARGBUF = 768                 ; the largest is an authentication frame with an anti-clogging token
 
 ; ======================================================================
 ;  THE CLM DOWNLOADER'S WIRE FORMAT.
@@ -4880,6 +4880,14 @@ Global cyw43_rxGlomSuper.i  = 0
 Global cyw43_rxUnknown.i    = 0
 Global cyw43_rxNextLen.i    = 0
 Global cyw43_rxNextLenMax.i = 0
+; The bytes the frame now at the head of F2 takes, as the frame before it said
+; (in units of sixteen), or 0 when nothing said it. brcmf_sdio_readframes'
+; cur_read.len: a frame of known length is read whole, by one command.
+Global cyw43_rxAhead.i      = 0
+Global cyw43_rxAheadReads.i = 0
+Global cyw43_rxAheadWrong.i = 0
+Global cyw43_rxLookedAt.i   = 0        ; when F2 was read last
+Global cyw43_rxSpared.i     = 0        ; looks that the quiet line answered
 Global cyw43_rxSeqSeen.i    = 0
 Global cyw43_rxSeqExpect.i  = 0
 Global cyw43_rxSeqMismatch.i = 0
@@ -4939,6 +4947,12 @@ Global Dim cyw43_bssChan.i[#CYW43_MAX_BSS]
 ; a wide channel from a wrong offset. See cyw43_ParseBss.
 Global Dim cyw43_bssCspec.i[#CYW43_MAX_BSS]
 Global Dim cyw43_bssRssi.i[#CYW43_MAX_BSS]
+Global Dim cyw43_bssKeys.i[#CYW43_MAX_BSS]       ; the ways its RSN element offers, #CYW43_KEYS_*
+#CYW43_KEYS_PSK      = 1               ; WPA2-Personal, AKM 2 or 6
+#CYW43_KEYS_SAE      = 2               ; WPA3-Personal, AKM 8
+#CYW43_KEYS_MFP      = 4               ; and requires protected management frames
+#CYW43_BSS_OFF_IES   = 116             ; brcmf_bss_info_le.ie_offset, a u16
+#CYW43_BSS_OFF_IELEN = 120             ; .ie_length, a u32
 Global Dim cyw43_bssPriv.i[#CYW43_MAX_BSS]
 Global Dim cyw43_bssBssid.b[#CYW43_MAX_BSS * 6]
 
@@ -5206,6 +5220,24 @@ EndProcedure
 ;  `addr` never advances between chunks. This is independent of receive
 ;  glomming; a dedicated emitted gate checks both byte and block calls.
 ; ----------------------------------------------------------------------
+; ----------------------------------------------------------------------
+;  cyw43_WholeBlocks - the bytes to move for a frame longer than a block:
+;  up to the end of its last block, so that one command moves it instead
+;  of one for the blocks and one for the rest. brcmf_sdio_pad's rule. The
+;  other end goes by the length in the frame's header, in both directions.
+; ----------------------------------------------------------------------
+Procedure.i cyw43_WholeBlocks(bytes.i, most.i)
+  Define whole.i
+  If cyw43_useBlocks = 0 Or cyw43_f2Blk < 4 Or bytes <= cyw43_f2Blk
+    ProcedureReturn bytes
+  EndIf
+  whole = ((bytes + cyw43_f2Blk - 1) / cyw43_f2Blk) * cyw43_f2Blk
+  If whole > most
+    ProcedureReturn bytes
+  EndIf
+  ProcedureReturn whole
+EndProcedure
+
 Procedure.i cyw43_F2Xfer(write.i, *buf, n.i)
   Define addr.i
   Define left.i
@@ -5748,6 +5780,7 @@ EndProcedure
 #CYW43_RX_ABORT_MS = 100
 
 Procedure.i cyw43_RxAbortStart()
+  cyw43_rxAhead = 0                      ; what is at the head now is not known
   cyw43_rxAbortStarted = cyw43_rxAbortStarted + 1
   cyw43_rxAbortActive = 1
   cyw43_rxAbortFault = 0
@@ -5850,6 +5883,8 @@ Procedure.i Cyw43TransportReset()
   cyw43_rxUnknown = 0
   cyw43_rxNextLen = 0
   cyw43_rxNextLenMax = 0
+  cyw43_rxAhead = 0 : cyw43_rxAheadReads = 0 : cyw43_rxAheadWrong = 0
+  cyw43_rxLookedAt = 0 : cyw43_rxSpared = 0
   cyw43_rxIrqFirstInherited=0 : cyw43_rxIrqFirstNew=0
   cyw43_rxIrqQuietData=0 : cyw43_rxIrqQuietControl=0 : cyw43_rxIrqQuietEvent=0 : cyw43_rxIrqQuietGlom=0
   cyw43_rxIrqQuietUnknown=0 : cyw43_rxIrqQuietMalformed=0 : cyw43_rxIrqQuietPrevNext=0
@@ -5935,6 +5970,130 @@ Procedure.i cyw43_BssFind(b.i)
   ProcedureReturn -1
 EndProcedure
 
+
+; ----------------------------------------------------------------------
+;  AUTHENTICATION BY THE HOST - WPA3. This firmware is built with `extsae`:
+;  it asks the host to run SAE and sends the host's authentication frames.
+;  The way of Linux's brcmfmac/cyw/core.c. Four events belong to it, beyond
+;  the 152 that "event_msgs" reaches, so they are asked for by
+;  "event_msgs_ext" (version 1, command 3 = set the mask, its length, 0).
+;
+;    187  the firmware wants the host to authenticate: 60 bytes, the
+;         address at 2, the name's length at 8 and the name at 12
+;    188  an authentication frame: 16 bytes about its reception, then the
+;         frame with its 24-byte header
+;    189  a frame was sent (status 0: and acknowledged); its number
+;    190  the time on the channel for it is over; its number
+; ----------------------------------------------------------------------
+#CYW43_EV_EXT_AUTH_REQ   = 187
+#CYW43_EV_EXT_AUTH_FRAME = 188
+#CYW43_EV_MGMT_TXSTATUS  = 189
+#CYW43_EV_MGMT_OFFCHAN   = 190
+#CYW43_EVMASK_EXT_LEN    = 25          ; events 0 to 199
+#CYW43_EXTAUTH_SUCCESS   = 4
+#CYW43_EXTAUTH_FAIL      = 3
+#CYW43_AUTHQ_SLOTS       = 4
+#CYW43_AUTHQ_BYTES       = 640
+#CYW43_AUTH_DWELL_MS     = 4000        ; MGMT_AUTH_FRAME_DWELL_TIME
+#CYW43_WPA_AUTH_SAE      = $40000      ; WPA3_AUTH_SAE_PSK
+#CYW43_AUTH_SAE          = 3
+#CYW43_MFP_REQUIRED      = 2
+Global cyw43_extAuthRc.i    = -1       ; what the firmware said to the extended mask; 0 is taken
+Global cyw43_extAuthAsked.i = 0
+Global Dim cyw43_extAuthMac.a[6]
+Global cyw43_authqHead.i    = 0
+Global cyw43_authqCount.i   = 0
+Global cyw43_authqLost.i    = 0
+Global Dim cyw43_authqLen.i[#CYW43_AUTHQ_SLOTS]
+Global Dim cyw43_authq.a[#CYW43_AUTHQ_SLOTS * #CYW43_AUTHQ_BYTES]
+Global Dim cyw43_authqMac.a[#CYW43_AUTHQ_SLOTS * 6]
+Global cyw43_authTxId.i     = 0        ; the last frame reported on, and whether it was acknowledged
+Global cyw43_authTxAcked.i  = 0
+
+Procedure Cyw43ExtAuthClear()
+  cyw43_extAuthAsked = 0 : cyw43_authqHead = 0 : cyw43_authqCount = 0 : cyw43_authTxId = 0 : cyw43_authTxAcked = 0
+EndProcedure
+
+; One of the four events, its packet at offset p of the receive buffer. Copied
+; out at once: the buffer is the next frame's.
+Procedure cyw43_ExtAuthEvent(p.i, size.i)
+  Define d.i, n.i, i.i, slot.i
+  d = p + #CYW43_EV_PKTLEN : n = cyw43_evDatalen
+  If n < 0 Or d + n > size : cyw43_evBadIsland = cyw43_evBadIsland + 1 : ProcedureReturn : EndIf
+  Select cyw43_evType
+    Case #CYW43_EV_EXT_AUTH_REQ
+      If n >= 60
+        For i = 0 To 5 : cyw43_extAuthMac[i] = cyw43_Rx8(d + 2 + i) : Next
+        cyw43_extAuthAsked = 1
+      EndIf
+    Case #CYW43_EV_EXT_AUTH_FRAME
+      d = d + 40 : n = n - 40                                       ; past the reception and the header
+      If n < 6 : ProcedureReturn : EndIf
+      If cyw43_authqCount >= #CYW43_AUTHQ_SLOTS Or n > #CYW43_AUTHQ_BYTES : cyw43_authqLost = cyw43_authqLost + 1 : ProcedureReturn : EndIf
+      slot = (cyw43_authqHead + cyw43_authqCount) % #CYW43_AUTHQ_SLOTS
+      For i = 0 To n - 1 : cyw43_authq[slot * #CYW43_AUTHQ_BYTES + i] = cyw43_Rx8(d + i) : Next
+      For i = 0 To 5 : cyw43_authqMac[slot * 6 + i] = cyw43_Rx8(p + 48 + i) : Next
+      cyw43_authqLen[slot] = n : cyw43_authqCount = cyw43_authqCount + 1
+    Case #CYW43_EV_MGMT_TXSTATUS, #CYW43_EV_MGMT_OFFCHAN
+      If n >= 4
+        cyw43_authTxId = cyw43_RxLE32(d)
+        If cyw43_evType = #CYW43_EV_MGMT_TXSTATUS And cyw43_evStatus = 0 : cyw43_authTxAcked = cyw43_authTxId : EndIf
+      EndIf
+  EndSelect
+EndProcedure
+
+; 1 once for each request of the firmware; the access point's address goes to *mac.
+Procedure.i Cyw43ExtAuthTake(*mac)
+  Define i.i
+  If cyw43_extAuthAsked = 0 : ProcedureReturn 0 : EndIf
+  For i = 0 To 5 : PokeA(*mac + i, cyw43_extAuthMac[i]) : Next
+  cyw43_extAuthAsked = 0 : ProcedureReturn 1
+EndProcedure
+; The body of the oldest authentication frame that came (algorithm, transaction,
+; status, fields) and its sender; its length, or 0.
+Procedure.i Cyw43AuthFrameTake(*body, *mac)
+  Define i.i, n.i, slot.i
+  If cyw43_authqCount = 0 : ProcedureReturn 0 : EndIf
+  slot = cyw43_authqHead : n = cyw43_authqLen[slot]
+  For i = 0 To n - 1 : PokeA(*body + i, cyw43_authq[slot * #CYW43_AUTHQ_BYTES + i]) : Next
+  For i = 0 To 5 : PokeA(*mac + i, cyw43_authqMac[slot * 6 + i]) : Next
+  cyw43_authqHead = (cyw43_authqHead + 1) % #CYW43_AUTHQ_SLOTS : cyw43_authqCount = cyw43_authqCount - 1
+  ProcedureReturn n
+EndProcedure
+Procedure.i Cyw43AuthFrameAcked(id.i) : ProcedureReturn Bool(cyw43_authTxAcked = id) : EndProcedure
+; 1 when this firmware lets the host authenticate.
+Procedure.i Cyw43HostAuth() : ProcedureReturn Bool(cyw43_extAuthRc = 0) : EndProcedure
+
+; The ways to a key that a record's RSN element (IEEE 802.11-2020 9.4.2.24)
+; offers. Every length in it is another station's word and is checked against
+; the frame before it is followed.
+Procedure.i cyw43_RecordKeys(b.i)
+  Define i.i, e.i, last.i, n.i, keys.i, k.i
+  i = b + cyw43_RxLE16(b + #CYW43_BSS_OFF_IES) : last = i + cyw43_RxLE32(b + #CYW43_BSS_OFF_IELEN)
+  If i < b + 124 Or last < i Or last > cyw43_rxFrameLen : ProcedureReturn 0 : EndIf
+  While i + 2 <= last
+    e = i + 2 + cyw43_Rx8(i + 1) : If e > last : ProcedureReturn keys : EndIf
+    If cyw43_Rx8(i) = 48
+      i = i + 8                                                                 ; version and group cipher
+      If i + 2 > e : ProcedureReturn keys : EndIf
+      i = i + 2 + cyw43_RxLE16(i) * 4                                           ; pairwise ciphers
+      If i + 2 > e : ProcedureReturn keys : EndIf
+      n = cyw43_RxLE16(i) : i = i + 2
+      While n > 0 And i + 4 <= e
+        If cyw43_Rx8(i) = $00 And cyw43_Rx8(i + 1) = $0F And cyw43_Rx8(i + 2) = $AC
+          k = cyw43_Rx8(i + 3)
+          If k = 2 Or k = 6 : keys = keys | #CYW43_KEYS_PSK : EndIf
+          If k = 8 : keys = keys | #CYW43_KEYS_SAE : EndIf
+        EndIf
+        i = i + 4 : n = n - 1
+      Wend
+      If n = 0 And i + 2 <= e And (cyw43_Rx8(i) & $40) <> 0 : keys = keys | #CYW43_KEYS_MFP : EndIf
+      ProcedureReturn keys
+    EndIf
+    i = e
+  Wend
+  ProcedureReturn keys
+EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  cyw43_ParseBss - one bss_info out of a validated ESCAN_RESULT.
@@ -6160,6 +6319,7 @@ Procedure.i cyw43_ParseBss(p.i)
   cyw43_bssCspec[idx] = low
   cyw43_bssChan[idx] = chan
   cyw43_bssRssi[idx] = rssi
+  cyw43_bssKeys[idx] = cyw43_RecordKeys(b)
 
   cyw43_bssCount = cyw43_bssCount + 1
   ProcedureReturn 1
@@ -6187,6 +6347,8 @@ EndProcedure
 ;  punish the next frame for this one's sins.
 ; ----------------------------------------------------------------------
 Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
+  Define ahead.i
+  Define have.i = #CYW43_FIRSTREAD
   Define size.i
   Define comp.i
   Define chan.i
@@ -6247,15 +6409,22 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
       EndIf
     EndIf
 
-    ; Observe the optional card/device readiness path, then perform the exact
-    ; legacy first read regardless of the answer. This ordering is the central
-    ; negative guarantee of the telemetry slice: readiness does not yet gate
-    ; delivery, polling, control replies, credit waits, events or gloms.
+    ; With the card's interrupt armed the radio is asked only when it has
+    ; something: its frame indication starts a burst, which is read until the
+    ; all-zero header ends it (brcmf_sdio_dpc and its rxpending). Quiet costs one
+    ; register of the host controller instead of a transfer of 64 bytes. Every
+    ; ten milliseconds of quiet the header is read all the same, so that a lost
+    ; indication delays a frame and never keeps it; the counters below show
+    ; whether that ever finds one. Measured before this gated anything: of
+    ; 161,695 first reads 159,288 were empty, and in all 185 that found a frame
+    ; behind a quiet line the line was up straight after the read.
     irqAtRead = 0
     If cyw43_rxIrqActive <> 0
       irqInherited = Bool((cyw43_rxIrqPending & #CYW43_I_HMB_FRAME_IND) <> 0)
       irqFrame0 = cyw43_rxIrqFrameInd
-      cyw43_RxIrqObserve()
+      If irqInherited = 0                ; a burst is not acknowledged again for each of its frames
+        cyw43_RxIrqObserve()
+      EndIf
       If cyw43_rxIrqActive <> 0
         If (cyw43_rxIrqPending & #CYW43_I_HMB_FRAME_IND) <> 0
           irqAtRead = 1
@@ -6264,18 +6433,37 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
           If cyw43_rxIrqFrameInd <> irqFrame0 : cyw43_rxIrqFirstNew=cyw43_rxIrqFirstNew+1 : EndIf
         Else
           cyw43_rxIrqFirstNoPending = cyw43_rxIrqFirstNoPending + 1
+          If cyw43_rxAhead = 0 And (cyw43_Ticks() - cyw43_rxLookedAt) < cyw43_hz / 100
+            cyw43_rxSpared = cyw43_rxSpared + 1
+            ProcedureReturn 0
+          EndIf
         EndIf
       EndIf
     EndIf
 
-    ; The first read. Its length is fixed because the frame's own length
-    ; is not known yet.
+    ; The first read: the whole frame when the one before said how long it
+    ; is, and otherwise the header and what fits beside it.
+    ahead = cyw43_rxAhead : cyw43_rxAhead = 0 : have = #CYW43_FIRSTREAD
+    cyw43_rxLookedAt = cyw43_Ticks()
+    If ahead <> 0
+      have = cyw43_WholeBlocks(ahead, #CYW43_RXBUF)
+      cyw43_rxAheadReads = cyw43_rxAheadReads + 1
+    EndIf
     cyw43_rxFirstReads = cyw43_rxFirstReads + 1
     cyw43_TraceIo(#CYW43_TR_F2_FIRST)
-    If cyw43_F2Xfer(0, @cyw43_rx[0], #CYW43_FIRSTREAD) = 0
+    If cyw43_F2Xfer(0, @cyw43_rx[0], have) = 0
       ProcedureReturn -1
     EndIf
     size = cyw43_RxLE16(#CYW43_SDPCM_OFF_LEN)
+    ; A frame that is not as long as was said has been read wrongly. The
+    ; reference driver ends the frame and goes back to reading headers.
+    If ahead <> 0 And ((size + 15) & (~15)) <> ahead
+      cyw43_rxAheadWrong = cyw43_rxAheadWrong + 1
+      If cyw43_RxAbortStart() = 0
+        ProcedureReturn -1
+      EndIf
+      ProcedureReturn 3
+    EndIf
   EndIf
 
   comp = cyw43_RxLE16(#CYW43_SDPCM_OFF_COMP)
@@ -6368,10 +6556,10 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
 
   ; The rest of the frame, if there is any. Rounded up to a word for the
   ; bus; the slack lands in the buffer and is ignored.
-  If fromQueue = 0 And size > #CYW43_FIRSTREAD
-    rest = size - #CYW43_FIRSTREAD
-    total = (rest + 3) & (~3)
-    If (#CYW43_FIRSTREAD + total) > #CYW43_RXBUF
+  If fromQueue = 0 And size > have
+    rest = size - have
+    total = cyw43_WholeBlocks((rest + 3) & (~3), #CYW43_RXBUF - have)
+    If (have + total) > #CYW43_RXBUF
       cyw43_rxTooBig = cyw43_rxTooBig + 1
       If cyw43_RxAbortStart() = 0
         ProcedureReturn -1
@@ -6380,7 +6568,7 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
     EndIf
     cyw43_rxRestReads = cyw43_rxRestReads + 1
     cyw43_TraceIo(#CYW43_TR_F2_REST)
-    If cyw43_F2Xfer(0, @cyw43_rx[0] + #CYW43_FIRSTREAD, total) = 0
+    If cyw43_F2Xfer(0, @cyw43_rx[0] + have, total) = 0
       ProcedureReturn -1
     EndIf
   EndIf
@@ -6412,9 +6600,12 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
     cyw43_rxSeqExpect = (seq + 1) & $FF
   EndIf
 
-  ; NEXTLEN is in sixteen-byte units (sdio.c, SDPCM_NEXTLEN_SHIFT). This
-  ; reader deliberately still does the fixed first read; the count tells
-  ; us how often that leaves a documented read-ahead opportunity unused.
+  ; NEXTLEN is in sixteen-byte units (sdio.c, SDPCM_NEXTLEN_SHIFT). A
+  ; frame out of the queue was read long ago and says nothing about what is
+  ; at the head now, nor does a length no buffer here holds.
+  If fromQueue = 0 And (nextlen << 4) <= #CYW43_MAX_FRAME
+    cyw43_rxAhead = nextlen << 4
+  EndIf
   If nextlen <> 0
     cyw43_rxNextLen = cyw43_rxNextLen + 1
     If nextlen > cyw43_rxNextLenMax
@@ -6578,6 +6769,11 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
     cyw43_evReason  = cyw43_RxBE32(p + #CYW43_EV_OFF_REASON)
     cyw43_evDatalen = cyw43_RxBE32(p + #CYW43_EV_OFF_DATALEN)
 
+    If cyw43_evType >= #CYW43_EV_EXT_AUTH_REQ And cyw43_evType <= #CYW43_EV_MGMT_OFFCHAN
+      cyw43_evOther = cyw43_evOther + 1
+      cyw43_ExtAuthEvent(p, size)
+      ProcedureReturn 4
+    EndIf
     If cyw43_evType <> #CYW43_E_ESCAN_RESULT
       ; INTO THE RING, THEN RETURN 4. Two separate facts and they used
       ; to be one: before the join this arm was `cyw43_evOther + 1;
@@ -6656,6 +6852,8 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
         EndIf
         ProcedureReturn 3
       EndIf
+      ; The descriptor's announcement was of the superframe read here.
+      cyw43_rxAhead = 0
       gr = Cyw43RxGlomReadBytes()
       If cyw43_F2Xfer(0, Cyw43RxGlomReadPtr(), gr) = 0
         cyw43_rxGlomFailures = cyw43_rxGlomFailures + 1
@@ -6673,6 +6871,9 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
         ProcedureReturn 3
       EndIf
       cyw43_credit = Cyw43RxGlomOuterWindow()
+      If Cyw43RxGlomOuterNextBytes() <= #CYW43_MAX_FRAME
+        cyw43_rxAhead = Cyw43RxGlomOuterNextBytes()
+      EndIf
       For gi = 0 To gc - 1
         gp = Cyw43RxGlomFramePtr(gi)
         gn = Cyw43RxGlomFrameBytes(gi)
@@ -7607,6 +7808,46 @@ Procedure cyw43_MaskBit(base.i, ev.i)
   PokeB(base + byteIdx, was | (1 << bitIdx))
 EndProcedure
 
+Procedure cyw43_JoinBits(base.i)
+  cyw43_MaskBit(base, #CYW43_EV_SET_SSID)
+  ; JOIN (1) AND ASSOC (7) ARE DIAGNOSTIC AND THEY EARNED THEIR PLACE
+  ; ON THE BENCH. On 2026-08-27 a join to a 5 GHz access point
+  ; produced AUTH status 0 and then SET_SSID status 1 - "the
+  ; association failed" and not one word about why, because SET_SSID's
+  ; status is a summary. Event 7 carries the association's OWN status
+  ; and reason, which is where an 802.11 status code such as "the AP
+  ; refused the channel" or "capability mismatch" actually lives. Two
+  ; more bits and two more frames per join, against a whole class of
+  ; failure that is otherwise unnameable.
+  cyw43_MaskBit(base, #CYW43_EV_JOIN)
+  cyw43_MaskBit(base, #CYW43_EV_ASSOC)
+  cyw43_MaskBit(base, #CYW43_EV_AUTH)
+  cyw43_MaskBit(base, #CYW43_EV_DEAUTH)
+  cyw43_MaskBit(base, #CYW43_EV_DEAUTH_IND)
+  cyw43_MaskBit(base, #CYW43_EV_DISASSOC)
+  cyw43_MaskBit(base, #CYW43_EV_DISASSOC_IND)
+  cyw43_MaskBit(base, #CYW43_EV_LINK)
+  ; ROAM IS SUBSCRIBED SO THAT A ROAM CANNOT HAPPEN UNNOTICED. The
+  ; bring-up asks the firmware not to roam; this bit is how the host
+  ; finds out if it did anyway, and a roam with a host supplicant is a
+  ; link whose keys no longer match the access point they are aimed at.
+  cyw43_MaskBit(base, #CYW43_EV_ROAM)
+  cyw43_MaskBit(base, #CYW43_EV_PRUNE)
+  cyw43_MaskBit(base, #CYW43_EV_PSK_SUP)
+  cyw43_MaskBit(base, #CYW43_EV_ICV_ERROR)
+EndProcedure
+
+Procedure.i cyw43_SetExtMask(timeoutMs.i)
+  Define i.i, n.i
+  n = cyw43_PutName(@cyw43_arg[0], ?cyw43_EventMsgsExtName, 14)
+  For i = 0 To 3 + #CYW43_EVMASK_EXT_LEN : PokeA(@cyw43_arg[0] + n + i, 0) : Next
+  PokeA(@cyw43_arg[0] + n, 1) : PokeA(@cyw43_arg[0] + n + 1, 3) : PokeA(@cyw43_arg[0] + n + 2, #CYW43_EVMASK_EXT_LEN)
+  n = n + 4
+  cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_E_ESCAN_RESULT) : cyw43_JoinBits(@cyw43_arg[0] + n)
+  For i = #CYW43_EV_EXT_AUTH_REQ To #CYW43_EV_MGMT_OFFCHAN : cyw43_MaskBit(@cyw43_arg[0] + n, i) : Next
+  ProcedureReturn Cyw43IoctlSet(#CYW43_C_SET_VAR, @cyw43_arg[0], n + #CYW43_EVMASK_EXT_LEN, timeoutMs)
+EndProcedure
+
 Procedure.i Cyw43SetEventMask(mode.i, timeoutMs.i)
   Define i.i
   Define n.i
@@ -7659,37 +7900,18 @@ Procedure.i Cyw43SetEventMask(mode.i, timeoutMs.i)
   ; reference driver implements, so the threshold is unverified and the
   ; count is what gets printed.
   If mode = #CYW43_EVMASK_JOIN
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_SET_SSID)
-    ; JOIN (1) AND ASSOC (7) ARE DIAGNOSTIC AND THEY EARNED THEIR PLACE
-    ; ON THE BENCH. On 2026-08-27 a join to a 5 GHz access point
-    ; produced AUTH status 0 and then SET_SSID status 1 - "the
-    ; association failed" and not one word about why, because SET_SSID's
-    ; status is a summary. Event 7 carries the association's OWN status
-    ; and reason, which is where an 802.11 status code such as "the AP
-    ; refused the channel" or "capability mismatch" actually lives. Two
-    ; more bits and two more frames per join, against a whole class of
-    ; failure that is otherwise unnameable.
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_JOIN)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_ASSOC)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_AUTH)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_DEAUTH)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_DEAUTH_IND)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_DISASSOC)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_DISASSOC_IND)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_LINK)
-    ; ROAM IS SUBSCRIBED SO THAT A ROAM CANNOT HAPPEN UNNOTICED. The
-    ; bring-up asks the firmware not to roam; this bit is how the host
-    ; finds out if it did anyway, and a roam with a host supplicant is a
-    ; link whose keys no longer match the access point they are aimed at.
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_ROAM)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_PRUNE)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_PSK_SUP)
-    cyw43_MaskBit(@cyw43_arg[0] + n, #CYW43_EV_ICV_ERROR)
+    cyw43_JoinBits(@cyw43_arg[0] + n)
   EndIf
 
   n = n + #CYW43_EVMASK_LEN
 
-  ProcedureReturn Cyw43IoctlSet(#CYW43_C_SET_VAR, @cyw43_arg[0], n, timeoutMs)
+  i = Cyw43IoctlSet(#CYW43_C_SET_VAR, @cyw43_arg[0], n, timeoutMs)
+  If i <> 0 Or mode <> #CYW43_EVMASK_JOIN
+    ProcedureReturn i
+  EndIf
+  ; A firmware that does not know the longer mask joins as before, without WPA3.
+  cyw43_extAuthRc = cyw43_SetExtMask(timeoutMs)
+  ProcedureReturn 0
 EndProcedure
 
 
@@ -8010,6 +8232,14 @@ Procedure.i Cyw43ScanChanspecChannel(n.i)
     ProcedureReturn 0
   EndIf
   ProcedureReturn cyw43_bssCspec[n]
+EndProcedure
+
+; The ways to a key a network offers, #CYW43_KEYS_*.
+Procedure.i Cyw43ScanKeys(n.i)
+  If n < 0 Or n >= cyw43_bssCount
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn cyw43_bssKeys[n]
 EndProcedure
 
 Procedure.i Cyw43ScanRssi(n.i)
@@ -8371,6 +8601,18 @@ EndProcedure
 
 Procedure.i Cyw43RxNextLenCount()
   ProcedureReturn cyw43_rxNextLen
+EndProcedure
+
+; Frames read whole because their length had been announced, and how many of
+; those were not as long as that.
+Procedure.i Cyw43RxAheadReads()
+  ProcedureReturn cyw43_rxAheadReads
+EndProcedure
+Procedure.i Cyw43RxSpared()
+  ProcedureReturn cyw43_rxSpared
+EndProcedure
+Procedure.i Cyw43RxAheadWrong()
+  ProcedureReturn cyw43_rxAheadWrong
 EndProcedure
 
 Procedure.i Cyw43RxNextLenMax()
@@ -9410,6 +9652,47 @@ Procedure.i Cyw43Disassoc(timeoutMs.i)
 EndProcedure
 
 ; ----------------------------------------------------------------------
+;  Cyw43JoinPin - the next Cyw43JoinStart goes to the access point *bssid on
+;  this channel, and to no other of the same name: the firmware is given the
+;  "join" iovar, as brcmf_cfg80211_connect does, instead of WLC_SET_SSID,
+;  which picks by itself. It holds for every start until *bssid is 0.
+;
+;  brcmf_ext_join_params_le: the name (36), scan type -1, the probes and the
+;  times on the channel (320 and 400 ms, a probe each 20), home time -1, then
+;  at 56 the address, at 64 how many channels, at 68 the channel: 20 MHz on
+;  the control channel, as channel_to_chanspec makes it.
+; ----------------------------------------------------------------------
+Global cyw43_joinPinned.i = 0
+Global cyw43_joinPinRc.i = 0
+Global cyw43_joinExtraMs.i = 0         ; more time to associate, for an authentication by the host
+Global Dim cyw43_joinPinMac.a[6]
+Procedure Cyw43JoinPin(*bssid, channel.i)
+  Define i.i
+  cyw43_joinPinned = 0
+  If *bssid = 0 Or channel < 1 Or channel > 196 : ProcedureReturn : EndIf
+  For i = 0 To 5 : cyw43_joinPinMac[i] = PeekA(*bssid + i) : Next
+  cyw43_joinPinned = channel | $1000 : If channel > 14 : cyw43_joinPinned = cyw43_joinPinned | $C000 : EndIf
+EndProcedure
+Procedure Cyw43JoinExtraTime(ms.i) : cyw43_joinExtraMs = ms : EndProcedure
+; The host's authentication has failed: the join is over, not worth its time limit.
+Procedure Cyw43JoinRefuse()
+  cyw43_joinFail = #CYW43_JOINFAIL_BADAUTH
+  cyw43_joinState = (cyw43_joinState & (~#CYW43_JS_KIND_MASK)) | #CYW43_JS_BADAUTH
+EndProcedure
+Procedure.i cyw43_JoinPinnedSend(*ssid, len.i, timeoutMs.i)
+  Define i.i, n.i, spec.i = cyw43_joinPinned
+  n = cyw43_PutName(@cyw43_arg[0], ?cyw43_JoinName, 4)
+  For i = 0 To 69 : PokeA(@cyw43_arg[0] + n + i, 0) : Next
+  cyw43_PutLE32(@cyw43_arg[0] + n, len)
+  For i = 0 To len - 1 : PokeA(@cyw43_arg[0] + n + 4 + i, PeekA(*ssid + i)) : Next
+  PokeA(@cyw43_arg[0] + n + 36, $FF) : cyw43_PutLE32(@cyw43_arg[0] + n + 40, 16)
+  cyw43_PutLE32(@cyw43_arg[0] + n + 44, 320) : cyw43_PutLE32(@cyw43_arg[0] + n + 48, 400) : cyw43_PutLE32(@cyw43_arg[0] + n + 52, $FFFFFFFF)
+  For i = 0 To 5 : PokeA(@cyw43_arg[0] + n + 56 + i, cyw43_joinPinMac[i]) : Next
+  cyw43_PutLE32(@cyw43_arg[0] + n + 64, 1) : PokeA(@cyw43_arg[0] + n + 68, spec & 255) : PokeA(@cyw43_arg[0] + n + 69, spec >> 8)
+  ProcedureReturn Cyw43IoctlSet(#CYW43_C_SET_VAR, @cyw43_arg[0], n + 70, timeoutMs)
+EndProcedure
+
+; ----------------------------------------------------------------------
 ;  Cyw43JoinStart - ioctl 26, 36 BYTES. THE JOIN.
 ;
 ;    off  sz  field      order  value
@@ -9471,7 +9754,24 @@ Procedure.i Cyw43JoinStart(*ssid, len.i, timeoutMs.i)
   cyw43_joinTlink = 0
   cyw43_jevNew = 0
 
-  r = Cyw43IoctlSet(#CYW43_C_SET_SSID, @cyw43_arg[0], #CYW43_SSID_STRUCT, timeoutMs)
+  Cyw43ExtAuthClear()
+  r = -1
+  If cyw43_joinPinned <> 0
+    r = cyw43_JoinPinnedSend(*ssid, len, timeoutMs)
+    cyw43_joinPinRc = r
+    If r <> 0                            ; a firmware without it: the name, as the reference driver goes on
+      For i = 0 To #CYW43_SSID_STRUCT - 1
+        PokeB(@cyw43_arg[0] + i, 0)
+      Next
+      cyw43_PutLE32(@cyw43_arg[0], len)
+      For i = 0 To len - 1
+        PokeB(@cyw43_arg[0] + 4 + i, PeekA(*ssid + i))
+      Next
+    EndIf
+  EndIf
+  If r <> 0
+    r = Cyw43IoctlSet(#CYW43_C_SET_SSID, @cyw43_arg[0], #CYW43_SSID_STRUCT, timeoutMs)
+  EndIf
   cyw43_joinT0 = cyw43_Ticks()
   ProcedureReturn r
 EndProcedure
@@ -9722,7 +10022,7 @@ Procedure.i Cyw43JoinPoll(sliceMs.i)
   EndIf
   now = cyw43_Ticks()
 
-  If (now - cyw43_joinT0) > (cyw43_hz / 1000) * #CYW43_JOIN_TOTAL_MS
+  If (now - cyw43_joinT0) > (cyw43_hz / 1000) * (#CYW43_JOIN_TOTAL_MS + cyw43_joinExtraMs)
     cyw43_joinFail = #CYW43_JOINFAIL_TIMEOUT
     ProcedureReturn #CYW43_JOIN_FAILED
   EndIf
@@ -9735,7 +10035,7 @@ Procedure.i Cyw43JoinPoll(sliceMs.i)
     EndIf
   Else
     cyw43_joinPhase = #CYW43_PHASE_ASSOC
-    If (now - cyw43_joinT0) > (cyw43_hz / 1000) * #CYW43_JOIN_ASSOC_MS
+    If (now - cyw43_joinT0) > (cyw43_hz / 1000) * (#CYW43_JOIN_ASSOC_MS + cyw43_joinExtraMs)
       cyw43_joinFail = #CYW43_JOINFAIL_TIMEOUT
       ProcedureReturn #CYW43_JOIN_FAILED
     EndIf
@@ -10339,11 +10639,17 @@ Procedure.i Cyw43TrySend(length.i)
   PokeB(@cyw43_tx[0] + #CYW43_SDPCM_HDRLEN + #CYW43_BDC_OFF_FLAG2, 0)
   PokeB(@cyw43_tx[0] + #CYW43_SDPCM_HDRLEN + #CYW43_BDC_OFF_DOFF, 0)
 
-  ; The pad, so the bus moves whole words and the slack is zero rather
-  ; than whatever the last frame left behind.
+  ; The pad, so the bus moves whole words and whole blocks and the slack is
+  ; zero rather than whatever the last frame left behind.
   For i = total To padded - 1
     PokeB(@cyw43_tx[0] + i, 0)
   Next
+  i = padded
+  padded = cyw43_WholeBlocks(padded, #CYW43_TXBUF)
+  While i < padded
+    PokeL(@cyw43_tx[0] + i, 0)
+    i = i + 4
+  Wend
 
   ; The SDPCM header. Same fields as an ioctl's, channel 2 instead of 0,
   ; and the data offset is 12 because the BDC header is the payload's
@@ -10671,6 +10977,61 @@ Procedure.i Cyw43SetBsscfgData(src.i, namelen.i, idx.i, *data, datalen.i, timeou
 EndProcedure
 
 ; ----------------------------------------------------------------------
+;  Cyw43AuthFrameSend - an authentication frame to the access point at *mac,
+;  the body without the 24-byte header, which the firmware makes. id is the
+;  caller's number for it, not 0; events 189 and 190 give it back. The time
+;  the radio stays on the channel is brcmfmac's. 0, or what refused it.
+; ----------------------------------------------------------------------
+Procedure.i Cyw43AuthFrameSend(*mac, *body, bytes.i, id.i, timeoutMs.i)
+  Define i.i, n.i, channel.i
+  If bytes < 6 Or bytes > #CYW43_AUTHQ_BYTES : ProcedureReturn #CYW43_IO_TOOBIG : EndIf
+  If Cyw43ReadChannelInfo(timeoutMs) = 0 : channel = cyw43_chHw : EndIf
+  n = cyw43_PutName(@cyw43_arg[0], ?cyw43_MgmtFrameName, 10)
+  For i = 0 To 31 : PokeA(@cyw43_arg[0] + n + i, 0) : Next
+  cyw43_PutLE32(@cyw43_arg[0] + n + 4, #CYW43_AUTH_DWELL_MS)
+  PokeA(@cyw43_arg[0] + n + 8, bytes & 255) : PokeA(@cyw43_arg[0] + n + 9, bytes >> 8)
+  PokeA(@cyw43_arg[0] + n + 10, $B0)                                            ; management, authentication
+  PokeA(@cyw43_arg[0] + n + 12, channel & 255) : PokeA(@cyw43_arg[0] + n + 13, channel >> 8)
+  For i = 0 To 5 : PokeA(@cyw43_arg[0] + n + 14 + i, PeekA(*mac + i)) : PokeA(@cyw43_arg[0] + n + 20 + i, PeekA(*mac + i)) : Next
+  cyw43_PutLE32(@cyw43_arg[0] + n + 28, id)
+  For i = 0 To bytes - 1 : PokeA(@cyw43_arg[0] + n + 32 + i, PeekA(*body + i)) : Next
+  ProcedureReturn Cyw43IoctlSet(#CYW43_C_SET_VAR, @cyw43_arg[0], n + 32 + bytes, timeoutMs)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  Cyw43AuthReport - how the host's authentication ended, which the firmware
+;  waits for before it associates: #CYW43_EXTAUTH_SUCCESS with the number of
+;  the key (16 bytes), or #CYW43_EXTAUTH_FAIL with *pmkid 0.
+; ----------------------------------------------------------------------
+Procedure.i Cyw43AuthReport(outcome.i, *mac, *ssid, ssidLen.i, *pmkid, timeoutMs.i)
+  Define i.i, n.i
+  If ssidLen < 0 Or ssidLen > 32 : ProcedureReturn #CYW43_IO_TOOBIG : EndIf
+  n = cyw43_PutName(@cyw43_arg[0], ?cyw43_AuthStatusName, 11)
+  For i = 0 To 59 : PokeA(@cyw43_arg[0] + n + i, 0) : Next
+  PokeA(@cyw43_arg[0] + n, outcome)
+  For i = 0 To 5 : PokeA(@cyw43_arg[0] + n + 2 + i, PeekA(*mac + i)) : Next
+  cyw43_PutLE32(@cyw43_arg[0] + n + 8, ssidLen)
+  For i = 0 To ssidLen - 1 : PokeA(@cyw43_arg[0] + n + 12 + i, PeekA(*ssid + i)) : Next
+  If *pmkid <> 0 : For i = 0 To 15 : PokeA(@cyw43_arg[0] + n + 44 + i, PeekA(*pmkid + i)) : Next : EndIf
+  ProcedureReturn Cyw43IoctlSet(#CYW43_C_SET_VAR, @cyw43_arg[0], n + 60, timeoutMs)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  Cyw43SecurityFor - the security of the next join: WPA3-Personal with
+;  protected management frames required, or WPA2-Personal as the security
+;  block set it. 0, or the first refusal.
+; ----------------------------------------------------------------------
+Procedure.i Cyw43SecurityFor(wpa3.i, timeoutMs.i)
+  Define r.i, auth.i = #CYW43_AUTH_OPEN, akm.i = #CYW43_WPA_AUTH_WPA2_PSK, mfp.i = #CYW43_MFP_CAPABLE
+  If wpa3 <> 0 : auth = #CYW43_AUTH_SAE : akm = #CYW43_WPA_AUTH_SAE : mfp = #CYW43_MFP_REQUIRED : EndIf
+  r = Cyw43SetIovarU32x2(?cyw43_BsscfgAuthName, #CYW43_BSSAUTH_NAMELEN, #CYW43_IFACE_STA, auth, timeoutMs) : If r <> 0 : ProcedureReturn r : EndIf
+  r = Cyw43SetIovarU32x2(?cyw43_BsscfgWsecName, #CYW43_BSSWSEC_NAMELEN, #CYW43_IFACE_STA, #CYW43_WSEC_AES, timeoutMs) : If r <> 0 : ProcedureReturn r : EndIf
+  r = Cyw43SetIovarU32x2(?cyw43_BsscfgMfpName, #CYW43_BSSMFP_NAMELEN, #CYW43_IFACE_STA, mfp, timeoutMs)
+  If r <> 0 And wpa3 <> 0 : ProcedureReturn r : EndIf                           ; WPA2 goes without, WPA3 may not
+  ProcedureReturn Cyw43SetIovarU32x2(?cyw43_BsscfgWpaAuthName, #CYW43_BSSWPAAUTH_NAMELEN, #CYW43_IFACE_STA, akm, timeoutMs)
+EndProcedure
+
+; ----------------------------------------------------------------------
 ;  Cyw43SetWpaIe - hand the firmware the exact RSN information element
 ;  the association request is to carry.
 ;
@@ -10896,7 +11257,7 @@ Procedure.i Cyw43SetWsecKey(index.i, *key, keylen.i, algo.i, *ea, *rsc, timeoutM
   If keylen < 0 Or keylen > #CYW43_KEY_DATA_MAX
     ProcedureReturn #CYW43_IO_TOOBIG
   EndIf
-  If index < 0 Or index > 3
+  If index < 0 Or index > 5              ; 4 and 5 are the keys of the management frames
     ProcedureReturn #CYW43_IO_TOOBIG
   EndIf
 
@@ -10966,7 +11327,7 @@ Procedure.i Cyw43ClearKeys(timeoutMs.i)
   Define r.i
   Define first.i
   first = 0
-  For index = 0 To 3
+  For index = 0 To 5
     If (cyw43_keySet & (1 << index)) <> 0
       For i = 0 To #CYW43_KEY_STRUCT - 1
         PokeB(@cyw43_keybuf[0] + i, 0)
@@ -11010,6 +11371,14 @@ EndProcedure
 
 DataSection
   ;        w    p    a    i    e
+  cyw43_EventMsgsExtName:                ; "event_msgs_ext"
+    Data.b 101,118,101,110,116,95,109,115,103,115,95,101,120,116
+  cyw43_MgmtFrameName:                   ; "mgmt_frame"
+    Data.b 109,103,109,116,95,102,114,97,109,101
+  cyw43_AuthStatusName:                  ; "auth_status"
+    Data.b 97,117,116,104,95,115,116,97,116,117,115
+  cyw43_JoinName:                        ; "join"
+    Data.b 106,111,105,110
   cyw43_WpaIeName:
     Data.b 119, 112,  97, 105, 101
   ;        b    s    s    c    f    g    :    w    s    e    c    _    k    e    y

@@ -77,6 +77,7 @@
 ; radio has been uploaded, started and taken through Cyw43WifiUp.
 Global gWifiLoaded.i = 0
 Global gWifiUp.i     = 0
+Global gWifiUpGeneration.i = 0           ; one more for each radio that came up; a canceled start is none
 ; Explicit, default-off receive-readiness observation session. These baselines
 ; never reset production counters and never participate in receive policy.
 Global gWifiRxReadyArmed.i = 0
@@ -422,6 +423,8 @@ CompilerEndIf
   EndIf
 
   gWifiUp = 1
+  gWifiUpGeneration = gWifiUpGeneration + 1
+  WifiRxReadyArm()                       ; or receiving goes on by asking, as before
   ProcedureReturn 1
 EndProcedure
 
@@ -605,11 +608,14 @@ EndProcedure
 ;  table.
 ;
 ;  PBKDF2 COSTS ABOUT TEN SECONDS PER NETWORK with the MMU off, so the
-;  key is derived only for a network that is actually ON THE AIR, and
-;  2.4 GHz is tried before 5 GHz - on this bench the 5 GHz radio wants
-;  WPA3/SAE and refuses, and there is no reason to spend ten seconds on a
-;  network that will say no. (PMK caching so a second boot skips this is
-;  the next improvement.)
+;  key is derived only for a network that is actually ON THE AIR, and it
+;  is kept in the settings. WPA3-Personal has no such key: the host runs
+;  SAE for every join (Anvil/Net/wifi_sae.pbi), about 0.6 s of work.
+;
+;  5 GHz IS TRIED BEFORE 2.4 GHz where it is heard well enough to be the
+;  faster one (wifi_join_policy.pbi). It was the other way round until
+;  2026-12-24, because the bench's 5 GHz radio wants WPA3 and this driver
+;  could only offer WPA2.
 ; ======================================================================
 
 #WIFI_RSN_IE_LEN    = 22
@@ -797,6 +803,7 @@ Procedure.i wifi_SecuritySetup()
     ProcedureReturn 0
   EndIf
   Cyw43SetJoinExpectation(#CYW43_JOINEXP_NOKEY)
+  gAnvilWifiWpa3 = Cyw43HostAuth()
   gWifiSecDone = 1
   ProcedureReturn 1
 EndProcedure
@@ -835,6 +842,82 @@ EndProcedure
 ; from wifi_TrySlot; it owns only the supplicant/key-install scratch. A failed
 ; transaction must wipe that scratch, while a keyed transaction keeps the
 ; armed session material needed for a later group rekey.
+; ----------------------------------------------------------------------
+;  THE WAY TO A KEY OF THE NETWORK BEING JOINED. wifi_CandidateSee notes the
+;  access point of a row of the scan and what it offers: WPA3-Personal is
+;  taken where it is offered and this radio's firmware leaves it to the host,
+;  otherwise WPA2-Personal. wifi_CandidateSecurity gives the radio what goes
+;  with it: the RSN element of the association request, the four settings and
+;  the one access point the join is for.
+; ----------------------------------------------------------------------
+Global gWifiCandWpa3.i = 0
+Global gWifiCandPsk.i = 1                ; it offers WPA2 as well
+Global gWifiCandChannel.i = 0            ; 0: not seen in a scan, by its name alone
+Global Dim wifi_candBssid.a[6]
+Global Dim wifi_igtkRsc.a[8]
+
+DataSection
+  wifi_rsn3Ie:                           ; AES both ways, SAE, protected management frames required, BIP-CMAC-128
+  Data.a $30, $1A, $01, $00
+  Data.a $00, $0F, $AC, $04
+  Data.a $01, $00, $00, $0F, $AC, $04
+  Data.a $01, $00, $00, $0F, $AC, $08
+  Data.a $CC, $00
+  Data.a $00, $00
+  Data.a $00, $0F, $AC, $06
+EndDataSection
+#WIFI_RSN3_IE_LEN = 28
+
+Procedure.i wifi_Random(dst.i, bytes.i)
+  ProcedureReturn EntropyBytes(dst, bytes, #ENTROPY_SPINS)
+EndProcedure
+Procedure wifi_CandidateSee(row.i)
+  Define i.i, keys.i
+  gWifiCandWpa3 = 0 : gWifiCandPsk = 1 : gWifiCandChannel = 0
+  If row < 0 : ProcedureReturn : EndIf
+  keys = Cyw43ScanKeys(row)
+  For i = 0 To 5 : wifi_candBssid[i] = Cyw43ScanBssidByte(row, i) : Next
+  gWifiCandChannel = Cyw43ScanChannel(row)
+  gWifiCandWpa3 = Bool((keys & #CYW43_KEYS_SAE) <> 0 And Cyw43HostAuth() <> 0)
+  gWifiCandPsk = Bool(keys = 0 Or (keys & #CYW43_KEYS_PSK) <> 0)
+EndProcedure
+Procedure.i wifi_CandidateSecurity(pass.i, passLen.i, ssid.i, ssidLen.i)
+  Define r.i
+  If gWifiCandWpa3 <> 0
+    SaeSetRandom(@wifi_Random)
+    WifiSaeArm(@wifi_ourMac[0], pass, passLen, ssid, ssidLen) : Wpa2SupSetAkm(#WPA2SUP_AKM_SAE)
+    r = Cyw43SetWpaIe(?wifi_rsn3Ie, #WIFI_RSN3_IE_LEN, 2000)
+  Else
+    WifiSaeEnd() : Wpa2SupSetAkm(#WPA2SUP_AKM_PSK)
+    r = Cyw43SetWpaIe(?wifi_rsnIe, #WIFI_RSN_IE_LEN, 2000)
+  EndIf
+  If r = 0 : r = Cyw43SecurityFor(gWifiCandWpa3, 2000) : EndIf
+  If gWifiCandChannel > 0 : Cyw43JoinPin(@wifi_candBssid[0], gWifiCandChannel) : Else : Cyw43JoinPin(0, 0) : EndIf
+  If r <> 0
+    Print("    the radio refused the security settings (driver rc ") : PrintDec(r) : PrintN(").")
+  EndIf
+  ProcedureReturn Bool(r = 0)
+EndProcedure
+; The supplicant for the association just made, with the key that goes with it.
+Procedure.i wifi_SupplicantBegin(pmk.i)
+  Define ie.i = ?wifi_rsnIe, n.i = #WIFI_RSN_IE_LEN
+  If gWifiCandWpa3 <> 0
+    If WifiSaeDone() = 0 : ProcedureReturn 0 : EndIf
+    pmk = SaePmk() : ie = ?wifi_rsn3Ie : n = #WIFI_RSN3_IE_LEN
+  EndIf
+  If wifi_ieLen >= 2 : ie = @wifi_ie[0] : n = wifi_ieLen : EndIf
+  ProcedureReturn Wpa2SupBegin(pmk, @wifi_ourMac[0], @wifi_apMac[0], ie, n)
+EndProcedure
+; The keys of the group: of its data, and with WPA3 of its management frames,
+; when the message brought one. 0, or the first refusal.
+Procedure.i wifi_InstallGroupKeys()
+  Define i.i, r.i
+  r = Cyw43SetWsecKey(Wpa2SupGtkIndex(), Wpa2SupGtk(), Wpa2SupGtkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, 0, Wpa2SupGtkRsc(), 2000)
+  If r <> 0 Or Wpa2SupIgtkLen() = 0 : ProcedureReturn r : EndIf
+  For i = 0 To 5 : wifi_igtkRsc[i] = PeekA(Wpa2SupIgtkIpn() + i) : Next
+  ProcedureReturn Cyw43SetWsecKey(Wpa2SupIgtkIndex(), Wpa2SupIgtk(), Wpa2SupIgtkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, 0, @wifi_igtkRsc[0], 2000)
+EndProcedure
+
 Procedure.i wifi_HandshakeFinish(keyed.i)
   If keyed <> 0
     Wpa2SupSessionArm()
@@ -864,11 +947,7 @@ Procedure.i wifi_Handshake()
     wifi_apMac[n] = 0
   Next
   wifi_ReadAssocIe()
-  If wifi_ieLen >= 2
-    r = Wpa2SupBegin(@wifi_pmk[0], @wifi_ourMac[0], @wifi_apMac[0], @wifi_ie[0], wifi_ieLen)
-  Else
-    r = Wpa2SupBegin(@wifi_pmk[0], @wifi_ourMac[0], @wifi_apMac[0], ?wifi_rsnIe, #WIFI_RSN_IE_LEN)
-  EndIf
+  r = wifi_SupplicantBegin(@wifi_pmk[0])
   If r = 0
     ProcedureReturn wifi_HandshakeFinish(0)
   EndIf
@@ -921,7 +1000,7 @@ Procedure.i wifi_Handshake()
   ; stopped asking for it: now, once, the keys.
   If m3 > 0
     jrc = Cyw43SetWsecKey(0, Wpa2SupTk(), Wpa2SupTkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, Wpa2SupApMac(), 0, 2000)
-    r = Cyw43SetWsecKey(Wpa2SupGtkIndex(), Wpa2SupGtk(), Wpa2SupGtkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, 0, Wpa2SupGtkRsc(), 2000)
+    r = wifi_InstallGroupKeys()
     If jrc = 0 And r = 0
       keyed = 1
     EndIf
@@ -1088,6 +1167,7 @@ Procedure.i wifi_CandidateFinish(result.i)
     wifi_pmkVal[i] = 0
   Next
   Pbkdf2Wipe()
+  WifiSaeEnd()
   ProcedureReturn result
 EndProcedure
 
@@ -1139,6 +1219,23 @@ Procedure.i wifi_TrySlot(slot.i, ssid.i, ssidLen.i, cacheNewPmk.i = 1)
   If pass = 0 Or passLen < 8
     ProcedureReturn wifi_CandidateFinish(0)
   EndIf
+  If gWifiCandWpa3 <> 0
+    ; WPA3 makes its key anew for every join, out of the password itself.
+    Print("  ")
+    wifi_PrintSsid(ssid, ssidLen)
+    PrintN(": WPA3.")
+    AnvilWifiSetAssocStep(@WifiSaeStep)
+    If wifi_CandidateSecurity(pass, passLen, ssid, ssidLen) <> 0
+      If AnvilWifiAssociateCandidate(ssid, ssidLen, 2000, #WIFI_JOIN_SLICE_MS, #WIFI_JOIN_SLICES, @wifi_AssocHandshake, @wifi_AssocProgress, @wifi_AssocEvent) <> 0
+        ProcedureReturn wifi_CandidateFinish(1)
+      EndIf
+      Print("    WPA3 did not finish (step ") : PrintDec(WifiSaeState()) : Print(", reason ") : PrintDec(WifiSaeError()) : PrintN(").")
+    EndIf
+    ; A network that also offers WPA2 is tried that way, but not after an answer
+    ; that shows another password: that would only be refused again.
+    If gWifiCandPsk = 0 Or WifiSaeError() = #WSAE_E_CONFIRM : ProcedureReturn wifi_CandidateFinish(0) : EndIf
+    WifiSaeEnd() : gWifiCandWpa3 = 0
+  EndIf
   fp = wifi_Fp(ssid, ssidLen, pass, passLen)
   key = wifi_PmkKey(slot)
   used = 0
@@ -1171,6 +1268,7 @@ Procedure.i wifi_TrySlot(slot.i, ssid.i, ssidLen.i, cacheNewPmk.i = 1)
     EndIf
     needsStore = 1
   EndIf
+  If wifi_CandidateSecurity(pass, passLen, ssid, ssidLen) = 0 : ProcedureReturn wifi_CandidateFinish(0) : EndIf
   If AnvilWifiAssociateCandidate(ssid, ssidLen, 2000, #WIFI_JOIN_SLICE_MS, #WIFI_JOIN_SLICES, @wifi_AssocHandshake, @wifi_AssocProgress, @wifi_AssocEvent) <> 0
     ; A derived PMK is only an optimization until this candidate has both
     ; pairwise and group keys installed. Persist only after that success.
@@ -1193,10 +1291,11 @@ EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  WifiJoinKnown - bring the radio up, scan, and join the first stored
-;  network that is on the air and whose passphrase keys us. 2.4 GHz
-;  before 5 GHz. Returns 1 if a link is up and keyed.
+;  network that is on the air and whose passphrase keys us, in the order
+;  of the shared policy. Returns 1 if a link is up and keyed.
 ; ----------------------------------------------------------------------
 Procedure.i wifi_JoinCandidate(slot.i, ssid.i, ssidLen.i)
+  wifi_CandidateSee(gAnvilWifiCandidateRow)
   ProcedureReturn wifi_TrySlot(slot, ssid, ssidLen)
 EndProcedure
 
@@ -1212,6 +1311,28 @@ Procedure wifi_FindStoredCandidate(*ssid, ssidLen.i, *slotOut)
     ProcedureReturn
   EndIf
   PokeL(*slotOut, SettingsWifiFindSsid(*ssid))
+EndProcedure
+
+; The network of one slot: its access points in the order of the policy, and by
+; its name alone when the scan does not show it, as a hidden one.
+Global gWifiSelectedSlot.i = 0
+Procedure wifi_FindSelected(*ssid, ssidLen.i, *slotOut)
+  wifi_FindStoredCandidate(*ssid, ssidLen, *slotOut)
+  If *slotOut <> 0
+    If PeekL(*slotOut) <> gWifiSelectedSlot : PokeL(*slotOut, 0) : EndIf
+  EndIf
+EndProcedure
+Procedure.i wifi_SelectedCandidate(slot.i, ssid.i, ssidLen.i)
+  wifi_CandidateSee(gAnvilWifiCandidateRow)
+  ProcedureReturn wifi_TrySlot(slot, ssid, ssidLen, 0)
+EndProcedure
+Procedure.i wifi_JoinSelected(slot.i, ssid.i, ssidLen.i)
+  Define found.i, name.i, n.i
+  gWifiSelectedSlot = slot : gAnvilWifiCandidateRow = -1
+  If AnvilWifiJoinKnownScan(@wifi_FindSelected, @wifi_SelectedCandidate, @wifi_Progress, @found, @name, @n, slot) = 1 : ProcedureReturn 1 : EndIf
+  If gAnvilWifiCandidateRow >= 0 : ProcedureReturn 0 : EndIf
+  wifi_CandidateSee(-1)
+  ProcedureReturn wifi_TrySlot(slot, ssid, ssidLen, 0)
 EndProcedure
 
 Procedure.i WifiJoinKnown(selectedSlot.i = 0)
@@ -1238,7 +1359,7 @@ Procedure.i WifiJoinKnown(selectedSlot.i = 0)
     PrintN("Joining the selected Wi-Fi network...")
     ; Join this SSID directly. A one-time selection can reuse a cached key
     ; but does not write settings when it has to derive a new key.
-    If wifi_TrySlot(selectedSlot, ssid, ssidLen, 0) = 0
+    If wifi_JoinSelected(selectedSlot, ssid, ssidLen) = 0
       PrintN("The selected network could not be joined.")
       ProcedureReturn 0
     EndIf
@@ -1639,7 +1760,7 @@ Procedure wifi_PtkRekeyFinish()
     wifi_RecordEapolFailure(#WIFI_EAPOL_FAIL_REKEY_PTK, jrc, 1)
     ProcedureReturn
   EndIf
-  r = Cyw43SetWsecKey(Wpa2SupGtkIndex(), Wpa2SupGtk(), Wpa2SupGtkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, 0, Wpa2SupGtkRsc(), 2000)
+  r = wifi_InstallGroupKeys()
   If r <> 0
     gWifiEapolErr = gWifiEapolErr + 1
     wifi_RecordEapolFailure(#WIFI_EAPOL_FAIL_REKEY_M4_GTK, r, 1)
@@ -1754,7 +1875,7 @@ Procedure wifi_ServiceEapol(*frame, len.i)
     ; GROUP rekey. Install the new GTK (RX of broadcast), then send group
     ; message 2. The PAIRWISE key is untouched. This is the frame that,
     ; unanswered, was killing the link on the hour.
-    r = Cyw43SetWsecKey(Wpa2SupGtkIndex(), Wpa2SupGtk(), Wpa2SupGtkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, 0, Wpa2SupGtkRsc(), 2000)
+    r = wifi_InstallGroupKeys()
     If r <> 0
       gWifiEapolErr = gWifiEapolErr + 1
       wifi_RecordEapolFailure(#WIFI_EAPOL_FAIL_REKEY_G2_GTK, r, 1)
@@ -3059,8 +3180,10 @@ CompilerEndIf
       ; Publish only after every mandatory stage. Roam/power policy retains the
       ; existing nonfatal meaning and its exact result remains diagnostic.
       gWifiUp = 1
+      gWifiUpGeneration = gWifiUpGeneration + 1
       gWifiRinitPhase = #WIFI_RINIT_IDLE
       gWifiRinitStepGeneration = 0
+      WifiRxReadyArm()                       ; or receiving goes on by asking, as before
       If gWifiRinitAnnounce <> 0
         PrintN("Wi-Fi: radio initialization recovered; association will continue cooperatively.")
       EndIf
@@ -3350,6 +3473,7 @@ EndProcedure
 
 Procedure wifi_RecoverForgetPmk()
   Define i.i
+  WifiSaeEnd()
   Pbkdf2StepWipe()
   For i = 0 To #WPA2_PASS_MAX
     wifi_recPass[i] = 0
@@ -3506,6 +3630,12 @@ Procedure wifi_RecoverJoinFailed()
   If gWifiRecAttempt = 0
     gWifiRecAttempt = 1
     gWifiRecPhase = #WIFI_REC_DISASSOC
+  ElseIf gWifiCandWpa3 <> 0 And gWifiCandPsk <> 0 And WifiSaeError() <> #WSAE_E_CONFIRM
+    ; It offers WPA2 as well: the same access point once more, that way.
+    WifiSaeEnd()
+    gWifiCandWpa3 = 0
+    gWifiRecAttempt = 0
+    gWifiRecPhase = #WIFI_REC_PMK
   Else
     wifi_RecoverNextCandidate()
   EndIf
@@ -3773,6 +3903,7 @@ Procedure WifiRecoveryTick()
         wifi_RecoverFail()
       ElseIf gWifiRecSecItem >= 5
         Cyw43SetJoinExpectation(#CYW43_JOINEXP_NOKEY)
+        gAnvilWifiWpa3 = Cyw43HostAuth()
         gWifiSecDone = 1
         gWifiRecPhase = #WIFI_REC_SCAN_START
       EndIf
@@ -3791,7 +3922,7 @@ Procedure WifiRecoveryTick()
       If r = #CYW43_SCAN_DONE
         gWifiRecFound = Cyw43ScanCount()
         gWifiRecPreferredSlot = wifi_PreferredSlot()
-        gWifiRecPass = 2 * Bool(gWifiRecPreferredSlot = 0)
+        gWifiRecPass = #ANVIL_WIFI_OTHERS * Bool(gWifiRecPreferredSlot = 0)
         gWifiRecScan = 0
         gWifiRecPhase = #WIFI_REC_SCAN_SELECT
       ElseIf r = #CYW43_SCAN_FAILED Or gWifiRecSlices >= (#WIFI_SCAN_BUDGET_MS / #WIFI_SCAN_SLICE_MS)
@@ -3800,7 +3931,7 @@ Procedure WifiRecoveryTick()
 
     Case #WIFI_REC_SCAN_SELECT
       If gWifiRecScan >= gWifiRecFound
-        If gWifiRecPass < 3
+        If gWifiRecPass < #ANVIL_WIFI_PASSES - 1
           gWifiRecPass = gWifiRecPass + 1
           gWifiRecScan = 0
         Else
@@ -3811,7 +3942,7 @@ Procedure WifiRecoveryTick()
       i = gWifiRecScan
       gWifiRecScan = gWifiRecScan + 1
       slot = SettingsWifiFindSsid(Cyw43ScanSsid(i))
-      If AnvilWifiCandidateInPass(slot, Cyw43ScanChannel(i), gWifiRecPreferredSlot, gWifiRecPass) = 0
+      If AnvilWifiCandidateInPass(slot, Cyw43ScanChannel(i), gWifiRecPreferredSlot, gWifiRecPass, Cyw43ScanRssi(i)) = 0 Or AnvilWifiCanKey(Cyw43ScanKeys(i)) = 0
         ProcedureReturn
       EndIf
       n = Cyw43ScanSsidLen(i)
@@ -3825,6 +3956,7 @@ Procedure WifiRecoveryTick()
       wifi_recSsid[n] = 0
       gWifiRecSsidLen = n
       gWifiRecSlot = slot
+      wifi_CandidateSee(i)
       gWifiRecAttempt = 0
       gWifiRecPhase = #WIFI_REC_PMK
 
@@ -3850,6 +3982,10 @@ Procedure WifiRecoveryTick()
       gWifiRecPmkCached = 0
       gWifiRecFreshFallback = 0
       gWifiRecPmkNeedsStore = 0
+      If gWifiCandWpa3 <> 0
+        gWifiRecPhase = #WIFI_REC_DISASSOC
+        ProcedureReturn
+      EndIf
       key = wifi_PmkKey(gWifiRecSlot)
       cached = SettingsGet(key)
       If cached <> 0 And SettingsLength(key) >= 72
@@ -3903,7 +4039,9 @@ Procedure WifiRecoveryTick()
       ; Snapshot immediately before the request: JoinStart clears queued
       ; events, while the cumulative overflow count deliberately survives.
       gWifiRecEventDropBase = Cyw43EventsDropped()
-      If Cyw43JoinStart(@wifi_recSsid[0], gWifiRecSsidLen, 2000) <> 0
+      If wifi_CandidateSecurity(@wifi_recPass[0], gWifiRecPassLen, @wifi_recSsid[0], gWifiRecSsidLen) = 0
+        wifi_RecoverJoinFailed()
+      ElseIf Cyw43JoinStart(@wifi_recSsid[0], gWifiRecSsidLen, 2000) <> 0
         wifi_RecoverJoinFailed()
       Else
         gWifiRecSlices = 0
@@ -3912,6 +4050,7 @@ Procedure WifiRecoveryTick()
 
     Case #WIFI_REC_JOIN_POLL
       r = Cyw43JoinPoll(#WIFI_JOIN_SLICE_MS)
+      If r = #CYW43_JOIN_RUNNING : WifiSaeStep() : EndIf
       gWifiRecSlices = gWifiRecSlices + 1
       ; The poll itself may have received the overflowing burst. Do not act on
       ; its verdict until the same-attempt cumulative counter is rechecked.
@@ -3954,11 +4093,7 @@ Procedure WifiRecoveryTick()
       For i = 0 To 5
         wifi_apMac[i] = 0
       Next
-      If wifi_ieLen >= 2
-        r = Wpa2SupBegin(@wifi_recPmk[0], @wifi_ourMac[0], @wifi_apMac[0], @wifi_ie[0], wifi_ieLen)
-      Else
-        r = Wpa2SupBegin(@wifi_recPmk[0], @wifi_ourMac[0], @wifi_apMac[0], ?wifi_rsnIe, #WIFI_RSN_IE_LEN)
-      EndIf
+      r = wifi_SupplicantBegin(@wifi_recPmk[0])
       If r = 0
         wifi_RecoverHandshakeFailed()
       Else
@@ -4032,11 +4167,12 @@ Procedure WifiRecoveryTick()
       EndIf
 
     Case #WIFI_REC_GTK_INSTALL
-      r = Cyw43SetWsecKey(Wpa2SupGtkIndex(), Wpa2SupGtk(), Wpa2SupGtkLen(), #CYW43_CRYPTO_ALGO_AES_CCM, 0, Wpa2SupGtkRsc(), 2000)
+      r = wifi_InstallGroupKeys()
       If r <> 0
         wifi_RecoverHandshakeFailed()
       Else
         Wpa2SupSessionArm()
+        WifiSaeEnd()
         Cyw43KeyWipe()
         AesWipe()
         KwWipe()
@@ -4572,7 +4708,7 @@ EndProcedure
 
 Procedure.i WifiRxReadyArm()
   If gWifiRxReadyArmed <> 0
-    ProcedureReturn Bool(gWifiRxReadyArmed = 1 And gWifiRxReadyGeneration = gWifiRinitGeneration And Cyw43RxIrqRestorePending() = 0)
+    ProcedureReturn Bool(gWifiRxReadyArmed = 1 And gWifiRxReadyGeneration = gWifiUpGeneration And Cyw43RxIrqRestorePending() = 0)
   EndIf
   If gWifiUp = 0 Or gWifiRinitStepGeneration <> 0 Or Cyw43RxIrqRestorePending() <> 0
     ProcedureReturn 0
@@ -4583,7 +4719,7 @@ Procedure.i WifiRxReadyArm()
   ; Own the callback/generation conservatively before ARM. Failure may retain
   ; an exact old-generation snapshot which only disable may release.
   gWifiRxReadyArmed = 2
-  gWifiRxReadyGeneration = gWifiRinitGeneration
+  gWifiRxReadyGeneration = gWifiUpGeneration
   gWifiRxReadyMs = millis()
   gWifiRxReadyRaw = Cyw43RxIrqRawReady()
   gWifiRxReadyFrames = Cyw43RxIrqFrameIndications()
@@ -4637,7 +4773,7 @@ Procedure.i WifiRxReadyGeneration()
   ProcedureReturn gWifiRxReadyGeneration
 EndProcedure
 Procedure.i WifiRxReadyGenerationValid()
-  ProcedureReturn Bool(gWifiRxReadyArmed = 1 And gWifiRxReadyGeneration = gWifiRinitGeneration)
+  ProcedureReturn Bool(gWifiRxReadyArmed = 1 And gWifiRxReadyGeneration = gWifiUpGeneration)
 EndProcedure
 Procedure.i WifiRxReadyElapsed()
   ProcedureReturn (millis() - gWifiRxReadyMs) & $FFFFFFFF

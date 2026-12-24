@@ -1,0 +1,18 @@
+round trip: 2.33 ms at best, 2.79 in the middle, 5.88 at worst; 0 of 100 lost
+to the board, every waiting datagram taken after one service call:
+  offered   1.0 MB/s:   1.00 MB/s arrived,   0.0 % lost; a service call takes   47.5 us, at most 1076
+  offered   2.0 MB/s:   2.00 MB/s arrived,   0.0 % lost; a service call takes   51.9 us, at most 1775
+  offered   3.0 MB/s:   3.00 MB/s arrived,   0.0 % lost; a service call takes   56.3 us, at most 2215
+  offered   4.0 MB/s:   3.99 MB/s arrived,   0.0 % lost; a service call takes   62.5 us, at most 2375
+  offered   6.0 MB/s:   5.10 MB/s arrived,   0.0 % lost; a service call takes   71.9 us, at most 2977
+  offered   8.0 MB/s:   5.18 MB/s arrived,   0.0 % lost; a service call takes   83.6 us, at most 2375
+  offered  12.0 MB/s:   5.67 MB/s arrived,   0.0 % lost; a service call takes  103.4 us, at most 2698
+to the board, the service called before every datagram:
+  offered   1.0 MB/s:   1.00 MB/s arrived,   0.0 % lost; a service call takes   47.4 us, at most 1546
+  offered   2.0 MB/s:   2.00 MB/s arrived,   0.0 % lost; a service call takes   51.9 us, at most 2209
+  offered   3.0 MB/s:   2.99 MB/s arrived,   0.0 % lost; a service call takes   56.4 us, at most 2374
+  offered   4.0 MB/s:   3.99 MB/s arrived,   0.0 % lost; a service call takes   62.4 us, at most 2375
+  offered   6.0 MB/s:   5.35 MB/s arrived,   0.0 % lost; a service call takes   71.3 us, at most 3668
+  offered   8.0 MB/s:   5.38 MB/s arrived,   0.0 % lost; a service call takes   82.7 us, at most 3821
+  offered  12.0 MB/s:   5.45 MB/s arrived,   0.0 % lost; a service call takes  101.6 us, at most 2375
+from the board: 2.15 MB/s, 0.0 % lost; 571 us and 8.4 service calls for each, a call takes 51.0 us

@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 589        ; pmf:build
+#ANVIL_BUILD = 590        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261224   ; pmf:builddate
-#ANVIL_BUILD_TIME = 054645     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 135015     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1620,6 +1620,10 @@ XIncludeFile "RaspberryPi4/Lib/entropy.pi4"
 XIncludeFile "RaspberryPi4/Lib/drbg.pi4"
 XIncludeFile "Anvil/Crypto/drbg_service.pbi"
 XIncludeFile "Anvil/Net/wpa2sup.pbi"
+XIncludeFile "RaspberryPi4/Lib/bignum.pi4"
+XIncludeFile "RaspberryPi4/Lib/ec256.pi4"
+XIncludeFile "Anvil/Crypto/sae.pbi"
+XIncludeFile "Anvil/Net/wifi_sae.pbi"
 XIncludeFile "RaspberryPi4/Lib/wifi.pi4"
 XIncludeFile "RaspberryPi4/Board/wifi_maintenance_service.pi4"
 XIncludeFile "RaspberryPi4/Board/wifi_control_service.pi4"

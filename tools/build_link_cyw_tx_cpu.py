@@ -5,7 +5,7 @@ from pmf_compiler import resolve_compiler
 
 def build(compiler,out):
  root=Path(__file__).resolve().parents[1];out.mkdir(parents=True,exist_ok=False)
- names=['Anvil/Network/link_tx_queue.pbi','Anvil/Network/link_cyw_tx.pbi','Anvil/Network/link.pbi','RaspberryPi4/Lib/mmu.pi4','Anvil/Net/cyw43.pbi']
+ names=['Anvil/Network/link_tx_queue.pbi','Anvil/Network/link_cyw_tx.pbi','Anvil/Network/link.pbi','RaspberryPi4/Lib/mmu.pi4','Anvil/Net/cyw43.pbi','Anvil/Network/byte_move.pbi']
  link=(root/names[2]).read_text()
  def proc(n):return re.search(r'^Procedure(?:\.i)? '+n+r'\([^\n]*\n.*?^EndProcedure',link,re.M|re.S).group()
  s='XIncludeFile "RaspberryPi4/Lib/mmu.pi4"\nXIncludeFile "Anvil/Network/link_tx_queue.pbi"\n'+r'''
@@ -45,6 +45,7 @@ Procedure.i Cyw43TrySend(bytes.i)
  tries=tries+1 : wireBytes=bytes
  For i=0 To 1513 : wireFrame[i]=0 : Next
  For i=0 To bytes-1 : wireFrame[i]=stageFrame[i] : Next
+ If fakeResult=0 : fakeCredit=fakeCredit-1 : EndIf
  ProcedureReturn fakeResult
 EndProcedure
 Procedure.i LinkTxMaxOn(kind.i)
@@ -70,7 +71,7 @@ Procedure Save(index.i,rc.i)
  For i=0 To 1513 : PokeA(p+80+i,wireFrame[i]) : Next
 EndProcedure
 Procedure.i Main()
- Define i.i,rc.i,receipt.i,oldReceipt.i
+ Define i.i,k.i,rc.i,receipt.i,oldReceipt.i
  For i=0 To 131071 : PokeA($E1C00000+i,0) : Next
  PokeI($E1C00000,$43595131)
  MmuClearNc() : rc=MmuBuildTables($4F80000) : If rc<>0 : ProcedureReturn 2 : EndIf
@@ -81,29 +82,25 @@ Procedure.i Main()
  ('queue without credit','Fill(3) : rc=LinkSendFrame(2,@inputFrame[0],1514)',[1,1,0,0,1,0,0,0,0],0),
  ('caller reused input','Fill(9) : LinkTxProgress(2) : rc=0',[0,1,0,0,2,0,0,0,0],0),
  ('credit arrives','fakeCredit=1 : LinkTxProgress(2) : rc=0',[0,0,1,0,2,0,1,0,1514],3),
- ('fast direct retirement','rc=LinkSendFrame(2,@inputFrame[0],64)',[1,0,2,0,2,0,2,0,64],9),
+ ('fast direct retirement','fakeCredit=1 : rc=LinkSendFrame(2,@inputFrame[0],64)',[1,0,2,0,2,0,2,0,64],9),
  ('fill first','fakeCredit=0 : Fill(11) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,2,0,3,0,2,0,64],9),
- ('fill second','Fill(12) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,2,2,0,3,0,2,0,64],9),
- ('fill third','Fill(13) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,3,2,0,3,0,2,0,64],9),
- ('fill fourth','Fill(14) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,4,2,0,3,0,2,0,64],9),
- ('full is refused','Fill(99) : rc=LinkSendFrame(2,@inputFrame[0],60)',[0,4,2,0,4,0,2,0,64],9),
- ('fifo one','fakeCredit=1 : LinkTxProgress(2) : rc=0',[0,3,3,0,4,0,3,0,60],11),
- ('fifo two','LinkTxProgress(2) : rc=0',[0,2,4,0,4,0,4,0,60],12),
- ('fifo three','LinkTxProgress(2) : rc=0',[0,1,5,0,4,0,5,0,60],13),
- ('fifo four','LinkTxProgress(2) : rc=0',[0,0,6,0,4,0,6,0,60],14),
- ('old address pending','fakeCredit=0 : Fill(20) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,6,0,5,0,6,0,60],14),
- ('address invalidates','fakeAddress=2 : LinkTxProgress(2) : rc=0',[0,0,6,1,5,1,6,0,60],14),
- ('old radio pending','rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,6,1,6,1,6,0,60],14),
- ('radio invalidates','fakeRadio=2 : LinkTxProgress(2) : rc=0',[0,0,6,2,6,2,6,0,60],14),
- ('down pending','rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,6,2,7,2,6,0,60],14),
- ('down invalidates','fakeReady=0 : LinkTxProgress(2) : rc=0',[0,0,6,3,7,3,6,0,60],14),
- ('down refuses','rc=LinkSendFrame(2,@inputFrame[0],60)',[0,0,6,3,7,3,6,0,60],14),
- ('wrapping clock enqueue','fakeReady=1 : fakeTime=$FFFFFFF0 : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,6,3,8,3,6,0,60],14),
- ('still within deadline','fakeTime=40 : LinkTxProgress(2) : rc=0',[0,1,6,3,9,3,6,0,60],14),
- ('expired without send','fakeTime=90 : LinkTxProgress(2) : rc=0',[0,0,6,4,9,4,6,0,60],14),
- ('other backend fallback','rc=LinkSendFrame(1,@inputFrame[0],60)',[1,0,6,4,9,4,6,1,60],14),
- ('terminal bus error','fakeCredit=1 : fakeResult=-4 : Fill(33) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,0,6,5,9,5,7,1,60],33),
- ('no replay','LinkTxProgress(2) : rc=0',[0,0,6,5,9,5,7,1,60],33)]
+ ('fill the rest','For k=12 To 42 : Fill(k) : rc=LinkSendFrame(2,@inputFrame[0],60) : Next',[1,32,2,0,3,0,2,0,64],9),
+ ('full is refused','Fill(99) : rc=LinkSendFrame(2,@inputFrame[0],60)',[0,32,2,0,4,0,2,0,64],9),
+ ('as many as there is credit for','fakeCredit=3 : LinkTxProgress(2) : rc=0',[0,29,5,0,5,0,5,0,60],13),
+ ('the rest in one call','fakeCredit=100 : LinkTxProgress(2) : rc=0',[0,0,34,0,5,0,34,0,60],42),
+ ('old address pending','fakeCredit=0 : Fill(20) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,34,0,6,0,34,0,60],42),
+ ('address invalidates','fakeAddress=2 : LinkTxProgress(2) : rc=0',[0,0,34,1,6,1,34,0,60],42),
+ ('old radio pending','rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,34,1,7,1,34,0,60],42),
+ ('radio invalidates','fakeRadio=2 : LinkTxProgress(2) : rc=0',[0,0,34,2,7,2,34,0,60],42),
+ ('down pending','rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,34,2,8,2,34,0,60],42),
+ ('down invalidates','fakeReady=0 : LinkTxProgress(2) : rc=0',[0,0,34,3,8,3,34,0,60],42),
+ ('down refuses','rc=LinkSendFrame(2,@inputFrame[0],60)',[0,0,34,3,8,3,34,0,60],42),
+ ('wrapping clock enqueue','fakeReady=1 : fakeTime=$FFFFFFF0 : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,1,34,3,9,3,34,0,60],42),
+ ('still within deadline','fakeTime=40 : LinkTxProgress(2) : rc=0',[0,1,34,3,10,3,34,0,60],42),
+ ('expired without send','fakeTime=90 : LinkTxProgress(2) : rc=0',[0,0,34,4,10,4,34,0,60],42),
+ ('other backend fallback','rc=LinkSendFrame(1,@inputFrame[0],60)',[1,0,34,4,10,4,34,1,60],42),
+ ('terminal bus error','fakeCredit=1 : fakeResult=-4 : Fill(33) : rc=LinkSendFrame(2,@inputFrame[0],60)',[1,0,34,5,10,5,35,1,60],33),
+ ('no replay','LinkTxProgress(2) : rc=0',[0,0,34,5,10,5,35,1,60],33)]
  for k,(_,code,_,_) in enumerate(steps):s+=code+f'\n Save({k},rc)\n'
  receipt_cases=['fakeReady=1 : fakeRadio=fakeRadio+1 : fakeCredit=0 : fakeTime=0 : receipt=LinkSendTracked(2,@inputFrame[0],60) : rc=LinkTxReceipt(2,receipt)', 'rc=0 : If receipt>0 : rc=1 : EndIf', 'rc=LinkTxReceipt(1,receipt)', 'rc=LinkTxReceipt(2,receipt+1)', 'fakeCredit=1 : fakeResult=0 : LinkTxProgress(2) : rc=LinkTxReceipt(2,receipt)', 'fakeCredit=0 : oldReceipt=receipt : receipt=LinkSendTracked(2,@inputFrame[0],60) : rc=LinkTxReceipt(2,receipt)', 'rc=LinkTxReceipt(2,oldReceipt)', 'fakeCredit=1 : fakeResult=-4 : LinkTxProgress(2) : rc=LinkTxReceipt(2,receipt)', 'fakeRadio=fakeRadio+1 : rc=LinkTxReceipt(2,oldReceipt)', 'fakeResult=0 : receipt=LinkSendTracked(2,@inputFrame[0],60) : rc=LinkTxReceipt(2,receipt)', 'fakeReady=0 : rc=LinkTxReceipt(2,receipt)', 'rc=LinkSendTracked(1,@inputFrame[0],60)', 'rc=LinkTxReceipt(2,0)']
  for k,code in enumerate(receipt_cases):s+=code+f"\n PokeI($E1C10000+{k}*8,rc)\n"

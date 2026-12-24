@@ -9,17 +9,19 @@
 ; retried by reporting 0. Only a no-attempt/would-block result may use 0.
 ; The consumer must finish its buffer access before Finish or Init: DMA that
 ; retains this pointer needs a separate completion owner, not this interface.
-; A pump attempts at most one head per call and never waits for credit here.
+; A pump may finish one head after another in a call; it never waits here.
 ; A receipt is (generation,ticket). NextTicket predicts the next accepted Submit
 ; under the serialized-caller contract; a refused Submit issues no receipt.
 ; Result returns 0 pending, 1 completed, -1 failed, -2 stale/unknown/expired.
-; Four retired results are retained independently of the four pending slots.
+; The last #LINK_TXQ_RESULTS retired results are kept apart from the pending slots.
 ; Poll promptly: expiration is never completion and must not trigger replay.
 ; Init invalidates old receipts, even if the new generation reuses a ticket.
+XIncludeFile "Anvil/Network/byte_move.pbi"
 #LINK_TXQ_MAGIC = $54585132
-#LINK_TXQ_SLOTS = 4
+#LINK_TXQ_SLOTS = 32
+#LINK_TXQ_RESULTS = 64
 #LINK_TXQ_FRAME_MAX = 1514
-#LINK_TXQ_HEADER = 144
+#LINK_TXQ_HEADER = 80 + #LINK_TXQ_RESULTS * 16
 #LINK_TXQ_STRIDE = 1536
 #LINK_TXQ_BYTES = #LINK_TXQ_HEADER + #LINK_TXQ_SLOTS * #LINK_TXQ_STRIDE
 
@@ -37,7 +39,7 @@ Procedure.i LinkTxQueueInit(q.i, generation.i)
   If generation<=PeekI(q+8) : ProcedureReturn -1 : EndIf
   dropped=PeekI(q+24)
  EndIf
- For i=0 To #LINK_TXQ_BYTES-1 : PokeA(q+i,0) : Next
+ NetZero(q,#LINK_TXQ_BYTES)
  PokeI(q,#LINK_TXQ_MAGIC) : PokeI(q+8,generation) : PokeI(q+32,1)
  ProcedureReturn dropped
 EndProcedure
@@ -61,7 +63,7 @@ Procedure.i LinkTxQueueSubmit(q.i, generation.i, frame.i, bytes.i)
  If ticket<=0 Or ticket=$7FFFFFFF : ProcedureReturn -1 : EndIf
  slot=(PeekI(q+16)+n) % #LINK_TXQ_SLOTS
  p=q+#LINK_TXQ_HEADER+slot*#LINK_TXQ_STRIDE
- For i=0 To bytes-1 : PokeA(p+16+i,PeekA(frame+i)) : Next
+ NetMove(p+16,frame,bytes)
  PokeI(p,bytes) : PokeI(p+8,ticket)
  PokeI(q+32,ticket+1) : PokeI(q+24,n+1) : PokeI(q+40,PeekI(q+40)+1)
  ProcedureReturn 1
@@ -95,11 +97,11 @@ Procedure.i LinkTxQueueFinish(q.i, generation.i, ticket.i, result.i)
  If result=0 : ProcedureReturn 0 : EndIf
  ; Keep the exact retired ticket and normalized outcome; never infer a packet
  ; result from aggregate counters or another packet's completion.
- receipt=q+80+((PeekI(q+48)+PeekI(q+56)) % #LINK_TXQ_SLOTS)*16
+ receipt=q+80+((PeekI(q+48)+PeekI(q+56)) % #LINK_TXQ_RESULTS)*16
  PokeI(receipt,ticket)
  If result=1 : PokeI(receipt+8,1) : Else : PokeI(receipt+8,-1) : EndIf
  ; Retired bytes cannot leak into a later shorter frame or survive reset.
- For i=0 To #LINK_TXQ_STRIDE-1 : PokeA(p-16+i,0) : Next
+ NetZero(p-16,16+PeekI(p-16))
  PokeI(q+16,(PeekI(q+16)+1) % #LINK_TXQ_SLOTS)
  PokeI(q+24,PeekI(q+24)-1)
  If result=1
@@ -127,7 +129,7 @@ Procedure.i LinkTxQueueResult(q.i,generation.i,ticket.i)
   p=q+#LINK_TXQ_HEADER+slot*#LINK_TXQ_STRIDE
   If PeekI(p+8)=ticket : ProcedureReturn 0 : EndIf
  Next
- For i=0 To #LINK_TXQ_SLOTS-1
+ For i=0 To #LINK_TXQ_RESULTS-1
   p=q+80+i*16
   If PeekI(p)=ticket : ProcedureReturn PeekI(p+8) : EndIf
  Next

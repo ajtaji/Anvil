@@ -1,0 +1,11 @@
+On the board, build 590 underneath; built by tools/build_*_cpu.py and judged by their checks:
+PASS byte_move {'passed': 13864, 'scope': 'caches on, and with the MMU off'}
+PASS link_tx_queue {'passed': True, 'cases': 151, 'scope': 'owned FIFO state, exact copied frames, backpressure, stale completions and generation reset; no live driver integration'}
+PASS link_cyw_tx {'passed': True, 'cases': 35, 'scope': 'shared hook routing and CYW queue lifecycle with controlled bus outcomes'}
+PASS link_dma_tx {'passed': True, 'cases': 44, 'scope': 'physical CPU, controlled driver completion; no Ethernet wire claim'}
+PASS udp_service {'passed': 137}
+PASS sae {'passed': 238, 'begin_us': 407397, 'keys_us': 166896}
+PASS wpa_exchange {'passed': 139}
+PASS join_policy: every order right
+PASS tcp_socket {'passed': True, 'suites': 2}
+PASS cyw43_send {'passed': True, 'cases': 17, 'scope': 'send policy with controlled credit and bus outcomes; no SDIO hardware claim'}

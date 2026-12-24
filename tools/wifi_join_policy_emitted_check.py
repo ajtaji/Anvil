@@ -38,9 +38,7 @@ def main() -> int:
     include = 'XIncludeFile "Anvil/Net/wifi_join_policy.pbi"'
     if fixture.count(include) != 1:
         raise SystemExit("scan fixture include missing or duplicated")
-    constants = "\n".join(line for line in raw.splitlines()
-                            if line.startswith("#ANVIL_WIFI_SCAN_"))
-    fixture = fixture.replace(include, constants + "\n" + match.group(0), 1)
+    fixture = fixture.replace(include, raw, 1)
     fixture = fixture.replace("; @@SCAN_CONSTANTS@@", "", 1)
 
     with tempfile.TemporaryDirectory(prefix="anvil-wifi-scan-") as name:

@@ -23,24 +23,29 @@ for case in BASE_CASES:
  if op in ('submit','finish','init'):
   CASES.append(('result',which,gen,1,0))
   CASES.append(('result',which,gen,2,0))
+# Filled to the last place, refused, and filled again across the end of the ring.
+CASES += [('submit',0,2,60+k,k) for k in range(33)]
+CASES += [('finish',0,2,2+k,1 if k%3 else -4) for k in range(3)]
+CASES += [('submit',0,2,200+k,k) for k in range(4)]+[('result',0,2,k,0) for k in (1,2,3,4,5,35,36,37,38)]
 CASES += [('result',0,2,0,0),('result',0,2,999,0),('result',0,1,1,0),
           ('next',0,2,0,0),('next',0,1,0,0)]
 
 def build(compiler,out):
  root=Path(__file__).resolve().parents[1];out.mkdir(parents=True,exist_ok=False)
- names=['Anvil/Network/link_tx_queue.pbi','RaspberryPi4/Lib/mmu.pi4']
+ names=['Anvil/Network/link_tx_queue.pbi','Anvil/Network/byte_move.pbi','RaspberryPi4/Lib/mmu.pi4']
  s='XIncludeFile "RaspberryPi4/Lib/mmu.pi4"\nXIncludeFile "Anvil/Network/link_tx_queue.pbi"\n'+r'''
 Global Dim queueA.a[#LINK_TXQ_BYTES]
 Global Dim queueB.a[#LINK_TXQ_BYTES]
 Global Dim inputFrame.a[1515]
 Procedure SaveQueue(index.i,rc.i,q.i,generation.i)
- Define i.i,p.i
- p=$E1C00100+index*6400
+ Define i.i,p.i,h.i=$1234567
+ p=$E1C00100+index*1280
  PokeI(p,rc)
  PokeI(p+8,LinkTxQueueCount(q,generation))
  PokeI(p+16,LinkTxQueueLength(q,generation))
  PokeI(p+24,LinkTxQueueTicket(q,generation))
- For i=0 To #LINK_TXQ_BYTES-1 : PokeA(p+32+i,PeekA(q+i)) : Next
+ For i=0 To #LINK_TXQ_BYTES/8-1 : h=(h ! PeekI(q+i*8))*$100000001B3 : Next : PokeI(p+32,h)
+ For i=0 To #LINK_TXQ_HEADER-1 : PokeA(p+40+i,PeekA(q+i)) : Next
 EndProcedure
 Procedure.i Main()
  Define i.i,rc.i,q.i

@@ -1591,6 +1591,19 @@
       "Anvil/Graphics/Vulkan/vk_core_1_3.pbi": {
         "khronos-vulkan": "consulted"
       },
+      "Anvil/Crypto/cmac.pbi": {
+        "ietf-rfc": "protocol-facts",
+        "vendor-spec": "protocol-facts"
+      },
+      "Anvil/Crypto/kdf80211.pbi": {
+        "vendor-spec": "protocol-facts"
+      },
+      "Anvil/Crypto/sae.pbi": {
+        "vendor-spec": "protocol-facts"
+      },
+      "Anvil/Net/wifi_sae.pbi": {
+        "vendor-spec": "protocol-facts"
+      },
       "Anvil/Graphics/Vulkan/vk_extensions.pbi": {
         "khronos-vulkan": "consulted"
       },

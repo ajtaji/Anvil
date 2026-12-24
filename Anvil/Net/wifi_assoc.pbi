@@ -15,6 +15,10 @@
 ; The handshake callback writes 1/0 to its aligned output slot. This avoids
 ; treating an untyped indirect-call return as a pointer in compiler frontends.
 ; Event callback receives (event, attemptIndex); progress callback is optional.
+; Called after each look at a running join, for a board whose host authenticates.
+Global *gAnvilWifiAssocStep = 0
+Procedure AnvilWifiSetAssocStep(*fn) : *gAnvilWifiAssocStep = *fn : EndProcedure
+
 Procedure.i AnvilWifiAssociateCandidate(*ssid, ssidLen.i, timeoutMs.i, sliceMs.i, maxSlices.i, *handshakeFn, *progressFn, *eventFn)
   Define attempt.i
   Define result.i
@@ -40,6 +44,7 @@ Procedure.i AnvilWifiAssociateCandidate(*ssid, ssidLen.i, timeoutMs.i, sliceMs.i
     verdict = #CYW43_JOIN_RUNNING
     While verdict = #CYW43_JOIN_RUNNING And slices < maxSlices
       verdict = Cyw43JoinPoll(sliceMs)
+      If *gAnvilWifiAssocStep <> 0 And verdict = #CYW43_JOIN_RUNNING : gAnvilWifiAssocStep() : EndIf
       slices = slices + 1
       If progressFn <> 0 : progressFn() : EndIf
     Wend

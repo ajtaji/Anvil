@@ -1149,6 +1149,11 @@ all are `original` and are not listed; `--list-original` enumerates them.
 | `Anvil/Net/wpa2sup.pbi` | protocol-facts | ietf-rfc | IETF specification | cite the document; no notice obligation |
 | `Anvil/Net/wpa2sup.pbi` | hardware-facts | linux-v6.12 | GPL-2.0 (per file) | cite the document; no notice obligation |
 | `Anvil/Net/wpa2sup.pbi` | hardware-facts | vendor-spec | vendor/standards document | cite the document; no notice obligation |
+| `Anvil/Crypto/cmac.pbi` | protocol-facts | ietf-rfc | IETF specification | cite the document; no notice obligation |
+| `Anvil/Crypto/cmac.pbi` | protocol-facts | vendor-spec | vendor/standards document | cite the document; no notice obligation |
+| `Anvil/Crypto/kdf80211.pbi` | protocol-facts | vendor-spec | vendor/standards document | cite the document; no notice obligation |
+| `Anvil/Crypto/sae.pbi` | protocol-facts | vendor-spec | vendor/standards document | cite the document; no notice obligation |
+| `Anvil/Net/wifi_sae.pbi` | protocol-facts | vendor-spec | vendor/standards document | cite the document; no notice obligation |
 | `Anvil/Crypto/x25519.pbi` | consulted | bearssl | MIT | cite the source; no notice obligation; `licenses/BearSSL-LICENSE.txt` retained as an acknowledgment |
 | `Anvil/Crypto/x25519.pbi` | protocol-facts | ietf-rfc | IETF specification | cite the document; no notice obligation |
 | `Anvil/Crypto/x509.pbi` | consulted | bearssl | MIT | cite the source; no notice obligation; `licenses/BearSSL-LICENSE.txt` retained as an acknowledgment |

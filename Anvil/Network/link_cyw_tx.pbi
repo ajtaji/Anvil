@@ -2,6 +2,7 @@
 ; CYW43 driver and the board's HwLink backend first. Used by Pi 3 and Pi 4/5.
 ; Only transmit credit waiting is removed: the SDIO bus operation still runs
 ; synchronously. This service never receives frames or dispatches NetInput.
+; Everything that waits goes out in one call, as far as the radio gives credit.
 ; Console byte-stream output keeps its existing synchronous drain contract.
 #LINK_CYW_TX_DEADLINE_MS = 100
 Global Dim linkCywTxQueue.a[#LINK_TXQ_BYTES]
@@ -27,32 +28,31 @@ Procedure.i linkCywTxRefresh()
 EndProcedure
 
 Procedure LinkCywTxProgress(kind.i)
- Define frame.i,bytes.i,ticket.i,rc.i,dst.i,i.i,age.i
+ Define frame.i,bytes.i,ticket.i,rc.i,dst.i,age.i,left.i
  If kind<>#HW_LINK_WIFI Or linkCywTxBusy<>0 : ProcedureReturn : EndIf
  linkCywTxBusy=1
  If linkCywTxRefresh()=0 : linkCywTxBusy=0 : ProcedureReturn : EndIf
- frame=LinkTxQueuePeek(@linkCywTxQueue[0],linkCywTxEpoch)
- If frame=0 : linkCywTxBusy=0 : ProcedureReturn : EndIf
- bytes=LinkTxQueueLength(@linkCywTxQueue[0],linkCywTxEpoch)
- ticket=LinkTxQueueTicket(@linkCywTxQueue[0],linkCywTxEpoch)
- age=(millis()-linkCywTxAt[(ticket-1) % #LINK_TXQ_SLOTS]) & $FFFFFFFF
- rc=#CYW43_IO_TIMEOUT
- If age<#LINK_CYW_TX_DEADLINE_MS
-  ; A missing credit does not touch the shared TX buffer, even its payload.
-  rc=#CYW43_IO_AGAIN
-  If Cyw43CanSend()<>0
-   dst=Cyw43DataPtr()
-   If dst<>0
-    For i=0 To bytes-1 : PokeA(dst+i,PeekA(frame+i)) : Next
-    rc=Cyw43TrySend(bytes)
-   Else
-    rc=#CYW43_IO_BADFRAME
+ left=LinkTxQueueCount(@linkCywTxQueue[0],linkCywTxEpoch)
+ While left>0
+  left=left-1
+  frame=LinkTxQueuePeek(@linkCywTxQueue[0],linkCywTxEpoch) : If frame=0 : Break : EndIf
+  bytes=LinkTxQueueLength(@linkCywTxQueue[0],linkCywTxEpoch)
+  ticket=LinkTxQueueTicket(@linkCywTxQueue[0],linkCywTxEpoch)
+  age=(millis()-linkCywTxAt[(ticket-1) % #LINK_TXQ_SLOTS]) & $FFFFFFFF
+  rc=#CYW43_IO_TIMEOUT
+  If age<#LINK_CYW_TX_DEADLINE_MS
+   ; A missing credit does not touch the shared TX buffer, even its payload.
+   rc=#CYW43_IO_AGAIN
+   If Cyw43CanSend()<>0
+    dst=Cyw43DataPtr()
+    If dst<>0
+     NetMove(dst,frame,bytes) : rc=Cyw43TrySend(bytes)
+    Else
+     rc=#CYW43_IO_BADFRAME
+    EndIf
    EndIf
   EndIf
- EndIf
- If rc=#CYW43_IO_AGAIN
-  gLinkTxBusy=gLinkTxBusy+1
- Else
+  If rc=#CYW43_IO_AGAIN : gLinkTxBusy=gLinkTxBusy+1 : Break : EndIf
   If rc=#CYW43_IO_OK
    LinkTxQueueFinish(@linkCywTxQueue[0],linkCywTxEpoch,ticket,1)
    gLinkTxCompleted=gLinkTxCompleted+1
@@ -61,7 +61,7 @@ Procedure LinkCywTxProgress(kind.i)
    gLinkTxDropped=gLinkTxDropped+1 : gLinkTxFail=gLinkTxFail+1
   EndIf
   gLinkTxPending=gLinkTxPending-1
- EndIf
+ Wend
  linkCywTxBusy=0
 EndProcedure
 

@@ -1,0 +1,19 @@
+Trial from RAM, first run:
+round trip: 1.58 ms at best, 1.68 in the middle, 6.26 at worst; 0 of 100 lost
+to the board, offered 4 / 8 / 12 / 20 MB/s: 4.01, 7.82, 9.68, 9.10 MB/s arrived, 0.0 % lost
+again, the service called before every datagram: 3.99, 7.86, 9.38, 8.96 MB/s, 0.0 % lost
+from the board: 12.11 MB/s, 0.0 % lost
+
+Trial from RAM, five runs in a row, offered 14 MB/s (to, to with a call for each datagram, from):
+4.57  4.36  11.97
+9.19  9.21  11.46
+8.83  9.13   9.92
+9.41  8.96   5.18
+4.74  7.29   6.67 (0.3 % lost)
+
+Build 590 from the stick:
+round trip: 1.61 ms at best, 1.89 in the middle, 29.40 at worst; 1 of 100 lost
+to the board, offered 14 / 20 MB/s: 4.75 (0.0 % lost), 3.89 (2.4 % lost) MB/s
+again, the service called before every datagram: 4.61, 9.25 MB/s, 0.0 % lost
+from the board: 8.38 MB/s, 0.0 % lost; 147 us and 0.9 service calls for each
+321873 rounds; us each: whole 17.63, uart 0.10, wifi 0.69, dhcp 2.70, ntp 0.21, rearm 1.70, console 0.33, linklocal 0.12, http 8.99, dns 0.14, tcp+udp 1.20, tls 0.16, drain 0.08, end 0.25

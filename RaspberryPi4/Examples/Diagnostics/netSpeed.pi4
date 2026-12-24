@@ -1,0 +1,132 @@
+; SPDX-License-Identifier: MIT
+; How fast the network this board uses carries datagrams, each way on its own, and
+; how much of that time the monitor's network service takes. The other end is
+; tools/net_speed.py, which says what to do and works out the numbers.
+;
+; Build with --entry-returns --wants-services.
+EnableFloatingPoint
+Global nsServices.i
+Procedure nsTable()
+  ASM
+  adrp x1, global_nsservices
+  add x1, x1, #:lo12:global_nsservices
+  str x0, [x1]
+  EndASM
+EndProcedure
+nsTable()
+
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
+XIncludeFile "Anvil/Network/udp_payload.pbi"
+
+#NS_MAGIC = $4453564E                  ; "NVSD", the first word of every datagram; the second is one of these
+#NS_HELLO = 1                          ; answered at once, and names the peer of the socket it came to
+#NS_SEND = 2                           ; words 2 and 3: so many datagrams of so many bytes, as fast as they go
+#NS_ASK = 3                            ; answered with the counts below
+#NS_BYE = 4
+#NS_DATA = 5                           ; counted
+#NS_CLEAR = 6                          ; counts from nothing; word 2: 1 calls the service before every datagram taken
+#NS_PORT = 55290                       ; and the next three
+#NS_LANES = 4
+#NS_REPORT = $06800000
+#NS_COUNTS = 16
+#NS_BYTES = 1472                       ; the most a datagram holds, and the most the service takes as a buffer
+#NS_QUIET = 40000000                   ; microseconds without a word from the other end after which it ends by itself
+
+Global Dim nsTables.a[16384 + 4096]
+Global Dim nsPacket.q[200]
+Global Dim nsOut.q[200]
+Global Dim nsSock.i[#NS_LANES]
+Global Dim nsPeer.UdpEndpoint[#NS_LANES]
+Global nsInfo.UdpDatagramInfo
+; 0 datagrams, 1 bytes, 2 first and 3 last (microseconds), 4 service calls, 5 their time, 6 the longest,
+; 7 calls after which nothing had come, 8 sent, 9 time to send them, 10 service calls meanwhile, 11 refused
+Global Dim nsCount.i[#NS_COUNTS]
+Global nsLane.i,nsOn.i,nsEach.i,nsLeave.i,nsHeard.i,nsError.i
+
+Procedure nsPut(word.i,value.i) : PokeL(#NS_REPORT+word*4,value) : EndProcedure
+Procedure.i nsWord(k.i) : ProcedureReturn PeekL(@nsPacket[0]+k*4) & $FFFFFFFF : EndProcedure
+
+Procedure nsService()
+  Protected t.i=Micros()
+  UdpPayloadService() : t=Micros()-t
+  nsCount[4]=nsCount[4]+1 : nsCount[5]=nsCount[5]+t
+  If t>nsCount[6] : nsCount[6]=t : EndIf
+EndProcedure
+
+; Sends from whichever socket is free next.
+Procedure nsSend(bytes.i)
+  Protected rc.i,begun.i=Micros()
+  Repeat
+    nsOn=(nsOn+1) & (#NS_LANES-1) : rc=#SVC_EAGAIN
+    If nsPeer[nsOn]\family : rc=UdpPayloadSendTo(nsSock[nsOn],@nsPeer[nsOn],@nsOut[0],bytes) : EndIf
+    If rc=#SVC_EAGAIN : nsCount[11]=nsCount[11]+1 : nsService() : EndIf
+  Until rc<>#SVC_EAGAIN Or Micros()-begun>200000
+EndProcedure
+
+Procedure nsBlast(count.i,bytes.i)
+  Protected k.i,t.i=Micros(),calls.i=nsCount[4]
+  If bytes<16 Or bytes>1400 Or count>200000 : ProcedureReturn : EndIf
+  For k=1 To count
+    PokeL(@nsOut[0],#NS_MAGIC) : PokeL(@nsOut[0]+4,#NS_DATA) : PokeL(@nsOut[0]+8,k) : PokeL(@nsOut[0]+12,count)
+    nsSend(bytes) : SafetyWatchdogPet()
+  Next
+  For k=1 To 16 : nsService() : Next
+  nsCount[8]=nsCount[8]+count : nsCount[9]=nsCount[9]+Micros()-t : nsCount[10]=nsCount[10]+nsCount[4]-calls
+EndProcedure
+
+; Takes one datagram, if a socket has one, and does what it says.
+Procedure.i nsTake()
+  Protected n.i,k.i,kind.i,now.i
+  While k<#NS_LANES And n<16 : nsLane=(nsLane+1) & (#NS_LANES-1) : n=UdpPayloadReceive(nsSock[nsLane],@nsInfo,@nsPacket[0],#NS_BYTES) : k=k+1 : Wend
+  If n<0 And n<>#SVC_EAGAIN : nsError=n : EndIf
+  If n<16 : ProcedureReturn 0 : EndIf
+  nsHeard=Micros()
+  If nsWord(0)<>#NS_MAGIC : ProcedureReturn 1 : EndIf
+  kind=nsWord(1)
+  If kind=#NS_DATA
+    now=Micros() : If nsCount[0]=0 : nsCount[2]=now : EndIf
+    nsCount[3]=now : nsCount[0]=nsCount[0]+1 : nsCount[1]=nsCount[1]+n
+  ElseIf kind=#NS_HELLO
+    nsPeer[nsLane]\family=4 : nsPeer[nsLane]\kind=nsInfo\kind : nsPeer[nsLane]\port=nsInfo\peerPort
+    For k=0 To 15 : PokeA(@nsPeer[nsLane]\address+k,PeekA(@nsInfo\peerAddress+k)) : Next
+    For k=0 To 3 : PokeL(@nsOut[0]+k*4,nsWord(k)) : Next
+    nsOn=(nsLane-1) & (#NS_LANES-1) : nsSend(16) : nsService()
+  ElseIf kind=#NS_SEND : nsBlast(nsWord(2),nsWord(3))
+  ElseIf kind=#NS_CLEAR : nsEach=nsWord(2) : For k=0 To #NS_COUNTS-1 : nsCount[k]=0 : Next
+  ElseIf kind=#NS_BYE : nsLeave=1
+  ElseIf kind=#NS_ASK
+    PokeL(@nsOut[0],#NS_MAGIC) : PokeL(@nsOut[0]+4,#NS_ASK) : PokeI(@nsOut[1],Micros())
+    For k=0 To #NS_COUNTS-1 : PokeI(@nsOut[2+k],nsCount[k]) : Next
+    nsSend(16+#NS_COUNTS*8)
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i nsServe()
+  Protected rc.i,k.i
+  rc=UdpPayloadBind(nsServices) : If rc : nsPut(2,rc) : ProcedureReturn 10 : EndIf
+  For k=0 To #NS_LANES-1 : nsSock[k]=UdpPayloadOpen(4,0,#NS_PORT+k) : If nsSock[k]<1 : nsPut(2,nsSock[k]) : ProcedureReturn 11 : EndIf : Next
+  SafetyWatchdogStart(14) : nsHeard=Micros()
+  Repeat
+    SafetyWatchdogPet() : nsService() : k=0
+    While nsTake() : k=k+1 : If nsEach : nsService() : EndIf : Wend
+    If k=0 : nsCount[7]=nsCount[7]+1 : EndIf
+    If Micros()-nsHeard>#NS_QUIET Or nsError : nsLeave=2 : EndIf
+  Until nsLeave
+  For k=0 To #NS_LANES-1 : UdpPayloadClose(nsSock[k]) : Next
+  nsPut(2,nsError) : nsPut(3,nsLeave) : ProcedureReturn Bool(nsLeave<>1)*12
+EndProcedure
+
+Procedure.i Main()
+  Protected k.i,rc.i,tables.i=((@nsTables[0]+4095)/4096)*4096
+  For k=0 To 15 : nsPut(k,0) : Next : nsPut(0,#NS_MAGIC)
+  MmuClearNc() : MmuAddNc(#NS_REPORT,#NS_REPORT+4096)
+  If MmuBuildTables(tables) : nsPut(1,1) : ProcedureReturn #NS_REPORT : EndIf
+  MmuEnableCached() : rc=nsServe() : nsPut(1,rc) : nsPut(15,#NS_MAGIC)
+  MmuDisableCachedFlushed()
+  ProcedureReturn #NS_REPORT
+EndProcedure

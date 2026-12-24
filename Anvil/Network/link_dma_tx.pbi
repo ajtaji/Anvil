@@ -38,28 +38,29 @@ Procedure.i linkDmaTxRefresh()
  ProcedureReturn ready
 EndProcedure
 
+; Takes note of a finished frame and begins the next, for as long as that goes
+; without waiting.
 Procedure LinkDmaTxProgress(kind.i)
- Define frame.i,bytes.i,ticket.i,rc.i,age.i
+ Define frame.i,bytes.i,ticket.i,rc.i,age.i,left.i
  If linkDmaTxKind=0 Or kind<>linkDmaTxKind Or linkDmaTxBusy<>0 : ProcedureReturn : EndIf
  linkDmaTxBusy=1
  If linkDmaTxRefresh()=0 : linkDmaTxBusy=0 : ProcedureReturn : EndIf
- frame=LinkTxQueuePeek(@linkDmaTxQueue[0],linkDmaTxEpoch)
- If frame=0 : linkDmaTxBusy=0 : ProcedureReturn : EndIf
- bytes=LinkTxQueueLength(@linkDmaTxQueue[0],linkDmaTxEpoch)
- ticket=LinkTxQueueTicket(@linkDmaTxQueue[0],linkDmaTxEpoch)
- age=(millis()-linkDmaTxAt[(ticket-1) % #LINK_TXQ_SLOTS]) & $FFFFFFFF
- rc=-1
- If age<#LINK_DMA_TX_DEADLINE_MS
-  If linkDmaTxActive<>0
-   rc=linkDmaPoll()
-  Else
-   rc=linkDmaTry(frame,bytes)
-   If rc=1 : linkDmaTxActive=1 : rc=0 : EndIf
+ left=LinkTxQueueCount(@linkDmaTxQueue[0],linkDmaTxEpoch)
+ While left>0
+  left=left-1
+  frame=LinkTxQueuePeek(@linkDmaTxQueue[0],linkDmaTxEpoch) : If frame=0 : Break : EndIf
+  bytes=LinkTxQueueLength(@linkDmaTxQueue[0],linkDmaTxEpoch)
+  ticket=LinkTxQueueTicket(@linkDmaTxQueue[0],linkDmaTxEpoch)
+  age=(millis()-linkDmaTxAt[(ticket-1) % #LINK_TXQ_SLOTS]) & $FFFFFFFF
+  rc=-1
+  If age<#LINK_DMA_TX_DEADLINE_MS
+   If linkDmaTxActive=0
+    rc=linkDmaTry(frame,bytes)
+    If rc=1 : linkDmaTxActive=1 : rc=0 : EndIf
+   EndIf
+   If linkDmaTxActive<>0 : rc=linkDmaPoll() : EndIf
   EndIf
- EndIf
- If rc=0
-  gLinkTxBusy=gLinkTxBusy+1
- Else
+  If rc=0 : gLinkTxBusy=gLinkTxBusy+1 : Break : EndIf
   LinkTxQueueFinish(@linkDmaTxQueue[0],linkDmaTxEpoch,ticket,rc)
   linkDmaTxActive=0 : gLinkTxPending=gLinkTxPending-1
   If rc=1
@@ -67,7 +68,7 @@ Procedure LinkDmaTxProgress(kind.i)
   Else
    gLinkTxDropped=gLinkTxDropped+1 : gLinkTxFail=gLinkTxFail+1
   EndIf
- EndIf
+ Wend
  linkDmaTxBusy=0
 EndProcedure
 

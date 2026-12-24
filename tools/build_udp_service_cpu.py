@@ -24,9 +24,10 @@ def build(compiler, out):
    cases.append(dict(name=name+' / '+expression,expected=expected))
  open6='h=UdpServiceOpen(6,1,50001)\n'
  receive='rc=NetInput(1,?Packet,65) : rc=NetServiceInput(1,0,rc)\n'
- advance='For j=0 To 3 : UdpServiceAdvance() : Next\n'
+ advance='UdpServiceAdvance()\n'
+ fill='For j=1 To 16 : data[0]=j : rc=UdpServiceSendTo(h,@ep,@data[0],3) : Next\n'
  send='rc=UdpServiceSendTo(h,@ep,@data[0],3)\n'
- reset='UdpServiceCloseAll() : NetInit() : NetSetMac(1,?Mac) : NetSetIPv4(1,$C0000201,$FFFFFF00,0)\nNetSetTcp6Hooks(@Assigned,@Resolve) : NetSetTcp6ScopedSelectHook(@SelectSource) : NetSetIPv6InputHook(@Receive)\nNetServiceSetUdpHook(0) : NetServiceSetUdp6Hook(0)\nticks=1000 : ready=1 : submit=77 : receipt=0 : submissions=0 : resolution=1\nudpControl\\cursor=0\nep\\family=6 : ep\\kind=1 : ep\\port=443\nFor j=0 To 15 : ep\\address[j]=PeekA(?Peer+j) : Next\ndata[0]=97 : data[1]=98 : data[2]=99\n'
+ reset='UdpServiceCloseAll() : NetInit() : NetSetMac(1,?Mac) : NetSetIPv4(1,$C0000201,$FFFFFF00,0)\nNetSetTcp6Hooks(@Assigned,@Resolve) : NetSetTcp6ScopedSelectHook(@SelectSource) : NetSetIPv6InputHook(@Receive)\nNetServiceSetUdpHook(0) : NetServiceSetUdp6Hook(0)\nticks=1000 : ready=1 : submit=77 : receipt=0 : submissions=0 : order=0 : resolution=1\nudpControl\\cursor=0\nep\\family=6 : ep\\kind=1 : ep\\port=443\nFor j=0 To 15 : ep\\address[j]=PeekA(?Peer+j) : Next\ndata[0]=97 : data[1]=98 : data[2]=99\n'
  def case(name,code,checks):add(name,reset+code,checks)
  case('record layout','', [('SizeOf(UdpEndpoint)',40),('SizeOf(UdpDatagramInfo)',80),('SizeOf(UdpSocketStatus)',112)])
  case('legacy listener ownership','rc=NetUdpListen(1,51000,1)\na=NetUdpClaim(1,51000,99)\nb=NetUdpRelease(1,51000,99)', [('rc',1),('a',0),('b',0),('NetUdpPortOwner(1,51000)',1)])
@@ -45,11 +46,17 @@ def build(compiler, out):
  case('short buffer preserves head',open6+receive+'data[0]=88\nrc=UdpServiceReceive(h,@info,@data[0],2)\na=UdpServicePeek(h,@info)\nUdpServiceStatus(h,@status)', [('rc',-102),('a',0),('info\\bytes',3),('data[0]',88),('status\\rxQueued',1)])
  case('empty receive is distinct',open6+'rc=UdpServiceReceive(h,@info,@data[0],16)', [('rc',-110)])
  case('zero datagram is valid',open6+'rc=NetInput(1,?Empty,62) : rc=NetServiceInput(1,0,rc)\nrc=UdpServiceReceive(h,@info,0,0)', [('rc',0),('info\\bytes',0)])
- case('queue overflow retains FIFO',open6+'For j=0 To 9\n'+receive+'Next\nUdpServiceStatus(h,@status)\nrc=UdpServiceDiscard(h)\nUdpServicePeek(h,@info)', [('rc',3),('status\\rxQueued',8),('status\\rxDropped',2),('info\\bytes',3)])
+ case('queue overflow retains FIFO',open6+'For j=0 To 65\n'+receive+'Next\nUdpServiceStatus(h,@status)\nrc=UdpServiceDiscard(h)\nUdpServicePeek(h,@info)', [('rc',3),('status\\rxQueued',64),('status\\rxDropped',2),('info\\bytes',3)])
  case('metadata data alias refusal',open6+receive+'rc=UdpServiceReceive(h,@info,@info,80)\nUdpServiceStatus(h,@status)', [('rc',-102),('status\\rxQueued',1)])
  case('resident state alias refusal',open6+'rc=UdpServiceStatus(h,@udpControl)', [('rc',-102)])
  case('send queues copied payload',open6+send+'data[0]=88\nep\\port=444\n'+advance+'UdpServiceStatus(h,@status)', [('rc',1),('submissions',1),('status\\txState',2),('status\\txTicket',1),('PeekA(@sent[62])',97),('PeekA(@sent[57])',187)])
- case('busy send refuses replacement',open6+send+'rc=UdpServiceSendTo(h,@ep,@data[0],3)', [('rc',-110)])
+ case('a full queue refuses',open6+fill+'a=rc\n'+send, [('a',16),('rc',-110)])
+ case('one round sends all in order',open6+fill+advance+'UdpServiceStatus(h,@status)', [('submissions',16),('PeekA(@sent[62])',16),('order',0x090A0B0C0D0E0F10),('status\\txState',2),('status\\txTicket',16)])
+ case('what ended makes room',open6+fill+advance+'receipt=1\n'+advance+'UdpServiceStatus(h,@status)\na=status\\txState\n'+send, [('a',3),('rc',17),('submissions',16)])
+ case('a refusing link keeps the order',open6+'submit=0\n'+fill+advance+'a=submissions\nsubmit=78\n'+advance, [('a',1),('submissions',17),('PeekA(@sent[62])',16),('order',0x090A0B0C0D0E0F10)])
+ case('an earlier failure is told and the later goes',open6+send+advance+'receipt=-2\n'+send+advance+'UdpServiceStatus(h,@status)', [('rc',2),('submissions',2),('status\\txState',2),('status\\txError',-105)])
+ case('an empty queue forgets the error',open6+send+advance+'receipt=-2\n'+advance+send+'UdpServiceStatus(h,@status)', [('status\\txState',1),('status\\txError',0)])
+ case('a lost link fails all that wait',open6+fill+'ready=0\n'+advance+'UdpServiceStatus(h,@status)\nready=1\n'+send, [('submissions',0),('status\\txState',4),('rc',17)])
  case('receipt completion does not resubmit',open6+send+advance+'receipt=1\n'+advance+'UdpServiceStatus(h,@status)', [('submissions',1),('status\\txState',3),('status\\txError',0)])
  case('expired receipt never replays',open6+send+advance+'receipt=-2\n'+advance+advance+'UdpServiceStatus(h,@status)', [('submissions',1),('status\\txState',4),('status\\txError',-105)])
  case('accepted packet deadline',open6+send+advance+'ticks=6001000\n'+advance+'UdpServiceStatus(h,@status)', [('submissions',1),('status\\txState',4),('status\\txError',-104)])
@@ -72,7 +79,7 @@ def build(compiler, out):
  dispatcher='Global *gNetUdpSvcHook,*gNetUdp6SvcHook,*gNetDatagramHook\n'+''.join(proc(n) for n in ['NetServiceSetUdpHook','NetServiceSetUdp6Hook','NetServiceSetDatagramHook','NetServiceInput'])
  s='#HW_LINK_NONE=0\n#HW_LINK_WIRED=1\n#HW_LINK_FILE=5\n#DHCP_PORT_SERVER=67\n#DHCP_PORT_CLIENT=68\n#DHCPC_INIT=0\n'
  s+='XIncludeFile "RaspberryPi4/Lib/mmu.pi4"\nXIncludeFile "Anvil/Network/net.pbi"\nXIncludeFile "Anvil/Core/udp_service.pbi"\n'+dispatcher+r'''
-Global ticks.i,ready.i,submit.i,receipt.i,submissions.i,resolution.i
+Global ticks.i,ready.i,submit.i,receipt.i,submissions.i,resolution.i,order.i
 Global Dim sent.a[1514]
 Procedure.i millis()
  ProcedureReturn 0
@@ -91,7 +98,7 @@ Procedure.i HwLinkReady(kind.i)
 EndProcedure
 Procedure.i LinkSendTracked(kind.i,p.i,n.i)
  Define i.i
- submissions=submissions+1
+ submissions=submissions+1 : order=(order<<8)|(PeekA(p+62) & 255)
  For i=0 To n-1 : sent[i]=PeekA(p+i) : Next
  ProcedureReturn submit
 EndProcedure

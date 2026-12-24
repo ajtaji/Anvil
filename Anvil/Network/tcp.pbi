@@ -908,6 +908,17 @@ Procedure tcp_Save(s.i)
   Wend
 EndProcedure
 
+; One value of a connection, without moving the window to it: the way to look
+; for a connection. Moving it stores and loads some sixty values and two
+; addresses, and a search that moved it through all the connections did that
+; for every frame of a connection and on every pass of an idle service.
+Procedure.i tcp_Field(s.i, field.i)
+  If s = tcp_s
+    tcp_Save(tcp_s)
+  EndIf
+  ProcedureReturn tcp_parked[s * #TCP_SV_N + field]
+EndProcedure
+
 ; TcpUse - make socket s the current one. Idempotent and cheap when it
 ; is already current, which matters because every public entry point
 ; calls it and TcpPollAll calls it once per socket per slice.
@@ -1221,89 +1232,20 @@ EndProcedure
 ;     to the end of the ring, then from its start. The wrap is decided
 ;     ONCE per run instead of tested once per octet.
 ;
-;  2. THE WIDEST ACCESS BOTH ADDRESSES ALLOW. Checked at run time on the
-;     real addresses, because on this target the answer is not a
-;     property of the code.
+;  2. EIGHT OCTETS AT A TIME, whatever the two addresses are: NetMove
+;     (Anvil/Network/byte_move.pbi) reads aligned words and puts two
+;     neighbours together when source and destination do not agree.
 ;
-;  THE ALIGNMENT RULE IS WHY THE WIDTH IS ASKED AND NOT ASSUMED. With the
+;  THE ALIGNMENT RULE IS WHY IT NEVER READS AN UNALIGNED WORD. With the
 ;  MMU off every data access on this part is Device-nGnRnE and an
 ;  unaligned 2/4/8-byte access is an Alignment fault with NO exception
 ;  vector installed - the board stops mid-line and needs a power cycle.
-;  SCTLR_EL2.A being clear does not help: .A governs Normal memory. See
-;  the vault's note of 2026-08-27. So each run asks what the pair of
-;  addresses actually is and steps down 8 -> 4 -> 2 -> 1 accordingly, and
-;  `a64_tcp_check` runs under an interpreter that raises exactly that
-;  fault, so a mistake here is caught at the desk and not on the bench.
-;
-;  WHAT THE REAL ADDRESSES TURN OUT TO BE, because it decides the size of
-;  the win and it is worth writing down rather than rediscovering: the
-;  received TCP payload sits 14 + 20 + 20 = 54 octets into a frame whose
-;  own base is word-aligned, so its address is 2 past a multiple of four
-;  and the PUSH gets 2-octet moves. The ring and the DRAM window are both
-;  word-aligned and advance by a whole segment, so the READ gets 4- and
-;  8-octet moves. The ladder is not decoration; two of its rungs are the
-;  ones that fire.
-;
-;  IT IS BYTE-EXACT WHATEVER RUNG IT TAKES, and that is the property the
-;  gate holds it to: the same 202 cases, the same frames, and the upload
-;  group's SHA-256 of the DRAM the octets landed in.
-Procedure tcp_Move(dst.i, src.i, n.i)
-  Define d.i
-  Define s.i
-  Define e.i
-  Define left.i
-  d = dst
-  s = src
-  left = n
-  If left <= 0
-    ProcedureReturn
-  EndIf
-
-  ; Eight at a time when both are eight-aligned. PeekX/PokeX are the
-  ; 64-bit pair and exist only on this target, which is the only one this
-  ; file is built for.
-  If (d & 7) = 0 And (s & 7) = 0
-    e = d + (left & (~7))
-    While d < e
-      PokeX(d, PeekX(s))
-      d = d + 8
-      s = s + 8
-    Wend
-    left = left & 7
-  EndIf
-
-  If (d & 3) = 0 And (s & 3) = 0
-    e = d + (left & (~3))
-    While d < e
-      PokeL(d, PeekL(s))
-      d = d + 4
-      s = s + 4
-    Wend
-    left = left & 3
-  EndIf
-
-  If (d & 1) = 0 And (s & 1) = 0
-    e = d + (left & (~1))
-    While d < e
-      PokeW(d, PeekW(s))
-      d = d + 2
-      s = s + 2
-    Wend
-    left = left & 1
-  EndIf
-
-  ; Whatever the ladder could not take. SIGN IS NOT A QUESTION ANYWHERE
-  ; ABOVE: a Peek named after a signed type sign-extends and the matching
-  ; Poke writes back the low bits of what it is given, so every rung
-  ; moves the same bits it read. Only a Peek whose result were ARITHMETIC
-  ; would have to care.
-  e = d + left
-  While d < e
-    PokeB(d, PeekA(s))
-    d = d + 1
-    s = s + 1
-  Wend
-EndProcedure
+;  SCTLR_EL2.A being clear does not help: .A governs Normal memory. The
+;  received payload sits 54 octets into a frame whose base is word-aligned,
+;  2 past a multiple of four, so this is the ordinary case and not a rare
+;  one. tools/build_byte_move_cpu.py runs every pair of alignments with the
+;  caches on and with the MMU off.
+Procedure tcp_Move(dst.i, src.i, n.i) : NetMove(dst,src,n) : EndProcedure
 
 Procedure.i TcpRcvFree()
   ProcedureReturn #TCP_RCVBUF - tcp_rcv_cnt
@@ -2216,25 +2158,23 @@ Procedure.i tcp_Match()
   Define i.i
   Define keep.i
   Define hit.i
+  Define state.i
   keep = tcp_s
   hit = -1
   i = 0
   While i < #TCP_SOCKETS
-    TcpUse(i)
-    If tcp_state <> #TCP_CLOSED
-      If tcp_state <> #TCP_LISTEN
+    state = tcp_Field(i, #TCP_SV_STATE)
+    If state <> #TCP_CLOSED
+      If state <> #TCP_LISTEN
         ; The interface is part of the local endpoint.  Two peers can
         ; legally use the same address and port on two attached networks,
         ; and without this test a segment arriving over the radio can be
         ; delivered to the cable's otherwise-identical connection.
-        If tcp_kind = NetRxKind()
+        If tcp_parked[i * #TCP_SV_N + #TCP_SV_KIND] = NetRxKind() And tcp_parked[i * #TCP_SV_N + #TCP_SV_LPORT] = NetTcpRxDstPort() And tcp_parked[i * #TCP_SV_N + #TCP_SV_RPORT] = NetTcpRxSrcPort()
+          TcpUse(i)                      ; only the addresses are left to compare
           If tcp_AddressMatch()<>0
-            If tcp_lport = NetTcpRxDstPort()
-              If tcp_rport = NetTcpRxSrcPort()
-                hit = i
-                i = #TCP_SOCKETS
-              EndIf
-            EndIf
+            hit = i
+            i = #TCP_SOCKETS
           EndIf
         EndIf
       EndIf
@@ -2244,9 +2184,8 @@ Procedure.i tcp_Match()
   If hit < 0
     i = 0
     While i < #TCP_SOCKETS
-      TcpUse(i)
-      If tcp_state = #TCP_LISTEN
-        If tcp_listen_port = NetTcpRxDstPort()
+      If tcp_Field(i, #TCP_SV_STATE) = #TCP_LISTEN
+        If tcp_parked[i * #TCP_SV_N + #TCP_SV_LISTEN] = NetTcpRxDstPort()
           hit = i
           i = #TCP_SOCKETS
         EndIf
@@ -3113,8 +3052,8 @@ Procedure.i TcpAlloc()
   hit = -1
   i = 0
   While i < #TCP_SOCKETS
-    TcpUse(i)
-    If tcp_inuse = 0
+    If tcp_Field(i, #TCP_SV_INUSE) = 0
+      TcpUse(i)
       hit = i
       i = #TCP_SOCKETS
     EndIf
@@ -3302,9 +3241,7 @@ Procedure.i TcpListen(port.i)
   i = 0
   While i < #TCP_SOCKETS
     If i <> keep
-      TcpUse(i)
-      If tcp_inuse <> 0 And tcp_listen_port = port
-        TcpUse(keep)
+      If tcp_Field(i, #TCP_SV_INUSE) <> 0 And tcp_parked[i * #TCP_SV_N + #TCP_SV_LISTEN] = port
         ProcedureReturn #NET_TCP_E_BUSY
       EndIf
     EndIf
@@ -3671,8 +3608,8 @@ Procedure.i TcpPoll(slice_ms.i)
 
   i = 0
   While i < #TCP_SOCKETS
-    TcpUse(i)
-    If tcp_inuse <> 0
+    If tcp_Field(i, #TCP_SV_INUSE) <> 0
+      TcpUse(i)
       ; An established endpoint owns the exact local address the peer
       ; connected to. If DHCP expiry or explicit reconfiguration removes
       ; it, the connection cannot migrate to another address/interface.
