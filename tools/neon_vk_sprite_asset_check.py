@@ -1,18 +1,8 @@
-"""Compile and execute the bounded Neon sprite asset bridge without a board."""
-
-import os
+"""The bounded Neon sprite asset bridge: pictures from memory, files and pixels (see neon_gate_run.py)."""
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
-GATE = ROOT / "Anvil/Graphics/Vulkan/Tests/neon_vk_port_gate.pi4"
-COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
-
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "tools/a64"))
-import neon_vk_chrome_acceptance_check as gate  # noqa: E402
+from neon_gate_run import Gates, TESTS
 
 
 TEST_BODY = r'''
@@ -54,9 +44,9 @@ Procedure HwFileClose()
   nvpFileOpen = 0 : nvpFileCloses = nvpFileCloses + 1
 EndProcedure
 
-XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"
-XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pi4"
-XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_asset.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_asset.pbi"
 
 Procedure nvpTestPut16(*target, value.i)
   PokeA(*target, value & 255) : PokeA(*target + 1, (value >> 8) & 255)
@@ -83,16 +73,16 @@ Procedure.i Main()
   PokeA(@nvpBmp24[66], 255)
   If NeonVkPortSpriteLoadMemory(@sprite, 2, @nvpBmp24[0], 70, @nvpRgba[0], 16, $0000FF00, @nvpMask[0], 4) <> 0 : ProcedureReturn 1 : EndIf
   If sprite\id <> 2 Or sprite\width <> 2 Or sprite\height <> 2 : ProcedureReturn 2 : EndIf
-  If (nvpAssetU32(@nvpRgba[0]) & $FFFFFFFF) <> $FF0000FF : ProcedureReturn 3 : EndIf
-  If (nvpAssetU32(@nvpRgba[4]) & $FFFFFFFF) <> 0 : ProcedureReturn 4 : EndIf
-  If (nvpAssetU32(@nvpRgba[8]) & $FFFFFFFF) <> $FFFF0000 : ProcedureReturn 5 : EndIf
-  If (nvpAssetU32(@nvpRgba[12]) & $FFFFFFFF) <> $FFFFFFFF : ProcedureReturn 6 : EndIf
+  If (nasAssetU32(@nvpRgba[0]) & $FFFFFFFF) <> $FF0000FF : ProcedureReturn 3 : EndIf
+  If (nasAssetU32(@nvpRgba[4]) & $FFFFFFFF) <> 0 : ProcedureReturn 4 : EndIf
+  If (nasAssetU32(@nvpRgba[8]) & $FFFFFFFF) <> $FFFF0000 : ProcedureReturn 5 : EndIf
+  If (nasAssetU32(@nvpRgba[12]) & $FFFFFFFF) <> $FFFFFFFF : ProcedureReturn 6 : EndIf
   If (PeekA(@nvpMask[0]) & 255) <> 1 Or (PeekA(@nvpMask[1]) & 255) <> 0 Or (PeekA(@nvpMask[2]) & 255) <> 1 Or (PeekA(@nvpMask[3]) & 255) <> 1 : ProcedureReturn 7 : EndIf
 
   ; File path must handle short reads and close before decoding/uploading.
   nvpFileBytes = @nvpBmp24[0] : nvpFileSize = 70
   If NeonVkPortSpriteLoadFile(@sprite, 3, @nvpRaw[0], @nvpScratch[0], 128, @nvpRgba[0], 16, -1, 0, 0) <> 0 : ProcedureReturn 8 : EndIf
-  If nvpFileOpen <> 0 Or nvpFileCloses <> 1 Or sprite\id <> 3 Or (nvpAssetU32(@nvpRgba[4]) & $FFFFFFFF) <> $FF00FF00 : ProcedureReturn 9 : EndIf
+  If nvpFileOpen <> 0 Or nvpFileCloses <> 1 Or sprite\id <> 3 Or (nasAssetU32(@nvpRgba[4]) & $FFFFFFFF) <> $FF00FF00 : ProcedureReturn 9 : EndIf
   nvpFileReadFail = 1 : calls = nvpTestSpriteUploadCalls
   If NeonVkPortSpriteLoadFile(@sprite, 4, @nvpRaw[0], @nvpScratch[0], 128, @nvpRgba[0], 16, -1, 0, 0) <> #NEON_VK_ASSET_ERR_IO : ProcedureReturn 10 : EndIf
   If nvpFileOpen <> 0 Or nvpFileCloses <> 2 Or sprite\id <> 3 Or nvpTestSpriteUploadCalls <> calls : ProcedureReturn 11 : EndIf
@@ -114,7 +104,7 @@ Procedure.i Main()
   PokeA(@nvpBmp32[54], 30) : PokeA(@nvpBmp32[55], 20) : PokeA(@nvpBmp32[56], 10) : PokeA(@nvpBmp32[57], 128)
   PokeA(@nvpBmp32[58], 60) : PokeA(@nvpBmp32[59], 50) : PokeA(@nvpBmp32[60], 40)
   If NeonVkPortSpriteLoadMemory(@sprite, 4, @nvpBmp32[0], 62, @nvpRgba[0], 8, -1, @nvpMask[0], 2) <> 0 : ProcedureReturn 12 : EndIf
-  If (nvpAssetU32(@nvpRgba[0]) & $FFFFFFFF) <> $801E140A Or (nvpAssetU32(@nvpRgba[4]) & $FFFFFFFF) <> $003C3228 : ProcedureReturn 13 : EndIf
+  If (nasAssetU32(@nvpRgba[0]) & $FFFFFFFF) <> $801E140A Or (nasAssetU32(@nvpRgba[4]) & $FFFFFFFF) <> $003C3228 : ProcedureReturn 13 : EndIf
   If (PeekA(@nvpMask[0]) & 255) <> 1 Or (PeekA(@nvpMask[1]) & 255) <> 0 : ProcedureReturn 14 : EndIf
 
   calls = nvpTestSpriteUploadCalls
@@ -133,7 +123,7 @@ Procedure.i Main()
   PokeA(@nvpRaw[0], 10) : PokeA(@nvpRaw[1], 20) : PokeA(@nvpRaw[2], 30) : PokeA(@nvpRaw[3], 80)
   PokeA(@nvpRaw[4], 1) : PokeA(@nvpRaw[5], 2) : PokeA(@nvpRaw[6], 3) : PokeA(@nvpRaw[7], 255)
   If NeonVkPortSpriteLoadRGBA(@sprite, 6, @nvpRaw[0], 8, 2, 1, @nvpRaw[0], 8, $001E140A, @nvpMask[0], 2) <> 0 : ProcedureReturn 21 : EndIf
-  If (nvpAssetU32(@nvpRaw[0]) & $FFFFFFFF) <> 0 Or (nvpAssetU32(@nvpRaw[4]) & $FFFFFFFF) <> $FF030201 : ProcedureReturn 22 : EndIf
+  If (nasAssetU32(@nvpRaw[0]) & $FFFFFFFF) <> 0 Or (nasAssetU32(@nvpRaw[4]) & $FFFFFFFF) <> $FF030201 : ProcedureReturn 22 : EndIf
   If (PeekA(@nvpMask[0]) & 255) <> 0 Or (PeekA(@nvpMask[1]) & 255) <> 1 : ProcedureReturn 23 : EndIf
   calls = nvpTestSpriteUploadCalls
   If NeonVkPortSpriteLoadRGBA(@sprite, 7, @nvpRaw[0], 8, 2, 1, @nvpRaw[1], 8, -1, 0, 0) <> #NEON_VK_ASSET_ERR_ARGUMENT : ProcedureReturn 24 : EndIf
@@ -159,39 +149,16 @@ EndProcedure
 
 
 def main() -> int:
-    if not COMPILER.is_file():
-        raise SystemExit(f"compiler not found: {COMPILER}")
-    prelude, separator, _ = GATE.read_text(encoding="utf-8-sig").partition(
-        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"'
+    gates = Gates(__doc__)
+    prelude, separator, _ = (TESTS / "neon_vk_port_gate.pi4").read_text(encoding="utf-8-sig").partition(
+        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"'
     )
     if not separator:
         raise AssertionError("port gate prelude changed")
     with tempfile.TemporaryDirectory(prefix="neon-vk-asset-") as temp:
         source = Path(temp) / "neon_vk_sprite_asset_gate.pi4"
-        image = Path(temp) / "neon_vk_sprite_asset_gate.img"
         source.write_text(prelude + TEST_BODY, encoding="utf-8")
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(source), "-t", "pi4", "-s",
-             "--entry-returns", "--load-addr", "0x400000", "--bss-addr", "0x800000",
-             "--stack-addr", "0x3000000", "-o", str(image)],
-            cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode or not image.is_file():
-            raise AssertionError(f"asset gate compilation failed:\n{run.stdout}\n{run.stderr}")
-        a64 = gate.load_interpreter(ROOT / "tools/a64/a64_interp.py")
-        base = a64.A64
-
-        class FloatingPointA64(base):
-            def __init__(self):
-                super().__init__()
-                self.enable_system_registers(el=2)
-
-        a64.A64 = FloatingPointA64
-        result, steps = gate.execute(a64, image, 3_000_000)
-        if result:
-            raise AssertionError(f"asset gate assertion {result} failed after {steps:,} instructions")
-        print(f"PASS: Neon Vulkan sprite asset gate ({steps:,} emitted A64 instructions)")
+        gates.judge("Neon Vulkan sprite asset gate", source, Path(temp))
     return 0
 
 

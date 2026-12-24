@@ -1,4 +1,5 @@
-; Emitted A64 gate for the production TrueType quad transform.
+; Emitted A64 gate for the TrueType quad transform: the driver's own neon_vk_text_glyphs.pbi and
+; neon_vk_text_mapped.pbi between stand-ins.
 
 #NEON_VK_CHROME_OK = 0
 #NEON_VK_CHROME_ERR_ARGS = -21201
@@ -28,6 +29,17 @@ Global nvcVertices.i
 Global nvcMaxVertexQuads.i = 16
 Global nvcAtlasW.i = 64
 Global nvcAtlasH.i = 64
+Global nvcGlyphs.i
+Global nvcRuns.i
+Global nvcQuadLeft.i
+Global nvcQuadTop.i
+Global nvcQuadRight.i
+Global nvcQuadBottom.i
+Global nvcTTLCHits.i
+Global nvcTTLCMisses.i
+Global Dim nvcTTLCCount.i[1]
+Global Dim nvcTTLCLines.i[1]
+Global Dim nvcTTLCMeasured.i[1]
 Global nvcObservedColour.i
 Global nvcObservedCount.i
 Global Dim nvcObservedX.i[12]
@@ -58,17 +70,31 @@ Procedure.i AnvilTrueTypeMetricsOpenState() : ProcedureReturn 1 : EndProcedure
 Procedure.i nvcTTFontHeightFor(font.i) : ProcedureReturn 16 : EndProcedure
 Procedure.i nvcTTCacheFind(slot.i, generation.i, pixelHeight.i, glyph.i) : ProcedureReturn glyph - 1 : EndProcedure
 Procedure.i nvcTTFixed16Floor(value.i) : ProcedureReturn value / 65536 : EndProcedure
-Procedure.i neon_F32Ratio(num.i, den.i) : ProcedureReturn 0 : EndProcedure
-Procedure nvcQuad(first.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i) : EndProcedure
+Procedure.i GraphicsF32RatioBits(num.i, den.i) : ProcedureReturn 0 : EndProcedure
+Procedure nvcBoundedQuad(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i) : EndProcedure
+Procedure.i nvcBudgetCan(textured.i, draws.i, vertices.i) : ProcedureReturn 1 : EndProcedure
+Procedure nvcBudgetVertices(textured.i, vertices.i) : EndProcedure
+; The ink of a draw: the union of its quads.
+Procedure nvcIncludeQuadBounds(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i)
+  If first = groupFirst Or x0 < nvcQuadLeft : nvcQuadLeft = x0 : EndIf
+  If first = groupFirst Or y0 < nvcQuadTop : nvcQuadTop = y0 : EndIf
+  If first = groupFirst Or x1 > nvcQuadRight : nvcQuadRight = x1 : EndIf
+  If first = groupFirst Or y1 > nvcQuadBottom : nvcQuadBottom = y1 : EndIf
+EndProcedure
+; No text is kept from one call to the next: every call lays its text out.
+Procedure.i nvcTTLCFind(*s, length.i, slot.i, generation.i, pixels.i, advanceQ16.i, controlMode.i) : ProcedureReturn -1 : EndProcedure
+Procedure nvcTTLCStore(*s, length.i, slot.i, generation.i, pixels.i, count.i, lines.i, measured.i, advanceQ16.i, controlMode.i) : EndProcedure
+Procedure nvcTTLCLoad(e.i) : EndProcedure
+Procedure.i nvcBitmapTextMapped(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i) : ProcedureReturn -1 : EndProcedure
 Procedure nvcSpriteVertexQ8(index.i, xQ8.i, yQ8.i, u.i, v.i)
   nvcObservedX[index] = xQ8 : nvcObservedY[index] = yQ8
 EndProcedure
-Procedure.i nvcDraw(first.i, count.i, colour.i)
+Procedure.i nvcDrawQuads(first.i, count.i, colour.i, setHandle.i, textured.i)
   nvcDrawCount + 1 : nvcObservedCount = count : nvcObservedColour = colour
   ProcedureReturn 0
 EndProcedure
-Procedure.i AnvilTrueTypeLayoutUtf8(text.i, byteCount.i, pixelHeight.i, maxWidth.i, lineHeight.i, glyphOut.i, xOut.i, yOut.i, advanceOut.i, alignment.i, capacity.i, glyphCountOut.i, lineCountOut.i, measuredWidthOut.i)
-  If byteCount <> 2 Or pixelHeight <> 16 : ProcedureReturn 0 : EndIf
+Procedure.i AnvilTrueTypeLayoutUtf8Controls(text.i, byteCount.i, pixelHeight.i, maxWidth.i, lineHeight.i, glyphOut.i, xOut.i, yOut.i, advanceOut.i, alignment.i, capacity.i, glyphCountOut.i, lineCountOut.i, measuredWidthOut.i, fixedAdvanceQ16.i, controlMode.i)
+  If byteCount <> 2 Or pixelHeight <> 16 Or fixedAdvanceQ16 <> 0 Or controlMode <> 0 : ProcedureReturn 0 : EndIf
   PokeI(glyphOut + 0, 1) : PokeI(glyphOut + 8, 2)
   PokeI(xOut + 0, 0) : PokeI(xOut + 8, 9 * 65536 + 16384)
   PokeI(yOut + 0, 0) : PokeI(yOut + 8, 0)
@@ -78,7 +104,8 @@ Procedure.i AnvilTrueTypeLayoutUtf8(text.i, byteCount.i, pixelHeight.i, maxWidth
   ProcedureReturn 1
 EndProcedure
 
-; @PRODUCTION_TEXT_TRANSFORM@
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_text_glyphs.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_text_mapped.pbi"
 
 Procedure.i Main()
   Protected Dim sample.a[3]

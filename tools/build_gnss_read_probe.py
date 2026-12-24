@@ -18,10 +18,10 @@ def main():
     root=Path(__file__).resolve().parents[1]
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     source=root/'RaspberryPi4/Tests/Vulkan/gnss_read_probe.pi4'
-    wire=b'$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n'
+    data=source.read_bytes()
+    sentence=data.decode('utf8').partition(' testGga:')[2].partition(' testGgaEnd:')[0]
+    wire=bytes(int(x) for row in re.findall(r'(?m)^\s*Data\.a (.+)$',sentence) for x in row.split(','))
     assert len(wire)==67 and functools.reduce(operator.xor,wire[1:wire.index(b'*')])==0x47
-    suffix='\nDataSection\n testGga:\n Data.a '+','.join(map(str,wire))+'\n testGgaEnd:\nEndDataSection\n'
-    data=source.read_bytes()+suffix.encode()
     (out/'proof.pi4').write_bytes(data)
     pending=[data.decode('utf8')];inputs={source.relative_to(root).as_posix():hashlib.sha256(source.read_bytes()).hexdigest()}
     while pending:

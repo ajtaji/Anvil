@@ -1,22 +1,18 @@
-"""Compile and execute the Neon particle-call adapter without board access."""
-
-import os
+"""The Neon particle calls: on the processor, by the GPU, and with the real driver (see neon_gate_run.py)."""
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
-import time
 
-ROOT = Path(__file__).resolve().parent.parent
-GATE = ROOT / "Anvil/Graphics/Vulkan/Tests/neon_vk_port_gate.pi4"
-CHROME = ROOT / "Anvil/Graphics/Vulkan/neon_vk_chrome.pi4"
-PARTICLES = ROOT / "Anvil/Graphics/Vulkan/neon_vk_particles.pi4"
-PRODUCTION = ROOT / "RaspberryPi4/Examples/Diagnostics/vulkanNeonPortBmpProof.pi4"
-COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
+from neon_gate_run import Gates, ROOT, TESTS, VULKAN, procedure_body
 
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "tools/a64"))
-import neon_vk_chrome_acceptance_check as gate  # noqa: E402
+CHROME = VULKAN / "neon_vk_chrome.pbi"
+CORNER = VULKAN / "neon_vk_sprite_geometry.pbi"
+PARTICLES = VULKAN / "neon_vk_particles.pbi"
+EXAMPLES = ROOT / "RaspberryPi4/Examples/Diagnostics"
+PORT = 'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"'
+PARTICLE_PORT = 'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pbi"'
+CSD = 'XIncludeFile "RaspberryPi4/Lib/Vulkan/neon_vk_particle_csd.pi4"'
+CSD_PORT = 'XIncludeFile "RaspberryPi4/Lib/Vulkan/neon_vk_particle_csd_port.pi4"'
+LARGE = ["--load-addr", "0x800000", "--bss-addr", "0x2000000", "--stack-addr", "0x8000000"]
 
 
 TEST_BODY = r'''
@@ -74,8 +70,8 @@ Procedure.i NeonVkChromeParticlesDrawPrepared()
   ProcedureReturn nvpParticleTestDrawRc
 EndProcedure
 
-XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"
-XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pi4"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pbi"
 
 Procedure.i Main()
   Protected calls.i
@@ -181,124 +177,44 @@ GPU_ASSERTS = r'''
 '''
 
 
+def once(text: str, old: str, new: str, what: str) -> str:
+    if text.count(old) != 1:
+        raise AssertionError(what)
+    return text.replace(old, new, 1)
+
+
 def main() -> int:
-    if not COMPILER.is_file():
-        raise SystemExit(f"compiler not found: {COMPILER}")
-    prelude, separator, _ = GATE.read_text(encoding="utf-8-sig").partition(
-        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"'
-    )
+    gates = Gates(__doc__)
+    prelude, separator, _ = (TESTS / "neon_vk_port_gate.pi4").read_text(encoding="utf-8-sig").partition(PORT)
     if not separator:
         raise AssertionError("port gate prelude changed")
-    geometry_marker = "; @PRODUCTION_PARTICLE_GEOMETRY@"
-    if TEST_BODY.count(geometry_marker) != 1:
-        raise AssertionError("particle geometry marker missing or duplicated")
-    chrome = CHROME.read_text(encoding="utf-8-sig")
-    particles = PARTICLES.read_text(encoding="utf-8-sig")
     geometry = "\n\n".join(
-        gate.procedure_body(chrome, name)
-        for name in ("nvcSpriteTrigQ16", "nvcSpriteCornerQ8")
-    ) + "\n\n" + gate.procedure_body(particles, "nvcParticleGeometry")
-    emitted_gate = TEST_BODY.replace(geometry_marker, geometry)
+        procedure_body(path.read_text(encoding="utf-8-sig"), name)
+        for path, name in ((CHROME, "nvcSpriteTrigQ16"), (CORNER, "nvcSpriteCornerQ8"), (PARTICLES, "nvcParticleGeometry"))
+    )
+    emitted_gate = once(TEST_BODY, "; @PRODUCTION_PARTICLE_GEOMETRY@", geometry, "particle geometry marker missing or duplicated")
     with tempfile.TemporaryDirectory(prefix="neon-vk-particles-") as temp:
-        source = Path(temp) / "neon_vk_particle_port_gate.pi4"
-        image = Path(temp) / "neon_vk_particle_port_gate.img"
+        work = Path(temp)
+        source = work / "neon_vk_particle_port_gate.pi4"
         source.write_text(prelude + emitted_gate, encoding="utf-8")
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(source), "-t", "pi4", "-s",
-             "--entry-returns", "--load-addr", "0x400000", "--bss-addr", "0x800000",
-             "--stack-addr", "0x3000000", "-o", str(image)],
-            cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode or not image.is_file():
-            raise AssertionError(f"particle port compilation failed:\n{run.stdout}\n{run.stderr}")
-        a64 = gate.load_interpreter(ROOT / "tools/a64/a64_interp.py")
-        base = a64.A64
-
-        class FloatingPointA64(base):
-            def __init__(self):
-                super().__init__()
-                self.enable_system_registers(el=2)
-
-        a64.A64 = FloatingPointA64
-        result, steps = gate.execute(a64, image, 3_000_000)
-        if result:
-            raise AssertionError(f"particle port assertion {result} failed after {steps:,} instructions")
-        print(f"PASS: Neon Vulkan particle port ({steps:,} emitted A64 instructions)")
-        marker = 'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"'
-        gpu_body = emitted_gate.replace(marker, GPU_STUBS + '\n' + marker, 1)
-        gpu_body = gpu_body.replace(
-            'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pi4"',
-            'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pi4"\n'
-            'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_csd_port.pi4"', 1)
+        gates.judge("Neon Vulkan particle port", source, work)
+        gpu_body = once(emitted_gate, PORT, GPU_STUBS + "\n" + PORT, "particle gate include changed")
+        gpu_body = once(gpu_body, PARTICLE_PORT, PARTICLE_PORT + "\n" + CSD_PORT, "particle gate include changed")
         end_marker = ('  If NeonVkPortParticleInit(1) <> 0 Or nvpParticleCount <> 0 : ProcedureReturn 35 : EndIf\n'
                       '  ProcedureReturn 0\nEndProcedure\n')
-        if gpu_body.count(end_marker) != 1:
-            raise AssertionError("particle gate Main end changed")
-        gpu_body = gpu_body.replace(end_marker, end_marker.replace('  ProcedureReturn 0\n',
-                                                              GPU_ASSERTS + '  ProcedureReturn 0\n'), 1)
-        gpu_source = Path(temp) / "neon_vk_particle_gpu_port_gate.pi4"
-        gpu_image = Path(temp) / "neon_vk_particle_gpu_port_gate.img"
-        gpu_source.write_text(prelude + gpu_body, encoding="utf-8")
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(gpu_source), "-t", "pi4", "-s",
-             "--entry-returns", "--load-addr", "0x400000", "--bss-addr", "0x800000",
-             "--stack-addr", "0x3000000", "-o", str(gpu_image)],
-            cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode or not gpu_image.is_file():
-            raise AssertionError(f"GPU particle port compilation failed:\n{run.stdout}\n{run.stderr}")
-        result, steps = gate.execute(a64, gpu_image, 3_000_000)
-        if result:
-            raise AssertionError(f"GPU particle port assertion {result} failed after {steps:,} instructions")
-        print(f"PASS: CPU/GPU particle route isolation ({steps:,} emitted A64 instructions)")
-        production = PRODUCTION.read_text(encoding="utf-8-sig")
-        marker = 'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"'
-        if production.count(marker) != 1:
-            raise AssertionError("production include point changed")
-        production_source = Path(temp) / "neon_vk_particle_production_include.pi4"
-        production_image = Path(temp) / "neon_vk_particle_production_include.img"
-        production_source.write_text(
-            production.replace(marker, marker + '\nXIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pi4"'),
-            encoding="utf-8",
-        )
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(production_source), "-t", "pi4", "-s",
-             "--entry-returns", "--load-addr", "0x800000", "--bss-addr", "0x2000000",
-             "--stack-addr", "0x4000000", "-o", str(production_image)],
-            cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode:
-            raise AssertionError(f"production include compilation failed:\n{run.stdout}\n{run.stderr}")
-        for _ in range(50):
-            if production_image.is_file():
-                break
-            time.sleep(0.1)
-        if not production_image.is_file():
-            raise AssertionError("production include linker did not emit an image")
-        print("PASS: particle adapter compiles with the real Vulkan/Neon composition")
-        csd_proof = (ROOT / "RaspberryPi4/Examples/Diagnostics/vulkanNeonParticleCsdModuleProof.pi4").read_text(encoding="utf-8-sig")
-        marker = 'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_csd.pi4"'
-        if csd_proof.count(marker) != 1:
-            raise AssertionError("CSD production include point changed")
-        csd_source = Path(temp) / "neon_vk_particle_gpu_production_include.pi4"
-        csd_image = Path(temp) / "neon_vk_particle_gpu_production_include.img"
-        csd_source.write_text(csd_proof.replace(marker, marker + '\n'
-            'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"\n'
-            'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pi4"\n'
-            'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_csd_port.pi4"'), encoding="utf-8")
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(csd_source), "-t", "pi4", "-s",
-             "--entry-returns", "--load-addr", "0x800000", "--bss-addr", "0x2000000",
-             "--stack-addr", "0x4000000", "-o", str(csd_image)],
-            cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode or not csd_image.is_file():
-            raise AssertionError(f"GPU port + production CSD composition failed:\n{run.stdout}\n{run.stderr}")
-        print("PASS: GPU particle adapter compiles with the real Pi 4 CSD backend")
+        gpu_body = once(gpu_body, end_marker, end_marker.replace('  ProcedureReturn 0\n', GPU_ASSERTS + '  ProcedureReturn 0\n'),
+                        "particle gate Main end changed")
+        source = work / "neon_vk_particle_gpu_port_gate.pi4"
+        source.write_text(prelude + gpu_body, encoding="utf-8")
+        gates.judge("CPU/GPU particle route isolation", source, work)
+        production = (EXAMPLES / "vulkanNeonPortBmpProof.pi4").read_text(encoding="utf-8-sig")
+        source = work / "neon_vk_particle_production_include.pi4"
+        source.write_text(once(production, PORT, PORT + "\n" + PARTICLE_PORT, "production include point changed"), encoding="utf-8")
+        gates.compiles("particle adapter compiles with the real Vulkan/Neon composition", source, source.with_suffix(".img"), LARGE)
+        module = (EXAMPLES / "vulkanNeonParticleCsdModuleProof.pi4").read_text(encoding="utf-8-sig")
+        source = work / "neon_vk_particle_gpu_production_include.pi4"
+        source.write_text(once(module, CSD, "\n".join((CSD, PORT, PARTICLE_PORT, CSD_PORT)), "CSD production include point changed"), encoding="utf-8")
+        gates.compiles("GPU particle adapter compiles with the real Pi 4 CSD backend", source, source.with_suffix(".img"), LARGE)
     return 0
 
 

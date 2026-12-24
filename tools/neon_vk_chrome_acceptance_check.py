@@ -22,6 +22,7 @@ import tempfile
 import time
 import pathlib as _pmfpath
 from pmf_compiler import resolve_compiler
+from neon_gate_run import LOAD, LOADER_LR, STACK, STACK_BYTES, STEP_LIMIT, execute, load_interpreter, procedure_body, symbol_bounds  # noqa: F401
 from neon_vk_geometry_contract import compose as compose_geometry, cases as geometry_cases, validate_constants as validate_geometry_constants, validate_vulkan_constants
 
 
@@ -37,15 +38,14 @@ FRONTEND = ROOT / "Anvil/Graphics/neon_frontend.pbi"
 ADAPTER_HELPERS = (
     ROOT / "Anvil/Graphics/Vulkan/neon_vk_line_stream.pbi",
     ROOT / "Anvil/Graphics/Vulkan/neon_vk_outline.pbi",
+    ROOT / "Anvil/Graphics/Vulkan/neon_vk_sprite_geometry.pbi",
+    ROOT / "Anvil/Graphics/Vulkan/neon_vk_sprite_batch.pbi",
+    ROOT / "Anvil/Graphics/Vulkan/neon_vk_text_glyphs.pbi",
+    ROOT / "Anvil/Graphics/Vulkan/neon_vk_text_mapped.pbi",
     ROOT / "Anvil/Graphics/Vulkan/neon_vk_wsi_bridge.pbi",
 )
 DEFAULT_COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
 DEFAULT_INTERP = ROOT / "tools/a64/a64_interp.py"
-LOAD = 0x00400000
-STACK = 0x03000000
-STACK_BYTES = 0x00100000
-LOADER_LR = 0xDEAD0000
-STEP_LIMIT = 2_000_000
 HOOK_STEP_LIMIT = 6_000_000
 HOOK_ASSERTIONS = 55
 GEOMETRY_ASSERTIONS = len(geometry_cases()[1])
@@ -105,16 +105,6 @@ def locate(value: str | None, fallback: Path, label: str) -> Path:
     if not path.is_file():
         raise AssertionError(f"{label} not found: {path}")
     return path
-
-
-def load_interpreter(path: Path):
-    spec = importlib.util.spec_from_file_location("anvil_neon_vk_chrome_a64", path)
-    if spec is None or spec.loader is None:
-        raise AssertionError(f"cannot load interpreter: {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def replace_once(text: str, old: str, new: str) -> str:
@@ -179,70 +169,6 @@ def box_batch_source(adapter_text: str) -> str:
     names = ("nvcBudgetCan", "nvcBudgetVertices", "nvcLogicalClip", "nvcLogicalVisible", "NeonVkChromeBox", "NeonVkChromeBoxBatchBegin", "NeonVkChromeBoxBatchEnd")
     production = "\n\n".join(procedure_body(adapter_text, name) for name in names)
     return source.replace(marker, production)
-
-
-def symbol_bounds(path: Path) -> tuple[int, int]:
-    found: dict[str, int] = {}
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        if key in ("__bss_start__", "__bss_end__"):
-            found[key] = int(value.strip(), 0)
-    return found["__bss_start__"], found["__bss_end__"]
-
-
-def execute(a64, image: Path, step_limit: int = STEP_LIMIT) -> tuple[int, int]:
-    blob = image.read_bytes()
-    bss = symbol_bounds(Path(str(image) + ".sym"))
-    code = (LOAD, LOAD + len(blob))
-    stack = (STACK - STACK_BYTES, STACK + 16)
-
-    def contains(ranges, address: int, size: int) -> bool:
-        return size > 0 and any(lo <= address and address + size <= hi for lo, hi in ranges)
-
-    cpu = a64.A64()
-    cpu.memory = {LOAD + i: byte for i, byte in enumerate(blob)}
-    a64.attach_symbols(cpu, image, LOAD)
-    cpu.pc = LOAD
-    cpu.sp = STACK
-    cpu.x[30] = LOADER_LR
-
-    def load(address: int, size: int) -> int:
-        cpu.align_guard(address, size, False)
-        if not contains((code, bss, stack), address, size):
-            raise AssertionError(f"oracle read outside image/BSS/stack: {address:#x}+{size}")
-        return sum(cpu.memory.get(address + i, 0) << (8 * i) for i in range(size))
-
-    def store(address: int, value: int, size: int) -> None:
-        cpu.align_guard(address, size, True)
-        if not contains((bss, stack), address, size):
-            raise AssertionError(f"oracle write outside BSS/stack: {address:#x}+{size}")
-        for i in range(size):
-            cpu.memory[address + i] = (value >> (8 * i)) & 0xFF
-
-    cpu.load = load
-    cpu.store = store
-    deadline = time.monotonic() + 300
-    for steps in range(step_limit):
-        if steps % 1024 == 0 and time.monotonic() > deadline:
-            raise AssertionError("emitted gate exceeded its five-minute wall-clock bound")
-        if cpu.pc == LOADER_LR:
-            return cpu.x[0], steps
-        cpu.step()
-    raise AssertionError(f"emitted gate did not return within {step_limit:,} instructions")
-
-
-def procedure_body(text: str, name: str) -> str:
-    matches = list(re.finditer(rf"(?mi)^Procedure(?:\.[A-Za-z])?\s+{re.escape(name)}\s*\([^\r\n]*\)", text))
-    if len(matches) != 1:
-        raise AssertionError(f"expected one procedure owner for {name}, found {len(matches)}")
-    match = matches[0]
-    end = re.search(r"(?mi)^EndProcedure\s*$", text[match.end():])
-    if not end:
-        raise AssertionError(f"adapter procedure {name} has no EndProcedure")
-    return text[match.start():match.end() + end.end()]
 
 
 def procedure_containing(text: str, needle: str) -> tuple[str, str]:

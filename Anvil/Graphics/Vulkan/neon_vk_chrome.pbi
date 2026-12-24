@@ -2563,11 +2563,6 @@ Procedure nvcSpriteTrigQ16(angleQ16.i, *cosQ16, *sinQ16)
   PokeI(*cosQ16, x) : PokeI(*sinQ16, y)
 EndProcedure
 
-Procedure nvcSpriteCornerQ8(centerXQ8.i, centerYQ8.i, localXQ8.i, localYQ8.i, cosQ16.i, sinQ16.i, *xQ8, *yQ8)
-  PokeI(*xQ8, centerXQ8 + (localXQ8 * cosQ16 - localYQ8 * sinQ16) / 65536)
-  PokeI(*yQ8, centerYQ8 + (localXQ8 * sinQ16 + localYQ8 * cosQ16) / 65536)
-EndProcedure
-
 ; Triangle-list helpers retain the fallback fan lowering and one-pixel line
 ; quads through the atlas's owned white texel. Capable backends also own a fan pipeline;
 ; no native Neon/V3D record or CPU framebuffer path is reachable here.
@@ -3049,84 +3044,7 @@ Procedure.i NeonVkChromeImageSpriteDraw(x.i, y.i, sourceX.i, sourceY.i, sourceW.
   ProcedureReturn NeonVkChromeImageSpriteDrawId(1, x, y, sourceX, sourceY, sourceW, sourceH, drawW, drawH, colour)
 EndProcedure
 
-; `x,y` and `drawW,drawH` are Neon's pre-camera top-left and scaled size.
-; Camera coordinates are in the same logical canvas. A positive Q16 radian
-; angle rotates clockwise on the screen, as in DrawGLSprite. `zoomQ16=65536`
-; is 1.0. This records vertices only; V3D samples/blends the image.
-Procedure.i nvcSpriteTransformRegion(x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i, drawW.i, drawH.i, colour.i, angleQ16.i, cameraX.i, cameraY.i, zoomQ16.i, ignoreCamera.i, atlasX.i, atlasY.i, spriteW.i, spriteH.i, textureW.i, textureH.i, setHandle.i, dryRun.i)
-  Define xQ8.i, yQ8.i, wQ8.i, hQ8.i, centerXQ8.i, centerYQ8.i
-  Define halfWQ8.i, halfHQ8.i, cosQ16.i, sinQ16.i, first.i
-  Define tlX.i, tlY.i, trX.i, trY.i, blX.i, blY.i, brX.i, brY.i
-  Define u0.i, u1.i, v0.i, v1.i
-  If nvcInFrame = 0
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-  EndIf
-  If sourceX < 0 Or sourceY < 0 Or sourceW < 1 Or sourceH < 1 Or drawW < 1 Or drawH < 1
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If sourceX >= spriteW Or sourceY >= spriteH Or sourceW > spriteW - sourceX Or sourceH > spriteH - sourceY
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If textureW < 1 Or textureH < 1 Or setHandle = 0
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-  EndIf
-  ; These input limits precede every fixed-point product and turn reduction.
-  ; They keep all Q8 and Q16 intermediates in signed 64-bit range.
-  If x < -16384 Or x > 16384 Or y < -16384 Or y > 16384
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If drawW > 4096 Or drawH > 4096 Or angleQ16 < -#NVC_SPRITE_MAX_ANGLE_Q16 Or angleQ16 > #NVC_SPRITE_MAX_ANGLE_Q16
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If nvcLogicalW < 1 Or nvcLogicalH < 1 Or nvcLogicalW > 8192 Or nvcLogicalH > 8192 Or nvcPhysicalW < 1 Or nvcPhysicalH < 1 Or nvcPhysicalW > 8192 Or nvcPhysicalH > 8192
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If ignoreCamera = 0
-    If cameraX < -16384 Or cameraX > 16384 Or cameraY < -16384 Or cameraY > 16384 Or zoomQ16 < 1 Or zoomQ16 > 1048576
-      ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-    EndIf
-  EndIf
-  If nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0 Or nvcDrawCount >= nvcMaxQuads Or nvcVertices + 6 > nvcMaxVertexQuads * 6
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-  EndIf
-  xQ8 = x * 256 : yQ8 = y * 256
-  wQ8 = drawW * 256 : hQ8 = drawH * 256
-  If ignoreCamera = 0
-    centerXQ8 = nvcLogicalW * 128 : centerYQ8 = nvcLogicalH * 128
-    xQ8 = centerXQ8 + ((xQ8 - cameraX * 256 - centerXQ8) * zoomQ16) / 65536
-    yQ8 = centerYQ8 + ((yQ8 - cameraY * 256 - centerYQ8) * zoomQ16) / 65536
-    wQ8 = (wQ8 * zoomQ16) / 65536 : hQ8 = (hQ8 * zoomQ16) / 65536
-  EndIf
-  If wQ8 < 1 Or hQ8 < 1 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  halfWQ8 = wQ8 / 2 : halfHQ8 = hQ8 / 2
-  centerXQ8 = xQ8 + halfWQ8 : centerYQ8 = yQ8 + halfHQ8
-  nvcSpriteTrigQ16(angleQ16, @cosQ16, @sinQ16)
-  nvcSpriteCornerQ8(centerXQ8, centerYQ8, -halfWQ8, -halfHQ8, cosQ16, sinQ16, @tlX, @tlY)
-  nvcSpriteCornerQ8(centerXQ8, centerYQ8, halfWQ8, -halfHQ8, cosQ16, sinQ16, @trX, @trY)
-  nvcSpriteCornerQ8(centerXQ8, centerYQ8, -halfWQ8, halfHQ8, cosQ16, sinQ16, @blX, @blY)
-  nvcSpriteCornerQ8(centerXQ8, centerYQ8, halfWQ8, halfHQ8, cosQ16, sinQ16, @brX, @brY)
-  If tlX < -#NVC_SPRITE_Q8_LIMIT Or tlX > #NVC_SPRITE_Q8_LIMIT Or tlY < -#NVC_SPRITE_Q8_LIMIT Or tlY > #NVC_SPRITE_Q8_LIMIT Or trX < -#NVC_SPRITE_Q8_LIMIT Or trX > #NVC_SPRITE_Q8_LIMIT Or trY < -#NVC_SPRITE_Q8_LIMIT Or trY > #NVC_SPRITE_Q8_LIMIT
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If blX < -#NVC_SPRITE_Q8_LIMIT Or blX > #NVC_SPRITE_Q8_LIMIT Or blY < -#NVC_SPRITE_Q8_LIMIT Or blY > #NVC_SPRITE_Q8_LIMIT Or brX < -#NVC_SPRITE_Q8_LIMIT Or brX > #NVC_SPRITE_Q8_LIMIT Or brY < -#NVC_SPRITE_Q8_LIMIT Or brY > #NVC_SPRITE_Q8_LIMIT
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-  If dryRun <> 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
-  u0 = GraphicsF32RatioBits(atlasX + sourceX, textureW) : u1 = GraphicsF32RatioBits(atlasX + sourceX + sourceW, textureW)
-  v0 = GraphicsF32RatioBits(atlasY + sourceY, textureH) : v1 = GraphicsF32RatioBits(atlasY + sourceY + sourceH, textureH)
-  If nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-  nvcBudgetVertices(1, 6)
-  first = nvcVertices
-  nvcSpriteVertexQ8(first + 0, tlX, tlY, u0, v0)
-  nvcSpriteVertexQ8(first + 1, blX, blY, u0, v1)
-  nvcSpriteVertexQ8(first + 2, brX, brY, u1, v1)
-  nvcSpriteVertexQ8(first + 3, tlX, tlY, u0, v0)
-  nvcSpriteVertexQ8(first + 4, brX, brY, u1, v1)
-  nvcSpriteVertexQ8(first + 5, trX, trY, u1, v0)
-  nvcVertices = nvcVertices + 6
-  ProcedureReturn nvcDrawSet(first, 6, colour, setHandle)
-EndProcedure
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_geometry.pbi"
 
 Procedure.i NeonVkChromeSpriteTransform(x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i, drawW.i, drawH.i, colour.i, angleQ16.i, cameraX.i, cameraY.i, zoomQ16.i, ignoreCamera.i)
   If nvcLogoSource = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
@@ -3155,105 +3073,7 @@ Procedure.i NeonVkChromeImageSpriteDrawTransform(x.i, y.i, sourceX.i, sourceY.i,
   ProcedureReturn NeonVkChromeImageSpriteDrawTransformId(1, x, y, sourceX, sourceY, sourceW, sourceH, drawW, drawH, colour, angleQ16, cameraX, cameraY, zoomQ16, ignoreCamera)
 EndProcedure
 
-; Begin and Add retain commands only. End appends the entire group after all
-; intervening draws, using the clip active at End. IDs refer to live images;
-; replacing or clearing one invalidates the group rather than sampling a new
-; generation under old geometry. The group may be submitted in later frames
-; while its target geometry and image generations remain unchanged.
-Procedure.i NeonVkChromeSpriteBatchBegin()
-  If nvcReady = 0 Or nvcInFrame = 0 Or nvcRetainedBatchActive <> 0 Or nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0 Or nvcPathKind <> #NVC_PATH_NONE
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-  EndIf
-  nvcRetainedBatchLogicalW = nvcLogicalW : nvcRetainedBatchLogicalH = nvcLogicalH
-  nvcRetainedBatchTargetGeneration = nvcTargetGeneration
-  nvcRetainedBatchCount = 0 : nvcRetainedBatchActive = 1
-  ProcedureReturn #NEON_VK_CHROME_OK
-EndProcedure
-
-Procedure.i NeonVkChromeSpriteBatchAdd(id.i, x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i, drawW.i, drawH.i, colour.i, angleQ16.i, cameraX.i, cameraY.i, zoomQ16.i, ignoreCamera.i)
-  Define setHandle.i, imageW.i, imageH.i, generation.i
-  Define *item.NvcRetainedSprite
-  If nvcInFrame = 0 Or nvcRetainedBatchActive = 0 Or nvcLogicalW <> nvcRetainedBatchLogicalW Or nvcLogicalH <> nvcRetainedBatchLogicalH Or nvcTargetGeneration <> nvcRetainedBatchTargetGeneration
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-  EndIf
-  If nvcRetainedBatchCount >= #NVC_RETAINED_BATCH_MAX
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-  EndIf
-  If id < 1 Or id > #NVC_MULTI_SPRITE_MAX
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If id = 1
-    setHandle = nvcImageSpriteSet : imageW = nvcImageSpriteW : imageH = nvcImageSpriteH
-    generation = nvcImageSpriteGeneration
-  Else
-    setHandle = nvcImageSpriteSets[id] : imageW = nvcImageSpriteWidths[id] : imageH = nvcImageSpriteHeights[id]
-    generation = nvcImageSpriteGenerations[id]
-  EndIf
-  If setHandle = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-  If sourceX < 0 Or sourceY < 0 Or sourceW < 1 Or sourceH < 1 Or drawW < 1 Or drawH < 1
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If sourceX >= imageW Or sourceY >= imageH Or sourceW > imageW - sourceX Or sourceH > imageH - sourceY
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  *item = @nvcRetainedItems[nvcRetainedBatchCount]
-  *item\id = id : *item\generation = generation
-  *item\x = x : *item\y = y
-  *item\sourceX = sourceX : *item\sourceY = sourceY
-  *item\sourceW = sourceW : *item\sourceH = sourceH
-  *item\drawW = drawW : *item\drawH = drawH : *item\colour = colour
-  *item\angleQ16 = angleQ16 : *item\cameraX = cameraX : *item\cameraY = cameraY
-  *item\zoomQ16 = zoomQ16 : *item\ignoreCamera = ignoreCamera
-  nvcRetainedBatchCount = nvcRetainedBatchCount + 1
-  ProcedureReturn #NEON_VK_CHROME_OK
-EndProcedure
-
-Procedure.i NeonVkChromeSpriteBatchEnd()
-  Define i.i, id.i, setHandle.i, imageW.i, imageH.i, generation.i, rc.i
-  Define *item.NvcRetainedSprite
-  If nvcInFrame = 0 Or nvcRetainedBatchActive = 0 Or nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0 Or nvcPathKind <> #NVC_PATH_NONE
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-  EndIf
-  If nvcLogicalW <> nvcRetainedBatchLogicalW Or nvcLogicalH <> nvcRetainedBatchLogicalH Or nvcTargetGeneration <> nvcRetainedBatchTargetGeneration
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-  EndIf
-  If nvcRetainedBatchCount > nvcMaxQuads - nvcDrawCount Or nvcRetainedBatchCount * 6 > nvcMaxVertexQuads * 6 - nvcVertices
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-  EndIf
-  If nvcBudgetCan(1, nvcRetainedBatchCount, nvcRetainedBatchCount * 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-  If nvcRetainedBatchCount = 0
-    nvcRetainedBatchActive = 0
-    ProcedureReturn #NEON_VK_CHROME_OK
-  EndIf
-  ; The first pass is read-only: a bad later item cannot append an earlier one.
-  For i = 0 To nvcRetainedBatchCount - 1
-    *item = @nvcRetainedItems[i] : id = *item\id
-    If id = 1
-      setHandle = nvcImageSpriteSet : imageW = nvcImageSpriteW : imageH = nvcImageSpriteH
-      generation = nvcImageSpriteGeneration
-    Else
-      setHandle = nvcImageSpriteSets[id] : imageW = nvcImageSpriteWidths[id] : imageH = nvcImageSpriteHeights[id]
-      generation = nvcImageSpriteGenerations[id]
-    EndIf
-    If setHandle = 0 Or generation <> *item\generation
-      ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
-    EndIf
-    rc = nvcSpriteTransformRegion(*item\x, *item\y, *item\sourceX, *item\sourceY, *item\sourceW, *item\sourceH, *item\drawW, *item\drawH, *item\colour, *item\angleQ16, *item\cameraX, *item\cameraY, *item\zoomQ16, *item\ignoreCamera, 0, 0, imageW, imageH, imageW, imageH, setHandle, 1)
-    If rc <> #NEON_VK_CHROME_OK : ProcedureReturn rc : EndIf
-  Next
-  For i = 0 To nvcRetainedBatchCount - 1
-    *item = @nvcRetainedItems[i] : id = *item\id
-    If id = 1
-      setHandle = nvcImageSpriteSet : imageW = nvcImageSpriteW : imageH = nvcImageSpriteH
-    Else
-      setHandle = nvcImageSpriteSets[id] : imageW = nvcImageSpriteWidths[id] : imageH = nvcImageSpriteHeights[id]
-    EndIf
-    rc = nvcSpriteTransformRegion(*item\x, *item\y, *item\sourceX, *item\sourceY, *item\sourceW, *item\sourceH, *item\drawW, *item\drawH, *item\colour, *item\angleQ16, *item\cameraX, *item\cameraY, *item\zoomQ16, *item\ignoreCamera, 0, 0, imageW, imageH, imageW, imageH, setHandle, 0)
-    If rc <> #NEON_VK_CHROME_OK : ProcedureReturn rc : EndIf
-  Next
-  nvcRetainedBatchActive = 0 : nvcRetainedBatchCount = 0
-  ProcedureReturn #NEON_VK_CHROME_OK
-EndProcedure
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_batch.pbi"
 
 ; Preserve the original full-size, opaque RGB logo call.
 Procedure.i NeonVkChromeLogo(x.i, y.i)
@@ -3924,11 +3744,6 @@ Procedure.i NeonVkChromeTTCacheMisses()
   ProcedureReturn nvcTTCacheMisses
 EndProcedure
 
-Procedure.i nvcTTRoundDiv(numerator.i, denominator.i)
-  If numerator < 0 : ProcedureReturn -((0 - numerator + denominator / 2) / denominator) : EndIf
-  ProcedureReturn (numerator + denominator / 2) / denominator
-EndProcedure
-
 ; ----------------------------------------------------------------------
 ;  THE LAYOUT OF A SHORT TEXT IS KEPT AND USED AGAIN WHILE THE TEXT IS THE SAME.
 ;  Shaping a TrueType line is the expensive half of drawing it: the Pi 4 banner
@@ -4004,138 +3819,7 @@ Procedure nvcTTLCLoad(e.i)
   Next
 EndProcedure
 
-Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i,advanceQ16.i,snapToPixel.i,controlMode.i)
-  Define length.i, i.i, slot.i, generation.i, entry.i, rc.i
-  Define count.i, lines.i, measured.i, visible.i, originX.i, baseline.i, anchorX.i, anchorY.i, lineAscent.i, units.i, first.i, uv0.i, uv1.i, vv0.i, vv1.i
-  Define leftQ16.i, topQ16.i, rightQ16.i, bottomQ16.i, centerXQ16.i, centerYQ16.i
-  If advanceQ16<0 Or advanceQ16>536870912 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  If snapToPixel<0 Or snapToPixel>1 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  If controlMode<0 Or controlMode>2 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  nvcTTErrorStage = 0 : nvcTTUnitsProbe = 0 : nvcTTCountProbe = 0
-  nvcTTLinesProbe = 0 : nvcTTMeasuredProbe = 0 : nvcTTMetricsStateProbe = 0
-  If nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-  If *s = 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
-  If nvcTTDirty <> 0 : nvcTTErrorStage = 1 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-  slot = AnvilTrueTypeSlotSelected()
-  If slot < 0 Or AnvilTrueTypeSlotParserBound() = 0 : nvcTTErrorStage = 2 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-  While length < 4096 And PeekA(*s + length) <> 0 : length + 1 : Wend
-  If length >= 4096 : nvcTTErrorStage = 3 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-  ; Match NeonVkChromeMeasureWidth: chrome text stays on one line at the
-  ; framebuffer edge and lets the scissor clip its overflow.
-  generation = AnvilTrueTypeSlotGeneration(slot)
-  entry = nvcTTLCFind(*s, length, slot, generation, nvcTTFontPixels,advanceQ16,controlMode)
-  If entry >= 0
-    nvcTTLCLoad(entry)
-    count = nvcTTLCCount[entry] : lines = nvcTTLCLines[entry] : measured = nvcTTLCMeasured[entry]
-    rc = 1 : nvcTTLCHits + 1
-  Else
-    rc = AnvilTrueTypeLayoutUtf8Controls(*s, length, nvcTTFontPixels, 0, nvcTTFontPixels + 2, @nvcTTLayoutGlyph[0], @nvcTTLayoutX[0], @nvcTTLayoutY[0], @nvcTTLayoutAdvance[0], #ANVIL_TTL_ALIGN_LEFT, #NEON_VK_CHROME_TT_RUN_GLYPHS, @count, @lines, @measured,advanceQ16,controlMode)
-    nvcTTLCMisses + 1
-    If rc <> 0 And lines = 1 : nvcTTLCStore(*s, length, slot, generation, nvcTTFontPixels, count, lines, measured,advanceQ16,controlMode) : EndIf
-  EndIf
-  nvcTTLayoutRc = rc
-  nvcTTLayoutError = AnvilTrueTypeLayoutError()
-  nvcTTCountProbe = count : nvcTTLinesProbe = lines : nvcTTMeasuredProbe = measured
-  nvcTTMetricsStateProbe = AnvilTrueTypeMetricsOpenState()
-  If rc = 0 Or count < 0 Or count > #NEON_VK_CHROME_TT_RUN_GLYPHS : nvcTTErrorStage = 4 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ATLAS) : EndIf
-  generation = AnvilTrueTypeSlotGeneration(slot)
-  units = AnvilTrueTypeUnitsPerEm()
-  nvcTTUnitsProbe = units
-  If units < 1 : nvcTTErrorStage = 7 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ATLAS) : EndIf
-  lineAscent = (AnvilTrueTypeAscender() * nvcTTFontPixels) / units
-  If mapped <> 0
-    If spaceW < 1 Or spaceH < 1 Or targetW < 1 Or targetH < 1 Or spaceW > 8192 Or spaceH > 8192 Or targetW > 8192 Or targetH > 8192 Or zoomQ16 < 1 Or zoomQ16 > 1048576
-      nvcTTErrorStage = 9 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-    EndIf
-    If xQ16 < -1000000000000 Or xQ16 > 1000000000000 Or yQ16 < -1000000000000 Or yQ16 > 1000000000000 Or cameraXQ16 < -1000000000000 Or cameraXQ16 > 1000000000000 Or cameraYQ16 < -1000000000000 Or cameraYQ16 > 1000000000000
-      nvcTTErrorStage = 9 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-    EndIf
-    centerXQ16 = spaceW * 32768 : centerYQ16 = spaceH * 32768
-  Else
-    anchorX = xQ16 / 65536 : anchorY = yQ16 / 65536
-  EndIf
-  For i = 0 To count - 1
-    entry = nvcTTCacheFind(slot, generation, nvcTTFontPixels, nvcTTLayoutGlyph[i])
-    If entry < 0 : nvcTTErrorStage = 5 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-    If nvcTTW[entry] > 0 And nvcTTH[entry] > 0
-      visible + 1
-      If mapped <> 0
-        leftQ16 = xQ16 + nvcTTLayoutX[i] + nvcTTBearingX[entry] * 65536
-        topQ16 = yQ16 + lineAscent * 65536 - nvcTTLayoutY[i] - nvcTTBearingY[entry] * 65536
-        ; Per-reference geometry policy; layout and atlas identity are unchanged.
-        ; Apply before camera/target mapping, matching the desktop ordering.
-        If snapToPixel<>0
-          leftQ16 = nvcTTRoundDiv(leftQ16, 65536) * 65536
-          topQ16 = nvcTTRoundDiv(topQ16, 65536) * 65536
-        EndIf
-        If leftQ16 < -1000000000000 Or leftQ16 > 1000000000000 Or topQ16 < -1000000000000 Or topQ16 > 1000000000000
-          nvcTTErrorStage = 9 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-        EndIf
-        If ignoreCamera = 0
-          leftQ16 = centerXQ16 + ((leftQ16 - cameraXQ16 - centerXQ16) * zoomQ16) / 65536
-          topQ16 = centerYQ16 + ((topQ16 - cameraYQ16 - centerYQ16) * zoomQ16) / 65536
-          rightQ16 = leftQ16 + nvcTTW[entry] * zoomQ16
-          bottomQ16 = topQ16 + nvcTTH[entry] * zoomQ16
-        Else
-          rightQ16 = leftQ16 + nvcTTW[entry] * 65536
-          bottomQ16 = topQ16 + nvcTTH[entry] * 65536
-        EndIf
-        If leftQ16 < -1000000000000 Or leftQ16 > 1000000000000 Or topQ16 < -1000000000000 Or topQ16 > 1000000000000 Or rightQ16 < -1000000000000 Or rightQ16 > 1000000000000 Or bottomQ16 < -1000000000000 Or bottomQ16 > 1000000000000
-          nvcTTErrorStage = 9 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-        EndIf
-        nvcTTMapX0Q8[i] = nvcTTRoundDiv(leftQ16 * targetW, spaceW * 256)
-        nvcTTMapY0Q8[i] = nvcTTRoundDiv(topQ16 * targetH, spaceH * 256)
-        nvcTTMapX1Q8[i] = nvcTTRoundDiv(rightQ16 * targetW, spaceW * 256)
-        nvcTTMapY1Q8[i] = nvcTTRoundDiv(bottomQ16 * targetH, spaceH * 256)
-        If nvcTTMapX0Q8[i] < -#NVC_SPRITE_Q8_LIMIT Or nvcTTMapX0Q8[i] > #NVC_SPRITE_Q8_LIMIT Or nvcTTMapY0Q8[i] < -#NVC_SPRITE_Q8_LIMIT Or nvcTTMapY0Q8[i] > #NVC_SPRITE_Q8_LIMIT Or nvcTTMapX1Q8[i] < -#NVC_SPRITE_Q8_LIMIT Or nvcTTMapX1Q8[i] > #NVC_SPRITE_Q8_LIMIT Or nvcTTMapY1Q8[i] < -#NVC_SPRITE_Q8_LIMIT Or nvcTTMapY1Q8[i] > #NVC_SPRITE_Q8_LIMIT
-          nvcTTErrorStage = 9 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-        EndIf
-      EndIf
-    EndIf
-  Next
-  If visible = 0 : nvcGlyphs = nvcGlyphs + count : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
-  If nvcDrawCount >= nvcMaxQuads Or nvcVertices + visible * 6 > nvcMaxVertexQuads * 6
-    nvcTTErrorStage = 6 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
-  EndIf
-  If nvcBudgetCan(0, 1, visible * 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-  nvcGlyphs = nvcGlyphs + count : nvcRuns = nvcRuns + visible
-  nvcBudgetVertices(0, visible * 6)
-  first = nvcVertices
-  For i = 0 To count - 1
-    entry = nvcTTCacheFind(slot, generation, nvcTTFontPixels, nvcTTLayoutGlyph[i])
-    If nvcTTW[entry] > 0 And nvcTTH[entry] > 0
-      uv0 = GraphicsF32RatioBits(nvcTTX[entry], nvcAtlasW)
-      uv1 = GraphicsF32RatioBits(nvcTTX[entry] + nvcTTW[entry], nvcAtlasW)
-      vv0 = GraphicsF32RatioBits(nvcTTY[entry], nvcAtlasH)
-      vv1 = GraphicsF32RatioBits(nvcTTY[entry] + nvcTTH[entry], nvcAtlasH)
-      If mapped <> 0
-        nvcIncludeQuadBounds(nvcVertices, first, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], nvcTTMapX1Q8[i], nvcTTMapY1Q8[i])
-        nvcSpriteVertexQ8(nvcVertices + 0, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], uv0, vv0)
-        nvcSpriteVertexQ8(nvcVertices + 1, nvcTTMapX0Q8[i], nvcTTMapY1Q8[i], uv0, vv1)
-        nvcSpriteVertexQ8(nvcVertices + 2, nvcTTMapX1Q8[i], nvcTTMapY1Q8[i], uv1, vv1)
-        nvcSpriteVertexQ8(nvcVertices + 3, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], uv0, vv0)
-        nvcSpriteVertexQ8(nvcVertices + 4, nvcTTMapX1Q8[i], nvcTTMapY1Q8[i], uv1, vv1)
-        nvcSpriteVertexQ8(nvcVertices + 5, nvcTTMapX1Q8[i], nvcTTMapY0Q8[i], uv1, vv0)
-      Else
-        originX = anchorX + nvcTTFixed16Floor(nvcTTLayoutX[i])
-        baseline = anchorY + lineAscent - nvcTTFixed16Floor(nvcTTLayoutY[i])
-        nvcBoundedQuad(nvcVertices, first, originX + nvcTTBearingX[entry], baseline - nvcTTBearingY[entry], originX + nvcTTBearingX[entry] + nvcTTW[entry], baseline - nvcTTBearingY[entry] + nvcTTH[entry], uv0, vv0, uv1, vv1)
-      EndIf
-      nvcVertices + 6
-    EndIf
-  Next
-  If visible = 0 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
-  If mapped <> 0
-    ; Mapped vertices use Q8. Round the union outward once per text draw.
-    nvcQuadLeft = nvcTTFixed16Floor(nvcQuadLeft * 256)
-    nvcQuadTop = nvcTTFixed16Floor(nvcQuadTop * 256)
-    nvcQuadRight = -nvcTTFixed16Floor(-nvcQuadRight * 256)
-    nvcQuadBottom = -nvcTTFixed16Floor(-nvcQuadBottom * 256)
-  EndIf
-  rc = nvcDrawQuads(first, visible * 6, colour, 0, 0)
-  If rc <> #NEON_VK_CHROME_OK : nvcTTErrorStage = 8 : EndIf
-  ProcedureReturn rc
-EndProcedure
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_text_glyphs.pbi"
 
 Procedure.i nvcTTText(x.i, y.i, *s, colour.i)
   ProcedureReturn nvcTTTextMapped(x * 65536, y * 65536, *s, colour, 0, 1, 1, 1, 1, 0, 0, 65536, 1,0,1,0)
@@ -4222,35 +3906,7 @@ Procedure.i nvcBitmapTextMapped(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, 
   ProcedureReturn nvcDraw(first, glyphCount * 6, colour)
 EndProcedure
 
-; Apply canvas and camera geometry to positioned TrueType or bitmap glyphs.
-; The atlas raster size and source-space advances remain unchanged.
-Procedure.i NeonVkChromeTextMappedControls(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i,advanceQ16.i,snapToPixel.i,controlMode.i)
-  If controlMode<0 Or controlMode>2 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  If snapToPixel<0 Or snapToPixel>1 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  If advanceQ16<0 Or advanceQ16>536870912 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
-  If nvcInFrame = 0 Or font < 0 Or font > 3 Or spaceW < 1 Or spaceH < 1 Or targetW < 1 Or targetH < 1 Or zoomQ16 < 1
-    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
-  EndIf
-  If AnvilTrueTypeSlotSelected() < 0
-    If advanceQ16<>0 Or snapToPixel<>1 Or controlMode<>0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
-    ProcedureReturn nvcBitmapTextMapped(font, xQ16, yQ16, *s, colour, spaceW, spaceH, targetW, targetH, cameraXQ16, cameraYQ16, zoomQ16, ignoreCamera)
-  EndIf
-  nvcTTFontPixels = nvcTTFontHeightFor(font)
-  If nvcTTFontPixels < 1 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ATLAS) : EndIf
-  ProcedureReturn nvcTTTextMapped(xQ16, yQ16, *s, colour, 1, spaceW, spaceH, targetW, targetH, cameraXQ16, cameraYQ16, zoomQ16, ignoreCamera,advanceQ16,snapToPixel,controlMode)
-EndProcedure
-
-Procedure.i NeonVkChromeTextMappedSnap(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i,advanceQ16.i,snapToPixel.i)
-  ProcedureReturn NeonVkChromeTextMappedControls(font,xQ16,yQ16,*s,colour,spaceW,spaceH,targetW,targetH,cameraXQ16,cameraYQ16,zoomQ16,ignoreCamera,advanceQ16,snapToPixel,0)
-EndProcedure
-
-Procedure.i NeonVkChromeTextMappedAdvance(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i,advanceQ16.i)
-  ProcedureReturn NeonVkChromeTextMappedSnap(font,xQ16,yQ16,*s,colour,spaceW,spaceH,targetW,targetH,cameraXQ16,cameraYQ16,zoomQ16,ignoreCamera,advanceQ16,1)
-EndProcedure
-
-Procedure.i NeonVkChromeTextMapped(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i)
-  ProcedureReturn NeonVkChromeTextMappedAdvance(font,xQ16,yQ16,*s,colour,spaceW,spaceH,targetW,targetH,cameraXQ16,cameraYQ16,zoomQ16,ignoreCamera,0)
-EndProcedure
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_text_mapped.pbi"
 
 Procedure.i NeonVkChromeTrueTypeText(pixelHeight.i, x.i, y.i, *s, colour.i)
   If nvcInFrame = 0 Or nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0 Or pixelHeight < 1 Or pixelHeight > 512

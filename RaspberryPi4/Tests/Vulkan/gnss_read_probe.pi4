@@ -85,4 +85,12 @@ Procedure.i Main(services.i)
  PokeI($E1C00018,testLength) : PokeI($E1C00020,$454E4421)
  ProcedureReturn testFailures
 EndProcedure
-; Test sentence data is appended by the builder, with its checked checksum.
+
+; $GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47 and CR LF: 67 bytes.
+; tools/build_gnss_read_probe.py checks the count and the checksum.
+DataSection
+ testGga:
+ Data.a 36,71,80,71,71,65,44,49,50,51,53,49,57,44,52,56,48,55,46,48,51,56,44,78,44,48,49,49,51,49,46,48,48,48
+ Data.a 44,69,44,49,44,48,56,44,48,46,57,44,53,52,53,46,52,44,77,44,52,54,46,57,44,77,44,44,42,52,55,13,10
+ testGgaEnd:
+EndDataSection

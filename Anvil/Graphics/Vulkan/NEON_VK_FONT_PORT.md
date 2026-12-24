@@ -72,12 +72,14 @@ string-length and hidden-scalar capacity cases are included. Resident service
 routing and physical pointer interaction remain unqualified. See
 `../../../docs/evidence/neon-font-caret-proportional124-20261029`.
 
-`tools/neon_vk_font_port_check.py` is the historical emitted-A64 interpreter
-gate; it must not be run when the available-board rule excludes emulation.
-Its original scope checks loaded file
-and boot slots, two pixel heights, measured width and line height, right and
-centre placement, and refusal of mid-frame prewarm, face switch, dirty atlas,
-stale generation and unsupported canvas stretch. The Pi 4
+`RaspberryPi4/Tests/Vulkan/neon_vk_font_port_gate.pi4` checks loaded file and boot
+slots, two pixel heights, measured width and line height, right and centre
+placement, a second loaded face inside a frame, the spacing, snapping and control
+characters each handle carries, caret columns, and the refusal of mid-frame
+prewarm, dirty atlas and stale generation. It returned 0 on a Pi 4 on
+December 24, 2026. `tools/neon_vk_font_port_check.py --images DIR` builds it for a
+board; without the option its emitted code runs in the A64 interpreter, which must
+not be used when a board is available. The Pi 4
 [offscreen board proof](../../../docs/evidence/neon-vk-font-port-pi4-20261003/README.md)
 passed boot-slot TrueType width, right/centre placement and exact translated
 pixels through three Vulkan draws. That October 3 proof does not qualify every
