@@ -294,7 +294,7 @@ def main() -> int:
         )
         return 1
     print(
-        f"cyw43_rx_readiness_emitted_check: PASS - 111 labeled assertions, "
+        f"cyw43_rx_readiness_emitted_check: PASS - 119 labeled assertions, "
         f"{steps:,} A64 instructions; four generation-guard mutants, the "
         f"shared-scratch mutant and the re-entry-guard mutant rejected in "
         f"{mutant_steps + scratch_steps + busy_steps:,} instructions"

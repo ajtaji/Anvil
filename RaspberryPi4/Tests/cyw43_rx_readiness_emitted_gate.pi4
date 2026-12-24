@@ -236,7 +236,14 @@ Procedure.i GateIrqOp(op.i)
   ProcedureReturn 0
 EndProcedure
 
+; The ten milliseconds of quiet are over: the next pass reads although the line is quiet.
+Procedure GateLookDue()
+  cyw43_rxLookedAt = cyw43_Ticks() - cyw43_hz
+  cyw43_rxIrqPending = cyw43_rxIrqPending & (~#CYW43_I_HMB_FRAME_IND)
+EndProcedure
+
 Procedure GateIrqScriptReset()
+  GateLookDue()
   gate_statusFirst = 0
   gate_statusFresh = 0
   gate_statusReads = 0
@@ -341,11 +348,16 @@ Procedure.i Main()
   If Cyw43RxIrqTelemetry(1) = 0 Or gate_irqArmCalls <> 1 Or Cyw43RxIrqActive() = 0 : ProcedureReturn 5 : EndIf
   If Cyw43SetRxIrqIo(0) <> 0 : ProcedureReturn 6 : EndIf
 
-  ; Quiet readiness never suppresses the legacy read.
+  ; A quiet line spares the read, until ten milliseconds have passed since the last one.
   GateFifoReset()
   GateAppendEmpty()
   gate_irqPending = 0
-  If Cyw43Receive(0) <> 0 Or gate_f2Reads <> 1 : ProcedureReturn 7 : EndIf
+  cyw43_rxLookedAt = cyw43_Ticks()
+  If cyw43_RxFrame(-1, 1) <> 0 Or gate_f2Reads <> 0 : ProcedureReturn 7 : EndIf
+  If Cyw43RxSpared() <> 1 Or Cyw43RxIrqEmptyNoPending() <> 0 : ProcedureReturn 112 : EndIf
+  cyw43_rxIrqFirstNoPending = 0
+  GateLookDue()
+  If cyw43_RxFrame(-1, 1) <> 0 Or gate_f2Reads <> 1 Or Cyw43RxSpared() <> 1 : ProcedureReturn 113 : EndIf
   If Cyw43RxIrqFirstNoPending() <> 1 Or Cyw43RxIrqEmptyNoPending() <> 1 : ProcedureReturn 8 : EndIf
 
   ; One FRAME_IND authorizes a burst in telemetry, but scheduling remains one
@@ -363,6 +375,36 @@ Procedure.i Main()
   If Cyw43RxIrqNonemptyPending() <> 1 Or Cyw43RxIrqEmptyPending() <> 1 : ProcedureReturn 12 : EndIf
   If Cyw43RxIrqFirstNew()<>1 Or Cyw43RxIrqFirstInherited()<>1 : ProcedureReturn 95 : EndIf
   If (cyw43_rxIrqPending & #CYW43_I_HMB_FRAME_IND) <> 0 : ProcedureReturn 13 : EndIf
+
+  ; One acknowledgement carries a burst: its later frames ask nothing of the
+  ; device before they are read, however long ago the last read was.
+  GateFifoReset()
+  GateIrqScriptReset()
+  gate_irqPending = 1
+  gate_statusFirst = #CYW43_I_HMB_FRAME_IND
+  GateAppendData(1, $A1, 9) : GateAppendData(2, $A2, 9) : GateAppendData(3, $A3, 9) : GateAppendEmpty()
+  If Cyw43Receive(0) <> 64 Or Cyw43Receive(0) <> 64 Or Cyw43Receive(0) <> 64 : ProcedureReturn 114 : EndIf
+  If PeekA(Cyw43ReceivePtr()) <> $A3 Or gate_irqQuiesceCalls <> 1 Or gate_statusReads <> 1 : ProcedureReturn 115 : EndIf
+  If cyw43_RxFrame(-1, 1) <> 0 Or (cyw43_rxIrqPending & #CYW43_I_HMB_FRAME_IND) <> 0 : ProcedureReturn 116 : EndIf
+
+  ; A frame whose length the one before announced, in sixteens, is one read,
+  ; and needs no indication. One that is not so long is ended, not believed.
+  GateFifoReset()
+  GateIrqScriptReset()
+  *p = GateReserve(96)
+  GateHeader(*p, 92, 4, #CYW43_CHAN_DATA, 9)
+  cyw43_rxAhead = 96 : reads = Cyw43RxAheadReads() : cyw43_rxLookedAt = cyw43_Ticks()
+  If cyw43_RxFrame(-1, 1) <> 5 Or gate_f2Reads <> 1 Or Cyw43RxAheadReads() <> reads + 1 Or cyw43_rxAhead <> 0 : ProcedureReturn 117 : EndIf
+  GateFifoReset()
+  GateIrqScriptReset()
+  *p = GateReserve(96)
+  GateHeader(*p, 60, 5, #CYW43_CHAN_DATA, 9)
+  cyw43_rxAhead = 96 : reads = Cyw43RxAheadWrong()
+  If cyw43_RxFrame(-1, 1) <> 3 Or Cyw43RxAheadWrong() <> reads + 1 Or cyw43_rxAbortActive = 0 : ProcedureReturn 118 : EndIf
+  GateFifoReset() : GateIrqScriptReset() : GateAppendEmpty() : cyw43_RxFrame(-1, 1)
+  If cyw43_rxAbortActive <> 0 : ProcedureReturn 119 : EndIf
+  GateTelemetryCountersReset()
+  cyw43_rxIrqFirstNew = 1 : cyw43_rxIrqFirstInherited = 1
 
   ; A nonempty frame without an observed indication is retained as evidence,
   ; not rejected. This is the eventual enforcement admission criterion.

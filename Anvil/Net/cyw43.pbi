@@ -6486,6 +6486,8 @@ Procedure.i cyw43_RxFrame(wantId.i, allowQueued.i)
     Else
       cyw43_rxIrqNonemptyNoPending = cyw43_rxIrqNonemptyNoPending + 1
       quietNonempty = 1
+      ; Where one frame was, there may be more: the burst goes on to its end.
+      cyw43_rxIrqPending = cyw43_rxIrqPending | #CYW43_I_HMB_FRAME_IND
       If prevNextAtRead <> 0 : cyw43_rxIrqQuietPrevNext=cyw43_rxIrqQuietPrevNext+1 : EndIf
       ; Correlation sample only. It neither acknowledges a cause nor proves
       ; that an asserted host bit was caused by this FIFO frame.

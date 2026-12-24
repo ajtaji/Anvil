@@ -33,6 +33,9 @@ What was slow, as measured:
 
 A link that was dropped on purpose came back by itself after 9 s, on 5 GHz with WPA3. Not done: hash-to-element for SAE,
 which an access point may demand; the comparison of message 3's RSN element with the beacon's; WPA3 on the Pi 3, which
-leaves out networks that offer nothing else. The gates that run on the A64 model were not run, since a board was
-connected; `wifi_recovery_emitted_check.py`, `cyw43_rx_readiness_emitted_check.py`, `cyw43_f2_fifo_emitted_check.py`
-and the two `cyw43_rx_glom*` still describe the driver before this change.
+leaves out networks that offer nothing else.
+
+The five older gates of the Wi-Fi driver, which otherwise run on the A64 model, ran on the board a few hours later. As
+they were, `cyw43_f2_fifo`, `cyw43_rx_glom` and `cyw43_rx_glom_transport` pass. `cyw43_rx_readiness` (119 checks) and
+`wifi_recovery` (124) were brought up to the new driver and pass; the first showed that a frame found while the card's
+interrupt was quiet ended the burst after one frame, which is put right in the driver after build 590.

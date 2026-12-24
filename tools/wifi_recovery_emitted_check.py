@@ -45,7 +45,8 @@ def probe_source() -> str:
     globals_ = source_range(source, "Global gWifiRecPhase", "Global Dim wifi_recPmk")
     radio_globals = source_range(source, "Global gWifiRinitPhase", "Global gWifiRinitFwCalls")
     names = (
-        "wifi_RecordEapolFailure", "wifi_HandshakeFinish", "wifi_Handshake",
+        "wifi_RecordEapolFailure", "wifi_Random", "wifi_CandidateSee", "wifi_CandidateSecurity",
+        "wifi_SupplicantBegin", "wifi_InstallGroupKeys", "wifi_HandshakeFinish", "wifi_Handshake",
         "wifi_HexVal", "wifi_HexDigit", "wifi_ByteToHex", "wifi_U32ToHex",
         "wifi_HexToU32", "wifi_HexToBytes", "wifi_HexValid",
         "wifi_CandidateFinish", "wifi_AssocHandshake", "wifi_AssocProgress",
@@ -66,7 +67,8 @@ def probe_source() -> str:
     assoc = (ROOT / "Anvil" / "Net" / "wifi_assoc.pbi").read_text(encoding="utf-8")
     policy = (ROOT / "Anvil" / "Net" / "wifi_join_policy.pbi").read_text(encoding="utf-8")
     bodies = "\n\n".join((
-        assoc, procedure(policy, "AnvilWifiCandidateInPass"),
+        assoc, policy[policy.index("#ANVIL_WIFI_PASSES"):policy.index("; The find callback writes")],
+        source_range(source, "Global gWifiCandWpa3", "#WIFI_RSN3_IE_LEN"),
         source_range(source, "Global gWifiHealDelay", "Global gWifiHealDelay"),
         *(procedure(source, name) for name in names),
     ))
@@ -94,6 +96,14 @@ EnableExplicit
 #WIFI_RSN_IE_LEN = 22
 #ENTROPY_SPINS = 4000000
 #WPA2SUP_SENT_M2 = 2
+#WPA2SUP_AKM_PSK = 2
+#WPA2SUP_AKM_SAE = 8
+#CYW43_KEYS_PSK = 1
+#CYW43_KEYS_SAE = 2
+#WSAE_E_CONFIRM = -4
+Global gate_keys.i = 1, gate_host_auth.i, gate_security.i = -1, gate_pin.i, gate_ie_bytes.i
+Global gate_sae_armed.i, gate_sae_ends.i, gate_sae_done.i, gate_sae_error.i, gate_akm.i
+Global Dim gate_sae_pmk.a[32]
 #WPA2SUP_SENT_M4 = 4
 #WPA2SUP_SENT_G2 = 3
 #WPA2_FRAME_MIN = 113
@@ -312,7 +322,27 @@ Procedure.i EntropyTryWord(p.i)
   If gate_entropyRc = #ENTROPY_OK : PokeN(p, $01020304 + gate_entropyCalls) : EndIf
   ProcedureReturn gate_entropyRc
 EndProcedure
-Procedure.i Cyw43SetWpaIe(p.i, n.i, ms.i) : ProcedureReturn 0 : EndProcedure
+Procedure.i Cyw43SetWpaIe(p.i, n.i, ms.i) : gate_ie_bytes = n : ProcedureReturn 0 : EndProcedure
+; WPA3: what the scan offers, whether the radio leaves it to the host, and how the exchange ends.
+Procedure.i Cyw43ScanKeys(n.i) : ProcedureReturn gate_keys : EndProcedure
+Procedure.i Cyw43ScanRssi(n.i) : ProcedureReturn -50 : EndProcedure
+Procedure.i Cyw43ScanBssidByte(n.i, i.i) : ProcedureReturn i + 1 : EndProcedure
+Procedure.i Cyw43HostAuth() : ProcedureReturn gate_host_auth : EndProcedure
+Procedure.i Cyw43SecurityFor(wpa3.i, ms.i) : gate_security = wpa3 : ProcedureReturn 0 : EndProcedure
+Procedure Cyw43JoinPin(p.i, channel.i) : gate_pin = channel : EndProcedure
+Procedure SaeSetRandom(p.i) : EndProcedure
+Procedure.i SaePmk() : ProcedureReturn @gate_sae_pmk[0] : EndProcedure
+Procedure WifiSaeArm(own.i, pass.i, n.i, ssid.i, m.i) : gate_sae_armed = gate_sae_armed + 1 : EndProcedure
+Procedure WifiSaeEnd() : gate_sae_ends = gate_sae_ends + 1 : EndProcedure
+Procedure WifiSaeStep() : EndProcedure
+Procedure.i WifiSaeDone() : ProcedureReturn gate_sae_done : EndProcedure
+Procedure.i WifiSaeError() : ProcedureReturn gate_sae_error : EndProcedure
+Procedure.i WifiSaeState() : ProcedureReturn 0 : EndProcedure
+Procedure Wpa2SupSetAkm(akm.i) : gate_akm = akm : EndProcedure
+Procedure.i Wpa2SupIgtkLen() : ProcedureReturn 0 : EndProcedure
+Procedure.i Wpa2SupIgtkIndex() : ProcedureReturn 4 : EndProcedure
+Procedure.i Wpa2SupIgtk() : ProcedureReturn @gate_sae_pmk[0] : EndProcedure
+Procedure.i Wpa2SupIgtkIpn() : ProcedureReturn @gate_sae_pmk[0] : EndProcedure
 Procedure.i Cyw43SecItem(item.i, ms.i) : gate_secItem = gate_secItem + 1 : ProcedureReturn 0 : EndProcedure
 Procedure Cyw43SetJoinExpectation(v.i) : EndProcedure
 Procedure.i Cyw43ScanStart(a.i, ms.i) : ProcedureReturn 0 : EndProcedure
@@ -410,6 +440,9 @@ EndDataSection
 '''
     tests = r'''
 Procedure GateInit()
+  gate_keys = 1 : gate_host_auth = 0 : gate_security = -1 : gate_pin = 0 : gate_ie_bytes = 0
+  gate_sae_armed = 0 : gate_sae_ends = 0 : gate_sae_done = 0 : gate_sae_error = 0 : gate_akm = 0
+  gWifiCandWpa3 = 0 : gWifiCandPsk = 1 : gWifiCandChannel = 0
   Define i.i
   gate_ms = 1000 : gate_autoMs = 0 : gate_down = 0 : gate_wipes = 0
   gate_pbkdfCalls = 0 : gate_pbkdfState = #PBKDF2_STEP_RUNNING : gate_pbkdfBudget = 0
@@ -1069,6 +1102,40 @@ Procedure.i Main()
   For i=0 To 31 : If wifi_pmk[i] <> 0 : ProcedureReturn 106 : EndIf : Next
   For i=0 To 79 : If wifi_pmkVal[i] <> 0 : ProcedureReturn 106 : EndIf : Next
 
+  ; WPA3: what the scan row offers, and the radio leaves to the host, is taken,
+  ; and the join is to that row's access point.
+  GateInit() : gate_keys = #CYW43_KEYS_SAE | 4 : gate_host_auth = 1
+  wifi_CandidateSee(0)
+  If gWifiCandWpa3 <> 1 Or gWifiCandPsk <> 0 Or gWifiCandChannel < 1 Or wifi_candBssid[5] <> 6 : ProcedureReturn 118 : EndIf
+  gate_host_auth = 0 : wifi_CandidateSee(0) : If gWifiCandWpa3 <> 0 : ProcedureReturn 118 : EndIf
+
+  ; Its login makes no stored key and no PBKDF2, and leaves nothing armed.
+  GateInit() : gate_cacheHit = 0 : gate_autoMs = 1 : gate_handshakeSequence = 1
+  gWifiCandWpa3 = 1 : gWifiCandPsk = 0 : gWifiCandChannel = 36 : gate_sae_done = 1
+  If wifi_TrySlot(1, @gateScanSsid[0], 4) = 0 : ProcedureReturn 119 : EndIf
+  If gate_akm <> #WPA2SUP_AKM_SAE Or gate_security <> 1 Or gate_ie_bytes <> 28 Or gate_pin <> 36 : ProcedureReturn 119 : EndIf
+  If gate_settingsSet <> 0 Or gate_setKey <> 2 Or gate_sae_armed <> 1 Or gate_sae_ends < 1 : ProcedureReturn 119 : EndIf
+
+  ; WPA3 that does not finish: WPA2 where the network offers that as well,
+  GateInit() : gate_cacheHit = 0 : gate_autoMs = 1 : gate_handshakeSequence = 1
+  gWifiCandWpa3 = 1 : gate_sae_done = 0 : gate_sae_error = -5
+  If wifi_TrySlot(1, @gateScanSsid[0], 4) = 0 : ProcedureReturn 120 : EndIf
+  If gate_akm <> #WPA2SUP_AKM_PSK Or gate_security <> 0 Or gate_ie_bytes <> #WIFI_RSN_IE_LEN Or gate_settingsSet <> 1 : ProcedureReturn 120 : EndIf
+  ; and not after an answer that shows another password.
+  GateInit() : gate_cacheHit = 0 : gate_autoMs = 1 : gate_handshakeSequence = 1
+  gWifiCandWpa3 = 1 : gate_sae_done = 0 : gate_sae_error = #WSAE_E_CONFIRM
+  If wifi_TrySlot(1, @gateScanSsid[0], 4) <> 0 Or gate_akm <> #WPA2SUP_AKM_SAE Or gate_setKey <> 0 : ProcedureReturn 121 : EndIf
+
+  ; Recovery goes the same ways: no PBKDF2 for WPA3, then its second failure.
+  GateInit() : WifiRecoveryStart(0) : gWifiCandWpa3 = 1
+  gWifiRecSlot = 1 : gWifiRecSsidLen = 4 : gWifiRecPhase = #WIFI_REC_PMK
+  WifiRecoveryTick()
+  If gWifiRecPhase <> #WIFI_REC_DISASSOC Or gate_pbkdfCalls <> 0 Or gWifiRecPassLen < 1 : ProcedureReturn 122 : EndIf
+  gWifiRecAttempt = 1 : gate_sae_error = -5 : wifi_RecoverJoinFailed()
+  If gWifiRecPhase <> #WIFI_REC_PMK Or gWifiCandWpa3 <> 0 Or gWifiRecAttempt <> 0 : ProcedureReturn 123 : EndIf
+  gWifiCandWpa3 = 1 : gWifiRecAttempt = 1 : gate_sae_error = #WSAE_E_CONFIRM : wifi_RecoverJoinFailed()
+  If gWifiRecPhase <> #WIFI_REC_SCAN_SELECT Or gWifiRecPassLen <> 0 : ProcedureReturn 124 : EndIf
+
   ProcedureReturn 0
 EndProcedure
 '''
@@ -1102,9 +1169,14 @@ def build(compiler: Path, work: Path, probe: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, help="write the gate's program there and run nothing: for a board")
     parser.add_argument("--compiler", default=os.environ.get("PMF_COMPILER"))
     parser.add_argument("--interp", default=os.environ.get("PMF_A64_INTERP"))
     args = parser.parse_args()
+    if args.source:
+        args.source.write_text(probe_source(), encoding="utf-8", newline="\n")
+        print(f"written: {args.source}")
+        return 0
     compiler = Path(resolve_compiler(args.compiler))
     interp = emitted.required_path(args.interp, "PMF_A64_INTERP")
     a64 = emitted.load_interpreter(interp)
@@ -1212,7 +1284,7 @@ def main() -> int:
         print(f"wifi_recovery_emitted_check: FAIL assertion {result} after {steps:,} A64 instructions")
         return 1
     print(
-        "wifi_recovery_emitted_check: PASS - 117 assertions, "
+        "wifi_recovery_emitted_check: PASS - 124 assertions, "
         f"{steps:,} A64 instructions; candidate-owner/cache/send mutants rejected"
     )
     return 0
