@@ -96,7 +96,7 @@ Procedure avkExecuteSecondaries(commandBuffer.i,count.i,*buffers)
     avkCbFail(parent,#ANVIL_VK_ERR_STATE,"vkCmdExecuteCommands requires a recording primary command buffer.")
     ProcedureReturn
   EndIf
-  If avkCbQueryPool[parent]
+  If avkCbQueryPool[parent] And avkGeneralGraphics()=0
     avkCbFail(parent,#VK_ERROR_FEATURE_NOT_PRESENT,"This device does not support inherited occlusion queries.")
     ProcedureReturn
   EndIf
@@ -117,7 +117,7 @@ Procedure avkExecuteSecondaries(commandBuffer.i,count.i,*buffers)
     state=avkEffectiveCommandState(child)
     flags=avkCmdBeginFlags[child]
     link=avkSecondaryIndex(parent,child)
-    If (state<>#ANVIL_VK_CB_EXECUTABLE And state<>#ANVIL_VK_CB_PENDING) Or Bool(flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)<>Bool(avkCbRpActive[parent]) Or avkCbRpDone[child]
+    If (state<>#ANVIL_VK_CB_EXECUTABLE And state<>#ANVIL_VK_CB_PENDING) Or Bool(flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)<>Bool(avkCbRpActive[parent]) Or (avkCbRpDone[child] And avkGeneralGraphics()=0)
       avkCbFail(parent,#ANVIL_VK_ERR_STATE,"A secondary command buffer has an incompatible recording state or render pass.")
       ProcedureReturn
     EndIf

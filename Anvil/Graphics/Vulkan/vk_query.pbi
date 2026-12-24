@@ -78,7 +78,7 @@ Procedure avkRecordQuery(commandBuffer.i,kind.i,pool.i,first.i,count.i,buffer.i,
     Case #ANVIL_VK_OP_TIMESTAMP
       If avkQueryType[s]<>#VK_QUERY_TYPE_TIMESTAMP : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"A timestamp needs a timestamp pool.") : ProcedureReturn : EndIf
     Case #ANVIL_VK_OP_BEGIN_QUERY
-      If avkQueryType[s]<>#VK_QUERY_TYPE_OCCLUSION Or avkCbQueryPool[c] Or flags
+      If avkQueryType[s]<>#VK_QUERY_TYPE_OCCLUSION Or avkCbQueryPool[c] Or (flags And (flags<>#VK_QUERY_CONTROL_PRECISE_BIT Or avkGeneralGraphics()=0))
         avkCbFail(c,#ANVIL_VK_ERR_STATE,"Begin an inactive occlusion query with supported control flags.") : ProcedureReturn
       EndIf
     Case #ANVIL_VK_OP_END_QUERY
@@ -122,6 +122,18 @@ Procedure avkPlacePassQueryResults(c.i)
   Wend
 EndProcedure
 
+; Begin a query inside a render pass; one of several views counts in a query of its
+; own, place behind the first.
+Global avkFlightQuery.i                       ; the operation that began a query around whole render passes
+Procedure.i avkBeginCounter(op.i,d.i,place.i)
+  Define *q.AnvilVkQueryCommand=@avkQueryOp[op], s.i=avkQuerySlot(*q\pool,d), row.i
+  If s=0 Or *q\first+place>=avkQueryCount[s] : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  row=avkInternalBase(avkQueryMemory[s])+16*(*q\first+place)
+  avkFlightBackendAttempted=1
+  If avkBackendSubmitBufferCopy(row,avkQueryCounterAddress(s,*q\first+place),4)<>#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i avkExecuteQuery(op.i,d.i)
   Define *q.AnvilVkQueryCommand=@avkQueryOp[op]
   Define s.i=avkQuerySlot(*q\pool,d), row.i, i.i, destination.i, width.i, bytes.i
@@ -138,10 +150,14 @@ Procedure.i avkExecuteQuery(op.i,d.i)
       ; The reset row is zero. DMA owns cache maintenance for the counter line.
       avkFlightBackendAttempted=1
       If avkBackendSubmitBufferCopy(row,avkQueryCounterAddress(s,*q\first),4)<>#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+      avkFlightQuery=op
     Case #ANVIL_VK_OP_END_QUERY
-      avkFlightBackendAttempted=1
-      If avkBackendSubmitBufferCopy(avkQueryCounterAddress(s,*q\first),row,4)<>#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
-      PokeI(row+8,1)
+      ; One for each view of a pass.
+      avkFlightBackendAttempted=1 : avkFlightQuery=0
+      For i=0 To *q\count-1
+        If avkBackendSubmitBufferCopy(avkQueryCounterAddress(s,*q\first+i),row+i*16,4)<>#ANVIL_VK_JOB_DONE : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+        PokeI(row+i*16+8,1)
+      Next
     Case #ANVIL_VK_OP_COPY_QUERIES
       width=avkQueryWidth(*q\flags) : bytes=avkQuerySpan(s,*q\count,*q\stride,*q\flags)
       If avkTransferBufferResolve(*q\buffer,d,#VK_BUFFER_USAGE_TRANSFER_DST_BIT,*q\offset,bytes,@destination)=0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf

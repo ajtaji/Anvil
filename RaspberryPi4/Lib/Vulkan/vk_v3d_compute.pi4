@@ -37,7 +37,7 @@ EndProcedure
 ; What the pipeline says about a shader, in the compiler's words, and back.
 Procedure avkV3dStageKey(*k.AnvilVkStageKey, vertex.i)
   Protected n.i, info.AnvilVkFormatInfo
-  vscKey\list = *k\list : vscKey\count = *k\count : vscKey\coordinate = *k\coordinate : vscKey\points = *k\points : vscKey\samples = *k\samples : vscKey\alphaCover = *k\alphaCover : vscKey\flatDepth = *k\flatDepth
+  vscKey\list = *k\list : vscKey\count = *k\count : vscKey\coordinate = *k\coordinate : vscKey\points = *k\points : vscKey\samples = *k\samples : vscKey\alphaCover = *k\alphaCover : vscKey\alphaOne = *k\alphaOne : vscKey\clip = *k\clip : vscKey\flatDepth = *k\flatDepth
   vscKey\targets = 0 : vscKey\raw = 0 : vscKey\swapped = 0 : vscKey\blueFirst = *k\blueFirst : vscKey\first = *k\first : vscKey\active = 0
   If vertex : vscKey\first = 0 : vscKey\active = *k\first : EndIf
   For n = 0 To 3
@@ -48,7 +48,7 @@ Procedure avkV3dStageKey(*k.AnvilVkStageKey, vertex.i)
 EndProcedure
 Procedure avkV3dStageInfo(*i.AnvilVkStageInfo, vertex.i)
   Protected k.i, n.i, v.i
-  *i\reads = 0 : *i\inputWords = vsvInputs : *i\outputWords = vscOutputWords : *i\writesDepth = vsvWritesDepth : *i\covers = vsvCovers : *i\stores = vsvStores : *i\single = vsvSingle : *i\registers = vsvRegisters
+  *i\reads = 0 : *i\inputWords = vsvInputs : *i\outputWords = vscOutputWords : *i\writesDepth = vsvWritesDepth : *i\covers = vsvCovers : *i\stores = vsvStores : *i\early = vscEarlyTests : *i\four = vsvFour : *i\bySample = vscBySample : *i\single = vsvSingle : *i\registers = vsvRegisters
   If vertex : *i\reads = vsvReads : EndIf
   For k = 0 To 15 : *i\attribute[k] = vsvAttr[k] : Next
   If vertex = 0
@@ -72,7 +72,7 @@ Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
     If vscErr = #VSC_ERR_MEMORY : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
     ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT
   EndIf
-  *job\program = program
+  *job\program = program : *job\four = vsvFour
   *job\recipe = vsvUni : *job\recipeWords = vsvUniCount
   *job\resources = vscRes : *job\resourceCount = vscResCount
   *job\threadBytes = vsvSlots * 64 * #AVK_V3D_THREADS
@@ -90,7 +90,7 @@ Procedure.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
   If vscSharedBytes > #ANVIL_VK_MAX_WORKGROUP_MEMORY
     *job\error = "The compute shader's shared memory is larger than maxComputeSharedMemorySize." : ProcedureReturn #ANVIL_VK_ERR_ARGS
   EndIf
-  together = avkV3dGroupsTogether(size, vscBarriers)
+  together = 1 : If vscSubgroups = 0 : together = avkV3dGroupsTogether(size, vscBarriers) : EndIf          ; a subgroup is of one workgroup
   ; Every running workgroup has its own copy of the shared memory: with much of
   ; it, fewer run at once.
   While together > 1 And vscSharedBytes * together * #V3D_CSD_SUPERGROUPS > 2097152 : together = together >> 1 : Wend
@@ -117,8 +117,8 @@ Procedure.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
   ; The unit counts batches of sixteen invocations in 32 bits.
   groups = *job\groupsX * *job\groupsY * *job\groupsZ
   If groups > $FFFFFFFF / ((*job\invocations + 15) / 16) : ProcedureReturn -1 : EndIf
-  rc = V3dCsdBegin(*job\groupsX, *job\groupsY, *job\groupsZ, *job\invocations, *job\groupsTogether)
-  If rc = #V3D_OK : rc = V3dCsdCode(*job\codeBase, *job\codeBytes, #V3D_CSD_CFG5_PROPAGATE_NANS) : EndIf
+  rc = V3dCsdBegin(*job\groupsX, *job\groupsY, *job\groupsZ, *job\invocations, *job\groupsTogether) : If rc = #V3D_OK : V3dCsdFirst(*job\baseX, *job\baseY, *job\baseZ) : EndIf
+  If rc = #V3D_OK : rc = V3dCsdCode(*job\codeBase, *job\codeBytes, #V3D_CSD_CFG5_PROPAGATE_NANS | (Bool(*job\four) * #V3D_CSD_CFG5_THREADING)) : EndIf
   If rc = #V3D_OK : rc = V3dCsdUniforms(*job\uniformBase, *job\uniformBytes) : EndIf
   If rc <> #V3D_OK : avkV3dNative = rc : ProcedureReturn -1 : EndIf
   V3dCsdOutput(*job\memoryBase, *job\memoryBytes)

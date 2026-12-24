@@ -62,6 +62,8 @@ EndStructure
 #VSC_TEX=110 : #VSC_IMGLD=111 : #VSC_IMGST=112 : #VSC_IMGATOM=113
 #VSC_VPMOUT=120                 ; value; word imm of a vertex program's result
 #VSC_COVER=121                  ; mask: keep only these samples
+#VSC_ELECT=124                  ; all ones in the first lane that runs
+#VSC_LIVE=125                   ; not zero in a lane that has a pixel, at this moment
 #VSC_TLBZ=122 : #VSC_TLBC=123   ; depth; four numbers of color attachment imm
 #VSC_BUILTIN_INSTANCE=1003 : #VSC_BUILTIN_BASEINSTANCE=1004
 #VSC_INPUT_POINT=1000           ; the inputs the chip makes for points, x and y
@@ -80,7 +82,7 @@ EndStructure
 #VSC_U_TEX0=11 : #VSC_U_TEX1=12 ; texture and sampler state words, p=resource, q=flags
 #VSC_U_TEXSIZE=13               ; p=resource, q=component; width, height, depth, layers, levels, samples
 #VSC_U_SCRATCH=14               ; memory for values without a register, p bytes for each of 32 threads
-#VSC_U_VIEW=15                  ; the viewport: 0 and 1 half its size in 1/256 pixel, 2 and 3 scale and offset of the depth, 4 its bias a slope
+#VSC_U_VIEW=15                  ; the viewport: 0 and 1 half its size in 1/256 pixel, 2 and 3 scale and offset of the depth, 4 its bias a slope, 5 the view, 6 the draw's first vertex, 7 its number
 #VSC_U_FRAGCONFIG=16
 #VSC_U_BUFOUT=17                ; the offset from its address to the place for zeros, or with q=1 for lost writes
 Structure VscUniform Align #PB_Structure_AlignC

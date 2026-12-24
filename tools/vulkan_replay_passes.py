@@ -13,6 +13,7 @@ import tempfile
 import numpy as np
 
 SCENES = int(os.environ.get('SCENES', 40)); FIRST = int(os.environ.get('FIRST', 0))
+NEWER = int(os.environ.get('NEWER', 0))                    # the same scenes through what Vulkan 1.2 and 1.3 have for them
 # format: kind (f fractions, h floats, w 32-bit floats, u and i whole numbers), bytes, bits of red, green, blue and alpha from the lowest up, order
 F = {37: ('f', 4, (8, 8, 8, 8), 'rgba'), 44: ('f', 4, (8, 8, 8, 8), 'bgra'), 43: ('s', 4, (8, 8, 8, 8), 'rgba'), 50: ('s', 4, (8, 8, 8, 8), 'bgra'), 51: ('f', 4, (8, 8, 8, 8), 'rgba'), 9: ('f', 1, (8,), 'r'), 16: ('f', 2, (8, 8), 'rg'),
      2: ('f', 2, (4, 4, 4, 4), 'abgr'), 3: ('f', 2, (4, 4, 4, 4), 'argb'), 4: ('f', 2, (5, 6, 5), 'bgr'), 6: ('f', 2, (1, 5, 5, 5), 'abgr'), 7: ('f', 2, (1, 5, 5, 5), 'argb'), 8: ('f', 2, (5, 5, 5, 1), 'bgra'),
@@ -154,6 +155,15 @@ class Scene:
                 if k in sub['colors']:
                     if self.att[k]['resolve'] is not None: sub['resolve'][sub['colors'].index(k)] = self.att[k]['resolve']
                     break
+        # which way: a render pass of the second kind, with or without images in its framebuffer, or none at all
+        r = random.Random('way %d' % n); self.way = None; self.flat = -1
+        if NEWER:
+            self.way = r.choice(('two', 'imageless', 'dynamic', 'dynamic')) if all(sub['reads'] < 0 for sub in self.subs) else r.choice(('two', 'imageless'))
+            deep = [sub for sub in self.subs if sub['depth']]
+            if self.samples == 4 and deep and r.random() < 0.8:
+                self.flat = len(self.att); deep[-1]['flat'] = self.flat; self.att.append(dict(fmt=self.depth, levels=1, layers=1, level=0, layer=0, w=self.w, h=self.h, resolve=None, load=2, store=0, sload=2, sstore=0, clear=(0,) * 4))
+            for sub in self.subs:
+                for d in sub['ops']: d['more'] = d['kind'] == 'draw' and d['dynamic'] and r.random() < 0.8
 
     def color(self, f):
         """Four numbers a color of the format can be, as the 32 bits the API takes."""
@@ -233,7 +243,7 @@ def record(vk):
             f = a['fmt']; deep = f in DEPTHS; samples = 1 if k >= len(s.formats) + bool(s.depth) else s.samples; aspect = (6 if f == 129 else 2) if deep else 1; read = any(sub['reads'] == k for sub in s.subs)
             i, m = vk.image(f, a['w'], a['h'], (3 if samples == 1 else 4 if any(k == q for q, _ in looked_at(s)) else 0) | (0x20 if deep else 0x10) | (0x80 if read else 0), layers=a['layers'], levels=a['levels'], samples=samples); images.append((i, m)); vk.layout(i, aspect)
             views.append(vk.view(i, f, aspect, level=a['level'], layer=a['layer']))
-            if samples > 1 or k >= len(s.formats) + bool(s.depth): continue
+            if samples > 1 or k >= len(s.formats) + bool(s.depth) and not NEWER: continue
             for l, data in enumerate(s.initial(n, k)):
                 for (part, size), asp in zip(data, (2, 4) if deep else (1,)):
                     if asp == 4 and f != 129: continue
@@ -243,9 +253,22 @@ def record(vk):
             keep = [k for k in range(len(s.att)) if k not in use[q] and any(k in u for u in use[:q]) and any(k in u for u in use[q + 1:])]
             subs.append(vk.S('VkSubpassDescription', colorAttachmentCount=len(sub['colors']), pColorAttachments=[ref(k) for k in sub['colors']] or None, pResolveAttachments=[ref(k) for k in sub['resolve']] if any(k >= 0 for k in sub['resolve']) else None,
                              pDepthStencilAttachment=ref(len(s.formats)) if sub['depth'] else None, inputAttachmentCount=int(sub['reads'] >= 0), pInputAttachments=[ref(sub['reads'])] if sub['reads'] >= 0 else None, preserveAttachmentCount=len(keep), pPreserveAttachments=keep or None))
-        rp = vk.make('vkCreateRenderPass', vk.S('VkRenderPassCreateInfo', attachmentCount=len(s.att), pAttachments=[vk.S('VkAttachmentDescription', format=a['fmt'], samples=1 if k >= len(s.formats) + bool(s.depth) else s.samples, loadOp=a['load'], storeOp=a['store'], stencilLoadOp=a['sload'], stencilStoreOp=a['sstore'], initialLayout=1, finalLayout=1) for k, a in enumerate(s.att)],
-                     subpassCount=len(subs), pSubpasses=subs, dependencyCount=max(0, len(subs) - 1), pDependencies=[vk.S('VkSubpassDependency', srcSubpass=k, dstSubpass=k + 1, srcStageMask=0x8000, dstStageMask=0x8000, srcAccessMask=0x10000, dstAccessMask=0x18000) for k in range(len(subs) - 1)] or None))
-        fb = vk.make('vkCreateFramebuffer', vk.S('VkFramebufferCreateInfo', renderPass=rp, attachmentCount=len(s.att), pAttachments=views, width=s.w, height=s.h, layers=1))
+        if s.way is None:
+            rp = vk.make('vkCreateRenderPass', vk.S('VkRenderPassCreateInfo', attachmentCount=len(s.att), pAttachments=[vk.S('VkAttachmentDescription', format=a['fmt'], samples=1 if k >= len(s.formats) + bool(s.depth) else s.samples, loadOp=a['load'], storeOp=a['store'], stencilLoadOp=a['sload'], stencilStoreOp=a['sstore'], initialLayout=1, finalLayout=1) for k, a in enumerate(s.att)],
+                         subpassCount=len(subs), pSubpasses=subs, dependencyCount=max(0, len(subs) - 1), pDependencies=[vk.S('VkSubpassDependency', srcSubpass=k, dstSubpass=k + 1, srcStageMask=0x8000, dstStageMask=0x8000, srcAccessMask=0x10000, dstAccessMask=0x18000) for k in range(len(subs) - 1)] or None))
+            fb = vk.make('vkCreateFramebuffer', vk.S('VkFramebufferCreateInfo', renderPass=rp, attachmentCount=len(s.att), pAttachments=views, width=s.w, height=s.h, layers=1))
+        elif s.way != 'dynamic':
+            two = lambda k: vk.S('VkAttachmentReference2', attachment=k & 0xFFFFFFFF, layout=1, aspectMask=1); subs = []
+            for q, sub in enumerate(s.subs):
+                keep = [k for k in range(len(s.att)) if k not in use[q] and any(k in u for u in use[:q]) and any(k in u for u in use[q + 1:])]
+                deep = vk.S('VkSubpassDescriptionDepthStencilResolve', depthResolveMode=1, stencilResolveMode=1, pDepthStencilResolveAttachment=two(sub['flat'])) if 'flat' in sub else None
+                subs.append(vk.S('VkSubpassDescription2', pNext=deep, colorAttachmentCount=len(sub['colors']), pColorAttachments=[two(k) for k in sub['colors']] or None, pResolveAttachments=[two(k) for k in sub['resolve']] if any(k >= 0 for k in sub['resolve']) else None,
+                                 pDepthStencilAttachment=two(len(s.formats)) if sub['depth'] else None, inputAttachmentCount=int(sub['reads'] >= 0), pInputAttachments=[two(sub['reads'])] if sub['reads'] >= 0 else None, preserveAttachmentCount=len(keep), pPreserveAttachments=keep or None))
+            rp = vk.make('vkCreateRenderPass2', vk.S('VkRenderPassCreateInfo2', attachmentCount=len(s.att), pAttachments=[vk.S('VkAttachmentDescription2', format=a['fmt'], samples=1 if k >= len(s.formats) + bool(s.depth) else s.samples, loadOp=a['load'], storeOp=a['store'], stencilLoadOp=a['sload'], stencilStoreOp=a['sstore'], initialLayout=1, finalLayout=1) for k, a in enumerate(s.att)],
+                         subpassCount=len(subs), pSubpasses=subs, dependencyCount=max(0, len(subs) - 1), pDependencies=[vk.S('VkSubpassDependency2', srcSubpass=k, dstSubpass=k + 1, srcStageMask=0x8000, dstStageMask=0x8000, srcAccessMask=0x10000, dstAccessMask=0x18000) for k in range(len(subs) - 1)] or None))
+            empty = s.way == 'imageless'; about = [vk.S('VkFramebufferAttachmentImageInfo', usage=0x30, width=a['w'], height=a['h'], layerCount=1, viewFormatCount=1, pViewFormats=[a['fmt']]) for a in s.att]
+            fb = vk.make('vkCreateFramebuffer', vk.S('VkFramebufferCreateInfo', pNext=vk.S('VkFramebufferAttachmentsCreateInfo', attachmentImageInfoCount=len(about), pAttachmentImageInfos=about) if empty else None, flags=int(empty), renderPass=rp, attachmentCount=len(s.att), pAttachments=None if empty else views, width=s.w, height=s.h, layers=1))
+        else: rp = fb = None
         sl = vk.make('vkCreateDescriptorSetLayout', vk.S('VkDescriptorSetLayoutCreateInfo', bindingCount=1, pBindings=[vk.S('VkDescriptorSetLayoutBinding', binding=0, descriptorType=10, descriptorCount=1, stageFlags=16)]))
         layout = vk.make('vkCreatePipelineLayout', vk.S('VkPipelineLayoutCreateInfo', setLayoutCount=1, pSetLayouts=[sl], pushConstantRangeCount=1, pPushConstantRanges=[vk.S('VkPushConstantRange', stageFlags=1, size=8)]))
         dp = vk.make('vkCreateDescriptorPool', vk.S('VkDescriptorPoolCreateInfo', maxSets=4, poolSizeCount=1, pPoolSizes=[vk.S('VkDescriptorPoolSize', type=10, descriptorCount=4)])); pipes, sets = [], {}
@@ -254,32 +277,58 @@ def record(vk):
             h = vk.new(); vk.vkAllocateDescriptorSets(vk.device, vk.S('VkDescriptorSetAllocateInfo', descriptorPool=dp, descriptorSetCount=1, pSetLayouts=[sl]), vk.out(h)[1]); sets[q] = h
             vk.vkUpdateDescriptorSets(vk.device, 1, vk.S('VkWriteDescriptorSet', dstSet=h, dstBinding=0, descriptorCount=1, descriptorType=10, pImageInfo=vk.S('VkDescriptorImageInfo', imageView=views[sub['reads']], imageLayout=1)), 0, None)
         clears = b''.join(struct.pack('<4I', *a['clear']) for a in s.att); ax, ay, aw, ah = s.area
-        vk.vkCmdBeginRenderPass(vk.cmd, vk.S('VkRenderPassBeginInfo', renderPass=rp, framebuffer=fb, renderArea=vk.S('VkRect2D', offset=vk.S('VkOffset2D', x=ax, y=ay), extent=vk.S('VkExtent2D', width=aw, height=ah)), clearValueCount=len(s.att), pClearValues=clears), 0)
+        area = vk.S('VkRect2D', offset=vk.S('VkOffset2D', x=ax, y=ay), extent=vk.S('VkExtent2D', width=aw, height=ah)); deepest = len(s.formats)
+        if s.way is None: vk.vkCmdBeginRenderPass(vk.cmd, vk.S('VkRenderPassBeginInfo', renderPass=rp, framebuffer=fb, renderArea=area, clearValueCount=len(s.att), pClearValues=clears), 0)
+        elif s.way != 'dynamic': vk.vkCmdBeginRenderPass2(vk.cmd, vk.S('VkRenderPassBeginInfo', pNext=vk.S('VkRenderPassAttachmentBeginInfo', attachmentCount=len(views), pAttachments=views) if s.way == 'imageless' else None, renderPass=rp, framebuffer=fb, renderArea=area, clearValueCount=len(s.att), pClearValues=clears), vk.S('VkSubpassBeginInfo', contents=0))
+
+        def rendering(q, sub):
+            """What a subpass is without a render pass: its attachments, loaded and stored as if it were one."""
+            def of(k, part=0, into=-1):
+                if k < 0: return vk.S('VkRenderingAttachmentInfo')
+                a = s.att[k]; load, store = (a['sload'], a['sstore']) if part else (a['load'], a['store'])
+                return vk.S('VkRenderingAttachmentInfo', imageView=views[k], imageLayout=1, loadOp=0 if any(k in u for u in use[:q]) else load, storeOp=0 if any(k in u for u in use[q + 1:]) else store, clearValue=struct.pack('<4I', *a['clear']),
+                            **(dict(resolveMode=1 if k == deepest or F[a['fmt']][0] in 'ui' else 2, resolveImageView=views[into], resolveImageLayout=1) if into >= 0 else {}))
+            deep = of(deepest, 0, sub.get('flat', -1)) if sub['depth'] else None; stencil = of(deepest, 1, sub.get('flat', -1)) if sub['depth'] and s.depth == 129 else None
+            vk.vkCmdBeginRendering(vk.cmd, vk.S('VkRenderingInfo', renderArea=area, layerCount=1, colorAttachmentCount=len(sub['colors']), pColorAttachments=[of(k, 0, into) for k, into in zip(sub['colors'], sub['resolve'])] or None, pDepthAttachment=deep, pStencilAttachment=stencil))
         vk.vkCmdPushConstants(vk.cmd, layout, 1, 0, 8, struct.pack('<2f', s.w, s.h))
         for q, sub in enumerate(s.subs):
-            if q: vk.vkCmdNextSubpass(vk.cmd, 0)
+            if s.way == 'dynamic':
+                if q: vk.vkCmdEndRendering(vk.cmd)
+                rendering(q, sub)
+            elif q and s.way: vk.vkCmdNextSubpass2(vk.cmd, vk.S('VkSubpassBeginInfo', contents=0), vk.S('VkSubpassEndInfo'))
+            elif q: vk.vkCmdNextSubpass(vk.cmd, 0)
             if q in sets: vk.vkCmdBindDescriptorSets(vk.cmd, 0, layout, 0, 1, [sets[q]], 0, None)
             for d in sub['ops']:
                 if d['kind'] == 'clear':
                     if not d['what']: continue
                     x, y, w, h = d['rect']; vk.vkCmdClearAttachments(vk.cmd, len(d['what']), [vk.S('VkClearAttachment', aspectMask=a, colorAttachment=k, clearValue=struct.pack('<4I', *c)) for a, k, c in d['what']], 1, vk.S('VkClearRect', rect=vk.S('VkRect2D', offset=vk.S('VkOffset2D', x=x, y=y), extent=vk.S('VkExtent2D', width=w, height=h)), layerCount=1)); continue
                 kinds = ''.join(F[s.formats[a]][0] if a >= 0 else '-' for a in sub['colors']); kinds = ''.join('f' if c in 'shpw' else c for c in kinds); fs = shader('f' + kinds + ('+' if d['reads'] else ''), fragment(kinds, d['reads']), 'frag')
-                st = d['stencil']; face = lambda o: vk.S('VkStencilOpState', failOp=o['fail'], passOp=o['passed'], depthFailOp=o['zfail'], compareOp=o['compare'], compareMask=o['cmask'], writeMask=o['wmask'], reference=o['ref']); dyn = [0, 1, 4] + ([6, 7, 8] if st else []) if d['dynamic'] else []
+                st = d['stencil']; face = lambda o: vk.S('VkStencilOpState', failOp=o['fail'], passOp=o['passed'], depthFailOp=o['zfail'], compareOp=o['compare'], compareMask=o['cmask'], writeMask=o['wmask'], reference=o['ref']); dyn = [0, 1, 4] + ([6, 7, 8] if st else []) if d['dynamic'] else []; more = d.get('more'); swap = lambda right, wrong: wrong if more else right
+                if more: dyn = [1000267003, 1000267004, 4] + ([6, 7, 8] if st else []) + [1000267000 + k for k in (0, 1, 2, 5, 6, 7, 8, 10, 11)] + [1000377001, 1000377002, 1000377004]
+                there = vk.S('VkPipelineRenderingCreateInfo', colorAttachmentCount=len(sub['colors']), pColorAttachmentFormats=[s.formats[k] if k >= 0 else 0 for k in sub['colors']] or None, depthAttachmentFormat=s.depth if sub['depth'] else 0, stencilAttachmentFormat=129 if sub['depth'] and s.depth == 129 else 0) if s.way == 'dynamic' else None
                 x, y, w, h = d['scissor']; port = vk.S('VkViewport', width=float(s.w), height=float(s.h), maxDepth=1.0); cut = vk.S('VkRect2D', offset=vk.S('VkOffset2D', x=x, y=y), extent=vk.S('VkExtent2D', width=w, height=h)); p = vk.new(); pipes.append(p)
-                vk.vkCreateGraphicsPipelines(vk.device, None, 1, vk.S('VkGraphicsPipelineCreateInfo', stageCount=2, pStages=[vk.S('VkPipelineShaderStageCreateInfo', stage=1, module=shader('vert', VERT, 'vert'), pName='main'), vk.S('VkPipelineShaderStageCreateInfo', stage=16, module=fs, pName='main')],
-                    pVertexInputState=vk.S('VkPipelineVertexInputStateCreateInfo', vertexBindingDescriptionCount=1, pVertexBindingDescriptions=[vk.S('VkVertexInputBindingDescription', binding=3, stride=96, inputRate=1)], vertexAttributeDescriptionCount=6,
+                vk.vkCreateGraphicsPipelines(vk.device, None, 1, vk.S('VkGraphicsPipelineCreateInfo', pNext=there, stageCount=2, pStages=[vk.S('VkPipelineShaderStageCreateInfo', stage=1, module=shader('vert', VERT, 'vert'), pName='main'), vk.S('VkPipelineShaderStageCreateInfo', stage=16, module=fs, pName='main')],
+                    pVertexInputState=vk.S('VkPipelineVertexInputStateCreateInfo', vertexBindingDescriptionCount=1, pVertexBindingDescriptions=[vk.S('VkVertexInputBindingDescription', binding=3, stride=swap(96, 0), inputRate=1)], vertexAttributeDescriptionCount=6,
                         pVertexAttributeDescriptions=[vk.S('VkVertexInputAttributeDescription', location=k, binding=3, format=f, offset=o) for k, (f, o) in enumerate(((109, 0), (100, 16), (107, 32), (107, 48), (107, 64), (107, 80)))]),
-                    pInputAssemblyState=vk.S('VkPipelineInputAssemblyStateCreateInfo', topology=4 if d['topology'] == 5 else 3), pViewportState=vk.S('VkPipelineViewportStateCreateInfo', viewportCount=1, pViewports=None if dyn else port, scissorCount=1, pScissors=None if dyn else cut),
-                    pRasterizationState=vk.S('VkPipelineRasterizationStateCreateInfo', lineWidth=1.0, cullMode=d['cull'], frontFace=d['front']), pMultisampleState=vk.S('VkPipelineMultisampleStateCreateInfo', rasterizationSamples=s.samples, pSampleMask=[d['mask']]),
-                    pDepthStencilState=vk.S('VkPipelineDepthStencilStateCreateInfo', depthTestEnable=int(d['test']), depthWriteEnable=int(d['write']), depthCompareOp=d['compare'], stencilTestEnable=int(bool(st)), **(dict(front=face(st[0]), back=face(st[1])) if st else {})) if sub['depth'] else None,
+                    pInputAssemblyState=vk.S('VkPipelineInputAssemblyStateCreateInfo', topology=swap(4 if d['topology'] == 5 else 3, 5), primitiveRestartEnable=swap(0, 1)), pViewportState=vk.S('VkPipelineViewportStateCreateInfo', viewportCount=swap(1, 0), pViewports=None if dyn else port, scissorCount=swap(1, 0), pScissors=None if dyn else cut),
+                    pRasterizationState=vk.S('VkPipelineRasterizationStateCreateInfo', lineWidth=1.0, cullMode=swap(d['cull'], 3), frontFace=swap(d['front'], 1 - d['front']), rasterizerDiscardEnable=swap(0, 1), depthBiasEnable=swap(0, 1), depthBiasConstantFactor=swap(0.0, 1000.0)), pMultisampleState=vk.S('VkPipelineMultisampleStateCreateInfo', rasterizationSamples=s.samples, pSampleMask=[d['mask']]),
+                    pDepthStencilState=vk.S('VkPipelineDepthStencilStateCreateInfo', depthTestEnable=swap(int(d['test']), int(not d['test'])), depthWriteEnable=swap(int(d['write']), 1), depthCompareOp=swap(d['compare'], 0), stencilTestEnable=swap(int(bool(st)), int(not st)), **(dict(front=face(st[0]), back=face(st[1])) if st and not more else {})) if sub['depth'] else None,
                     pColorBlendState=vk.S('VkPipelineColorBlendStateCreateInfo', attachmentCount=len(d['blend']), blendConstants=d['constants'], pAttachments=[vk.S('VkPipelineColorBlendAttachmentState', blendEnable=int(b['on']), srcColorBlendFactor=b['src'], dstColorBlendFactor=b['dst'], colorBlendOp=b['op'], srcAlphaBlendFactor=b['asrc'], dstAlphaBlendFactor=b['adst'], alphaBlendOp=b['aop'], colorWriteMask=b['mask']) for b in d['blend']] or None),
                     pDynamicState=vk.S('VkPipelineDynamicStateCreateInfo', dynamicStateCount=len(dyn), pDynamicStates=dyn) if dyn else None, layout=layout, renderPass=rp, subpass=q), None, vk.out(p)[1])
                 vk.vkCmdBindPipeline(vk.cmd, 0, p)
+                if more:
+                    vk.vkCmdSetCullMode(vk.cmd, d['cull']); vk.vkCmdSetFrontFace(vk.cmd, d['front']); vk.vkCmdSetPrimitiveTopology(vk.cmd, 4 if d['topology'] == 5 else 3); vk.vkCmdSetDepthTestEnable(vk.cmd, int(d['test'])); vk.vkCmdSetDepthWriteEnable(vk.cmd, int(d['write'])); vk.vkCmdSetDepthCompareOp(vk.cmd, d['compare'])
+                    vk.vkCmdSetStencilTestEnable(vk.cmd, int(bool(st))); vk.vkCmdSetRasterizerDiscardEnable(vk.cmd, 0); vk.vkCmdSetDepthBiasEnable(vk.cmd, 0); vk.vkCmdSetPrimitiveRestartEnable(vk.cmd, 0)
+                    for k in (0, 1): o = st[k] if st else dict(fail=2, passed=2, zfail=2, compare=0); vk.vkCmdSetStencilOp(vk.cmd, 1 << k, o['fail'], o['passed'], o['zfail'], o['compare'])
                 if dyn:
-                    vk.vkCmdSetViewport(vk.cmd, 0, 1, port); vk.vkCmdSetScissor(vk.cmd, 0, 1, cut); vk.vkCmdSetBlendConstants(vk.cmd, [float(c) for c in d['constants']])
+                    if more: vk.vkCmdSetViewportWithCount(vk.cmd, 1, port); vk.vkCmdSetScissorWithCount(vk.cmd, 1, cut)
+                    else: vk.vkCmdSetViewport(vk.cmd, 0, 1, port); vk.vkCmdSetScissor(vk.cmd, 0, 1, cut)
+                    vk.vkCmdSetBlendConstants(vk.cmd, [float(c) for c in d['constants']])
                     if st:
                         for k in (0, 1): vk.vkCmdSetStencilCompareMask(vk.cmd, 1 << k, st[k]['cmask']); vk.vkCmdSetStencilWriteMask(vk.cmd, 1 << k, st[k]['wmask']); vk.vkCmdSetStencilReference(vk.cmd, 1 << k, st[k]['ref'])
-                blob = bytes(96 * d['first']) + b''.join(struct.pack('<5f12x16I', *rect, z, *sum(colors, ())) for rect, z, colors in d['rects']); vk.vkCmdBindVertexBuffers(vk.cmd, 3, 1, [stage], struct.pack('<Q', room(blob)))
+                blob = bytes(96 * d['first']) + b''.join(struct.pack('<5f12x16I', *rect, z, *sum(colors, ())) for rect, z, colors in d['rects']); where = room(blob)
+                if more: vk.vkCmdBindVertexBuffers2(vk.cmd, 3, 1, [stage], struct.pack('<Q', where), struct.pack('<Q', len(blob)), struct.pack('<Q', 96))
+                else: vk.vkCmdBindVertexBuffers(vk.cmd, 3, 1, [stage], struct.pack('<Q', where))
                 order = (0, 1, 2, 3) if d['topology'] == 5 else (0, 1, 2, 2, 1, 3); base = d['base']; count = len(order); many = len(d['rects']); wide = 'indexed32' == d['how'] or d['how'] == 'indexed indirect'
                 if 'indexed' in d['how']: vk.vkCmdBindIndexBuffer(vk.cmd, stage, room(struct.pack('<%d%s' % (count + 2, 'I' if wide else 'H'), 7, 7, *(v + base for v in order))), int(wide))
                 if d['query'] and queries < 16: vk.vkCmdBeginQuery(vk.cmd, pool, queries, 0)
@@ -288,7 +337,7 @@ def record(vk):
                 elif d['how'] == 'indexed indirect': vk.vkCmdDrawIndexedIndirect(vk.cmd, stage, room(struct.pack('<3IiI', count, many, 2, -base, d['first'])), 1, 20)
                 else: vk.vkCmdDrawIndexed(vk.cmd, count, many, 2, -base, d['first'])
                 if d['query'] and queries < 16: vk.vkCmdEndQuery(vk.cmd, pool, queries); queries += 1
-        vk.vkCmdEndRenderPass(vk.cmd)
+        vk.vkCmdEndRendering(vk.cmd) if s.way == 'dynamic' else vk.vkCmdEndRenderPass2(vk.cmd, vk.S('VkSubpassEndInfo')) if s.way else vk.vkCmdEndRenderPass(vk.cmd)
         if os.environ.get('INSIDE') == str(n): vk.submit(); vk.inside(0, 4096, 9000); vk.inside(1, 4096, 9001); vk.begin()
         vk.barrier(); at = 0; saves = []
         for k, a in enumerate(s.att):
@@ -314,7 +363,8 @@ def record(vk):
         if looks: vk.vkResetDescriptorPool(vk.device, look['pool'], 0)
         for v, _ in looks: vk.vkDestroyImageView(vk.device, v, None)
         for p in pipes: vk.vkDestroyPipeline(vk.device, p, None)
-        vk.vkDestroyFramebuffer(vk.device, fb, None); vk.vkDestroyRenderPass(vk.device, rp, None); vk.vkDestroyDescriptorPool(vk.device, dp, None); vk.vkDestroyPipelineLayout(vk.device, layout, None); vk.vkDestroyDescriptorSetLayout(vk.device, sl, None)
+        if s.way != 'dynamic': vk.vkDestroyFramebuffer(vk.device, fb, None); vk.vkDestroyRenderPass(vk.device, rp, None)
+        vk.vkDestroyDescriptorPool(vk.device, dp, None); vk.vkDestroyPipelineLayout(vk.device, layout, None); vk.vkDestroyDescriptorSetLayout(vk.device, sl, None)
         for v in views: vk.vkDestroyImageView(vk.device, v, None)
         for i, m in images: vk.vkDestroyImage(vk.device, i, None); vk.vkFreeMemory(vk.device, m, None)
     CODE.write_text(json.dumps(MODULES, indent=0) + '\n')
@@ -349,7 +399,7 @@ def judge(got):
         s = Scene(n); real = len(s.formats) + bool(s.depth); shape = (s.h, s.w, s.samples); T, D = {}, {}; ax, ay, aw, ah = s.area; inside = np.zeros(shape, bool); inside[ay:ay + ah, ax:ax + aw] = True; start = {}; counts = []; wrong = []
         for k, a in enumerate(s.att):
             f = a['fmt']; deep = f in DEPTHS
-            if s.samples == 4 or k >= real: T[k] = (np.zeros(shape), np.zeros(shape, np.int64)) if deep else np.zeros(shape + (4,), np.int64 if F[f][0] in 'ui' else np.float64); D[k] = [np.zeros(shape, bool), np.zeros(shape, bool)]; continue
+            if s.samples == 4 and k < real or k >= real and not NEWER: T[k] = (np.zeros(shape), np.zeros(shape, np.int64)) if deep else np.zeros(shape + (4,), np.int64 if F[f][0] in 'ui' else np.float64); D[k] = [np.zeros(shape, bool), np.zeros(shape, bool)]; continue
             data = s.texels(n, k); start[k] = data; w, h = max(1, a['w'] >> a['level']), max(1, a['h'] >> a['level']); cut = lambda x: x.reshape((a['layers'], h, w) + x.shape[1:])[a['layer'], :s.h, :s.w][:, :, None].copy()
             if deep:
                 raw = data[a['level']]; z = np.frombuffer(raw, '<u2') / 65535.0 if f == 124 else np.frombuffer(raw, '<f4').astype(np.float64) if f == 126 else np.frombuffer(raw[0], '<u4') / 16777215.0
@@ -409,9 +459,14 @@ def judge(got):
                         T[k] = mix; plain = not b['on'] and all(b['mask'] >> 'rgba'.index(q) & 1 for q in F[f][3]); D[k][0] = np.where(live, whole & (D[k][0] | plain), D[k][0]) & ~unsure
                 if d['query'] and len(counts) < 16: counts.append((passed, sure))
             for k in set(sub['colors']) - {-1}: T[k] = in_memory(s.formats[k], T[k])
+            here = inside[:, :, :1]
             for c, k in enumerate(sub['resolve']):
                 if k < 0: continue
-                m = sub['colors'][c]; T[k] = T[m].mean(2, keepdims=True) if F[s.formats[m]][0] not in 'ui' else T[m][:, :, :1]; D[k] = [D[m][0].all(2, keepdims=True), None]
+                m = sub['colors'][c]; new = T[m].mean(2, keepdims=True) if F[s.formats[m]][0] not in 'ui' else T[m][:, :, :1]; known = D[m][0].all(2, keepdims=True)
+                if NEWER: T[k] = np.where(here[..., None], new, T[k]); D[k] = [np.where(here, known, D[k][0]), None]
+                else: T[k] = new; D[k] = [known, None]
+            if 'flat' in sub:
+                k = sub['flat']; m = len(s.formats); T[k] = tuple(np.where(here, T[m][q][:, :, :1], T[k][q]) for q in (0, 1)); D[k] = [np.where(here, D[m][q][:, :, :1], D[k][q]) for q in (0, 1)]
         for k, a in enumerate(s.att):
             if s.samples == 4 and k < real: continue
             f = a['fmt']; deep = f in DEPTHS; tag = (n - FIRST) * 32 + k * 2

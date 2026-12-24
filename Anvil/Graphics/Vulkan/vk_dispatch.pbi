@@ -50,6 +50,88 @@ Procedure.i avkDispatchAddress(commandDomain.i, address.i, queryDomain.i)
   ProcedureReturn 0
 EndProcedure
 
+; What Vulkan 1.1, 1.2 and 1.3 added (vk_newer.pbi).
+Procedure.i avkDispatchNewer(*pName, domain.i)
+  If avkDispatchName(*pName, "vkEnumerateInstanceVersion") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_GLOBAL, @vkEnumerateInstanceVersion, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceProperties2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceProperties2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceFeatures2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceFeatures2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceFormatProperties2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceFormatProperties2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceImageFormatProperties2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceImageFormatProperties2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceQueueFamilyProperties2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceQueueFamilyProperties2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceMemoryProperties2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceMemoryProperties2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceSparseImageFormatProperties2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceSparseImageFormatProperties2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceExternalBufferProperties") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceExternalBufferProperties, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceExternalFenceProperties") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceExternalFenceProperties, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceExternalSemaphoreProperties") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceExternalSemaphoreProperties, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPhysicalDeviceToolProperties") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetPhysicalDeviceToolProperties, domain) : EndIf
+  If avkDispatchName(*pName, "vkEnumeratePhysicalDeviceGroups") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkEnumeratePhysicalDeviceGroups, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceGroupPeerMemoryFeatures") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceGroupPeerMemoryFeatures, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceQueue2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceQueue2, domain) : EndIf
+  If avkDispatchName(*pName, "vkTrimCommandPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkTrimCommandPool, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDeviceMask") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDeviceMask, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetBufferMemoryRequirements2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetBufferMemoryRequirements2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetImageMemoryRequirements2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetImageMemoryRequirements2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetImageSparseMemoryRequirements2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetImageSparseMemoryRequirements2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceBufferMemoryRequirements") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceBufferMemoryRequirements, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceImageMemoryRequirements") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceImageMemoryRequirements, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceImageSparseMemoryRequirements") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceImageSparseMemoryRequirements, domain) : EndIf
+  If avkDispatchName(*pName, "vkBindBufferMemory2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkBindBufferMemory2, domain) : EndIf
+  If avkDispatchName(*pName, "vkBindImageMemory2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkBindImageMemory2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetBufferDeviceAddress") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetBufferDeviceAddress, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetBufferOpaqueCaptureAddress") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetBufferOpaqueCaptureAddress, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDeviceMemoryOpaqueCaptureAddress") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDeviceMemoryOpaqueCaptureAddress, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdCopyBuffer2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyBuffer2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdCopyImage2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyImage2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdCopyBufferToImage2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyBufferToImage2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdCopyImageToBuffer2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdCopyImageToBuffer2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdBlitImage2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdBlitImage2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdResolveImage2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdResolveImage2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetDescriptorSetLayoutSupport") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetDescriptorSetLayoutSupport, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreateDescriptorUpdateTemplate") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateDescriptorUpdateTemplate, domain) : EndIf
+  If avkDispatchName(*pName, "vkDestroyDescriptorUpdateTemplate") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyDescriptorUpdateTemplate, domain) : EndIf
+  If avkDispatchName(*pName, "vkUpdateDescriptorSetWithTemplate") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkUpdateDescriptorSetWithTemplate, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreateSamplerYcbcrConversion") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateSamplerYcbcrConversion, domain) : EndIf
+  If avkDispatchName(*pName, "vkDestroySamplerYcbcrConversion") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroySamplerYcbcrConversion, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreatePrivateDataSlot") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreatePrivateDataSlot, domain) : EndIf
+  If avkDispatchName(*pName, "vkDestroyPrivateDataSlot") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkDestroyPrivateDataSlot, domain) : EndIf
+  If avkDispatchName(*pName, "vkSetPrivateData") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkSetPrivateData, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetPrivateData") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetPrivateData, domain) : EndIf
+  If avkDispatchName(*pName, "vkCreateRenderPass2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCreateRenderPass2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdBeginRenderPass2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdBeginRenderPass2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdNextSubpass2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdNextSubpass2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdEndRenderPass2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdEndRenderPass2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdBeginRendering") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdBeginRendering, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdEndRendering") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdEndRendering, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetCullMode") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetCullMode, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetFrontFace") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetFrontFace, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetPrimitiveTopology") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetPrimitiveTopology, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetViewportWithCount") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetViewportWithCount, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetScissorWithCount") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetScissorWithCount, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdBindVertexBuffers2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdBindVertexBuffers2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDepthTestEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthTestEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDepthWriteEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthWriteEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDepthCompareOp") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthCompareOp, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDepthBoundsTestEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthBoundsTestEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetStencilTestEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetStencilTestEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetStencilOp") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetStencilOp, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetRasterizerDiscardEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetRasterizerDiscardEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetDepthBiasEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetDepthBiasEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetPrimitiveRestartEnable") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetPrimitiveRestartEnable, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdDrawIndirectCount") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdDrawIndirectCount, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdDrawIndexedIndirectCount") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdDrawIndexedIndirectCount, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdDispatchBase") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdDispatchBase, domain) : EndIf
+  If avkDispatchName(*pName, "vkResetQueryPool") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkResetQueryPool, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdPipelineBarrier2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdPipelineBarrier2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdSetEvent2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdSetEvent2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdResetEvent2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdResetEvent2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdWaitEvents2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdWaitEvents2, domain) : EndIf
+  If avkDispatchName(*pName, "vkCmdWriteTimestamp2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkCmdWriteTimestamp2, domain) : EndIf
+  If avkDispatchName(*pName, "vkQueueSubmit2") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkQueueSubmit2, domain) : EndIf
+  If avkDispatchName(*pName, "vkGetSemaphoreCounterValue") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkGetSemaphoreCounterValue, domain) : EndIf
+  If avkDispatchName(*pName, "vkSignalSemaphore") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkSignalSemaphore, domain) : EndIf
+  If avkDispatchName(*pName, "vkWaitSemaphores") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkWaitSemaphores, domain) : EndIf
+  ProcedureReturn 0
+EndProcedure
 Procedure.i avkDispatchLookup(*pName, domain.i)
   ; The two resolver entries are separately audited members of this layer.
   If avkDispatchName(*pName, "vkGetInstanceProcAddr") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_INSTANCE, @vkGetInstanceProcAddr, domain) : EndIf
@@ -195,6 +277,7 @@ Procedure.i avkDispatchLookup(*pName, domain.i)
   If avkDispatchName(*pName, "vkUnmapMemory") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkUnmapMemory, domain) : EndIf
   If avkDispatchName(*pName, "vkUpdateDescriptorSets") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkUpdateDescriptorSets, domain) : EndIf
   If avkDispatchName(*pName, "vkWaitForFences") : ProcedureReturn avkDispatchAddress(#AVK_DISPATCH_DEVICE, @vkWaitForFences, domain) : EndIf
+  If avkGeneralGraphics() : ProcedureReturn avkDispatchNewer(*pName, domain) : EndIf
   ProcedureReturn 0
 EndProcedure
 

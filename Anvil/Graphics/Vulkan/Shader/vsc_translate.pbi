@@ -85,6 +85,7 @@ Procedure.i vscV(at.i,k.i)
 EndProcedure
 Procedure.i vscCountOf(at.i)
   Protected *d.VscId=vscId(vscW(at))
+  If *d\kind=#VSC_ID_PTR : ProcedureReturn 2 : EndIf          ; an address
   ProcedureReturn *d\b
 EndProcedure
 Procedure.i vscDotAt(a.i,sa.i,b.i,sb.i,n.i)      ; pool places and steps
@@ -121,6 +122,37 @@ EndProcedure
 
 ; What an instruction makes, as a list in the pool; 0 for one that is not plain
 ; arithmetic. arg is the word of its first operand.
+; Component k of an operand of an integer dot product, one of a vector or a byte of
+; a word.
+Procedure.i vscDotPart(arg.i,k.i,signed.i)
+  If vscCountOf(arg)>1 : ProcedureReturn vscV(arg,k) : EndIf
+  ProcedureReturn vscBitExtract(vscV(arg,0),vscC(k*8),vscC(8),signed)
+EndProcedure
+; Integer dot products. The plain ones keep the lower 32 bits. With an accumulator
+; the sum is exact, in three words, and then as near as 32 bits come to it.
+Procedure.i vscDotWhole(op.i,arg.i,nargs.i)
+  Protected kind.i=(op-4450)%3,n.i=vscCountOf(arg),k.i,x.i,y.i,r.i,lo.i,mid.i,hi.i,plo.i,phi.i,top.i,c.i,was.i
+  If n<2 : n=4 : EndIf
+  If op<4453
+    r=vscC(0) : For k=0 To n-1 : r=vsc2(#VSC_IADD,r,vsc2(#VSC_IMUL,vscDotPart(arg,k,Bool(kind<>1)),vscDotPart(arg+1,k,Bool(kind=0)))) : Next
+    ProcedureReturn r
+  EndIf
+  lo=vscV(arg+2,0) : mid=vscC(0) : If kind<>1 : mid=vsc2(#VSC_ASR,lo,vscC(31)) : EndIf : hi=mid
+  For k=0 To n-1
+    x=vscDotPart(arg,k,Bool(kind<>1)) : y=vscDotPart(arg+1,k,Bool(kind=0)) : plo=vsc2(#VSC_IMUL,x,y)
+    If kind=0 : phi=vscSMulHigh(x,y) : Else : phi=vscUMulHigh(x,y) : EndIf
+    If kind=2 : phi=vsc2(#VSC_ISUB,phi,vsc2(#VSC_AND,y,vsc2(#VSC_ASR,x,vscC(31)))) : EndIf
+    top=vscC(0) : If kind<>1 : top=vsc2(#VSC_ASR,phi,vscC(31)) : EndIf
+    lo=vsc2(#VSC_IADD,lo,plo) : c=vsc2(#VSC_AND,vsc2(#VSC_ULT,lo,plo),vscC(1))
+    was=mid : mid=vsc2(#VSC_IADD,mid,phi) : r=vsc2(#VSC_AND,vsc2(#VSC_ULT,mid,was),vscC(1))
+    mid=vsc2(#VSC_IADD,mid,c) : r=vsc2(#VSC_IADD,r,vsc2(#VSC_AND,vsc2(#VSC_ULT,mid,c),vscC(1)))
+    hi=vsc2(#VSC_IADD,vsc2(#VSC_IADD,hi,top),r)
+  Next
+  If kind=1 : ProcedureReturn vscSel(vsc2(#VSC_IEQ,vsc2(#VSC_OR,mid,hi),vscC(0)),lo,vscC(-1)) : EndIf
+  x=vsc2(#VSC_ASR,lo,vscC(31)) : c=vsc2(#VSC_AND,vsc2(#VSC_IEQ,mid,x),vsc2(#VSC_IEQ,hi,x))
+  ProcedureReturn vscSel(c,lo,vscSel(vsc2(#VSC_ILT,hi,vscC(0)),vscC($80000000),vscC($7FFFFFFF)))
+EndProcedure
+
 Procedure.i vscCompute(op.i,arg.i,nargs.i,typ.i)
   Protected *t.VscId=vscTypeOf(typ),*u.VscId,n.i=*t\a,out.i,k.i,j.i,i.i,x.i,y.i,z.i,a.i,b.i,m.i,r.i,s.i
   If vscErr<>0 : ProcedureReturn 0 : EndIf
@@ -214,6 +246,12 @@ Procedure.i vscCompute(op.i,arg.i,nargs.i,typ.i)
       For k=0 To n-1
         x=vscV(arg,k*Bool(m>1)) : vscPSet(out+k,vscSel(x,vscV(arg+1,k),vscV(arg+2,k)))
       Next
+    Case 400                                                 ; the same numbers in a type laid out another way
+      a=vscValues(vscW(arg)) : For k=0 To n-1 : vscPSet(out+k,vscP(a+k)) : Next
+    Case 401,402                                             ; are two addresses the same?
+      x=vsc2(#VSC_AND,vsc2(#VSC_IEQ,vscV(arg,0),vscV(arg+1,0)),vsc2(#VSC_IEQ,vscV(arg,1),vscV(arg+1,1))) : If op=402 : x=vsc1(#VSC_NOT,x) : EndIf
+      vscPSet(out,x)
+    Case 4450,4451,4452,4453,4454,4455 : vscPSet(out,vscDotWhole(op,arg,nargs))
     Case 201
       For k=0 To n-1 : vscPSet(out+k,vscBitInsert(vscV(arg,k),vscV(arg+1,k),vscV(arg+2,0),vscV(arg+3,0))) : Next
     Case 202,203
@@ -284,13 +322,36 @@ Procedure vscStep(*p.VscId,idx.i,stride.i,count.i,memory.i)
   *p\d=t
 EndProcedure
 
-Procedure vscChain(id.i,typ.i,base.i,first.i,last.i)
-  Protected *b.VscId=vscId(base),*p.VscId=vscId(id),*t.VscId,*e.VscId,at.i,idx.i,k.i,memory.i,scale.i,mat.i
+; A value that is a buffer's address, as a pointer; anything else stays what it is.
+Global Dim vscAddresses.VscId[8]
+Global vscAddressNext.i
+Procedure.i vscAsPointer(id.i)
+  Protected *d.VscId=vscId(id),*t.VscId,*p.VscId
+  If vscErr<>0 Or *d\kind<>#VSC_ID_VALUE : ProcedureReturn *d : EndIf
+  *t=vscTypeOf(*d\typ) : If *t\b<>32 : ProcedureReturn *d : EndIf
+  vscAddressNext=(vscAddressNext+1)&7 : *p=@vscAddresses[vscAddressNext]
+  *p\kind=#VSC_ID_PTR : *p\typ=*t\c : *p\a=#VSC_SPACE_ADDRESS : *p\b=vscP(*d\a) : *p\c=0 : *p\d=0 : *p\e=0 : *p\f=0 : *p\g=0 : *p\h=16 : *p\dec=0
+  ProcedureReturn *p
+EndProcedure
+; The type an address has, wherever it comes from.
+Procedure.i vscPointerType(id.i)
+  Protected *d.VscId=vscId(id)
+  If *d\kind=#VSC_ID_VALUE : ProcedureReturn *d\typ : EndIf
+  ProcedureReturn *d\pos                       ; vscChain keeps its result's type there
+EndProcedure
+; element: the word with an index in front of the others, in steps of the pointer's
+; own type, or 0.
+Procedure vscChain(id.i,element.i,base.i,first.i,last.i)
+  Protected *b.VscId=vscAsPointer(base),*p.VscId=vscId(id),*t.VscId,*e.VscId,at.i,idx.i,k.i,memory.i,scale.i,mat.i
   If vscErr<>0 : ProcedureReturn : EndIf
   If *b\kind<>#VSC_ID_PTR : vscFail(#VSC_ERR_UNSUPPORTED,base,"the shader indexes something that is no variable") : ProcedureReturn : EndIf
   *p\kind=#VSC_ID_PTR : *p\typ=*b\typ : *p\a=*b\a : *p\b=*b\b : *p\c=*b\c : *p\d=*b\d
   *p\e=*b\e : *p\f=*b\f : *p\g=*b\g : *p\h=*b\h
-  memory=Bool(*p\a=#VSC_SPACE_UNIFORM Or *p\a=#VSC_SPACE_STORAGE Or *p\a=#VSC_SPACE_PUSH)
+  memory=Bool(*p\a=#VSC_SPACE_UNIFORM Or *p\a=#VSC_SPACE_STORAGE Or *p\a=#VSC_SPACE_PUSH Or *p\a=#VSC_SPACE_ADDRESS)
+  If element
+    If memory=0 : vscFail(#VSC_ERR_UNSUPPORTED,id,"the shader steps from one variable to the next") : ProcedureReturn : EndIf
+    vscStep(*p,vscV(element,0),vscDec(vscPointerType(base),-1,6,4),1,1)
+  EndIf
   scale=1 : If *p\a=#VSC_SPACE_SHARED : scale=4 : EndIf
   at=first
   While at<=last And vscErr=0
@@ -371,6 +432,9 @@ Procedure vscAddress(*p.VscId,at.i,words.i,store.i)
       vscBase=vsc2(#VSC_IADD,vscUnif(#VSC_U_SHARED,0,0),vsc2(#VSC_IMUL,vscBuiltin(#VSC_BUILTIN_GROUPSLOT,0),vscC(vscSharedBytes)))
       vscOffset=vscC(off) : limit=vscSharedBytes
     Case #VSC_SPACE_PUSH : vscBase=vscUnif(#VSC_U_PUSHADDR,0,0) : vscOffset=vscC(off) : limit=256
+    Case #VSC_SPACE_ADDRESS                                  ; nobody knows where it ends
+      vscBase=*p\b : vscOffset=vscC(off) : If *p\d<>0 : vscOffset=vsc2(#VSC_IADD,*p\d,vscOffset) : EndIf
+      ProcedureReturn
     Default
       If *p\d=0 : vscBase=vscBufWord(*p,#VSC_U_BUFAT,(off&$FFFFFF)|(bytes<<24)|(-store<<31)) : vscOffset=vscC(0) : ProcedureReturn : EndIf
       vscBase=vscBufWord(*p,#VSC_U_BUFADDR,0) : vscOffset=vsc2(#VSC_IADD,*p\d,vscC(off))
@@ -383,10 +447,15 @@ Procedure vscAddress(*p.VscId,at.i,words.i,store.i)
   ; Memory of the program's own: a computed offset stays inside.
   vscOffset=vsc2(#VSC_UMIN,vsc2(#VSC_IADD,*p\d,vscOffset),vscC(((limit-bytes)&~(*p\h-1))|(off&(*p\h-1))))
 EndProcedure
+Global vscAligned.i=16                           ; what a load or store through an address says it is a multiple of
 ; How many of the n scalars at list go in one access that stays in 16 bytes.
 Procedure.i vscRun(*p.VscId,list.i,n.i)
   Protected a.i=16,k.i=1,at.i=vscP(list)
   If *p\d<>0 : a=*p\h : EndIf
+  If *p\a=#VSC_SPACE_ADDRESS                    ; the promise is about the address as a whole
+    a=vscAligned : While k<n And k<4 And vscP(list+k)=at+k*4 And (at&(a-1))+(k+1)*4<=a : k=k+1 : Wend
+    ProcedureReturn k
+  EndIf
   While k<n And k<4 And vscP(list+k)=at+k*4 And ((*p\c+at)&(a-1))+(k+1)*4<=a : k=k+1 : Wend
   ProcedureReturn k
 EndProcedure
@@ -402,7 +471,7 @@ Procedure.i vscLoad(*p.VscId,typ.i)
       For k=0 To n-1 : vscPSet(out+k,vscSlotLoad(*p,k)) : Next
     Case #VSC_SPACE_IMAGE                                    ; an atomic load
       vscImg=vscId(*p\b) : vscSmp=vscImg : vscImageType(*p\d) : vscImageRead(*p\c,vscP(*p\e),out,n)
-    Case #VSC_SPACE_SHARED,#VSC_SPACE_PUSH,#VSC_SPACE_UNIFORM,#VSC_SPACE_STORAGE
+    Case #VSC_SPACE_SHARED,#VSC_SPACE_PUSH,#VSC_SPACE_UNIFORM,#VSC_SPACE_STORAGE,#VSC_SPACE_ADDRESS
       If *p\a=#VSC_SPACE_SHARED
         list=vscPoolGet(n) : If vscErr<>0 : ProcedureReturn 0 : EndIf
         For j=0 To n-1 : vscPSet(list+j,j*4) : Next
@@ -434,7 +503,7 @@ Procedure vscStore(*p.VscId,typ.i,at.i)
       For k=0 To n-1 : vscSlotStore(*p,k,vscP(at+k)) : Next
     Case #VSC_SPACE_IMAGE
       vscImg=vscId(*p\b) : vscSmp=vscImg : vscImageType(*p\d) : vscImageWrite(*p\c,vscP(*p\e),at)
-    Case #VSC_SPACE_SHARED,#VSC_SPACE_STORAGE
+    Case #VSC_SPACE_SHARED,#VSC_SPACE_STORAGE,#VSC_SPACE_ADDRESS
       If *p\a=#VSC_SPACE_SHARED
         list=vscPoolGet(n) : If vscErr<>0 : ProcedureReturn : EndIf
         For j=0 To n-1 : vscPSet(list+j,j*4) : Next
@@ -455,7 +524,7 @@ Procedure vscStore(*p.VscId,typ.i,at.i)
 EndProcedure
 
 Procedure.i vscPointer(at.i)                    ; the pointer whose id is in word at
-  Protected *p.VscId=vscId(vscW(at))
+  Protected *p.VscId=vscAsPointer(vscW(at))
   If *p\kind<>#VSC_ID_PTR : vscFail(#VSC_ERR_UNSUPPORTED,vscW(at),"the shader uses a pointer that names no variable") : EndIf
   ProcedureReturn *p
 EndProcedure
@@ -484,7 +553,7 @@ Procedure.i vscAtomic(op.i,at.i)                ; at: the word of the instructio
   EndSelect
   If data=0 : data=vscV(at+6,0) : EndIf
   If *p\a=#VSC_SPACE_IMAGE : ProcedureReturn vscImageAtomic(*p,kind,data,other) : EndIf
-  If *p\a<>#VSC_SPACE_STORAGE And *p\a<>#VSC_SPACE_SHARED : vscFail(#VSC_ERR_UNSUPPORTED,op,"the shader has an atomic operation outside buffers and shared memory") : ProcedureReturn 0 : EndIf
+  If *p\a<>#VSC_SPACE_STORAGE And *p\a<>#VSC_SPACE_SHARED And *p\a<>#VSC_SPACE_ADDRESS : vscFail(#VSC_ERR_UNSUPPORTED,op,"the shader has an atomic operation outside buffers and shared memory") : ProcedureReturn 0 : EndIf
   vscAddress(*p,0,1,1)
   i=vscRaw(#VSC_ATOM,3+Bool(other<>0),kind,0,0) : If i=0 : ProcedureReturn 0 : EndIf
   *d=vscInsAt(i) : vscPSet(*d\o,vscOffset) : vscPSet(*d\o+1,vscBase) : vscPSet(*d\o+2,data)
@@ -494,11 +563,13 @@ Procedure.i vscAtomic(op.i,at.i)                ; at: the word of the instructio
 EndProcedure
 
 ; --- GLSL.std.450 ---------------------------------------------------------------------
+Declare vscInterpolate(f.i,arg.i,out.i,n.i)
 Procedure.i vscGlslCall(f.i,arg.i,nargs.i,typ.i)
   Protected *t.VscId=vscTypeOf(typ),*u.VscId,n.i=*t\a,out.i,k.i,j.i,m.i,a.i,b.i,x.i,y.i,z.i,r.i,s.i
   Protected Dim v.i[4]
   If vscErr<>0 : ProcedureReturn 0 : EndIf
   out=vscPoolGet(n) : If vscErr<>0 : ProcedureReturn 0 : EndIf
+  If f>=76 And f<=78 : vscInterpolate(f,arg,out,n) : ProcedureReturn out : EndIf
   a=vscValues(vscW(arg)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
   m=vscCountOf(arg) : If nargs>1 And f<>35 And f<>51 : b=vscValues(vscW(arg+1)) : EndIf
   If vscErr<>0 : ProcedureReturn 0 : EndIf
@@ -581,11 +652,15 @@ EndProcedure
 XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_stages.pbi"
 Procedure.i vscBuiltinIn(b.i,k.i)
   Protected idx.i,xy.i,q.i
+  If b=4440 : ProcedureReturn vscUnif(#VSC_U_VIEW,5,0) : EndIf                               ; the view of a pass with several
+  If b=4438 : ProcedureReturn vscC(0) : EndIf                                                ; the only device
   If vscStage=#VSC_STAGE_VERTEX
     Select b
       Case 42 : ProcedureReturn vscBuiltin(42,0)                                             ; the index with its offset
       Case 43 : ProcedureReturn vsc2(#VSC_IADD,vscBuiltin(#VSC_BUILTIN_INSTANCE,0),vscBuiltin(#VSC_BUILTIN_BASEINSTANCE,0))
       Case 4425 : ProcedureReturn vscBuiltin(#VSC_BUILTIN_BASEINSTANCE,0)
+      Case 4424 : ProcedureReturn vscUnif(#VSC_U_VIEW,6,0)                                   ; the first vertex, or what is added to an index
+      Case 4426 : ProcedureReturn vscUnif(#VSC_U_VIEW,7,0)                                   ; which draw of a list
     EndSelect
     vscFail(#VSC_ERR_UNSUPPORTED,b,"the vertex shader reads a built-in this device does not have") : ProcedureReturn 0
   ElseIf vscStage=#VSC_STAGE_FRAGMENT
@@ -593,6 +668,11 @@ Procedure.i vscBuiltinIn(b.i,k.i)
   EndIf
   Select b
     Case 24 : ProcedureReturn vscUnif(#VSC_U_NUMGROUPS,k,0)
+    Case 36,38,40,41                                                                         ; subgroups: 16 invocations in a row
+      vscSubgroups=1
+      If b=36 : ProcedureReturn vscC(16) : ElseIf b=38 : ProcedureReturn vscC((vscLocal[0]*vscLocal[1]*vscLocal[2]+15)/16) : EndIf
+      If b=40 : ProcedureReturn vsc2(#VSC_SHR,vscBuiltin(29,0),vscC(4)) : EndIf
+      ProcedureReturn vsc2(#VSC_AND,vscBuiltin(29,0),vscC(15))
     Case 25 : ProcedureReturn vscC(vscLocal[k])
     Case 27,28
       idx=vscBuiltin(29,0)
@@ -623,6 +703,10 @@ Procedure vscInterfacePart(typ.i,slot.i,loc.i,comp.i,builtin.i,how.i,output.i)
       If output : vscEmit(#VSC_OUTBUILTIN,1,vscSlotGet(slot+k),0,0,builtin,k,0) : Else : vscSlotPut(slot+k,vscBuiltinIn(builtin,k)) : EndIf
     Else
       at=loc*4+comp+vscP(list+k)/4
+      If output=0
+        If (how&8) And vscKey\samples=4 : vscBySample=1 : EndIf
+        If vscInputs<256 : vscInputSlot[vscInputs]=slot+k : vscInputHow[vscInputs]=how : vscInputs=vscInputs+1 : EndIf
+      EndIf
       If output : vscEmit(#VSC_OUTPUT,1,vscSlotGet(slot+k),0,0,at,how,0) : Else : vscSlotPut(slot+k,vscEmit(#VSC_INPUT,0,0,0,0,at,how,0)) : EndIf
     EndIf
   Next
@@ -679,7 +763,7 @@ Procedure.i vscOpenFunction(id.i)
 EndProcedure
 ; What the phis of a block take when it is entered from the current label.
 Procedure vscPhiStores(label.i)
-  Protected *l.VscId=vscId(label),at.i,op.i,k.i,j.i,p.i,*d.VscId,*v.VscId
+  Protected *l.VscId=vscId(label),at.i,op.i,k.i,j.i,p.i,*d.VscId
   If vscErr<>0 : ProcedureReturn : EndIf
   If *l\kind<>#VSC_ID_LABEL : vscFail(#VSC_ERR_MODULE,label,"a branch goes to something that is no block") : ProcedureReturn : EndIf
   at=*l\pos+2
@@ -690,8 +774,7 @@ Procedure vscPhiStores(label.i)
       For k=at+3 To at+(vscW(at)>>16)-2 Step 2
         If vscW(k+1)=vscLabel
           p=vscValues(vscW(k)) : If vscErr<>0 : ProcedureReturn : EndIf
-          *v=vscId(vscW(k))
-          For j=0 To *v\b-1 : vscSlotPut(*d\h+j,vscP(p+j)) : Next
+          For j=0 To vscCountOf(k)-1 : vscSlotPut(*d\h+j,vscP(p+j)) : Next
         EndIf
       Next
     EndIf
@@ -727,6 +810,34 @@ Procedure vscSameAs(*q.VscId,*p.VscId)
   Protected dec.i=*q\dec,k.i
   For k=0 To SizeOf(VscId)-4 Step 4 : PokeL(*q+k,PeekL(*p+k)) : Next
   *q\dec=dec
+EndProcedure
+
+; The alignment memory operands from word at on give, 16 without one.
+Procedure.i vscAlignment(at.i,last.i)
+  Protected a.i=16
+  If at<last : If vscW(at)&2 : a=vscLowBit(vscW(at+1)) : EndIf : EndIf
+  ProcedureReturn a
+EndProcedure
+; Zeros in every variable of the workgroup's memory that begins with them: each
+; invocation clears a part, 16 bytes at a time, and all wait for one another.
+Procedure vscClearShared()
+  Protected id.i,*d.VscId,*t.VscId,slot.i,head.i,body.i,done.i,*b.VscBlk,x.i,*n.VscIns,i.i,k.i,any.i
+  For id=1 To vscBound-1
+    *d=vscIds+id*SizeOf(VscId)
+    If *d\kind<>#VSC_ID_PTR Or *d\a<>#VSC_SPACE_SHARED : Continue : EndIf
+    If (vscW(*d\pos)>>16)<5 : Continue : EndIf
+    *t=vscTypeOf(*d\typ) : any=1 : slot=vscSlotCount : vscSlotCount=vscSlotCount+1
+    head=vscNewBlock() : body=vscNewBlock() : done=vscNewBlock() : If vscErr<>0 : ProcedureReturn : EndIf
+    vscSlotPut(slot,vsc2(#VSC_IADD,vsc2(#VSC_SHL,vscBuiltin(29,0),vscC(4)),vscC(*d\c))) : vscGo(head) : vscCur=head
+    *b=vscBlkAt(head) : *b\merge=done : *b\cont=body
+    x=vscSlotGet(slot) : vscGoIf(vsc2(#VSC_ULT,x,vscC(*d\c+*t\a*4)),body,done) : vscCur=body
+    i=vscRaw(#VSC_STORE,6,0,4,0) : If i=0 : ProcedureReturn : EndIf
+    *n=vscInsAt(i) : vscPSet(*n\o,vscSlotGet(slot)) : vscPSet(*n\o+1,vsc2(#VSC_IADD,vscUnif(#VSC_U_SHARED,0,0),vsc2(#VSC_IMUL,vscBuiltin(#VSC_BUILTIN_GROUPSLOT,0),vscC(vscSharedBytes))))
+    For k=0 To 3 : vscPSet(*n\o+2+k,vscC(0)) : Next
+    vscAppend(i,vscCur)
+    vscSlotPut(slot,vsc2(#VSC_IADD,vscSlotGet(slot),vscC(16*vscLocal[0]*vscLocal[1]*vscLocal[2]))) : vscGo(head) : vscCur=done
+  Next
+  If any : vscBarriers=1 : vscEmit(#VSC_BARRIER,0,0,0,0,2,0,0) : EndIf
 EndProcedure
 
 ; The functions, from the entry point on.
@@ -767,8 +878,8 @@ Procedure vscBody()
       Case 253,254,255
         *f=@vscFrame[vscDepth]
         If op=254
-          k=vscValues(vscW(at+1)) : *d=vscId(vscW(at+1))
-          If vscErr=0 : For n=0 To *d\b-1 : vscSlotPut(*f\slots+n,vscP(k+n)) : Next : EndIf
+          k=vscValues(vscW(at+1))
+          If vscErr=0 : For n=0 To vscCountOf(at+1)-1 : vscSlotPut(*f\slots+n,vscP(k+n)) : Next : EndIf
         EndIf
         vscGo(*f\back) : vscCur=0
       Case 57                                               ; call
@@ -806,18 +917,19 @@ Procedure vscBody()
         vscSlotCount=vscSlotCount+*t\a
         If words>4 : k=vscValues(vscW(at+4)) : vscStore(*d,*p\c,k) : EndIf
       Case 61
-        *p=vscPointer(at+3) : typ=vscW(at+1) : *t=vscTypeOf(typ) : If vscErr<>0 : ProcedureReturn : EndIf
+        vscAligned=vscAlignment(at+4,at+words) : *p=vscPointer(at+3) : typ=vscW(at+1) : *t=vscTypeOf(typ) : If vscErr<>0 : ProcedureReturn : EndIf
         If *t\b>=25 And *t\b<=27
           *d=vscId(vscW(at+2)) : *d\kind=#VSC_ID_IMAGE : *d\typ=typ : *d\a=vscW(at+3) : *d\b=vscW(at+3)
         Else
           vscSetValue(vscW(at+2),typ,vscLoad(*p,typ),*t\a)
         EndIf
       Case 62
-        *p=vscPointer(at+1) : k=vscValues(vscW(at+2)) : If vscErr=0 : vscStore(*p,*p\typ,k) : EndIf
+        vscAligned=vscAlignment(at+3,at+words) : *p=vscPointer(at+1) : k=vscValues(vscW(at+2)) : If vscErr=0 : vscStore(*p,*p\typ,k) : EndIf
       Case 63                                               ; copy memory
-        *p=vscPointer(at+2) : *d=vscPointer(at+1)
+        vscAligned=vscAlignment(at+3,at+words) : *p=vscPointer(at+2) : *d=vscPointer(at+1)
         If vscErr=0 : k=vscLoad(*p,*p\typ) : vscStore(*d,*d\typ,k) : EndIf
-      Case 65,66 : vscChain(vscW(at+2),0,vscW(at+3),at+4,at+words-1)
+      Case 65,66 : vscChain(vscW(at+2),0,vscW(at+3),at+4,at+words-1) : *d=vscId(vscW(at+2)) : *d\pos=vscW(at+1)
+      Case 67,70 : vscChain(vscW(at+2),at+4,vscW(at+3),at+5,at+words-1) : *d=vscId(vscW(at+2)) : *d\pos=vscW(at+1)
       Case 68                                               ; the length of a buffer's last array
         *p=vscPointer(at+3) : *t=vscTypeOf(*p\typ) : If vscErr<>0 : ProcedureReturn : EndIf
         n=vscP(*t\f+vscW(at+4)*4+2) : k=vscDec(vscP(*t\f+vscW(at+4)*4),-1,6,4)
@@ -830,7 +942,12 @@ Procedure vscBody()
       Case 12
         If vscW(at+3)<>vscGlsl Or vscGlsl=0 : vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+3),"the shader calls a function set this compiler does not have") : ProcedureReturn : EndIf
         *t=vscTypeOf(vscW(at+1)) : vscSetValue(vscW(at+2),vscW(at+1),vscGlslCall(vscW(at+4),at+5,words-5,vscW(at+1)),*t\a)
-      Case 224 : vscBarriers=1 : vscEmit(#VSC_BARRIER,0,0,0,0,vscConstWord(vscW(at+1)),0,0)
+      Case 224                                              ; a subgroup runs together anyway
+        If vscConstWord(vscW(at+1))=3 : vscEmit(#VSC_MEMWAIT,0,0,0,0,0,0,0) : Else : vscBarriers=1 : vscEmit(#VSC_BARRIER,0,0,0,0,vscConstWord(vscW(at+1)),0,0) : EndIf
+      Case 333                                              ; the subgroup's first
+        vscSubgroups=1 : out=vscPoolGet(1) : If vscErr=0 : vscPSet(out,vscEmit(#VSC_ELECT,0,0,0,0,0,0,0)) : vscSetValue(vscW(at+2),vscW(at+1),out,1) : EndIf
+      Case 5381                                             ; is this a helper now?
+        out=vscPoolGet(1) : If vscErr=0 : vscPSet(out,vsc2(#VSC_IEQ,vscEmit(#VSC_LIVE,0,0,0,0,0,0,0),vscC(0))) : vscSetValue(vscW(at+2),vscW(at+1),out,1) : EndIf
       Case 225 : vscEmit(#VSC_MEMWAIT,0,0,0,0,0,0,0)
       Case 227                                              ; atomic load and store
         *p=vscPointer(at+3) : If vscErr=0 : vscSetValue(vscW(at+2),vscW(at+1),vscLoad(*p,vscW(at+1)),1) : EndIf
@@ -861,7 +978,8 @@ Procedure.i vscTranslate()
       If (vscW(*d\pos)>>16)>4 : vscStore(*d,*d\typ,vscValues(vscW(*d\pos+4))) : EndIf
     EndIf
   Next
-  vscInterfaceAll(#VSC_SPACE_INPUT)
+  If vscStage=#VSC_STAGE_COMPUTE : vscClearShared() : EndIf
+  vscInterfaceAll(#VSC_SPACE_INPUT) : If vscStage=#VSC_STAGE_FRAGMENT And vscErr=0 : vscClip() : EndIf
   vscBody() : If vscErr<>0 : ProcedureReturn 0 : EndIf
   vscCur=vscExit
   vscInterfaceAll(#VSC_SPACE_OUTPUT)

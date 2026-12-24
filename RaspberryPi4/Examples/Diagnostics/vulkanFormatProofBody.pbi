@@ -198,7 +198,7 @@ EndProcedure
 Procedure.i vfpOpen()
   Define ici.VkInstanceCreateInfo,qci.VkDeviceQueueCreateInfo,dci.VkDeviceCreateInfo
   Define pci.VkCommandPoolCreateInfo,cai.VkCommandBufferAllocateInfo,fci.VkFenceCreateInfo
-  Define count.l=1,priority.l=$3F800000
+  Define count.l=1,priority.l=$3F800000,features.VkPhysicalDeviceFeatures
   If NeonArena($0A000000,$01000000)<>#NEON_OK Or NeonSurface($06000000,800,1280,3200)<>#NEON_OK : ProcedureReturn vfpFail(1,0) : EndIf
   If NeonGpuExtraMap(#VFP_HEAP,#VFP_HEAP_BYTES)<>#NEON_OK Or NeonInit()<>#NEON_OK : ProcedureReturn vfpFail(2,0) : EndIf
   vfpReady=1
@@ -208,6 +208,7 @@ Procedure.i vfpOpen()
   If vkCreateInstance(@ici,0,@vfpInst)<>0 Or vkEnumeratePhysicalDevices(vfpInst,@count,@vfpPhys)<>0 : ProcedureReturn vfpFail(4,0) : EndIf
   qci\sType=#VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO : qci\queueCount=1 : qci\pQueuePriorities=@priority
   dci\sType=#VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO : dci\queueCreateInfoCount=1 : dci\pQueueCreateInfos=@qci
+  vkGetPhysicalDeviceFeatures(vfpPhys,@features) : dci\pEnabledFeatures=@features                    ; all it has
   If vkCreateDevice(vfpPhys,@dci,0,@vfpDev)<>0 : ProcedureReturn vfpFail(5,0) : EndIf
   vkGetDeviceQueue(vfpDev,0,0,@vfpQueue)
   pci\sType=#VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO : pci\flags=#VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT

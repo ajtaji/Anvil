@@ -1,0 +1,11 @@
+      1393 us  a full screen of one color
+      5122 us  eight times
+     16078 us  arithmetic
+      1994 us  one smooth lookup
+     17812 us  eight smooth lookups
+     14546 us  eight, each from the one before
+       538 us  fill a megabyte
+      1353 us  read four words, store one
+      4746 us  a chain of 64 loads
+     16965 us  a thousand multiplications
+PASS speed

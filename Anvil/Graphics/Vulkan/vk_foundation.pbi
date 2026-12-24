@@ -26,6 +26,7 @@
 ; buffer lifecycle). Nothing is copied from any implementation.
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_0.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/vk_core_1_3.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_sizes.pbi"
 
 ; ----------------------------------------------------------------------
@@ -77,6 +78,9 @@ EndProcedure
 #ANVIL_VK_TYPE_FENCE = 9
 #ANVIL_VK_TYPE_BUFFER = 10
 #ANVIL_VK_TYPE_BUFFER_VIEW = 27
+#ANVIL_VK_TYPE_UPDATE_TEMPLATE = 29
+#ANVIL_VK_TYPE_PRIVATE_SLOT = 30
+#ANVIL_VK_INLINE_BYTES = 4096             ; of one inline uniform block
 #ANVIL_VK_TYPE_QUERY_POOL = 28
 #ANVIL_VK_TYPE_SHADER_MODULE = 11
 #ANVIL_VK_TYPE_PIPELINE_LAYOUT = 12
@@ -131,7 +135,8 @@ EndProcedure
 ; sprite image already counted above. These are object-table rows, not a
 ; promise of heap capacity. All allocations still pay their actual bytes.
 #ANVIL_VK_RENDER_TARGET_SLOTS = 16
-#ANVIL_VK_DESCRIPTOR_TYPES = 11
+#ANVIL_VK_DESCRIPTOR_TYPES = 12           ; the eleven of Vulkan 1.0, and inline uniform blocks
+#ANVIL_VK_INLINE_TYPE = 11
 #ANVIL_VK_DEVICE_SAMPLER_LIMIT = 4000
 #ANVIL_VK_MAX_SAMPLERS = #ANVIL_VK_MAX_DEVICES * #ANVIL_VK_DEVICE_SAMPLER_LIMIT
 
@@ -1022,7 +1027,6 @@ Declare.i avkBackendTicksUs()
 #ANVIL_VK_MAX_VERTEX_ATTRIBUTES = 16
 #ANVIL_VK_MAX_VERTEX_BINDINGS = 16
 #ANVIL_VK_MAX_VARYINGS = 80
-#VK_ATTACHMENT_UNUSED = $FFFFFFFF
 #ANVIL_VK_MAX_FRAGMENT_INPUTS = 64
 Structure AnvilVkFloats Align #PB_Structure_AlignC
   v.f[6]
@@ -1034,7 +1038,8 @@ Structure AnvilVkStageKey Align #PB_Structure_AlignC
   format.l[4]                          ; fragment: what the attachments are, 0 for none
   blueFirst.l                          ; vertex: attributes with red and blue swapped, a bit a location
   first.l                              ; fragment: the attachment that location 0 stands for; binning: 1 + a location it has to read
-  flatDepth.l : pad.l
+  flatDepth.l : alphaOne.l             ; fragment: the first color's alpha becomes one
+  clip.l : pad.l                       ; fragment: clip distances to look at
 EndStructure
 Structure AnvilVkStageInfo Align #PB_Structure_AlignC
   attribute.a[16]                      ; vertex: numbers read at each location
@@ -1042,6 +1047,8 @@ Structure AnvilVkStageInfo Align #PB_Structure_AlignC
   reads.l                              ; vertex: 1 instance, 2 first instance, 4 vertex number
   inputWords.l : outputWords.l
   writesDepth.l : covers.l : stores.l : single.l : registers.l
+  four.l : fill.l                      ; four threads share a processor
+  early.l : bySample.l                 ; fragment: the depth and stencil tests come before the shader; it runs for every sample
 EndStructure
 Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
   stage.i                              ; SPIR-V execution model
@@ -1068,6 +1075,7 @@ Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
   rawWords.i                           ; the driver's own shaders: words an image store without a format writes
   key.AnvilVkStageKey                  ; vertex and fragment shaders: what the pipeline says about them
   info.AnvilVkStageInfo                ; and what they say about themselves
+  four.i                               ; it needs so few registers that four threads share a processor instead of two
 EndStructure
 Declare.i avkBackendProgramCompile(*job.AnvilVkBackendProgram)
 ; The 32 bytes the texture unit reads about an image and about a sampler. The first
@@ -1083,23 +1091,32 @@ Declare avkBackendProgramReady(base.i, bytes.i)
 ; ----------------------------------------------------------------------
 ;  RENDER PASSES AS JOBS (vk_graphics.pbi)
 ; ----------------------------------------------------------------------
+; What a pipeline fixes unless it says that commands do.
+Structure AnvilVkFixed Align #PB_Structure_AlignC
+  topology.l : restart.l : discard.l : cull.l : front.l : biasOn.l
+  depthTest.l : depthWrite.l : depthCompare.l : stencilTest.l
+  ops.l[8]                             ; fail, pass, depth fail, compare; front and back
+  stride.l[16]
+EndStructure
 Structure AnvilVkAttribute Align #PB_Structure_AlignC
   format.l : binding.l : offset.l
 EndStructure
 ; Everything a graphics pipeline fixes, and where its programs are.
 Structure AnvilVkGraphics Align #PB_Structure_AlignC
-  topology.l : restart.l : discard.l : cull.l : front.l : biasOn.l : bias.l[3] : lineWidth.l
+  bias.l[3] : lineWidth.l
   samples.l : sampleMask.l : alphaCover.l : dynamic.l
-  flatDepth.l : spare.l                ; the fragment shader maps the depth into the viewport's range
-  depthFormat.l : depthTest.l : depthWrite.l : depthCompare.l : stencilTest.l
-  stencil.VkStencilOpState[2]
+  flatDepth.l : fill.l                 ; the fragment shader maps the depth into the viewport's range; triangles as 1 lines, 2 points
+  depthFormat.l
+  stencil.VkStencilOpState[2]          ; the masks and references; the rest is in fixed
+  fixed.AnvilVkFixed
   colors.l : outputs.l : format.l[4]
   blend.VkPipelineColorBlendAttachmentState[4]
   constants.l[4]
   viewport.l[6] : scissor.l[4]
-  blueFirst.l
+  bySample.l : unused.l                ; the shader has to run for every sample
+  blueFirst.l : alphaOne.l : clip.l    ; clip: how many clip distances the vertices have
   attribute.AnvilVkAttribute[16]
-  stride.l[16] : rate.l[16]
+  rate.l[16]
   info.AnvilVkStageInfo[3]             ; binning, vertex, fragment
   codeBase.i : codeAt.i[3] : defaultsAt.i
   native.i[8]                          ; the backend's own
@@ -1107,7 +1124,7 @@ EndStructure
 Structure AnvilVkBackendSurface Align #PB_Structure_AlignC
   base.i : format.i : layout.i
   pitch.i : height.i : bytes.i         ; bytes a row, 0 for a tiling; rows of texels its memory has
-  load.i : store.i                     ; bit 0 the color or depth, bit 1 the stencil
+  load.i : store.i                     ; bit 0 the color or depth, bit 1 the stencil; for a resolve what of it
   shared.i                             ; the processor may look at it: linear
   clear.l[4]                           ; a VkClearValue
 EndStructure
@@ -1116,7 +1133,7 @@ Structure AnvilVkBackendPass Align #PB_Structure_AlignC
   wait.i                               ; work of the driver follows at once: no answer before it is done
   uncounted.i                          ; in a pass with queries: where samples may be counted that nobody asks for
   x.i : y.i : w.i : h.i                ; the render area
-  color.AnvilVkBackendSurface[4] : resolve.AnvilVkBackendSurface[4] : depth.AnvilVkBackendSurface
+  color.AnvilVkBackendSurface[4] : resolve.AnvilVkBackendSurface[4] : depth.AnvilVkBackendSurface : depthResolve.AnvilVkBackendSurface
 EndStructure
 Structure AnvilVkDrawMemory Align #PB_Structure_AlignC
   uniforms.i[3] : record.i
@@ -1129,7 +1146,7 @@ EndStructure
 ; A recorded dispatch or draw: the pipeline, sets, dynamic offsets and constants.
 Structure AnvilVkRecordedCompute Align #PB_Structure_AlignC
   pipeline.i
-  groups.i[3]
+  groups.i[3] : base.i[3]
   indirect.i : indirectOffset.i
   sets.i[4]
   dynamic.l[64]
@@ -1137,11 +1154,12 @@ Structure AnvilVkRecordedCompute Align #PB_Structure_AlignC
 EndStructure
 Structure AnvilVkDrawState Align #PB_Structure_AlignC
   bind.AnvilVkRecordedCompute
-  vertexBuffer.i[16] : vertexOffset.i[16]
+  vertexBuffer.i[16] : vertexOffset.i[16] : vertexSize.i[16]           ; a size of 0: to the end
   indexBuffer.i : indexOffset.i : indexType.i
   viewport.l[6] : scissor.l[4] : constants.l[4]
   bias.l[3] : lineWidth.l
   stencil.l[6]                         ; compare mask, write mask, reference; front and back
+  fixed.AnvilVkFixed
 EndStructure
 Structure AnvilVkGraphicsOp Align #PB_Structure_AlignC
   pass.i : framebuffer.i : clears.i    ; a render pass begins
@@ -1149,7 +1167,9 @@ Structure AnvilVkGraphicsOp Align #PB_Structure_AlignC
   state.i                              ; a draw
   indexed.i : count.i : instances.i : first.i : vertexOffset.i : firstInstance.i
   buffer.i : offset.i : draws.i : stride.i
+  counter.i : counterAt.i              ; a buffer with the number of draws, draws at most
   value.l[4]                           ; a clear of attachment first; count has the aspects
+  own.i                                ; the pass and framebuffer belong to this operation
 EndStructure
 ; Can a vertex attribute have the format? *how takes the backend's word for it.
 Declare.i avkBackendVertexFormat(format.i, *how)
@@ -1176,6 +1196,7 @@ Structure AnvilVkBackendDispatch Align #PB_Structure_AlignC
   groupsX.i
   groupsY.i
   groupsZ.i
+  baseX.i : baseY.i : baseZ.i          ; the number of the first workgroup
   invocations.i
   groupsTogether.i
   slots.i
@@ -1183,6 +1204,7 @@ Structure AnvilVkBackendDispatch Align #PB_Structure_AlignC
   rangeCount.i
   timeoutUs.i
   mayHaveLaunched.i
+  four.i                               ; four threads a processor
 EndStructure
 Declare.i avkBackendSubmitDispatch(*job.AnvilVkBackendDispatch)
 #ANVIL_VK_MAX_WORKGROUPS = 65535       ; in each direction
@@ -1396,6 +1418,17 @@ Procedure.i avkIntegerColorClass(format.i)
   ProcedureReturn 0
 EndProcedure
 
+; The structure of a type in the chain behind *s, or 0. Structures nobody here knows
+; are passed over, as Vulkan asks.
+Procedure.i avkNext(*s, type.i)
+  Define *n = PeekI(*s + 8)
+  While *n : If (PeekL(*n) & $FFFFFFFF) = type : ProcedureReturn *n : EndIf : *n = PeekI(*n + 8) : Wend
+  ProcedureReturn 0
+EndProcedure
+; Structures in a chain are refused only on the older path, which knows none.
+Procedure.i avkStrictChains()
+  ProcedureReturn Bool((avkBackendMoreCaps() & #ANVIL_VK_MORE_GENERAL_GRAPHICS) = 0)
+EndProcedure
 Procedure.i avkU32(*p)
   ProcedureReturn PeekL(*p) & $FFFFFFFF
 EndProcedure

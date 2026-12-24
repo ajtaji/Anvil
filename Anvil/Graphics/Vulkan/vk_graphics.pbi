@@ -20,12 +20,16 @@ Structure AvkPassAttachment Align #PB_Structure_AlignC
 EndStructure
 Structure AvkPassSub Align #PB_Structure_AlignC
   colors.l : color.l[4] : resolve.l[4] : depth.l       ; attachments, -1 for none
+  depthResolve.l : resolved.l                          ; and which aspects go there, bit 0 depth, bit 1 stencil
+  views.l                                              ; a bit a view, 0 without multiview
+  uses.q                                               ; a bit an attachment, for passes with views
 EndStructure
 Structure AvkPassObject Align #PB_Structure_AlignC
   generation.i : device.i : block.i : attachments.i : subs.i : inFlight.i
 EndStructure
 Structure AvkFrameObject Align #PB_Structure_AlignC
   generation.i : device.i : block.i : views.i : width.i : height.i : layers.i : inFlight.i
+  later.i                                ; the views come with the command that begins the pass
 EndStructure
 Global Dim avkPasses.AvkPassObject[#ANVIL_VK_PASS_SLOTS + 1]
 Global Dim avkFrames.AvkFrameObject[#ANVIL_VK_FRAME_SLOTS + 1]
@@ -55,25 +59,54 @@ EndProcedure
 
 ; A reference to an attachment by a subpass: -1 for none, -2 for a wrong one.
 Procedure.i avkPassUse(s.i, *ref.VkAttachmentReference, sub.i)
-  Define k.i, *a.AvkPassAttachment
+  Define k.i, *a.AvkPassAttachment, *b.AvkPassSub
   If *ref = 0 : ProcedureReturn -1 : EndIf
   k = avkU32(@*ref\attachment) : If k = #VK_ATTACHMENT_UNUSED : ProcedureReturn -1 : EndIf
   If k >= avkPasses[s]\attachments : ProcedureReturn -2 : EndIf
-  *a = avkPassAttachmentAt(s, k)
-  If *a\first < 0 : *a\first = sub : EndIf : *a\last = sub
+  *a = avkPassAttachmentAt(s, k) : *b = avkPassSubAt(s, sub) : If k < 64 : *b\uses = *b\uses | (1 << k) : EndIf
+  If *a\first < 0 Or *a\first > sub : *a\first = sub : EndIf : If *a\last < sub : *a\last = sub : EndIf
   ProcedureReturn k
+EndProcedure
+
+; Is attachment at used before (or after) subpass which, by a subpass that has the
+; view if views matter?
+Procedure.i avkPassElsewhere(s.i, at.i, which.i, view.i, after.i)
+  Define *a.AvkPassAttachment = avkPassAttachmentAt(s, at), *b.AvkPassSub, k.i, last.i = which - 1
+  If view < 0 : If after : ProcedureReturn Bool(*a\last > which) : EndIf : ProcedureReturn Bool(*a\first < which) : EndIf
+  If after : k = which + 1 : last = avkPasses[s]\subs - 1 : EndIf
+  While k <= last
+    *b = avkPassSubAt(s, k) : If (*b\uses & (1 << at)) And (*b\views & (1 << view)) : ProcedureReturn 1 : EndIf
+    k = k + 1
+  Wend
+  ProcedureReturn 0
+EndProcedure
+; A place for a pass with zeros in it: its slot, or an error below 0.
+Procedure.i avkPassMake(d.i, attachments.i, subs.i)
+  Define s.i, k.i, bytes.i = attachments * SizeOf(AvkPassAttachment) + subs * SizeOf(AvkPassSub), at.i
+  s = 1 : While s <= #ANVIL_VK_PASS_SLOTS And avkPasses[s]\device : s = s + 1 : Wend
+  If s > #ANVIL_VK_PASS_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
+  avkPasses[s]\block = avkHostAlloc(bytes) : If avkPasses[s]\block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  at = avkHostAddress(avkPasses[s]\block) : For k = 0 To bytes - 4 Step 4 : PokeL(at + k, 0) : Next
+  avkPasses[s]\attachments = attachments : avkPasses[s]\subs = subs : avkPasses[s]\inFlight = 0
+  ProcedureReturn s
+EndProcedure
+; Only the first n attachments of a pass are used: its subpass moves up behind them.
+Procedure avkCompactPass(s.i, n.i)
+  Define sub.AvkPassSub
+  avkCopyRecordedData(@sub, avkPassSubAt(s, 0), SizeOf(AvkPassSub)) : avkPasses[s]\attachments = n : avkCopyRecordedData(avkPassSubAt(s, 0), @sub, SizeOf(AvkPassSub))
+EndProcedure
+Procedure.i avkPassToken(s.i, d.i)
+  avkPasses[s]\generation = avkNextGen(avkPasses[s]\generation) : avkPasses[s]\device = d
+  ProcedureReturn avkToken(#ANVIL_VK_TYPE_RENDER_PASS, #ANVIL_VK_MAX_RENDER_PASSES + s, avkPasses[s]\generation)
 EndProcedure
 
 Procedure.i avkGeneralPassCreate(device.i, *ci.VkRenderPassCreateInfo, *out)
   Define d.i = avkDevSlot(device), s.i, n.i = avkU32(@*ci\attachmentCount), m.i = avkU32(@*ci\subpassCount), k.i, j.i, r.i, bad.i, samples.i
-  Define *in.VkAttachmentDescription, *a.AvkPassAttachment, *from.VkSubpassDescription, *sub.AvkPassSub, info.AnvilVkFormatInfo
+  Define *in.VkAttachmentDescription, *a.AvkPassAttachment, *from.VkSubpassDescription, *sub.AvkPassSub, info.AnvilVkFormatInfo, *views.VkRenderPassMultiviewCreateInfo = avkNext(*ci, #VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO)
   PokeI(*out, #VK_NULL_HANDLE)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   If *ci\flags Or m < 1 Or *ci\pSubpasses = 0 Or (n And *ci\pAttachments = 0) Or (avkU32(@*ci\dependencyCount) And *ci\pDependencies = 0) : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateRenderPass needs a subpass, and an array for every count.") : EndIf
-  s = 1 : While s <= #ANVIL_VK_PASS_SLOTS And avkPasses[s]\device : s = s + 1 : Wend
-  If s > #ANVIL_VK_PASS_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
-  avkPasses[s]\block = avkHostAlloc(n * SizeOf(AvkPassAttachment) + m * SizeOf(AvkPassSub)) : If avkPasses[s]\block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-  avkPasses[s]\attachments = n : avkPasses[s]\subs = m
+  s = avkPassMake(d, n, m) : If s < 1 : ProcedureReturn s : EndIf
   For k = 0 To n - 1
     *in = *ci\pAttachments + k * SizeOf(VkAttachmentDescription) : *a = avkPassAttachmentAt(s, k)
     *a\format = *in\format : *a\samples = *in\samples : *a\load = *in\loadOp : *a\store = *in\storeOp : *a\stencilLoad = *in\stencilLoadOp : *a\stencilStore = *in\stencilStoreOp : *a\first = -1 : *a\last = -1
@@ -82,7 +115,9 @@ Procedure.i avkGeneralPassCreate(device.i, *ci.VkRenderPassCreateInfo, *out)
   For k = 0 To m - 1
     *from = *ci\pSubpasses + k * SizeOf(VkSubpassDescription) : *sub = avkPassSubAt(s, k) : samples = 0
     If *from\pipelineBindPoint <> #VK_PIPELINE_BIND_POINT_GRAPHICS Or avkU32(@*from\colorAttachmentCount) > #ANVIL_VK_MAX_COLOR_TARGETS : bad = 2 : Break : EndIf
-    *sub\colors = *from\colorAttachmentCount
+    *sub\colors = *from\colorAttachmentCount : *sub\depthResolve = -1
+    If *views : If k < avkU32(@*views\subpassCount) : *sub\views = PeekL(*views\pViewMasks + k * 4) : EndIf : EndIf
+    If *sub\views And n > 64 : bad = 2 : EndIf
     For j = 0 To 3
       *sub\color[j] = -1 : *sub\resolve[j] = -1
       If j < *sub\colors
@@ -97,7 +132,7 @@ Procedure.i avkGeneralPassCreate(device.i, *ci.VkRenderPassCreateInfo, *out)
     Next
     ; What a subpass has to keep is used by it for the driver's purposes.
     For j = 0 To avkU32(@*from\preserveAttachmentCount) - 1
-      r = avkU32(*from\pPreserveAttachments + j * 4) : If r >= n : bad = 2 : Else : *a = avkPassAttachmentAt(s, r) : If *a\first >= 0 : *a\last = k : EndIf : EndIf
+      r = avkU32(*from\pPreserveAttachments + j * 4) : If r >= n : bad = 2 : Else : *a = avkPassAttachmentAt(s, r) : If *a\first >= 0 : *a\last = k : If r < 64 : *sub\uses = *sub\uses | (1 << r) : EndIf : EndIf : EndIf
     Next
   Next
   If bad
@@ -105,8 +140,7 @@ Procedure.i avkGeneralPassCreate(device.i, *ci.VkRenderPassCreateInfo, *out)
     If bad = 1 : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "vkCreateRenderPass was given an attachment of a format or sample count this device cannot render.") : EndIf
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateRenderPass was given a subpass that is no graphics subpass, has more than four colors, or names an attachment the pass does not have.")
   EndIf
-  avkPasses[s]\generation = avkNextGen(avkPasses[s]\generation) : avkPasses[s]\device = d : avkPasses[s]\inFlight = 0
-  PokeI(*out, avkToken(#ANVIL_VK_TYPE_RENDER_PASS, #ANVIL_VK_MAX_RENDER_PASSES + s, avkPasses[s]\generation))
+  PokeI(*out, avkPassToken(s, d))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 Procedure avkGeneralPassDestroy(device.i, h.i)
@@ -136,13 +170,13 @@ Procedure.i avkGeneralContinuation(device.i, renderPass.i, *out)
 EndProcedure
 
 Procedure.i avkGeneralFrameCreate(device.i, *ci.VkFramebufferCreateInfo, *out)
-  Define d.i = avkDevSlot(device), s.i, p.i = avkPassOf(*ci\renderPass), n.i = avkU32(@*ci\attachmentCount), k.i, iv.i, img.i, level.i, w.i = avkU32(@*ci\width), h.i = avkU32(@*ci\height), *a.AvkPassAttachment
+  Define d.i = avkDevSlot(device), s.i, p.i = avkPassOf(*ci\renderPass), n.i = avkU32(@*ci\attachmentCount), k.i, iv.i, img.i, level.i, w.i = avkU32(@*ci\width), h.i = avkU32(@*ci\height), *a.AvkPassAttachment, later.i = Bool(*ci\flags & #VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT)
   PokeI(*out, #VK_NULL_HANDLE)
   If d = 0 Or p = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If n <> avkPasses[p]\attachments Or (n And *ci\pAttachments = 0) Or *ci\flags Or w < 1 Or h < 1 Or w > #ANVIL_VK_MAX_IMAGE_EXTENT Or h > #ANVIL_VK_MAX_IMAGE_EXTENT Or avkU32(@*ci\layers) < 1
+  If n <> avkPasses[p]\attachments Or (n And *ci\pAttachments = 0 And later = 0) Or (*ci\flags & ~#VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) Or w < 1 Or h < 1 Or w > #ANVIL_VK_MAX_IMAGE_EXTENT Or h > #ANVIL_VK_MAX_IMAGE_EXTENT Or avkU32(@*ci\layers) < 1
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateFramebuffer needs as many views as the render pass has attachments, and an extent inside the device's limits.")
   EndIf
-  For k = 0 To n - 1
+  For k = 0 To (n - 1) * Bool(later = 0) - later
     iv = avkIvSlot(PeekI(*ci\pAttachments + k * 8)) : If iv = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
     img = avkImgSlot(avkIvImage[iv]) : *a = avkPassAttachmentAt(p, k) : level = avkIvBaseMip[iv]
     If img = 0 Or avkIvDev[iv] <> d Or avkIvFormat[iv] <> avkU32(@*a\format) Or avkImgSamples[img] <> *a\samples Or avkIvMipCount[iv] <> 1 Or w > avkMipDimension(avkImgW[img], level) Or h > avkMipDimension(avkImgH[img], level)
@@ -152,8 +186,8 @@ Procedure.i avkGeneralFrameCreate(device.i, *ci.VkFramebufferCreateInfo, *out)
   s = 1 : While s <= #ANVIL_VK_FRAME_SLOTS And avkFrames[s]\device : s = s + 1 : Wend
   If s > #ANVIL_VK_FRAME_SLOTS : ProcedureReturn #VK_ERROR_TOO_MANY_OBJECTS : EndIf
   avkFrames[s]\block = avkHostAlloc(n * 8 + 8) : If avkFrames[s]\block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
-  avkCopyRecordedData(avkHostAddress(avkFrames[s]\block), *ci\pAttachments, n * 8)
-  avkFrames[s]\views = n : avkFrames[s]\width = w : avkFrames[s]\height = h : avkFrames[s]\layers = avkU32(@*ci\layers)
+  If later = 0 : avkCopyRecordedData(avkHostAddress(avkFrames[s]\block), *ci\pAttachments, n * 8) : EndIf
+  avkFrames[s]\later = later : avkFrames[s]\views = n : avkFrames[s]\width = w : avkFrames[s]\height = h : avkFrames[s]\layers = avkU32(@*ci\layers)
   avkFrames[s]\generation = avkNextGen(avkFrames[s]\generation) : avkFrames[s]\device = d : avkFrames[s]\inFlight = 0
   PokeI(*out, avkToken(#ANVIL_VK_TYPE_FRAMEBUFFER, #ANVIL_VK_MAX_FRAMEBUFFERS + s, avkFrames[s]\generation))
   ProcedureReturn #VK_SUCCESS
@@ -200,6 +234,16 @@ Procedure.i avkGpOf(h.i)
   If s < 1 : ProcedureReturn 0 : EndIf
   If avkGp[s]\device = 0 Or avkGp[s]\generation <> avkTokenGen(h) : ProcedureReturn 0 : EndIf
   ProcedureReturn s
+EndProcedure
+; The states of Vulkan 1.3 have large numbers; they stand from bit 10 on.
+#ANVIL_VK_DYNAMIC_CULL = 10 : #ANVIL_VK_DYNAMIC_FRONT = 11 : #ANVIL_VK_DYNAMIC_TOPOLOGY = 12 : #ANVIL_VK_DYNAMIC_VIEWPORTS = 13 : #ANVIL_VK_DYNAMIC_SCISSORS = 14 : #ANVIL_VK_DYNAMIC_STRIDE = 15
+#ANVIL_VK_DYNAMIC_DEPTH_TEST = 16 : #ANVIL_VK_DYNAMIC_DEPTH_WRITE = 17 : #ANVIL_VK_DYNAMIC_DEPTH_COMPARE = 18 : #ANVIL_VK_DYNAMIC_STENCIL_TEST = 20 : #ANVIL_VK_DYNAMIC_STENCIL_OP = 21
+#ANVIL_VK_DYNAMIC_DISCARD = 23 : #ANVIL_VK_DYNAMIC_BIAS_ON = 24 : #ANVIL_VK_DYNAMIC_RESTART = 26
+Procedure.i avkDynamicBit(state.i)
+  If state >= #VK_DYNAMIC_STATE_CULL_MODE And state <= #VK_DYNAMIC_STATE_STENCIL_OP : ProcedureReturn #ANVIL_VK_DYNAMIC_CULL + state - #VK_DYNAMIC_STATE_CULL_MODE : EndIf
+  If state >= #VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE And state <= #VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE : ProcedureReturn #ANVIL_VK_DYNAMIC_DISCARD + state - #VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE : EndIf
+  If state < 10 : ProcedureReturn state : EndIf
+  ProcedureReturn 31                      ; of an extension this device does not have
 EndProcedure
 Procedure.i avkIsDynamic(*g.AnvilVkGraphics, state.i)
   ProcedureReturn Bool(*g\dynamic & (1 << state))
@@ -299,7 +343,7 @@ Procedure.i avkGpBuild(s.i, *vs.VkPipelineShaderStageCreateInfo, *fs.VkPipelineS
   Define k.i, n.i, rc.i, bytes.i, base.i, *g.AnvilVkGraphics = @avkGp[s]\g, *st, Dim job.AnvilVkBackendProgram[3], Dim list.l[#ANVIL_VK_MAX_VARYINGS], Dim at.i[3]
   ; --- the programs: the fragment shader says what the vertex shader hands on
   For n = 2 To 0 Step -1
-    job[n]\key\points = Bool(*g\topology = #VK_PRIMITIVE_TOPOLOGY_POINT_LIST) : job[n]\key\samples = *g\samples : job[n]\key\alphaCover = *g\alphaCover : job[n]\key\blueFirst = *g\blueFirst : job[n]\key\first = first : job[n]\key\flatDepth = *g\flatDepth
+    job[n]\key\points = Bool(*g\fixed\topology = #VK_PRIMITIVE_TOPOLOGY_POINT_LIST) : job[n]\key\samples = *g\samples : job[n]\key\alphaCover = *g\alphaCover : job[n]\key\alphaOne = *g\alphaOne : job[n]\key\clip = *g\clip : job[n]\key\blueFirst = *g\blueFirst : job[n]\key\first = first : job[n]\key\flatDepth = *g\flatDepth
     For k = 0 To *g\colors - 1 : job[n]\key\format[k] = *g\format[k] : Next
     If n < 2 : job[n]\key\list = @list[0] : job[n]\key\count = *g\info[2]\varyCount : job[n]\key\coordinate = Bool(n = 0) : *st = *vs : Else : *st = *fs : EndIf
     ; A program that reads instance or vertex numbers needs the first attribute as well.
@@ -351,7 +395,7 @@ Procedure.i avkGpInput(*g.AnvilVkGraphics, *vi.VkPipelineVertexInputStateCreateI
   If *vi = 0 : ProcedureReturn 1 : EndIf
   For k = 0 To avkU32(@*vi\vertexBindingDescriptionCount) - 1
     *b = *vi\pVertexBindingDescriptions + k * SizeOf(VkVertexInputBindingDescription) : n = avkU32(@*b\binding) : If n >= #ANVIL_VK_MAX_VERTEX_BINDINGS : ProcedureReturn 0 : EndIf
-    *g\stride[n] = *b\stride : *g\rate[n] = *b\inputRate
+    *g\fixed\stride[n] = *b\stride : *g\rate[n] = *b\inputRate
   Next
   For k = 0 To avkU32(@*vi\vertexAttributeDescriptionCount) - 1
     *a = *vi\pVertexAttributeDescriptions + k * SizeOf(VkVertexInputAttributeDescription) : loc = avkU32(@*a\location)
@@ -362,18 +406,51 @@ Procedure.i avkGpInput(*g.AnvilVkGraphics, *vi.VkPipelineVertexInputStateCreateI
   ProcedureReturn 1
 EndProcedure
 
+; Where a SPIR-V module makes id: the type, constant or variable. 0 if it does not.
+Procedure.i avkSpirvDefines(*code, words.i, id.i)
+  Define at.i = 5, op.i, n.i
+  While at < words
+    op = PeekL(*code + at * 4) & $FFFF : n = (PeekL(*code + at * 4) >> 16) & $FFFF : If n = 0 Or op = 54 : Break : EndIf
+    If (op >= 19 And op <= 33 And PeekL(*code + at * 4 + 4) = id) Or ((op = 43 Or op = 50 Or op = 59) And PeekL(*code + at * 4 + 8) = id) : ProcedureReturn at : EndIf
+    at = at + n
+  Wend
+  ProcedureReturn 0
+EndProcedure
+; How many clip distances a vertex shader writes: as many as its array has. A module
+; that writes none may declare them all the same, but has no capability for them.
+Procedure.i avkClipDistances(*code, words.i)
+  Define at.i = 5, op.i, n.i, used.i, block.i, member.i, one.i, typ.i
+  While at < words
+    op = PeekL(*code + at * 4) & $FFFF : n = (PeekL(*code + at * 4) >> 16) & $FFFF : If n = 0 Or op = 54 : Break : EndIf
+    If op = 17 And PeekL(*code + at * 4 + 4) = 32 : used = 1 : EndIf
+    If op = 72 And n = 5 : If PeekL(*code + at * 4 + 12) = 11 And PeekL(*code + at * 4 + 16) = 3 : block = PeekL(*code + at * 4 + 4) : member = PeekL(*code + at * 4 + 8) : EndIf : EndIf
+    If op = 71 And n = 4 : If PeekL(*code + at * 4 + 8) = 11 And PeekL(*code + at * 4 + 12) = 3 : one = PeekL(*code + at * 4 + 4) : EndIf : EndIf
+    at = at + n
+  Wend
+  If used = 0 : ProcedureReturn 0 : EndIf
+  If one                                                                  ; a variable: its pointer's type
+    at = avkSpirvDefines(*code, words, one) : If at : at = avkSpirvDefines(*code, words, PeekL(*code + at * 4 + 4)) : EndIf : If at : typ = PeekL(*code + at * 4 + 12) : EndIf
+  ElseIf block : at = avkSpirvDefines(*code, words, block) : If at : typ = PeekL(*code + at * 4 + 8 + member * 4) : EndIf : EndIf
+  at = 0 : If typ : at = avkSpirvDefines(*code, words, typ) : EndIf
+  If at : at = avkSpirvDefines(*code, words, PeekL(*code + at * 4 + 12)) : EndIf
+  If at = 0 : ProcedureReturn 0 : EndIf
+  n = PeekL(*code + at * 4 + 12) : If n < 0 Or n > 8 : n = 8 : EndIf
+  ProcedureReturn n
+EndProcedure
+
 Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo, *out)
   Define d.i = avkDevSlot(device), s.i, k.i, rc.i, lay.i = avkLaySlot(*ci\layout), pass.i = avkPassOf(*ci\renderPass), *g.AnvilVkGraphics, *sub.AvkPassSub, *a.AvkPassAttachment
   Define *st.VkPipelineShaderStageCreateInfo, *vs.VkPipelineShaderStageCreateInfo, *fs.VkPipelineShaderStageCreateInfo, *ia.VkPipelineInputAssemblyStateCreateInfo = *ci\pInputAssemblyState
   Define *rs.VkPipelineRasterizationStateCreateInfo = *ci\pRasterizationState, *vp.VkPipelineViewportStateCreateInfo = *ci\pViewportState, *ms.VkPipelineMultisampleStateCreateInfo = *ci\pMultisampleState
   Define *ds.VkPipelineDepthStencilStateCreateInfo = *ci\pDepthStencilState, *cb.VkPipelineColorBlendStateCreateInfo = *ci\pColorBlendState, *dy.VkPipelineDynamicStateCreateInfo = *ci\pDynamicState
+  Define *dr.VkPipelineRenderingCreateInfo = avkNext(*ci, #VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)
   PokeI(*out, #VK_NULL_HANDLE)
-  If d = 0 Or lay = 0 Or pass = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
-  If avkLayDev[lay] <> d Or avkPasses[pass]\device <> d : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
-  If avkU32(@*ci\subpass) >= avkPasses[pass]\subs Or *ci\pStages = 0 Or *ia = 0 Or *rs = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines needs stages, input assembly, rasterization and a subpass of its render pass.") : EndIf
+  If d = 0 Or lay = 0 Or (pass = 0 And *ci\renderPass) : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If avkLayDev[lay] <> d Or (pass And avkPasses[pass]\device <> d) : ProcedureReturn #ANVIL_VK_ERR_OWNER : EndIf
+  If (pass And avkU32(@*ci\subpass) >= avkPasses[pass]\subs) Or *ci\pStages = 0 Or *ia = 0 Or *rs = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateGraphicsPipelines needs stages, input assembly, rasterization and a subpass of its render pass.") : EndIf
   For k = 0 To avkU32(@*ci\stageCount) - 1
     *st = *ci\pStages + k * SizeOf(VkPipelineShaderStageCreateInfo)
-    If *st\pName = 0 Or *st\pNext Or *st\flags : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A shader stage needs the name of its entry point, and has no extensions here.") : EndIf
+    If *st\pName = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "A shader stage needs the name of its entry point.") : EndIf
     Select avkU32(@*st\stage)
       Case #VK_SHADER_STAGE_VERTEX_BIT : *vs = *st
       Case #VK_SHADER_STAGE_FRAGMENT_BIT : *fs = *st
@@ -386,27 +463,39 @@ Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo,
   *g = @avkGp[s]\g : For k = 0 To SizeOf(AnvilVkGraphics) - 8 Step 8 : PokeI(*g + k, 0) : Next
   avkGp[s]\device = d : avkGp[s]\inFlight = 0 : avkGp[s]\code = 0 : For k = 0 To 2 : avkGp[s]\program[k]\store = 0 : Next
   ; --- fixed functions
-  *g\topology = *ia\topology : *g\restart = *ia\primitiveRestartEnable : *g\discard = *rs\rasterizerDiscardEnable
-  *g\cull = *rs\cullMode : *g\front = *rs\frontFace : *g\biasOn = *rs\depthBiasEnable : *g\bias[0] = PeekL(@*rs\depthBiasConstantFactor) : *g\bias[1] = PeekL(@*rs\depthBiasClamp) : *g\bias[2] = PeekL(@*rs\depthBiasSlopeFactor) : *g\lineWidth = PeekL(@*rs\lineWidth)
-  If *g\topology > #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Primitives with neighbours and patches need features this device does not have.") : EndIf
-  If *rs\polygonMode Or *rs\depthClampEnable : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Depth clamping and polygons as lines or points need features this device does not have.") : EndIf
-  If *dy : For k = 0 To avkU32(@*dy\dynamicStateCount) - 1 : *g\dynamic = *g\dynamic | (1 << avkU32(*dy\pDynamicStates + k * 4)) : Next : EndIf
+  *g\fixed\topology = *ia\topology : *g\fixed\restart = *ia\primitiveRestartEnable : *g\fixed\discard = *rs\rasterizerDiscardEnable
+  *g\fixed\cull = *rs\cullMode : *g\fixed\front = *rs\frontFace : *g\fixed\biasOn = *rs\depthBiasEnable : *g\bias[0] = PeekL(@*rs\depthBiasConstantFactor) : *g\bias[1] = PeekL(@*rs\depthBiasClamp) : *g\bias[2] = PeekL(@*rs\depthBiasSlopeFactor) : *g\lineWidth = PeekL(@*rs\lineWidth)
+  If *g\fixed\topology > #VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Primitives with neighbours and patches need features this device does not have.") : EndIf
+  *g\fill = *rs\polygonMode : If *g\fill > #VK_POLYGON_MODE_POINT Or *rs\depthClampEnable : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "Depth clamping needs a feature this device does not have.") : EndIf
+  If *dy : For k = 0 To avkU32(@*dy\dynamicStateCount) - 1 : *g\dynamic = *g\dynamic | (1 << avkDynamicBit(avkU32(*dy\pDynamicStates + k * 4))) : Next : EndIf
+  If avkIsDynamic(*g, #ANVIL_VK_DYNAMIC_VIEWPORTS) : *g\dynamic = *g\dynamic | (1 << #VK_DYNAMIC_STATE_VIEWPORT) : EndIf
+  If avkIsDynamic(*g, #ANVIL_VK_DYNAMIC_SCISSORS) : *g\dynamic = *g\dynamic | (1 << #VK_DYNAMIC_STATE_SCISSOR) : EndIf
+  If avkIsDynamic(*g, #ANVIL_VK_DYNAMIC_DISCARD) : *g\fixed\discard = 0 : EndIf
   *g\samples = 1 : *g\sampleMask = -1
-  *sub = avkPassSubAt(pass, avkU32(@*ci\subpass)) : *g\colors = *sub\colors
-  For k = 0 To *g\colors - 1 : If *sub\color[k] >= 0 : *a = avkPassAttachmentAt(pass, *sub\color[k]) : *g\format[k] = *a\format : EndIf : Next
-  If *sub\depth >= 0 : *a = avkPassAttachmentAt(pass, *sub\depth) : *g\depthFormat = *a\format : EndIf
-  If *g\discard = 0
+  If pass
+    *sub = avkPassSubAt(pass, avkU32(@*ci\subpass)) : *g\colors = *sub\colors
+    For k = 0 To *g\colors - 1 : If *sub\color[k] >= 0 : *a = avkPassAttachmentAt(pass, *sub\color[k]) : *g\format[k] = *a\format : EndIf : Next
+    If *sub\depth >= 0 : *a = avkPassAttachmentAt(pass, *sub\depth) : *g\depthFormat = *a\format : EndIf
+  ElseIf *dr
+    *g\colors = *dr\colorAttachmentCount : If *g\colors > #ANVIL_VK_MAX_COLOR_TARGETS : avkGpDrop(s) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    For k = 0 To *g\colors - 1 : *g\format[k] = PeekL(*dr\pColorAttachmentFormats + k * 4) : Next
+    *g\depthFormat = *dr\depthAttachmentFormat : If *g\depthFormat = 0 : *g\depthFormat = *dr\stencilAttachmentFormat : EndIf
+  EndIf
+  If *g\fixed\discard = 0
     If *ms
-      *g\samples = *ms\rasterizationSamples : *g\alphaCover = *ms\alphaToCoverageEnable : If *ms\pSampleMask : *g\sampleMask = PeekL(*ms\pSampleMask) : EndIf
-      If (*g\samples <> 1 And *g\samples <> 4) Or *ms\sampleShadingEnable Or *ms\alphaToOneEnable : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "This device renders one or four samples, without shading each of them and without alpha to one.") : EndIf
+      *g\samples = *ms\rasterizationSamples : *g\alphaCover = *ms\alphaToCoverageEnable : *g\alphaOne = *ms\alphaToOneEnable : If *ms\pSampleMask : *g\sampleMask = PeekL(*ms\pSampleMask) : EndIf
+      If (*g\samples <> 1 And *g\samples <> 4) : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "This device renders one or four samples.") : EndIf
+      ; More than a quarter of the samples: then all of them.
+      *g\bySample = Bool(*ms\sampleShadingEnable And (PeekL(@*ms\minSampleShading) & $FFFFFFFF) > $3E800000 And PeekL(@*ms\minSampleShading) > 0)
     EndIf
     If *vp
       If avkIsDynamic(*g, #VK_DYNAMIC_STATE_VIEWPORT) = 0 And *vp\pViewports : avkCopyRecordedData(@*g\viewport[0], *vp\pViewports, 24) : EndIf
       If avkIsDynamic(*g, #VK_DYNAMIC_STATE_SCISSOR) = 0 And *vp\pScissors : avkCopyRecordedData(@*g\scissor[0], *vp\pScissors, 16) : EndIf
     EndIf
     If *ds And *g\depthFormat
-      *g\depthTest = *ds\depthTestEnable : *g\depthWrite = *ds\depthWriteEnable : *g\depthCompare = *ds\depthCompareOp : *g\stencilTest = *ds\stencilTestEnable
+      *g\fixed\depthTest = *ds\depthTestEnable : *g\fixed\depthWrite = *ds\depthWriteEnable : *g\fixed\depthCompare = *ds\depthCompareOp : *g\fixed\stencilTest = *ds\stencilTestEnable
       avkCopyRecordedData(@*g\stencil[0], @*ds\front, SizeOf(VkStencilOpState)) : avkCopyRecordedData(@*g\stencil[1], @*ds\back, SizeOf(VkStencilOpState))
+      For k = 0 To 1 : *g\fixed\ops[k * 4] = *g\stencil[k]\failOp : *g\fixed\ops[k * 4 + 1] = *g\stencil[k]\passOp : *g\fixed\ops[k * 4 + 2] = *g\stencil[k]\depthFailOp : *g\fixed\ops[k * 4 + 3] = *g\stencil[k]\compareOp : Next
     EndIf
     If *cb
       For k = 0 To avkU32(@*cb\attachmentCount) - 1
@@ -417,14 +506,15 @@ Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo,
     EndIf
   EndIf
   If avkGpInput(*g, *ci\pVertexInputState) = 0 : avkGpDrop(s) : ProcedureReturn avkFault(#VK_ERROR_FORMAT_NOT_SUPPORTED, "A vertex attribute has a format, a location or a binding outside this device's limits.") : EndIf
-  *g\outputs = (1 << *g\colors) - 1 : If *g\discard : *fs = 0 : EndIf
+  *g\outputs = (1 << *g\colors) - 1 : If *g\fixed\discard : *fs = 0 : EndIf
   ; A viewport whose depths are (nearly) one has no scale the chip can clip with: then
   ; the fragment shader maps the depth. With a viewport that comes later the shaders
   ; are kept, in case that needs such a twin.
-  If *g\depthFormat And *g\discard = 0
+  If *g\depthFormat And *g\fixed\discard = 0
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_VIEWPORT) = 0 : *g\flatDepth = avkNearlyFlat(@*g\viewport[0])
     Else : avkGp[s]\source = avkKeepStages(d, *vs, *fs) : If avkGp[s]\source = 0 : avkGpDrop(s) : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf : EndIf
   EndIf
+  k = avkShSlot(*vs\module) : If k : *g\clip = avkClipDistances(avkHostAddress(avkShCode[k]), avkShWords[k]) : EndIf
   rc = avkGpBuild(s, *vs, *fs, lay, 0, 0) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
   avkPipeTakeLayout(#ANVIL_VK_MAX_PIPELINES + s, lay)
   avkGp[s]\generation = avkNextGen(avkGp[s]\generation)
@@ -458,14 +548,35 @@ Procedure avkSnapDrop(n.i)
   If n : avkSnapUses[n] = avkSnapUses[n] - 1 : EndIf
 EndProcedure
 Procedure avkGraphicsOpFree(op.i)
+  Define n.i
   Select avkOpKind[op]
     Case #ANVIL_VK_OP_DRAW : avkSnapDrop(avkDraw[op]\state)
-    Case #ANVIL_VK_OP_PASS : If avkDraw[op]\clears : avkHostFree(avkDraw[op]\clears) : EndIf
+    Case #ANVIL_VK_OP_PASS
+      If avkDraw[op]\clears : avkHostFree(avkDraw[op]\clears) : EndIf
+      If avkDraw[op]\own
+        n = avkPassOf(avkDraw[op]\pass) : If n : avkHostFree(avkPasses[n]\block) : avkPasses[n]\device = 0 : EndIf
+        n = avkFrameOf(avkDraw[op]\framebuffer) : If n : avkHostFree(avkFrames[n]\block) : avkFrames[n]\device = 0 : EndIf
+      EndIf
   EndSelect
+EndProcedure
+; Behind a pass's clear values stand the views it has, wherever they came from.
+Procedure.i avkOpView(op.i, k.i)
+  Define p.i = avkPassOf(avkDraw[op]\pass)
+  If p = 0 Or avkDraw[op]\clears = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn PeekI(avkHostAddress(avkDraw[op]\clears) + avkPasses[p]\attachments * 16 + k * 8)
 EndProcedure
 ; Copy an operation of a secondary command buffer into a primary one.
 Procedure avkGraphicsOpCopy(into.i, from.i)
+  Define block.i, bytes.i
   avkCopyRecordedData(@avkDraw[into], @avkDraw[from], SizeOf(AnvilVkGraphicsOp))
+  If avkOpKind[from] = #ANVIL_VK_OP_PASS
+    ; What the pass made for itself stays with the secondary one, which outlives the copy.
+    avkDraw[into]\own = 0
+    If avkDraw[from]\clears
+      bytes = avkPasses[avkPassOf(avkDraw[from]\pass)]\attachments * 24 : block = avkHostAlloc(bytes + 8) : avkDraw[into]\clears = block
+      If block : avkCopyRecordedData(avkHostAddress(block), avkHostAddress(avkDraw[from]\clears), bytes) : Else : avkDraw[into]\pass = 0 : EndIf
+    EndIf
+  EndIf
   If avkOpKind[from] = #ANVIL_VK_OP_DRAW : avkSnapUses[avkDraw[from]\state] = avkSnapUses[avkDraw[from]\state] + 1 : EndIf
 EndProcedure
 ; The command buffer, when it records and, with inside set, is in a render pass or not.
@@ -483,8 +594,26 @@ Procedure.i avkGraphicsOp(c.i, kind.i)
   ProcedureReturn op
 EndProcedure
 
+; A dependency. Every job is over, and what it wrote is in memory, before the next
+; begins, so one between jobs has nothing to do. Inside a subpass it ends the job:
+; what was drawn so far is stored, and can be read by what is drawn from here on.
+Procedure avkGeneralBarrier(commandBuffer.i, buffers.i, *b.VkBufferMemoryBarrier, images.i, *i.VkImageMemoryBarrier)
+  Define c.i = avkRecording(commandBuffer, -1), k.i, op.i
+  If c = 0 : ProcedureReturn : EndIf
+  For k = 0 To buffers - 1
+    If avkBufSlot(*b\buffer) = 0 : avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "A barrier names a buffer that is not live.") : ProcedureReturn : EndIf
+    *b = *b + SizeOf(VkBufferMemoryBarrier)
+  Next
+  For k = 0 To images - 1
+    If avkImgSlot(*i\image) = 0 : avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "A barrier names an image that is not live.") : ProcedureReturn : EndIf
+    *i = *i + SizeOf(VkImageMemoryBarrier)
+  Next
+  If avkCbRpActive[c] : op = avkGraphicsOp(c, #ANVIL_VK_OP_NEXT) : If op : avkDraw[op]\own = 1 : EndIf
+  ElseIf avkOpAppend(c, #ANVIL_VK_OP_MEMORY_BARRIER) = 0 : avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "The command operation pool is full.") : EndIf
+EndProcedure
+
 Procedure avkGeneralBegin(commandBuffer.i, *bi.VkRenderPassBeginInfo)
-  Define c.i = avkRecording(commandBuffer, 0), op.i, p.i = avkPassOf(*bi\renderPass), f.i = avkFrameOf(*bi\framebuffer), n.i = avkU32(@*bi\clearValueCount), k.i
+  Define c.i = avkRecording(commandBuffer, 0), op.i, p.i = avkPassOf(*bi\renderPass), f.i = avkFrameOf(*bi\framebuffer), n.i = avkU32(@*bi\clearValueCount), k.i, m.i, *views.VkRenderPassAttachmentBeginInfo
   If c = 0 : ProcedureReturn : EndIf
   If p = 0 Or f = 0 : avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBeginRenderPass was given a render pass or framebuffer that is not live.") : ProcedureReturn : EndIf
   If avkFrames[f]\views <> avkPasses[p]\attachments Or avkCmdLevel[c] <> #VK_COMMAND_BUFFER_LEVEL_PRIMARY : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass needs a primary command buffer and a framebuffer made for a compatible render pass.") : ProcedureReturn : EndIf
@@ -494,10 +623,14 @@ Procedure avkGeneralBegin(commandBuffer.i, *bi.VkRenderPassBeginInfo)
   avkDraw[op]\x = *bi\renderArea\offset\x : avkDraw[op]\y = *bi\renderArea\offset\y : avkDraw[op]\w = avkU32(@*bi\renderArea\extent\width) : avkDraw[op]\h = avkU32(@*bi\renderArea\extent\height)
   If avkDraw[op]\x < 0 Or avkDraw[op]\y < 0 Or avkDraw[op]\w > avkFrames[f]\width - avkDraw[op]\x Or avkDraw[op]\h > avkFrames[f]\height - avkDraw[op]\y : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "The render area reaches outside the framebuffer.") : ProcedureReturn : EndIf
   If avkPasses[p]\attachments
-    k = avkHostAlloc(avkPasses[p]\attachments * 16) : If k = 0 : avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "No memory for the clear values.") : ProcedureReturn : EndIf
+    m = avkPasses[p]\attachments : *views = avkNext(*bi, #VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO)
+    If avkFrames[f]\later : If *views = 0 : m = -1 : ElseIf avkU32(@*views\attachmentCount) <> m : m = -1 : EndIf : EndIf
+    If m < 0 : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "A framebuffer without images needs its views in VkRenderPassAttachmentBeginInfo.") : ProcedureReturn : EndIf
+    k = avkHostAlloc(m * 24) : If k = 0 : avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "No memory for the clear values.") : ProcedureReturn : EndIf
     avkDraw[op]\clears = k : k = avkHostAddress(k)
     If *bi\pClearValues : avkCopyRecordedData(k, *bi\pClearValues, n * 16) : Else : n = 0 : EndIf
-    While n < avkPasses[p]\attachments : PokeI(k + n * 16, 0) : PokeI(k + n * 16 + 8, 0) : n = n + 1 : Wend
+    While n < m : PokeI(k + n * 16, 0) : PokeI(k + n * 16 + 8, 0) : n = n + 1 : Wend
+    If avkFrames[f]\later : avkCopyRecordedData(k + m * 16, *views\pAttachments, m * 8) : Else : avkCopyRecordedData(k + m * 16, avkHostAddress(avkFrames[f]\block), m * 8) : EndIf
   EndIf
   avkCbRpActive[c] = 1 : avkCbRpHandle[c] = *bi\renderPass : avkCbSubNow[c] = 0
 EndProcedure
@@ -510,7 +643,7 @@ EndProcedure
 Procedure avkGeneralEnd(commandBuffer.i)
   Define c.i = avkRecording(commandBuffer, 1)
   If c = 0 : ProcedureReturn : EndIf
-  If avkCbQueryInPass[c] Or avkCmdLevel[c] <> #VK_COMMAND_BUFFER_LEVEL_PRIMARY Or avkCbSubNow[c] + 1 <> avkPasses[avkPassOf(avkCbRpHandle[c])]\subs : avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdEndRenderPass needs the last subpass, the primary command buffer and no open query.") : ProcedureReturn : EndIf
+  If avkCbQueryInPass[c] Or (avkCmdLevel[c] <> #VK_COMMAND_BUFFER_LEVEL_PRIMARY And (avkCmdBeginFlags[c] & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) Or avkCbSubNow[c] + 1 <> avkPasses[avkPassOf(avkCbRpHandle[c])]\subs : avkCbFail(c, #ANVIL_VK_ERR_STATE, "vkCmdEndRenderPass needs the last subpass, the command buffer the pass began in and no open query.") : ProcedureReturn : EndIf
   If avkGraphicsOp(c, #ANVIL_VK_OP_PASS_END) : avkCbRpActive[c] = 0 : avkCbRpDone[c] = avkCbRpDone[c] + 1 : EndIf
 EndProcedure
 
@@ -540,7 +673,7 @@ Procedure avkGeneralVertexBuffers(commandBuffer.i, first.i, count.i, *buffers, *
     b = avkBufSlot(PeekI(*buffers + k * 8))
     If b = 0 Or PeekI(*offsets + k * 8) < 0 : avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBindVertexBuffers was given a buffer that is not live, or a bad offset.") : ProcedureReturn : EndIf
     If (avkBufUsage[b] & #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) = 0 Or PeekI(*offsets + k * 8) >= avkBufSize[b] : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBindVertexBuffers needs vertex buffers and offsets inside them.") : ProcedureReturn : EndIf
-    avkGs[c]\vertexBuffer[first + k] = PeekI(*buffers + k * 8) : avkGs[c]\vertexOffset[first + k] = PeekI(*offsets + k * 8)
+    avkGs[c]\vertexBuffer[first + k] = PeekI(*buffers + k * 8) : avkGs[c]\vertexOffset[first + k] = PeekI(*offsets + k * 8) : avkGs[c]\vertexSize[first + k] = 0
   Next
   avkGsSaved[c] = 0
 EndProcedure
@@ -552,6 +685,22 @@ Procedure avkGeneralIndexBuffer(commandBuffer.i, buffer.i, offset.i, type.i)
   avkGs[c]\indexBuffer = buffer : avkGs[c]\indexOffset = offset : avkGs[c]\indexType = type : avkGsSaved[c] = 0
 EndProcedure
 
+; Into *s what the pipeline fixes, but for the states commands set.
+Procedure avkFixedState(*s.AnvilVkFixed, *g.AnvilVkFixed, dynamic.i)
+  Define k.i
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_TOPOLOGY)) = 0 : *s\topology = *g\topology : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_RESTART)) = 0 : *s\restart = *g\restart : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_DISCARD)) = 0 : *s\discard = *g\discard : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_CULL)) = 0 : *s\cull = *g\cull : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_FRONT)) = 0 : *s\front = *g\front : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_BIAS_ON)) = 0 : *s\biasOn = *g\biasOn : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_DEPTH_TEST)) = 0 : *s\depthTest = *g\depthTest : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_DEPTH_WRITE)) = 0 : *s\depthWrite = *g\depthWrite : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_DEPTH_COMPARE)) = 0 : *s\depthCompare = *g\depthCompare : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_STENCIL_TEST)) = 0 : *s\stencilTest = *g\stencilTest : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_STENCIL_OP)) = 0 : For k = 0 To 7 : *s\ops[k] = *g\ops[k] : Next : EndIf
+  If (dynamic & (1 << #ANVIL_VK_DYNAMIC_STRIDE)) = 0 : For k = 0 To 15 : *s\stride[k] = *g\stride[k] : Next : EndIf
+EndProcedure
 ; The state as it is now, as a snapshot. 0 when something the pipeline needs is missing.
 Procedure.i avkSnapshot(c.i)
   Define gp.i = avkGpOf(avkGs[c]\bind\pipeline), n.i, k.i, bound.i, sets.i, *s.AnvilVkDrawState, *g.AnvilVkGraphics, i.i
@@ -566,6 +715,7 @@ Procedure.i avkSnapshot(c.i)
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_LINE_WIDTH) = 0 : *s\lineWidth = *g\lineWidth : EndIf
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_DEPTH_BIAS) = 0 : avkCopyRecordedData(@*s\bias[0], @*g\bias[0], 12) : EndIf
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_BLEND_CONSTANTS) = 0 : avkCopyRecordedData(@*s\constants[0], @*g\constants[0], 16) : EndIf
+  avkFixedState(@*s\fixed, @*g\fixed, *g\dynamic)
   For k = 0 To 1
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK) = 0 : *s\stencil[k * 3] = *g\stencil[k]\compareMask : EndIf
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK) = 0 : *s\stencil[k * 3 + 1] = *g\stencil[k]\writeMask : EndIf
@@ -606,20 +756,163 @@ Procedure avkGeneralDraw(commandBuffer.i, indexed.i, count.i, instances.i, first
 EndProcedure
 
 Procedure avkGeneralClearAttachments(commandBuffer.i, count.i, *what.VkClearAttachment, many.i, *rects)
-  Define c.i = avkRecording(commandBuffer, 1), k.i, j.i, op.i, *a.VkClearAttachment, *r.VkClearRect, *sub.AvkPassSub
+  Define c.i = avkRecording(commandBuffer, 1), k.i, j.i, op.i, *a.VkClearAttachment, *r.VkClearRect
   If c = 0 : ProcedureReturn : EndIf
-  *sub = avkPassSubAt(avkPassOf(avkCbRpHandle[c]), avkCbSubNow[c])
   For k = 0 To count - 1
     *a = *what + k * SizeOf(VkClearAttachment)
-    If (*a\aspectMask & #VK_IMAGE_ASPECT_COLOR_BIT) And avkU32(@*a\colorAttachment) >= *sub\colors : Continue : EndIf      ; an unused attachment: nothing to do
     For j = 0 To many - 1
       *r = *rects + j * SizeOf(VkClearRect)
       op = avkGraphicsOp(c, #ANVIL_VK_OP_CLEAR_RECT) : If op = 0 : ProcedureReturn : EndIf
-      avkDraw[op]\count = *a\aspectMask : avkDraw[op]\first = avkU32(@*a\colorAttachment)
+      avkDraw[op]\count = *a\aspectMask : avkDraw[op]\first = avkU32(@*a\colorAttachment) : avkDraw[op]\indexed = avkU32(@*r\baseArrayLayer) : avkDraw[op]\instances = avkU32(@*r\layerCount)
       avkDraw[op]\x = *r\rect\offset\x : avkDraw[op]\y = *r\rect\offset\y : avkDraw[op]\w = avkU32(@*r\rect\extent\width) : avkDraw[op]\h = avkU32(@*r\rect\extent\height)
       avkCopyRecordedData(@avkDraw[op]\value[0], @*a\clearValue, 16)
     Next
   Next
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  VULKAN 1.2 AND 1.3: other ways to say what a pass is
+; ----------------------------------------------------------------------
+; vkCreateRenderPass2 is the older call with more to say: the older structures are
+; made of it, and what they have no room for is filled in behind.
+Procedure.i avkPlainReferences(at.i, *from, count.i)
+  Define k.i, *r.VkAttachmentReference2
+  For k = 0 To count - 1
+    If *from : *r = *from + k * SizeOf(VkAttachmentReference2) : PokeL(at + k * 8, *r\attachment) : PokeL(at + k * 8 + 4, *r\layout) : Else : PokeL(at + k * 8, #VK_ATTACHMENT_UNUSED) : PokeL(at + k * 8 + 4, 0) : EndIf
+  Next
+  ProcedureReturn at + count * 8
+EndProcedure
+Procedure.i avkGeneralPassCreate2(device.i, *ci.VkRenderPassCreateInfo2, *out)
+  Define n.i = avkU32(@*ci\attachmentCount), m.i = avkU32(@*ci\subpassCount), k.i, j.i, block.i, bytes.i, at.i, base.i, rc.i, s.i, one.VkRenderPassCreateInfo, *a2.VkAttachmentDescription2, *a.VkAttachmentDescription, *s2.VkSubpassDescription2, *old.VkSubpassDescription, *sub.AvkPassSub, *dr.VkSubpassDescriptionDepthStencilResolve, *r.VkAttachmentReference2, modes.i, front.i = (n * SizeOf(VkAttachmentDescription) + 7) & ~7       ; pointers stand behind them
+  For k = 0 To m - 1 : *s2 = *ci\pSubpasses + k * SizeOf(VkSubpassDescription2) : bytes = bytes + (avkU32(@*s2\inputAttachmentCount) + 2 * avkU32(@*s2\colorAttachmentCount) + 1) * 8 : Next
+  block = avkHostAlloc(front + m * SizeOf(VkSubpassDescription) + bytes + 8) : If block = 0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  base = avkHostAddress(block) : at = base + front + m * SizeOf(VkSubpassDescription)
+  For k = 0 To n - 1
+    *a2 = *ci\pAttachments + k * SizeOf(VkAttachmentDescription2) : *a = base + k * SizeOf(VkAttachmentDescription) : avkCopyRecordedData(*a, @*a2\flags, SizeOf(VkAttachmentDescription))
+  Next
+  For k = 0 To m - 1
+    *s2 = *ci\pSubpasses + k * SizeOf(VkSubpassDescription2) : *old = base + front + k * SizeOf(VkSubpassDescription)
+    *old\flags = 0 : *old\pipelineBindPoint = *s2\pipelineBindPoint : *old\inputAttachmentCount = *s2\inputAttachmentCount : *old\colorAttachmentCount = *s2\colorAttachmentCount
+    *old\pInputAttachments = at : at = avkPlainReferences(at, *s2\pInputAttachments, avkU32(@*s2\inputAttachmentCount)) : *old\pColorAttachments = at : at = avkPlainReferences(at, *s2\pColorAttachments, avkU32(@*s2\colorAttachmentCount))
+    *old\pResolveAttachments = 0 : If *s2\pResolveAttachments : *old\pResolveAttachments = at : at = avkPlainReferences(at, *s2\pResolveAttachments, avkU32(@*s2\colorAttachmentCount)) : EndIf
+    *old\pDepthStencilAttachment = 0 : If *s2\pDepthStencilAttachment : *old\pDepthStencilAttachment = at : at = avkPlainReferences(at, *s2\pDepthStencilAttachment, 1) : EndIf
+    *old\preserveAttachmentCount = *s2\preserveAttachmentCount : *old\pPreserveAttachments = *s2\pPreserveAttachments
+  Next
+  one\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO : one\attachmentCount = n : one\pAttachments = base : one\subpassCount = m : one\pSubpasses = base + front
+  rc = avkGeneralPassCreate(device, @one, *out) : avkHostFree(block) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  s = avkPassOf(PeekI(*out))
+  For k = 0 To m - 1
+    *s2 = *ci\pSubpasses + k * SizeOf(VkSubpassDescription2) : *sub = avkPassSubAt(s, k) : *sub\views = *s2\viewMask
+    *dr = avkNext(*s2, #VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE)
+    If *dr And *dr\pDepthStencilResolveAttachment And *sub\depth >= 0
+      *r = *dr\pDepthStencilResolveAttachment : modes = Bool(*dr\depthResolveMode) | (Bool(*dr\stencilResolveMode) << 1)
+      *sub\depthResolve = avkPassUse(s, *r + 16, k) : If *sub\depthResolve = -2 : *sub\depthResolve = -1 : EndIf
+      *sub\resolved = modes : If *sub\depthResolve >= 0 : *a = 0 : modes = modes & (avkImageAspect(PeekL(avkPassAttachmentAt(s, *sub\depthResolve))) >> 1) : *sub\resolved = modes : EndIf
+    EndIf
+    If *sub\views And n > 64 : avkGeneralPassDestroy(device, PeekI(*out)) : PokeI(*out, 0) : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
+  Next
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; vkCmdBeginRendering: a pass of one subpass and its framebuffer, made on the spot
+; and gone with the recorded command.
+Procedure.i avkRenderingAttachment(s.i, *at.VkRenderingAttachmentInfo, n.i, flags.i, values.i, views.i)
+  Define *a.AvkPassAttachment = avkPassAttachmentAt(s, n), iv.i = avkIvSlot(*at\imageView)
+  If iv = 0 : ProcedureReturn 0 : EndIf
+  *a\format = avkIvFormat[iv] : *a\samples = avkImgSamples[avkIvImgSlot[iv]] : *a\load = *at\loadOp : *a\store = *at\storeOp
+  If flags & #VK_RENDERING_RESUMING_BIT : *a\load = #VK_ATTACHMENT_LOAD_OP_LOAD : EndIf
+  If flags & #VK_RENDERING_SUSPENDING_BIT : *a\store = #VK_ATTACHMENT_STORE_OP_STORE : EndIf
+  avkCopyRecordedData(values + n * 16, @*at\clearValue, 16) : PokeI(views + n * 8, *at\imageView)
+  ProcedureReturn 1
+EndProcedure
+Procedure avkGeneralBeginRendering(commandBuffer.i, *ri.VkRenderingInfo)
+  Define c.i = avkRecording(commandBuffer, 0), d.i, colors.i = avkU32(@*ri\colorAttachmentCount), n.i, k.i, s.i, f.i, op.i, block.i, values.i, views.i, bad.i, flags.i = avkU32(@*ri\flags), iv.i, w.i, h.i
+  Define *at.VkRenderingAttachmentInfo, *depth.VkRenderingAttachmentInfo = *ri\pDepthAttachment, *stencil.VkRenderingAttachmentInfo = *ri\pStencilAttachment, *zs.VkRenderingAttachmentInfo, *a.AvkPassAttachment, *b.AvkPassAttachment, *sub.AvkPassSub
+  If c = 0 : ProcedureReturn : EndIf
+  d = avkPoolDev[avkCmdPool[c]]
+  If *depth : If *depth\imageView = 0 : *depth = 0 : EndIf : EndIf
+  If *stencil : If *stencil\imageView = 0 : *stencil = 0 : EndIf : EndIf
+  If colors > #ANVIL_VK_MAX_COLOR_TARGETS : avkCbFail(c, #ANVIL_VK_ERR_ARGS, "vkCmdBeginRendering has more colors than the device.") : ProcedureReturn : EndIf
+  s = avkPassMake(d, 10, 1) : If s < 1 : avkCbFail(c, s, "No memory for one more render pass.") : ProcedureReturn : EndIf
+  f = 1 : While f <= #ANVIL_VK_FRAME_SLOTS And avkFrames[f]\device : f = f + 1 : Wend
+  block = avkHostAlloc(240) : If f > #ANVIL_VK_FRAME_SLOTS Or block = 0 : avkHostFree(avkPasses[s]\block) : avkHostFree(block) : avkCbFail(c, #VK_ERROR_OUT_OF_HOST_MEMORY, "No memory for one more render pass.") : ProcedureReturn : EndIf
+  avkFrames[f]\block = avkHostAlloc(8) : avkFrames[f]\later = 1
+  values = avkHostAddress(block) : views = values + 160 : For k = 0 To 232 Step 8 : PokeI(values + k, 0) : Next
+  For k = 0 To 9 : *a = avkPassAttachmentAt(s, k) : *a\first = -1 : *a\last = -1 : *a\samples = 1 : *a\load = #VK_ATTACHMENT_LOAD_OP_DONT_CARE : *a\stencilLoad = #VK_ATTACHMENT_LOAD_OP_DONT_CARE : *a\store = #VK_ATTACHMENT_STORE_OP_DONT_CARE : *a\stencilStore = #VK_ATTACHMENT_STORE_OP_DONT_CARE : Next
+  *sub = avkPassSubAt(s, 0) : *sub\colors = colors : *sub\depth = -1 : *sub\depthResolve = -1 : *sub\views = *ri\viewMask
+  For k = 0 To 3
+    *sub\color[k] = -1 : *sub\resolve[k] = -1 : If k >= colors : Continue : EndIf
+    *at = *ri\pColorAttachments + k * SizeOf(VkRenderingAttachmentInfo) : If *at\imageView = 0 : Continue : EndIf
+    If avkRenderingAttachment(s, *at, n, flags, values, views) = 0 : bad = 1 : Break : EndIf
+    *sub\color[k] = n : n = n + 1
+    If *at\resolveMode And (flags & #VK_RENDERING_SUSPENDING_BIT) = 0
+      If avkRenderingAttachment(s, *at, n, 0, values, views) = 0 : bad = 1 : Break : EndIf
+      PokeI(views + n * 8, *at\resolveImageView) : *a = avkPassAttachmentAt(s, n) : *a\samples = 1 : *a\load = #VK_ATTACHMENT_LOAD_OP_DONT_CARE : *a\store = #VK_ATTACHMENT_STORE_OP_STORE : *sub\resolve[k] = n : n = n + 1
+    EndIf
+  Next
+  *zs = *depth : If *zs = 0 : *zs = *stencil : EndIf
+  If *zs And bad = 0
+    ; One image for both parts. A part nobody named is left alone.
+    If avkRenderingAttachment(s, *zs, n, flags, values, views) = 0 : bad = 1 : EndIf
+    *a = avkPassAttachmentAt(s, n) : *sub\depth = n
+    If *stencil
+      *a\stencilLoad = *stencil\loadOp : *a\stencilStore = *stencil\storeOp : PokeL(values + n * 16 + 4, PeekL(@*stencil\clearValue + 4))
+      If flags & #VK_RENDERING_RESUMING_BIT : *a\stencilLoad = #VK_ATTACHMENT_LOAD_OP_LOAD : EndIf
+      If flags & #VK_RENDERING_SUSPENDING_BIT : *a\stencilStore = #VK_ATTACHMENT_STORE_OP_STORE : EndIf
+    ElseIf avkImageAspect(avkU32(@*a\format)) & #VK_IMAGE_ASPECT_STENCIL_BIT : *a\stencilLoad = #VK_ATTACHMENT_LOAD_OP_LOAD : *a\stencilStore = #VK_ATTACHMENT_STORE_OP_STORE : EndIf
+    If *depth = 0 : *a\load = #VK_ATTACHMENT_LOAD_OP_LOAD : *a\store = #VK_ATTACHMENT_STORE_OP_STORE : EndIf
+    n = n + 1
+    If (flags & #VK_RENDERING_SUSPENDING_BIT) = 0
+      If *depth : If *depth\resolveMode : *sub\resolved = 1 : PokeI(views + n * 8, *depth\resolveImageView) : EndIf : EndIf
+      If *stencil : If *stencil\resolveMode : *sub\resolved = *sub\resolved | 2 : PokeI(views + n * 8, *stencil\resolveImageView) : EndIf : EndIf
+      If *sub\resolved
+        *b = avkPassAttachmentAt(s, n) : *b\format = *a\format : *b\store = #VK_ATTACHMENT_STORE_OP_STORE : *sub\depthResolve = n : *sub\resolved = *sub\resolved & (avkImageAspect(avkU32(@*a\format)) >> 1) : n = n + 1
+      EndIf
+    EndIf
+  EndIf
+  For k = 0 To n - 1
+    *a = avkPassAttachmentAt(s, k) : *a\first = 0 : *a\last = 0 : *sub\uses = *sub\uses | (1 << k) : iv = avkIvSlot(PeekI(views + k * 8))
+    If iv = 0 : bad = 1 : Break : EndIf
+    ; The framebuffer is as large as the smallest view.
+    h = avkViewExtent(iv, 1) : If k = 0 Or avkViewExtent(iv, 0) < w : w = avkViewExtent(iv, 0) : EndIf
+    If k = 0 Or h < avkFrames[f]\height : avkFrames[f]\height = h : EndIf
+  Next
+  If n = 0 : w = *ri\renderArea\offset\x + avkU32(@*ri\renderArea\extent\width) : avkFrames[f]\height = *ri\renderArea\offset\y + avkU32(@*ri\renderArea\extent\height) : EndIf
+  If bad = 0 : op = avkGraphicsOp(c, #ANVIL_VK_OP_PASS) : EndIf
+  If op = 0
+    avkHostFree(avkPasses[s]\block) : avkHostFree(avkFrames[f]\block) : avkHostFree(block) : If bad : avkCbFail(c, #ANVIL_VK_ERR_HANDLE, "vkCmdBeginRendering names a view that is not live.") : EndIf
+    ProcedureReturn
+  EndIf
+  ; What the views are kept behind is the pass's own number of attachments.
+  If n < 10 : avkCopyRecordedData(values + n * 16, views, n * 8) : avkCompactPass(s, n) : EndIf
+  avkFrames[f]\views = n : avkFrames[f]\width = w : avkFrames[f]\layers = 1 : If *ri\viewMask = 0 : avkFrames[f]\layers = avkU32(@*ri\layerCount) : EndIf
+  avkFrames[f]\generation = avkNextGen(avkFrames[f]\generation) : avkFrames[f]\device = d : avkFrames[f]\inFlight = 0
+  avkDraw[op]\pass = avkPassToken(s, d) : avkDraw[op]\framebuffer = avkToken(#ANVIL_VK_TYPE_FRAMEBUFFER, #ANVIL_VK_MAX_FRAMEBUFFERS + f, avkFrames[f]\generation) : avkDraw[op]\own = 1 : avkDraw[op]\clears = block
+  avkDraw[op]\x = *ri\renderArea\offset\x : avkDraw[op]\y = *ri\renderArea\offset\y : avkDraw[op]\w = avkU32(@*ri\renderArea\extent\width) : avkDraw[op]\h = avkU32(@*ri\renderArea\extent\height)
+  avkCbRpActive[c] = 1 : avkCbRpHandle[c] = avkDraw[op]\pass : avkCbSubNow[c] = 0 : avkCbSecondaryContents[c] = Bool(flags & #VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT)
+EndProcedure
+
+; One word of dynamic state of Vulkan 1.3.
+Procedure avkGeneralFixed(commandBuffer.i, *into, value.i)
+  Define c.i = avkRecording(commandBuffer, -1)
+  If c : PokeL(@avkGs[c]\fixed + *into, value) : avkGsSaved[c] = 0 : EndIf
+EndProcedure
+Procedure avkGeneralStencilOp(commandBuffer.i, faces.i, fail.i, pass.i, depthFail.i, compare.i)
+  Define c.i = avkRecording(commandBuffer, -1), k.i
+  If c = 0 : ProcedureReturn : EndIf
+  For k = 0 To 1 : If faces & (1 << k) : avkGs[c]\fixed\ops[k * 4] = fail : avkGs[c]\fixed\ops[k * 4 + 1] = pass : avkGs[c]\fixed\ops[k * 4 + 2] = depthFail : avkGs[c]\fixed\ops[k * 4 + 3] = compare : EndIf : Next
+  avkGsSaved[c] = 0
+EndProcedure
+Procedure avkGeneralVertexBuffers2(commandBuffer.i, first.i, count.i, *buffers, *offsets, *sizes, *strides)
+  Define c.i = avkRecording(commandBuffer, -1), k.i
+  If c = 0 : ProcedureReturn : EndIf
+  avkGeneralVertexBuffers(commandBuffer, first, count, *buffers, *offsets)
+  For k = 0 To count - 1
+    If first + k >= #ANVIL_VK_MAX_VERTEX_BINDINGS : Break : EndIf
+    If *sizes : If PeekI(*sizes + k * 8) <> #VK_WHOLE_SIZE : avkGs[c]\vertexSize[first + k] = PeekI(*sizes + k * 8) : EndIf : EndIf
+    If *strides : avkGs[c]\fixed\stride[first + k] = PeekI(*strides + k * 8) : EndIf
+  Next
+  avkGsSaved[c] = 0
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -634,6 +927,9 @@ Procedure.i avkGeneralFeature(at.i)
     Case OffsetOf(VkPhysicalDeviceFeatures\largePoints), OffsetOf(VkPhysicalDeviceFeatures\samplerAnisotropy), OffsetOf(VkPhysicalDeviceFeatures\occlusionQueryPrecise) : ProcedureReturn 1
     Case OffsetOf(VkPhysicalDeviceFeatures\inheritedQueries), OffsetOf(VkPhysicalDeviceFeatures\shaderStorageImageExtendedFormats), OffsetOf(VkPhysicalDeviceFeatures\shaderImageGatherExtended) : ProcedureReturn 1
     Case OffsetOf(VkPhysicalDeviceFeatures\fragmentStoresAndAtomics), OffsetOf(VkPhysicalDeviceFeatures\vertexPipelineStoresAndAtomics) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\sampleRateShading), OffsetOf(VkPhysicalDeviceFeatures\shaderClipDistance), OffsetOf(VkPhysicalDeviceFeatures\alphaToOne), OffsetOf(VkPhysicalDeviceFeatures\fillModeNonSolid) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\shaderUniformBufferArrayDynamicIndexing), OffsetOf(VkPhysicalDeviceFeatures\shaderStorageBufferArrayDynamicIndexing) : ProcedureReturn 1
+    Case OffsetOf(VkPhysicalDeviceFeatures\shaderSampledImageArrayDynamicIndexing), OffsetOf(VkPhysicalDeviceFeatures\shaderStorageImageArrayDynamicIndexing) : ProcedureReturn 1
   EndSelect
   ProcedureReturn 0
 EndProcedure
@@ -644,6 +940,8 @@ Procedure avkSetFloat(*at, whole.i)
 EndProcedure
 ; Everything but what the older path answers already.
 Procedure avkGeneralLimits(*l.VkPhysicalDeviceLimits)
+  PokeL(@*l\maxInterpolationOffset, $3EE00000) : PokeL(@*l\minInterpolationOffset, $BF000000) : *l\subPixelInterpolationOffsetBits = 4
+  *l\maxClipDistances = 8 : *l\maxCombinedClipAndCullDistances = 8
   *l\maxUniformBufferRange = 134217728 : *l\maxDrawIndirectCount = $FFFF
   *l\maxPerStageDescriptorSamplers = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorUniformBuffers = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorStorageBuffers = #ANVIL_VK_STAGE_DESCRIPTORS
   *l\maxPerStageDescriptorSampledImages = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorStorageImages = #ANVIL_VK_STAGE_DESCRIPTORS : *l\maxPerStageDescriptorInputAttachments = 8

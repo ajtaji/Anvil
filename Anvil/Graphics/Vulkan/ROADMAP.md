@@ -1,8 +1,9 @@
 # Vulkan compatibility roadmap and exact gaps
 
-This is a coverage inventory, not a version or conformance claim. The schema
-target is `VK_API_VERSION_1_0`, generated from the pinned registry identified
-in `COVERAGE.md`. A production Pi 4 build linked to the V3D backend exposes its
+This is a coverage inventory, not a conformance claim. The schema target is
+`VK_API_VERSION_1_0`, generated from the pinned registry identified in
+`COVERAGE.md`; the Pi 4 reports version 1.3, whose additions are in
+`vk_core_1_3.pbi` and `vk_newer.pbi`. A production Pi 4 build linked to the V3D backend exposes its
 one implemented physical device; targets without a graphics backend enumerate
 none.
 
@@ -42,6 +43,18 @@ draws of every kind for a backend that says `GENERAL_GRAPHICS`;
 blits and resolves draws of the driver's own. `vk_v3d_graphics.pi4` is the
 V3D 4.2 behind it, with its own tile memory and lists, which grow when a scene
 needs more. Other targets keep the older path of `vk_pipeline.pbi`.
+
+A subpass runs once for every view or layer. A barrier inside a subpass divides
+it: what was drawn is stored, and the rest is a job of its own that can read it.
+`vkCmdBeginRendering` makes a render pass and a framebuffer of its own, which
+live as long as the recording.
+
+`Shader/vsc_schedule.pbi` packs a finished program anew: an addition, a
+multiplication and a constant's load in one instruction, and work in the slots
+behind thread switches and branches. Programs that need at most 32 registers run
+four threads a processor, unless one access fills more than a quarter of the
+memory unit's queue. The early depth test leaves out what is hidden before its
+shader runs, wherever the depth tests of a pass agree on a direction.
 
 `vulkanReplayProof.pi4` carries out a list of Vulkan calls that a Python module
 `tools/vulkan_replay_<suite>.py` writes, and the module judges what they left in

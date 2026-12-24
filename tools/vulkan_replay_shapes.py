@@ -73,6 +73,7 @@ class Shapes:
         # parts of the index list, each drawn as a primitive list of its own
         most = 3 if self.restart else 1; self.parts = [[r.randrange(count) for _ in range(r.randrange(1, 9))] for _ in range(r.randrange(1, most + 1))]
         if not self.indexed: self.parts = [list(range(count))[:r.randrange(3, count + 1)]]
+        fill = random.Random('fill %d' % k); self.fill = fill.choice((0, 1, 1, 2)) if self.topology > 2 and not self.store else 0      # triangles whole, as lines or as points
         self.wide_index = r.random() < 0.5; self.first = r.randrange(4); self.base = r.randrange(5)
 
     def indices(self):
@@ -133,7 +134,7 @@ def record(vk):
             pVertexInputState=vk.S('VkPipelineVertexInputStateCreateInfo', vertexBindingDescriptionCount=len(binds), pVertexBindingDescriptions=binds, vertexAttributeDescriptionCount=len(attributes), pVertexAttributeDescriptions=attributes),
             pInputAssemblyState=vk.S('VkPipelineInputAssemblyStateCreateInfo', topology=0 if kind == 'formats' else s.topology, primitiveRestartEnable=int(kind == 'shapes' and s.restart)),
             pViewportState=vk.S('VkPipelineViewportStateCreateInfo', viewportCount=1, pViewports=vk.S('VkViewport', width=float(W), height=float(H), maxDepth=1.0), scissorCount=1, pScissors=vk.S('VkRect2D', extent=vk.S('VkExtent2D', width=W, height=H))),
-            pRasterizationState=vk.S('VkPipelineRasterizationStateCreateInfo', lineWidth=width), pMultisampleState=vk.S('VkPipelineMultisampleStateCreateInfo', rasterizationSamples=1),
+            pRasterizationState=vk.S('VkPipelineRasterizationStateCreateInfo', polygonMode=s.fill if kind == 'shapes' else 0, lineWidth=width), pMultisampleState=vk.S('VkPipelineMultisampleStateCreateInfo', rasterizationSamples=1),
             pColorBlendState=vk.S('VkPipelineColorBlendStateCreateInfo', attachmentCount=m, pAttachments=[vk.S('VkPipelineColorBlendAttachmentState', blendEnable=int(blend), srcColorBlendFactor=1, dstColorBlendFactor=1, srcAlphaBlendFactor=1, dstAlphaBlendFactor=1, colorWriteMask=15) for _ in targets]),
             layout=layout, renderPass=rp), None, vk.out(pipe)[1])
         vk.wipe(mapped, 0, 0, 262144); vk.begin()
@@ -165,14 +166,14 @@ def record(vk):
     CODE.write_text(__import__('json').dumps(P.MODULES, indent=0) + '\n')
 
 
-def cover(s, ids):
+def cover(s, ids, fill=0):
     """Which pixels a primitive covers: 1 yes, 0 no, -1 where an edge comes too close to say. And point coordinates."""
     out = np.zeros((H, W), int); x = [s.points[i] for i in ids]
     for py in range(H):
         for px in range(W):
             c = (px + Fraction(1, 2), py + Fraction(1, 2))
             if len(x) == 1:
-                d = max(abs(c[0] - x[0][0]), abs(c[1] - x[0][1])); half = s.sizes[ids[0]] / 2; out[py, px] = -1 if abs(d - half) <= Fraction(1, 16) else int(d < half)
+                d = max(abs(c[0] - x[0][0]), abs(c[1] - x[0][1])); half = Fraction(1, 2) if fill else s.sizes[ids[0]] / 2; out[py, px] = -1 if abs(d - half) <= Fraction(1, 16) else int(d < half)
             elif len(x) == 2:
                 (ax, ay), (bx, by) = x; dx, dy = bx - ax, by - ay
                 if dx == 0 and dy == 0: out[py, px] = -1 if max(abs(c[0] - ax), abs(c[1] - ay)) <= s.width / 2 + 1 else 0; continue
@@ -204,12 +205,15 @@ def judge(got):
             if have is None: bad.append('scene %d: nothing came back' % n); continue
             for ids in s.primitives():
                 if len(ids) != (1, 2, 2, 3, 3, 3)[s.topology]: continue
-                c = cover(s, ids); known &= c >= 0; on = c == 1; value = [1, *s.what[ids[0]], 0]; ran += on * times
-                if s.topology == 0:
-                    x, y = s.points[ids[0]]; z = s.sizes[ids[0]]; gx, gy = np.meshgrid(np.arange(W) + .5, np.arange(H) + .5); value = np.stack([np.ones((H, W)), np.full((H, W), s.what[ids[0]][0]), (gx - float(x)) / float(z) + .5, (gy - float(y)) / float(z) + .5], -1); want[on] = value[on]
-                    # an uncertain edge under a later point is known again
-                    known |= on
-                else: want[on] += np.array(value, float) * times
+                for part in ([ids] if not s.fill or len(set(s.points[i] for i in ids)) < 3 else [(ids[j], ids[(j + 1) % 3]) for j in range(3)] if s.fill == 1 else [(i,) for i in ids]):
+                  c = cover(s, part, s.fill); known &= c >= 0; on = c == 1
+                  if s.fill and not (cover(s, ids) > 0).any(): known &= ~on; continue                # the chip leaves out a triangle without a pixel's center in it
+                  value = [1, *s.what[ids[0]], 0]; ran += on * times
+                  if s.topology == 0:
+                      x, y = s.points[ids[0]]; z = s.sizes[ids[0]]; gx, gy = np.meshgrid(np.arange(W) + .5, np.arange(H) + .5); value = np.stack([np.ones((H, W)), np.full((H, W), s.what[ids[0]][0]), (gx - float(x)) / float(z) + .5, (gy - float(y)) / float(z) + .5], -1); want[on] = value[on]
+                      # an uncertain edge under a later point is known again
+                      known |= on
+                  else: want[on] += np.array(value, float) * times
             if s.store and s.topology: want[:, 2::3] = 0
             ok = (np.abs(have - want) <= (0.02 if s.topology == 0 else 0)).all(-1) | ~known
             if not ok.all(): y, x = np.argwhere(~ok)[0]; wrong.append('%d of %d pixels, first %d,%d: %s, not %s' % ((~ok).sum(), known.sum(), x, y, have[y, x], want[y, x]))
@@ -220,5 +224,5 @@ def judge(got):
                     if ((seen != ran) & known).any(): y, x = np.argwhere((seen != ran) & known)[0]; wrong.append('pixel %d,%d ran %d times, not %d' % (x, y, seen[y, x], ran[y, x]))
                 missing = [i for i in sorted({i for ids in s.primitives() if len(set(ids)) == len(ids) for i in ids}) if vertex[i] != i * 3 + 7]
                 if missing: wrong.append('vertices %s wrote nothing' % missing)
-        if wrong: bad.append('scene %d (%s %d%s): %s' % (n + FIRST, kind, k, '' if kind == 'formats' else ', %s, %s, width %s, restart %d, store %d, instances %d' % (LIST[s.topology], s.how, s.width, s.restart, s.store, s.instances), '; '.join(wrong[:3])))
+        if wrong: bad.append('scene %d (%s %d%s): %s' % (n + FIRST, kind, k, '' if kind == 'formats' else ', %s, %s, fill %d, width %s, restart %d, store %d, instances %d' % (LIST[s.topology], s.how, s.fill, s.width, s.restart, s.store, s.instances), '; '.join(wrong[:3])))
     print('  %d scenes' % len(kinds())); return bad

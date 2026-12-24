@@ -14,6 +14,8 @@ EndStructure
 ;            d computed offset or 0, e slots: its step, f its highest value;
 ;            buffers: e array element, f computed array element, g matrix stride|row major<<31,
 ;            h what the computed offset is a multiple of (1..16).
+; An address of a buffer is a value of two scalars, the upper one 0, and becomes a
+; pointer where the program goes through it.
 ; An image or sampler value: a image pointer's id, b sampler pointer's id.
 #VSC_ID_TYPE=1 : #VSC_ID_CONST=2 : #VSC_ID_VALUE=3 : #VSC_ID_PTR=4 : #VSC_ID_LABEL=5
 #VSC_ID_FUNC=6 : #VSC_ID_EXT=7 : #VSC_ID_STRING=8 : #VSC_ID_IMAGE=9 : #VSC_ID_PHI=10 : #VSC_ID_GLOBAL=11
@@ -27,6 +29,7 @@ EndStructure
 #VSC_SPACE_CONST=0 : #VSC_SPACE_INPUT=1 : #VSC_SPACE_UNIFORM=2 : #VSC_SPACE_OUTPUT=3
 #VSC_SPACE_SHARED=4 : #VSC_SPACE_PRIVATE=6 : #VSC_SPACE_FUNCTION=7 : #VSC_SPACE_PUSH=9
 #VSC_SPACE_IMAGE=11 : #VSC_SPACE_STORAGE=12
+#VSC_SPACE_ADDRESS=5349           ; a buffer's address: b the scalar it is in, h what the program promises it is a multiple of
 
 #VSC_STAGE_VERTEX=0 : #VSC_STAGE_FRAGMENT=4 : #VSC_STAGE_COMPUTE=5
 
@@ -34,9 +37,13 @@ Global vscCode.i,vscWords.i,vscBound.i,vscVersion.i
 Global vscIds.i,vscDecs.i,vscDecCount.i,vscDecMax.i
 Global vscRes.i,vscResCount.i
 Global vscStage.i,vscEntryPos.i,vscEntryId.i,vscGlsl.i
-Global vscSharedBytes.i,vscBarriers.i                  ; its size; whether invocations wait for each other
+Global vscSharedBytes.i,vscBarriers.i,vscSubgroups.i                  ; its size; whether invocations wait for each other
 Global Dim vscLocal.i[3]
 Global vscLocalSizeId.i         ; the id WorkgroupSize is attached to, 0 when none
+Global vscBySample.i                             ; the fragment shader runs once for every sample
+Global vscInputs.i                               ; its inputs' slots, and how each is interpolated
+Global Dim vscInputSlot.l[256]
+Global Dim vscInputHow.a[256]
 Global vscEarlyTests.i,vscDepthMode.i,vscOriginLower.i,vscPixelInteger.i
 Global vscSpecMap.i,vscSpecCount.i,vscSpecData.i,vscSpecBytes.i ; VkSpecializationInfo's parts
 
@@ -77,10 +84,20 @@ EndProcedure
 ; Made in vsc_translate, which can compute, and in the order of the module,
 ; so that what a constant is built from is there already.
 Declare.i vscMakeConst(id.i)
+; The address behind such a pointer as a value.
+Procedure.i vscPointerValue(*p.VscId)
+  Protected out.i=vscPoolGet(2),v.i=*p\b
+  If vscErr<>0 : ProcedureReturn 0 : EndIf
+  If *p\d<>0 : v=vsc2(#VSC_IADD,v,*p\d) : EndIf
+  If *p\c<>0 : v=vsc2(#VSC_IADD,v,vscC(*p\c)) : EndIf
+  vscPSet(out,v) : vscPSet(out+1,vscC(0))
+  ProcedureReturn out
+EndProcedure
 ; The scalars of a value or constant, as a place in the pool.
 Procedure.i vscValues(id.i)
   Protected *d.VscId=vscId(id)
   If *d\kind<>#VSC_ID_VALUE
+    If *d\kind=#VSC_ID_PTR And *d\a=#VSC_SPACE_ADDRESS : ProcedureReturn vscPointerValue(*d) : EndIf
     If *d\kind=#VSC_ID_PTR : vscFail(#VSC_ERR_UNSUPPORTED,id,"the shader uses a pointer as a plain value")
     Else : vscFail(#VSC_ERR_MODULE,id,"the module uses a value it did not make") : EndIf
     ProcedureReturn 0
@@ -114,7 +131,7 @@ EndProcedure
 Procedure vscReadType(op.i,at.i,words.i)
   Protected id.i=vscW(at+1),*t.VscId=vscId(id),*e.VscId,n.i,k.i,total.i
   If vscErr<>0 : ProcedureReturn : EndIf
-  If *t\kind<>0 And op<>39 : vscFail(#VSC_ERR_MODULE,id,"the module defines an id twice") : ProcedureReturn : EndIf
+  If *t\kind<>0 And op<>39 And *t\b<>39 : vscFail(#VSC_ERR_MODULE,id,"the module defines an id twice") : ProcedureReturn : EndIf
   *t\kind=#VSC_ID_TYPE : *t\b=op : *t\pos=at : *t\h=1
   Select op
     Case 19,33 : *t\a=0                                    ; void, function
@@ -149,8 +166,8 @@ Procedure vscReadType(op.i,at.i,words.i)
         total=total+*e\a : *t\h=*t\h+*e\h
       Next
       *t\a=total
-    Case 32 : *t\a=1 : *t\c=vscW(at+3) : *t\d=vscW(at+2)   ; pointer
-    Case 39 : *t\d=vscW(at+2) : *t\a=1                     ; forward pointer
+    Case 32 : *t\a=1+Bool(vscW(at+2)=#VSC_SPACE_ADDRESS) : *t\c=vscW(at+3) : *t\d=vscW(at+2)   ; pointer
+    Case 39 : *t\d=vscW(at+2) : *t\a=1+Bool(vscW(at+2)=#VSC_SPACE_ADDRESS)                     ; forward pointer
     Default : vscFail(#VSC_ERR_UNSUPPORTED,op,"the shader uses a type this compiler does not have")
   EndSelect
 EndProcedure
@@ -209,7 +226,8 @@ EndProcedure
 Procedure.i vscCapability(c.i)
   Select c
     Case 0,1,25,27,28,29,30,31,32,33,34,35,40,45,48,43,44,46,47,49,50,51,52,55,56,57 : ProcedureReturn 1
-    Case 5345,4427,4441,4442 : ProcedureReturn 1        ; Vulkan memory model, draw parameters, variable pointers
+    Case 5345,5346,5347,4441,4442 : ProcedureReturn 1   ; Vulkan memory model, buffer addresses, variable pointers
+    Case 61,4427,4437,4439,5379,6016,6017,6018,6019 : ProcedureReturn 1        ; subgroups, draw parameters, device groups, several views, helpers, dot products
   EndSelect
   ProcedureReturn 0
 EndProcedure
@@ -237,8 +255,8 @@ Procedure.i vscReadModule(*code,bytes.i,stage.i,*entry)
   vscTop=vscArena : vscErr=0 : vscErrText=0 : vscErrId=0 : vscErrOp=0
   If vscArena=0 : vscErr=#VSC_ERR_INTERNAL : vscErrText="the shader compiler has no working memory" : ProcedureReturn 0 : EndIf
   vscCode=*code : vscWords=bytes/4 : vscStage=stage : vscEntryPos=0 : vscEntryId=0 : vscGlsl=0
-  vscSharedBytes=0 : vscBarriers=0 : vscLocal[0]=1 : vscLocal[1]=1 : vscLocal[2]=1 : vscLocalSizeId=0
-  vscEarlyTests=0 : vscDepthMode=0 : vscOriginLower=0 : vscPixelInteger=0
+  vscSharedBytes=0 : vscBarriers=0 : vscSubgroups=0 : vscLocal[0]=1 : vscLocal[1]=1 : vscLocal[2]=1 : vscLocalSizeId=0
+  vscBySample=0 : vscInputs=0 : vscEarlyTests=0 : vscDepthMode=0 : vscOriginLower=0 : vscPixelInteger=0
   If bytes<20 Or (bytes&3)<>0 Or vscW(0)<>$07230203 : ProcedureReturn vscFail(#VSC_ERR_MODULE,0,"the code is no SPIR-V module of this machine's byte order") : EndIf
   vscVersion=vscW(1) : vscBound=vscW(3)
   If (vscVersion&$FF0000FF)<>0 Or vscVersion<$10000 Or vscVersion>$10600 : ProcedureReturn vscFail(#VSC_ERR_UNSUPPORTED,0,"the module is of a SPIR-V version after 1.6") : EndIf
@@ -271,7 +289,7 @@ Procedure.i vscReadModule(*code,bytes.i,stage.i,*entry)
               Case 12,14,15,16 : vscDepthMode=vscW(at+2)
               Case 17 : For k=0 To 2 : vscLocal[k]=vscW(at+3+k) : Next
               Case 38 : vscLocalSizeId=-at               ; ids, constants come later
-              Case 4459,4460,4461,4462,4463              ; float controls: what a chip without tiny numbers does anyway
+              Case 4421,4459,4460,4461,4462,4463         ; subgroups that stay together; float controls: what a chip without tiny numbers does anyway
               Default : ProcedureReturn vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+2),"the shader asks for an execution mode this compiler does not have")
             EndSelect
           EndIf

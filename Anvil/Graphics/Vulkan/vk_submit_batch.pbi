@@ -230,6 +230,13 @@ EndProcedure
 ; Queue submissions retain their own completion fence and ordered semaphore
 ; operations even when the one hardware flight is stopped at a host event.
 #ANVIL_VK_MAX_QUEUED_SUBMISSIONS = 64
+#ANVIL_VK_MAX_TIMELINE_POINTS = 16
+; Numbers of timeline semaphores a submission waits for, and those it sets when done.
+Structure AnvilVkTimelinePoints Align #PB_Structure_AlignC
+  waits.i : signals.i
+  semaphore.i[2 * #ANVIL_VK_MAX_TIMELINE_POINTS]
+  value.q[2 * #ANVIL_VK_MAX_TIMELINE_POINTS]
+EndStructure
 Structure AnvilVkQueuedSubmission
   queue.i
   fence.i
@@ -239,10 +246,33 @@ Structure AnvilVkQueuedSubmission
   commands.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
   ops.AnvilVkSemaphoreOp[#ANVIL_VK_MAX_SEMAPHORE_OPS]
   boundaries.AnvilVkSemaphoreBoundary[#ANVIL_VK_MAX_SEMAPHORE_OPS]
+  times.AnvilVkTimelinePoints
 EndStructure
 Global Dim avkQueued.AnvilVkQueuedSubmission[#ANVIL_VK_MAX_QUEUED_SUBMISSIONS]
 Global avkQueueHead.i
 
+Global avkTimesNow.AnvilVkTimelinePoints           ; of the submission that is running
+Procedure.i avkTimelineReached(have.q, want.q)
+  Define d.q = have ! want
+  If d < 0 : ProcedureReturn Bool(have < 0) : EndIf      ; the numbers have no sign
+  ProcedureReturn Bool(have >= want)
+EndProcedure
+Procedure.i avkTimesReady(*t.AnvilVkTimelinePoints)
+  Define k.i, s.i
+  For k = 0 To *t\waits - 1
+    s = avkSemaphoreSlot(*t\semaphore[k]) : If s : If avkTimelineReached(avkSemValue[s], *t\value[k]) = 0 : ProcedureReturn 0 : EndIf : EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
+; When nothing runs any more, what ran has set its numbers.
+Procedure avkTimesDone()
+  Define k.i, s.i
+  If avkTimesNow\signals = 0 Or avkFlightActive Or avkBatchCount : ProcedureReturn : EndIf
+  For k = 0 To avkTimesNow\signals - 1
+    s = avkSemaphoreSlot(avkTimesNow\semaphore[#ANVIL_VK_MAX_TIMELINE_POINTS + k]) : If s : avkSemValue[s] = avkTimesNow\value[#ANVIL_VK_MAX_TIMELINE_POINTS + k] : EndIf
+  Next
+  avkTimesNow\signals = 0
+EndProcedure
 Procedure.i avkQueueStartSubmission(queue.i,count.i,*commands,fence.i,opCount.i,*ops.AnvilVkSemaphoreOp,*boundaries.AnvilVkSemaphoreBoundary,groups.i)
   Define d.i=avkQueueDev[avkQueueSlot(queue)],reservation.i,rc.i,command.i
   If opCount
@@ -326,7 +356,7 @@ Procedure.i avkQueueAppend(queue.i,count.i,*commands,fence.i,opCount.i,*ops.Anvi
     If rc<=0 : ProcedureReturn rc : EndIf
   EndIf
   *entry\queue=queue : *entry\fence=fence : *entry\groups=groups
-  *entry\commandCount=count : *entry\opCount=opCount
+  *entry\commandCount=count : *entry\opCount=opCount : *entry\times\waits=0 : *entry\times\signals=0
   For i=0 To count-1
     c=avkCmdSlot(*entry\commands[i])
     avkBatchMemberRefs(c,1) : avkQueuedCommandRefs[c]=avkQueuedCommandRefs[c]+1
@@ -367,14 +397,17 @@ EndProcedure
 
 Procedure.i avkQueueAdvance()
   Define *entry.AnvilVkQueuedSubmission,d.i,rc.i
+  avkTimesDone()
   While avkQueuedCount And avkFlightActive=0 And avkBatchCount=0
     *entry=@avkQueued[avkQueueHead]
+    If avkTimesReady(@*entry\times)=0 : ProcedureReturn #VK_SUCCESS : EndIf          ; it waits for a number the host sets
+    avkCopyRecordedData(@avkTimesNow,@*entry\times,SizeOf(AnvilVkTimelinePoints))
     ; No user call intervenes between dropping queue references and acquiring
     ; the flight references. The fence becomes owned by this submission.
     avkQueueRemoveHead(*entry)
     avkQueuePromoting=1
     rc=avkQueueStartSubmission(*entry\queue,*entry\commandCount,@*entry\commands[0],*entry\fence,*entry\opCount,@*entry\ops[0],@*entry\boundaries[0],*entry\groups)
-    avkQueuePromoting=0
+    avkQueuePromoting=0 : avkTimesDone()
     If rc<>#VK_SUCCESS
       d=avkQueueDev[avkQueueSlot(*entry\queue)]
       avkBatchLostDevice[d]=avkToken(#ANVIL_VK_TYPE_DEVICE,d,avkDevGen[d])
@@ -383,4 +416,25 @@ Procedure.i avkQueueAdvance()
     EndIf
   Wend
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; Let finished work be finished, and start what waited for it.
+Procedure avkTimelineGoOn()
+  avkFlightPoll() : avkQueueAdvance()
+EndProcedure
+; A submission that may wait for timeline semaphores and set them. *times is 0 for none.
+Procedure.i avkSubmitTimed(queue.i,count.i,*commands,fence.i,opCount.i,*ops.AnvilVkSemaphoreOp,*boundaries.AnvilVkSemaphoreBoundary,groups.i,*times.AnvilVkTimelinePoints)
+  Define rc.i,*entry.AnvilVkQueuedSubmission
+  If avkFlightActive Or avkBatchCount Or avkQueuedCount Or avkTimesNow\signals Or (*times And avkTimesReady(*times)=0)
+    rc=avkQueueAppend(queue,count,*commands,fence,opCount,*ops,*boundaries,groups)
+    If rc=#VK_SUCCESS And *times
+      *entry=@avkQueued[(avkQueueHead+avkQueuedCount-1) % #ANVIL_VK_MAX_QUEUED_SUBMISSIONS] : avkCopyRecordedData(@*entry\times,*times,SizeOf(AnvilVkTimelinePoints))
+    EndIf
+    ProcedureReturn rc
+  EndIf
+  If *times : avkCopyRecordedData(@avkTimesNow,*times,SizeOf(AnvilVkTimelinePoints)) : EndIf
+  rc=avkQueueStartSubmission(queue,count,*commands,fence,opCount,*ops,*boundaries,groups)
+  If rc<>#VK_SUCCESS : avkTimesNow\signals=0 : EndIf
+  avkTimesDone()
+  ProcedureReturn rc
 EndProcedure

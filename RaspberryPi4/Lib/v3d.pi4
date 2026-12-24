@@ -4485,6 +4485,12 @@ Procedure.i V3dCsdBegin(wgX.i, wgY.i, wgZ.i, wgSize.i, wgsPerSg.i)
   ProcedureReturn #V3D_OK
 EndProcedure
 
+; The number of the first workgroup in each direction, in the low half of the words
+; that count them. After V3dCsdBegin, which leaves zeros there.
+Procedure V3dCsdFirst(x.i, y.i, z.i)
+  v3d_csdCfg0 = v3d_csdCfg0 | (x & $FFFF) : v3d_csdCfg1 = v3d_csdCfg1 | (y & $FFFF) : v3d_csdCfg2 = v3d_csdCfg2 | (z & $FFFF)
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  V3dCsdCode - CFG5, the shader address and its three flags.
 ;
@@ -6375,7 +6381,7 @@ EndProcedure
 ; EARLY-Z DISABLE IS NOT OPTIONAL WITHOUT A DEPTH BUFFER. Mesa asserts
 ; it: `assert(job->zsbuf || config.early_z_disable)` (v3dx_rcl.c:661),
 ; and reaches the same state through the else branch at :656-659 when
-; no draw has been queued.
+; no draw has been queued. earlyZDisable 2 leaves it on, for depths that grow.
 Procedure V3dClTrmcCommonSamples(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisable.i, depthType.i, msaa.i)
   Protected lo.i
   Protected hi.i
@@ -6409,7 +6415,9 @@ Procedure V3dClTrmcCommonSamples(imgW.i, imgH.i, nrRts.i, maxBpp.i, earlyZDisabl
   hi = (imgH >> 8) & $FF
   hi = hi | ((maxBpp & 3) << 8)
   hi = hi | (msaa << 10)
-  If earlyZDisable <> 0
+  If earlyZDisable = 2
+    hi = hi | (1 << 13)
+  ElseIf earlyZDisable <> 0
     hi = hi | (1 << 14)
   EndIf
   hi = hi | ((depthType & $F) << 15)

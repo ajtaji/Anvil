@@ -60,6 +60,7 @@ TWO = {'fadd': F(lambda a, b: a + b), 'fsub': F(lambda a, b: a - b), 'fmin': F(l
        'min': lambda a, b: u32(min(signed(a), signed(b))), 'max': lambda a, b: u32(max(signed(a), signed(b))), 'umin': min, 'umax': max,
        'shl': lambda a, b: u32(a << (b & 31)), 'shr': lambda a, b: a >> (b & 31), 'asr': lambda a, b: u32(signed(a) >> (b & 31)), 'and': lambda a, b: a & b,
        'or': lambda a, b: a | b, 'xor': lambda a, b: a ^ b, 'vfpack': lambda a, b: R.half(f32(a)) | R.half(f32(b)) << 16}
+PORTS = {7, 8} | set(range(11, 47))               # where writes go to another unit
 CARRY = {'sub': lambda a, b: a < b, 'min': lambda a, b: signed(a) > signed(b), 'add': lambda a, b: a + b > 0xFFFFFFFF}
 MUL = {'fmul': F(lambda a, b: a * b), 'umul24': None, 'multop': None}
 ATOMS = {0: lambda o, x: u32(o + x), 1: lambda o, x: u32(o - x), 2: lambda o, x: x, 4: min, 5: max, 6: R.S(min), 7: R.S(max), 8: lambda o, x: o & x, 9: lambda o, x: o | x, 10: lambda o, x: o ^ x}
@@ -117,7 +118,7 @@ class Thread:
         for r, v in payload.items():
             self.rf[r] = v
         self.a, self.b = ([rubbish.random() < 0.5 for _ in range(16)] for _ in range(2))
-        self.data, self.fifo, self.steps, self.rtop = [], [], 0, self.junk()
+        self.data, self.fifo, self.steps, self.rtop, self.upper = [], [], 0, self.junk(), False
 
     def junk(self):
         return [self.r.getrandbits(32) for _ in range(16)]
@@ -191,6 +192,8 @@ class Thread:
                     t = (z, n, c)[(uf - 1) // 4]; how = (uf - 1) % 4
                     newa = ('u', [(self.a[k] and t[k], self.a[k] and not t[k], not (self.a[k] or not t[k]), not (self.a[k] or t[k]))[how] for k in range(16)])
             op, ua, ub = name; result = None
+            units = sum(x in sig for x in ('ldtmu', 'wrtmuc', 'ldtlb', 'ldtlbu')) + (op in ('ldvpmv_in', 'stvpmv', 'tmuwt', 'vpmwt', 'recip', 'rsqrt', 'exp', 'log', 'sin')) + (op not in ('nop', 'stvpmv') and i.add_magic and i.add_waddr in PORTS) + (i.mul_op != 'nop' and i.mul_magic and i.mul_waddr in PORTS)
+            assert units < 2, 'instruction %d uses %d units' % (ip, units)
             if op != 'nop':
                 if op in TWO or op == 'fcmp':
                     x, y = source(i.add_mux_a, ua), source(i.add_mux_b, ub)
@@ -230,14 +233,20 @@ class Thread:
                 if i.mul_op == 'fmul':
                     product = [MUL['fmul'](p, q) for p, q in zip(x, source(i.mul_mux_b, i.word >> 58 & 3))]
                 elif i.mul_op == 'multop':
-                    y = source(i.mul_mux_b); self.rtop = [u32((p >> 16) * (q & 0xFFFF) + (p & 0xFFFF) * (q >> 16)) for p, q in zip(x, y)]; product = None
+                    y = source(i.mul_mux_b); self.upper = True; self.rtop = [u32((p >> 16) * (q & 0xFFFF) + (p & 0xFFFF) * (q >> 16)) for p, q in zip(x, y)]; product = None
                 elif i.mul_op == 'umul24':
-                    y = source(i.mul_mux_b); was = self.p[ip - 1][0].mul_op == 'multop'
+                    y = source(i.mul_mux_b); was, self.upper = self.upper, False
                     product = [u32((p & 0xFFFF) * (q & 0xFFFF) + (t << 16)) if was else u32((p & 0xFFFFFF) * (q & 0xFFFFFF)) for p, q, t in zip(x, y, self.rtop)]
                 elif i.mul_op == 'fmov':
                     product = [flush(v) for v in source(i.mul_mux_a, i.mul_mux_b & 3)]
+                elif i.mul_op in ('add', 'sub'):
+                    product = [u32(p + q if i.mul_op == 'add' else p - q) for p, q in zip(x, source(i.mul_mux_b))]
                 else:
-                    product = list(x)
+                    assert i.mul_op == 'mov', i.mul_op; product = list(x)
+                assert not muf, 'flags of a multiplication'
+                if mpf:
+                    y = source(i.mul_mux_b) if i.mul_op in ('add', 'sub') else None; assert mpf < 3 or y, 'carry of ' + i.mul_op
+                    push(product, [v & 0xFFFFFFFF == 0 for v in product], [v >> 31 == 1 for v in product], [CARRY[i.mul_op](p, q) for p, q in zip(x, y)] if y else None, mpf, 0)
                 if product:
                     late.append((i.mul_waddr, i.mul_magic, product, mc))
             if op not in ('nop', 'tmuwt', 'setmsf', 'stvpmv', 'vpmwt'):

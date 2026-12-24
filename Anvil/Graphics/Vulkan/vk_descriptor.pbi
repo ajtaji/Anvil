@@ -30,6 +30,12 @@ Declare avkDescViewState(view.i, *out.AnvilVkBackendSampledImage)
 Declare.i avkDescSamplerDevice(sampler.i)
 Declare avkDescSamplerState(sampler.i, *out.AnvilVkBackendSampledImage)
 
+; A descriptor type by the number it has here; one there is none for is too large.
+Procedure.i avkDescType(t.i)
+  If t = #VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK And avkStrictChains() = 0 : ProcedureReturn #ANVIL_VK_INLINE_TYPE : EndIf
+  If t >= #ANVIL_VK_INLINE_TYPE : ProcedureReturn #ANVIL_VK_DESCRIPTOR_TYPES : EndIf
+  ProcedureReturn t
+EndProcedure
 ; --- schemas ------------------------------------------------------------------
 ; The bindings of a layout, ascending. Slot 0 is where a new one is put together.
 Structure AvkSchemaBinding Align #PB_Structure_AlignC
@@ -39,6 +45,7 @@ Structure AvkSchemaBinding Align #PB_Structure_AlignC
   stages.i
   first.i              ; its first descriptor within the set
   samplers.i           ; its first immutable sampler + 1, or 0
+  bytes.i              ; of an inline uniform block, else 0
 EndStructure
 Global Dim avkSchemaUsers.i[#ANVIL_VK_MAX_SCHEMAS + 1]
 Global Dim avkSchemaGen.i[#ANVIL_VK_MAX_SCHEMAS + 1]
@@ -97,7 +104,7 @@ Procedure.i avkSchemaSame(a.i, b.i)
   If avkSchemaBindings[a] <> avkSchemaBindings[b] Or avkSchemaDescriptors[a] <> avkSchemaDescriptors[b] Or avkSchemaSamplers[a] <> avkSchemaSamplers[b] : ProcedureReturn 0 : EndIf
   For k = 0 To avkSchemaBindings[a] - 1
     *x = avkSchemaAt(a, k) : *y = avkSchemaAt(b, k)
-    If *x\number <> *y\number Or *x\type <> *y\type Or *x\count <> *y\count Or *x\stages <> *y\stages Or *x\samplers <> *y\samplers : ProcedureReturn 0 : EndIf
+    If *x\number <> *y\number Or *x\type <> *y\type Or *x\count <> *y\count Or *x\stages <> *y\stages Or *x\samplers <> *y\samplers Or *x\bytes <> *y\bytes : ProcedureReturn 0 : EndIf
   Next
   For k = 0 To avkSchemaSamplers[a] - 1
     If avkSchemaSampler[avkSchemaAtSampler[a] + k] <> avkSchemaSampler[avkSchemaAtSampler[b] + k] : ProcedureReturn 0 : EndIf
@@ -124,7 +131,7 @@ Procedure.i avkSchemaKeep()
   avkSchemaAtSampler[s] = k : avkSchemaSamplers[s] = avkSchemaSamplers[0] : avkSchemaDescriptors[s] = avkSchemaDescriptors[0]
   For k = 0 To avkSchemaBindings[0] - 1
     *x = avkSchemaAt(s, k) : *y = avkSchemaAt(0, k)
-    *x\number = *y\number : *x\type = *y\type : *x\count = *y\count : *x\stages = *y\stages : *x\first = *y\first : *x\samplers = *y\samplers
+    *x\number = *y\number : *x\type = *y\type : *x\count = *y\count : *x\stages = *y\stages : *x\first = *y\first : *x\samplers = *y\samplers : *x\bytes = *y\bytes
   Next
   For k = 0 To avkSchemaSamplers[0] - 1
     avkSchemaSampler[avkSchemaAtSampler[s] + k] = avkSchemaSampler[k]
@@ -194,6 +201,7 @@ Global Dim avkDsSchema.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsFirst.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]      ; its run of descriptors
 Global Dim avkDsCount.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
 Global Dim avkDsInFlight.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]
+Global Dim avkDsInline.i[#ANVIL_VK_MAX_DESCRIPTOR_SETS + 1]     ; the device memory of its inline uniform blocks
 
 ; One descriptor. avkDescOwner is the set it belongs to, 0 when it is free.
 Global avkDescLow.i = 1                                          ; none before this one is free
@@ -241,7 +249,7 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   If (*ci\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorSetLayout was given a VkDescriptorSetLayoutCreateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO.")
   EndIf
-  If *ci\pNext <> 0
+  If *ci\pNext <> 0 And avkStrictChains()
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorSetLayout was given a pNext chain (Anvil code -20005, no pNext extension is implemented); no set layout was created.")
   EndIf
   If (*ci\flags & $FFFFFFFF) <> 0
@@ -254,7 +262,8 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
   EndIf
   For k = 0 To n - 1
     *bind = *ci\pBindings + k * SizeOf(VkDescriptorSetLayoutBinding)
-    t = *bind\descriptorType & $FFFFFFFF : count = *bind\descriptorCount & $FFFFFFFF
+    t = avkDescType(*bind\descriptorType & $FFFFFFFF) : count = *bind\descriptorCount & $FFFFFFFF
+    If t = #ANVIL_VK_INLINE_TYPE : If count > #ANVIL_VK_INLINE_BYTES Or (count & 3) : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "An inline uniform block has more bytes than maxInlineUniformBlockSize, or no whole number of words.") : EndIf : count = Bool(count) : EndIf
     If t >= #ANVIL_VK_DESCRIPTOR_TYPES
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorSetLayout was given a descriptor type that is not one of the eleven VkDescriptorType values (Anvil code -20001, invalid descriptor type).")
     EndIf
@@ -297,7 +306,8 @@ Procedure.i AnvilVkDescriptorSetLayoutCreate(device.i, *ci.VkDescriptorSetLayout
     Next
     last = next_
     *b = avkSchemaAt(0, k)
-    *b\number = next_ : *b\type = *best\descriptorType & $FFFFFFFF : *b\count = *best\descriptorCount & $FFFFFFFF
+    *b\number = next_ : *b\type = avkDescType(*best\descriptorType & $FFFFFFFF) : *b\count = *best\descriptorCount & $FFFFFFFF : *b\bytes = 0
+    If *b\type = #ANVIL_VK_INLINE_TYPE : *b\bytes = *b\count : *b\count = Bool(*b\bytes) : EndIf
     *b\stages = *best\stageFlags & $FFFFFFFF : *b\first = total : *b\samplers = 0
     If (*b\type = #VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER Or *b\type = #VK_DESCRIPTOR_TYPE_SAMPLER) And *best\pImmutableSamplers <> 0 And *b\count > 0
       *b\samplers = samplers + 1
@@ -362,7 +372,7 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   If (*ci\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorPool was given a VkDescriptorPoolCreateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO.")
   EndIf
-  If *ci\pNext <> 0
+  If *ci\pNext <> 0 And avkStrictChains()
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateDescriptorPool was given a pNext chain (Anvil code -20005, no pNext extension is implemented); no pool was created.")
   EndIf
   If ((*ci\flags & $FFFFFFFF) & (~#VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT)) <> 0
@@ -377,7 +387,7 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   ; Rows of one type add up.
   For k = 0 To n - 1
     *size = *ci\pPoolSizes + k * SizeOf(VkDescriptorPoolSize)
-    t = *size\type & $FFFFFFFF : count = *size\descriptorCount & $FFFFFFFF
+    t = avkDescType(*size\type & $FFFFFFFF) : count = *size\descriptorCount & $FFFFFFFF
     If t >= #ANVIL_VK_DESCRIPTOR_TYPES
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateDescriptorPool was given a descriptor type that is not one of the eleven VkDescriptorType values (Anvil code -20001, invalid descriptor type).")
     EndIf
@@ -400,17 +410,22 @@ Procedure.i AnvilVkDescriptorPoolCreate(device.i, *ci.VkDescriptorPoolCreateInfo
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+; What a binding takes of its pool: descriptors, or the bytes of an inline block.
+Procedure.i avkDescShare(*b.AvkSchemaBinding)
+  If *b\bytes : ProcedureReturn *b\bytes : EndIf
+  ProcedureReturn *b\count
+EndProcedure
 ; Give back a set's descriptors and its share of the pool.
 Procedure avkDescClearSet(s.i)
   Define k.i, p.i = avkDsPool[s], schema.i = avkSchemaSlot(avkDsSchema[s]), *b.AvkSchemaBinding
   For k = 0 To avkSchemaBindings[schema] - 1
     *b = avkSchemaAt(schema, k)
-    avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] = avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] - *b\count
+    avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] = avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] - avkDescShare(*b)
   Next
   avkDpSetsOut[p] = avkDpSetsOut[p] - 1
   For k = avkDsFirst[s] To avkDsFirst[s] + avkDsCount[s] - 1 : avkDescOwner[k] = 0 : Next
   If avkDsCount[s] And avkDsFirst[s] < avkDescLow : avkDescLow = avkDsFirst[s] : EndIf
-  avkSchemaDrop(avkDsSchema[s])
+  avkSchemaDrop(avkDsSchema[s]) : If avkDsInline[s] : avkInternalFree(avkDsInline[s]) : avkDsInline[s] = 0 : EndIf
   avkDsLive[s] = 0 : avkDsDev[s] = 0 : avkDsPool[s] = 0 : avkDsSchema[s] = 0 : avkDsCount[s] = 0 : avkDsFirst[s] = 0
 EndProcedure
 
@@ -515,10 +530,16 @@ Procedure.i avkDescFindRun(n.i)
 EndProcedure
 
 Procedure.i avkDescAllocateOne(d.i, p.i, token.i, *out)
-  Define s.i = 1, schema.i = avkSchemaSlot(token), first.i, k.i, j.i, *b.AvkSchemaBinding
+  Define s.i = 1, schema.i = avkSchemaSlot(token), first.i, k.i, j.i, inline.i, *b.AvkSchemaBinding
   While s <= #ANVIL_VK_MAX_DESCRIPTOR_SETS And avkDsLive[s] <> 0 : s = s + 1 : Wend
   If s > #ANVIL_VK_MAX_DESCRIPTOR_SETS : ProcedureReturn #VK_ERROR_OUT_OF_POOL_MEMORY : EndIf
   first = avkDescFindRun(avkSchemaDescriptors[schema]) : If first = 0 : ProcedureReturn #VK_ERROR_OUT_OF_POOL_MEMORY : EndIf
+  For k = 0 To avkSchemaBindings[schema] - 1 : *b = avkSchemaAt(schema, k) : inline = inline + ((*b\bytes + 15) & ~15) : Next
+  avkDsInline[s] = 0
+  If inline
+    If avkHeapBind() <> #VK_SUCCESS : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
+    avkDsInline[s] = avkInternalAlloc(inline) : If avkDsInline[s] = 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf : inline = 0
+  EndIf
   avkDsGen[s] = avkNextGen(avkDsGen[s])
   avkDsDev[s] = d : avkDsPool[s] = p : avkDsSchema[s] = token : avkDsFirst[s] = first : avkDsCount[s] = avkSchemaDescriptors[schema]
   avkDsInFlight[s] = 0 : avkSchemaHold(token)
@@ -527,7 +548,8 @@ Procedure.i avkDescAllocateOne(d.i, p.i, token.i, *out)
   Next
   For k = 0 To avkSchemaBindings[schema] - 1
     *b = avkSchemaAt(schema, k)
-    avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] = avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] + *b\count
+    avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] = avkDpOut[p * #ANVIL_VK_DESCRIPTOR_TYPES + *b\type] + avkDescShare(*b)
+    If *b\bytes : avkDescOffset[first + *b\first] = inline : avkDescRange[first + *b\first] = *b\bytes : inline = inline + ((*b\bytes + 15) & ~15) : EndIf
     If *b\samplers
       For j = 0 To *b\count - 1 : avkDescSampler[first + *b\first + j] = avkSchemaSampler[avkSchemaAtSampler[schema] + *b\samplers - 1 + j] : Next
     EndIf
@@ -553,7 +575,7 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
   If (*ai\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkAllocateDescriptorSets was given a VkDescriptorSetAllocateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO.")
   EndIf
-  If *ai\pNext <> 0
+  If *ai\pNext <> 0 And avkStrictChains()
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkAllocateDescriptorSets was given a pNext chain (Anvil code -20005, no pNext extension is implemented); no set was allocated.")
   EndIf
   If *ai\pSetLayouts = 0
@@ -572,7 +594,7 @@ Procedure.i AnvilVkDescriptorSetsAllocate(device.i, *ai.VkDescriptorSetAllocateI
       ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "vkAllocateDescriptorSets was given a set layout from a different VkDevice (Anvil code -20003, wrong parent).")
     EndIf
     schema = avkSchemaSlot(avkDslSchema[lay])
-    For k = 0 To avkSchemaBindings[schema] - 1 : *b = avkSchemaAt(schema, k) : need[*b\type] = need[*b\type] + *b\count : Next
+    For k = 0 To avkSchemaBindings[schema] - 1 : *b = avkSchemaAt(schema, k) : need[*b\type] = need[*b\type] + avkDescShare(*b) : Next
   Next
   If count > avkDpMaxSets[p] - avkDpSetsOut[p]
     ProcedureReturn avkFault(#VK_ERROR_OUT_OF_POOL_MEMORY, "vkAllocateDescriptorSets needs more sets than this pool has left (VkResult -1000069000, VK_ERROR_OUT_OF_POOL_MEMORY); no set was allocated.")
@@ -671,7 +693,7 @@ Procedure.i avkDescWrite(device.i, *w.VkWriteDescriptorSet, commit.i)
   If (*w\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a VkWriteDescriptorSet whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET.")
   EndIf
-  If *w\pNext <> 0
+  If *w\pNext <> 0 And avkStrictChains()
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkUpdateDescriptorSets was given a pNext chain on its write (Anvil code -20005, no pNext extension is implemented); nothing was updated.")
   EndIf
   s = avkDsSlot(*w\dstSet)
@@ -686,9 +708,17 @@ Procedure.i avkDescWrite(device.i, *w.VkWriteDescriptorSet, commit.i)
   If *b = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a dstBinding this set's layout does not declare (Anvil code -20001, no such binding); nothing was updated.")
   EndIf
-  t = *w\descriptorType & $FFFFFFFF : n = *w\descriptorCount & $FFFFFFFF : at = *w\dstArrayElement & $FFFFFFFF
+  t = avkDescType(*w\descriptorType & $FFFFFFFF) : n = *w\descriptorCount & $FFFFFFFF : at = *w\dstArrayElement & $FFFFFFFF
   If t <> *b\type
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given a descriptorType different from the type declared for dstBinding (Anvil code -20001, descriptor type mismatch); nothing was updated.")
+  EndIf
+  If t = #ANVIL_VK_INLINE_TYPE
+    ; Bytes, of a block in the set's own memory.
+    Define *inline.VkWriteDescriptorSetInlineUniformBlock = avkNext(*w, #VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK)
+    If *inline = 0 Or at > *b\bytes Or n > *b\bytes - at Or ((n | at) & 3) : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given an inline uniform block without data, or past its end; nothing was updated.") : EndIf
+    If *inline\dataSize < n : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+    If commit : avkCopyRecordedData(avkInternalBase(avkDsInline[s]) + avkDescOffset[avkDsFirst[s] + *b\first] + at, *inline\pData, n) : EndIf
+    ProcedureReturn #VK_SUCCESS
   EndIf
   If n < 1 Or at >= *b\count Or n > avkDsCount[s] - *b\first - at
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets was given an array element or descriptorCount past the end of the set (Anvil code -20001, invalid range); nothing was updated.")
@@ -724,7 +754,7 @@ Procedure.i avkDescCopy(device.i, *copy.VkCopyDescriptorSet, commit.i)
   If (*copy\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets received a VkCopyDescriptorSet with the wrong sType (Anvil code -20001); nothing was updated.")
   EndIf
-  If *copy\pNext <> 0
+  If *copy\pNext <> 0 And avkStrictChains()
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkUpdateDescriptorSets received an unsupported descriptor-copy pNext chain (Anvil code -20005); nothing was updated.")
   EndIf
   src = avkDsSlot(*copy\srcSet) : dst = avkDsSlot(*copy\dstSet)
@@ -739,6 +769,11 @@ Procedure.i avkDescCopy(device.i, *copy.VkCopyDescriptorSet, commit.i)
   *t = avkSchemaFind(avkSchemaSlot(avkDsSchema[dst]), *copy\dstBinding & $FFFFFFFF)
   n = *copy\descriptorCount & $FFFFFFFF : a = *copy\srcArrayElement & $FFFFFFFF : b = *copy\dstArrayElement & $FFFFFFFF
   If *s = 0 Or *t = 0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copy names a binding its set does not have (Anvil code -20001); nothing was updated.") : EndIf
+  If *s\type = #ANVIL_VK_INLINE_TYPE And *t\type = #ANVIL_VK_INLINE_TYPE
+    If a > *s\bytes Or n > *s\bytes - a Or b > *t\bytes Or n > *t\bytes - b : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copies past the end of an inline uniform block; nothing was updated.") : EndIf
+    If commit : avkCopyRecordedData(avkInternalBase(avkDsInline[dst]) + avkDescOffset[avkDsFirst[dst] + *t\first] + b, avkInternalBase(avkDsInline[src]) + avkDescOffset[avkDsFirst[src] + *s\first] + a, n) : EndIf
+    ProcedureReturn #VK_SUCCESS
+  EndIf
   If n < 1 Or a >= *s\count Or b >= *t\count Or n > avkDsCount[src] - *s\first - a Or n > avkDsCount[dst] - *t\first - b
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkUpdateDescriptorSets copy range exceeds a source or destination set (Anvil code -20001); nothing was updated.")
   EndIf
@@ -761,6 +796,16 @@ Procedure.i avkDescCopy(device.i, *copy.VkCopyDescriptorSet, commit.i)
     Next
   EndIf
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; Where element is that runs past the end of its binding: the next one, from its start.
+Procedure avkDescRunOn(set.i, *binding, *element)
+  Define s.i = avkDsSlot(set), schema.i, *b.AvkSchemaBinding
+  If s = 0 : ProcedureReturn : EndIf
+  schema = avkSchemaSlot(avkDsSchema[s]) : *b = avkSchemaFind(schema, PeekI(*binding))
+  If *b = 0 Or PeekI(*element) < *b\count Or *b\first + PeekI(*element) >= avkDsCount[s] : ProcedureReturn : EndIf
+  schema = avkSchemaOf(schema, *b\first + PeekI(*element)) : PokeI(*element, *b\first + PeekI(*element)) : *b = schema
+  PokeI(*binding, *b\number) : PokeI(*element, PeekI(*element) - *b\first)
 EndProcedure
 
 ; Every write and copy is checked first; then all writes happen, then all copies.
@@ -804,8 +849,10 @@ EndProcedure
 ; from *dynamic (32-bit numbers in the set's order). 0 when it has no live buffer.
 Procedure.i avkDescBufferSpan(set.i, number.i, element.i, *dynamic, *base, *length)
   Define idx.i = avkDescAt(set, number, element), s.i = avkDsSlot(set), schema.i, off.i, bytes.i, *b.AvkSchemaBinding
-  If idx = 0 Or avkDescBuf[idx] = 0 Or avkDescBufferLive(avkDescBuf[idx]) = 0 : ProcedureReturn 0 : EndIf
+  If idx = 0 : ProcedureReturn 0 : EndIf
   schema = avkSchemaSlot(avkDsSchema[s]) : *b = avkSchemaFind(schema, number)
+  If *b\bytes : PokeI(*base, avkInternalBase(avkDsInline[s]) + avkDescOffset[idx]) : PokeI(*length, *b\bytes) : ProcedureReturn 1 : EndIf
+  If avkDescBuf[idx] = 0 Or avkDescBufferLive(avkDescBuf[idx]) = 0 : ProcedureReturn 0 : EndIf
   off = avkDescOffset[idx] : bytes = avkDescRange[idx]
   If avkIsDynamicDescriptor(*b\type) And *dynamic <> 0
     off = off + (PeekL(*dynamic + avkSchemaDynamic(schema, *b\first + element) * 4) & $FFFFFFFF)
@@ -935,4 +982,11 @@ Procedure.i avkSetSchema(set.i)
   Define s.i = avkDsSlot(set)
   If s = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn avkDsSchema[s]
+EndProcedure
+; Is the binding an inline uniform block?
+Procedure.i avkDescInline(set.i, number.i)
+  Define s.i = avkDsSlot(set), *b.AvkSchemaBinding
+  If s = 0 : ProcedureReturn 0 : EndIf
+  *b = avkSchemaFind(avkSchemaSlot(avkDsSchema[s]), number) : If *b = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(*b\bytes)
 EndProcedure

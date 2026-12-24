@@ -16,6 +16,7 @@ Global vsvFlag.i                                 ; by instruction, bits #VSV_...
 Global vsvBlockStart.i,vsvBlockEnd.i,vsvBlockIp.i,vsvBlockUni.i ; by order
 Global vsvWaits.i                                ; the register of what lanes wait for, -1 without branches
 Global vsvRegisters.i                            ; how many registers the program uses
+Global vsvFour.i                                 ; four threads can share a processor: each has 32 registers
 Global vsvPending.i                              ; words given to the memory unit and not waited for
 Global vsvErr.i                                  ; the encoder's first refusal
 Global vsvK.i                                    ; the block being made
@@ -665,11 +666,11 @@ Procedure vsvInstruction(i.i)
         no=vsvPushCondition(a,1,0)
         vsvMove(c,vsvDst,vsvDstMagic,0) : vsvMove(b,vsvDst,vsvDstMagic,#V3DQ_COND_IFA+no*2)
       Case #VSC_LOAD
-        If (*d\imm&#VSC_MEM_READONLY)=0 : vsvWaitMemory() : EndIf
+        If (*d\imm&#VSC_MEM_READONLY)=0 Or (vsvFour And vsvPending>3) : vsvWaitMemory() : EndIf
         vsvAccess(a,b,15,*d\p,1,1) : vsvResults(i,*d\p,15)
         ProcedureReturn
       Case #VSC_STORE
-        If vsvPending+*d\p>8 : vsvWaitMemory() : EndIf
+        If vsvPending+*d\p>8 Or (vsvFour And vsvPending+*d\p>3) : vsvWaitMemory() : EndIf
         For k=0 To *d\p-1 : vsvMove(vscArg(i,2+k),#V3DQ_WADDR_TMUD,1,0) : Next
         vsvAccess(a,b,15,*d\p,0,Bool(*d\imm&#VSV_OWN)) : vsvPending=vsvPending+*d\p+1
         ProcedureReturn
@@ -681,6 +682,14 @@ Procedure vsvInstruction(i.i)
         vsvMove(c,#V3DQ_WADDR_TMUD,1,0)
         vsvAccess(a,b,vsvAtomicOp(*d\imm),*d\n-2,1,0)
         vsvOpen(i) : vsvOut(V3dQpuNopSig(#V3DQ_SIG_LDTMU,vsvDst,vsvDstMagic))
+      Case #VSC_LIVE : vsvOut(V3dQpuAdd0(#V3DQ_A_MSF,vsvDst,vsvDstMagic))
+      Case #VSC_ELECT
+        ; 0 where no invocation is, or where one does not run; then the first other lane.
+        vsvOut(V3dQpuAdd0(#V3DQ_A_MSF,#V3DQ_WADDR_R0,1))
+        If vsvRunning() : vsvImmOn=1 : vsvImm=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_B : vsvMuxB=#V3DQ_MUX_B : vsvAdd(#V3DQ_A_OR,#V3DQ_WADDR_R0,1,#V3DQ_COND_IFA+2,0,0) : EndIf
+        vsvMoveRaw(#V3DQ_MUX_R0,0,#V3DQ_WADDR_NOP,1,0,#V3DQ_PF_PUSHZ,0)
+        vsvOut(V3dQpuAdd0(#V3DQ_A_FLNAFIRST,#V3DQ_WADDR_R0,1))
+        vsvImmOn=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_R0 : vsvMuxB=0 : vsvAdd(#V3DQ_A_NEG,vsvDst,vsvDstMagic,0,0,0)
       Case #VSC_TEX,#VSC_IMGLD,#VSC_IMGST,#VSC_IMGATOM : vsvImage(i) : ProcedureReturn
       Case #VSC_MEMWAIT : vsvWaitMemory() : ProcedureReturn
       Case #VSC_BARRIER
@@ -833,6 +842,7 @@ Procedure vsvPayload(emit.i)
             EndSelect
           Case #VSC_BUILTIN_PIXEL : If *d\p : vsvOut(V3dQpuAdd0(#V3DQ_A_YCD,vsvDst,vsvDstMagic)) : Else : vsvOut(V3dQpuAdd0(#V3DQ_A_XCD,vsvDst,vsvDstMagic)) : EndIf
           Case 17 : vsvOut(V3dQpuAdd0(#V3DQ_A_REVF,vsvDst,vsvDstMagic))
+          Case 18 : vsvOut(V3dQpuAdd0(#V3DQ_A_SAMPID,vsvDst,vsvDstMagic))
           Case 20 : vsvOut(V3dQpuAdd0(#V3DQ_A_MSF,vsvDst,vsvDstMagic))
           Case #VSC_BUILTIN_INSTANCE : vsvRead(vscConst(0),0) : vsvAdd(#V3DQ_A_LDVPMV_IN,vsvDst,vsvDstMagic,0,0,0)
           Case #VSC_BUILTIN_BASEINSTANCE : vsvRead(vscConst(vsvReads&1),0) : vsvAdd(#V3DQ_A_LDVPMV_IN,vsvDst,vsvDstMagic,0,0,0)
@@ -907,6 +917,27 @@ Procedure vsvInterface()
   If own : vsvWritesDepth=1 : ElseIf color=0 Or (vsvCovers And vscEarlyTests=0) : vsvWritesDepth=2 : EndIf
 EndProcedure
 
+XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_schedule.pbi"
+
+; The memory unit's queue has 16 places a processor. Do the longest accesses fit into
+; the four that each of four threads has? The words stored count, and the address.
+Procedure.i vsvFits()
+  Protected k.i,i.i,*blk.VscBlk,*d.VscIns
+  For k=0 To vscOrdCount-1
+    *blk=vscBlkAt(vscL(vscOrd,k)) : i=*blk\first
+    While i<>0
+      *d=vscInsAt(i)
+      Select *d\op
+        Case #VSC_STORE : If *d\p>3 : ProcedureReturn 0 : EndIf
+        Case #VSC_ATOM : If *d\n>4 : ProcedureReturn 0 : EndIf
+        Case #VSC_TEX,#VSC_IMGLD,#VSC_IMGST,#VSC_IMGATOM : If *d\n>7 : ProcedureReturn 0 : EndIf         ; three setup words and the address are none of the others
+      EndSelect
+      i=*d\nxt
+    Wend
+  Next
+  ProcedureReturn 1
+EndProcedure
+
 ; The program for what AnvilVscCompile left. Its size in bytes, or 0 with vscErr set.
 Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   Protected places.i,k.i,mark.i,done.i
@@ -929,6 +960,7 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
     EndIf
   Until done<>0 Or vscErr<>0
   If vsvReloads>0 : vsvSingle=0 : EndIf
+  vsvFour=Bool(vsvRegisters<=32 And vsvSlots=0) : If vsvFour : vsvFour=vsvFits() : EndIf
   vsvOut(V3dQpuProgramBeginSeg(code,codeBytes,vsvSingle)) : vsvPayload(1)
   If vsvWaits>=0
     ; Every lane runs, except those of a group's last batch that have no invocation.
@@ -947,5 +979,5 @@ Procedure.i AnvilVscGenerate(code.i,codeBytes.i)
   EndIf
   vsvOut(V3dQpuProgramEnd())
   If vscErr<>0 : ProcedureReturn 0 : EndIf
-  ProcedureReturn V3dQpuProgramBytes()
+  ProcedureReturn vscSchedule(code,V3dQpuProgramBytes()/8)*8
 EndProcedure

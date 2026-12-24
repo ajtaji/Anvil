@@ -51,6 +51,9 @@ Global Dim avkSemGen.l[#ANVIL_VK_MAX_SEMAPHORES + 1]
 Global Dim avkSemDev.a[#ANVIL_VK_MAX_SEMAPHORES + 1]
 Global Dim avkSemDevGen.l[#ANVIL_VK_MAX_SEMAPHORES + 1]
 Global Dim avkSemSignaled.a[#ANVIL_VK_MAX_SEMAPHORES + 1]
+; A timeline semaphore has a number that only grows instead of being signaled.
+Global Dim avkSemTimeline.a[#ANVIL_VK_MAX_SEMAPHORES + 1]
+Global Dim avkSemValue.q[#ANVIL_VK_MAX_SEMAPHORES + 1]
 Global Dim avkSemPendingSignal.a[#ANVIL_VK_MAX_SEMAPHORES + 1]
 Global Dim avkSemPendingWait.a[#ANVIL_VK_MAX_SEMAPHORES + 1]
 

@@ -7,6 +7,31 @@ or synchronization model. This is not a claim that
 Anvil currently implements Vulkan 1.0, passes the Vulkan CTS, or may be
 described as a conformant Vulkan implementation.
 
+## What Vulkan 1.1, 1.2 and 1.3 added, on the Pi 4
+
+Since 2026-12-24 the Pi 4 answers to every function of Vulkan 1.1, 1.2 and 1.3
+and has every feature the 1.3 specification requires of a device, so it reports
+version 1.3. The checks are Anvil's own; the Khronos conformance tests have not
+been run on this driver, and it is not a conformant implementation.
+
+| Version | What is there |
+| --- | --- |
+| 1.1 | Features and properties in chains, the second kind of memory queries and binds, several views a pass, descriptor update templates, dispatches from any workgroup on, slices of volumes and compressed images seen in other ways, subgroups with the basic operations |
+| 1.2 | Render passes of the second kind, framebuffers without images, resolves of depth and stencil, timeline semaphores, queries reset by the host, draws counted by a buffer, layouts of each aspect, buffer addresses, the Vulkan memory model, uniform and scalar block layouts |
+| 1.3 | Rendering without render passes, synchronization and copies of the second kind, all dynamic state, inline uniform blocks, private data, control over pipeline compilation, zeroed workgroup memory, integer dot products, demoted and terminated pixels, robust image access |
+
+Optional features it has too: arrays of resources indexed while a shader runs,
+draw parameters, clip distances, shading by sample with the interpolation
+functions, alpha to one, triangles as lines and points, and scalar block layouts.
+Optional features it does not have, and says so: 8-, 16- and 64-bit types,
+other subgroup operations, descriptor indexing beyond that, conversion of YCbCr
+images, protected memory, logic operations, geometry and tessellation shaders,
+smallest and largest filtering.
+
+One limit comes from the chip: with triangles drawn as lines or points, a
+triangle too thin to contain the center of any pixel is left out.
+[Physical evidence](evidence/pi4-newer-vulkan-20261224/)
+
 ## Pi 4 limits and formats of core Vulkan 1.0
 
 Since 2026-12-24 the device meets every required limit and every mandatory

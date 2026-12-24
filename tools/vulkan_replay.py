@@ -18,7 +18,7 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = [ROOT / 'Anvil/Graphics/Vulkan' / n for n in ('vk_core_1_0.pbi', 'vk_foundation.pbi')]
+SOURCES = [ROOT / 'Anvil/Graphics/Vulkan' / n for n in ('vk_core_1_0.pbi', 'vk_core_1_3.pbi', 'vk_foundation.pbi')]
 MAGIC, MASK = 0x31504656, 0xFFFFFFFF
 
 
@@ -62,7 +62,7 @@ def signatures():
     """name: whether it gives something back, and the kind of every parameter."""
     out = {}
     for p in sorted((ROOT / 'Anvil/Graphics/Vulkan').glob('vk_*.pbi')):
-        for back, name, params in re.findall(r'^Procedure(\.i)? (vk[A-Z]\w+)\(([^\n]*)\)', p.read_text(encoding='utf-8', errors='replace'), re.M):
+        for back, name, params in re.findall(r'^Procedure(\.[iq])? (vk[A-Z]\w+)\(([^\n]*)\)', p.read_text(encoding='utf-8', errors='replace'), re.M):
             out[name] = bool(back), ['i' if q.strip().startswith('*') else q.strip().split('.')[1][0] for q in params.split(',')] if params.strip() else []
     return out
 
@@ -181,6 +181,7 @@ class Replay:
     def keep(self, at, size, tag): self.saves.append(size); self.calls += [6, at, size, tag + 1000]
     def inside(self, which, size, tag): self.saves.append(size); self.calls += [10, which, size, tag + 1000]
     def scene(self, k): self.calls += [8, k]
+    def scenes(self): self.calls += [11, 1]                     # one that fails is reported, and the next one still runs
 
     def out(self, handle=None): h = handle or self.new(); return h, Out(h.at)
 
@@ -253,6 +254,7 @@ def saved(path):
     for k in range(head[6]):
         e = struct.unpack_from('<8I', raw, 64 + 32 * k); data = raw[e[5]:e[5] + e[6]]
         if e[0] == 255: said.append(data.decode('latin1'))
+        elif e[0] >= 3000: f = struct.unpack('<16i', data); out['scene %d' % (e[0] - 3000)] = 'stopped at call %d: place %d, result %d. %s' % (f[8], f[1], f[3], ' '.join(said)); said = []
         else: out[e[0] - 1000] = data
     if head[1]:
         n = struct.unpack('<i', struct.pack('<I', head[3]))[0]; return out, 'stopped in scene %d at call %d: place %d, result %d. %s' % (head[9], head[8], head[1], n, ' '.join(said))

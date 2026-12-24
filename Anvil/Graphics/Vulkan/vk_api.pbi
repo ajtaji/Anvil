@@ -36,11 +36,15 @@ Procedure.i avkNoAllocator(*pAllocator, site.i)
 EndProcedure
 
 Procedure.i avkNoPNext(*pNext)
-  If *pNext = 0 : ProcedureReturn #VK_SUCCESS : EndIf
+  ; The general path looks for the structures it knows (avkNext) and passes over the
+  ; others, as Vulkan asks. The older one knows none.
+  If *pNext = 0 Or avkGeneralGraphics() : ProcedureReturn #VK_SUCCESS : EndIf
   ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "a Vulkan create-info carried a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was created. Every structure this implementation accepts must have pNext set to null, because an ignored extension structure is a silently different request.")
 EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/vk_surface.pbi"
+
+Declare.i avkChainSupported(*next, *old)
 
 ; ----------------------------------------------------------------------
 ;  INSTANCE, PHYSICAL DEVICE, DEVICE, QUEUE
@@ -468,6 +472,11 @@ Procedure.i vkCreateDevice(physicalDevice.i, *pCreateInfo.VkDeviceCreateInfo, *p
     ProcedureReturn avkFault(#VK_ERROR_EXTENSION_NOT_PRESENT, "vkCreateDevice was asked to enable a device extension (VkResult -7, VK_ERROR_EXTENSION_NOT_PRESENT); no device was created. Anvil implements no device extensions, so VK_KHR_swapchain in particular is not available.")
   EndIf
   *features = *pCreateInfo\pEnabledFeatures
+  If avkGeneralGraphics()
+    Define chained.i
+    If avkChainSupported(*pCreateInfo\pNext, @chained) = 0 : ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateDevice was asked in its pNext chain for a feature this device does not have; no device was created.") : EndIf
+    If chained : *features = chained : EndIf
+  EndIf
   If avkFeaturesSupported(*features) = 0
     ProcedureReturn avkFault(#VK_ERROR_FEATURE_NOT_PRESENT, "vkCreateDevice was asked to enable a VkPhysicalDeviceFeatures bit this device reports false (VkResult -8, VK_ERROR_FEATURE_NOT_PRESENT); no device was created. Query vkGetPhysicalDeviceFeatures and leave every unsupported member false.")
   EndIf
@@ -608,7 +617,7 @@ Procedure.i avkCoherentMappedRanges(device.i, memoryRangeCount.i, *pMemoryRanges
   i = 0
   While i < memoryRangeCount
     *range = *pMemoryRanges + i * SizeOf(VkMappedMemoryRange)
-    If *range\sType <> #VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE Or *range\pNext <> 0
+    If *range\sType <> #VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE Or (*range\pNext <> 0 And avkStrictChains())
       ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "a mapped-memory range has a wrong sType or non-null pNext (Anvil code -20001); use VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE and a null pNext.")
     EndIf
     s = avkMemSlot(*range\memory)
@@ -899,11 +908,14 @@ Procedure.i vkBeginCommandBuffer(commandBuffer.i, *pBeginInfo.VkCommandBufferBeg
     *inherit=*pBeginInfo\pInheritanceInfo
     If *inherit=0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     If *inherit\sType<>#VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    If *inherit\pNext Or *inherit\occlusionQueryEnable Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+    If (*inherit\pNext And avkStrictChains()) Or (*inherit\occlusionQueryEnable And avkGeneralGraphics()=0) Or *inherit\pipelineStatistics : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
     If *pBeginInfo\flags & #VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
       If avkGeneralGraphics()
-        c = avkPassOf(*inherit\renderPass) : If c = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-        If avkU32(@*inherit\subpass) >= avkPasses[c]\subs : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        ; Without a render pass it goes on inside vkCmdBeginRendering.
+        If *inherit\renderPass
+          c = avkPassOf(*inherit\renderPass) : If c = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+          If avkU32(@*inherit\subpass) >= avkPasses[c]\subs : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        EndIf
         rc = AnvilVkCommandBufferBegin(commandBuffer, *pBeginInfo\flags) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
         c = avkHandleRecord[id] : avkCbRpActive[c] = 1 : avkCbRpHandle[c] = *inherit\renderPass : avkCbSubNow[c] = avkU32(@*inherit\subpass)
         ProcedureReturn #VK_SUCCESS
@@ -963,6 +975,7 @@ Procedure vkCmdPipelineBarrier(commandBuffer.i, srcStageMask.i, dstStageMask.i, 
   memoryBarrierCount = memoryBarrierCount & $FFFFFFFF
   bufferMemoryBarrierCount = bufferMemoryBarrierCount & $FFFFFFFF
   imageMemoryBarrierCount = imageMemoryBarrierCount & $FFFFFFFF
+  If avkGeneralGraphics() : avkGeneralBarrier(commandBuffer, bufferMemoryBarrierCount, *pBufferMemoryBarriers, imageMemoryBarrierCount, *pImageMemoryBarriers) : ProcedureReturn : EndIf
   c = avkCmdSlot(commandBuffer)
   If c = 0
     avkFault(#ANVIL_VK_ERR_HANDLE, "vkCmdPipelineBarrier was given a VkCommandBuffer handle that is not live (Anvil code -20002, stale or foreign handle); nothing was recorded.")
@@ -1118,7 +1131,7 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     PokeA(*pProperties + i, 0)
     i = i + 1
   Wend
-  *pProperties\apiVersion = #VK_API_VERSION_1_0
+  *pProperties\apiVersion = #VK_API_VERSION_1_0 : If avkGeneralGraphics() : *pProperties\apiVersion = #VK_API_VERSION_1_3 : EndIf
   *pProperties\driverVersion = 1
   *pProperties\deviceType = #VK_PHYSICAL_DEVICE_TYPE_OTHER
   If AnvilVkBackendIsGpu() <> 0
@@ -1372,7 +1385,13 @@ Procedure.i vkCreateSemaphore(device.i, *pCreateInfo.VkSemaphoreCreateInfo, *pAl
   EndIf
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  ProcedureReturn avkSemaphoreCreate(device, *pCreateInfo\flags & $FFFFFFFF, *pSemaphore)
+  rc = avkSemaphoreCreate(device, *pCreateInfo\flags & $FFFFFFFF, *pSemaphore)
+  If rc = #VK_SUCCESS
+    Define s.i = avkSemaphoreSlot(PeekI(*pSemaphore)), *kind.VkSemaphoreTypeCreateInfo = avkNext(*pCreateInfo, #VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO)
+    avkSemTimeline[s] = 0 : avkSemValue[s] = 0
+    If *kind And avkGeneralGraphics() : avkSemTimeline[s] = Bool(*kind\semaphoreType = #VK_SEMAPHORE_TYPE_TIMELINE) : avkSemValue[s] = *kind\initialValue : EndIf
+  EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure vkDestroySemaphore(device.i, semaphore.i, *pAllocator)
@@ -1626,6 +1645,11 @@ Procedure vkCmdResetEvent(commandBuffer.i,event.i,stageMask.i)
 EndProcedure
 
 Procedure vkCmdWaitEvents(commandBuffer.i,eventCount.i,*pEvents,srcStageMask.i,dstStageMask.i,memoryBarrierCount.i,*pMemoryBarriers,bufferMemoryBarrierCount.i,*pBufferMemoryBarriers,imageMemoryBarrierCount.i,*pImageMemoryBarriers.VkImageMemoryBarrier)
+  Define c.i = avkCmdSlot(commandBuffer)
+  If c And avkGeneralGraphics()
+    ; Inside a pass only events of earlier commands are waited for, and those are set.
+    If avkCbRpActive[c] : avkGeneralBarrier(commandBuffer,0,0,0,0) : ProcedureReturn : EndIf
+  EndIf
   If avkRecordEvent(commandBuffer,#ANVIL_VK_OP_EVENT_WAIT,srcStageMask & $FFFFFFFF,eventCount & $FFFFFFFF,*pEvents)
     vkCmdPipelineBarrier(commandBuffer,srcStageMask,dstStageMask,0,memoryBarrierCount,*pMemoryBarriers,bufferMemoryBarrierCount,*pBufferMemoryBarriers,imageMemoryBarrierCount,*pImageMemoryBarriers)
   EndIf
@@ -1669,10 +1693,10 @@ Procedure.i vkWaitForFences(device.i, fenceCount.i, *pFences, waitAll.i, timeout
   ProcedureReturn AnvilVkWaitForFences(device, fenceCount, *pFences, waitAll, timeout)
 EndProcedure
 
-Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
+Procedure.i avkSubmitGroups(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
   Define q.i=avkQueueSlot(queue),d.i,group.i,i.i,stage.i,allowedStages.i
   Define commands.i,waits.i,signals.i,commandCount.i,opCount.i
-  Define *info.VkSubmitInfo
+  Define *info.VkSubmitInfo, times.AnvilVkTimelinePoints, *values.VkTimelineSemaphoreSubmitInfo, s.i
   Define Dim buffers.i[#ANVIL_VK_MAX_COMMAND_BUFFERS]
   Define Dim ops.AnvilVkSemaphoreOp[#ANVIL_VK_MAX_SEMAPHORE_OPS]
   Define Dim boundaries.AnvilVkSemaphoreBoundary[#ANVIL_VK_MAX_SEMAPHORE_OPS]
@@ -1689,9 +1713,8 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
     allowedStages = allowedStages | #VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | #VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
   EndIf
   For group=0 To submitCount-1
-    *info=*pSubmits+group*SizeOf(VkSubmitInfo)
+    *info=*pSubmits+group*SizeOf(VkSubmitInfo) : *values=avkNext(*info,#VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)
     If *info\sType<>#VK_STRUCTURE_TYPE_SUBMIT_INFO : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
-    If *info\pNext : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
     commands=*info\commandBufferCount & $FFFFFFFF
     waits=*info\waitSemaphoreCount & $FFFFFFFF : signals=*info\signalSemaphoreCount & $FFFFFFFF
     If commands>#ANVIL_VK_MAX_COMMAND_BUFFERS-commandCount Or waits+signals>#ANVIL_VK_MAX_SEMAPHORE_OPS-opCount
@@ -1703,6 +1726,11 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
     For i=0 To waits-1
       stage=PeekL(*info\pWaitDstStageMask+i*4) & $FFFFFFFF
       If stage=0 Or (stage & (~allowedStages)) : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
+      s=avkSemaphoreSlot(PeekI(*info\pWaitSemaphores+i*8))
+      If s And avkSemTimeline[s]
+        If *values=0 Or times\waits=#ANVIL_VK_MAX_TIMELINE_POINTS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        times\semaphore[times\waits]=PeekI(*info\pWaitSemaphores+i*8) : times\value[times\waits]=PeekQ(*values\pWaitSemaphoreValues+i*8) : times\waits=times\waits+1 : Continue
+      EndIf
       ops[opCount]\semaphore=PeekI(*info\pWaitSemaphores+i*8) : ops[opCount]\operation=#ANVIL_VK_SEM_OP_WAIT
       boundaries[opCount]\command=commandCount : boundaries[opCount]\batchEnd=commandCount+commands
       opCount=opCount+1
@@ -1713,15 +1741,30 @@ Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.
       commandCount=commandCount+1
     Next
     For i=0 To signals-1
+      s=avkSemaphoreSlot(PeekI(*info\pSignalSemaphores+i*8))
+      If s And avkSemTimeline[s]
+        If *values=0 Or times\signals=#ANVIL_VK_MAX_TIMELINE_POINTS : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
+        times\semaphore[#ANVIL_VK_MAX_TIMELINE_POINTS+times\signals]=PeekI(*info\pSignalSemaphores+i*8) : times\value[#ANVIL_VK_MAX_TIMELINE_POINTS+times\signals]=PeekQ(*values\pSignalSemaphoreValues+i*8) : times\signals=times\signals+1 : Continue
+      EndIf
       ops[opCount]\semaphore=PeekI(*info\pSignalSemaphores+i*8) : ops[opCount]\operation=#ANVIL_VK_SEM_OP_SIGNAL
       boundaries[opCount]\command=commandCount : boundaries[opCount]\batchEnd=commandCount
       opCount=opCount+1
     Next
   Next
-  If avkFlightActive Or avkBatchCount Or avkQueuedCount
-    ProcedureReturn avkQueueAppend(queue,commandCount,@buffers[0],fence,opCount,@ops[0],@boundaries[0],submitCount)
+  ProcedureReturn avkSubmitTimed(queue,commandCount,@buffers[0],fence,opCount,@ops[0],@boundaries[0],submitCount,@times)
+EndProcedure
+; With timeline semaphores every group is a submission of its own.
+Procedure.i vkQueueSubmit(queue.i, submitCount.i, *pSubmits.VkSubmitInfo, fence.i)
+  Define group.i, timed.i, last.i, rc.i
+  If submitCount > 1 And *pSubmits And avkGeneralGraphics()
+    For group = 0 To submitCount - 1 : timed = timed | Bool(avkNext(*pSubmits + group * SizeOf(VkSubmitInfo), #VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)) : Next
   EndIf
-  ProcedureReturn avkQueueStartSubmission(queue,commandCount,@buffers[0],fence,opCount,@ops[0],@boundaries[0],submitCount)
+  If timed = 0 : ProcedureReturn avkSubmitGroups(queue, submitCount, *pSubmits, fence) : EndIf
+  For group = 0 To submitCount - 1
+    If group = submitCount - 1 : last = fence : EndIf
+    rc = avkSubmitGroups(queue, 1, *pSubmits + group * SizeOf(VkSubmitInfo), last) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  Next
+  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -2197,7 +2240,7 @@ Procedure.i vkCreateImageView(device.i, *pCreateInfo.VkImageViewCreateInfo, *pAl
   Define layers.i=*pCreateInfo\subresourceRange\layerCount & $FFFFFFFF
   Define img.i=avkImgSlot(*pCreateInfo\image), baseMip.i=avkU32(@*pCreateInfo\subresourceRange\baseMipLevel)
   Define levels.i=avkU32(@*pCreateInfo\subresourceRange\levelCount)
-  If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[img]-layer : EndIf
+  If layers=#VK_REMAINING_ARRAY_LAYERS : layers=avkImgLayers[img]-layer : If avkImgType[img]=#VK_IMAGE_TYPE_3D And *pCreateInfo\viewType<>#VK_IMAGE_VIEW_TYPE_3D : layers=avkMipDimension(avkImgD[img],baseMip)-layer : EndIf : EndIf
   If levels=#VK_REMAINING_MIP_LEVELS : levels=avkImgLevels[img]-baseMip : EndIf
   rc = avkCreateLayerView(device,*pCreateInfo\image,*pCreateInfo\viewType & $FFFFFFFF,*pCreateInfo\format & $FFFFFFFF,*pView,layer,layers,baseMip,levels)
   If rc = #VK_SUCCESS : avkIvSwizzle[avkIvSlot(PeekI(*pView))] = swizzle : avkIvAspect[avkIvSlot(PeekI(*pView))] = aspects : EndIf
@@ -2265,7 +2308,7 @@ Procedure.i vkCreatePipelineCache(device.i, *pCreateInfo.VkPipelineCacheCreateIn
   EndIf
   rc = avkNoPNext(*pCreateInfo\pNext)
   If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
-  If *pCreateInfo\flags <> 0 : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
+  If *pCreateInfo\flags <> 0 And (avkGeneralGraphics() = 0 Or *pCreateInfo\flags <> #VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT) : ProcedureReturn #ANVIL_VK_ERR_UNSUPPORTED : EndIf
   If *pCreateInfo\initialDataSize < 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   If *pCreateInfo\initialDataSize > 0 And *pCreateInfo\pInitialData = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   ; Imported data is a hint. This implementation starts with an empty cache.
@@ -2289,6 +2332,27 @@ EndProcedure
 
 Procedure.i vkMergePipelineCaches(device.i, dstCache.i, srcCacheCount.i, *pSrcCaches)
   ProcedureReturn AnvilVkPipelineCacheMerge(device, dstCache, srcCacheCount, *pSrcCaches)
+EndProcedure
+
+; What a pipeline's flags ask for before it is made: 0 to go on, else the answer.
+; There is no cache to find one in, so every pipeline has to be compiled.
+Procedure.i avkPipelineAsked(*ci)
+  If avkGeneralGraphics() = 0 : ProcedureReturn 0 : EndIf
+  avkPipeFromDevice = Bool(avkU32(*ci + 16) & #VK_PIPELINE_CREATE_VIEW_INDEX_FROM_DEVICE_INDEX_BIT)
+  If avkU32(*ci + 16) & #VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT : ProcedureReturn #VK_PIPELINE_COMPILE_REQUIRED : EndIf
+  ProcedureReturn 0
+EndProcedure
+; Afterwards: how long it took since start. Comes back with whether to stop here.
+Procedure.i avkPipelineMade(*ci, start.i, rc.i)
+  Define *told.VkPipelineCreationFeedbackCreateInfo, *each.VkPipelineCreationFeedback, k.i
+  avkPipeFromDevice = 0 : If avkGeneralGraphics() = 0 : ProcedureReturn 0 : EndIf
+  *told = avkNext(*ci, #VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO)
+  If *told
+    *each = *told\pPipelineCreationFeedback : *each\flags = 0 : *each\duration = 0
+    If rc = #VK_SUCCESS : *each\flags = #VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT : *each\duration = (avkBackendTicksUs() - start) * 1000 + 1 : EndIf
+    For k = 0 To avkU32(@*told\pipelineStageCreationFeedbackCount) - 1 : *each = *told\pPipelineStageCreationFeedbacks + k * SizeOf(VkPipelineCreationFeedback) : *each\flags = 0 : *each\duration = 0 : Next
+  EndIf
+  ProcedureReturn Bool(rc <> #VK_SUCCESS And (avkU32(*ci + 16) & #VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT))
 EndProcedure
 
 Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount.i, *pCreateInfos.VkGraphicsPipelineCreateInfo, *pAllocator, *pPipelines)
@@ -2317,12 +2381,16 @@ Procedure.i vkCreateGraphicsPipelines(device.i, pipelineCache.i, createInfoCount
   createInfoBase = *pCreateInfos
   i = 0
   While i < createInfoCount
-    If avkGeneralGraphics()
+    Define start.i = avkBackendTicksUs()
+    rc = avkPipelineAsked(createInfoBase + i * SizeOf(VkGraphicsPipelineCreateInfo))
+    If rc
+    ElseIf avkGeneralGraphics()
       rc = avkGeneralPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
     Else
       rc = AnvilVkGraphicsPipelineCreate(device, createInfoBase + (i * SizeOf(VkGraphicsPipelineCreateInfo)), *pPipelines + (i * SizeOf(.i)))
     EndIf
     If rc <> #VK_SUCCESS And firstError = #VK_SUCCESS : firstError = rc : EndIf
+    If avkPipelineMade(createInfoBase + i * SizeOf(VkGraphicsPipelineCreateInfo), start, rc) : Break : EndIf
     i = i + 1
   Wend
   ProcedureReturn firstError
@@ -2343,8 +2411,11 @@ Procedure.i vkCreateComputePipelines(device.i, pipelineCache.i, createInfoCount.
     If slot = 0 Or avkCacheDev[slot] <> avkDevSlot(device) : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
   EndIf
   For i = 0 To createInfoCount - 1
-    rc = AnvilVkComputePipelineCreate(device, *pCreateInfos + i * SizeOf(VkComputePipelineCreateInfo), *pPipelines + i * SizeOf(.i))
+    Define start.i = avkBackendTicksUs()
+    rc = avkPipelineAsked(*pCreateInfos + i * SizeOf(VkComputePipelineCreateInfo))
+    If rc = 0 : rc = AnvilVkComputePipelineCreate(device, *pCreateInfos + i * SizeOf(VkComputePipelineCreateInfo), *pPipelines + i * SizeOf(.i)) : EndIf
     If rc <> #VK_SUCCESS And firstError = #VK_SUCCESS : firstError = rc : EndIf
+    If avkPipelineMade(*pCreateInfos + i * SizeOf(VkComputePipelineCreateInfo), start, rc) : Break : EndIf
   Next
   ProcedureReturn firstError
 EndProcedure
@@ -2369,7 +2440,7 @@ Procedure vkCmdBeginRenderPass(commandBuffer.i, *pRenderPassBegin.VkRenderPassBe
     avkFault(#ANVIL_VK_ERR_ARGS, "vkCmdBeginRenderPass was given a VkRenderPassBeginInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO.")
     ProcedureReturn
   EndIf
-  If *pRenderPassBegin\pNext <> 0
+  If avkNoPNext(*pRenderPassBegin\pNext) <> #VK_SUCCESS
     avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCmdBeginRenderPass was given a VkRenderPassBeginInfo with a pNext chain (Anvil code -20005, no pNext extension is implemented); nothing was recorded.")
     ProcedureReturn
   EndIf
@@ -2596,3 +2667,5 @@ Procedure vkCmdEndRenderPass(commandBuffer.i)
   If avkGeneralGraphics() : avkGeneralEnd(commandBuffer) : ProcedureReturn : EndIf
   AnvilVkCmdEndRenderPass(commandBuffer)
 EndProcedure
+
+XIncludeFile "Anvil/Graphics/Vulkan/vk_newer.pbi"

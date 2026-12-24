@@ -589,7 +589,7 @@ EndProcedure
 
 Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   Define d.i
-  Define s.i,minLodBits.i,maxLodBits.i,biasBits.i,usesBorder.i,nativeLod.i=avkNativeSamplerLod()
+  Define s.i,minLodBits.i,maxLodBits.i,biasBits.i,usesBorder.i,nativeLod.i=avkNativeSamplerLod(), last.i
   If *ci = 0 Or *out = 0 : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
   PokeI(*out, #VK_NULL_HANDLE)
   d = avkDevSlot(device)
@@ -597,7 +597,7 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
   If (*ci\sType & $FFFFFFFF) <> #VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkCreateSampler was given a VkSamplerCreateInfo whose sType is wrong (Anvil code -20001, wrong sType); it must be VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO.")
   EndIf
-  If *ci\pNext <> 0 Or (*ci\flags & $FFFFFFFF) <> 0
+  If (*ci\pNext <> 0 And avkStrictChains()) Or (*ci\flags & $FFFFFFFF) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler was given a pNext chain or creation flags (Anvil code -20005, unsupported sampler extension); use the core structure with pNext null and flags zero.")
   EndIf
   If Not ((*ci\magFilter & $FFFFFFFF) = #VK_FILTER_NEAREST Or (*ci\magFilter & $FFFFFFFF) = #VK_FILTER_LINEAR) Or Not ((*ci\minFilter & $FFFFFFFF) = #VK_FILTER_NEAREST Or (*ci\minFilter & $FFFFFFFF) = #VK_FILTER_LINEAR)
@@ -631,7 +631,8 @@ Procedure.i AnvilVkSamplerCreate(device.i, *ci.VkSamplerCreateInfo, *out)
       ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires matching filters and an LOD range containing zero when either LOD bound is nonzero.")
     EndIf
   EndIf
-  If (*ci\addressModeU & $FFFFFFFF) > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or (*ci\addressModeV & $FFFFFFFF) > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER Or (*ci\addressModeW & $FFFFFFFF) > #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+  last = #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER : If avkStrictChains() = 0 : last = #VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE : EndIf
+  If (*ci\addressModeU & $FFFFFFFF) > last Or (*ci\addressModeV & $FFFFFFFF) > last Or (*ci\addressModeW & $FFFFFFFF) > last
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateSampler requires a core Vulkan 1.0 address mode on each axis.")
   EndIf
   If *ci\addressModeU <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or *ci\addressModeV <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE Or *ci\addressModeW <> #VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
@@ -754,6 +755,7 @@ Procedure.i AnvilVkBufferCreate(device.i, size.i, usage.i, sharing.i, *out)
   If sharing <> #VK_SHARING_MODE_EXCLUSIVE
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for VK_SHARING_MODE_CONCURRENT (Anvil code -20005, unsupported sharing mode); there is one queue family on this device, so concurrent sharing has no second family to share with.")
   EndIf
+  If avkStrictChains() = 0 : usage = usage & ~#VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : EndIf
   If usage = 0 Or (usage & (~(#VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | #VK_BUFFER_USAGE_TRANSFER_SRC_BIT | #VK_BUFFER_USAGE_TRANSFER_DST_BIT | #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | #VK_BUFFER_USAGE_INDEX_BUFFER_BIT | #VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | #VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) <> 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateBuffer was asked for an unsupported usage; core 1.0 defines transfer, texel, uniform, storage, index, vertex and indirect buffer usages.")
   EndIf

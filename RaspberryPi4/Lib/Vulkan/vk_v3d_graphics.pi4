@@ -215,7 +215,7 @@ Procedure.i avkBackendPassOpen(*pass.AnvilVkBackendPass)
     avkV3dPassRows(@avkV3dPass\color[k]) : avkV3dPassRows(@avkV3dPass\resolve[k])
     If avkV3dAtt[k]\bpp > bpp : bpp = avkV3dAtt[k]\bpp : EndIf
   Next
-  avkV3dPassRows(@avkV3dPass\depth)
+  avkV3dPassRows(@avkV3dPass\depth) : avkV3dPassRows(@avkV3dPass\depthResolve)
   avkV3dNative = v3d_PlanGrid(*pass\width, *pass\height, bpp, targets, Bool(*pass\samples = 4), 0, @avkV3dPlan)
   If avkV3dNative <> #V3D_OK : ProcedureReturn #VK_ERROR_FEATURE_NOT_PRESENT : EndIf
   bytes = avkV3dPassMemory(16384 + *pass\draws * 320) : If bytes = 0 : ProcedureReturn #VK_ERROR_OUT_OF_DEVICE_MEMORY : EndIf
@@ -227,7 +227,7 @@ Procedure.i avkBackendPassOpen(*pass.AnvilVkBackendPass)
   V3dClFlushVcdCache() : V3dClOcclusionQueryCounter(0) : V3dClStartTileBinning()
   V3dClOcclusionQueryCounter(*pass\uncounted)                          ; behind the start as well, or the tiles never hear of it
   V3dClPointSize($3F800000)
-  avkV3dLastG = 0 : avkV3dSkip = 1 : avkV3dPassDraws = 0
+  avkV3dLastG = 0 : avkV3dSkip = 1 : avkV3dPassDraws = 0 : avkV3dEarlyOpen(*pass)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -284,24 +284,24 @@ Procedure.i avkV3dBatches(sectors.i)       ; vertex batches that fit in half the
 EndProcedure
 
 ; The shader record and its attributes. How many attributes it has comes back.
-Procedure.i avkV3dRecord(*g.AnvilVkGraphics, *m.AnvilVkDrawMemory)
+Procedure.i avkV3dRecord(*g.AnvilVkGraphics, *s.AnvilVkDrawState, *m.AnvilVkDrawMemory)
   Define at.i = *m\record, flags.i, cs.i = *g\info[0]\reads, vs.i = *g\info[1]\reads, k.i, n.i, a.i, b.i, how.i, size.i, csAny.i, stride.i, address.i, last.i
   ; Who reads the vertex number, the instance and the first instance: three bits each.
-  flags = 2 | Bool(*g\topology = #VK_PRIMITIVE_TOPOLOGY_POINT_LIST) | (((cs & 4) >> 2) << 2) | ((cs & 3) << 3) | (((vs & 4) >> 2) << 5) | ((vs & 3) << 6)
-  flags = flags | (Bool(*g\info[2]\writesDepth) << 8) | (Bool(*g\info[2]\stores) << 9) | (1 << 12) | (Bool(*g\info[2]\reads = 0) << 18) | (*g\info[2]\varyCount << 24)
+  flags = 2 | Bool(*g\fixed\topology = #VK_PRIMITIVE_TOPOLOGY_POINT_LIST) | (((cs & 4) >> 2) << 2) | ((cs & 3) << 3) | (((vs & 4) >> 2) << 5) | ((vs & 3) << 6)
+  flags = flags | (Bool(*g\info[2]\writesDepth) << 8) | (Bool(*g\info[2]\stores And *g\info[2]\early = 0) << 9) | (1 << 12) | (Bool(*g\samples = 4 And (*g\bySample | *g\info[2]\bySample)) << 13) | (Bool(*g\info[2]\reads = 0) << 18) | (*g\info[2]\varyCount << 24)
   PokeL(at, flags)
   PokeL(at + 4, avkV3dSectors(@*g\info[0], 1) | $100 | (avkV3dSectors(@*g\info[1], 1) << 16) | $1000000)
   PokeL(at + 8, *g\codeBase + *g\defaultsAt)
-  ; Bit 1: a program that never switches threads. Bit 2: a number that is none stays none.
-  PokeL(at + 12, (*g\codeBase + *g\codeAt[2]) | 4 | (*g\info[2]\single << 1)) : PokeL(at + 16, *m\uniforms[2])
-  PokeL(at + 20, (*g\codeBase + *g\codeAt[1]) | 4 | (*g\info[1]\single << 1)) : PokeL(at + 24, *m\uniforms[1])
-  PokeL(at + 28, (*g\codeBase + *g\codeAt[0]) | 4 | (*g\info[0]\single << 1)) : PokeL(at + 32, *m\uniforms[0])
+  ; Bit 0: four threads a processor. Bit 1: a program that never switches threads. Bit 2: a number that is none stays none.
+  PokeL(at + 12, (*g\codeBase + *g\codeAt[2]) | 4 | (*g\info[2]\single << 1) | *g\info[2]\four) : PokeL(at + 16, *m\uniforms[2])
+  PokeL(at + 20, (*g\codeBase + *g\codeAt[1]) | 4 | (*g\info[1]\single << 1) | *g\info[1]\four) : PokeL(at + 24, *m\uniforms[1])
+  PokeL(at + 28, (*g\codeBase + *g\codeAt[0]) | 4 | (*g\info[0]\single << 1) | *g\info[0]\four) : PokeL(at + 32, *m\uniforms[0])
   at = at + #V3D_SHREC_BYTES
   For k = 0 To #ANVIL_VK_MAX_VERTEX_ATTRIBUTES - 1 : csAny = csAny | *g\info[0]\attribute[k] : Next
   For k = 0 To #ANVIL_VK_MAX_VERTEX_ATTRIBUTES - 1
     vs = *g\info[1]\attribute[k] : If vs = 0 : Continue : EndIf
     cs = *g\info[0]\attribute[k] : If csAny = 0 : cs = 1 : csAny = 1 : EndIf                  ; the chip wants one that both programs read
-    how = 0 : size = avkBackendVertexFormat(*g\attribute[k]\format, @how) : b = *g\attribute[k]\binding : stride = *g\stride[b]
+    how = 0 : size = avkBackendVertexFormat(*g\attribute[k]\format, @how) : b = *g\attribute[k]\binding : stride = *s\fixed\stride[b]
     address = *m\vertexBase[b] + *g\attribute[k]\offset : last = *m\vertexBytes[b] - *g\attribute[k]\offset - size
     If last < 0 Or size = 0 : address = *g\codeBase + *g\defaultsAt : stride = 0 : last = 1          ; nothing of it is inside the buffer
     ElseIf stride = 0 : last = 1
@@ -321,12 +321,52 @@ Procedure.i avkV3dDepthOffset(*g.AnvilVkGraphics, *s.AnvilVkDrawState)
   ProcedureReturn (units & $FFFF0000) | ((*s\bias[2] >> 16) & $FFFF)
 EndProcedure
 
+Global avkV3dLastCfg.i, avkV3dTopology.i, avkV3dRestart.i
+; Culling, depth and stencil tests.
+Procedure.i avkV3dCfg(*g.AnvilVkGraphics, *f.AnvilVkFixed)
+  Define cfg.i, compare.i = #VK_COMPARE_OP_ALWAYS, depth.i = Bool(*g\depthFormat)
+  If *f\depthTest And depth : compare = *f\depthCompare : EndIf
+  cfg = Bool((*f\cull & #VK_CULL_MODE_FRONT_BIT) = 0) | (Bool((*f\cull & #VK_CULL_MODE_BACK_BIT) = 0) << 1) | (Bool(*f\front = #VK_FRONT_FACE_COUNTER_CLOCKWISE) << 2)
+  cfg = cfg | (Bool(*g\fill) << 11) | (Bool(*g\fill = 2) << 20)
+  ProcedureReturn cfg | (Bool(*f\biasOn And depth And *g\flatDepth = 0) << 3) | (1 << 4) | (Bool(*g\samples = 4) << 6) | (compare << 12) | (Bool(*f\depthTest And *f\depthWrite And depth) << 15) | (Bool(*f\stencilTest And depth) << 18) | (1 << 21)
+EndProcedure
+; The early depth test leaves out what cannot be seen before its shader runs. It
+; keeps the farthest depth of a few pixels, for one direction a pass: 1 for depths
+; that shrink, 2 for depths that grow, 0 while nobody has asked, 3 for none.
+Global avkV3dEz.i, avkV3dEzFirst.i, avkV3dEzDraws.i
+Procedure avkV3dEarlyOpen(*pass.AnvilVkBackendPass)
+  avkV3dEz = 0 : avkV3dEzDraws = 0
+  ; GFXH-1918: loaded depths come out wrong with an odd extent, or from four samples of 16 bits.
+  If *pass\depth\base = 0 : avkV3dEz = 3
+  ElseIf (*pass\depth\load & 1) And ((*pass\width & 1) Or (*pass\height & 1) Or (*pass\samples = 4 And *pass\depth\format = #VK_FORMAT_D16_UNORM)) : avkV3dEz = 3 : EndIf
+  avkV3dEzFirst = avkV3dEz
+EndProcedure
+; What a draw with these tests can have of it, as bits of its configuration.
+Procedure.i avkV3dEarly(*g.AnvilVkGraphics, *f.AnvilVkFixed)
+  Define way.i = 3, k.i, stencil.i, writes.i = Bool(*f\depthTest And *f\depthWrite)
+  If avkV3dEz = 3 Or *g\depthFormat = 0 Or *f\depthTest = 0 : ProcedureReturn 0 : EndIf
+  Select *f\depthCompare
+    Case #VK_COMPARE_OP_LESS, #VK_COMPARE_OP_LESS_OR_EQUAL : way = 1
+    Case #VK_COMPARE_OP_GREATER, #VK_COMPARE_OP_GREATER_OR_EQUAL : way = 2
+    Case #VK_COMPARE_OP_NEVER, #VK_COMPARE_OP_EQUAL : way = 0
+  EndSelect
+  If *g\info[2]\writesDepth = 1 : way = 3 : EndIf                             ; nobody knows a depth the shader makes
+  If way = 3 Or (way And avkV3dEz And way <> avkV3dEz)
+    If writes : avkV3dEz = 3 : EndIf                                          ; what is kept is no bound any more
+    ProcedureReturn 0
+  EndIf
+  If way And (writes Or *f\stencilTest = 0) : avkV3dEz = way : EndIf
+  ; A stencil that counts what fails, or keeps some of it from being drawn, has to see every pixel.
+  If *f\stencilTest : For k = 0 To 1 : stencil = stencil | *f\ops[k * 4 + 2] | Bool(*f\ops[k * 4 + 3] <> #VK_COMPARE_OP_ALWAYS) : Next : EndIf
+  If stencil : ProcedureReturn 0 : EndIf
+  If avkV3dEzFirst = 0 : avkV3dEzFirst = avkV3dEz : EndIf
+  avkV3dEzDraws = 1
+  ProcedureReturn (1 << 16) | (writes << 17)
+EndProcedure
+
 ; What the pipeline alone decides.
-Procedure avkV3dPipelineState(*g.AnvilVkGraphics)
-  Define k.i, cfg.i, mask.i, blend.i, *b.VkPipelineColorBlendAttachmentState, no.i, msaa.i = Bool(*g\samples = 4), compare.i = #VK_COMPARE_OP_ALWAYS
-  If *g\depthTest : compare = *g\depthCompare : EndIf
-  cfg = Bool((*g\cull & #VK_CULL_MODE_FRONT_BIT) = 0) | (Bool((*g\cull & #VK_CULL_MODE_BACK_BIT) = 0) << 1) | (Bool(*g\front = #VK_FRONT_FACE_COUNTER_CLOCKWISE) << 2)
-  cfg = cfg | (Bool(*g\biasOn And *g\depthFormat And *g\flatDepth = 0) << 3) | (1 << 4) | (msaa << 6) | (compare << 12) | (Bool(*g\depthTest And *g\depthWrite) << 15) | (Bool(*g\stencilTest) << 18) | (1 << 21)
+Procedure avkV3dPipelineState(*g.AnvilVkGraphics, cfg.i)
+  Define k.i, mask.i, blend.i, *b.VkPipelineColorBlendAttachmentState, no.i, msaa.i = Bool(*g\samples = 4)
   For k = 0 To 3
     *b = @*g\blend[k]
     If k < *g\colors And *g\format[k] And (*g\outputs & (1 << k)) : mask = mask | ((~*b\colorWriteMask & 15) << (k * 4)) : Else : mask = mask | (15 << (k * 4)) : Continue : EndIf
@@ -350,24 +390,24 @@ Procedure avkV3dPipelineState(*g.AnvilVkGraphics)
 EndProcedure
 
 Procedure.i avkBackendPassState(*g.AnvilVkGraphics, *s.AnvilVkDrawState, *m.AnvilVkDrawMemory)
-  Define x.i, y.i, w.i, h.i, k.i, n.i, op.i, word.i, *o.VkStencilOpState
+  Define x.i, y.i, w.i, h.i, k.i, n.i, op.i, word.i
   ; --- where: the scissor inside the render area
   x = *s\scissor[0] : y = *s\scissor[1] : w = x + avkU32(@*s\scissor[2]) : h = y + avkU32(@*s\scissor[3])
   If x < avkV3dPass\x : x = avkV3dPass\x : EndIf : If y < avkV3dPass\y : y = avkV3dPass\y : EndIf
   If w > avkV3dPass\x + avkV3dPass\w : w = avkV3dPass\x + avkV3dPass\w : EndIf : If h > avkV3dPass\y + avkV3dPass\h : h = avkV3dPass\y + avkV3dPass\h : EndIf
-  avkV3dSkip = Bool(*g\discard Or w <= x Or h <= y Or (*g\samples = 1 And (*g\sampleMask & 1) = 0)) : If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
+  avkV3dSkip = Bool(*s\fixed\discard Or w <= x Or h <= y Or (*g\samples = 1 And (*g\sampleMask & 1) = 0)) : If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
   V3dClClipWindow(x, y, w - x, h - y)
   avkV3dViewport(@*s\viewport[0], *g\flatDepth)
-  If avkV3dLastG <> *g : avkV3dPipelineState(*g) : avkV3dLastG = *g : EndIf
-  If *g\stencilTest
+  n = avkV3dCfg(*g, @*s\fixed) | avkV3dEarly(*g, @*s\fixed) : If avkV3dLastG <> *g Or avkV3dLastCfg <> n : avkV3dPipelineState(*g, n) : avkV3dLastG = *g : avkV3dLastCfg = n : EndIf
+  avkV3dTopology = *s\fixed\topology : avkV3dRestart = *s\fixed\restart
+  If *s\fixed\stencilTest And *g\depthFormat
     For k = 0 To 1
-      *o = @*g\stencil[k]
-      word = (*s\stencil[k * 3 + 2] & 255) | ((*s\stencil[k * 3] & 255) << 8) | (*o\compareOp << 16) | (avkV3dStencilOp(*o\failOp) << 19) | (avkV3dStencilOp(*o\depthFailOp) << 22) | (avkV3dStencilOp(*o\passOp) << 25)
+      word = (*s\stencil[k * 3 + 2] & 255) | ((*s\stencil[k * 3] & 255) << 8) | (*s\fixed\ops[k * 4 + 3] << 16) | (avkV3dStencilOp(*s\fixed\ops[k * 4]) << 19) | (avkV3dStencilOp(*s\fixed\ops[k * 4 + 2]) << 22) | (avkV3dStencilOp(*s\fixed\ops[k * 4 + 1]) << 25)
       V3dClStencilCfg(word | (1 << (28 + k)), *s\stencil[k * 3 + 1] & 255)
     Next
   EndIf
-  If *g\biasOn And *g\depthFormat : V3dClDepthOffset(avkV3dDepthOffset(*g, *s), *s\bias[1]) : EndIf
-  If *g\topology = #VK_PRIMITIVE_TOPOLOGY_LINE_LIST Or *g\topology = #VK_PRIMITIVE_TOPOLOGY_LINE_STRIP : V3dClLineWidth(*s\lineWidth) : EndIf
+  If *s\fixed\biasOn And *g\depthFormat : V3dClDepthOffset(avkV3dDepthOffset(*g, *s), *s\bias[1]) : EndIf
+  If avkV3dTopology = #VK_PRIMITIVE_TOPOLOGY_LINE_LIST Or avkV3dTopology = #VK_PRIMITIVE_TOPOLOGY_LINE_STRIP Or *g\fill = 1 : V3dClLineWidth(*s\lineWidth) : EndIf
   For k = 0 To *g\colors - 1
     If *g\blend[k]\blendEnable
       For n = 0 To 3
@@ -378,19 +418,19 @@ Procedure.i avkBackendPassState(*g.AnvilVkGraphics, *s.AnvilVkDrawState, *m.Anvi
       Next
     EndIf
   Next
-  V3dClGlShaderState(*m\record, avkV3dRecord(*g, *m))
+  V3dClGlShaderState(*m\record, avkV3dRecord(*g, *s, *m))
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 Procedure.i avkBackendPassVertices(*g.AnvilVkGraphics, *d.AnvilVkBackendVertices)
-  Define mode.i = *g\topology, type.i = 1 + *d\indexType
+  Define mode.i = avkV3dTopology, type.i = 1 + *d\indexType
   If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
   If mode >= #VK_PRIMITIVE_TOPOLOGY_LINE_STRIP : mode = mode + 1 : EndIf         ; the chip has line loops before line strips
   If *d\firstInstance Or (*d\indexBase And *d\vertexOffset) : V3dClBaseVertexBaseInstance(*d\vertexOffset, *d\firstInstance) : EndIf
   If *d\indexBase
     V3dClIndexBufferSetup(*d\indexBase, *d\indexBytes)
-    If *d\instances > 1 : V3dClIndexedInstancedPrimsRestart(mode, *d\count, *d\instances, type, (*d\first << type) & $FFFFFFFF, *g\restart)
-    Else : V3dClIndexedPrimsRestart(mode, *d\count, type, (*d\first << type) & $FFFFFFFF, *g\restart) : EndIf
+    If *d\instances > 1 : V3dClIndexedInstancedPrimsRestart(mode, *d\count, *d\instances, type, (*d\first << type) & $FFFFFFFF, avkV3dRestart)
+    Else : V3dClIndexedPrimsRestart(mode, *d\count, type, (*d\first << type) & $FFFFFFFF, avkV3dRestart) : EndIf
   ElseIf *d\instances > 1 : V3dClVertexArrayInstancedPrims(mode, *d\count, *d\instances, *d\first)
   Else : V3dClVertexArrayPrims(mode, *d\count, *d\first) : EndIf
   avkV3dPassDraws = avkV3dPassDraws + 1
@@ -419,7 +459,7 @@ EndProcedure
 
 ; What every tile does: load, draw what binning put into its list, store, clear.
 Procedure.i avkV3dTileList()
-  Define k.i, stored.i, all.i = #V3D_DECIMATE_SAMPLE0, depthFormat.i, type.i, mode.i, *s.AnvilVkBackendSurface
+  Define k.i, stored.i, all.i = #V3D_DECIMATE_SAMPLE0, depthFormat.i, type.i, mode.i, *s.AnvilVkBackendSurface, *r.AnvilVkBackendSurface
   V3dClBegin(avkV3dPassList, #AVK_V3D_PASS_LISTS)
   If avkV3dPass\samples = 4 : all = #V3D_DECIMATE_ALL : EndIf
   *s = @avkV3dPass\depth : depthFormat = avkV3dDepthOf(*s\format, @type)
@@ -431,6 +471,8 @@ Procedure.i avkV3dTileList()
   V3dClEndOfLoads()
   V3dClPrimListFormat(#V3D_PLF_TRIANGLES, 0) : V3dClSetInstanceId(0) : V3dClBranchToImplicitTileList(0)
   If *s\base And *s\store : V3dClStoreTileBufferGeneralSamples(avkV3dZsBuffer(*s\store), *s\base, depthFormat, *s\layout, avkV3dStride(*s), 0, 0, all) : stored = 1 : EndIf
+  *r = @avkV3dPass\depthResolve
+  If *s\base And *r\base And *r\store : V3dClStoreTileBufferGeneralSamples(avkV3dZsBuffer(*r\store), *r\base, depthFormat, *r\layout, avkV3dStride(*r), 0, 0, #V3D_DECIMATE_SAMPLE0) : stored = 1 : EndIf
   For k = 0 To avkV3dPass\colors - 1
     If avkV3dPass\resolve[k]\base
       ; The average of the samples; the first one where there is no average of integers.
@@ -448,7 +490,8 @@ Procedure.i avkV3dRenderList(listEnd.i)
   Define k.i, x.i, y.i, rc.i, depthType.i, payload.i = #V3D_TRMC_COLOR, pad.i, block.i, one.f = 1.0, clearZ.i = PeekL(@one), clearS.i, w.i, h.i, targets.i = avkV3dPass\colors + Bool(avkV3dPass\colors = 0), *f.AvkV3dFormat
   rc = V3dClBegin(avkV3dPassRcl, #AVK_V3D_PASS_LISTS) : If rc <> #V3D_OK : ProcedureReturn rc : EndIf
   If avkV3dPass\depth\base : avkV3dDepthOf(avkV3dPass\depth\format, @depthType) : clearZ = avkV3dPass\depth\clear[0] : clearS = avkV3dPass\depth\clear[1] & 255 : EndIf
-  V3dClTrmcCommonSamples(avkV3dPass\width, avkV3dPass\height, targets, avkV3dPlan\internalBpp, 1, depthType, Bool(avkV3dPass\samples = 4))
+  Define early.i = 1 : If avkV3dEzDraws And avkV3dEzFirst < 3 : early = Bool(avkV3dEzFirst = 2) * 2 : EndIf
+  V3dClTrmcCommonSamples(avkV3dPass\width, avkV3dPass\height, targets, avkV3dPlan\internalBpp, early, depthType, Bool(avkV3dPass\samples = 4))
   For k = 0 To avkV3dPass\colors - 1
     pad = 0
     If avkV3dPass\color[k]\base And avkV3dPass\color[k]\layout >= #V3D_MEMFMT_UIF_NO_XOR

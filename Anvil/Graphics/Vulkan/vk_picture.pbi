@@ -60,6 +60,7 @@ Procedure.i avkPictureRun(d.i, *p.AvkPicture)
   avkClearState\scissor[0] = *p\x : avkClearState\scissor[1] = *p\y : avkClearState\scissor[2] = *p\w : avkClearState\scissor[3] = *p\h : avkClearState\lineWidth = PeekL(@one)
   avkCopyRecordedData(@avkClearState\bind\push[8], @*p\from[0], 56)
   For k = 0 To 2 : avkCopyRecordedData(@own[k], @*p\source, SizeOf(AnvilVkOwnBinding)) : Next
+  avkFixedState(@avkClearState\fixed, @avkGp[g]\g\fixed, 0)
   avkPassOwn = @own[0] : rc = avkStateReady(d, g, @avkClearState) : avkPassOwn = 0
   If rc = #VK_SUCCESS : draw\count = 4 : draw\instances = 1 : rc = avkBackendPassVertices(@avkGp[g]\g, @draw) : EndIf
   If rc <> #VK_SUCCESS : avkBackendPassDrop() : ProcedureReturn -1 : EndIf
@@ -157,12 +158,13 @@ EndProcedure
 
 ; One resolve of a render pass, attachment from into attachment into. With *bytes
 ; only what memory it needs, if that is more than *bytes says.
-Procedure.i avkPassAverage(d.i, op.i, from.i, into.i, *bytes)
-  Define f.i = avkFrameOf(avkDraw[op]\framebuffer), iv.i = avkIvSlot(avkFrameView(f, from)), at.AnvilVkSurface, p.AvkPicture, need.i
-  p\format = avkIvFormat[iv] : p\mask = 15 : p\own = #ANVIL_VK_OWN_PICTURE | (4 << #ANVIL_VK_OWN_KIND)
+Procedure.i avkPassAverage(d.i, op.i, from.i, into.i, aspects.i, *bytes)
+  Define f.i = avkFrameOf(avkDraw[op]\framebuffer), iv.i = avkIvSlot(avkOpView(op, from)), at.AnvilVkSurface, p.AvkPicture, need.i, info.AnvilVkFormatInfo
+  p\format = avkPictureFormat(avkIvFormat[iv], aspects << 1, @p\mask) : p\own = #ANVIL_VK_OWN_PICTURE | (4 << #ANVIL_VK_OWN_KIND)
+  avkBackendFormatInfo(p\format, @info) : If info\flags & (#ANVIL_VK_FORMAT_SINT | #ANVIL_VK_FORMAT_UINT) : p\own = p\own | #ANVIL_VK_OWN_WORDS : EndIf      ; sample 0, not an average
   If *bytes : need = avkPictureBytes(d, @p) : If need > PeekI(*bytes) : PokeI(*bytes, need) : EndIf : ProcedureReturn need : EndIf
-  avkSurfaceOf(avkIvImage[iv], avkIvBaseMip[iv], @at) : avkPictureSource(@p, @at, p\format, avkIvBaseLayer[iv], 1)
-  avkPassSurface(f, into, @p\target)
+  avkSurfaceOf(avkIvImage[iv], avkIvBaseMip[iv], @at) : avkPictureSource(@p, @at, p\format, avkIvBaseLayer[iv] + avkPassLayerNow, 1)
+  avkPassSurface(op, into, @p\target)
   p\width = avkFrames[f]\width : p\height = avkFrames[f]\height : p\x = avkDraw[op]\x : p\y = avkDraw[op]\y : p\w = avkDraw[op]\w : p\h = avkDraw[op]\h
   p\step[0] = 1.0 : p\step[1] = 1.0 : p\size[0] = p\width : p\size[1] = p\height : p\slice = 0.5
   avkPassMemory() : ProcedureReturn Bool(avkPictureRun(d, @p) = #ANVIL_VK_JOB_DONE)
