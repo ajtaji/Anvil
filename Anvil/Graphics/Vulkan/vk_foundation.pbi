@@ -1285,7 +1285,10 @@ Global Dim avkPoolDev.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkPoolFlags.i[#ANVIL_VK_MAX_COMMAND_POOLS + 1]
 Global Dim avkCmdLive.a[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkHandleGen.l[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
-Global Dim avkHandlePool.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
+CompilerIf #ANVIL_VK_MAX_COMMAND_POOLS > $FFFF Or #ANVIL_VK_MAX_COMMAND_BUFFERS > 255
+  CompilerError "a command buffer's pool has to fit sixteen bits, and its recording eight"
+CompilerEndIf
+Global Dim avkHandlePool.u[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
 Global Dim avkHandleLevel.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
 Global Dim avkHandleRecord.a[#ANVIL_VK_MAX_COMMAND_HANDLES+1]
 Global Dim avkHandleNextFree.l[#ANVIL_VK_MAX_COMMAND_HANDLES+1]

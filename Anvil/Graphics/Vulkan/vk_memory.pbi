@@ -416,10 +416,16 @@ Procedure.i avkImageTexelBytes(format.i)
   ProcedureReturn #ANVIL_VK_BGRA8_TEXEL_BYTES
 EndProcedure
 
-; The layouts an image may be read in. The texture unit sees no difference.
+; The layouts an image may be read in: two for every image, one more since Vulkan 1.3, and those in which depth, stencil
+; or both can only be read, for images that have them. The texture unit sees no difference.
 Procedure.i avkSampledImageLayout(format.i,layout.i)
-  If layout=#VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL Or layout=#VK_IMAGE_LAYOUT_GENERAL : ProcedureReturn 1 : EndIf
-  ProcedureReturn Bool(layout=#VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL And (avkImageAspect(format) & #VK_IMAGE_ASPECT_DEPTH_BIT)<>0)
+  Select layout
+    Case #VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, #VK_IMAGE_LAYOUT_GENERAL, #VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL
+      ProcedureReturn 1
+    Case #VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, #VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL, #VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL, #VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, #VK_IMAGE_LAYOUT_STENCIL_READ_ONLY_OPTIMAL
+      ProcedureReturn Bool((avkImageAspect(format) & (#VK_IMAGE_ASPECT_DEPTH_BIT | #VK_IMAGE_ASPECT_STENCIL_BIT))<>0)
+  EndSelect
+  ProcedureReturn 0
 EndProcedure
 
 ; Map one range of one HOST_VISIBLE allocation. The backend heap is already

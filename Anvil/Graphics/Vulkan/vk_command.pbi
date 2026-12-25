@@ -791,6 +791,19 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  COMMAND BUFFER LIFECYCLE
 ; ----------------------------------------------------------------------
+; When every recording is taken: one that is of no use to anybody any more goes back. A command buffer for one
+; submission that has run is not usable before it begins anew, and until then needs no recording. Not one whose
+; failure vkEndCommandBuffer still has to report, nor one a submission, a batch or another recording refers to.
+Procedure.i avkReclaimRecording()
+  Define c.i
+  For c=1 To #ANVIL_VK_MAX_COMMAND_BUFFERS
+    If avkCmdLive[c] And avkCmdState[c]=#ANVIL_VK_CB_INVALID And avkCbFailCode[c]=#ANVIL_VK_OK And avkQueuedCommandRefs[c]=0 And avkBatchRemaining[c]=0 And avkSecondaryParents[c]=0 And c<>avkBatchCurrent And c<>avkFlightCb
+      If avkCbClear(c) : avkReleaseCommandRecord(c) : ProcedureReturn 1 : EndIf
+    EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   Define c.i
   Define id.i=avkCommandHandle(commandBuffer)
@@ -810,6 +823,7 @@ Procedure.i AnvilVkCommandBufferBegin(commandBuffer.i, flags.i)
   ; It means nothing for a primary command buffer.
   If avkHandleLevel[id] = #VK_COMMAND_BUFFER_LEVEL_PRIMARY : flags = flags & ~#VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT : EndIf
   c=avkAcquireCommandRecord(id)
+  If c=0 And avkReclaimRecording() : c=avkAcquireCommandRecord(id) : EndIf
   If c=0 : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   If avkCbClear(c) = 0 : ProcedureReturn #VK_ERROR_INITIALIZATION_FAILED : EndIf
   avkCmdBeginFlags[c] = flags

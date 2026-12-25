@@ -1,0 +1,80 @@
+; More command pools than a byte can count. First 700 pools one after another,
+; each with a command buffer that writes one word and one that is left while it
+; records; every second pool frees its buffers itself, the others leave that to
+; vkDestroyCommandPool. Then 300 pools at the same time, of which every second
+; one is destroyed before the others write their words: a command buffer goes
+; with its own pool and with no other one. The 150 that have run are more than
+; the driver has recordings, and none of them needs its own any more.
+; vulkanCommandPoolsProofCheck.py judges the stored results.
+XIncludeFile "vulkanFormatProofBody.pbi"
+
+#ROUNDS = 700
+#HELD = 300
+#WORDS = 1024
+Global Dim vcpPools.i[#HELD]
+Global Dim vcpCmds.i[#HELD]
+Global Dim vcpPair.i[2]
+
+Procedure.i vcpPool(count.i,*pool,*cmds)
+  Define pci.VkCommandPoolCreateInfo,cai.VkCommandBufferAllocateInfo,rc.i
+  pci\sType=#VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
+  rc=vkCreateCommandPool(vfpDev,@pci,0,*pool) : If rc : ProcedureReturn rc : EndIf
+  cai\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO : cai\commandPool=PeekI(*pool) : cai\commandBufferCount=count
+  ProcedureReturn vkAllocateCommandBuffers(vfpDev,@cai,*cmds)
+EndProcedure
+
+Procedure.i vcpBegin(cmd.i)
+  Define bi.VkCommandBufferBeginInfo
+  bi\sType=#VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO : bi\flags=#VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+  ProcedureReturn vkBeginCommandBuffer(cmd,@bi)
+EndProcedure
+
+; Have cmd write value into the words from first on, and wait for it.
+Procedure.i vcpWrite(place.i,cmd.i,first.i,words.i,value.i)
+  Define si.VkSubmitInfo,one.i=cmd,rc.i
+  rc=vcpBegin(cmd) : If rc : ProcedureReturn vfpFail(place,rc) : EndIf
+  vkCmdFillBuffer(cmd,vfpRead,first*4,words*4,value)
+  rc=vkEndCommandBuffer(cmd) : If rc : ProcedureReturn vfpFail(place+1,rc) : EndIf
+  si\sType=#VK_STRUCTURE_TYPE_SUBMIT_INFO : si\commandBufferCount=1 : si\pCommandBuffers=@one
+  rc=vkQueueSubmit(vfpQueue,1,@si,vfpFence) : If rc : ProcedureReturn vfpFail(place+2,rc) : EndIf
+  rc=vkWaitForFences(vfpDev,1,@vfpFence,1,-1) : If rc : ProcedureReturn vfpFail(place+3,rc) : EndIf
+  rc=vkResetFences(vfpDev,1,@vfpFence) : If rc : ProcedureReturn vfpFail(place+4,rc) : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i prove()
+  Define n.i,rc.i,pool.i
+  rc=vfpOpen() : If rc : ProcedureReturn rc : EndIf
+  rc=vcpWrite(20,vfpCmd,0,#WORDS,$FFFFFFFF) : If rc : ProcedureReturn rc : EndIf
+  For n=0 To #ROUNDS-1
+    vfpPut(8,n)
+    rc=vcpPool(2,@pool,@vcpPair[0]) : If rc : ProcedureReturn vfpFail(30,rc) : EndIf
+    rc=vcpWrite(31,vcpPair[0],n,1,n*3+1) : If rc : ProcedureReturn rc : EndIf
+    rc=vcpBegin(vcpPair[1]) : If rc : ProcedureReturn vfpFail(36,rc) : EndIf
+    If n & 1 : vkFreeCommandBuffers(vfpDev,pool,2,@vcpPair[0]) : EndIf
+    vkDestroyCommandPool(vfpDev,pool,0)
+    If AnvilVkFaultCount() : ProcedureReturn vfpFail(37,0) : EndIf
+  Next
+  vfpStore(1,0,#WORDS,1,#WORDS*4,vfpReadBase,#WORDS*4,#ROUNDS)
+
+  rc=vcpWrite(40,vfpCmd,0,#WORDS,$FFFFFFFF) : If rc : ProcedureReturn rc : EndIf
+  For n=0 To #HELD-1
+    vfpPut(8,n) : rc=vcpPool(1,@vcpPools[n],@vcpCmds[n]) : If rc : ProcedureReturn vfpFail(50,rc) : EndIf
+  Next
+  For n=1 To #HELD-1 Step 2 : vkDestroyCommandPool(vfpDev,vcpPools[n],0) : Next
+  For n=0 To #HELD-1 Step 2
+    vfpPut(8,n) : rc=vcpWrite(51,vcpCmds[n],n,1,n*5+2) : If rc : ProcedureReturn rc : EndIf
+  Next
+  For n=0 To #HELD-1 Step 2 : vkDestroyCommandPool(vfpDev,vcpPools[n],0) : Next
+  If AnvilVkFaultCount() : ProcedureReturn vfpFail(57,0) : EndIf
+  vfpStore(2,0,#WORDS,1,#WORDS*4,vfpReadBase,#WORDS*4,#HELD)
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  vfpStart(21)
+  prove()
+  vfpClose()
+  vfpPut(15,#VFP_MAGIC)
+  ProcedureReturn #VFP_REPORT
+EndProcedure

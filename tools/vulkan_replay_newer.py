@@ -102,7 +102,7 @@ class Bench:
             info = dict(descriptorCount=1)
             if t == INLINE: info = dict(descriptorCount=len(what), pNext=vk.S('VkWriteDescriptorSetInlineUniformBlock', dataSize=len(what), pData=what))
             elif t in (6, 7): info['pBufferInfo'] = vk.S('VkDescriptorBufferInfo', buffer=self.mem, offset=what[0], range=what[1])
-            else: sampler, view = what if isinstance(what, tuple) else (None, what); info['pImageInfo'] = vk.S('VkDescriptorImageInfo', sampler=sampler, imageView=view, imageLayout=1)
+            else: sampler, view, layout = (*what, 1)[:3] if isinstance(what, tuple) else (None, what, 1); info['pImageInfo'] = vk.S('VkDescriptorImageInfo', sampler=sampler, imageView=view, imageLayout=layout)
             vk.vkUpdateDescriptorSets(vk.device, 1, vk.S('VkWriteDescriptorSet', dstSet=dset, dstBinding=b, descriptorType=t, **info), 0, None)
 
     def layout(self, set_layouts, stages=32, push=0):
@@ -575,6 +575,21 @@ def depth_and_layouts(b):
     b.out(color, W, H, 4, what='less than before, once', check=same([1 + x if first(x, y) or again(x, y) else 0 for y in range(H) for x in range(W)]), layout=6); n = W * H; at = b.room((n + 3) & ~3); vk.vkCmdCopyImageToBuffer(vk.cmd, ds, 6, b.mem, 1, vk.S('VkBufferImageCopy', bufferOffset=at, imageSubresource=vk.S('VkImageSubresourceLayers', aspectMask=4, layerCount=1), imageExtent=vk.S('VkExtent3D', width=W, height=H, depth=1)))
     # the depth test fails in the overlap, whose stencil stays; 21 where drawn
     b.expect('stencil', at, (n + 3) & ~3, lambda raw: None if raw[:n] == bytes(21 if first(x, y) or again(x, y) else 20 for y in range(H) for x in range(W)) else 'is %s' % list(raw[:40])); b.run()
+
+
+@test
+def ways_to_be_read(b):
+    """Every layout an image can be read in, for the aspects it lets a shader read: new values each time."""
+    vk = b.vk; W, H = 20, 12; ds, _ = vk.image(129, W, H, 7, flags=0); i, _ = vk.image(98, W, H, 7); s = vk.make('vkCreateSampler', vk.S('VkSamplerCreateInfo')); data = pack([x * 1000 + 7 for x in range(W * H)]); READ_ONLY = 1000314000
+    def read(name, view, layout, kind, value, want):
+        at = b.room(4 * W * H); b.compute(HEAD + 'layout(local_size_x=4,local_size_y=4) in;layout(std430,binding=0) buffer O{uint v[];};layout(binding=1) uniform %s t;void main(){ivec2 g=ivec2(gl_GlobalInvocationID.xy);v[g.y*%d+g.x]=%s;}' % (kind, W, value % 'texelFetch(t,g,0).x'), [(0, 7, (at, 4 * W * H)), (1, 1, (s, view, layout))], (W // 4, H // 4, 1)); b.expect(name, at, 4 * W * H, same(want))
+    vk.begin(); b.barrier((ds, 6, 0, 1), (i, 1, 0, 1)); b.fill(i, W, H, data); b.barrier((i, 1, 1, READ_ONLY)); read('color, only to be read', vk.view(i, 98), READ_ONLY, 'usampler2D', '%s', data); depth, stencil = vk.view(ds, 129, 2), vk.view(ds, 129, 4)
+    for n, (name, layout, aspects) in enumerate((('for everything', 1, 6), ('for shaders', 5, 6), ('both read', 4, 6), ('only to be read', READ_ONLY, 6), ('depth read, stencil drawn', 1000117000, 2), ('depth drawn, stencil read', 1000117001, 4), ('depth alone', 1000241001, 2), ('stencil alone', 1000241003, 4))):
+        moved = aspects if layout > 1000241000 and layout != READ_ONLY else 6; vk.vkCmdClearDepthStencilImage(vk.cmd, ds, 1, struct.pack('<fI', (n + 1) / 16, 17 * n + 3), 1, vk.S('VkImageSubresourceRange', aspectMask=6, levelCount=1, layerCount=1)); b.barrier((ds, moved, 1, layout))
+        if aspects & 2: read('depth in the layout ' + name, depth, layout, 'sampler2D', 'uint(round(%s*4096.0))', [256 * (n + 1)] * (W * H))
+        if aspects & 4: read('stencil in the layout ' + name, stencil, layout, 'usampler2D', '%s', [17 * n + 3] * (W * H))
+        b.barrier((ds, moved, layout, 1))
+    b.run()
 
 
 @test
