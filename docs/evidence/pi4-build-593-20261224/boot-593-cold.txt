@@ -1,0 +1,25 @@
+  0 ms  +0  monitor entered, clock and counter up (ARM 1500 MHz)
+  91 ms  +91  screen bring-up entered
+  122 ms  +31  which screen decided
+  754 ms  +632  DSI panel lit and scanning
+  765 ms  +11  drawing surface installed (base $08E00000, pitch 5120)
+  765 ms  +0  cached MMU on over it
+  773 ms  +8  blitter bound
+  773 ms  +0  screen cleared INTO RAM
+  773 ms  +0  banner drawn INTO RAM
+  773 ms  +0  first present - ON THE PANEL (turned 90 degrees, magnification 1)
+  870 ms  +97  console live, boot log now paints as printed (160 columns by 32 lines)
+  880 ms  +10  touch controller done
+  1017 ms  +137  GPU console activation done
+  1017 ms  +0  USB, boot medium and settings started
+  1550 ms  +533  PCI Express up (reset register found at 3)
+  4290 ms  +2740  a slow step ended: 1515 ms in: USB host: waiting for a transfer event
+  4330 ms  +40  PCI Express and USB devices done
+  4397 ms  +67  boot medium mounted
+  4464 ms  +67  settings read and applied
+  4645 ms  +181  saved font loaded
+  4645 ms  +0  USB, boot medium and settings done
+  4680 ms  +35  network started
+  12323 ms  +7643  network done
+  12397 ms  +74  first prompt
+counter at the monitor's entry: 1551 ms

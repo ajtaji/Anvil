@@ -1134,6 +1134,7 @@ EndProcedure
 ; or driver phase tick, never for every character and never from UartWrite.
 Global gScreenMemoryFault.i
 Procedure ScreenServiceTick()
+  BootAliveTick()                      ; the LED needs no screen
   ; During boot the grid may receive serial output before its selected
   ; TrueType face is ready. Consume the mirror into that model, but do not
   ; let the old CPU banner, keyboard, or bitmap painter touch the scanout.

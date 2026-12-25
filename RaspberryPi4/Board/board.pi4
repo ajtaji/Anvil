@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 591        ; pmf:build
+#ANVIL_BUILD = 593        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261224   ; pmf:builddate
-#ANVIL_BUILD_TIME = 184516     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 200951     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1515,6 +1515,7 @@ XIncludeFile "RaspberryPi4/Lib/hid.pi4"
 XIncludeFile "RaspberryPi4/Lib/usbserial.pi4"
 XIncludeFile "RaspberryPi4/Board/usb_serial_service.pi4"      ; a GNSS receiver on USB: CDC-ACM and the bridge chips
 XIncludeFile "RaspberryPi4/Lib/emmc.pi4"
+#ANVIL_LINUX_FS = 1             ; ext2, ext3 and ext4 volumes can be read
 XIncludeFile "RaspberryPi4/Lib/fat.pi4"
 ; THE HAL FOUNDATION - the capability gate (RequireCap) and the portable
 ; vocabularies the Hw* seams speak back to the core (#HW_GPIO_*, #HW_I2C_*,
@@ -2053,6 +2054,13 @@ XIncludeFile "RaspberryPi4/Board/cache.pi4"
 ; screen, the console, the GPU adapter and the two boot halves - which is
 ; everything below this line.
 XIncludeFile "RaspberryPi4/Board/boot_timing.pi4"
+; The status LED, and what the boot does with it.
+CompilerIf #PMF_CHIP = 2712
+XIncludeFile "RaspberryPi4/Lib/gio.pi4"
+XIncludeFile "RaspberryPi4/Lib/led_act.pi4"
+CompilerEndIf
+XIncludeFile "RaspberryPi4/Board/hw_led.pi4"
+XIncludeFile "RaspberryPi4/Board/boot_alive.pi4"
 ; The board's half of the driver-module contract: where a module may
 ; live, how to make written bytes executable, what devices are here, and
 ; which seams the core reaches without one. After cache.pi4 because it
@@ -2614,6 +2622,7 @@ Procedure.i HwCommandLoopHook(phase.i)
  Select phase
   Case #ACMD_BEFORE_PROMPT
    BootTimingPromptOnce()
+   BootAliveEnd()
    UartScreenStyle(#UART_SCREEN_STYLE_PROMPT)
   Case #ACMD_AFTER_PROMPT
    UartScreenStyle(#UART_SCREEN_STYLE_NORMAL)
@@ -3182,6 +3191,7 @@ Procedure Main()
   RandomServiceBind(@RandomDrbgReady,@RandomDrbgGenerate)
   HttpServerInit()
   UartInit(115200)
+  BootAliveBegin()
   CompilerIf #PMF_CHIP = 2712
     If gPi5LoadWrong <> 0
       Print("!! Anvil was loaded at ")
@@ -3272,6 +3282,19 @@ Procedure Main()
   gBootTicks = Ticks()
   WallClockInit()
 
+  ; THE CACHES, BEFORE ANYTHING THAT COPIES, DRAWS OR DECODES. Until
+  ; 2026-12-24 they came on behind the panel's first surface, and on an
+  ; HDMI display later still: with them off every byte the CPU touches is
+  ; a trip to DRAM, and the first picture stood behind 2.5 s of them.
+  ; Nothing has to be known about the display here. The DSI surfaces have
+  ; fixed places CacheMapNc always maps Non-Cacheable, and a frame buffer
+  ; the firmware hands out later is mapped by CacheDisplayMoved, which
+  ; follows every DisplayInit. A board whose tables cannot be built goes
+  ; on without caches, as before.
+  CompilerIf #PMF_CHIP <> 2712
+    CacheEnable()
+  CompilerEndIf
+
   ; Two seconds of silence ends a transfer. ubsend.py pauses 4 ms
   ; between records in S-record mode and 600 ms after the command, and
   ; in raw mode it waits on our own acks, so this is generous by two
@@ -3350,7 +3373,6 @@ Procedure Main()
   ; ------------------------------------------------------------------
   ; Opt in only for the existing panel/touch boot transactions. Capture is
   ; bounded RAM history, not extra probes; disable retains it for touch trace.
-  If fontBootReady <> 0 : ScreenDsiEarlyCacheArm() : EndIf
   I2cTraceEnable(1)
   If fontBootReady <> 0
     gScreenDeferFirstFrame = 1

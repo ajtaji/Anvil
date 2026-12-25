@@ -1,0 +1,62 @@
+; ======================================================================
+;  boot_alive.pi4 - a boot that shows it is working, and says what it
+;  waited for.
+;
+;  THE ACT LED BLINKS FROM THE FIRST MOMENT OF THE MONITOR UNTIL THE
+;  PROMPT, while the boot moves on. It is there long before a panel is
+;  lit and it needs no display at all. Nothing blinks it by itself: every
+;  toggle comes from a step of the boot (MonPhaseMark, ScreenServiceTick),
+;  so a boot that hangs leaves it standing still. At the prompt it stays
+;  on. A program or the `gpio` command may use the pin after that.
+;
+;  A STEP OF MORE THAN A QUARTER SECOND GETS A ROW in the boot-timing
+;  record, with the phase it was in. The boot trail holds the last 64
+;  phases, and reading the boot medium alone makes more than that, so
+;  what a slow boot waited for was gone by the time anybody asked: eleven
+;  seconds of every cold boot stood behind "PCI Express" from August to
+;  2026-12-24 for that reason.
+;
+;  INCLUDE ORDER: after memmap.pi4, boot_timing.pi4 and hw_led.pi4, before
+;  banner_clock.pi4, whose ScreenServiceTick calls BootAliveTick.
+; ======================================================================
+#BOOT_ALIVE_BLINK = 8                  ; toggles a second at most: 1/8 s
+#BOOT_ALIVE_SLOW  = 4                  ; a row for a step longer than 1/4 s
+#BOOT_ALIVE_ROWS  = 24                 ; and no more of them than this
+
+Global gBootAlive.i, gBootAliveLit.i, gBootAliveAt.i
+Global gBootAlivePhase.i, gBootAlivePhaseAt.i, gBootAliveRows.i
+
+Procedure BootAliveTick()
+  Define now.i
+  If gBootAlive = 0 : ProcedureReturn : EndIf
+  now = Ticks()
+  If now - gBootAliveAt < TickHz() / #BOOT_ALIVE_BLINK : ProcedureReturn : EndIf
+  gBootAliveAt = now : gBootAliveLit = 1 - gBootAliveLit
+  HwLedAct(gBootAliveLit)
+EndProcedure
+
+; Called by MonPhaseMark with the phase that begins now.
+Procedure BootAlivePhase()
+  Define now.i, took.i
+  If gBootAlive = 0 : ProcedureReturn : EndIf
+  now = Ticks() : took = now - gBootAlivePhaseAt
+  If gBootAlivePhaseAt <> 0 And took > TickHz() / #BOOT_ALIVE_SLOW And gBootAliveRows < #BOOT_ALIVE_ROWS
+    gBootAliveRows = gBootAliveRows + 1
+    BootTimingMark(#BTM_SLOW, gBootAlivePhase, took)
+  EndIf
+  gBootAlivePhase = MonPhaseNow() : gBootAlivePhaseAt = now
+  BootAliveTick()
+EndProcedure
+
+Procedure BootAliveBegin()
+  gBootAlive = 1 : gBootAliveLit = 1 : gBootAliveAt = Ticks() : gBootAlivePhaseAt = 0 : gBootAliveRows = 0
+  HwLedAct(1)
+  MonPhaseSetWatch(@BootAlivePhase)
+EndProcedure
+
+Procedure BootAliveEnd()
+  If gBootAlive = 0 : ProcedureReturn : EndIf
+  MonPhaseSetWatch(0)
+  gBootAlive = 0
+  HwLedAct(1)
+EndProcedure

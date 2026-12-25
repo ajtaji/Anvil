@@ -30,6 +30,10 @@ What it refuses, and why each one is a defect that boots perfectly:
                                   reorder exists to remove.
   live painting never turned off  every long command afterwards would repaint
                                   the whole console once per line.
+  the caches after the banner,
+    the font or the screen        every byte of all of them is then a trip to
+                                  DRAM, and the first picture comes seconds
+                                  later than it has to.
 """
 from pathlib import Path
 import re
@@ -53,16 +57,16 @@ FONT_SCREEN = ('  If fontBootReady <> 0\n'
 def statement(token: str) -> str:
     if token == "ScreenUp()":
         return FONT_SCREEN
-    if token == "ScreenDsiEarlyCacheArm()":
-        return "  If fontBootReady <> 0 : ScreenDsiEarlyCacheArm() : EndIf\n"
+    if token == "CacheEnable()":
+        return "  CompilerIf #PMF_CHIP <> 2712\n    CacheEnable()\n  CompilerEndIf\n"
     return "  " + token + NL
 
 # Exactly one of each, in this order, at Main()'s own indentation.
 ORDER = (
+    "CacheEnable()",
     "BootTimingBegin(hz, ClockMeasuredHz(#MBX_CLK_ARM))",
     "ScreenEarlyLogStart()",
     "Banner()",
-    "ScreenDsiEarlyCacheArm()",
     "ScreenUp()",
     "TouchBoot()",
     "BootConfigUp()",
@@ -89,7 +93,7 @@ def validate(board: str, banner: str, console: str, boot: str, screen: str) -> N
     if at != sorted(at):
         raise AssertionError("the display-first boot order changed")
     font_init = "  fontBootReady = AnvilFontBootEmbeddedInit()\n"
-    if main.count(font_init) != 1 or main.index(font_init) > main.index(statement("ScreenDsiEarlyCacheArm()")):
+    if main.count(font_init) != 1 or main.index(font_init) > main.index(statement("ScreenUp()")):
         raise AssertionError("screen admission precedes the real embedded font initialization")
 
     # THE SLOW PERIPHERALS ARE INSIDE BootConfigUp AND NOWHERE ELSE. If one of
@@ -169,9 +173,12 @@ MUTATIONS = (
      lambda b, bn, c, bt, sc: (move_main(b, "BootTimingBegin(hz, ClockMeasuredHz(#MBX_CLK_ARM))",
                                          "  TouchBoot()" + NL, False), bn, c, bt, sc)),
     ("USB enumeration hoisted into Main above the screen",
-     lambda b, bn, c, bt, sc: (once(b, statement("ScreenDsiEarlyCacheArm()"),
-                                    "  UsbEnumerate()" + NL + statement("ScreenDsiEarlyCacheArm()")),
+     lambda b, bn, c, bt, sc: (once(b, statement("Banner()"), "  UsbEnumerate()" + NL + statement("Banner()")),
                                bn, c, bt, sc)),
+    ("the caches switched on behind the screen, as they were until 2026-12-24",
+     lambda b, bn, c, bt, sc: (move_main(b, "CacheEnable()", "  TouchBoot()" + NL, False), bn, c, bt, sc)),
+    ("no caches while the monitor boots",
+     lambda b, bn, c, bt, sc: (once(b, statement("CacheEnable()"), ""), bn, c, bt, sc)),
     ("screen initialization ignores embedded-font failure",
      lambda b, bn, c, bt, sc: (once(b, FONT_SCREEN, "  ScreenUp()" + NL), bn, c, bt, sc)),
     ("the embedded font is never initialized",

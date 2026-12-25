@@ -585,6 +585,9 @@ Procedure.i UsbEnumerate()
     ProcedureReturn 0
   EndIf
   PcieSetPhaseHook(phase)
+  CompilerIf #PMF_CHIP <> 2712
+  BootTimingMark(#BTM_PCIE, PcieFoundInit(), PcieAdopted())
+  CompilerEndIf
   BootOk("link ready")
   BootStep("USB firmware handover")
   phase = XhciSetPhaseHook(@UsbPhaseWord)

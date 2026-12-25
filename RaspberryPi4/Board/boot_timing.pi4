@@ -156,6 +156,12 @@
 #BTM_NET_BEGIN     = 19  ; BootNetUp entered
 #BTM_NET_END       = 20
 #BTM_PROMPT        = 21  ; the first "pmf> "
+#BTM_USB_END       = 22  ; inside the configuration half: PCIe, xHCI, devices
+#BTM_STORAGE_END   = 23  ; v1 = 1 when a volume is mounted
+#BTM_SETTINGS_END  = 24
+#BTM_FONT_END      = 25  ; the saved font, and the console redrawn with it
+#BTM_PCIE          = 27  ; the bus is up: v1 = its reset register as found, v2 = 1 when a running link was taken over
+#BTM_SLOW          = 26  ; a step of more than 1/4 s ENDED here: v1 = its phase, v2 = ticks (boot_alive.pi4)
 
 Procedure.i BootTimingSlotAddr(i.i)
   ProcedureReturn #BTM_BASE + #BTM_HEADER + i * #BTM_SLOT_BYTES
@@ -400,6 +406,12 @@ Procedure BootTimingSayId(id.i)
     Case #BTM_CONSOLE_UP    : Print("console live, boot log now paints as printed")
     Case #BTM_CONFIG_BEGIN  : Print("USB, boot medium and settings started")
     Case #BTM_CONFIG_END    : Print("USB, boot medium and settings done")
+    Case #BTM_USB_END       : Print("PCI Express and USB devices done")
+    Case #BTM_PCIE          : Print("PCI Express up")
+    Case #BTM_STORAGE_END   : Print("boot medium mounted")
+    Case #BTM_SETTINGS_END  : Print("settings read and applied")
+    Case #BTM_FONT_END      : Print("saved font loaded")
+    Case #BTM_SLOW          : Print("a slow step ended: ")
     Case #BTM_READOPT_BEGIN : Print("stored geometry differs, moving to it")
     Case #BTM_READOPT_DONE  : Print("stored geometry live, boot log replayed")
     Case #BTM_TOUCH_END     : Print("touch controller done")
@@ -410,6 +422,8 @@ Procedure BootTimingSayId(id.i)
     Default                 : Print("an event this build does not name")
   EndSelect
 EndProcedure
+
+Declare MonPhaseSay(p.i)                                  ; cursor_input.pi4
 
 Procedure BootTimingReport()
   Define i.i
@@ -497,6 +511,14 @@ Procedure BootTimingReport()
         Print(" bytes replayed, ")
         PrintDec(BootTimingField(i, #BTM_SLOT_V2))
         Print(" lost)")
+      Case #BTM_PCIE
+        Print(" (reset register found at ") : PrintDec(BootTimingField(i, #BTM_SLOT_V1))
+        If BootTimingField(i, #BTM_SLOT_V2) <> 0 : Print(", a running link taken over") : EndIf
+        Print(")")
+      Case #BTM_SLOW
+        PrintDec(BootTimingField(i, #BTM_SLOT_V2) / (PeekI(#BTM_BASE + #BTM_OFF_HZ) / 1000))
+        Print(" ms in: ")
+        MonPhaseSay(BootTimingField(i, #BTM_SLOT_V1))
       Case #BTM_MAPPED
         If BootTimingField(i, #BTM_SLOT_V1) = 0
           Print(" (the caches did NOT come on here)")

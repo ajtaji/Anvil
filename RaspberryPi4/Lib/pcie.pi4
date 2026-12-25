@@ -2736,6 +2736,8 @@ EndProcedure
 #PCIE_PH_BUSNUM   = 11   ; the bridge's secondary/subordinate numbers
 #PCIE_PH_ENUM     = 12   ; the endpoint's id, BAR and command register
 #PCIE_PH_DONE     = 13
+#PCIE_PH_VL805    = 14   ; the Pi's firmware loads the USB controller's own
+#PCIE_PH_FOUND    = 15   ; is the bridge held in reset?
 
 Global pcie_phaseAt.i = #PCIE_PH_IDLE
 Global *pcie_phaseHook = 0
@@ -2756,6 +2758,8 @@ Procedure.i PciePhaseText(p.i)
     Case #PCIE_PH_UP      : ProcedureReturn "up"
     Case #PCIE_PH_BUSNUM  : ProcedureReturn "busnum"
     Case #PCIE_PH_ENUM    : ProcedureReturn "endpoint"
+    Case #PCIE_PH_VL805   : ProcedureReturn "controller firmware"
+    Case #PCIE_PH_FOUND   : ProcedureReturn "found"
     Case #PCIE_PH_DONE    : ProcedureReturn "ok"
   EndSelect
   ProcedureReturn "idle"
@@ -3205,6 +3209,13 @@ Procedure.i PcieResetAndTrain()
   ProcedureReturn 1
 EndProcedure
 
+; The bridge's reset register as this boot found it, -1 when it was not asked.
+Global pcie_foundInit.i = -1
+
+Procedure.i PcieFoundInit()
+  ProcedureReturn pcie_foundInit
+EndProcedure
+
 Procedure.i PcieInit()
   pcie_err = 0
   If pcie_up <> 0
@@ -3225,6 +3236,20 @@ Procedure.i PcieInit()
   ; our reset sequence; never mistake the half-owned link for adoptable
   ; firmware state.
   If pcie_resetStarted <> 0
+    ProcedureReturn PcieResetAndTrain()
+  EndIf
+
+  ; IS THE BRIDGE IN RESET? ASK THE RESET REGISTER, AND ONLY THAT ONE. It
+  ; lies outside what it resets and always answers; it is what Linux touches
+  ; first too. The status register behind PcieLinkUp lies inside. On a cold
+  ; start the firmware has put the bridge back into reset after it loaded
+  ; this monitor, and the first read in there then hung for 10.8 seconds
+  ; (screen timing of build 592, 2026-12-24) before it answered that there
+  ; was no link - every boot, unseen since August. Held in reset there is no
+  ; link and nobody's DMA to stop, so there is nothing to ask.
+  pcie_Phase(#PCIE_PH_FOUND)
+  pcie_foundInit = PcieRcPeek(#PCIE_RGR1_SW_INIT_1)
+  If (pcie_foundInit & (#PCIE_SW_INIT_1_INIT_MASK | #PCIE_SW_INIT_1_PERST_MASK)) <> 0
     ProcedureReturn PcieResetAndTrain()
   EndIf
 
@@ -3406,6 +3431,7 @@ Procedure.i PcieColdFirmwareReady()
     pcie_err = #PCIE_ERR_VL805_FIRMWARE
     ProcedureReturn 0
   EndIf
+  pcie_Phase(#PCIE_PH_VL805)
   If MailboxNotifyVl805Reset() = 0
     pcie_err = #PCIE_ERR_VL805_FIRMWARE
     ProcedureReturn 0

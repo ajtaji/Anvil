@@ -358,7 +358,7 @@ def check_not_a_board(module, c: Checks, where: Path) -> None:
               for target in module.BOARDS}
     image = artifact(where, "fixture/gate.img", b"fixture")
     result = module.record_build(where / "early0.pi4", "pi4", image,
-                                 by="tools/screen_early_cache_check.py",
+                                 by="tools/boot_timing_emitted_check.py",
                                  compiler=stand_in_compiler(where), root=root)
     c.yes(not result.counted and result.board is None,
           "a fixture compile was counted as a build of the monitor")

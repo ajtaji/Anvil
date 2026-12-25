@@ -62,19 +62,23 @@ Procedure BootConfigUp()
   ; PCI Express, the xHCI host and the USB devices, each a one-liner.
   ; (BCM2712: RP1's xHCI through the same two libraries' 2712 branches.)
   UsbEnumerate()
+  BootTimingMark(#BTM_USB_END, 0, 0)
   ; The boot medium prints its own name and size - that IS its log line.
   up = StorageUp()
+  BootTimingMark(#BTM_STORAGE_END, up, 0)
   If up <> 0
     ; SettingsLoad is silent, so it gets a kernel-style line of its own.
     BootStep("settings")
     SettingsLoad()
     BootOk("read from SETTINGS.TXT")
+    BootTimingMark(#BTM_SETTINGS_END, 0, 0)
     ; Restore the configured font path once. A missing font reports a bitmap
     ; fallback and is not retried by the renderer or every text call.
     AnvilFontSettingsBootApply()
     If ScreenFontCellMetricsApply() <> 0 And gScreen <> 0
       ScreenRebuildAtGeometry(1)
     EndIf
+    BootTimingMark(#BTM_FONT_END, 0, 0)
   EndIf
   ; Networking is not a property of the boot medium. The socket table and
   ; HTTP client have non-zero defaults even though their BSS storage is a

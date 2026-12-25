@@ -1163,6 +1163,13 @@ Procedure MonPhaseBegin()
   a64_barrier()
 EndProcedure
 
+; Who wants to know of every phase as it begins (boot_alive.pi4), or 0.
+Global *monphase_watch = 0
+
+Procedure MonPhaseSetWatch(*fn)
+  *monphase_watch = *fn
+EndProcedure
+
 Procedure MonPhaseMark(p.i)
   PokeI(#MON_PHASE_LO + #MON_PHASE_OFF_NOW, p)
   monphase_flush = #MON_PHASE_LO
@@ -1172,6 +1179,9 @@ Procedure MonPhaseMark(p.i)
   ASM
     dsb sy
   EndASM
+  If *monphase_watch <> 0
+    monphase_watch()
+  EndIf
 EndProcedure
 
 ; What this boot has reached, what the one before it reached, and whether
