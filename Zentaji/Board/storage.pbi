@@ -5,6 +5,7 @@
 XIncludeFile "Anvil/Storage/fat32.pbi"
 XIncludeFile "Anvil/Storage/exfat.pbi"
 #ANVIL_JOURNAL_FS=1
+#ANVIL_LINUX_FS = 1             ; ext2, ext3 and ext4 volumes can be read
 XIncludeFile "Anvil/Storage/filesystem.pbi"
 XIncludeFile "Anvil/Storage/hwfile.pbi"
 #ZEN_STORAGE_E_ARGUMENT=1
@@ -114,11 +115,7 @@ Procedure HwStorageReport()
   PrintN("No filesystem partition is currently mounted.") : ProcedureReturn
  EndIf
  Print("Mounted partition ") : PrintDec(FsPartition())
- Select FsType()
-  Case #FS_EXFAT : Print(" uses exFAT")
-  Case #FS_JOURNAL : Print(" uses AnvilFS")
-  Case #FS_FAT : Print(" uses FAT32")
- EndSelect
+ Print(" uses ") : UartWriteStr(FsFormatName())
  If gHwFileWritable<>0 : PrintN("; writes are available.") : Else : PrintN("; the medium is read-only.") : EndIf
 EndProcedure
 

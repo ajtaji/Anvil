@@ -18,6 +18,8 @@ XIncludeFile "Anvil/Storage/exfat_profile.pbi"
 ; may be live at once; callers needing concurrency serialize at the VFS seam.
 ; ============================================================================
 
+XIncludeFile "Anvil/Storage/partition.pbi"
+
 #EXFAT_OK = 0
 #EXFAT_E_NO_READER = 1
 #EXFAT_E_READ = 2
@@ -133,7 +135,6 @@ Global Dim exfat_aux.a[#EXFAT_MAX_SECTOR]
 ; sector's bytes copied over it before it reached the medium.
 Global Dim exfat_fatSector.a[#EXFAT_MAX_SECTOR]
 Global Dim exfat_entry.a[32]
-Global Dim exfat_gptEntry.a[48]
 Global Dim exfat_name.w[#EXFAT_MAX_NAME + 1]
 Global Dim exfat_want.w[#EXFAT_MAX_NAME + 1]
 Global exfat_wantLength.i
@@ -811,217 +812,30 @@ Procedure.i exfat_CheckBootGeometry(main.i, backup.i)
   ProcedureReturn 1
 EndProcedure
 
-Procedure.i exfat_Crc32Update(crc.i, value.i)
-  Define bit.i
-  crc = crc ! (value & $FF)
-  bit = 0
-  While bit < 8
-    If (crc & 1) <> 0
-      crc = (crc >> 1) ! $EDB88320
-    Else
-      crc = crc >> 1
-    EndIf
-    bit = bit + 1
-  Wend
-  ProcedureReturn crc & $FFFFFFFF
-EndProcedure
-
-Procedure.i exfat_GptTypeIsBasic(*entry)
-  Define i.i
-  i = 0
-  While i < 16
-    If PeekA(*entry + i) <> PeekA(?exfat_gptBasicData + i)
-      ProcedureReturn 0
-    EndIf
-    i = i + 1
-  Wend
-  ProcedureReturn 1
-EndProcedure
-
-; GPT is a 512-byte block structure regardless of the exFAT logical sector
-; size declared later by the selected volume. `partition` is the one-based
-; ordinal among Microsoft Basic Data partitions, matching what a user sees as
-; usable data volumes instead of exposing protective and vendor entries.
-Procedure.i exfat_FindGptPartition(partition.i)
-  Define headerSize.i
-  Define storedHeaderCrc.i
-  Define headerCrc.i
-  Define entryLba.i
-  Define entryCount.i
-  Define entrySize.i
-  Define storedArrayCrc.i
-  Define arrayCrc.i
-  Define total.i
-  Define done.i
-  Define take.i
-  Define i.i
-  Define e.i
-  Define ordinal.i
-  Define first.i
-  Define last.i
-  Define firstUsable.i
-  Define lastUsable.i
-  Define backupLba.i
-  If partition < 1
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  If exfat_ReadBlock(1, @exfat_sector[0]) = 0
-    ProcedureReturn 0
-  EndIf
-  If exfat_U32(@exfat_sector[0], 0) <> $20494645 Or exfat_U32(@exfat_sector[0], 4) <> $54524150
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  headerSize = exfat_U32(@exfat_sector[0], 12) & $FFFFFFFF
-  If headerSize < 92 Or headerSize > 512
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  storedHeaderCrc = exfat_U32(@exfat_sector[0], 16) & $FFFFFFFF
-  exfat_Put32(@exfat_sector[0], 16, 0)
-  headerCrc = $FFFFFFFF
-  i = 0
-  While i < headerSize
-    headerCrc = exfat_Crc32Update(headerCrc, PeekA(@exfat_sector[0] + i))
-    i = i + 1
-  Wend
-  headerCrc = (~headerCrc) & $FFFFFFFF
-  exfat_Put32(@exfat_sector[0], 16, storedHeaderCrc)
-  If headerCrc <> storedHeaderCrc Or exfat_U64(@exfat_sector[0], 24) <> 1
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  firstUsable = exfat_U64(@exfat_sector[0], 40)
-  lastUsable = exfat_U64(@exfat_sector[0], 48)
-  backupLba = exfat_U64(@exfat_sector[0], 32)
-  entryLba = exfat_U64(@exfat_sector[0], 72)
-  entryCount = exfat_U32(@exfat_sector[0], 80) & $FFFFFFFF
-  entrySize = exfat_U32(@exfat_sector[0], 84) & $FFFFFFFF
-  storedArrayCrc = exfat_U32(@exfat_sector[0], 88) & $FFFFFFFF
-  If backupLba <= lastUsable Or firstUsable < 2 Or lastUsable < firstUsable Or entryLba < 2 Or entryCount < 1 Or entryCount > 131072 Or entrySize < 128 Or entrySize > 4096 Or (entrySize & 7) <> 0
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  If entryCount > 16777216 / entrySize
-    ProcedureReturn exfat_Fail(#EXFAT_E_BOUNDS)
-  EndIf
-  total = entryCount * entrySize
-  If entryLba + (total + 511) / 512 > firstUsable
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  arrayCrc = $FFFFFFFF
-  done = 0
-  While done < total
-    If exfat_ReadBlock(entryLba + done / 512, @exfat_aux[0]) = 0
-      ProcedureReturn 0
-    EndIf
-    take = 512
-    If take > total - done
-      take = total - done
-    EndIf
-    i = 0
-    While i < take
-      arrayCrc = exfat_Crc32Update(arrayCrc, PeekA(@exfat_aux[0] + i))
-      i = i + 1
-    Wend
-    done = done + take
-  Wend
-  arrayCrc = (~arrayCrc) & $FFFFFFFF
-  If arrayCrc <> storedArrayCrc
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  ordinal = 0
-  e = 0
-  While e < entryCount
-    done = e * entrySize
-    ; GPT entry sizes may exceed a block, but every legal entry begins on an
-    ; eight-byte boundary. Copy its first 48 bytes explicitly across a block
-    ; edge before interpreting its type and LBA range.
-    i = 0
-    While i < 48
-      If i = 0 Or ((done + i) / 512) <> ((done + i - 1) / 512)
-        If exfat_ReadBlock(entryLba + (done + i) / 512, @exfat_aux[0]) = 0
-          ProcedureReturn 0
-        EndIf
-      EndIf
-      PokeA(@exfat_gptEntry[0] + i, PeekA(@exfat_aux[0] + ((done + i) % 512)))
-      i = i + 1
-    Wend
-    If exfat_GptTypeIsBasic(@exfat_gptEntry[0]) <> 0
-      ordinal = ordinal + 1
-      If ordinal = partition
-        first = exfat_U64(@exfat_gptEntry[0], 32)
-        last = exfat_U64(@exfat_gptEntry[0], 40)
-        If first < firstUsable Or last < first Or last > lastUsable
-          ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-        EndIf
-        exfat_partLba = first
-        exfat_partBlocks = last - first + 1
-        ProcedureReturn 1
-      EndIf
-    EndIf
-    e = e + 1
-  Wend
-  ProcedureReturn exfat_Fail(#EXFAT_E_NOT_EXFAT)
-EndProcedure
-
+; PartLocate's answer in this driver's words. Its number rule and its checks
+; are partition.pbi's; the MBR's type byte is this format's own business.
 Procedure.i exfat_FindPartition(partition.i)
-  Define status.i
-  Define typ.i
-  Define off.i
-  Define start.i
-  Define count.i
-  Define entry.i
-  Define shift.i
-  Define logicalSectors.i
   exfat_partLba = 0
   exfat_partBlocks = $7FFFFFFF
-  If exfat_ReadBlock(0, @exfat_sector[0]) = 0
-    ProcedureReturn 0
-  EndIf
-  ; A raw exFAT volume is valid removable-media layout.
-  If PeekA(@exfat_sector[0] + 3) = 69 And PeekA(@exfat_sector[0] + 4) = 88 And PeekA(@exfat_sector[0] + 5) = 70 And PeekA(@exfat_sector[0] + 6) = 65 And PeekA(@exfat_sector[0] + 7) = 84 And PeekA(@exfat_sector[0] + 8) = 32 And PeekA(@exfat_sector[0] + 9) = 32 And PeekA(@exfat_sector[0] + 10) = 32
-    exfat_partLba = 0
-    shift = PeekA(@exfat_sector[0] + 108)
-    logicalSectors = exfat_U64(@exfat_sector[0], 72)
-    If shift < 9 Or shift > 12 Or logicalSectors <= 0 Or logicalSectors > $7FFFFFFFFFFFFFFF / (1 << (shift - 9))
+  If PartLocate(@exfat_ReadBlock, partition) = 0
+    Select part_error
+      Case #PART_E_READ : ProcedureReturn 0
+      Case #PART_E_NO_TABLE : ProcedureReturn exfat_Fail(#EXFAT_E_NO_MBR)
+      Case #PART_E_EMPTY : ProcedureReturn exfat_Fail(#EXFAT_E_NOT_EXFAT)
+    EndSelect
+    If part_type = #PART_TYPE_RAW_EXFAT
       ProcedureReturn exfat_Fail(#EXFAT_E_GEOMETRY)
     EndIf
-    exfat_partBlocks = logicalSectors * (1 << (shift - 9))
-    ProcedureReturn exfat_partBlocks > 0
-  EndIf
-  If PeekA(@exfat_sector[0] + 510) <> $55 Or PeekA(@exfat_sector[0] + 511) <> $AA
-    ProcedureReturn exfat_Fail(#EXFAT_E_NO_MBR)
-  EndIf
-  ; A protective MBR delegates the data-volume ordinal to GPT.
-  entry = 0
-  While entry < 4
-    If PeekA(@exfat_sector[0] + $1BE + entry * 16 + 4) = $EE
-      ProcedureReturn exfat_FindGptPartition(partition)
-    EndIf
-    entry = entry + 1
-  Wend
-  If partition < 1 Or partition > 4
     ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
   EndIf
-  off = $1BE + (partition - 1) * 16
-  status = PeekA(@exfat_sector[0] + off)
-  typ = PeekA(@exfat_sector[0] + off + 4)
-  If status <> 0 And status <> $80
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  If typ <> 7
+  If part_type = #PART_TYPE_RAW_FAT Or part_type = #PART_TYPE_RAW_LINUX Or part_type = #PART_TYPE_GPT_LINUX Or (part_type < $100 And part_type <> 7)
     ProcedureReturn exfat_Fail(#EXFAT_E_NOT_EXFAT)
   EndIf
-  start = exfat_U32(@exfat_sector[0], off + 8) & $FFFFFFFF
-  count = exfat_U32(@exfat_sector[0], off + 12) & $FFFFFFFF
-  If start <= 0 Or count <= 0
-    ProcedureReturn exfat_Fail(#EXFAT_E_PARTITION)
-  EndIf
-  exfat_partLba = start
-  exfat_partBlocks = count
+  exfat_partLba = part_lba
+  exfat_partBlocks = part_blocks
   ProcedureReturn 1
 EndProcedure
 
-; Read-only partition geometry probe for recovery before a volume is mounted.
-; Uses the configured reader and the existing checked GPT/MBR parser. It does
-; not mount a volume, write media, or expose mutable parser globals to callers.
 Procedure.i ExFatProbePartition(partition.i,*firstBlock,*blockCount)
   Define oldFirst.i,oldCount.i,rc.i
   If exfat_mountHandle<>0 Or exfat_mountRunning<>0 : exfat_Fail(#EXFAT_E_BUSY) : ProcedureReturn 0 : EndIf
@@ -1130,8 +944,6 @@ EndProcedure
 
 DataSection
   exfat_signature: Data.a 69,88,70,65,84,32,32,32
-  ; {EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}, byte order on disk.
-  exfat_gptBasicData: Data.a $A2,$A0,$D0,$EB,$E5,$B9,$33,$44,$87,$C0,$68,$B6,$B7,$26,$99,$C7
 EndDataSection
 
 Procedure.i exfat_StreamByte(first.i, flags.i, length.i, offset.i)
@@ -2269,6 +2081,7 @@ Global exfat_parentSecondaries.i
 Global exfat_parentNameLength.i
 Global exfat_parentAttr.i
 Global exfat_growFirst.i
+Global exfat_skipSlot.i = -1            ; the end mark in front of a set exfat_FindFreeRun placed, or -1
 Global exfat_growFlags.i
 
 Procedure.i exfat_StreamWriteFixed(first.i, flags.i, allocationLength.i, offset.i, *src, count.i)
@@ -2886,9 +2699,61 @@ Procedure.i exfat_UpdateEntrySet(parentFirst.i, parentFlags.i, parentLength.i, s
   ProcedureReturn exfat_WriteSector(primarySector, @exfat_sector[0])
 EndProcedure
 
+Declare.i exfat_FindFreeRun(first.i, flags.i, length.i, needed.i)
+Declare.i exfat_WriteNewSet(parentFirst.i, parentFlags.i, parentLength.i, setIndex.i, *name, nameLength.i, attr.i, first.i, streamFlags.i, validLength.i, dataLength.i, *primaryTemplate)
+Declare.i exfat_ClearSet(parentFirst.i, parentFlags.i, parentLength.i, setIndex.i, secondary.i)
+
+; A set another system laid across two sectors cannot be changed in one
+; write, and a cut between the two leaves a wrong checksum, which a disk check
+; answers by deleting the file. So the open file's set is written anew where
+; it fits, with what the file is now, and the old one is removed after that.
+; 1 done, 0 failed, -1 nothing to do or no place: the set is changed where it is.
+Procedure.i exfat_MoveSet()
+  Dim primary.a[32]
+  Define slot.i
+  Define needed.i
+  Define i.i
+  If (exfat_fileSetIndex + 1) % (exfat_bytesPerSector / 32) <> 0
+    ProcedureReturn -1
+  EndIf
+  needed = 2 + (exfat_fileNameLength + 14) / 15
+  If exfat_fileNameLength < 1 Or exfat_fileSecondaries <> needed - 1
+    ProcedureReturn -1
+  EndIf
+  slot = exfat_FindFreeRun(exfat_fileParent, exfat_fileParentFlags, exfat_fileParentLength, needed)
+  If slot < 0
+    exfat_error = #EXFAT_OK
+    ProcedureReturn -1
+  EndIf
+  If exfat_DirRead(exfat_fileParent, exfat_fileParentFlags, exfat_fileParentLength, exfat_fileSetIndex, @primary[0]) = 0
+    ProcedureReturn 0
+  EndIf
+  If exfat_ReadName(exfat_fileParent, exfat_fileParentFlags, exfat_fileParentLength, exfat_fileSetIndex, exfat_fileSecondaries, exfat_fileNameLength, @exfat_want[0]) = 0
+    ProcedureReturn 0
+  EndIf
+  exfat_Put16(@primary[0], 12, exfat_time)
+  exfat_Put16(@primary[0], 14, exfat_date)
+  exfat_Put16(@primary[0], 16, exfat_time)
+  exfat_Put16(@primary[0], 18, exfat_date)
+  PokeA(@primary[0] + 21, exfat_time10ms)
+  PokeA(@primary[0] + 23, exfat_utcOffset)
+  PokeA(@primary[0] + 24, exfat_utcOffset)
+  If exfat_WriteNewSet(exfat_fileParent, exfat_fileParentFlags, exfat_fileParentLength, slot, @exfat_want[0], exfat_fileNameLength, exfat_fileAttr, exfat_fileFirst, exfat_fileFlags, exfat_fileValid, exfat_fileLength, @primary[0]) = 0
+    ProcedureReturn 0
+  EndIf
+  i = exfat_fileSetIndex
+  exfat_fileSetIndex = slot
+  ProcedureReturn exfat_ClearSet(exfat_fileParent, exfat_fileParentFlags, exfat_fileParentLength, i, exfat_fileSecondaries)
+EndProcedure
+
 Procedure.i exfat_UpdateOpen()
+  Define moved.i
   If (exfat_fileAttr & #EXFAT_ATTR_DIRECTORY) = 0
     exfat_fileAttr = exfat_fileAttr | #EXFAT_ATTR_ARCHIVE
+  EndIf
+  moved = exfat_MoveSet()
+  If moved >= 0
+    ProcedureReturn moved
   EndIf
   ProcedureReturn exfat_UpdateEntrySet(exfat_fileParent, exfat_fileParentFlags, exfat_fileParentLength, exfat_fileSetIndex, exfat_fileSecondaries, exfat_fileFirst, exfat_fileFlags, exfat_fileValid, exfat_fileLength, exfat_fileAttr)
 EndProcedure
@@ -2963,6 +2828,94 @@ Procedure.i ExFatWrite(*src, count.i)
   EndIf
   exfat_error = #EXFAT_OK
   ProcedureReturn count
+EndProcedure
+
+; The open file's whole content anew, without a moment in which neither the
+; old nor the new content is there: the new one goes to clusters nobody uses
+; and to the medium, then the entry set switches over, then the old clusters
+; are given back. Where there is no room for both, the old content goes first,
+; but only when the new one is certain to fit then. See FatReplace.
+Procedure.i ExFatReplace(*src, count.i)
+  Define oldFirst.i
+  Define oldFlags.i
+  Define oldLength.i
+  Define oldValid.i
+  Define need.i
+  Define have.i
+  Define free.i
+  Define first.i
+  If exfat_mountHandle<>0 Or exfat_mountRunning<>0 : exfat_Fail(#EXFAT_E_BUSY) : ProcedureReturn 0 : EndIf
+  If exfat_open = 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_NO_FILE)
+  EndIf
+  If (exfat_fileAttr & #EXFAT_ATTR_READ_ONLY) <> 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_READ_ONLY)
+  EndIf
+  If count < 0 Or (*src = 0 And count > 0)
+    ProcedureReturn exfat_Fail(#EXFAT_E_LENGTH)
+  EndIf
+  If exfat_BeginMutation() = 0
+    ProcedureReturn 0
+  EndIf
+  need = (count + exfat_bytesPerCluster - 1) / exfat_bytesPerCluster
+  have = (exfat_fileLength + exfat_bytesPerCluster - 1) / exfat_bytesPerCluster
+  If need > 0 And have > 0
+    free = ExFatFreeClusters()
+    If free < 0
+      ProcedureReturn 0
+    EndIf
+    If free + have < need
+      ProcedureReturn exfat_Fail(#EXFAT_E_NO_SPACE)
+    EndIf
+  EndIf
+  If need = 0 Or have = 0 Or free < need
+    If ExFatTruncate(0) = 0
+      ProcedureReturn 0
+    EndIf
+    exfat_filePos = 0
+    If count = 0
+      ProcedureReturn 1
+    EndIf
+    ProcedureReturn Bool(ExFatWrite(*src, count) = count)
+  EndIf
+
+  oldFirst = exfat_fileFirst
+  oldFlags = exfat_fileFlags
+  oldLength = exfat_fileLength
+  oldValid = exfat_fileValid
+  If exfat_EnsureClusters(0, #EXFAT_STREAM_ALLOC_POSSIBLE, 0, count, 0) = 0
+    ProcedureReturn 0
+  EndIf
+  first = exfat_growFirst
+  If exfat_StreamWriteFixed(first, exfat_growFlags, need * exfat_bytesPerCluster, 0, *src, count) = 0 Or exfat_FlushMeta() = 0
+    exfat_ReleaseClaimed(first, need)
+    ProcedureReturn 0
+  EndIf
+  If *exfat_flusher <> 0
+    If exfat_flusher() = 0
+      exfat_ReleaseClaimed(first, need)
+      ProcedureReturn exfat_Fail(#EXFAT_E_FLUSH)
+    EndIf
+  EndIf
+  exfat_fileFirst = first
+  exfat_fileFlags = exfat_growFlags
+  exfat_fileLength = count
+  exfat_fileValid = count
+  exfat_filePos = count
+  If exfat_UpdateOpen() = 0
+    ; which of the two the entry names is not known: neither is given back
+    exfat_fileFirst = oldFirst
+    exfat_fileFlags = oldFlags
+    exfat_fileLength = oldLength
+    exfat_fileValid = oldValid
+    exfat_filePos = 0
+    ProcedureReturn 0
+  EndIf
+  If exfat_FreeAllocation(oldFirst, oldFlags, oldLength) = 0
+    ProcedureReturn 0
+  EndIf
+  exfat_error = #EXFAT_OK
+  ProcedureReturn 1
 EndProcedure
 
 Procedure.i ExFatTruncate(newLength.i)
@@ -3208,12 +3161,20 @@ Procedure.i exfat_FindFreeRun(first.i, flags.i, length.i, needed.i)
   index = 0
   run = 0
   start = 0
+  exfat_skipSlot = -1
   While index < entries
     If exfat_DirRead(first, flags, allocation, index, @exfat_aux[0]) = 0
       ProcedureReturn -1
     EndIf
     typ = PeekA(@exfat_aux[0])
-    If typ = 0 Or (typ & $80) = 0
+    If (typ = 0 Or (typ & $80) = 0) And run = 0 And (index + 1) % (exfat_bytesPerSector / 32) = 0
+      ; A set does not begin in the last slot of a sector: its file entry and
+      ; its stream entry change together, and only in one sector is that one
+      ; write. A slot left out here may not stay an end-of-directory mark.
+      If typ = 0
+        exfat_skipSlot = index
+      EndIf
+    ElseIf typ = 0 Or (typ & $80) = 0
       If run = 0
         start = index
       EndIf
@@ -3380,6 +3341,19 @@ Procedure.i exfat_WriteNewSet(parentFirst.i, parentFlags.i, parentLength.i, setI
   EndIf
   primarySector = exfat_entSector
   primaryOffset = exfat_entOffset
+  If exfat_skipSlot >= 0 And exfat_skipSlot < setIndex
+    If exfat_EntryLocation(parentFirst, parentFlags, exfat_skipSlot) = 0
+      ProcedureReturn 0
+    EndIf
+    If exfat_ReadSector(exfat_entSector, @exfat_sector[0]) = 0
+      ProcedureReturn 0
+    EndIf
+    PokeA(@exfat_sector[0] + exfat_entOffset, $05)
+    If exfat_WriteSector(exfat_entSector, @exfat_sector[0]) = 0
+      ProcedureReturn 0
+    EndIf
+  EndIf
+  exfat_skipSlot = -1
   If exfat_EntryLocation(parentFirst, parentFlags, setIndex + secondary) = 0
     ProcedureReturn 0
   EndIf
@@ -3445,6 +3419,32 @@ Procedure.i exfat_WriteNewSet(parentFirst.i, parentFlags.i, parentLength.i, setI
   ProcedureReturn exfat_WriteSector(primarySector, @exfat_sector[0])
 EndProcedure
 
+; Where a set of `needed` entries can go in the parent folder. The folder
+; grows for it, cluster by cluster: at 512 bytes a cluster holds 16 entries,
+; and a set has up to 19.
+Procedure.i exfat_PlaceForSet(needed.i)
+  Define slot.i
+  Define grown.i
+  grown = 0
+  While 1
+    slot = exfat_FindFreeRun(exfat_parentFirst, exfat_parentFlags, exfat_parentLength, needed)
+    If slot >= 0
+      ProcedureReturn slot
+    EndIf
+    If exfat_error <> #EXFAT_OK And exfat_error <> #EXFAT_E_NOT_FOUND
+      ProcedureReturn -1
+    EndIf
+    If grown > 0 And grown * exfat_bytesPerCluster >= needed * 32 + exfat_bytesPerCluster
+      exfat_Fail(#EXFAT_E_DIR_FULL)
+      ProcedureReturn -1
+    EndIf
+    If exfat_GrowParentDirectory() = 0
+      ProcedureReturn -1
+    EndIf
+    grown = grown + 1
+  Wend
+EndProcedure
+
 Procedure.i exfat_CreateCommon(*path, attr.i)
   Define slot.i
   Define first.i
@@ -3460,18 +3460,9 @@ Procedure.i exfat_CreateCommon(*path, attr.i)
     ProcedureReturn 0
   EndIf
   needed = 2 + (exfat_wantLength + 14) / 15
-  slot = exfat_FindFreeRun(exfat_parentFirst, exfat_parentFlags, exfat_parentLength, needed)
+  slot = exfat_PlaceForSet(needed)
   If slot < 0
-    If exfat_error <> #EXFAT_OK And exfat_error <> #EXFAT_E_NOT_FOUND
-      ProcedureReturn 0
-    EndIf
-    If exfat_GrowParentDirectory() = 0
-      ProcedureReturn 0
-    EndIf
-    slot = exfat_FindFreeRun(exfat_parentFirst, exfat_parentFlags, exfat_parentLength, needed)
-    If slot < 0
-      ProcedureReturn exfat_Fail(#EXFAT_E_DIR_FULL)
-    EndIf
+    ProcedureReturn 0
   EndIf
   If exfat_BeginMutation() = 0
     ProcedureReturn 0
@@ -3654,15 +3645,9 @@ Procedure.i ExFatRename(*oldPath, *newPath)
     ProcedureReturn 0
   EndIf
   needed = 2 + (exfat_wantLength + 14) / 15
-  slot = exfat_FindFreeRun(exfat_parentFirst, exfat_parentFlags, exfat_parentLength, needed)
+  slot = exfat_PlaceForSet(needed)
   If slot < 0
-    If exfat_GrowParentDirectory() = 0
-      ProcedureReturn 0
-    EndIf
-    slot = exfat_FindFreeRun(exfat_parentFirst, exfat_parentFlags, exfat_parentLength, needed)
-    If slot < 0
-      ProcedureReturn exfat_Fail(#EXFAT_E_DIR_FULL)
-    EndIf
+    ProcedureReturn 0
   EndIf
   If exfat_BeginMutation() = 0
     ProcedureReturn 0

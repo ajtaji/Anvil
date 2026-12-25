@@ -65,7 +65,7 @@ Procedure.i GateCrc32(offset.i, length.i)
   crc = $FFFFFFFF
   i = 0
   While i < length
-    crc = exfat_Crc32Update(crc, gateDisk[offset + i])
+    crc = part_Crc32(crc, gateDisk[offset + i])
     i = i + 1
   Wend
   ProcedureReturn (~crc) & $FFFFFFFF

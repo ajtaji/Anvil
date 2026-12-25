@@ -19,10 +19,11 @@ BootNetUp()                the radio
 After:
 
 ```text
+BootAliveBegin()           the green LED is on, and blinks from here to the prompt
+CacheEnable()              instruction and data caches, before anything is copied or drawn
 BootTimingBegin()          the retained record starts
 ScreenEarlyLogStart()      mirror on, transcript armed, live painting armed
 Banner()
-ScreenDsiEarlyCacheArm()
 ScreenUp()                 THE GLASS EXISTS HERE, on the defaults
 TouchBoot()
 ScreenServiceTick()        paint whatever the pre-screen lines queued
@@ -33,6 +34,28 @@ V3dConAutoStart()
 ScreenEarlyLogFinish()     transcript frozen, live painting off
 BootNetUp()                the radio
 ```
+
+## The first sign of life needs no screen
+
+`RaspberryPi4/Board/boot_alive.pi4` lights the board's green ACT LED in the
+monitor's first moments and blinks it up to eight times a second until the
+prompt. Nothing blinks it by itself: every toggle comes from a step of the boot,
+so an LED that stands still means a boot that stands still. At the prompt it
+stays on. Before that the LED belongs to the Pi's own firmware, which lights it
+while it reads the boot medium.
+
+## The caches come on first
+
+Until 2026-12-24 the data cache came on behind the panel's first surface, and
+on an HDMI display with the GPU console, later still. Everything before that -
+the banner, the TrueType font, the first fill of the drawing surface - ran with
+every byte a trip to DRAM. `Main` now calls `CacheEnable` right after the
+counter and the memory map are known. It needs nothing from the display: the DSI
+surfaces have fixed addresses that `CacheMapNc` always maps Non-Cacheable, and
+a frame buffer the firmware hands out later is mapped by `CacheDisplayMoved`,
+which follows every `DisplayInit` (`tools/cache_coherence_policy_check.py`
+holds it there). A `screen on` typed later does not touch the caches, so an
+explicit `cache off` stays off.
 
 ## The argument the old order made, and why it no longer holds
 

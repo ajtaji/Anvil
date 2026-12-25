@@ -1,0 +1,305 @@
+; The file systems of Anvil against volumes and operations a computer made up. tools/fs_fuzz.py writes the jobs to
+; #FZ_JOBS, reads what happened from #FZ_OUT, and judges it with the file system checkers and drivers of Linux.
+;
+; The disk is sparse: 4 KB pages found by a hash, so it can be as large as a job wants it. A page nobody wrote reads as
+; zeros, or from `noise` on as noise, which is what free space of a used disk holds. Every write is recorded.
+; pmf:target pi4
+EnableFloatingPoint
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
+#ANVIL_LINUX_FS = 1
+XIncludeFile "RaspberryPi4/Lib/fat.pi4"
+
+#FZ_TABLES = $5A000000
+#FZ_BUFFER = $5C000000                  ; one file's worth of bytes, 64 MB
+#FZ_JOBS   = $60000000
+#FZ_OUT    = $80000000
+#FZ_OUT_END = $BF000000
+#FZ_WHERE  = $091FFC00                  ; job, operation, ticks, the last read, reads and writes so far: behind the monitor's boot record, which a reset leaves alone
+#FZ_POOL   = $C0000000
+#FZ_POOL_END = $F7000000
+#FZ_HASH   = $F8000000                  ; key + 1 and page, 16 bytes each
+#FZ_SLOTS  = 1 << 18
+#FZ_JOB_MAGIC = $31424F4A5A465341
+#FZ_OUT_MAGIC = $3154554F5A465341
+
+Global fzPool.i, fzOut.i, fzSectors.i, fzNoise.i, fzOp.i, fzFail.i
+Global fzReads.i, fzReadSectors.i, fzWrites.i, fzWriteSectors.i, fzBroken.i
+Global fzSeed.i, fzBytes.i                               ; what the operation writes: bytes of this seed, from the buffer
+Global fzStart.i                             ; an operation of more than four seconds hangs: its reads fail then
+Global Dim fzCrc.i[256]
+
+; Whole words; the caches are on, so a place need not be aligned.
+Procedure fzCopy(*from, *to, bytes.i)
+  Define e.i
+  e = *from + bytes
+  While *from < e : PokeI(*to, PeekI(*from)) : *from = *from + 8 : *to = *to + 8 : Wend
+EndProcedure
+
+Procedure fzSay(kind.i, a.i, b.i, c.i)
+  If fzOut + 64 > #FZ_OUT_END : fzBroken = 1 : ProcedureReturn : EndIf
+  PokeI(fzOut, kind) : PokeI(fzOut + 8, a) : PokeI(fzOut + 16, b) : PokeI(fzOut + 24, c) : fzOut = fzOut + 32
+EndProcedure
+
+; The page of 8 sectors, 0 when nobody wrote it and make is 0.
+Procedure.i fzPage(page.i, make.i)
+  Define slot.i, p.i, at.i, i.i, w.i
+  slot = ((page * 2654435761) >> 12) & (#FZ_SLOTS - 1)
+  Repeat
+    at = #FZ_HASH + slot * 16 : p = PeekI(at)
+    If p = page + 1 : ProcedureReturn PeekI(at + 8) : EndIf
+    If p = 0 : Break : EndIf
+    slot = (slot + 1) & (#FZ_SLOTS - 1)
+  ForEver
+  If make = 0 : ProcedureReturn 0 : EndIf
+  If fzPool + 4096 > #FZ_POOL_END : fzBroken = 2 : ProcedureReturn 0 : EndIf
+  p = fzPool : fzPool = fzPool + 4096
+  PokeI(at, page + 1) : PokeI(at + 8, p)
+  For i = 0 To 7
+    w = 0 : If page * 8 + i >= fzNoise : w = $A5C3E1F00F1E3C5A : EndIf
+    For at = p + i * 512 To p + i * 512 + 504 Step 8 : PokeI(at, w) : Next
+  Next
+  ProcedureReturn p
+EndProcedure
+
+Procedure.i fzReadBlocks(lba.i, count.i, *buf)
+  Define p.i, k.i, w.i, i.i
+  fzReads = fzReads + 1 : fzReadSectors = fzReadSectors + count
+  If lba < 0 Or count < 1 Or lba + count > fzSectors : fzSay(4, fzOp, lba, count) : ProcedureReturn 0 : EndIf
+  PokeI(#FZ_WHERE + 24, lba) : PokeI(#FZ_WHERE + 32, fzReads) : PokeI(#FZ_WHERE + 40, fzWrites) : MmuCleanRange(#FZ_WHERE, 64)
+  If Ticks() - fzStart > 4 * TickHz() : fzBroken = 4 : ProcedureReturn 0 : EndIf
+  While count > 0
+    k = 8 - (lba & 7) : If k > count : k = count : EndIf
+    p = fzPage(lba >> 3, 0)
+    If p
+      fzCopy(p + (lba & 7) * 512, *buf, k * 512)
+    Else
+      For i = 0 To k - 1
+        w = 0 : If lba + i >= fzNoise : w = $A5C3E1F00F1E3C5A : EndIf
+        For p = *buf + i * 512 To *buf + i * 512 + 504 Step 8 : PokeI(p, w) : Next
+      Next
+    EndIf
+    lba = lba + k : count = count - k : *buf = *buf + k * 512
+  Wend
+  ProcedureReturn 1
+EndProcedure
+
+; What differs from the sector as it was: a bit for each word, then these words. All of them where only noise was.
+Procedure fzChanged(lba.i, *new)
+  Define p.i, k.i, mask.i, at.i, all.i
+  If fzOut + 520 > #FZ_OUT_END : fzBroken = 1 : ProcedureReturn : EndIf
+  p = fzPage(lba >> 3, 0) : all = 1 : mask = 0 : at = fzOut + 8
+  If p : p = p + (lba & 7) * 512 : all = Bool(PeekI(p) = $A5C3E1F00F1E3C5A And PeekI(p + 504) = $A5C3E1F00F1E3C5A) : EndIf
+  For k = 0 To 63
+    If all = 0 : If PeekI(p + k * 8) = PeekI(*new + k * 8) : Continue : EndIf : EndIf
+    mask = mask | (1 << k) : PokeI(at, PeekI(*new + k * 8)) : at = at + 8
+  Next
+  PokeI(fzOut, mask) : fzOut = at
+EndProcedure
+
+Procedure.i fzWriteBlocks(lba.i, count.i, *buf)
+  Define p.i, k.i
+  fzWrites = fzWrites + 1 : fzWriteSectors = fzWriteSectors + count
+  If lba < 0 Or count < 1 Or lba + count > fzSectors : fzSay(4, fzOp, lba, -count) : ProcedureReturn 0 : EndIf
+  If fzFail > 0
+    fzFail = fzFail - 1
+    If fzFail = 0 : fzSay(5, fzOp, lba, count) : ProcedureReturn 0 : EndIf
+  EndIf
+  If *buf >= #FZ_BUFFER And *buf + count * 512 <= #FZ_BUFFER + fzBytes
+    fzSay(6, fzOp, lba, count) : fzSay(fzSeed, *buf - #FZ_BUFFER, 0, 0)
+  Else
+    k = *buf : While k < *buf + count * 512 And PeekI(k) = 0 : k = k + 8 : Wend
+    If k = *buf + count * 512
+      fzSay(10, fzOp, lba, count)                       ; nothing but zeros
+    Else
+      fzSay(2, fzOp, lba, count)
+      For k = 0 To count - 1 : fzChanged(lba + k, *buf + k * 512) : Next
+    EndIf
+  EndIf
+  If fzBroken : ProcedureReturn 0 : EndIf
+  While count > 0
+    k = 8 - (lba & 7) : If k > count : k = count : EndIf
+    p = fzPage(lba >> 3, 1) : If p = 0 : ProcedureReturn 0 : EndIf
+    fzCopy(*buf, p + (lba & 7) * 512, k * 512)
+    lba = lba + k : count = count - k : *buf = *buf + k * 512
+  Wend
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i fzFlush()
+  fzSay(3, fzOp, 0, 0)
+  ProcedureReturn 1
+EndProcedure
+
+; The bytes of a seed: word k is seed * A + k * B.
+Procedure fzFill(*at, bytes.i, seed.i, word.i)
+  Define w.i, e.i
+  w = seed * $1E3779B97F4A7C15 + word * $42B2AE3D27D4EB4F : e = *at + bytes
+  While *at < e : PokeI(*at, w) : w = w + $42B2AE3D27D4EB4F : *at = *at + 8 : Wend
+EndProcedure
+
+; The bytes handed to a driver are the caller's: they are still what they were.
+Procedure.i fzSame(*at, bytes.i, seed.i)
+  Define w.i, e.i
+  w = seed * $1E3779B97F4A7C15 : e = *at + (bytes & ~7)
+  While *at < e : If PeekI(*at) <> w : ProcedureReturn 0 : EndIf : w = w + $42B2AE3D27D4EB4F : *at = *at + 8 : Wend
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i fzCrc32(*at, bytes.i)
+  Define c.i, e.i
+  c = $FFFFFFFF : e = *at + bytes
+  While *at < e : c = fzCrc[(c ! PeekA(*at)) & 255] ! (c >> 8) : *at = *at + 1 : Wend
+  ProcedureReturn c ! $FFFFFFFF
+EndProcedure
+
+; One result: what was returned, the error by layer and number, two numbers more, and `extra` bytes that follow.
+Procedure fzResult(rc.i, x.i, y.i, extra.i, ticks.i)
+  fzSay(1, fzOp, rc, FsErrorKind() * 1000 + FsLastError())
+  fzSay(x, y, extra, ticks) : fzSay(fzReads, fzReadSectors, fzWrites, fzWriteSectors)
+EndProcedure
+
+Procedure.i fzList(*path)
+  Define start.i, r.i, n.i, at.i, rc.i
+  ; the names go to the buffer first: the results are written behind them
+  at = #FZ_BUFFER : rc = 0
+  If FsDirOpen(*path) = 0 : ProcedureReturn -1 : EndIf
+  Repeat
+    r = FsDirNext()
+    If r <= 0 : Break : EndIf
+    PokeI(at, FsDirIsDir()) : PokeI(at + 8, FsDirSize())
+    n = FsDirNameUtf8(at + 24, 1100) : PokeI(at + 16, n) : If n < 0 : n = 0 : EndIf
+    at = at + 24 + (n + 8) / 8 * 8 : rc = rc + 1
+  ForEver
+  If r < 0 : ProcedureReturn -2 : EndIf
+  PokeI(at, -1) : ProcedureReturn rc
+EndProcedure
+
+Procedure.i fzListBytes(entries.i)
+  Define at.i, n.i
+  at = #FZ_BUFFER
+  While entries > 0 : n = PeekI(at + 16) : If n < 0 : n = 0 : EndIf : at = at + 24 + (n + 8) / 8 * 8 : entries = entries - 1 : Wend
+  ProcedureReturn at - #FZ_BUFFER
+EndProcedure
+
+; Feeds the watchdog and says in memory where this is, for whoever looks after it ran out.
+Procedure fzStep(job.i, op.i)
+  SafetyWatchdogPet() : fzStart = Ticks()
+  PokeI(#FZ_WHERE, job) : PokeI(#FZ_WHERE + 8, op) : PokeI(#FZ_WHERE + 16, Ticks()) : MmuCleanRange(#FZ_WHERE, 64)
+EndProcedure
+
+Procedure.i fzRun(*o)
+  Define code.i, a.i, b.i, seed.i, p1.i, p2.i, rc.i, x.i, y.i, extra.i, t.i, k.i
+  code = PeekI(*o) : a = PeekI(*o + 8) : b = PeekI(*o + 16) : seed = PeekI(*o + 24)
+  p1 = *o + 64 : p2 = p1 + (PeekI(*o + 32) + 8) / 8 * 8
+  fzReads = 0 : fzReadSectors = 0 : fzWrites = 0 : fzWriteSectors = 0 : x = 0 : y = 0 : extra = 0
+  fzBytes = 0 : fzSeed = seed
+  If (code = 2 Or code = 12 Or code = 15) And b > 0 : fzFill(#FZ_BUFFER, b, seed, 0) : fzBytes = b : EndIf
+  t = Ticks()
+  Select code
+    Case 1 : rc = FsCreate(p1) : If rc : x = FsSize() : FsClose() : EndIf
+    Case 2                                              ; b bytes of a seed at a
+      rc = FsOpen(p1)
+      If rc
+        rc = FsSeek(a) : If rc : rc = FsWrite(#FZ_BUFFER, b) : Else : rc = -7 : EndIf
+        k = FsErrorKind() * 1000 + FsLastError() : x = FsSize() : FsClose() : y = k
+      EndIf
+    Case 3 : rc = FsOpen(p1) : If rc : rc = FsTruncate(a) : y = FsErrorKind() * 1000 + FsLastError() : x = FsSize() : FsClose() : EndIf
+    Case 4                                              ; read b bytes at a
+      rc = FsOpen(p1)
+      If rc
+        rc = FsSeek(a) : If rc : rc = FsRead(#FZ_BUFFER, b) : Else : rc = -7 : EndIf
+        x = FsSize() : FsClose() : t = Ticks() - t : If rc > 0 : y = fzCrc32(#FZ_BUFFER, rc) : EndIf : t = Ticks() - t
+      EndIf
+    Case 5 : rc = FsRemove(p1)
+    Case 6 : rc = FsRmdir(p1)
+    Case 7 : rc = FsMkdir(p1)
+    Case 8 : rc = FsRename(p1, p2)
+    Case 9 : rc = fzList(p1) : If rc >= 0 : extra = fzListBytes(rc) : EndIf
+    Case 10 : rc = FsFlush()
+    Case 11 : rc = FsUnmount() : x = FsErrorKind() * 1000 + FsLastError() : If rc : rc = FsSelectPartition(a) : EndIf : y = FsType()
+    Case 12                                             ; the whole content anew
+      rc = FsOpen(p1) : If rc = 0 And FsErrorIsNotFound() : rc = FsCreate(p1) : EndIf
+      If rc : rc = FsOverwrite(#FZ_BUFFER, b) : y = FsErrorKind() * 1000 + FsLastError() : x = FsSize() : FsClose() : Else : rc = -7 : EndIf
+    Case 13 : FsSetTimestamp(a, b, seed, 3600, 1) : rc = 1
+    Case 14 : fzFail = a : rc = 1                       ; the a-th write from here fails
+    Case 15                                             ; the same as 2 in pieces of a bytes, at the end of the file
+      rc = FsOpen(p1)
+      If rc
+        rc = FsSeek(FsSize()) : k = 0
+        While rc > 0 And k < b
+          y = b - k : If y > a : y = a : EndIf
+          rc = FsWrite(#FZ_BUFFER + k, y) : If rc <> y : rc = -8 : Else : k = k + y : EndIf
+        Wend
+        y = FsErrorKind() * 1000 + FsLastError() : x = FsSize() : FsClose() : If rc > 0 : rc = k : EndIf
+      EndIf
+  EndSelect
+  t = Ticks() - t
+  If fzBytes : If fzSame(#FZ_BUFFER, b, seed) = 0 : fzSay(7, fzOp, 0, 0) : EndIf : EndIf
+  fzBytes = 0
+  fzResult(rc, x, y, extra, t)
+  If extra
+    If fzOut + extra > #FZ_OUT_END : fzBroken = 1 : ProcedureReturn 0 : EndIf
+    fzCopy(#FZ_BUFFER, fzOut, extra) : fzOut = fzOut + extra
+  EndIf
+  ProcedureReturn p2 + (PeekI(*o + 40) + 8) / 8 * 8
+EndProcedure
+
+; A job: its length, sectors, noise from here on, partition, pieces, operations; the pieces; the operations.
+Procedure.i fzJob(number.i, *j)
+  Define pieces.i, ops.i, partition.i, i.i, at.i, lba.i, count.i, kind.i, p.i, s.i, k.i
+  *j = *j + 8 : fzBroken = 0
+  fzSectors = PeekI(*j) : fzNoise = PeekI(*j + 8) : partition = PeekI(*j + 16) : pieces = PeekI(*j + 24) : ops = PeekI(*j + 32) : at = *j + 40
+  For i = #FZ_HASH To #FZ_HASH + #FZ_SLOTS * 16 - 8 Step 8 : PokeI(i, 0) : Next
+  fzPool = #FZ_POOL : fzFail = 0
+  fzStep(number, -2)
+  For i = 0 To pieces - 1                               ; first sector, sectors, kind: 0 bytes, -1 zeros, else of a seed from a sector on
+    lba = PeekI(at) : count = PeekI(at + 8) : kind = PeekI(at + 16) : s = PeekI(at + 24) : at = at + 32
+    While count > 0
+      p = fzPage(lba >> 3, 1) : If p = 0 : ProcedureReturn 0 : EndIf
+      p = p + (lba & 7) * 512
+      If kind = 0
+        fzCopy(at, p, 512) : at = at + 512
+      ElseIf kind < 0
+        For k = p To p + 504 Step 8 : PokeI(k, 0) : Next
+      Else
+        fzFill(p, 512, s, (kind - 1) * 64) : kind = kind + 1
+      EndIf
+      lba = lba + 1 : count = count - 1
+    Wend
+  Next
+  fzOp = -1 : fzReads = 0 : fzReadSectors = 0 : fzWrites = 0 : fzWriteSectors = 0
+  fzSay(8, number, ops, pieces) : fzStep(number, -1)
+  FsSetRangeReader(@fzReadBlocks) : FsSetRangeWriter(@fzWriteBlocks) : FsSetBlockFlusher(@fzFlush)
+  s = Ticks() : i = FsSelectPartition(partition) : s = Ticks() - s
+  fzResult(i, FsType(), FsBytesPerCluster(), 0, s)
+  For i = 0 To ops - 1
+    fzOp = i : fzStep(number, i) : at = fzRun(at) : If fzBroken : Break : EndIf
+  Next
+  fzOp = ops : fzReads = 0 : fzReadSectors = 0 : fzWrites = 0 : fzWriteSectors = 0 : fzFail = 0
+  fzResult(FsUnmount(), 0, 0, 0, 0)
+  fzSay(9, number, fzPool - #FZ_POOL, fzBroken)
+  ProcedureReturn at
+EndProcedure
+
+Procedure.i Main(services.i)
+  Define i.i, k.i, c.i, at.i, n.i, skip.i, bad.i
+  If PeekI(#FZ_JOBS) <> #FZ_JOB_MAGIC : ProcedureReturn 1 : EndIf
+  SafetyWatchdogStart(15)                               ; without this the pets do nothing
+  If MmuBuildTables(#FZ_TABLES) <> 0 : ProcedureReturn 2 : EndIf
+  MmuEnableCached()
+  For i = 0 To 255
+    c = i : For k = 0 To 7 : If c & 1 : c = (c >> 1) ! $EDB88320 : Else : c = c >> 1 : EndIf : Next
+    fzCrc[i] = c
+  Next
+  n = PeekI(#FZ_JOBS + 8) : skip = n >> 8 : n = n & 255 : at = #FZ_JOBS + 16 : fzOut = #FZ_OUT + 64 : fzBroken = 0
+  For i = 0 To n - 1
+    If (skip >> i) & 1 = 0 : fzJob(i, at) : If fzBroken : bad = fzBroken : EndIf : If fzBroken = 1 : Break : EndIf : EndIf
+    at = at + PeekI(at)
+  Next
+  PokeI(#FZ_OUT, #FZ_OUT_MAGIC) : PokeI(#FZ_OUT + 8, i) : PokeI(#FZ_OUT + 16, fzOut - #FZ_OUT) : PokeI(#FZ_OUT + 24, bad) : PokeI(#FZ_OUT + 32, TickHz())
+  MmuDisableCachedFlushed()
+  If i <> n Or bad : ProcedureReturn 3 : EndIf
+  ProcedureReturn 0
+EndProcedure

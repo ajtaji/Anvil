@@ -208,6 +208,15 @@ adapter's ground into the laptop. If you power a panel, give it its own
 
 @SECTION First boot: what you will see
 
+The first sign needs no screen. The Pi's own firmware flickers the green LED
+while it reads the boot volume, and from the monitor's first moment until the
+prompt Anvil blinks it. It is blinked by the steps of the boot and by nothing
+else, so a green LED that stands still before there is a prompt means a boot
+that stands still. At the prompt it stays on. The panel or the HDMI display shows
+the anvil about a second after the monitor starts, and from there on the lines
+below appear as they happen. `screen timing` at the prompt says what every step
+took, and names the ones that took longer than a quarter second.
+
 The lines below are from a recorded board session of 2026-09-05. The
 network name and the board's hardware address are replaced with
 placeholders; nothing else is changed.

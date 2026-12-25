@@ -19,6 +19,7 @@ XIncludeFile "Anvil/Graphics/truetype_renderer.pbi"
 #CRC_POLY = $EDB88320
 XIncludeFile "Anvil/Core/crc.pbi"
 XIncludeFile "Anvil/Core/wallclock.pbi"
+#ANVIL_LINUX_FS = 1             ; ext2, ext3 and ext4 volumes can be read
 XIncludeFile "Anvil/Storage/fat32.pbi"
 XIncludeFile "Anvil/Storage/exfat.pbi"
 XIncludeFile "Anvil/Storage/filesystem.pbi"

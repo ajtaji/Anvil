@@ -64,8 +64,11 @@ GETTING CODE IN
                   bytes, a <DIR> marker for a subdirectory, and a
                   summary line. With no path it lists the root of
                   partition 1; ls 2:/ lists partition 2, and
-                  ls 2:/folder a folder on it. FAT32 and exFAT
-                  partitions list any folder by long name.
+                  ls 2:/folder a folder on it. FAT, exFAT and
+                  AnvilFS partitions are read and written; on a
+                  board that knows Linux volumes, ext2, ext3 and
+                  ext4 are read, never written, and names there
+                  tell capitals from small letters.
                   Any keystroke stops a long listing, which then says so.
   save <name> <address> [length]
                   write that many bytes out of memory onto the boot

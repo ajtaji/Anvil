@@ -152,7 +152,6 @@ VL805_COLD_FIRMWARE.md    The cold PCIe path and the endpoint.
 EARLY_DISPLAY_BOOT.md      Where display comes up in the boot order.
 EARLY_V3D_BOOT.md          When the V3D console is activated.
 DSI_CACHE_MAP.md           What CacheEnable maps for the panel.
-DSI_EARLY_CACHE.md         Arming exactly the next ScreenUp.
 SCREEN_DSI_READOPTION.md   Changing drawing geometry without changing
                            ownership.
 BANNER_STATUS_ROW.md       The identity row, and the seam argument about

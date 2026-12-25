@@ -165,13 +165,16 @@
 ; value as the direct call.
 ;
 ; ======================================================================
-; FAT32 ONLY. FAT12 AND FAT16 ARE REFUSED BY NAME.
+; FAT12, FAT16 AND FAT32
 ; ======================================================================
-; A Pi boot partition is FAT32, so FAT32 is what this implements. The
-; other two are not half-implemented and not silently mis-read: the type
-; is DETERMINED, then FAT12 and FAT16 stop with #FAT_ERR_FAT12 and
-; #FAT_ERR_FAT16, and FatType() still reports 12 or 16 so the caller can
-; say what it found rather than "mount failed".
+; FAT32 is what this file was written for, and its name says so. FAT16 and
+; FAT12 - small cards and sticks, floppy images, the drives that boards
+; pretend to be - are read and written by the same code since 2026-12-24.
+; They differ in three things and nowhere else: a table entry has 16 or 12
+; bits (fat_NextCluster, fat_SetEntry), the root folder is a fixed run of
+; sectors instead of a chain (fat_ClusterLba), and there is no FSInfo
+; sector, so free clusters are counted when somebody has to know. FatType()
+; says which of the three is mounted.
 ;
 ; HOW THE TYPE IS DETERMINED, and this is the one part of FAT that is
 ; most often got wrong: BY CLUSTER COUNT, NEVER BY THE TYPE STRING.
@@ -754,8 +757,7 @@
 ;     stick's DID match, first time, MBR partition at a non-zero LBA and
 ;     all, which is one real volume rather than none but is still one.
 ;   * anything about media with 4096-byte physical sectors, about a
-;     partition beyond 2 TB (an MBR cannot express one; GPT is refused
-;     by name), or about a volume whose FAT is mirrored with the active
+;     volume beyond 2 TB (its own sector count cannot express one), or about a volume whose FAT is mirrored with the active
 ;     copy not being the first
 ;   * timing. This file has no timeouts of its own because it has no
 ;     hardware waits of its own: every wait belongs to the reader, and
@@ -883,12 +885,9 @@
 ; ======================================================================
 ; DELIBERATELY LEFT OUT - the full list, so nobody assumes
 ; ======================================================================
-;  * FAT12 and FAT16, refused by name.
 ;  * exFAT, which is a different filesystem that happens to share a
 ;    prefix. Its boot sector has no BPB in this shape, so it fails at
 ;    #FAT_ERR_SECSIZE or #FAT_ERR_SPC rather than being mis-read.
-;  * GPT. A protective MBR (type $EE) is refused with its own code
-;    rather than being read as a 2 TB FAT partition.
 ;  * MULTI-BLOCK READS. One 512-byte block per reader call, because that
 ;    is the only shape emmc.pi4 offers. A reader that could do more
 ;    would need a wider contract, and the contract is the API.
@@ -1008,6 +1007,8 @@
 ; ======================================================================
 
 EnableExplicit
+
+XIncludeFile "Anvil/Storage/partition.pbi"
 
 ; ----------------------------------------------------------------------
 ; Geometry. Bare literals - a constant initialiser here cannot contain
@@ -1252,8 +1253,7 @@ EnableExplicit
 #FAT_ERR_PART_STATUS  =  5  ; the entry's status byte is neither $00 nor
                             ; $80, so this is not a partition table
 #FAT_ERR_PART_EMPTY   =  6  ; that slot's type byte is $00
-#FAT_ERR_PART_GPT     =  7  ; type $EE - this is a GPT disk and its
-                            ; partitions are not in the MBR
+#FAT_ERR_PART_GPT     =  7  ; the GPT's checksums or limits are wrong
 #FAT_ERR_PART_TYPE    =  8  ; the type byte is not a FAT32 type
 #FAT_ERR_PART_GEOM    =  9  ; start LBA 0, or a sector count of 0
 #FAT_ERR_NO_BOOTSEC   = 10  ; the volume's first sector has no $55 $AA
@@ -1269,8 +1269,9 @@ EnableExplicit
 #FAT_ERR_GEOMETRY     = 17  ; the metadata regions do not fit inside the
                             ; volume, or the volume does not fit inside
                             ; the partition
-#FAT_ERR_FAT12        = 18  ; it is FAT12. Not implemented, refused
-#FAT_ERR_FAT16        = 19  ; it is FAT16. Not implemented, refused
+#FAT_ERR_NO_ROOT      = 63  ; FAT12 or FAT16 by its size, but its root folder has no entries
+#FAT_ERR_FAT12        = 18  ; retired: FAT12 is read and written since 2026-12-24
+#FAT_ERR_FAT16        = 19  ; retired: so is FAT16
 #FAT_ERR_ROOTENT      = 20  ; BPB_RootEntCnt is nonzero on a volume that
                             ; computes as FAT32 - the BPB contradicts
                             ; itself
@@ -1338,6 +1339,7 @@ Global fat_rsvdSecs.i     = 0
 Global fat_numFats.i      = 0
 Global fat_fatSecs.i      = 0
 Global fat_totSecs.i      = 0
+Global fat_rootSecs.i     = 0   ; FAT12 and FAT16: the root folder's sectors
 Global fat_rootClus.i     = 0
 Global fat_clusterCount.i = 0  ; CountofClusters - and the chain bound
 Global fat_activeFat.i    = 0
@@ -1499,6 +1501,7 @@ Global Dim fat_tmp.a[#FAT_LFN_MAX + 1]
 
 ; Allocation made by the write in progress, for rollback (forum 900).
 Global fat_wTrack.i
+Global fat_settle.i                     ; 1 while FatReplace writes: see fat_WriteBody
 Global fat_wNewClus.i
 Global fat_wNewPrev.i
 
@@ -1731,7 +1734,34 @@ Procedure.i fat_ClusterValid(cl.i)
   ProcedureReturn 1
 EndProcedure
 
+; ----------------------------------------------------------------------
+;  THE ROOT FOLDER OF FAT12 AND FAT16 is not a cluster chain. It is a run
+;  of sectors between the last FAT and cluster 2, as long as the BPB says,
+;  and it never grows. Everything here that walks a folder asks for a
+;  cluster, so this root answers to a number no chain can hold, 1:
+;  fat_ClusterLba and fat_FolderSecs know it, fat_ClusterValid does not,
+;  so a FAT entry that says 1 is as broken as it always was.
+; ----------------------------------------------------------------------
+#FAT_ROOT_FIXED = 1
+
+Procedure.i fat_FolderValid(cl.i)
+  If cl = #FAT_ROOT_FIXED And fat_rootClus = #FAT_ROOT_FIXED
+    ProcedureReturn 1
+  EndIf
+  ProcedureReturn fat_ClusterValid(cl)
+EndProcedure
+
+Procedure.i fat_FolderSecs(cl.i)
+  If cl = #FAT_ROOT_FIXED
+    ProcedureReturn fat_rootSecs
+  EndIf
+  ProcedureReturn fat_secPerClus
+EndProcedure
+
 Procedure.i fat_ClusterLba(cl.i)
+  If cl = #FAT_ROOT_FIXED
+    ProcedureReturn fat_dataLba - fat_rootSecs
+  EndIf
   ProcedureReturn (fat_dataLba + ((cl - 2) * fat_secPerClus))
 EndProcedure
 
@@ -1746,7 +1776,7 @@ EndProcedure
 ;  of four, so a 32-bit load WOULD be aligned here - and it is still
 ;  read byte-wise, because the rule "on-disk data is assembled from
 ;  bytes" is worth more than the instruction it saves, and because the
-;  moment somebody adds FAT16 support the assumption stops holding.
+;  FAT12 and FAT16 entries below are read a byte at a time as well.
 ;
 ;  THE TOP FOUR BITS ARE RESERVED. [FATGEN] says a FAT32 entry is 28
 ;  bits and the high nibble must be masked off when reading. Skip the
@@ -1754,21 +1784,60 @@ EndProcedure
 ;  that are enormous, fail the range check, and look like corruption.
 ; ======================================================================
 
+; One byte of the active FAT, or -1. A FAT12 entry is 12 bits and may lie in
+; two sectors, so its two bytes are asked for one by one.
+Procedure.i fat_FatByte(byteOff.i)
+  If byteOff / #FAT_SECTOR_SIZE >= fat_fatSecs
+    fat_Fail(#FAT_ERR_RESERVED_CLUS)
+    ProcedureReturn -1
+  EndIf
+  If fat_ReadFatSec(fat_fatLba + byteOff / #FAT_SECTOR_SIZE) = 0
+    ProcedureReturn -1
+  EndIf
+  ProcedureReturn fat_fatBuf[byteOff % #FAT_SECTOR_SIZE]
+EndProcedure
+
 Procedure.i fat_NextCluster(cl.i)
   Define byteOff.i
-  Define secOff.i
-  Define inSec.i
   Define v.i
-
-  byteOff = cl * 4
-  secOff  = byteOff / #FAT_SECTOR_SIZE
-  inSec   = byteOff % #FAT_SECTOR_SIZE
-
-  If fat_ReadFatSec(fat_fatLba + secOff) = 0
+  Define hi.i
+  If fat_type = 32
+    byteOff = cl * 4
+    If fat_ReadFatSec(fat_fatLba + byteOff / #FAT_SECTOR_SIZE) = 0
+      ProcedureReturn 0
+    EndIf
+    v = fat_U32(@fat_fatBuf[0], byteOff % #FAT_SECTOR_SIZE) & #FAT_ENTRY_MASK
+    ProcedureReturn v
+  EndIf
+  If cl = #FAT_ROOT_FIXED
+    ProcedureReturn #FAT_CLUS_EOC_W
+  EndIf
+  byteOff = cl * 2
+  If fat_type = 12
+    byteOff = cl + cl / 2
+  EndIf
+  v = fat_FatByte(byteOff)
+  If v < 0
     ProcedureReturn 0
   EndIf
-
-  v = fat_U32(@fat_fatBuf[0], inSec) & #FAT_ENTRY_MASK
+  hi = fat_FatByte(byteOff + 1)
+  If hi < 0
+    ProcedureReturn 0
+  EndIf
+  v = v | (hi << 8)
+  ; The marks at the top of the range - defective, end of chain - are the
+  ; same marks with fewer bits. They come back as the FAT32 ones.
+  If fat_type = 12
+    If (cl & 1) <> 0
+      v = v >> 4
+    EndIf
+    v = v & $FFF
+    If v >= $FF7
+      v = v | $0FFFF000
+    EndIf
+  ElseIf v >= $FFF7
+    v = v | $0FFF0000
+  EndIf
   ProcedureReturn v
 EndProcedure
 
@@ -1872,6 +1941,9 @@ Procedure.i fat_LbaWritable(lba.i)
   EndIf
   If lba >= fat_dataLba And lba < fat_dataEnd
     ProcedureReturn 1
+  EndIf
+  If fat_rootClus = #FAT_ROOT_FIXED And lba >= fat_dataLba - fat_rootSecs And lba < fat_dataLba
+    ProcedureReturn 1                  ; the fixed root folder
   EndIf
   ProcedureReturn 0
 EndProcedure
@@ -2045,6 +2117,37 @@ Procedure.i fat_SetEntry(cl.i, val.i)
 
   If cl < 2 Or cl > (fat_clusterCount + 1)
     ProcedureReturn fat_Fail(#FAT_ERR_RESERVED_CLUS)
+  EndIf
+
+  If fat_type <> 32
+    byteOff = cl * 2
+    nv = val & $FFFF
+    If fat_type = 12
+      byteOff = cl + cl / 2
+      old = fat_FatByte(byteOff)
+      i = fat_FatByte(byteOff + 1)
+      If old < 0 Or i < 0
+        ProcedureReturn 0
+      EndIf
+      ; the four bits beside it belong to the neighbour
+      If (cl & 1) <> 0
+        nv = ((val & $FFF) << 4) | (old & $0F)
+      Else
+        nv = (val & $FFF) | ((i & $F0) << 8)
+      EndIf
+    EndIf
+    If fat_FatByte(byteOff) < 0
+      ProcedureReturn 0
+    EndIf
+    fat_fatBuf[byteOff % #FAT_SECTOR_SIZE] = nv & $FF
+    fat_fatDirty = 1
+    byteOff = byteOff + 1
+    If fat_FatByte(byteOff) < 0
+      ProcedureReturn 0
+    EndIf
+    fat_fatBuf[byteOff % #FAT_SECTOR_SIZE] = (nv >> 8) & $FF
+    fat_fatDirty = 1
+    ProcedureReturn 1
   EndIf
 
   byteOff = cl * 4
@@ -2239,6 +2342,21 @@ Procedure.i fat_ScanFree()
   last  = fat_clusterCount + 1
   cl    = 2
 
+  If fat_type <> 32
+    While cl <= last
+      secOff = fat_NextCluster(cl)
+      If fat_err <> #FAT_ERR_NONE
+        ProcedureReturn 0
+      EndIf
+      If secOff = #FAT_CLUS_FREE
+        free = free + 1
+        If first = 0
+          first = cl
+        EndIf
+      EndIf
+      cl = cl + 1
+    Wend
+  EndIf
   While cl <= last
     secOff = (cl * 4) / #FAT_SECTOR_SIZE
     If secOff >= fat_fatSecs
@@ -2534,10 +2652,7 @@ EndProcedure
 ;  own first sector at the partition's start LBA.
 ; ======================================================================
 Procedure.i FatMount(partition.i)
-  Define *mbr
   Define *bs
-  Define peOff.i
-  Define status.i
   Define rootEntCnt.i
   Define fatSz16.i
   Define totSec16.i
@@ -2584,54 +2699,23 @@ Procedure.i FatMount(partition.i)
   If fat_CheckBuffers() = 0
     ProcedureReturn 0
   EndIf
-  If partition < 1 Or partition > 4
-    ProcedureReturn fat_Fail(#FAT_ERR_PARTNUM)
-  EndIf
-
-  ; ---- the MBR ------------------------------------------------------
-  If fat_ReadSec(0) = 0
-    ProcedureReturn 0
-  EndIf
-  *mbr = @fat_secBuf[0]
-
-  If fat_U8(*mbr, #FAT_MBR_SIG_OFF) <> $55 Or fat_U8(*mbr, #FAT_MBR_SIG_OFF + 1) <> $AA
-    ProcedureReturn fat_Fail(#FAT_ERR_NO_MBR)
-  EndIf
-
-  ; $1BE + 16*(n-1). The multiply is written out rather than folded into
-  ; a constant because the "- 1" is the U-Boot-facing numbering and it
-  ; belongs in view.
-  peOff = #FAT_MBR_PART0 + ((partition - 1) * #FAT_MBR_PART_SIZE)
-
-  status = fat_U8(*mbr, peOff + #FAT_PE_STATUS)
-  If status <> $00 And status <> $80
-    ; [MBR]: the status byte is $80 for the active partition and $00 for
-    ; the rest. Anything else means the $55 $AA was a coincidence and
-    ; this is not a partition table - which is exactly what a FAT boot
-    ; sector at LBA 0 (a "superfloppy", no MBR) looks like from here.
-    ProcedureReturn fat_Fail(#FAT_ERR_PART_STATUS)
-  EndIf
-
-  fat_partType = fat_U8(*mbr, peOff + #FAT_PE_TYPE)
-  If fat_partType = #FAT_PT_EMPTY
-    ProcedureReturn fat_Fail(#FAT_ERR_PART_EMPTY)
-  EndIf
-  If fat_partType = #FAT_PT_GPT
-    ProcedureReturn fat_Fail(#FAT_ERR_PART_GPT)
-  EndIf
-  If fat_partType <> #FAT_PT_FAT32_CHS And fat_partType <> #FAT_PT_FAT32_LBA
-    ; Named rather than attempted. A $06 or $0E partition really is a
-    ; FAT16 volume and reading it as FAT32 would produce a plausible
-    ; boot sector and a wrong root directory.
-    ProcedureReturn fat_Fail(#FAT_ERR_PART_TYPE)
-  EndIf
-
-  fat_partLba  = fat_U32(*mbr, peOff + #FAT_PE_LBA)
-  fat_partSecs = fat_U32(*mbr, peOff + #FAT_PE_COUNT)
-  If fat_partLba = 0 Or fat_partSecs = 0
-    ; A partition cannot start at LBA 0 - that is the MBR itself.
+  If PartLocate(@fat_ReadRaw, partition) = 0
+    Select part_error
+      Case #PART_E_READ : ProcedureReturn 0
+      Case #PART_E_NUMBER : ProcedureReturn fat_Fail(#FAT_ERR_PARTNUM)
+      Case #PART_E_NO_TABLE : ProcedureReturn fat_Fail(#FAT_ERR_NO_MBR)
+      Case #PART_E_STATUS : ProcedureReturn fat_Fail(#FAT_ERR_PART_STATUS)
+      Case #PART_E_EMPTY : ProcedureReturn fat_Fail(#FAT_ERR_PART_EMPTY)
+      Case #PART_E_GPT : ProcedureReturn fat_Fail(#FAT_ERR_PART_GPT)
+    EndSelect
     ProcedureReturn fat_Fail(#FAT_ERR_PART_GEOM)
   EndIf
+  fat_partType = part_type
+  If fat_partType = #PART_TYPE_RAW_EXFAT Or fat_partType = #PART_TYPE_RAW_LINUX Or fat_partType = #PART_TYPE_GPT_LINUX Or (fat_partType < $100 And fat_partType <> #FAT_PT_FAT32_CHS And fat_partType <> #FAT_PT_FAT32_LBA And fat_partType <> #FAT_PT_FAT12 And fat_partType <> #FAT_PT_FAT16_S And fat_partType <> #FAT_PT_FAT16 And fat_partType <> #FAT_PT_FAT16_LBA)
+    ProcedureReturn fat_Fail(#FAT_ERR_PART_TYPE)
+  EndIf
+  fat_partLba  = part_lba
+  fat_partSecs = part_blocks
 
   ; ---- the volume's boot sector -------------------------------------
   ; THE ONE ADDITION OF fat_partLba THAT MATTERS. Everything the BPB
@@ -2717,15 +2801,36 @@ Procedure.i FatMount(partition.i)
   dataSecs          = fat_totSecs - metaSecs
   fat_clusterCount  = dataSecs / fat_secPerClus
 
-  If fat_clusterCount <= #FAT_MAX_FAT12_CLUSTERS
-    fat_type = 12
-    ProcedureReturn fat_Fail(#FAT_ERR_FAT12)
-  EndIf
+  fat_type = 32
   If fat_clusterCount <= #FAT_MAX_FAT16_CLUSTERS
     fat_type = 16
-    ProcedureReturn fat_Fail(#FAT_ERR_FAT16)
   EndIf
-  fat_type = 32
+  If fat_clusterCount <= #FAT_MAX_FAT12_CLUSTERS
+    fat_type = 12
+  EndIf
+
+  ; ---- FAT12 and FAT16: a fixed root folder, every FAT live, no FSInfo --
+  If fat_type <> 32
+    If rootEntCnt = 0
+      ProcedureReturn fat_Fail(#FAT_ERR_NO_ROOT)
+    EndIf
+    ; The FAT has to reach as far as the clusters do.
+    spc = fat_clusterCount + 2
+    If (fat_type = 16 And spc * 2 > fat_fatSecs * #FAT_SECTOR_SIZE) Or (fat_type = 12 And spc + (spc + 1) / 2 > fat_fatSecs * #FAT_SECTOR_SIZE)
+      ProcedureReturn fat_Fail(#FAT_ERR_FATSZ)
+    EndIf
+    fat_activeFat  = 0
+    fat_mirrorFats = 1
+    fat_fatLba  = fat_partLba + fat_rsvdSecs
+    fat_dataLba = fat_partLba + metaSecs
+    fat_fatBase = fat_fatLba
+    fat_fatEnd  = fat_fatBase + (fat_numFats * fat_fatSecs)
+    fat_dataEnd = fat_dataLba + (fat_clusterCount * fat_secPerClus)
+    fat_rootSecs = rootDirSecs
+    fat_rootClus = #FAT_ROOT_FIXED
+    fat_mounted = 1
+    ProcedureReturn 1
+  EndIf
 
   ; ---- FAT32-only fields, now that the type is settled ---------------
   If rootEntCnt <> 0
@@ -2772,6 +2877,7 @@ Procedure.i FatMount(partition.i)
   fat_fatEnd  = fat_fatBase + (fat_numFats * fat_fatSecs)
   fat_dataEnd = fat_dataLba + (fat_clusterCount * fat_secPerClus)
 
+  fat_rootSecs = 0
   fat_rootClus = fat_U32(*bs, #FAT_BPB_ROOTCLUS)
   If fat_ClusterValid(fat_rootClus) = 0
     ProcedureReturn fat_Fail(#FAT_ERR_ROOTCLUS)
@@ -2826,10 +2932,11 @@ EndProcedure
 ;  long name, and what a disk check then repairs.
 ;
 ;  CASE. A long name is stored as typed and compared case-insensitively.
-;  [FATGEN] leaves the up-case mapping to the operating system; this file
-;  folds ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic letters the
-;  way the Windows default table does (fat_Fold) and compares every other
-;  code unit exactly. A short name is stored upper-case; its lower-case
+;  [FATGEN] leaves the up-case mapping to the operating system; fat_Fold
+;  folds every letter Unicode gives a one-character capital in the first
+;  65,536 code points - Greek with its accents, Cyrillic, Armenian,
+;  Vietnamese, the fullwidth forms - and compares every other code unit
+;  exactly. A short name is stored upper-case; its lower-case
 ;  display flags at DIR_NTRes ($08 base, $10 extension) are honoured when a
 ;  name is PRINTED and ignored when one is MATCHED.
 ;
@@ -2879,7 +2986,7 @@ Procedure.i fat_ItNext()
     fat_itEnt = 0
     fat_itSec = fat_itSec + 1
   EndIf
-  If fat_itSec >= fat_secPerClus
+  If fat_itSec >= fat_FolderSecs(fat_itClus)
     nxt = fat_NextCluster(fat_itClus)
     If fat_err <> #FAT_ERR_NONE
       fat_itDone = 1
@@ -2889,7 +2996,7 @@ Procedure.i fat_ItNext()
       ; The chain ended. The cursor stays on the last slot of the last
       ; cluster, which is where a directory is extended from.
       fat_itEnt  = #FAT_DIRENTS_PER_SEC - 1
-      fat_itSec  = fat_secPerClus - 1
+      fat_itSec  = fat_FolderSecs(fat_itClus) - 1
       fat_itDone = 1
       ProcedureReturn 0
     EndIf
@@ -2918,7 +3025,7 @@ Procedure.i fat_ItNext()
     fat_itSec  = 0
     fat_itEnt  = 0
   EndIf
-  If fat_ClusterValid(fat_itClus) = 0
+  If fat_FolderValid(fat_itClus) = 0
     fat_itDone = 1
     fat_Fail(#FAT_ERR_BADCLUS)
     ProcedureReturn -1
@@ -2944,47 +3051,87 @@ EndProcedure
 ;  CHARACTERS
 ; ----------------------------------------------------------------------
 
+; Unicode's upper-case letters that are one character for one: first, last,
+; what is added, and every how manyth. In order, for the search above.
+#FAT_FOLD_RUNS = 183
+DataSection
+fat_foldRuns:
+  Data.l $B5,$B5,743,1,$E0,$F6,-32,1,$F8,$FE,-32,1,$FF,$FF,121,1
+  Data.l $101,$12F,-1,2,$131,$131,-232,1,$133,$137,-1,2,$13A,$148,-1,2
+  Data.l $14B,$177,-1,2,$17A,$17E,-1,2,$17F,$17F,-300,1,$180,$180,195,1
+  Data.l $183,$185,-1,2,$188,$188,-1,1,$18C,$18C,-1,1,$192,$192,-1,1
+  Data.l $195,$195,97,1,$199,$199,-1,1,$19A,$19A,163,1,$19E,$19E,130,1
+  Data.l $1A1,$1A5,-1,2,$1A8,$1A8,-1,1,$1AD,$1AD,-1,1,$1B0,$1B0,-1,1
+  Data.l $1B4,$1B6,-1,2,$1B9,$1B9,-1,1,$1BD,$1BD,-1,1,$1BF,$1BF,56,1
+  Data.l $1C5,$1C5,-1,1,$1C6,$1C6,-2,1,$1C8,$1C8,-1,1,$1C9,$1C9,-2,1
+  Data.l $1CB,$1CB,-1,1,$1CC,$1CC,-2,1,$1CE,$1DC,-1,2,$1DD,$1DD,-79,1
+  Data.l $1DF,$1EF,-1,2,$1F2,$1F2,-1,1,$1F3,$1F3,-2,1,$1F5,$1F5,-1,1
+  Data.l $1F9,$21F,-1,2,$223,$233,-1,2,$23C,$23C,-1,1,$23F,$240,10815,1
+  Data.l $242,$242,-1,1,$247,$24F,-1,2,$250,$250,10783,1,$251,$251,10780,1
+  Data.l $252,$252,10782,1,$253,$253,-210,1,$254,$254,-206,1,$256,$257,-205,1
+  Data.l $259,$259,-202,1,$25B,$25B,-203,1,$25C,$25C,42319,1,$260,$260,-205,1
+  Data.l $261,$261,42315,1,$263,$263,-207,1,$265,$265,42280,1,$266,$266,42308,1
+  Data.l $268,$268,-209,1,$269,$269,-211,1,$26A,$26A,42308,1,$26B,$26B,10743,1
+  Data.l $26C,$26C,42305,1,$26F,$26F,-211,1,$271,$271,10749,1,$272,$272,-213,1
+  Data.l $275,$275,-214,1,$27D,$27D,10727,1,$280,$280,-218,1,$282,$282,42307,1
+  Data.l $283,$283,-218,1,$287,$287,42282,1,$288,$288,-218,1,$289,$289,-69,1
+  Data.l $28A,$28B,-217,1,$28C,$28C,-71,1,$292,$292,-219,1,$29D,$29D,42261,1
+  Data.l $29E,$29E,42258,1,$345,$345,84,1,$371,$373,-1,2,$377,$377,-1,1
+  Data.l $37B,$37D,130,1,$3AC,$3AC,-38,1,$3AD,$3AF,-37,1,$3B1,$3C1,-32,1
+  Data.l $3C2,$3C2,-31,1,$3C3,$3CB,-32,1,$3CC,$3CC,-64,1,$3CD,$3CE,-63,1
+  Data.l $3D0,$3D0,-62,1,$3D1,$3D1,-57,1,$3D5,$3D5,-47,1,$3D6,$3D6,-54,1
+  Data.l $3D7,$3D7,-8,1,$3D9,$3EF,-1,2,$3F0,$3F0,-86,1,$3F1,$3F1,-80,1
+  Data.l $3F2,$3F2,7,1,$3F3,$3F3,-116,1,$3F5,$3F5,-96,1,$3F8,$3F8,-1,1
+  Data.l $3FB,$3FB,-1,1,$430,$44F,-32,1,$450,$45F,-80,1,$461,$481,-1,2
+  Data.l $48B,$4BF,-1,2,$4C2,$4CE,-1,2,$4CF,$4CF,-15,1,$4D1,$52F,-1,2
+  Data.l $561,$586,-48,1,$10D0,$10FA,3008,1,$10FD,$10FF,3008,1,$13F8,$13FD,-8,1
+  Data.l $1C80,$1C80,-6254,1,$1C81,$1C81,-6253,1,$1C82,$1C82,-6244,1,$1C83,$1C84,-6242,1
+  Data.l $1C85,$1C85,-6243,1,$1C86,$1C86,-6236,1,$1C87,$1C87,-6181,1,$1C88,$1C88,35266,1
+  Data.l $1D79,$1D79,35332,1,$1D7D,$1D7D,3814,1,$1D8E,$1D8E,35384,1,$1E01,$1E95,-1,2
+  Data.l $1E9B,$1E9B,-59,1,$1EA1,$1EFF,-1,2,$1F00,$1F07,8,1,$1F10,$1F15,8,1
+  Data.l $1F20,$1F27,8,1,$1F30,$1F37,8,1,$1F40,$1F45,8,1,$1F51,$1F57,8,2
+  Data.l $1F60,$1F67,8,1,$1F70,$1F71,74,1,$1F72,$1F75,86,1,$1F76,$1F77,100,1
+  Data.l $1F78,$1F79,128,1,$1F7A,$1F7B,112,1,$1F7C,$1F7D,126,1,$1FB0,$1FB1,8,1
+  Data.l $1FBE,$1FBE,-7205,1,$1FD0,$1FD1,8,1,$1FE0,$1FE1,8,1,$1FE5,$1FE5,7,1
+  Data.l $214E,$214E,-28,1,$2170,$217F,-16,1,$2184,$2184,-1,1,$24D0,$24E9,-26,1
+  Data.l $2C30,$2C5F,-48,1,$2C61,$2C61,-1,1,$2C65,$2C65,-10795,1,$2C66,$2C66,-10792,1
+  Data.l $2C68,$2C6C,-1,2,$2C73,$2C73,-1,1,$2C76,$2C76,-1,1,$2C81,$2CE3,-1,2
+  Data.l $2CEC,$2CEE,-1,2,$2CF3,$2CF3,-1,1,$2D00,$2D25,-7264,1,$2D27,$2D27,-7264,1
+  Data.l $2D2D,$2D2D,-7264,1,$A641,$A66D,-1,2,$A681,$A69B,-1,2,$A723,$A72F,-1,2
+  Data.l $A733,$A76F,-1,2,$A77A,$A77C,-1,2,$A77F,$A787,-1,2,$A78C,$A78C,-1,1
+  Data.l $A791,$A793,-1,2,$A794,$A794,48,1,$A797,$A7A9,-1,2,$A7B5,$A7C3,-1,2
+  Data.l $A7C8,$A7CA,-1,2,$A7D1,$A7D1,-1,1,$A7D7,$A7D9,-1,2,$A7F6,$A7F6,-1,1
+  Data.l $AB53,$AB53,-928,1,$AB70,$ABBF,-38864,1,$FF41,$FF5A,-32,1
+EndDataSection
+
 ; The case fold used for every comparison. See NAMES above for its scope.
 Procedure.i fat_Fold(c.i)
+  Define lo.i
+  Define hi.i
+  Define mid.i
+  Define *r
   If c >= 97 And c <= 122
     ProcedureReturn c - 32
   EndIf
   If c < 128
     ProcedureReturn c
   EndIf
-  If c >= $E0 And c <= $FE And c <> $F7
-    ProcedureReturn c - 32
-  EndIf
-  If c = $FF
-    ProcedureReturn $178
-  EndIf
-  If c >= $100 And c <= $137
-    ProcedureReturn c - (c & 1)
-  EndIf
-  If c >= $139 And c <= $148
-    If (c & 1) = 0
-      ProcedureReturn c - 1
+  lo = 0
+  hi = #FAT_FOLD_RUNS - 1
+  While lo <= hi
+    mid = (lo + hi) / 2
+    *r  = ?fat_foldRuns + mid * 16
+    If c < (PeekL(*r) & $FFFFFFFF)
+      hi = mid - 1
+    ElseIf c > (PeekL(*r + 4) & $FFFFFFFF)
+      lo = mid + 1
+    Else
+      If ((c - PeekL(*r)) % PeekL(*r + 12)) = 0
+        ProcedureReturn c + PeekL(*r + 8)
+      EndIf
+      ProcedureReturn c
     EndIf
-    ProcedureReturn c
-  EndIf
-  If c >= $14A And c <= $177
-    ProcedureReturn c - (c & 1)
-  EndIf
-  If c >= $179 And c <= $17E
-    If (c & 1) = 0
-      ProcedureReturn c - 1
-    EndIf
-    ProcedureReturn c
-  EndIf
-  If c >= $3B1 And c <= $3C9 And c <> $3C2
-    ProcedureReturn c - 32
-  EndIf
-  If c >= $430 And c <= $44F
-    ProcedureReturn c - 32
-  EndIf
-  If c >= $450 And c <= $45F
-    ProcedureReturn c - 80
-  EndIf
+  Wend
   ProcedureReturn c
 EndProcedure
 
@@ -4020,6 +4167,14 @@ Procedure.i fat_SetCleanBit(clean.i)
   If fat_ReadFatSec(fat_fatLba) = 0
     ProcedureReturn 0
   EndIf
+  If fat_type = 12
+    ProcedureReturn 1                    ; FAT12 has no such mark
+  EndIf
+  If fat_type = 16
+    fat_fatBuf[3] = (fat_fatBuf[3] & $7F) | (Bool(clean <> 0) << 7)
+    fat_fatDirty = 1
+    ProcedureReturn fat_FlushFat()
+  EndIf
   v = fat_U32(@fat_fatBuf[0], 4)
   If clean <> 0
     v = v | #FAT_CLEAN_SHUTDOWN
@@ -4048,7 +4203,7 @@ Procedure.i fat_BeginChange()
   If fat_ReadFatSec(fat_fatLba) = 0
     ProcedureReturn 0
   EndIf
-  If (fat_U32(@fat_fatBuf[0], 4) & #FAT_CLEAN_SHUTDOWN) <> 0
+  If (fat_type = 32 And (fat_U32(@fat_fatBuf[0], 4) & #FAT_CLEAN_SHUTDOWN) <> 0) Or (fat_type = 16 And (fat_fatBuf[3] & $80) <> 0)
     fat_wasClean = 1
     If fat_SetCleanBit(0) = 0
       ProcedureReturn 0
@@ -4506,6 +4661,18 @@ Procedure.i fat_WriteBody(*src, len.i)
   EndIf
 
   ; STEP 3. Not one line earlier.
+  ; FatReplace: the entry may not reach the medium before what it names.
+  If fat_settle <> 0
+    If fat_FlushFat() = 0
+      ProcedureReturn -1
+    EndIf
+    If *fat_flusher <> 0
+      If fat_flusher() = 0
+        fat_err = #FAT_ERR_FLUSH
+        ProcedureReturn -1
+      EndIf
+    EndIf
+  EndIf
   If fat_UpdateDirEntry(fat_fileSize, fat_firstClus) = 0
     ProcedureReturn -1
   EndIf
@@ -4829,6 +4996,107 @@ EndProcedure
 ;  to commit its cache through the flusher, when one is installed. A caller
 ;  that disarms the writer calls this first. 1, or 0 with the reason.
 ; ======================================================================
+; ----------------------------------------------------------------------
+;  FatReplace - the open file's whole content anew, without a moment in
+;  which neither the old nor the new content is there.
+;
+;  The new content goes to clusters nobody uses. Only when it is on the
+;  medium, with its chain, does the ONE sector of the directory entry
+;  switch the file over; the old clusters are given back after that. The
+;  power may go at any write: before the switch the file is the old one,
+;  behind it the new one, and what is left over is lost clusters.
+;
+;  That takes room for both. Where the volume has not that much, the old
+;  content has to go first, and it goes only when the new one is certain to
+;  fit then; otherwise this refuses with #FAT_ERR_NO_SPACE and the file is
+;  as it was. FsOverwrite and with it every `save` comes through here.
+; ----------------------------------------------------------------------
+Procedure.i FatReplace(*src, len.i)
+  Define oldFirst.i
+  Define oldSize.i
+  Define need.i
+  Define have.i
+  Define n.i
+
+  If fat_mounted = 0 Or fat_open = 0 Or *fat_writer = 0 Or len < 0 Or (*src = 0 And len > 0) Or (fat_attr & #FAT_ATTR_READ_ONLY) <> 0
+    ; fat_WriteBody names each of these before it changes anything
+    If len < 0
+      ProcedureReturn fat_Fail(#FAT_ERR_BAD_LEN)
+    EndIf
+    ProcedureReturn Bool(fat_WriteBody(*src, 1) = 0)
+  EndIf
+  If len > #FAT_MAX_FILE_BYTES
+    ProcedureReturn fat_Fail(#FAT_ERR_FILE_4G)
+  EndIf
+  If len = 0 Or fat_firstClus = 0
+    If FatTruncate(0) = 0 Or FatSeek(0) = 0
+      ProcedureReturn 0
+    EndIf
+    If len = 0
+      ProcedureReturn 1
+    EndIf
+    ProcedureReturn Bool(FatWrite(*src, len) = len)
+  EndIf
+
+  fat_err = #FAT_ERR_NONE
+  need    = (len + fat_clusterBytes - 1) / fat_clusterBytes
+  have    = (fat_fileSize + fat_clusterBytes - 1) / fat_clusterBytes
+  ; What FSInfo says is a hint. Close to the limit it is counted.
+  If fat_EnsureFreeInfo() = 0
+    ProcedureReturn 0
+  EndIf
+  If fat_freeCount < need + 64 And fat_freeScanned = 0
+    If fat_ScanFree() = 0
+      ProcedureReturn 0
+    EndIf
+  EndIf
+  If fat_freeCount < need
+    If fat_freeCount + have < need
+      ProcedureReturn fat_Fail(#FAT_ERR_NO_SPACE)
+    EndIf
+    If FatTruncate(0) = 0 Or FatSeek(0) = 0
+      ProcedureReturn 0
+    EndIf
+    ProcedureReturn Bool(FatWrite(*src, len) = len)
+  EndIf
+
+  If fat_BeginChange() = 0
+    ProcedureReturn 0
+  EndIf
+  oldFirst = fat_firstClus
+  oldSize  = fat_fileSize
+  ; An empty file in memory only: the entry on the medium still names the
+  ; old content until fat_WriteBody's last step.
+  fat_firstClus = 0
+  fat_fileSize  = 0
+  fat_pos       = 0
+  fat_curClus   = 0
+  fat_fileSteps = 0
+  fat_wTrack    = 1
+  fat_wNewClus  = 0
+  fat_wNewPrev  = 0
+  fat_settle    = 1
+  n = fat_WriteBody(*src, len)
+  fat_settle    = 0
+  If n <> len
+    If fat_wTrack <> 0
+      fat_RollbackAlloc()
+      fat_firstClus = oldFirst
+      fat_fileSize  = oldSize
+      fat_pos       = 0
+      fat_curClus   = oldFirst
+      fat_fileSteps = 0
+    EndIf
+    fat_wTrack = 0
+    ProcedureReturn 0
+  EndIf
+  fat_wTrack = 0
+  If fat_FreeChain(oldFirst) = 0
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn fat_WriteFsInfo()
+EndProcedure
+
 Procedure.i FatFlush()
   If fat_mounted = 0
     ProcedureReturn fat_Fail(#FAT_ERR_NOT_MOUNTED)
@@ -4919,6 +5187,9 @@ Procedure.i fat_FindRun(dirClus.i, need.i)
   ; The chain ended with fewer than `need` free slots at its end.
   last  = fat_itClus
   total = fat_itCount
+  If last = #FAT_ROOT_FIXED
+    ProcedureReturn fat_Fail(#FAT_ERR_DIR_FULL)       ; that root never grows
+  EndIf
   While fat_rN < need
     If total + (#FAT_DIRENTS_PER_SEC * fat_secPerClus) > #FAT_DIR_MAX_ENTRIES
       ProcedureReturn fat_Fail(#FAT_ERR_DIR_FULL)
@@ -4995,6 +5266,97 @@ Procedure.i fat_ShortTaken(dirClus.i, ignoreLba.i, ignoreOff.i)
 EndProcedure
 
 ; ----------------------------------------------------------------------
+;  fat_FreeTail - the lowest N for which BASIS~N.EXT is not in the folder,
+;  or 0 with the reason in fat_err.
+;
+;  ONE walk of the folder: every entry that already is BASIS~N marks its N,
+;  and a folder of 65,536 entries at most leaves one of the first 65,536
+;  free. Until 2026-12-24 every N was tried with a walk of its own, so the
+;  thousandth name that begins like the others cost a thousand walks, and
+;  the bound was taken from a walk that had stopped early, so a rename in a
+;  folder of 1,500 names was refused with #FAT_ERR_NO_TAIL.
+; ----------------------------------------------------------------------
+Global Dim fat_tailMap.a[#FAT_DIR_MAX_ENTRIES / 8]
+
+Procedure.i fat_FreeTail(dirClus.i, ignoreLba.i, ignoreOff.i, baseLen.i)
+  Define r.i
+  Define n.i
+  Define p.i
+  Define last.i
+  Define i.i
+  Define c.i
+  Define *e
+  i = 0
+  While i < #FAT_DIR_MAX_ENTRIES / 8
+    fat_tailMap[i] = 0
+    i = i + 1
+  Wend
+  fat_ItBegin(dirClus)
+  While 1
+    r = fat_ItNext()
+    If r < 0
+      ProcedureReturn 0
+    EndIf
+    If r = 0
+      Break
+    EndIf
+    *e = @fat_secBuf[0] + fat_itOff
+    c = PeekA(*e)
+    If c = #FAT_DIRENT_END
+      Break
+    EndIf
+    If c = #FAT_DIRENT_FREE Or (PeekA(*e + #FAT_DIR_ATTR) & #FAT_ATTR_LONG_MASK) = #FAT_ATTR_LONG_NAME Or (fat_itLba = ignoreLba And fat_itOff = ignoreOff)
+      Continue
+    EndIf
+    If PeekA(*e + 8) <> fat_basis[8] Or PeekA(*e + 9) <> fat_basis[9] Or PeekA(*e + 10) <> fat_basis[10]
+      Continue
+    EndIf
+    ; the digits at the end, and what is in front of them
+    last = #FAT_NAME_BASE_MAX - 1
+    While last > 0 And PeekA(*e + last) = 32
+      last = last - 1
+    Wend
+    p = last
+    While p > 0 And PeekA(*e + p) >= 48 And PeekA(*e + p) <= 57
+      p = p - 1
+    Wend
+    If p = last Or PeekA(*e + p) <> 126 Or PeekA(*e + p + 1) = 48
+      Continue
+    EndIf
+    i = #FAT_NAME_BASE_MAX - 1 - (last - p)
+    If i > baseLen
+      i = baseLen
+    EndIf
+    If p <> i
+      Continue
+    EndIf
+    i = 0
+    While i < p And PeekA(*e + i) = fat_basis[i]
+      i = i + 1
+    Wend
+    If i < p
+      Continue
+    EndIf
+    n = 0
+    While p < last
+      p = p + 1
+      n = n * 10 + PeekA(*e + p) - 48
+    Wend
+    If n <= #FAT_DIR_MAX_ENTRIES
+      fat_tailMap[(n - 1) >> 3] = fat_tailMap[(n - 1) >> 3] | (1 << ((n - 1) & 7))
+    EndIf
+  Wend
+  n = 0
+  While n < #FAT_DIR_MAX_ENTRIES
+    If (fat_tailMap[n >> 3] >> (n & 7)) & 1 = 0
+      ProcedureReturn n + 1
+    EndIf
+    n = n + 1
+  Wend
+  ProcedureReturn fat_Fail(#FAT_ERR_NO_TAIL)
+EndProcedure
+
+; ----------------------------------------------------------------------
 ;  fat_MakeShortName - the short name for fat_lname in folder dirClus, into
 ;  fat_cand, with fat_fits83 (no long name needed) and fat_ntres set. The
 ;  entry at (ignoreLba, ignoreOff) - the one being renamed - never counts as
@@ -5017,7 +5379,6 @@ Procedure.i fat_MakeShortName(dirClus.i, ignoreLba.i, ignoreOff.i)
   Define keep.i
   Define v.i
   Define last.i
-  Define limit.i
 
   i = 0
   While i < #FAT_NAME_LEN
@@ -5179,52 +5540,35 @@ Procedure.i fat_MakeShortName(dirClus.i, ignoreLba.i, ignoreOff.i)
   EndIf
 
   ; ---- the numeric tail ----------------------------------------------
-  ; Each try scans the folder once, so the pigeonhole bound is the folder's
-  ; own entry count: with that many short names at most, one more try than
-  ; there are entries must find a free tail.
-  limit = 999999
-  n = 1
-  While n <= limit
-    digits = 1
-    v = n
-    While v >= 10
-      v = v / 10
-      digits = digits + 1
-    Wend
-    keep = baseLen
-    If keep > #FAT_NAME_BASE_MAX - (digits + 1)
-      keep = #FAT_NAME_BASE_MAX - (digits + 1)
-    EndIf
-    fat_CopyBytes(@fat_cand[0], @fat_basis[0], #FAT_NAME_LEN)
-    i = keep
-    While i < #FAT_NAME_BASE_MAX
-      fat_cand[i] = 32
-      i = i + 1
-    Wend
-    fat_cand[keep] = 126
-    v = n
-    i = keep + digits
-    While i > keep
-      fat_cand[i] = 48 + (v % 10)
-      v = v / 10
-      i = i - 1
-    Wend
-    t = fat_ShortTaken(dirClus, ignoreLba, ignoreOff)
-    If t < 0
-      ProcedureReturn 0
-    EndIf
-    If t = 0
-      ProcedureReturn 1
-    EndIf
-    If n = 1
-      limit = fat_itCount + 1
-      If limit > 999999
-        limit = 999999
-      EndIf
-    EndIf
-    n = n + 1
+  n = fat_FreeTail(dirClus, ignoreLba, ignoreOff, baseLen)
+  If n = 0
+    ProcedureReturn 0
+  EndIf
+  digits = 1
+  v = n
+  While v >= 10
+    v = v / 10
+    digits = digits + 1
   Wend
-  ProcedureReturn fat_Fail(#FAT_ERR_NO_TAIL)
+  keep = baseLen
+  If keep > #FAT_NAME_BASE_MAX - (digits + 1)
+    keep = #FAT_NAME_BASE_MAX - (digits + 1)
+  EndIf
+  fat_CopyBytes(@fat_cand[0], @fat_basis[0], #FAT_NAME_LEN)
+  i = keep
+  While i < #FAT_NAME_BASE_MAX
+    fat_cand[i] = 32
+    i = i + 1
+  Wend
+  fat_cand[keep] = 126
+  v = n
+  i = keep + digits
+  While i > keep
+    fat_cand[i] = 48 + (v % 10)
+    v = v / 10
+    i = i - 1
+  Wend
+  ProcedureReturn 1
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -5913,9 +6257,8 @@ Procedure.i FatMounted()
   ProcedureReturn fat_mounted
 EndProcedure
 
-; 32 when mounted. 12 or 16 when a FAT12/FAT16 volume was found and
-; refused - so a caller can say WHAT it found. 0 if the mount never got
-; as far as computing a type.
+; 12, 16 or 32 when mounted, and what was found when the mount was refused
+; behind that point. 0 if it never got as far as computing a type.
 Procedure.i FatType()
   ProcedureReturn fat_type
 EndProcedure
@@ -6220,6 +6563,10 @@ Procedure.i FatWalkRoot(*rangeVisitor, context.i)
   If fat_mounted = 0 : ProcedureReturn fat_Fail(#FAT_ERR_NOT_MOUNTED) : EndIf
   If *rangeVisitor = 0 : ProcedureReturn fat_Fail(#FAT_ERR_CHAINLOOP) : EndIf
   cluster = FatRootCluster()
+  If cluster = #FAT_ROOT_FIXED
+    If fat_WalkVisitRange(*rangeVisitor, fat_ClusterLba(cluster), fat_rootSecs, context) = 0 : ProcedureReturn fat_Fail(#FAT_ERR_CHAINLOOP) : EndIf
+    ProcedureReturn 1
+  EndIf
   For steps = 0 To 4095
     If fat_ClusterValid(cluster) = 0 : ProcedureReturn fat_Fail(#FAT_ERR_CHAINLOOP) : EndIf
     If fat_WalkVisitRange(*rangeVisitor, fat_ClusterLba(cluster), FatBytesPerCluster() / 512, context) = 0 : ProcedureReturn fat_Fail(#FAT_ERR_CHAINLOOP) : EndIf
@@ -6446,7 +6793,7 @@ Procedure.i FatErrorText()
     Case #FAT_ERR_NO_SPACE
       ProcedureReturn "fat: the volume has no free cluster left"
     Case #FAT_ERR_DIR_FULL
-      ProcedureReturn "fat: the folder has no free entries and could not be extended - the volume is full, or the folder already holds the 65536 entries FAT allows"
+      ProcedureReturn "fat: the folder has no free entries and could not be extended - the volume is full, the folder already holds the 65536 entries FAT allows, or it is the root folder of a FAT12 or FAT16 volume, which never grows"
     Case #FAT_ERR_EXISTS
       ProcedureReturn "fat: a file of that name is already there - create refuses rather than replacing it"
     Case #FAT_ERR_READ_ONLY
@@ -6466,17 +6813,17 @@ Procedure.i FatErrorText()
     Case #FAT_ERR_READ_FAIL
       ProcedureReturn "fat: the block reader failed - see FatLastLba for which sector"
     Case #FAT_ERR_NO_MBR
-      ProcedureReturn "fat: sector 0 has no $55 $AA signature - not an MBR"
+      ProcedureReturn "fat: sector 0 has no $55 $AA signature - neither a partition table nor a volume"
     Case #FAT_ERR_PARTNUM
-      ProcedureReturn "fat: partition number must be 1 to 4"
+      ProcedureReturn "fat: a partition table without GPT has partitions 1 to 4 only"
     Case #FAT_ERR_PART_STATUS
       ProcedureReturn "fat: partition status byte is neither $00 nor $80 - this is not a partition table"
     Case #FAT_ERR_PART_EMPTY
-      ProcedureReturn "fat: that partition slot is empty"
+      ProcedureReturn "fat: there is no partition of that number on this medium"
     Case #FAT_ERR_PART_GPT
-      ProcedureReturn "fat: protective MBR, type $EE - this disk is GPT and GPT is not supported"
+      ProcedureReturn "fat: the GPT partition table does not check out - its checksums or its limits are wrong; repair it on a computer"
     Case #FAT_ERR_PART_TYPE
-      ProcedureReturn "fat: partition type is not FAT32 ($0B or $0C) - FAT12 and FAT16 are not supported"
+      ProcedureReturn "fat: the partition's type byte names something other than FAT12, FAT16 or FAT32"
     Case #FAT_ERR_PART_GEOM
       ProcedureReturn "fat: partition starts at sector 0 or is zero sectors long"
     Case #FAT_ERR_NO_BOOTSEC
@@ -6495,10 +6842,8 @@ Procedure.i FatErrorText()
       ProcedureReturn "fat: both total sector counts are zero"
     Case #FAT_ERR_GEOMETRY
       ProcedureReturn "fat: the volume's regions do not fit inside it, or it does not fit inside its partition"
-    Case #FAT_ERR_FAT12
-      ProcedureReturn "fat: this is a FAT12 volume - not implemented, refused rather than half-read"
-    Case #FAT_ERR_FAT16
-      ProcedureReturn "fat: this is a FAT16 volume - not implemented, refused rather than half-read"
+    Case #FAT_ERR_NO_ROOT
+      ProcedureReturn "fat: this is FAT12 or FAT16 by its size, but its boot sector gives the root folder no entries - repair it on a computer"
     Case #FAT_ERR_ROOTENT
       ProcedureReturn "fat: root entry count is nonzero on a volume that computes as FAT32 - the BPB contradicts itself"
     Case #FAT_ERR_FATSZ16
@@ -6548,7 +6893,7 @@ Procedure.i FatErrorText()
     Case #FAT_ERR_INTO_SELF
       ProcedureReturn "fat: a folder cannot be moved into itself or into a folder inside it"
     Case #FAT_ERR_NO_TAIL
-      ProcedureReturn "fat: no free short-name alias ~1 to ~999999 is left for that name in this folder - choose a name that starts differently"
+      ProcedureReturn "fat: no free short-name alias ~1 to ~65536 is left for that name in this folder - choose a name that starts differently"
     Case #FAT_ERR_UTF8
       ProcedureReturn "fat: the name is not valid UTF-8 text - check how it was typed or sent"
     Case #FAT_ERR_IS_ROOT

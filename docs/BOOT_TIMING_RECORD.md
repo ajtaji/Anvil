@@ -132,6 +132,19 @@ These are a wire format. Add at the end; never renumber.
 | 19 | network started | |
 | 20 | network done | |
 | 21 | first prompt | |
+| 22 | PCI Express and the USB devices done | |
+| 23 | boot medium mounted | v1 = 1 when a volume is mounted |
+| 24 | settings read and applied | |
+| 25 | saved font loaded, console redrawn with it | |
+| 27 | PCI Express is up | v1 = the bridge's reset register as the monitor found it, v2 = 1 when a running link was taken over |
+| 26 | a step of more than a quarter second ended | v1 = its phase, v2 = how long it took, in ticks |
+
+Ids 22 to 25 split what used to be one row of 13 seconds. Id 26 is written by
+`RaspberryPi4/Board/boot_alive.pi4` whenever the boot stayed in ONE phase for
+more than a quarter second, at most 24 times; `screen timing` prints the phase
+by name. The boot trail (`trail`) holds the last 64 phases only, and reading
+the boot medium makes more than that, so what a slow boot waited for used to be
+gone by the time anybody asked.
 
 Ids 15 and 16 appear only when `SETTINGS.TXT` names a rotation or a
 magnification that the default bring-up did not use. On this bench the store

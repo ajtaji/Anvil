@@ -367,10 +367,8 @@ Procedure RockFsStatus()
   Else
     RockUartText("FILESYSTEM SD ")
   EndIf
-  If FsType()=#FS_EXFAT
-    RockUartText("EXFAT")
-  ElseIf FsType()=#FS_FAT
-    RockUartText("FAT32")
+  If FsType()<>#FS_NONE
+    RockUartText(FsFormatName())
   Else
     RockUartText("UNMOUNTED")
   EndIf

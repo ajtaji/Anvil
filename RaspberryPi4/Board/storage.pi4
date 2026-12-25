@@ -457,9 +457,8 @@ Procedure.i StorageUp()
     If storage_MountAny("USB stick") = 0
       MonPhaseMark(#BPH_STORAGE | 4)
       PrintN("!! the USB stick is readable but none of its four partitions could be")
-      PrintN("   mounted, so no file on it can be opened. This monitor reads FAT32")
-      PrintN("   and exFAT partitions, from an MBR partition table or, for exFAT, a")
-      PrintN("   GPT one.")
+      PrintN("   mounted, so no file on it can be opened. This monitor reads FAT, exFAT")
+      PrintN("   and Linux ext volumes, from an MBR or a GPT table or with none at all.")
       Print("   The last partition tried said: ")
       UartWriteStr(FsErrorText())
       PrintNl()
@@ -518,9 +517,8 @@ Procedure.i StorageUp()
   FsSetRangeReader(@SdReadBlocks)
   If storage_MountAny("SD card") = 0
     PrintN("!! the SD card is readable but none of its four partitions could be")
-    PrintN("   mounted, so no file on it can be opened. This monitor reads FAT32")
-    PrintN("   and exFAT partitions, from an MBR partition table or, for exFAT, a")
-    PrintN("   GPT one.")
+    PrintN("   mounted, so no file on it can be opened. This monitor reads FAT, exFAT")
+    PrintN("   and Linux ext volumes, from an MBR or a GPT table or with none at all.")
     Print("   The last partition tried said: ")
     UartWriteStr(FsErrorText())   ; a POINTER - see the note on SdErrorText
     PrintNl()
@@ -639,11 +637,7 @@ Procedure HwStorageReport()
     PrintDec(n)
     Print(":  ")
     If FsSelectPartition(n) <> 0
-      If FsType() = #FS_EXFAT
-        Print("exFAT")
-      Else
-        Print("FAT32")
-      EndIf
+      UartWriteStr(FsFormatName())
       Print(", clusters of ")
       PrintDec(FsBytesPerCluster())
       Print(" bytes")

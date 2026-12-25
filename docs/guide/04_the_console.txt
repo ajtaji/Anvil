@@ -443,12 +443,27 @@ says where `data:/` points, or that it is unset. `load`, `save`, `ls`, `cat`,
 a folder on FAT partition 1: volume error 3). The
 bench stick's weights still sit on partition 1 until they are moved.
 
-**FAT32 and exFAT partitions take the same paths**: folders at any depth
-and long UTF-8 names, matched without regard to case. On FAT32 a file with a
+**FAT and exFAT partitions take the same paths**: folders at any depth
+and long UTF-8 names, matched without regard to case. FAT12, FAT16 and FAT32
+are all read and written, in an MBR or a GPT partition table or on a medium
+without one; that medium is partition 1. On FAT a file with a
 long name can also be reached by its short alias (`B84DET~1.IMG`), and a
 name Anvil creates that does not fit 8.3 gets one, generated the way Windows
 does. Until build 168 a FAT32 partition was read at its root only, by 8.3
 short name.
+
+**Linux partitions can be read.** The system partition of a Raspberry Pi OS
+card is ext4: `ls 2:/home`, `cat 2:/etc/hostname` and `load` work on it, and on
+any ext2, ext3 or ext4 volume. Nothing on it is ever changed; `save` and the
+like say so. A card that was pulled out of a running Pi is read with what its
+journal holds. Names there tell capitals from small letters, and symbolic
+links are followed.
+
+**A save never leaves you with neither file.** The new content is on the
+medium before the directory entry switches to it, and only then is the old
+content given back, so whenever the power goes you have the whole old file or
+the whole new one. That takes room for both. Without that room, the old
+content does go first, but only when the new one is certain to fit then.
 
 `mkdir` makes one directory (its parent must exist), `rm` removes one
 file or one EMPTY directory and never anything recursive, `rmdir` removes

@@ -334,6 +334,7 @@ E_BUF_ALIGN, E_NOT_MOUNTED, E_NAME, E_NOTFOUND, E_IS_DIR = 25, 26, 27, 28, 29
 E_DIRLOOP, E_BADCLUS, E_BADCLUS_MARK, E_CHAINLOOP = 30, 31, 32, 33
 E_SHORT_CHAIN, E_FILE_CLUSTER, E_NO_FILE, E_NULL_DST = 34, 35, 36, 37
 E_BAD_MAX, E_FILE_TOO_BIG = 38, 39
+E_NO_ROOT = 63
 
 EXPECT: list[tuple[str, int]] = []
 
@@ -457,8 +458,8 @@ ex("empty partition slot", 0)
 ex("empty slot code", E_PART_EMPTY)
 ex("protective MBR", 0)
 ex("GPT code", E_PART_GPT)
-ex("FAT16 partition type byte", 0)
-ex("partition type code", E_PART_TYPE)
+ex("FAT16 partition type byte, nothing behind it", 0)
+ex("no volume there", E_NO_BOOTSEC)
 ex("FAT32 type with LBA 0", 0)
 ex("partition geometry code", E_PART_GEOM)
 # 16. boot sector refusals
@@ -488,12 +489,12 @@ ex("active FAT 1 mounts", 1)
 ex("and the FAT LBA moves to the mirror", FAT1_LBA)
 ex("root cluster 0", 0)
 ex("root cluster code", E_ROOTCLUS)
-# 17. FAT16 / FAT12
+# 17. FAT16 / FAT12 by cluster count, with a root folder of no entries
 ex("the FAT16 volume is refused", 0)
-ex("FAT16 code", E_FAT16)
+ex("FAT16 code", E_NO_ROOT)
 ex("FatType still reports 16", 16)
 ex("the FAT12 volume is refused", 0)
-ex("FAT12 code", E_FAT12)
+ex("FAT12 code", E_NO_ROOT)
 ex("FatType still reports 12", 12)
 # 18. looping root directory
 ex("the looping-root volume mounts", 1)

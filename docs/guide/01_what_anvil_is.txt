@@ -88,7 +88,7 @@ Anvil/Core/*.pbi        the portable monitor: command loop, parsing,
 Anvil/Hal/*.pbi         the hardware contract and the versioned ABIs
 Anvil/Kernel/*.pbi      AArch64 architecture, not any chip: the
                         exception vectors and the scheduler's contexts
-Anvil/Storage/*.pbi     FAT32, exFAT, the one path layer over them,
+Anvil/Storage/*.pbi     FAT, exFAT, ext4, the one path layer over them,
                         the file seam any block-device board answers
                         with, and the A/B boot-control record
 Anvil/Graphics/Vulkan/  an experimental Vulkan-compatible foundation

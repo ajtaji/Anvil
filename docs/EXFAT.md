@@ -1,14 +1,17 @@
-# Native FAT32 and exFAT support
+# FAT, exFAT and Linux volumes
 
-Anvil has target-neutral FAT32 and exFAT 1.x filesystems behind one
+Anvil reads and writes FAT12, FAT16, FAT32 and exFAT 1.x volumes and reads
+ext2, ext3 and ext4 volumes, all of it target-neutral and behind one
 block-device seam and one filesystem facade. Board code supplies 512-byte block read,
 write, and optional flush callbacks; the filesystem contains no USB, SD,
 firmware, or chip-specific logic.
 
 ## Supported surface
 
-- raw exFAT volumes, MBR type-07 partitions, and CRC-validated GPT Microsoft
-  Basic Data partitions
+- volumes in an MBR partition table (exFAT type 07, FAT types 01, 04, 06, 0B, 0C and 0E), in
+  a CRC-validated GPT (Microsoft Basic Data, EFI System and Linux partitions), and
+  volumes written straight onto the medium without any table. One finder,
+  `Anvil/Storage/partition.pbi`, answers for both file systems
 - 512, 1024, 2048, and 4096-byte logical sectors and clusters through 32 MiB
 - active FAT and allocation bitmap, free-space accounting, and bounds checks
 - main and backup boot-region validation
@@ -26,6 +29,33 @@ case-insensitive lookup by long or short name, create, write, extend, truncate,
 rename and move, `mkdir`, removal of a file or an EMPTY folder, FSInfo, and the
 FAT[1] clean-shutdown bit. Until then it was root-only and 8.3-only.
 
+FAT16 and FAT12 volumes are read and written by the same code since 2026-12-24:
+small cards and sticks, floppy images, the small drives some boards show to a
+computer. Their root folder holds as many entries as the formatter gave it and
+never grows, so a full one refuses a new name there; folders inside it grow as
+usual. FAT12 has no clean-shutdown bit, so nothing marks it as being changed.
+
+Names are compared without regard to case for every letter Unicode gives a
+one-character capital in its first 65,536 code points on FAT, and by the
+volume's own up-case table on exFAT.
+
+## Linux volumes
+
+A Raspberry Pi OS card carries its system on partition 2, formatted ext4. `ls
+2:/home`, `cat 2:/etc/hostname` and `load 2:/home/pi/program.pmf` work on it, and
+on any ext2, ext3 or ext4 volume, since 2026-12-24
+(`Anvil/Storage/ext4.pbi`, on a board that defines `#ANVIL_LINUX_FS`).
+
+- They are only read. Anything that would change one is refused with a sentence
+  that says so. Copy the file to a FAT or exFAT partition to change it.
+- A volume that was pulled out or lost power without being unmounted is read
+  with what its journal holds, and left as it is. Linux repairs it when it
+  mounts it the next time.
+- Names tell capitals from small letters there. Symbolic links are followed
+  inside the volume; one that leads to another disk leads nowhere here.
+- Encrypted files, compressed volumes and journals on another disk are refused by
+  name, and so is a volume with a feature the driver does not know.
+
 ## Partitions and paths
 
 `Anvil/Storage/filesystem.pbi` is the only layer that picks a filesystem. A
@@ -41,7 +71,8 @@ reachable. A path names its partition with a digit and a colon:
 The prefix is stateless on purpose: a data partition used a moment ago can
 never capture a later unprefixed `save KERNEL8.IMG`. The colon cannot occur in
 a FAT or exFAT name. On a GPT disk the digit is the Nth Microsoft Basic Data
-entry.
+partition; behind those come the EFI System partitions, and then the Linux ones. A medium with no
+partition table has one volume, partition 1.
 
 One volume is mounted at a time. A path on another partition unmounts the
 current volume cleanly and mounts its own; mounting only reads. An open file
@@ -83,11 +114,24 @@ The order of writes keeps every interruption repairable without losing data:
 | FAT32 create | long-name entries, then the short entry, each sector written once | orphaned long-name entries |
 | FAT32 remove | the short entry's sector first (with any long-name entries in it), then the rest of the run (forum 894) | orphaned long-name entries |
 | exFAT create | the whole entry set in one sector write; a set spanning sectors marks its file-entry slot unused first (forum 914) | orphaned stream / name entries |
-| exFAT update | the file and stream entries rebuilt in memory with their checksum and written once when they share a sector (forum 909) | the old or the new set |
+| exFAT update | the file and stream entries rebuilt in memory with their checksum and written once (forum 909). Anvil never begins a set in a sector's last slot, so the two always share a sector; a set another system laid across two is written anew elsewhere first, and the old one removed after that | the old or the new set, or both |
+| save (`save`, `HwFileWriteAll`, `FsOverwrite`) | the new content into clusters nobody uses, then a flush, then the ONE directory write that switches the file over, then the old clusters freed | the whole old file or the whole new one |
 | exFAT remove | the file entry first (forum 908) | orphaned stream / name entries |
 | folder growth, mkdir | the new cluster claimed and ZEROED before anything points at it | lost clusters |
 | rename, move | the new entry first, a moved FAT32 folder's `..` next, the old entry removed last | two names for one object (reported as cross-linked) |
 | a write refused for lack of space | every cluster it claimed given back, the old end of chain restored (forums 900, 907) | nothing |
+
+**A save never leaves you with neither file.** Until 2026-12-24 the old content
+was cut to nothing before the new content was written, so a power cut at the
+wrong moment, or a volume too full for the new file, cost both. Now the old
+file stays as it is until the new one is on the medium. That takes free space
+for both. Where the volume has not that much, the old content does go first,
+but only when the new content is certain to fit after that; otherwise the save
+is refused for lack of space and the file is untouched.
+
+A flush that fails while a path moves to another partition is no longer lost:
+the first path on the other partition is refused with the reason, and the next
+one works.
 
 A FAT32 file is refused past 4,294,967,295 bytes before anything is allocated
 (forum 899). exFAT reads return zeros past a file's ValidDataLength up to its
@@ -116,6 +160,33 @@ transactions. Formatting and filesystem repair are intentionally outside this
 driver.
 
 ## Verification status
+
+### Random operations on a board, judged by Linux, 2026-12-24
+
+`tools/fs_fuzz.py` has Linux format volumes, fill them and break their files into
+pieces, and makes up operations: create, write into, over and behind a file,
+truncate, read, save, rename and move, remove, folders, listing, remounting, and
+things that have to be refused. `RaspberryPi4/Tests/Storage/fs_fuzz.pi4` runs them
+on a Raspberry Pi 4 through the real drivers, on a disk in its memory, and records
+every write. Linux then judges: `fsck.fat` or `fsck.exfat` has to find the volume
+clean, and its own driver has to show the same names and the same bytes as the
+model.
+
+25 volumes: FAT12, FAT16 and FAT32 with clusters from 512 bytes to 64 KB, up to
+2 TB, full, with a root folder that is full, with 1,500 names in one folder, in an
+MBR, in a GPT and without a table; exFAT with clusters from 512 bytes to 1 MB, with
+4,096-byte sectors, up to 4 TB. 12,000 operations a round, all as required. Of
+the recorded writes, 40 a volume were taken as the moment the power goes: no file
+was lost that the operation did not touch, a saved file was the old one or the new
+one, and after Linux's repair tool had been at it that was still so.
+
+What the first round found and what was fixed for it: a save that cut the old file
+to nothing first; names with Greek accents, Armenian, Vietnamese or fullwidth
+letters that were not found in the other case; a rename refused in a folder with
+1,500 similar names, and a folder walk for every one of them before that; an exFAT
+folder with 512-byte clusters that did not grow far enough for a name of more than
+210 characters; an exFAT entry set laid across two sectors that a power cut could
+leave with a wrong checksum.
 
 ### The file-operation gate, 2026-09-17
 

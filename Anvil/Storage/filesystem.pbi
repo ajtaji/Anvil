@@ -42,10 +42,17 @@
 #FS_EXFAT = 2
 #FS_FACADE = 3                  ; error kind only: this layer refused
 #FS_JOURNAL = 4
+#FS_EXT = 5                     ; ext2, ext3, ext4: read only
 
 CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
 XIncludeFile "Anvil/Storage/journal_fs.pbi"
 Global fs_journalCapacity.i,fs_journalWriter.i
+CompilerEndIf
+
+; A board that wants to read what a Linux computer wrote says so with
+; `#ANVIL_LINUX_FS = 1` in front of this file.
+CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+XIncludeFile "Anvil/Storage/ext4.pbi"
 CompilerEndIf
 
 #FS_MAX_PARTITION = 4
@@ -98,6 +105,9 @@ Procedure FsSetRangeReader(address.i)
   *fs_reader = address
   FatSetRangeReader(address)
   ExFatSetRangeReader(address)
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  ExtSetRangeReader(address)
+  CompilerEndIf
 EndProcedure
 
 Procedure FsSetRangeWriter(address.i)
@@ -178,6 +188,27 @@ Procedure fs_Begin()
   fs_errorKind = #FS_NONE
 EndProcedure
 
+CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+; The FAT driver has just refused the partition. 1 when it is a Linux volume,
+; mounted or refused by its own driver; 0 when it is none and the FAT
+; driver's reason stands.
+Procedure.i fs_TryLinux(partition.i)
+  If FatLastError() = #FAT_ERR_READ_FAIL
+    ProcedureReturn 0
+  EndIf
+  If ExtMount(partition) <> 0
+    fs_kind = #FS_EXT
+    ProcedureReturn 1
+  EndIf
+  Select ExtLastError()
+    Case #EXT_E_NOT_EXT, #EXT_E_NO_TABLE, #EXT_E_PARTITION, #EXT_E_READ
+      ProcedureReturn 0
+  EndSelect
+  fs_errorKind = #FS_EXT
+  ProcedureReturn 1
+EndProcedure
+CompilerEndIf
+
 Procedure.i fs_Mount(partition.i)
   fs_Begin()
   fs_kind = #FS_NONE
@@ -208,6 +239,12 @@ Procedure.i fs_Mount(partition.i)
     fs_partition = partition
     ProcedureReturn 1
   EndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_TryLinux(partition) <> 0
+    If fs_kind = #FS_EXT : fs_partition = partition : EndIf
+    ProcedureReturn Bool(fs_kind = #FS_EXT)
+  EndIf
+  CompilerEndIf
   fs_errorKind = #FS_FAT
   ProcedureReturn 0
 EndProcedure
@@ -228,6 +265,9 @@ Procedure.i FsIsOpen()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn Bool(jfFile<>0) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtIsOpen() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn exfat_open
   EndIf
@@ -247,6 +287,9 @@ Procedure.i fs_Unmount()
    ProcedureReturn 1
   EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ExtUnmount() : fs_kind = #FS_NONE : fs_partition = 0 : ProcedureReturn 1 : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     If ExFatUnmount() = 0
       fs_errorKind = #FS_EXFAT
@@ -254,8 +297,13 @@ Procedure.i fs_Unmount()
     EndIf
   ElseIf fs_kind = #FS_FAT
     FatClose()
-    If FatFlush() = 0
-      fs_errorKind = #FS_FAT
+    ; Only what was changed and not flushed yet can still be lost here.
+    If fat_changeBegun <> 0
+      If FatFlush() = 0
+        fs_kind = #FS_NONE : fs_partition = 0
+        fs_errorKind = #FS_FAT
+        ProcedureReturn 0
+      EndIf
     EndIf
   EndIf
   fs_kind = #FS_NONE
@@ -274,8 +322,11 @@ EndProcedure
 ; only when a failed write left the volume marked dirty and it cannot be
 ; flushed - the writer is disarmed by then. The dirty mark is already on
 ; the medium, which is the truthful state: the next mount of that volume
-; sees it and refuses to change anything. Refusing the switch instead
-; would strand every other partition behind one failed write.
+; sees it and refuses to change anything. Refusing the switch for good
+; would strand every other partition behind one failed write. So the volume
+; is left and this returns 0 with that volume's reason, ONCE: the caller
+; learns that what it wrote there did not all arrive, and asking again
+; mounts the partition it wanted.
 Procedure.i FsSelectPartition(partition.i)
   If FsMountPending()<>0 : fs_Fail(#FS_E_BUSY) : ProcedureReturn 0 : EndIf
   If partition < 1 Or partition > #FS_MAX_PARTITION
@@ -296,6 +347,9 @@ Procedure.i FsSelectPartition(partition.i)
       CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
       If fs_kind=#FS_JOURNAL : ProcedureReturn 0 : EndIf
       CompilerEndIf
+      fs_kind = #FS_NONE
+      fs_partition = 0
+      ProcedureReturn 0
     EndIf
     fs_kind = #FS_NONE
     fs_partition = 0
@@ -390,6 +444,11 @@ Procedure.i FsMountStep(handle.i)
         rc=1 : kind=#FS_FAT
       Else
         rc=-1 : fs_errorKind=#FS_FAT
+        CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+        If fs_TryLinux(fs_mountTarget)<>0
+          If fs_kind=#FS_EXT : rc=1 : kind=#FS_EXT : fs_errorKind=#FS_NONE : EndIf
+        EndIf
+        CompilerEndIf
       EndIf
     Case 3
       rc=1 : kind=fs_kind
@@ -462,6 +521,9 @@ Procedure.i FsOpen(*path)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfOpen(fs_rest) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtOpen(fs_rest) : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatOpen(fs_rest)
   EndIf
@@ -475,6 +537,9 @@ Procedure.i FsCreate(*path)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfCreate(fs_rest,#JF_FILE,*fs_writer) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtRefuseWrite() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatCreate(fs_rest)
   EndIf
@@ -486,6 +551,9 @@ Procedure.i FsRead(*dst, count.i)
   fs_Begin()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfRead(*dst,count) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtRead(*dst, count) : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatRead(*dst, count)
@@ -502,6 +570,9 @@ Procedure.i FsWrite(*src, count.i)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfWrite(*src,count,*fs_writer) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ExtRefuseWrite() : ProcedureReturn -1 : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatWrite(*src, count)
   EndIf
@@ -517,6 +588,9 @@ Procedure.i FsSeek(position.i)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfSeek(position) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtSeek(position) : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatSeek(position)
   EndIf
@@ -531,6 +605,9 @@ Procedure.i FsTruncate(length.i)
   fs_Begin()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfTruncate(length,*fs_writer) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : fs_Begin() : ProcedureReturn ExtRefuseWrite() : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatTruncate(length)
@@ -549,16 +626,17 @@ Procedure.i FsOverwrite(*src, length.i)
    ProcedureReturn JfOverwrite(*src,length,*fs_writer)
   EndIf
   CompilerEndIf
-  If FsTruncate(0) = 0
-    ProcedureReturn 0
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : fs_Begin() : ProcedureReturn ExtRefuseWrite() : EndIf
+  CompilerEndIf
+  fs_Begin()
+  If fs_kind = #FS_EXFAT
+    ProcedureReturn ExFatReplace(*src, length)
   EndIf
-  If FsSeek(0) = 0
-    ProcedureReturn 0
+  If fs_kind = #FS_FAT
+    ProcedureReturn FatReplace(*src, length)
   EndIf
-  If length = 0
-    ProcedureReturn 1
-  EndIf
-  ProcedureReturn FsWrite(*src, length) = length
+  ProcedureReturn 0
 EndProcedure
 
 ; Replace the contents of an existing, contiguous FAT32 file without leaving
@@ -599,6 +677,9 @@ Procedure FsClose()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : jfFile=0 : jfPosition=0 : ProcedureReturn : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ExtClose() : ProcedureReturn : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ExFatClose()
   ElseIf fs_kind = #FS_FAT
@@ -610,6 +691,9 @@ Procedure.i FsSize()
   If FsMountPending()<>0 : fs_Fail(#FS_E_BUSY) : ProcedureReturn 0 : EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfSize() : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtSize() : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatSize()
@@ -624,6 +708,9 @@ Procedure.i FsTell()
   If FsMountPending()<>0 : fs_Fail(#FS_E_BUSY) : ProcedureReturn 0 : EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn jfPosition : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtTell() : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatTell()
@@ -641,6 +728,9 @@ Procedure.i FsErrorKind()
   EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn #FS_JOURNAL : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn #FS_EXT : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn #FS_EXFAT
@@ -660,6 +750,9 @@ Procedure.i FsLastError()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If k=#FS_JOURNAL : ProcedureReturn jfError : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If k = #FS_EXT : ProcedureReturn ExtLastError() : EndIf
+  CompilerEndIf
   If k = #FS_EXFAT
     ProcedureReturn ExFatLastError()
   EndIf
@@ -671,6 +764,9 @@ Procedure.i FsErrorIsNotFound()
   k = FsErrorKind()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If k=#FS_JOURNAL : ProcedureReturn Bool(jfError=#JF_E_MISSING) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If k = #FS_EXT : ProcedureReturn Bool(ExtLastError() = #EXT_E_NOT_FOUND) : EndIf
   CompilerEndIf
   If k = #FS_EXFAT
     ProcedureReturn Bool(ExFatLastError() = #EXFAT_E_NOT_FOUND)
@@ -686,6 +782,9 @@ Procedure.i FsErrorIsNoWriter()
   k = FsErrorKind()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If k=#FS_JOURNAL : ProcedureReturn Bool(jfError=#JF_E_RO) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If k = #FS_EXT : ProcedureReturn Bool(ExtLastError() = #EXT_E_READ_ONLY) : EndIf
   CompilerEndIf
   If k = #FS_EXFAT
     ProcedureReturn Bool(ExFatLastError() = #EXFAT_E_NO_WRITER)
@@ -716,6 +815,9 @@ Procedure.i FsErrorText()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If k=#FS_JOURNAL : ProcedureReturn JfErrorText() : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If k = #FS_EXT : ProcedureReturn ExtErrorText() : EndIf
+  CompilerEndIf
   If k = #FS_EXFAT
     ProcedureReturn ExFatErrorText()
   EndIf
@@ -729,6 +831,9 @@ Procedure.i FsDirOpen(*path)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfDirOpen(fs_rest) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirOpen(fs_rest) : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatDirOpen(fs_rest)
   EndIf
@@ -740,6 +845,9 @@ Procedure.i FsDirRewind()
   fs_Begin()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfDirRewind() : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirRewind() : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatDirRewind()
@@ -756,6 +864,9 @@ Procedure.i FsDirNext()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfDirNext() : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirNext() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatDirNext()
   EndIf
@@ -769,6 +880,9 @@ Procedure.i FsDirNameUtf8(*dst, capacity.i)
   If FsMountPending()<>0 : fs_Fail(#FS_E_BUSY) : ProcedureReturn 0 : EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfDirName(*dst,capacity) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirNameUtf8(*dst, capacity) : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatDirNameUtf8(*dst, capacity)
@@ -787,6 +901,9 @@ Procedure.i FsDirIsDir()
    ProcedureReturn Bool(PeekA(jfCurrent)=#JF_DIR)
   EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirIsDir() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatDirIsDir()
   EndIf
@@ -801,6 +918,9 @@ Procedure.i FsDirSize()
    ProcedureReturn PeekQ(jfCurrent+16)
   EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirSize() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatDirSize()
   EndIf
@@ -814,6 +934,9 @@ Procedure.i FsMkdir(*path)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfCreate(fs_rest,#JF_DIR,*fs_writer) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtRefuseWrite() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatMkdir(fs_rest)
   EndIf
@@ -826,6 +949,9 @@ Procedure.i FsRemove(*path)
   EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfRemove(fs_rest,*fs_writer) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtRefuseWrite() : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatRemove(fs_rest)
@@ -866,6 +992,9 @@ Procedure.i FsRename(*oldPath, *newPath)
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfRename(oldRest,fs_rest,*fs_writer) : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtRefuseWrite() : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatRename(oldRest, fs_rest)
   EndIf
@@ -878,6 +1007,9 @@ Procedure.i FsFlush()
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfFlush() : EndIf
   CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn 1 : EndIf
+  CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatFlush()
   EndIf
@@ -885,6 +1017,24 @@ Procedure.i FsFlush()
     ProcedureReturn FatFlush()
   EndIf
   ProcedureReturn 0
+EndProcedure
+
+; What the mounted volume calls itself, for a report.
+Procedure.i FsFormatName()
+  CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
+  If fs_kind=#FS_JOURNAL : ProcedureReturn "AnvilFS" : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn "ext4" : EndIf
+  CompilerEndIf
+  If fs_kind = #FS_EXFAT
+    ProcedureReturn "exFAT"
+  EndIf
+  Select FatType()
+    Case 12 : ProcedureReturn "FAT12"
+    Case 16 : ProcedureReturn "FAT16"
+  EndSelect
+  ProcedureReturn "FAT32"
 EndProcedure
 
 Procedure.i FsType()
@@ -902,6 +1052,9 @@ Procedure.i FsBytesPerCluster()
   If FsMountPending()<>0 : fs_Fail(#FS_E_BUSY) : ProcedureReturn 0 : EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn #FSJ_BYTES : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtBytesPerCluster() : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatBytesPerCluster()
@@ -931,6 +1084,9 @@ Procedure.i FsExtentOf(*path, *firstLba, *blocks, *bytes)
   EndIf
   CompilerIf Defined(ANVIL_JOURNAL_FS, #PB_Constant)
   If fs_kind=#FS_JOURNAL : ProcedureReturn JfExtent(fs_rest,*firstLba,*blocks,*bytes) : EndIf
+  CompilerEndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtExtentOf(fs_rest, *firstLba, *blocks, *bytes) : EndIf
   CompilerEndIf
   If fs_kind = #FS_EXFAT
     ProcedureReturn ExFatExtentOf(fs_rest, *firstLba, *blocks, *bytes)

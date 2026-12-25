@@ -89,7 +89,7 @@ changing the rule or treating current firmware behavior as an exception.
 | Portable core | `Anvil/Core/*.pbi` | Command loop, parsing, settings, transfer and boot logic, hashes, network orchestration, and hardware-independent commands |
 | Hardware contract | `Anvil/Hal/*.pbi` | Named `Hw*` entry points and the versioned service-table ABI |
 | Architecture | `Anvil/Kernel/` | CPU-specific entry, exceptions, contexts and idle mechanisms; AArch64 implementations do not define the contract of other ISAs |
-| Filesystems | `Anvil/Storage/*.pbi` | FAT32, exFAT, AnvilFS, and their shared path and partition layer. A board supplies its block I/O callbacks |
+| Filesystems | `Anvil/Storage/*.pbi` | FAT12/16/32, exFAT, AnvilFS, ext2/3/4 (read only), and their shared path and partition layer. A board supplies its block I/O callbacks |
 | File seam | `Anvil/Storage/hwfile.pbi` | The `HwFile*` / `HwDir*` families over those filesystems, for **any** board with a block device. The board sets three values - mounted, writable, and the ranged writer - and writes no file code of its own. A board without a block device answers the same seam differently; the UNO Q does it through UEFI |
 | A/B records | `Anvil/Storage/ab_record.pbi` | The two-slot boot-control record: layout, checksum, state machine and handoff page, driven by two caller-supplied callbacks. No filesystem and no chip in it, so a board reaches its records by name through the shared layer rather than by walking a cluster chain |
 | Graphics experiments | `Anvil/Graphics/Vulkan/*` | Shared Vulkan object and command layer with a bounded Pi 4 V3D physical device; other board monitor paths have no production Vulkan hardware backend |

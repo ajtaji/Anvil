@@ -496,7 +496,8 @@ Procedure Main()
   Chk(FatLastError())
   TdPoke(63, $2C, 2)
 
-  ; ---- 17. FAT16 and FAT12, refused BY CLUSTER COUNT ------------------
+  ; ---- 17. FAT16 and FAT12, recognised BY CLUSTER COUNT ---------------
+  ; and refused, because these two have a root folder without entries.
   ; Both partitions carry the FAT32 type byte $0C, so a reader that
   ; trusted the MBR - or the "FAT32   " string in the boot sector -
   ; would sail straight past. 65524 clusters is FAT16 and 65525 is
