@@ -18,7 +18,7 @@ constant is repeated rather than included.
 WHAT IS PROVEN
 
   1. THE THREE-WAY HANDSHAKE.  TcpConnect's SYN is compared octet for
-     octet - ports, data offset 6, the MSS option Kind 2 Len 4 value
+     octet - ports, data offset 8, the MSS option Kind 2 Len 4 value
      1460 big-endian, the advertised window, the empty acknowledgment
      field - and so is the bare ACK that answers a SYN-ACK.  The ISN and
      the ephemeral port cannot be predicted from outside, so they are
@@ -35,7 +35,7 @@ WHAT IS PROVEN
      is moved past #TCP_RTO_INIT_MS, and TcpPoll is called with no frame
      waiting.  The SAME twenty octets must go out again AT THE SAME
      SEQUENCE NUMBER, tcp_retrans must move 0 -> 1, and tcp_rto must
-     have doubled 1000 -> 2000.  KARN'S ALGORITHM is then proven by
+     have doubled 300 -> 600.  KARN'S ALGORITHM is then proven by
      acknowledging that retransmission after another 500 ms and
      requiring tcp_rto to be UNCHANGED: a stack that sampled the
      ambiguous acknowledgment would recompute the RTO and land on 1801.
@@ -146,10 +146,19 @@ THE HIGH-BIT ADDRESS REGRESSION, AND WHY THE WHOLE BENCH IS 192.168.x.x
   RST on the link and tcp_norst still 0.  10.0.0.0/8 would have found
   neither.
 
+  18. SCALED WINDOWS, PIECES, REPAIR AND RESETS (2026-12-25).  The peer's
+     numbers begin 256 below 2**32.  Its window is scaled, but not beside a
+     SYN; five segments out of order are named by selective acknowledgments,
+     the newest first, joined where they touch, and read back in order; the
+     first of eight segments is lost and goes out again on the third piece
+     behind it, alone and without the timer; a reset that only falls into the
+     window is answered and not believed.
+
 WHAT IS NOT PROVEN, AND SAYING SO IS THE POINT
 
-  * NO CONGESTION CONTROL IS TESTED because there is none to test - see
-    tcp.pi4's gap 1.  Nothing here would notice its absence.
+  * THE CONGESTION WINDOW OVER TIME.  Group 18 sees it halved after one
+    loss.  How it grows, and what a whole transfer does with losses, wrong
+    order and small windows, is tcpLoopProof.pi4's business.
   * SIMULTANEOUS OPEN and the CLOSING and LAST-ACK paths are NOT
     exercised.  They are reachable through the same harness; each needs
     its own case and nobody has written one.
@@ -179,7 +188,7 @@ THE CLOCK, AND THE ONE PLACE THIS GATE MODELS SOMETHING
 
   So this harness ALSO has a WARP: a four-byte store to #H_CLOCK, which
   the Python side decodes and turns into an offset added to every later
-  read of CNTPCT_EL0.  What that models is a counter that has advanced
+  read of CNTPCT_EL0 (on a board the harness adds it itself).  What that models is a counter that has advanced
   while nothing of ours ran, which is what a counter does.  What it does
   NOT model is the instructions the board would have executed in
   between, and no timer in tcp.pi4 depends on those.  OP_SPIN is kept as
@@ -207,6 +216,11 @@ HOW TO ADD A CASE
   again and refuses the frame if it disagrees with net.pi4's.
 
 Run:  python tools/a64/a64_tcp_check.py
+      python tools/a64/a64_tcp_check.py --board ADDRESS [--mutate]
+                                                   (the same harness, script
+                                                    and frames in the memory
+                                                    of a real Raspberry Pi 4,
+                                                    and no interpreter)
       python tools/a64/a64_tcp_check.py --mutate
       python tools/a64/a64_tcp_check.py --dump     (one line per record)
       python tools/a64/a64_tcp_check.py --cost     (instructions per
@@ -214,10 +228,11 @@ Run:  python tools/a64/a64_tcp_check.py
                                                     nothing - see THE COST
                                                     MODE)
 
---mutate rebuilds the library with one deliberate defect in it, twenty
+--mutate rebuilds the library with one deliberate defect in it, 33
 times, ACROSS ALL CORES - one worker and one directory per mutation, via
 tools/a64/a64_mutate_pool.py, because a serial sweep is the wrong shape
-for a new gate.  Nineteen of the twenty MUST go red; the twentieth is
+for a new gate (a board takes them one after the other).  All but one MUST
+go red, and that one is
 declared in EXPECT_GREEN with the reason it cannot be caught, so that a
 green there is a measured verdict and not an oversight.  THE FIRST
 MUTATION IN THE LIST PUTS `Global tcp_rip.l` BACK, which is the defect
@@ -383,6 +398,10 @@ def tcp_seg(sport: int, dport: int, seq: int, ack: int, flags: int,
 
 
 MSS_OPTION = struct.pack(">BBH", 2, 4, 1460)        # Kind 2, Length 4, 1460
+# What our own SYN carries behind it: a window scale of 0, because the ring of
+# this harness needs none - it is said so that the peer may scale its own - and
+# that selective acknowledgments are understood (RFC 7323 2.2, RFC 2018 2).
+SYN_OPTIONS = MSS_OPTION + bytes((1, 3, 3, 0)) + bytes((1, 1, 4, 2))
 
 
 def tcp_frame(dstmac: bytes, srcmac: bytes, srcip: int, dstip: int,
@@ -420,7 +439,10 @@ def tcp_frame(dstmac: bytes, srcmac: bytes, srcip: int, dstip: int,
  OP_COST_COPY,
  # Which #HW_LINK_* kind the fixture link IS, so that a connection made
  # over the radio has its replies arrive over the radio too.
- OP_LINKKIND) = range(1, 38)
+ OP_LINKKIND,
+ # The repair of losses: found without the timer, the congestion window, the
+ # pieces kept ahead of RCV.NXT.
+ OP_REPAIR) = range(1, 39)
 
 # Anvil/Hal/hal.pbi's #HW_LINK_* numbering, restated for the script.  The
 # harness includes the HAL and uses the names; these two are what the
@@ -438,6 +460,7 @@ NR_WAIT, NR_RECV, NR_DONE, NR_OVER = 1, 2, 3, 4
 # script is built.
 PATCH_DPORT = 1         # TCP destination port <- the socket's tcp_lport
 PATCH_ACK_ISS = 2       # TCP acknowledgment  <- the socket's tcp_iss + d
+PATCH_SACK_ISS = 4      # both edges of one selective acknowledgment <- + tcp_iss
 
 HARNESS = r'''
 ; ======================================================================
@@ -743,6 +766,19 @@ Procedure.i Main()
           hRx[44] = (k >> 8) & $FF
           hRx[45] = k & $FF
         EndIf
+        If (c & 4) <> 0
+          n = 58
+          While n < 66
+            k = ((hRx[n] & $FF) << 24) | ((hRx[n + 1] & $FF) << 16) | ((hRx[n + 2] & $FF) << 8) | (hRx[n + 3] & $FF)
+            k = k + tcp_iss
+            hRx[n] = (k >> 24) & $FF
+            hRx[n + 1] = (k >> 16) & $FF
+            hRx[n + 2] = (k >> 8) & $FF
+            hRx[n + 3] = k & $FF
+            n = n + 4
+          Wend
+          n = 0
+        EndIf
         hFixTcpSum()
       EndIf
       stubRxPtr = @hRx[0]
@@ -961,6 +997,10 @@ Procedure.i Main()
       ; wired would be testing nothing about the kind.
       stubKind = a
       r = stubKind
+    ElseIf op = 38
+      r = tcp_fast
+      e1 = tcp_cwnd
+      e2 = tcp_ooo_count
     EndIf
 
     PokeN(q + 0, op)
@@ -1086,25 +1126,107 @@ def link_rx_none() -> int:
     return int(m.group(1))
 
 
+# ON A RASPBERRY PI 4 INSTEAD OF THE INTERPRETER (--board ADDRESS, 2026-12-25).
+# The same harness, script and expected frames; what the interpreter provided
+# is in the program instead: the script is data in it, the clock is the board's
+# with the warps added, and the results stand behind a header that says how long
+# they are. The two windows the upload receiver writes to are cleared, because a
+# board's memory does not start at zero. MMU, caches and UART stay as the
+# monitor has them, and nothing is written to the UART.
+BOARD = None
+BOARD_LOAD, BOARD_STACK = 0x00A00000, 0x04F00000
+BOARD_HEAD = 64
+BOARD_DONE = 0x54435044             # "DPCT", the harness reached its last line
+BOARD_EDITS = (
+    ('XIncludeFile "RaspberryPi4/Lib/timer.pi4"\n', """Global hSkew.i
+Procedure.i hCounter()
+  ASM
+    mrs x0, cntpct_el0
+  EndASM
+EndProcedure
+Procedure.i Micros() : ProcedureReturn hCounter() / 54 + hSkew * 1000 : EndProcedure
+Procedure.i Millis() : ProcedureReturn Micros() / 1000 : EndProcedure
+"""),
+    ("      PokeN(#H_CLOCK, a)\n", "      hSkew = hSkew + a\n"),
+    ("  p = #H_SCRIPT\n  q = #H_RESULT\n", """  For i = 0 To $1FFFFF Step 8 : PokeI($05000000 + i, 0) : Next
+  For i = 0 To 15 : PokeN(#H_RESULT + i * 4, 0) : Next
+  p = ?hScript
+  q = #H_RESULT + %d
+""" % BOARD_HEAD),
+    ('''    UartWriteStr("TXOVERFLOW ")
+  EndIf
+  UartWriteStr("tcpharness done")
+  ProcedureReturn 0
+EndProcedure
+''', '''    PokeN(#H_RESULT + 4, 1)
+  EndIf
+  PokeN(#H_RESULT + 28, q + 4 - #H_RESULT)
+  PokeN(#H_RESULT, $%X)
+  ProcedureReturn 0
+EndProcedure
+DataSection
+hScript:
+__SCRIPT__
+EndDataSection
+''' % BOARD_DONE),
+)
+
+
 def write_harness(lib_include: str, path: pathlib.Path,
-                  recv_include: str = RECV_DEFAULT) -> None:
+                  recv_include: str = RECV_DEFAULT, script: bytes = b"") -> None:
     """TWO includes, because there are two files under test.
 
     A mutation replaces exactly one of them with its own copy and leaves
     the other pointing at the tree, so a defect in tcp.pi4 and a defect
     in netrecv.pi4 are separate verdicts."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = HARNESS.replace("__LIB__", lib_include)
+    text = HARNESS
+    if BOARD:
+        for old, new in BOARD_EDITS:
+            assert text.count(old) == 1, "the harness changed: " + old[:60]
+            text = text.replace(old, new)
+        words = struct.unpack("<%dI" % (len(script) // 4), script)
+        text = text.replace("__SCRIPT__", "\n".join(
+            "  Data.l " + ",".join("$%X" % w for w in words[k:k + 24])
+            for k in range(0, len(words), 24)))
+    text = text.replace("__LIB__", lib_include)
     text = text.replace("__RECV__", recv_include)
     text = text.replace("__LINK_RX_NONE__", str(link_rx_none()))
     path.write_text(text, encoding="utf-8")
+
+
+def run_on_board(img: pathlib.Path):
+    """One returning run in the board's memory; what it left, as the
+    interpreter's memory would have it. Nothing is written to its card."""
+    import subprocess
+    sys.path.insert(0, str(ROOT / "tools"))
+    import board_run                                    # noqa: E402
+    from anvil_readback import read_range               # noqa: E402
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "board_run.py"),
+                        str(img) + ".pmf", "--console-ip", BOARD, "--out", str(img.parent),
+                        "--name", img.stem, "--expect-x0", "0", "--no-shot", "--timeout", "60"],
+                       text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode:
+        raise SystemExit("the board did not run it to its end:\n" + r.stdout[-1500:])
+    console = board_run.NetConsole(BOARD, board_run.DEFAULT_CONSOLE_PORT)
+    console.settle(0.3, 3)
+
+    def read(at, size):
+        return read_range(console, at, size, chunk_bytes=min(size, 32768), progress=lambda *a: None)[0]
+    head = struct.unpack("<8I", read(H_RESULT, 32))
+    if head[0] != BOARD_DONE or not BOARD_HEAD < head[7] < 0x100000:
+        raise SystemExit("the harness's results are not there: %s" % [hex(x) for x in head])
+    data = read(H_RESULT, head[7])
+    mem = {H_RESULT + i: b for i, b in enumerate(data[BOARD_HEAD:head[7]])}
+    return mem, (b"TXOVERFLOW " if head[1] else b"") + b"tcpharness done"
 
 
 def build(source: pathlib.Path, out: pathlib.Path) -> None:
     import subprocess
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [str(PMFC), "--compile", str(source), "-t", "pi4",
-           "--load-addr", hex(LOAD), "--stack-addr", hex(STACK),
+           "--load-addr", hex(BOARD_LOAD if BOARD else LOAD),
+           "--stack-addr", hex(BOARD_STACK if BOARD else STACK),
            "--entry-returns", "-o", str(out)]
     r = subprocess.run(cmd, cwd=ROOT, env=BUILD_ENV, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -1239,6 +1361,7 @@ P_UP = 0xB1000000           # the upload receiver, the good transfer
 P_UP2 = 0xB2000000          # ... the connection that must NOT be accepted
 P_OV = 0xC1000000           # the upload receiver, over the ceiling
 P_WRAP = 0xE1000000         # group 17, the ring wrap
+P_FAR = 0xFFFFFF00          # group 18, pieces and repair; it passes 2**32 on the way
 
 STRANGER_SEQ = 0x0BADF00D
 
@@ -1274,6 +1397,7 @@ RCVBUF = 16384              # #TCP_RCVBUF in Anvil main's tcp.pi4 (the receive
                             # ring, so also the window a fresh socket offers)
 MSS_RX = 1460               # #TCP_MSS_RX, what we ADVERTISE
 RTO_INIT = 1000             # #TCP_RTO_INIT_MS
+RTO_MIN = 300               # #TCP_RTO_MIN_MS, what a round trip of nothing gives
 TIMEWAIT_MS = 240000        # #TCP_TIMEWAIT_MS, 2*MSL
 # A LINK THAT CANNOT CARRY A FULL MTU.  Until 2026-09-07 this WAS the
 # radio's number - #CYW43_TXBUF was 1152, so Cyw43DataMax() answered 1136
@@ -1303,6 +1427,27 @@ assert sum(WRAP_LENS) > RCVBUF, (
     "or the ring never wraps and the group proves nothing: %d <= %d"
     % (sum(WRAP_LENS), RCVBUF))
 assert max(WRAP_LENS) <= 4096, "OP_READ reads into hScratch, which is 4096"
+
+
+def sack_option(*pieces):
+    """NOP NOP, Kind 5: what is held ahead."""
+    return bytes((1, 1, 5, 2 + 8 * len(pieces))) + b"".join(
+        struct.pack(">II", a & 0xFFFFFFFF, b & 0xFFFFFFFF) for a, b in pieces)
+
+
+FAR_OPTIONS = (struct.pack(">BBH", 2, 4, 500) + bytes((1, 3, 3, 7)) + bytes((1, 1, 4, 2)))
+# Offsets into the peer's data.  The hole in front is filled last but one.
+FAR_PIECES = (
+    ("far_p1", 100, 150, "50 octets ahead of a hole of 100"),
+    ("far_p2", 250, 300, "a second piece"),
+    ("far_p3", 150, 250, "what joins the two"),
+    ("far_p4", 400, 420, "a third, further on"),
+    ("far_p5", 0, 120, "the hole, and 20 octets again"),
+)
+
+
+def far_body(first, end):
+    return bytes(33 + (i * 7) % 89 for i in range(first, end))
 
 
 def wrap_body(k, ln):
@@ -2130,6 +2275,53 @@ def build_script() -> tuple[Script, dict, dict]:
           a=ln)
         seq += ln
 
+    # =================================================================
+    #  18. SCALED WINDOWS, PIECES OUT OF ORDER, REPAIR WITHOUT THE TIMER,
+    #      AND RESETS THAT ARE NOT BELIEVED (2026-12-25)
+    # =================================================================
+    # The peer offers a scale of 7, selective acknowledgments and segments of
+    # 500, so eight of ours are 4000 octets, which the send ring holds.  Its
+    # numbers begin 256 below 2**32: every list of pieces crosses the wrap.
+    a("far_reset", OP_RESET, "NetInit + TcpInit for group 18")
+    a("far_setmac", OP_SETMAC, "NetSetMac", blob=OUR_MAC)
+    a("far_setip", OP_SETIP, "NetSetIPv4 192.168.1.50/24",
+      a=OUR_IP, b=MASK, c=GW_IP)
+    a("far_arp", OP_ARPSET, "pin the peer", a=PEER_IP, blob=PEER_MAC)
+    a("far_use", OP_USE, "TcpUse(0)", a=0)
+    a("far_connect", OP_CONNECT, "TcpConnect(peer, 9200)", a=PEER_IP, b=9200)
+
+    def far(name, label, off, ack, flags=ACK, window=64, payload=b"",
+            options=b"", ident=0x9400, patch=PATCH_DPORT | PATCH_ACK_ISS):
+        inject(name, label,
+               peer(9200, (P_FAR + off) & 0xFFFFFFFF, 0, flags, window,
+                    payload=payload, options=options, ident=ident),
+               patch=patch, delta=ack)
+    far("far_synack", "SYN-ACK: scale 7, SACK, MSS 500, window 8192 unscaled",
+        0, 1, SYN | ACK, 8192, options=FAR_OPTIONS)
+    a("far_wnd0", OP_ZWIN, "a window beside a SYN is never scaled")
+    far("far_open", "window field 64", 1, 1)
+    a("far_wnd1", OP_ZWIN, "and every other one is: 64 << 7")
+    # --- what arrives ahead ---
+    for name, first, end, why in FAR_PIECES:
+        far(name, why, 1 + first, 1, payload=far_body(first, end))
+    a("far_kept", OP_REPAIR, "one piece is left, the last one")
+    a("far_read", OP_READ, "the first 300 octets, in order", a=1000)
+    # --- eight segments of ours, the first is lost ---
+    a("far_send", OP_SEND, "4000 octets, eight segments", blob=BULK + BULK[:1000])
+    a("far_cwnd", OP_REPAIR, "before anything is missing")
+    for k in (1, 2, 3):
+        far("far_dup%d" % k, "the peer has segments 2 to %d" % (k + 1), 301, 1,
+            options=sack_option((501, 501 + 500 * k)),
+            patch=PATCH_DPORT | PATCH_ACK_ISS | PATCH_SACK_ISS)
+    a("far_fast", OP_REPAIR, "found on the third, without the timer")
+    far("far_all", "everything arrived", 301, 4001)
+    a("far_calm", OP_REPAIR, "half the window is left")
+    # --- resets ---
+    far("far_rst_ahead", "a reset in the window, not at RCV.NXT", 401, 4001, RST)
+    a("far_alive", OP_STATE, "still ESTABLISHED")
+    far("far_rst", "a reset at RCV.NXT", 301, 4001, RST)
+    a("far_gone", OP_STATE, "CLOSED, by a reset")
+
     return s, at, book
 
 
@@ -2301,11 +2493,11 @@ def check(res: list[Result], at: dict, book: dict,
            "the ephemeral port is %d; RFC 6335 4.2's Dynamic range is "
            "49152-65535 and tcp.pi4 says it picks from there" % lport3, fails)
     graded("connect3", syn, lport3, 80, iss3, 0, SYN, RCVBUF,
-           options=MSS_OPTION,
-           note="data offset 6, MSS Kind 2 Length 4 value 1460 BIG-endian, "
+           options=SYN_OPTIONS,
+           note="data offset 8, MSS Kind 2 Length 4 value 1460 BIG-endian, "
                 "no ACK bit and an empty acknowledgment field")
-    expect(syn[46] == 0x60,
-           "the SYN's data offset octet is $%02X, wanted $60 - twenty octets "
+    expect(syn[46] == 0x80,
+           "the SYN's data offset octet is $%02X, wanted $80 - twenty octets "
            "of header and one four-octet option" % syn[46], fails)
     expect(syn[54:58] == MSS_OPTION,
            "the SYN's options are %s, wanted %s (Kind 2, Length 4, 1460)"
@@ -2342,10 +2534,9 @@ def check(res: list[Result], at: dict, book: dict,
     no_frame("ack3a", "a pure acknowledgment that empties the pipe needs no "
                       "answer; an unsolicited bare ACK here would be a "
                       "packet storm at line rate")
-    expect(R("mss3b").e2 == RTO_INIT,
+    expect(R("mss3b").e2 == RTO_MIN,
            "after one round-trip measurement of about zero milliseconds the "
-           "RTO is %d, wanted %d - RFC 6298 2.4 rounds anything under a "
-           "second up to a second" % (R("mss3b").e2, RTO_INIT), fails)
+           "RTO is %d, wanted %d, the shortest there is" % (R("mss3b").e2, RTO_MIN), fails)
 
     code("send3b", len(D_AGAIN))
     graded("send3b", one_frame("send3b"),
@@ -2373,9 +2564,9 @@ def check(res: list[Result], at: dict, book: dict,
     lost = one_frame("send3c")
     graded("send3c", lost, lport3, 80, iss3 + 26, P_MAIN + 13, ACK,
            RCVBUF - len(D_IN), data=D_LOST)
-    expect(R("mss3c").e2 == RTO_INIT,
+    expect(R("mss3c").e2 == RTO_MIN,
            "the RTO is %d ms with a segment outstanding, wanted %d"
-           % (R("mss3c").e2, RTO_INIT), fails)
+           % (R("mss3c").e2, RTO_MIN), fails)
 
     again = one_frame("tick_rto",
                       "the retransmission timer must put back exactly one "
@@ -2398,19 +2589,18 @@ def check(res: list[Result], at: dict, book: dict,
            "tcp_retrans is %d after one retransmission, wanted 1.  This "
            "counter is the only proof the recovery path FIRED rather than "
            "being reasoned about" % R("counts_post").e2, fails)
-    expect(R("mss3d").e2 == 2 * RTO_INIT,
+    expect(R("mss3d").e2 == 2 * RTO_MIN,
            "the RTO is %d ms after the timer fired, wanted %d.  RFC 6298 "
            "5.5: 'the host MUST set RTO <- RTO * 2'"
-           % (R("mss3d").e2, 2 * RTO_INIT), fails)
+           % (R("mss3d").e2, 2 * RTO_MIN), fails)
     no_frame("ack3c", "the acknowledgment empties the pipe and needs no "
                       "answer")
-    expect(R("mss3e").e2 == 2 * RTO_INIT,
+    expect(R("mss3e").e2 == 2 * RTO_MIN,
            "KARN'S ALGORITHM: the RTO is %d ms after an acknowledgment of a "
            "RETRANSMITTED segment, wanted it UNCHANGED at %d.  RFC 6298 3.1: "
            "'TCP MUST NOT use retransmitted segments' for a round-trip "
-           "sample.  A stack that sampled this ambiguous 1600 ms would land "
-           "near 1801 and its RTO would collapse under loss"
-           % (R("mss3e").e2, 2 * RTO_INIT), fails)
+           "sample, and this one would be a sample of 1600 ms"
+           % (R("mss3e").e2, 2 * RTO_MIN), fails)
 
     # =================================================================
     #  4b. THE RST FOR A STRANGER, AND THE CONNECTION IT MUST NOT TOUCH
@@ -2513,9 +2703,9 @@ def check(res: list[Result], at: dict, book: dict,
            "counter for the whole table precisely so that cannot happen"
            % l0, fails)
     graded("connect0", syn0, l0, 8080, iss0, 0, SYN, RCVBUF,
-           options=MSS_OPTION)
+           options=SYN_OPTIONS)
     graded("connect1", syn1, l1, 8081, iss1, 0, SYN, RCVBUF,
-           options=MSS_OPTION)
+           options=SYN_OPTIONS)
 
     code("synack0", S_ESTABLISHED)
     graded("synack0", one_frame("synack0"),
@@ -2657,7 +2847,7 @@ def check(res: list[Result], at: dict, book: dict,
     if syn2 and len(syn2) >= 60:
         l2, iss2b = be16(syn2, 34), be32(syn2, 38)
         graded("connect2", syn2, l2, 7000, iss2b, 0, SYN, RCVBUF,
-               options=MSS_OPTION, srcmac=RADIO_MAC,
+               options=SYN_OPTIONS, srcmac=RADIO_MAC,
                note="THE MSS WE ADVERTISE IS STILL 1460 ON A 1136-OCTET "
                     "LINK.  RFC 9293 3.7.1: the option is about our RECEIVE "
                     "path, and both interfaces can receive a full frame.  "
@@ -2751,7 +2941,7 @@ def check(res: list[Result], at: dict, book: dict,
                % (dotted(be32(hbsyn, 30)), be32(hbsyn, 30),
                   dotted(HB_PEER_IP), HB_PEER_IP), fails)
         graded("hb_connect", hbsyn, hbl, 80, hbiss, 0, SYN, RCVBUF,
-               options=MSS_OPTION, dstip=HB_PEER_IP, srcip=HB_OUR_IP)
+               options=SYN_OPTIONS, dstip=HB_PEER_IP, srcip=HB_OUR_IP)
         code("hb_synack", S_ESTABLISHED,
              "THE REGRESSION.  A peer whose address has bit 31 set must "
              "reach ESTABLISHED.  With `Global tcp_rip.l` back in place "
@@ -3178,6 +3368,74 @@ def check(res: list[Result], at: dict, book: dict,
            "waits out its persist timer instead"
            % (lim, want_sent, sent), fails)
 
+    # =================================================================
+    #  18. SCALED WINDOWS, PIECES, REPAIR, RESETS
+    # =================================================================
+    fsyn = one_frame("far_connect")
+    if fsyn is None or len(fsyn) < 66:
+        fails.append("far_connect: no SYN, so group 18 measured nothing")
+        return
+    fport, fiss = be16(fsyn, 34), be32(fsyn, 38)
+
+    def far_ack(name, off, window, options=b"", note=""):
+        graded(name, one_frame(name, note), fport, 9200, fiss + 1,
+               (P_FAR + off) & 0xFFFFFFFF, ACK, window, options=options, note=note)
+    far_ack("far_synack", 1, RCVBUF)
+    expect(R("far_wnd0").e2 == 8192,
+           "SND.WND is %d after a SYN-ACK whose field says 8192; the scale "
+           "does not count beside a SYN (RFC 7323 2.2)" % R("far_wnd0").e2, fails)
+    no_frame("far_open", "a window update asks for no answer")
+    expect(R("far_wnd1").e2 == 64 << 7,
+           "SND.WND is %d after a field of 64 with the peer's scale of 7, "
+           "wanted %d" % (R("far_wnd1").e2, 64 << 7), fails)
+
+    def held(*pieces):
+        return sack_option(*[(P_FAR + 1 + a, P_FAR + 1 + b) for a, b in pieces])
+    far_ack("far_p1", 1, RCVBUF, held((100, 150)),
+            "RFC 2018: what is held ahead is said beside the number still waited for")
+    far_ack("far_p2", 1, RCVBUF, held((250, 300), (100, 150)),
+            "the piece that came last is named first")
+    far_ack("far_p3", 1, RCVBUF, held((100, 300)), "three pieces that touch are one")
+    far_ack("far_p4", 1, RCVBUF, held((400, 420), (100, 300)))
+    far_ack("far_p5", 301, RCVBUF - 300, held((400, 420)),
+            "the hole is filled: 300 octets are in order, one piece still ahead")
+    expect(R("far_kept").e2 == 1, "%d pieces are kept, wanted 1" % R("far_kept").e2, fails)
+    rd = R("far_read")
+    expect(rd.blob == far_body(0, 300),
+           "the 300 octets that came in five pieces read back as %s, wanted %s"
+           % (rd.blob.hex(), far_body(0, 300).hex()), fails)
+
+    sent = frames("far_send")
+    expect(len(sent) == 8, "4000 octets left in %d segments, wanted 8 of 500 "
+           "within a window of ten" % len(sent), fails)
+    whole = BULK + BULK[:1000]
+    narrow = RCVBUF - 300               # reading so little is no reason yet to tell the peer about the room
+    for k, f in enumerate(sent):
+        graded("far_send", f, fport, 9200, fiss + 1 + 500 * k, (P_FAR + 301) & 0xFFFFFFFF,
+               ACK, narrow, data=whole[500 * k:500 * k + 500], note="segment %d" % k)
+    before = R("far_cwnd")
+    expect(before.r == 0 and before.e1 >= 4000,
+           "before a loss: %d found, a congestion window of %d; wanted 0 and "
+           "4000 at least" % (before.r, before.e1), fails)
+    for k in (1, 2):
+        no_frame("far_dup%d" % k, "too few duplicates to call it a loss, and no new data to send")
+    graded("far_dup3", one_frame("far_dup3", "RFC 6675: with three segments behind it a hole is a loss"),
+           fport, 9200, fiss + 1, (P_FAR + 301) & 0xFFFFFFFF, ACK, narrow, data=whole[:500],
+           note="the first segment again, and only that one")
+    expect(R("far_fast").r == 1, "%d losses were found without the timer, wanted 1" % R("far_fast").r, fails)
+    no_frame("far_all", "everything is acknowledged")
+    expect(R("far_calm").e1 <= before.e1 // 2 + 500,
+           "the congestion window is %d after a loss, and was %d; RFC 5681 "
+           "halves it" % (R("far_calm").e1, before.e1), fails)
+    graded("far_rst_ahead", one_frame("far_rst_ahead", "RFC 5961 3.2: a reset that only falls into "
+                                      "the window is answered with an ACK"),
+           fport, 9200, fiss + 4001, (P_FAR + 301) & 0xFFFFFFFF, ACK, narrow, options=held((400, 420)))
+    code("far_alive", S_ESTABLISHED, "a guess at the window must not end a connection")
+    no_frame("far_rst", "nothing answers a reset")
+    expect(R("far_gone").r == S_CLOSED and R("far_gone").e2 == 1,
+           "after a reset at RCV.NXT the state is %d and was-reset %d; wanted "
+           "%d and 1" % (R("far_gone").r, R("far_gone").e2, S_CLOSED), fails)
+
 
 # =====================================================================
 #  MUTATION - proof the gate can go red
@@ -3235,10 +3493,12 @@ MUTATIONS = [
      1,
      "RFC 6298 5.5, 'the host MUST set RTO <- RTO * 2'"),
 
-    ("Karn's line deleted - a sample taken from a retransmission",
-     "  tcp_rtt_timing = 0\n"
-     "  tcp_rto = tcp_rto * 2",
-     "  tcp_rto = tcp_rto * 2",
+    ("Karn's lines deleted - a sample taken from a retransmission",
+     ("  tcp_rtt_timing = 0\n"
+      "  tcp_rto = tcp_rto * 2",
+      "  tcp_rtt_timing = 0                      ; Karn:"),
+     ("  tcp_rto = tcp_rto * 2",
+      "  ; Karn:"),
      1,
      "RFC 6298 3.1; this one line is the difference between an RTO that "
      "recovers and one that collapses under loss"),
@@ -3274,19 +3534,21 @@ MUTATIONS = [
      "accepted and the receive ring is overrun by exactly one segment"),
 
     ("the receive window edge allowed to move backwards",
-     "  If TcpSeqGe(newedge, tcp_rcv_edge + lim) <> 0\n"
-     "    tcp_rcv_edge = newedge\n"
-     "  EndIf",
-     "  tcp_rcv_edge = newedge",
+     "  If TcpSeqGe(room, tcp_rcv_edge + lim) <> 0\n"
+     "    open = room - tcp_rcv_nxt\n"
+     "    w = open\n"
+     "  EndIf\n",
+     "  w = #TCP_RCVBUF - tcp_rcv_cnt - 1\n"
+     "  tcp_rcv_edge = tcp_rcv_nxt + w\n",
      1,
      "RFC 9293 3.8.6.2.2; the one property that makes a dynamic window as "
      "safe as a fixed one is that the right edge never retreats"),
 
     ("TcpAckArm removes the SYN from `acked` unconditionally",
-     "  If TcpSeqLe(tcp_snd_una, tcp_iss) <> 0\n"
-     "    acked = acked - 1\n"
-     "  EndIf",
-     "  acked = acked - 1",
+     "    If TcpSeqLe(tcp_snd_una, tcp_iss) <> 0\n"
+     "      acked = acked - 1\n"
+     "    EndIf",
+     "    acked = acked - 1",
      1,
      "one acknowledged octet is left in the send ring and is transmitted "
      "again as a one-octet segment nobody asked for"),
@@ -3305,12 +3567,10 @@ MUTATIONS = [
      "the peer is told we have received our own sequence space"),
 
     ("a RST answered with an ACK",
-     "  If (tcp_seg_flags & #TCP_RST) <> 0\n"
      "    tcp_rst_rx = tcp_rst_rx + 1\n"
      "    tcp_reset_seen = 1\n"
      "    tcp_err = #NET_TCP_E_RESET\n"
      "    If tcp_state = #TCP_SYN_RECEIVED",
-     "  If (tcp_seg_flags & #TCP_RST) <> 0\n"
      "    TcpSendAck()\n"
      "    tcp_rst_rx = tcp_rst_rx + 1\n"
      "    tcp_reset_seen = 1\n"
@@ -3321,8 +3581,8 @@ MUTATIONS = [
      "forever; RFC 9293 3.5.2 forbids it"),
 
     ("the retransmission sent from SND.NXT instead of SND.UNA",
-     "    TcpSendSeg(tcp_snd_una, #TCP_ACK, n, 0)",
-     "    TcpSendSeg(tcp_snd_nxt, #TCP_ACK, n, 0)",
+     "  If TcpSendSeg(tcp_hole_seq, flags, n, 0) <> #NET_TCP_OK",
+     "  If TcpSendSeg(tcp_snd_nxt, flags, n, 0) <> #NET_TCP_OK",
      1,
      "RFC 6298 5.4 wants 'the earliest segment that has not been "
      "acknowledged'; sending a new one leaves the hole open forever"),
@@ -3332,7 +3592,7 @@ MUTATIONS = [
      "  TcpSendSeg(tcp_iss, #TCP_SYN, 0, 1)",
      "  ; <SEQ=ISS><CTL=SYN>, with our MSS on it.\n"
      "  TcpSendSeg(tcp_iss, #TCP_SYN, 0, 0)",
-     1,
+     2,
      "the peer then assumes 536 (RFC 9293 3.7.1's MUST) and every reply "
      "arrives in third-sized segments"),
 
@@ -3388,11 +3648,11 @@ MUTATIONS = [
 # on its own - the finding belongs in the report, not in a silent skip.
 MUTATIONS.append(
     ("TcpAckArm does not remove the FIN from `acked`",
-     "  If tcp_fin_sent <> 0\n"
-     "    If TcpSeqGt(tcp_seg_ack, tcp_fin_seq) <> 0\n"
-     "      acked = acked - 1\n"
-     "    EndIf\n"
-     "  EndIf",
+     "    If tcp_fin_sent <> 0\n"
+     "      If TcpSeqGt(tcp_seg_ack, tcp_fin_seq) <> 0\n"
+     "        acked = acked - 1\n"
+     "      EndIf\n"
+     "    EndIf",
      "  ; the FIN adjustment, removed by a mutation",
      1,
      "EXPECTED GREEN: `If acked > tcp_snd_cnt : acked = tcp_snd_cnt` two "
@@ -3401,15 +3661,16 @@ MUTATIONS.append(
      "changes nothing observable.  It is defensive, not load bearing"))
 
 # ---- THE RUN-BASED RING COPY, 2026-09-07 --------------------------
-# Four mutations for four lines, because a run-based ring copy can fail
+# One for each side of the ring, because a run-based ring copy can fail
 # in ways a per-octet one could not: the old loop masked the index on
 # every single octet, so "the wrap" was not a case anybody could get
-# wrong.  Group 17 is the only group that moves more than #TCP_RCVBUF
+# wrong.  (The copying itself is Anvil/Network/byte_move.pbi's now, which
+# every packet of every test goes through.)  Group 17 is the only group that moves more than #TCP_RCVBUF
 # octets through one socket, so it is the only group these can go red in.
 MUTATIONS.extend([
-    ("TcpRcvPush ignores the end of the ring - THE WRAP",
+    ("tcp_RcvPut ignores the end of the ring - THE WRAP",
      "    run = #TCP_RCVBUF - w\n",
-     "    run = left\n",
+     "    run = n\n",
      1,
      "one run is written past the end of this socket's ring and into the "
      "next socket's, and nothing else in this gate moves enough octets "
@@ -3422,28 +3683,47 @@ MUTATIONS.extend([
      "the tail of a wrapped read comes out of the NEXT socket's ring "
      "instead of the start of this one, so the caller is handed somebody "
      "else's data with no error anywhere"),
+])
 
-    ("tcp_Move's 8-octet rung stops checking the SOURCE alignment",
-     "  If (d & 7) = 0 And (s & 7) = 0\n",
-     "  If (d & 7) = 0\n",
+# ---- WHAT TCP LEARNED ON 2026-12-25, group 18 ----------------------
+MUTATIONS.extend([
+    ("what arrives ahead is put where the next octet belongs",
+     "  w = (tcp_rcv_tail + tcp_rcv_cnt + ahead) & #TCP_RCVMASK\n",
+     "  w = (tcp_rcv_tail + tcp_rcv_cnt) & #TCP_RCVMASK\n",
      1,
-     "an eight-byte load from an address that is not eight-aligned is an "
-     "Alignment fault on this part with the MMU off, and no exception "
-     "vector is installed - the board stops mid-line and needs a power "
-     "cycle.  The interpreter raises the same fault, which is the only "
-     "reason a width ladder is safe to write here at all"),
+     "its octets then stand in the hole in front of it, and the hole's go "
+     "over them: wrong data with every number right"),
 
-    ("tcp_Move drops the octets the wide rungs could not take",
-     "  e = d + left\n"
-     "  While d < e\n"
-     "    PokeB(d, PeekA(s))\n",
-     "  e = d\n"
-     "  While d < e\n"
-     "    PokeB(d, PeekA(s))\n",
+    ("the peer's window is not scaled",
+     "    tcp_seg_wnd = tcp_seg_wnd << tcp_snd_ws ",
+     "    tcp_seg_wnd = tcp_seg_wnd ",
      1,
-     "every copy whose length or alignment leaves a remainder loses it "
-     "silently.  An even length on an aligned ring is unharmed, which is "
-     "why three of group 17's lengths are odd"),
+     "RFC 7323 2.3; a peer with a large window is then sent a hundredth of it"),
+
+    ("the piece that came last is not named first",
+     "    If TcpSeqLe(PeekL(at + k * 8), tcp_recent) <> 0\n",
+     "    If 1 = 0\n",
+     1,
+     "RFC 2018 4 wants it first, and a sender that keeps only what the first "
+     "block says learns nothing new"),
+
+    ("a loss is only found by the timer",
+     "  flight = tcp_snd_nxt - tcp_snd_una\n"
+     "  tcp_ssthresh = flight / 2\n",
+     "  ProcedureReturn\n",
+     1,
+     "RFC 5681 3.2; every loss then costs 300 ms and more"),
+
+    ("a reset anywhere in the window ends the connection",
+     "    If tcp_seg_seq <> tcp_rcv_nxt\n"
+     "      TcpSendAck()\n"
+     "      ProcedureReturn 0\n"
+     "    EndIf\n"
+     "    tcp_rst_rx",
+     "    tcp_rst_rx",
+     1,
+     "RFC 5961 3; whoever guesses a number in the window ends somebody "
+     "else's connection"),
 ])
 
 EXPECT_GREEN = {
@@ -3524,10 +3804,8 @@ MUTATIONS.append(
 
 MUTATIONS.append(
     ("a segment is built from the CABLE's row whatever kind it latched",
-     "  If NetTcpBuildFrom(tcp_kind, tcp_lip, tcp_rip, seglen, "
-     "@tcp_rmac[0]) = 0",
-     "  If NetTcpBuildFrom(#HW_LINK_WIRED, tcp_lip, tcp_rip, seglen, "
-     "@tcp_rmac[0]) = 0",
+     "    i=NetTcpBuildFrom(tcp_kind,tcp_lip,tcp_rip,seglen,@tcp_rmac[0])",
+     "    i=NetTcpBuildFrom(#HW_LINK_WIRED,tcp_lip,tcp_rip,seglen,@tcp_rmac[0])",
      1,
      "a connection opened on the radio would leave with the cable's "
      "hardware address as its source, which a real access point drops "
@@ -3554,8 +3832,11 @@ MUTATIONS.append(
 def one_run(lib_include: str, harness: pathlib.Path, img: pathlib.Path,
             script: Script, step_limit: int = STEP_LIMIT,
             recv_include: str = RECV_DEFAULT):
-    write_harness(lib_include, harness, recv_include)
+    write_harness(lib_include, harness, recv_include, script.finish())
     build(harness, img)
+    if BOARD:
+        mem, uart = run_on_board(img)
+        return read_results(mem, script.labels), uart, 0
     cpu, uart, steps = run(img, script.finish(), step_limit)
     res = read_results(cpu.memory, script.labels)
     return res, uart, steps
@@ -3602,6 +3883,10 @@ def mutate_one(idx: int, workdir: pathlib.Path) -> int:
                       workdir / "tcpcheck_mut.img", script, budget,
                       recv_include)
     except SystemExit as exc:
+        if str(exc).startswith("build failed"):
+            # The compiler said no, and the check never saw the mutant.
+            print("%sERROR\tDOES NOT COMPILE" % pool.VERDICT)
+            return 1
         red = True
         note = str(exc).splitlines()[0][:70]
         one = None
@@ -3627,6 +3912,23 @@ def mutate_one(idx: int, workdir: pathlib.Path) -> int:
     return 0
 
 
+def mutate_on_board(root: pathlib.Path) -> list[str]:
+    """One after the other: there is one board. A mutant that never comes back
+    is ended by the board's deadman, and the next one waits for the console."""
+    import contextlib
+    import io
+    lines = []
+    for idx, one in enumerate(MUTATIONS):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            mutate_one(idx, root / str(idx))
+        line = next((x[len(pool.VERDICT):] for x in said.getvalue().splitlines()
+                     if x.startswith(pool.VERDICT)), "ERROR\tno verdict")
+        print("  %2d of %d: %s" % (idx + 1, len(MUTATIONS), line.replace("\t", " ")), flush=True)
+        lines.append(pool.VERDICT + line)
+    return lines
+
+
 def mutate(clean_steps: int) -> int:
     """Fan the mutations out across the machine and collect the verdicts
     in index order.  ONE WORKER PER MUTATION, ONE DIRECTORY PER WORKER;
@@ -3637,19 +3939,26 @@ def mutate(clean_steps: int) -> int:
     procs = pool.worker_count()
     root = WORK / "tcp"
     t0 = time.time()
-    print("MUTATION TEST - %d mutations, step budget %d (the clean run was "
-          "%d)" % (len(MUTATIONS), budget, clean_steps))
-    print("  %d workers on %d logical CPUs; each mutant is a COPY in "
-          "%s/<n>/ and the library is never opened for writing"
-          % (procs, os.cpu_count() or 0, root.relative_to(ROOT).as_posix()))
+    if BOARD:
+        print("MUTATION TEST - %d mutations, one after the other on the board; each is a "
+              "COPY in %s/<n>/" % (len(MUTATIONS), root.relative_to(ROOT).as_posix()))
+    else:
+        print("MUTATION TEST - %d mutations, step budget %d (the clean run was "
+              "%d)" % (len(MUTATIONS), budget, clean_steps))
+        print("  %d workers on %d logical CPUs; each mutant is a COPY in "
+              "%s/<n>/ and the library is never opened for writing"
+              % (procs, os.cpu_count() or 0, root.relative_to(ROOT).as_posix()))
     print()
 
     # Every worker is handed the SAME compiler this run resolved, so a
     # sweep never builds its mutants with a different compiler from the
     # clean run it is compared against.
-    lines = pool.run_parallel(pathlib.Path(__file__).resolve(), ROOT,
-                              len(MUTATIONS), root, procs, label="mutation",
-                              extra_args=["--compiler", str(PMFC)])
+    if BOARD:
+        lines = mutate_on_board(root)
+    else:
+        lines = pool.run_parallel(pathlib.Path(__file__).resolve(), ROOT,
+                                  len(MUTATIONS), root, procs, label="mutation",
+                                  extra_args=["--compiler", str(PMFC)])
 
     failures = 0
     print()
@@ -3721,6 +4030,10 @@ def main() -> int:
                          "it is run with --compile")
     ap.add_argument("--mutate", action="store_true",
                     help="prove the gate can fail, by breaking the library")
+    ap.add_argument("--board", metavar="ADDRESS", default=None,
+                    help="run the harness in the memory of the Raspberry Pi 4 "
+                         "whose Anvil console answers there, and start no "
+                         "interpreter; take the board's lease first")
     ap.add_argument("--dump", action="store_true",
                     help="print every frame the library staged")
     ap.add_argument("--cost", action="store_true",
@@ -3735,12 +4048,17 @@ def main() -> int:
     args = ap.parse_args()
 
     globals()["PMFC"] = resolve_compiler(args.compiler)
+    if args.board:
+        global BOARD
+        BOARD = args.board
     if args.mutate_one is not None:
         if not args.mutate_dir:
             raise SystemExit("--mutate-one needs --mutate-dir")
         return mutate_one(args.mutate_one, pathlib.Path(args.mutate_dir))
 
     if args.cost:
+        if BOARD:
+            raise SystemExit("--cost counts the interpreter's instructions; it says nothing about a board")
         return cost()
 
     if not LIB.exists():
@@ -3818,7 +4136,8 @@ def main() -> int:
     print("           ARE PROVEN BY WARPING CNTPCT_EL0, not by executing for")
     print("           four minutes - see THE CLOCK in this file's header for")
     print("           exactly what that models.")
-    print("           NOT covered: congestion control (there is none),")
+    print("           NOT covered: the congestion window over time, which")
+    print("           tcpLoopProof.pi4 does,")
     print("           simultaneous open, CLOSING and LAST-ACK.")
     print("           THE BENCH IS 192.168.x.x, so EVERY case above is")
     print("           measured across the bit-31 boundary that the")

@@ -16,7 +16,6 @@
 pi4 spi
 pi4 wb
 pi4 mouse
-pi4 tcp
 pi4 bt
 pi4 mmio
 pi4 pr

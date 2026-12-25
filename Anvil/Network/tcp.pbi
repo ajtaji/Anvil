@@ -1,23 +1,36 @@
 XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; ======================================================================
-; tcp.pi4 - TCP for the Raspberry Pi 4, over whichever link is up.
+; tcp.pbi - TCP over whichever link is up, IPv4 and IPv6, for every board.
 ;
-; RFC 9293 (STD 7, August 2022 - obsoletes RFC 793), plus RFC 6298 for
-; the retransmission timer. Both are on this machine at
-;   Datasheets/rfc9293-tcp.txt
-;   Datasheets/rfc6298-tcp-rto.txt
-; and EVERY RULE BELOW CITES ITS SECTION. A TCP written from memory is a
-; TCP that works against one peer on one afternoon.
+; RFC 9293 (STD 7, August 2022 - obsoletes RFC 793), with
+;   RFC 6298   the retransmission timer
+;   RFC 7323   window scaling
+;   RFC 2018   selective acknowledgment
+;   RFC 5681   slow start, congestion avoidance, fast retransmit, recovery
+;   RFC 6675   repair by selective acknowledgments; RFC 6582 without them
+;   RFC 3042   new data on the first duplicate acknowledgments
+;   RFC 6928   ten segments to begin with
+;   RFC 5961   which resets are believed; RFC 1337 for TIME-WAIT
+; EVERY RULE BELOW CITES ITS SECTION. A TCP written from memory is a TCP
+; that works against one peer on one afternoon.
+;
+; HOW FAST, AND HOW IT IS KNOWN: docs/evidence/pi4-tcp-sha256-20261225. The
+; Raspberry Pi 4 over its radio, 5 GHz: 9.1 to 9.4 MB/s to the board and 8.2 to
+; 8.8 from it, where the build before had 1.8 to 2.5 and 1.2. Two programs hold
+; it there: tcpLoopProof.pi4 runs two sockets against each other over a network
+; it makes up, with losses, second copies, wrong order and small windows, and
+; tcpSpeed.pi4 with tools/tcp_speed.py over the real one, every byte compared.
 ;
 ; THIS IS THE PICO'S TCP, PORTED, AND THE PORT IS NOT A COPY.
 ; ----------------------------------------------------------------------
 ; RP2350/Lib/tcp.pico2 is the original and it was proven against a real
 ; server: 131,072 bytes byte-exact each way, retransmission proven from
 ; both ends, RST survival, eleven connections on one flash. This file
-; keeps its SHAPE - the same state constants with the same numbers, the
-; same procedure names, the same order of the checks in TcpInput, the
-; same counters, the same deliberate loss injector - so that a defect
-; found on one part can be looked for in the same place on the other.
+; keeps the same state constants with the same numbers, the names of the
+; procedures it began with, the order of the checks in TcpInput and the
+; deliberate loss injector, so that a defect found on one part can be
+; looked for in the same place on the other. Its windows, its repair of
+; losses and its receive ring are its own since 2026-12-25.
 ;
 ; What it does NOT do is pretend the two parts are the same machine.
 ; Three things differ and every one of them is load bearing:
@@ -47,10 +60,10 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ;      against the CURRENT socket, so the state machine still reads
 ;      exactly like the Pico's; TcpUse() is what moves the window.
 ;
-; WHAT THIS SITS ON. RaspberryPi4/Lib/net.pi4 owns frames: it validates
+; WHAT THIS SITS ON. Anvil/Network/net.pbi owns frames: it validates
 ; the Ethernet and IPv4 headers, verifies the TCP checksum, and hands up
 ; ONE segment's coordinates as NetTcpRx*(). It holds no sequence numbers
-; and no states. RaspberryPi4/Lib/link.pi4 owns the wire: it says which
+; and no states. Anvil/Network/link.pbi owns the wire: it says which
 ; interface carries traffic and puts a staged frame on it. This file owns
 ; the protocol and contains no register access and no frame layout below
 ; the TCP header. The seam is deliberate and it is the same seam
@@ -59,10 +72,12 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; REQUIRES, and the main program includes them IN THIS ORDER (house
 ; rule 10: a library never includes a library, the main file lists them):
 ;
-;     XIncludeFile "RaspberryPi4/Lib/timer.pi4"     ; Micros(), millis()
-;     XIncludeFile "RaspberryPi4/Lib/net.pi4"       ; the framing
-;     XIncludeFile "RaspberryPi4/Lib/link.pi4"      ; the wire
-;     XIncludeFile "RaspberryPi4/Lib/tcp.pi4"       ; this file
+;     XIncludeFile "RaspberryPi4/Lib/timer.pi4"     ; Micros(), Millis()
+;     XIncludeFile "Anvil/Network/net.pbi"          ; the framing
+;     XIncludeFile "Anvil/Network/link.pbi"         ; the wire
+;     #TCP_RCVBUF = 262144                          ; if it wants more than
+;     #TCP_SNDBUF = 131072                          ; the defaults, see SIZES
+;     XIncludeFile "Anvil/Network/tcp.pbi"          ; this file
 ;
 ; The exact names this file calls and does not define, so that a missing
 ; include fails at COMPILE time with the name in the message rather than
@@ -79,11 +94,12 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ;     LinkTxStaged()  LinkTxMax()  LinkPumpNet()     link.pi4
 ;     LinkUp()                                       link.pi4
 ;
-; A GATE MAY SUBSTITUTE THE LINK. tools/a64/a64_tcp_check.py compiles a
+; A TEST MAY SUBSTITUTE THE LINK. tools/a64/a64_tcp_check.py compiles a
 ; harness that defines LinkTxStaged / LinkTxMax / LinkPumpNet itself and
-; does NOT include link.pi4, so the whole state machine is driven with
-; byte-exact frames and no device model at all. That is only possible
-; because the three names above are the entire contract.
+; does NOT include link.pbi, so the whole state machine is driven with
+; byte-exact frames and no device model at all; tcpLoopProof.pi4 puts a
+; network of its own there. That is only possible because the three names
+; above are the entire contract.
 ;
 ; ======================================================================
 ; THE WIDTH RULE. READ IT BEFORE EDITING A SINGLE LINE OF ARITHMETIC.
@@ -139,41 +155,29 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; in the same order and with the same numbers, with the differences from
 ; that part marked.
 ;
-;  1. NO CONGESTION CONTROL. There is no slow start, no congestion
-;     window, no fast retransmit and no fast recovery (RFC 5681 is not
-;     implemented at all). Flow control - the peer's advertised window -
-;     IS honoured in full; congestion control is what is missing.
-;     THE COST IS HIGHER HERE THAN ON THE PICO, not lower. The Pico's
-;     note says "do not point this at the internet" because its
-;     bottleneck was a 440 kbit/s bit-banged bus, so it could not
-;     generate congestion if it tried. This board has a gigabit MAC and
-;     can. Fetching one small page with `http get` is inside what a
-;     sender with no congestion window can be trusted with; a bulk
-;     transfer across a WAN is not, and nothing here refuses it, so it
-;     is refused in words.
+;  1. CONGESTION CONTROL IS THE PLAIN KIND: slow start, congestion
+;     avoidance, fast retransmit and fast recovery (RFC 5681), new data
+;     on the first duplicates (RFC 3042), and repair by the peer's
+;     selective acknowledgments (RFC 6675) or, when it sends none, as in
+;     RFC 6582. There is no CUBIC, no pacing and no repair of a lost
+;     repair before the retransmission timer (RFC 8985).
 ;  2. SIXTEEN SOCKETS, bounded by #TCP_SOCKETS, one of
 ;     which may be a listener. A SYN for a port nobody is listening on
 ;     is answered with a RST, which is the correct thing to say and not
 ;     a silent drop.
-;  3. NO WINDOW SCALING (RFC 7323). The window field is 16 bits, so the
-;     ceiling is 65535 bytes in flight. Our buffers are far smaller, so
-;     it binds nothing here.
-;  4. NO SACK, NO TIMESTAMPS, NO ECN, NO URGENT DATA. An URG pointer is
-;     parsed only far enough to be ignored; the segment's data is
-;     delivered in band, which is what every modern stack does anyway
-;     (RFC 6093 deprecates urgent data).
-;  5. BOUNDED OUT-OF-ORDER REASSEMBLY, NOT UNLIMITED. A segment that
-;     arrives ahead of RCV.NXT with a gap is held in a FIXED queue of
-;     #TCP_OOO_SLOTS segments per socket - reserved once, no dynamic
-;     allocation - and delivered in order the instant the gap fills. A
-;     duplicate ACK is sent for every out-of-order arrival so a
-;     conformant peer fast-retransmits (RFC 5681 3.2) rather than making
-;     us wait a full RTO. RFC 9293 3.10.7.4 makes this queuing a MAY.
-;     THE RESIDUAL LIMIT IS REAL: reordering deeper than the queue can
-;     hold spills back to the drop-and-duplicate-ACK path - still
-;     correct, because the peer retransmits, but no faster than a bare
-;     receiver for that segment. There is still no SACK, so a hole is
-;     recovered one segment at a time.
+;  3. WINDOW SCALING (RFC 7323) IS OFFERED AND TAKEN. A board says how
+;     large its rings are; see SIZES.
+;  4. NO TIMESTAMPS, NO ECN, NO URGENT DATA. An URG pointer is parsed
+;     only far enough to be ignored; the segment's data is delivered in
+;     band, which is what every modern stack does anyway (RFC 6093
+;     deprecates urgent data). Without timestamps nothing tells a segment
+;     from one 4 GiB earlier; that takes minutes at a gigabit, longer
+;     than a frame lives on any network this board is on.
+;  5. WHAT ARRIVES AHEAD STAYS WHERE IT BELONGS IN THE RECEIVE RING, and
+;     a list of up to #TCP_RANGES pieces says where it is. The peer hears
+;     of it by selective acknowledgment (RFC 2018) and sends only what is
+;     missing. A piece more than the list holds is dropped and comes
+;     again.
 ;  6. KEEPALIVE EXISTS AND IS OFF. THIS IS THE ONE GAP IN THE PICO'S
 ;     LIST THAT THIS FILE CLOSES, and the reason it could be closed here
 ;     is difference 1 above turned the other way round: RFC 9293 3.8.4
@@ -250,7 +254,7 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 #TCP_H_URP    = 18
 
 ; Control bits, RFC 9293 3.1. CWR and ECE (bits 7 and 6) exist and we
-; never set them - see gap 1.
+; never set them - see gap 4.
 #TCP_FIN = 1
 #TCP_SYN = 2
 #TCP_RST = 4
@@ -264,8 +268,9 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; Every byte is reserved once at load. There is no dynamic allocation.
 ; Legacy passive open converts/rearms its own slot; queued passive open
 ; keeps its listener while child TCBs retain independent close/TIME-WAIT.
-; Bounded Pi-family pool: one queued listener plus fifteen child/other TCBs.
-; Approximately 420 KiB including rings, out-of-order buffers and state.
+; Bounded pool: one queued listener plus fifteen child/other TCBs. The rings
+; are nearly all of the memory: 16 times #TCP_RCVBUF + #TCP_SNDBUF, which is
+; 320 KiB with the sizes below and 6 MiB with the Pi 4's.
 #TCP_SOCKETS = 16
 
 ; ======================================================================
@@ -287,21 +292,19 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ;             1500 - 20 IPv4 - 20 TCP = 1460 is what we advertise. That
 ;             is the ordinary Ethernet number and every peer expects it.
 ;
-;   SEND.     The wired path can build a 1514-byte frame. The radio
-;             cannot: cyw43.pi4's transmit buffer is #CYW43_TXBUF bytes
-;             and the SDPCM and BDC headers take sixteen of them, so the
-;             largest 802.3 frame Cyw43Send will accept is far smaller -
-;             and it REFUSES anything longer rather than truncating,
-;             because a truncated segment is not a shorter message, it
-;             is a corrupt one.
+;   SEND.     Whatever the driver takes. The Pi 4's two take a full
+;             1514-byte frame (the radio since 2026-09-07; its buffer
+;             was 1152 bytes before that), and another board's may take
+;             less. A driver REFUSES anything longer rather than
+;             truncating, because a truncated segment is not a shorter
+;             message, it is a corrupt one.
 ;
 ; So the send ceiling is asked for at RUN TIME, from TcpTxCap() below,
 ; which reads LinkTxMax(). It changes when the link changes, and a
 ; connection that outlives a link change gets the new ceiling on its
-; next segment. The asymmetry is legal and invisible on the wire: MSS
-; constrains the SENDER of data and a sender is always free to send
-; less. It is written down here because a reader comparing 1460 with
-; what actually goes out over Wi-Fi will otherwise assume a bug.
+; next segment. A send ceiling below what we advertise is legal and
+; invisible on the wire: MSS constrains the SENDER of data and a sender
+; is always free to send less.
 #TCP_MSS_RX      = 1460   ; what we ADVERTISE. Our receive capability.
 #TCP_MSS_FLOOR   = 88     ; a peer that offers something absurdly small
                           ; is floored here, so that one byte of data can
@@ -311,67 +314,47 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
                           ; implementations MUST assume a default send
                           ; MSS of 536 (576 - 40)". MUST, not SHOULD.
 
-; The rings. Both are powers of two so the wrap is a mask, and both are
-; sized so the receive window is comfortably more than two full segments
-; - a window smaller than 2*MSS makes the peer's own silly-window
-; avoidance stall it, which looks exactly like packet loss.
+; THE RINGS, one of each kind a socket. A board that wants others than these
+; defines #TCP_RCVBUF and #TCP_SNDBUF before it includes this file: powers of
+; two, so that the wrap is a mask, and more than two full segments, or the
+; peer's own silly-window avoidance stalls it.
 ;
-; ======================================================================
-; THE RECEIVE RING WENT 4096 -> 16384 ON 2026-09-07, AND THE REASON IS A
-; MEASUREMENT RATHER THAN A PREFERENCE.
-; ======================================================================
-; A receiver can never take delivery faster than ONE WINDOW PER ROUND
-; TRIP: the sender may have at most RCV.WND unacknowledged octets
-; outstanding, so the ceiling is
-;
-;     throughput <= RCV.WND / RTT
-;
-; and no amount of work anywhere else in this file can move it. With 4096
-; octets that is 4096/RTT, and on the bench radio it was the binding
-; constraint: an image upload measured 622 KB/s, which is 4096 octets
-; every 6.4 ms - and 4096 octets is not even three full segments. Three
-; segments in flight is not a pipeline, it is stop-and-go with a pause.
-;
-; 16384 IS CHOSEN TO STOP BEING THE CONSTRAINT, NOT TO BE LARGE. Eleven
-; full 1460-octet segments in flight puts the window ceiling at about
-; 2.5 MB/s on that same 6.4 ms round trip, comfortably above what the
-; receive path can service per segment - so after this the limit is the
-; board's own per-segment work, which is a thing that can be measured and
-; reduced, rather than a constant nobody had a number for. More than that
-; would be buying headroom against a bound that no longer binds.
-;
-; THE COST IS #TCP_SOCKETS x 12288 = 48 KiB OF BSS, and this board's BSS
-; window is eight megabytes of which about 7% was in use (see WHERE THIS
-; IMAGE RUNS in the board file). It is reserved once at load like
-; everything else here; there is still no dynamic allocation in this file.
-;
-; THE SEND RING IS DELIBERATELY LEFT AT 4096. It bounds what this board
-; can have outstanding when it is the SENDER, and nothing here has ever
-; been the bulk sender - `net recv` receives, `http get` sends a request
-; line. Raising it would cost the same 48 KiB to speed up a case nobody
-; has measured, which is the opposite of the argument above.
-;
-; FOR ANYONE RAISING IT AGAIN: the advertised window is a 16-bit field and
-; window scaling (RFC 7323) is NOT implemented here, so 65535 is the hard
-; ceiling and TcpAdvertiseWnd's clamp is what enforces it. Above 65536 the
-; ring would be larger than anything that can ever be advertised out of it.
-#TCP_RCVBUF  = 16384
-#TCP_SNDBUF  = 4096
-#TCP_RCVMASK = 16383
-#TCP_SNDMASK = 4095
-
-; ======================================================================
-; THE BOUNDED OUT-OF-ORDER REASSEMBLY QUEUE - RFC 9293 3.10.7.4.
-; ======================================================================
-; 3.10.7.4 makes queuing a segment that arrives ahead of RCV.NXT a MAY,
-; not a MUST. This is that MAY, in a FIXED footprint: #TCP_OOO_SLOTS
-; slots per socket, each large enough for one full receive-MSS segment,
-; reserved once at load and never grown. Four slots absorb the
-; reordering a single dropped segment produces on a one-hop link, which
-; is the case worth the memory.
-#TCP_OOO_SLOTS = 4
-#TCP_OOO_BUFSZ = 1460
-
+; The receive ring is the window, and a receiver gets at most one window for
+; each round trip. The send ring keeps what the peer has not acknowledged, so
+; it is the same bound for the other direction. 16384 bytes were enough while
+; the board took 6.4 ms for a round trip and could not do more than 2.5 MB/s
+; anyway (2026-09-07); the Pi 4 has 262144 and 131072 since 2026-12-25, when
+; the network under it carried 8 to 10 MB/s and TCP 1.7. It is all reserved at
+; load; nothing here allocates.
+CompilerIf Not Defined(TCP_RCVBUF, #PB_Constant)
+  #TCP_RCVBUF = 16384
+CompilerEndIf
+CompilerIf Not Defined(TCP_SNDBUF, #PB_Constant)
+  #TCP_SNDBUF = 4096
+CompilerEndIf
+#TCP_RCVMASK = #TCP_RCVBUF - 1
+#TCP_SNDMASK = #TCP_SNDBUF - 1
+; Window scaling, RFC 7323 2: the window field counts in pieces of 1 << this, so
+; that sixteen bits reach over the ring.
+CompilerIf #TCP_RCVBUF <= 65536
+  #TCP_WS = 0
+CompilerElse
+  CompilerIf #TCP_RCVBUF <= 262144
+    #TCP_WS = 2
+  CompilerElse
+    #TCP_WS = 6
+  CompilerEndIf
+CompilerEndIf
+; An application that reads tells the peer about the room once it is this much.
+; A window that was nearly shut is reopened as soon as a segment fits.
+CompilerIf #TCP_RCVBUF <= 65536
+  #TCP_UPDATE = #TCP_MSS_RX
+CompilerElse
+  #TCP_UPDATE = #TCP_RCVBUF / 4
+CompilerEndIf
+; Pieces of the sequence space a socket can remember, on each side: received
+; ahead of RCV.NXT, and held by the peer ahead of SND.UNA.
+#TCP_RANGES = 32
 ; ======================================================================
 ; TIMERS.
 ; ======================================================================
@@ -382,9 +365,10 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; 32-bit one does. The Pico's file carries a warning that a keepalive
 ; measured in hours would break its clock; here it does not, which is
 ; exactly why gap 6 could be closed on this part and was left open there.
-#TCP_RTO_MIN_MS  = 1000   ; RFC 6298 2.4: "Whenever RTO is computed, if
-                          ; it is less than 1 second then the RTO SHOULD
-                          ; be rounded up to 1 second."
+#TCP_RTO_MIN_MS  = 300    ; RFC 6298 2.4 SHOULD round up to 1 second, for
+                          ; clocks of half a second and networks of 1988.
+                          ; Ours has 1 ms. 300 ms is what Windows uses and
+                          ; above the 200 ms a peer may keep an ACK back.
 #TCP_RTO_MAX_MS  = 60000  ; RFC 6298 2.5: "A maximum value MAY be placed
                           ; on RTO provided it is at least 60 seconds."
 #TCP_RTO_INIT_MS = 1000   ; RFC 6298 2.1: "until a round-trip time (RTT)
@@ -394,16 +378,18 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 #TCP_MAX_RETRIES = 8      ; retransmissions of the SAME segment before
                           ; the connection is declared dead. RFC 9293
                           ; 3.8.3 requires giving up only after "R2" and
-                          ; leaves the value open; at a one-second floor
-                          ; doubling to a sixty-second cap, eight is
-                          ; about four minutes, well inside RFC 1122
-                          ; 4.2.3.5's hundred-second floor for R2.
+                          ; RFC 1122 4.2.3.5 wants a hundred seconds of it
+                          ; at least. From the shortest RTO there is, 300
+                          ; ms, doubling to the sixty-second cap, eight is
+                          ; 136 seconds.
 #TCP_SYN_RETRIES = 5      ; a SYN gets fewer: nothing has been proven
                           ; about the peer yet and a bench wants a
                           ; verdict rather than four minutes of hope.
 #TCP_MSL_MS      = 120000 ; RFC 9293 3.4.2: "For this specification the
                           ; MSL is taken to be 2 minutes."
 #TCP_TIMEWAIT_MS = 240000 ; 2*MSL. RFC 9293 3.6, MUST-13.
+#TCP_UNREAD_MS   = 30000  ; how long the last data of a closed connection
+                          ; waits for a program that has not read it
 #TCP_PERSIST_MIN_MS = 1000
 #TCP_PERSIST_MAX_MS = 60000
 #TCP_KEEP_PROBES   = 3    ; unanswered keepalives before the connection
@@ -440,7 +426,7 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; The variable names are the RFC's own, lowercased, because a reader with
 ; the RFC open should not have to translate. SND.UNA is tcp_snd_una.
 ;
-; HOW A TABLE OF FOUR IS BUILT OUT OF ONE SET OF VARIABLES, AND WHY IT
+; HOW THE TABLE IS BUILT OUT OF ONE SET OF VARIABLES, AND WHY IT
 ; WAS DONE THIS WAY RATHER THAN THE OBVIOUS WAY.
 ; ----------------------------------------------------------------------
 ; The obvious way is to make every field an array and write
@@ -455,7 +441,7 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ; broken, is the worst trade available.
 ;
 ; So the working set is PLAIN GLOBALS - one socket's worth - and the
-; other three sockets are parked in tcp_parked[], an ordinary `.i` array.
+; other sockets are parked in tcp_parked[], an ordinary `.i` array.
 ; tcp_Load and tcp_Save move them, TcpUse(s) is the only thing that
 ; calls either, and every public entry point below begins with TcpUse.
 ;
@@ -475,8 +461,8 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 ;
 ; THE RINGS ARE NOT PARKED. Copying receive/send rings on every socket
 ; switch would be wasteful, so the rings and the
-; reassembly buffers are one flat array apiece and the current socket's
-; slice is reached through tcp_rcvBase / tcp_sndBase / tcp_oooBase,
+; lists of pieces are one flat array apiece and the current socket's
+; slice is reached through tcp_rcvBase, tcp_sndBase and the like,
 ; which TcpUse sets. Bytes have no width problem, so nothing above
 ; applies to them.
 ; ----------------------------------------------------------------------
@@ -484,7 +470,8 @@ XIncludeFile "Anvil/Network/tcp_service.pbi"
 Global tcp_s.i                ; the CURRENT socket, 0..#TCP_SOCKETS-1
 Global tcp_rcvBase.i          ; tcp_s * #TCP_RCVBUF
 Global tcp_sndBase.i          ; tcp_s * #TCP_SNDBUF
-Global tcp_oooBase.i          ; tcp_s * #TCP_OOO_SLOTS * #TCP_OOO_BUFSZ
+Global tcp_keptBase.i         ; where this socket's pieces are in tcp_kept
+Global tcp_haveBase.i         ; and in tcp_have
 
 Global tcp_inuse.i            ; 1 once this socket has been opened. A
                               ; socket in TIME-WAIT is CLOSED and still
@@ -548,11 +535,29 @@ Global tcp_listen_port.i      ; the port a listener returns to on close
 Global tcp_snd_una.l          ; oldest unacknowledged sequence number
 Global tcp_snd_nxt.l          ; next sequence number to be sent
 Global tcp_snd_wnd.i          ; the peer's advertised window. NOT a
-                              ; sequence number - it is a count, 0..65535
+                              ; sequence number - it is a count, already
+                              ; multiplied by the peer's scale
 Global tcp_snd_wl1.l          ; SEG.SEQ of the last window update
 Global tcp_snd_wl2.l          ; SEG.ACK of the last window update
 Global tcp_iss.l              ; initial send sequence number
 Global tcp_snd_mss.i          ; the peer's MSS, clamped by TcpTxCap()
+Global tcp_ws_on.i            ; both ends scale windows (RFC 7323)
+Global tcp_snd_ws.i           ; the peer's shift, 0 without
+Global tcp_rcv_ws.i           ; ours
+Global tcp_sack.i             ; both ends know selective acknowledgment
+
+; --- congestion control and repair (RFC 5681, 6582, 6675) ------------
+Global tcp_cwnd.i             ; bytes that may be on their way
+Global tcp_ssthresh.i         ; below it the window doubles in a round trip
+Global tcp_grow.i             ; bytes acknowledged towards the next step above
+Global tcp_dup.i              ; duplicate ACKs in a row
+Global tcp_mode.i             ; 0 nothing is missing, 1 fast recovery, 2 after
+                              ; the retransmission timer
+Global tcp_recover.l          ; SND.NXT when that began; the ACK of it ends it
+Global tcp_rtx.l              ; everything missing below it was sent again
+Global tcp_force.i            ; the first repair goes whatever the window says
+Global tcp_sacked.i           ; pieces in tcp_have
+Global tcp_sent_t0.i          ; Micros() of the last segment with data
 
 ; --- receive sequence variables (3.3.1) ------------------------------
 Global tcp_rcv_nxt.l          ; next sequence number expected
@@ -590,16 +595,18 @@ Global Dim tcp_rcv.a[#TCP_SOCKETS * #TCP_RCVBUF]
 Global tcp_rcv_tail.i         ; read index WITHIN this socket's slice
 Global tcp_rcv_cnt.i          ; bytes available to the application
 
-; --- the bounded out-of-order reassembly queue (3.10.7.4) -------------
-; One occupied slot holds one segment that arrived ahead of RCV.NXT: its
-; left-edge sequence number, its data length, and its bytes. The bytes
-; for slot s of the current socket live at
-; tcp_ooo_buf[tcp_oooBase + s * #TCP_OOO_BUFSZ ..].
-Global Dim tcp_ooo_seq.l[#TCP_OOO_SLOTS]
-Global Dim tcp_ooo_len.i[#TCP_OOO_SLOTS]
-Global Dim tcp_ooo_used.a[#TCP_OOO_SLOTS]
-Global Dim tcp_ooo_buf.a[#TCP_SOCKETS * #TCP_OOO_SLOTS * #TCP_OOO_BUFSZ]
-Global tcp_ooo_count.i        ; slots currently occupied
+; --- pieces of the sequence space ------------------------------------
+; Sorted, none touching the next, each its first number and the one behind its
+; last. tcp_kept: data that arrived ahead of RCV.NXT (3.10.7.4 makes keeping it
+; a MAY). Its bytes are in the receive ring already, where they belong, so
+; delivering them is a sum. tcp_have: what the peer says it holds of ours.
+Global Dim tcp_kept.l[#TCP_SOCKETS * #TCP_RANGES * 2]
+Global Dim tcp_have.l[#TCP_SOCKETS * #TCP_RANGES * 2]
+Global tcp_ooo_count.i        ; pieces in tcp_kept
+Global tcp_recent.l           ; the piece that came last is told first
+Global tcp_ackdue.i           ; segments taken that no ACK has named yet
+Global tcp_fin_known.i        ; the peer's FIN has come, maybe ahead of data
+Global tcp_fin_at.l           ; and has this number
 
 ; --- the retransmission timer (RFC 6298) ------------------------------
 ; SRTT is held multiplied by 8 and RTTVAR multiplied by 4, which is the
@@ -643,11 +650,12 @@ Global tcp_retrans.i          ; RETRANSMISSIONS. The number the brief asks
                               ; for, and the one that proves the recovery
                               ; path FIRED rather than being reasoned about
 Global tcp_dupacks.i          ; duplicate ACKs we SENT
-Global tcp_ooo_drop.i         ; out-of-order segments the queue could NOT
-                              ; keep. Recovered by retransmit.
-Global tcp_ooo_queued.i       ; out-of-order segments STORED
-Global tcp_ooo_deliver.i      ; segments DRAINED, in order, once the gap
-                              ; in front of them was filled
+Global tcp_ooo_drop.i         ; segments ahead that could NOT be kept
+Global tcp_ooo_queued.i       ; segments ahead that were kept
+Global tcp_ooo_deliver.i      ; pieces delivered once the gap in front of
+                              ; them was filled
+Global tcp_fast.i             ; losses found without waiting for the timer
+Global tcp_recycled.i         ; sockets taken out of TIME-WAIT for others
 Global tcp_unacceptable.i     ; segments failing the 3.10.7.4 test
 Global tcp_rst_rx.i
 Global tcp_rst_tx.i
@@ -660,9 +668,9 @@ Global tcp_zerowin.i          ; times a peer advertised a zero window
 Global tcp_norst.i            ; segments for a port nobody has open, each
                               ; answered with a RST
 Global tcp_wndup.i            ; WINDOW UPDATES SENT because the application
-                              ; read and the right edge could move. On a
-                              ; board receiving an image this climbs about
-                              ; once per MSS consumed. A transfer that
+                              ; read and the right edge could move by a
+                              ; quarter of the ring (a segment, when the
+                              ; ring is small). A transfer that
                               ; advances in five-second steps with this at
                               ; ZERO is the 2026-09-09 defect: the edge
                               ; reopened and nothing told the peer, so the
@@ -674,6 +682,13 @@ Global tcp_seg_seq.l
 Global tcp_seg_ack.l
 Global tcp_seg_flags.i
 Global tcp_seg_wnd.i
+Global tcp_opt_mss.i          ; the options of the segment: 0, -1, 0 without
+Global tcp_opt_ws.i
+Global tcp_opt_sack.i
+Global tcp_opt_blocks.i       ; and its selective acknowledgments
+Global Dim tcp_opt_block.l[8]
+Global tcp_hole_seq.l         ; what tcp_Hole found missing
+Global tcp_hole_len.i
 Global tcp_seg_len.i          ; SEG.LEN: data bytes ONLY at parse time;
                               ; the SYN/FIN contribution is added where
                               ; 3.3.1's definition needs it, never before
@@ -758,13 +773,28 @@ Global tcp_drop_hold.i        ; 1 while a retransmission is being emitted
 #TCP_SV_KEEP_T0  = 49
 #TCP_SV_KEEP_N   = 50
 #TCP_SV_OOO_CNT  = 51
-#TCP_SV_OOO_SEQ  = 52          ; #TCP_OOO_SLOTS slots
-#TCP_SV_OOO_LEN  = 56          ; #TCP_OOO_SLOTS slots
-#TCP_SV_OOO_USED = 60          ; #TCP_OOO_SLOTS slots
+#TCP_SV_WS_ON    = 52
+#TCP_SV_SND_WS   = 53
+#TCP_SV_RCV_WS   = 54
+#TCP_SV_SACK     = 55
+#TCP_SV_CWND     = 56
+#TCP_SV_SSTHRESH = 57
+#TCP_SV_GROW     = 58
+#TCP_SV_DUP      = 59
+#TCP_SV_MODE     = 60
+#TCP_SV_RECOVER  = 61
+#TCP_SV_RTX      = 62
+#TCP_SV_FORCE    = 63
 #TCP_SV_LIP      = 64
 #TCP_SV_KIND     = 65          ; the interface, parked with the peer (forum 829)
 #TCP_SV_FAMILY   = 66
-#TCP_SV_N        = 67          ; must exceed every index above
+#TCP_SV_SACKED   = 67
+#TCP_SV_SENT_T0  = 68
+#TCP_SV_RECENT   = 69
+#TCP_SV_ACKDUE   = 70
+#TCP_SV_FIN_KNOWN = 71
+#TCP_SV_FIN_AT   = 72
+#TCP_SV_N        = 73          ; must exceed every index above
 
 Global Dim tcp_parked.i[#TCP_SOCKETS * #TCP_SV_N]
 
@@ -829,13 +859,24 @@ Procedure tcp_Load(s.i)
   tcp_keep_t0       = tcp_parked[b + #TCP_SV_KEEP_T0]
   tcp_keep_sent     = tcp_parked[b + #TCP_SV_KEEP_N]
   tcp_ooo_count     = tcp_parked[b + #TCP_SV_OOO_CNT]
-  i = 0
-  While i < #TCP_OOO_SLOTS
-    tcp_ooo_seq[i]  = tcp_parked[b + #TCP_SV_OOO_SEQ + i]
-    tcp_ooo_len[i]  = tcp_parked[b + #TCP_SV_OOO_LEN + i]
-    tcp_ooo_used[i] = tcp_parked[b + #TCP_SV_OOO_USED + i] & $FF
-    i = i + 1
-  Wend
+  tcp_ws_on         = tcp_parked[b + #TCP_SV_WS_ON]
+  tcp_snd_ws        = tcp_parked[b + #TCP_SV_SND_WS]
+  tcp_rcv_ws        = tcp_parked[b + #TCP_SV_RCV_WS]
+  tcp_sack          = tcp_parked[b + #TCP_SV_SACK]
+  tcp_cwnd          = tcp_parked[b + #TCP_SV_CWND]
+  tcp_ssthresh      = tcp_parked[b + #TCP_SV_SSTHRESH]
+  tcp_grow          = tcp_parked[b + #TCP_SV_GROW]
+  tcp_dup           = tcp_parked[b + #TCP_SV_DUP]
+  tcp_mode          = tcp_parked[b + #TCP_SV_MODE]
+  tcp_recover       = tcp_parked[b + #TCP_SV_RECOVER]
+  tcp_rtx           = tcp_parked[b + #TCP_SV_RTX]
+  tcp_force         = tcp_parked[b + #TCP_SV_FORCE]
+  tcp_sacked        = tcp_parked[b + #TCP_SV_SACKED]
+  tcp_sent_t0       = tcp_parked[b + #TCP_SV_SENT_T0]
+  tcp_recent        = tcp_parked[b + #TCP_SV_RECENT]
+  tcp_ackdue        = tcp_parked[b + #TCP_SV_ACKDUE]
+  tcp_fin_known     = tcp_parked[b + #TCP_SV_FIN_KNOWN]
+  tcp_fin_at        = tcp_parked[b + #TCP_SV_FIN_AT]
 EndProcedure
 
 Procedure tcp_Save(s.i)
@@ -899,13 +940,24 @@ Procedure tcp_Save(s.i)
   tcp_parked[b + #TCP_SV_KEEP_T0]  = tcp_keep_t0
   tcp_parked[b + #TCP_SV_KEEP_N]   = tcp_keep_sent
   tcp_parked[b + #TCP_SV_OOO_CNT]  = tcp_ooo_count
-  i = 0
-  While i < #TCP_OOO_SLOTS
-    tcp_parked[b + #TCP_SV_OOO_SEQ + i]  = tcp_ooo_seq[i]
-    tcp_parked[b + #TCP_SV_OOO_LEN + i]  = tcp_ooo_len[i]
-    tcp_parked[b + #TCP_SV_OOO_USED + i] = tcp_ooo_used[i] & $FF
-    i = i + 1
-  Wend
+  tcp_parked[b + #TCP_SV_WS_ON]     = tcp_ws_on
+  tcp_parked[b + #TCP_SV_SND_WS]    = tcp_snd_ws
+  tcp_parked[b + #TCP_SV_RCV_WS]    = tcp_rcv_ws
+  tcp_parked[b + #TCP_SV_SACK]      = tcp_sack
+  tcp_parked[b + #TCP_SV_CWND]      = tcp_cwnd
+  tcp_parked[b + #TCP_SV_SSTHRESH]  = tcp_ssthresh
+  tcp_parked[b + #TCP_SV_GROW]      = tcp_grow
+  tcp_parked[b + #TCP_SV_DUP]       = tcp_dup
+  tcp_parked[b + #TCP_SV_MODE]      = tcp_mode
+  tcp_parked[b + #TCP_SV_RECOVER]   = tcp_recover
+  tcp_parked[b + #TCP_SV_RTX]       = tcp_rtx
+  tcp_parked[b + #TCP_SV_FORCE]     = tcp_force
+  tcp_parked[b + #TCP_SV_SACKED]    = tcp_sacked
+  tcp_parked[b + #TCP_SV_SENT_T0]   = tcp_sent_t0
+  tcp_parked[b + #TCP_SV_RECENT]    = tcp_recent
+  tcp_parked[b + #TCP_SV_ACKDUE]    = tcp_ackdue
+  tcp_parked[b + #TCP_SV_FIN_KNOWN] = tcp_fin_known
+  tcp_parked[b + #TCP_SV_FIN_AT]    = tcp_fin_at
 EndProcedure
 
 ; One value of a connection, without moving the window to it: the way to look
@@ -940,7 +992,8 @@ Procedure.i TcpUse(s.i)
   tcp_Load(tcp_s)
   tcp_rcvBase = tcp_s * #TCP_RCVBUF
   tcp_sndBase = tcp_s * #TCP_SNDBUF
-  tcp_oooBase = tcp_s * #TCP_OOO_SLOTS * #TCP_OOO_BUFSZ
+  tcp_keptBase = tcp_s * #TCP_RANGES * 2
+  tcp_haveBase = tcp_s * #TCP_RANGES * 2
   ProcedureReturn #NET_TCP_OK
 EndProcedure
 
@@ -1034,34 +1087,51 @@ EndProcedure
 ; dynamic window as safe as a fixed one, and it is why tcp_rcv_edge is a
 ; stored variable rather than something recomputed at each use.
 ;
-; The window is clamped to 65535 because the field is 16 bits and we do
-; not implement window scaling (gap 3). Our buffer is 4096, so the clamp
-; is dead code that exists to stay dead.
+; The field has sixteen bits and counts in pieces of 1 << tcp_rcv_ws, but not
+; on a segment with a SYN (RFC 7323 2.2). What is written is rounded down, and
+; up only where it would otherwise fall behind the edge told before: that can
+; promise the last bytes twice, and what does not fit is cut off on arrival and
+; comes again. tcp_rcv_edge is the furthest edge the peer has ever been told,
+; and that is what an arriving segment is held against.
 ; ----------------------------------------------------------------------
-Procedure.i TcpAdvertiseWnd()
-  Define newedge.l
-  Define lim.i
+Procedure.i TcpAdvertiseWnd(syn.i)
+  Define room.l
+  Define open.l
   Define w.i
-  newedge = (tcp_rcv_nxt - tcp_rcv_cnt) + #TCP_RCVBUF
+  Define told.i
+  Define ws.i
+  Define lim.i
+  ws = tcp_rcv_ws
+  If syn <> 0
+    ws = 0
+  EndIf
+  room = (tcp_rcv_nxt - tcp_rcv_cnt) + #TCP_RCVBUF
   lim = #TCP_RCVBUF / 2
   If #TCP_MSS_RX < lim
     lim = #TCP_MSS_RX
   EndIf
-  ; newedge - tcp_rcv_edge is a SMALL NON-NEGATIVE COUNT, not a sequence
-  ; number, and it is computed with TcpSeqLt's arithmetic so that it is
-  ; still a small count when the two straddle the wrap.
-  If TcpSeqGe(newedge, tcp_rcv_edge + lim) <> 0
-    tcp_rcv_edge = newedge
+  open = tcp_rcv_edge - tcp_rcv_nxt     ; a small count, computed modulo 2**32
+  If open < 0
+    open = 0
   EndIf
-  w = tcp_rcv_edge - tcp_rcv_nxt
-  If w < 0
-    w = 0
+  w = open
+  If TcpSeqGe(room, tcp_rcv_edge + lim) <> 0
+    open = room - tcp_rcv_nxt
+    w = open
   EndIf
-  If w > 65535
-    w = 65535
+  told = w >> ws
+  open = tcp_rcv_edge - tcp_rcv_nxt
+  If (told << ws) < open
+    told = told + 1
   EndIf
-  tcp_rcv_wnd = w
-  ProcedureReturn w
+  If told > 65535
+    told = 65535
+  EndIf
+  tcp_rcv_wnd = told << ws
+  If TcpSeqGt(tcp_rcv_nxt + tcp_rcv_wnd, tcp_rcv_edge) <> 0
+    tcp_rcv_edge = tcp_rcv_nxt + tcp_rcv_wnd
+  EndIf
+  ProcedureReturn told
 EndProcedure
 
 ; ======================================================================
@@ -1212,7 +1282,7 @@ EndProcedure
 ;  WHY THIS EXISTS, AND IT IS A MEASUREMENT. `a64_tcp_check.py --cost`
 ;  counts the instructions the receive path spends per octet received.
 ;  On 2026-09-07 it read 135.4, and 96.1 of those - SEVENTY-ONE PER CENT
-;  - were the two byte-at-a-time loops in TcpRcvPush and TcpRead, at
+;  - were the two byte-at-a-time loops in tcp_RcvPut and TcpRead, at
 ;  about 48 instructions PER OCTET each. That is not a copy being slow,
 ;  it is a copy being written as four statements over globals, so every
 ;  octet paid a ring-mask, a bounds increment, a loop counter and a
@@ -1251,33 +1321,27 @@ Procedure.i TcpRcvFree()
   ProcedureReturn #TCP_RCVBUF - tcp_rcv_cnt
 EndProcedure
 
-; Append n bytes from the RECEIVED FRAME at src into the receive ring.
-; The caller has already established that they are in order and fit.
-; src is an ADDRESS here where the Pico's is an index into its driver's
-; one receive buffer; net.pi4 hands up pointers, for the reason its
-; globals block gives.
-;
-; TWO RUNS AT MOST, and the second one exists only when the write wraps
-; the end of the ring. See tcp_Move above for why this is not a loop over
-; octets any more.
-Procedure TcpRcvPush(src.i, n.i)
+; Put n bytes of the received frame at src into the receive ring, ahead bytes
+; behind the last one that came in order. The caller has made sure they fit.
+; Two runs at most: up to the end of the ring, then from its start.
+Procedure tcp_RcvPut(src.i, ahead.i, n.i)
   Define w.i
-  Define s.i
   Define run.i
-  Define left.i
-  w = (tcp_rcv_tail + tcp_rcv_cnt) & #TCP_RCVMASK
-  s = src
-  left = n
-  While left > 0
+  w = (tcp_rcv_tail + tcp_rcv_cnt + ahead) & #TCP_RCVMASK
+  While n > 0
     run = #TCP_RCVBUF - w
-    If run > left
-      run = left
+    If run > n
+      run = n
     EndIf
-    tcp_Move(@tcp_rcv[0] + tcp_rcvBase + w, s, run)
-    s = s + run
+    tcp_Move(@tcp_rcv[0] + tcp_rcvBase + w, src, run)
+    src = src + run
     w = (w + run) & #TCP_RCVMASK
-    left = left - run
+    n = n - run
   Wend
+EndProcedure
+; The next n bytes are here in order.
+Procedure tcp_RcvTake(n.i)
+  tcp_rcv_nxt = tcp_rcv_nxt + n
   tcp_rcv_cnt = tcp_rcv_cnt + n
   tcp_bytes_rx = tcp_bytes_rx + n
 EndProcedure
@@ -1289,153 +1353,130 @@ EndProcedure
 ; The send ring holds every byte from SND.UNA forward, so byte k of the
 ; ring is sequence number SND.UNA + k. That one invariant is what makes
 ; retransmission a copy from a known offset rather than a search.
-Procedure.i TcpSndByteAt(seq.l)
-  Define off.i
+Procedure tcp_SndCopy(dst.i, seq.l, n.i)
+  Define off.l
+  Define r.i
+  Define run.i
   off = seq - tcp_snd_una
-  ProcedureReturn tcp_snd[tcp_sndBase + ((tcp_snd_head - tcp_snd_cnt + off) & #TCP_SNDMASK)]
-EndProcedure
-
-; ======================================================================
-; THE OUT-OF-ORDER REASSEMBLY QUEUE (RFC 9293 3.10.7.4)
-; ======================================================================
-; Three operations on the fixed slot array declared above: empty it,
-; store one out-of-order segment, and - once RCV.NXT has moved - deliver
-; in order every slot that has become contiguous. The queue never
-; advertises more than it holds and never delivers a byte twice; RCV.NXT
-; is the single source of truth for what has been delivered, and every
-; slot is measured against it fresh, so a partially delivered slot is
-; re-measured on the next drain rather than edited in place.
-
-Procedure TcpOooReset()
-  Define s.i
-  s = 0
-  While s < #TCP_OOO_SLOTS
-    tcp_ooo_used[s] = 0
-    tcp_ooo_seq[s] = 0
-    tcp_ooo_len[s] = 0
-    s = s + 1
-  Wend
-  tcp_ooo_count = 0
-EndProcedure
-
-; Store one out-of-order segment. seq is its left edge (ahead of RCV.NXT
-; with a gap, which is the only case the caller uses this for) and n is
-; its data length; src points at the bytes inside the received frame.
-; Returns 1 if the segment is now held - either freshly stored or
-; already covered by an existing slot - and 0 if it could not be kept,
-; which is a segment larger than #TCP_OOO_BUFSZ or a full queue. The
-; caller sends a duplicate ACK either way: queuing changes what we KEEP,
-; not what we ACKNOWLEDGE, and the duplicate ACKs are what drive a
-; conformant peer's fast retransmit (RFC 5681 3.2).
-Procedure.i TcpOooInsert(src.i, seq.l, n.i)
-  Define s.i
-  Define i.i
-  Define free.i
-  Define base.i
-  If n <= 0
-    ProcedureReturn 0
-  EndIf
-  If n > #TCP_OOO_BUFSZ
-    ProcedureReturn 0                     ; larger than a slot; cannot hold
-  EndIf
-  ; Already covered in full? A retransmitted out-of-order segment must
-  ; not take a second slot, or a handful of duplicates fills the queue.
-  free = -1
-  s = 0
-  While s < #TCP_OOO_SLOTS
-    If tcp_ooo_used[s] <> 0
-      If tcp_ooo_seq[s] = seq
-        If tcp_ooo_len[s] >= n
-          ProcedureReturn 1               ; already held
-        EndIf
-      EndIf
-    ElseIf free < 0
-      free = s                            ; remember the first empty slot
+  r = (tcp_snd_head - tcp_snd_cnt + off) & #TCP_SNDMASK
+  While n > 0
+    run = #TCP_SNDBUF - r
+    If run > n
+      run = n
     EndIf
-    s = s + 1
+    tcp_Move(dst, @tcp_snd[0] + tcp_sndBase + r, run)
+    dst = dst + run
+    r = (r + run) & #TCP_SNDMASK
+    n = n - run
   Wend
-  If free < 0
-    ProcedureReturn 0                     ; queue full - dropped, as gap 5
-  EndIf
-  base = tcp_oooBase + free * #TCP_OOO_BUFSZ
+EndProcedure
+
+; ======================================================================
+; PIECES OF THE SEQUENCE SPACE
+; ======================================================================
+; A list of them at address at, count long: sorted, and none touches the next,
+; because what touches is one piece.
+
+; Add lo up to but not including hi. The new count, or -1 when the list is full.
+Procedure.i tcp_RangeAdd(at.i, count.i, lo.l, hi.l)
+  Define i.i
+  Define j.i
+  Define k.i
   i = 0
-  While i < n
-    tcp_ooo_buf[base + i] = PeekA(src + i) & $FF
+  While i < count
+    If TcpSeqGe(PeekL(at + i * 8 + 4), lo) <> 0
+      Break
+    EndIf
     i = i + 1
   Wend
-  tcp_ooo_seq[free] = seq
-  tcp_ooo_len[free] = n
-  tcp_ooo_used[free] = 1
-  tcp_ooo_count = tcp_ooo_count + 1
-  tcp_ooo_queued = tcp_ooo_queued + 1
-  ProcedureReturn 1
+  If i < count
+    If TcpSeqLe(PeekL(at + i * 8), hi) <> 0
+      ; It touches piece i: that one grows, and takes in what it now reaches.
+      If TcpSeqLt(lo, PeekL(at + i * 8)) <> 0
+        PokeL(at + i * 8, lo)
+      EndIf
+      If TcpSeqGt(hi, PeekL(at + i * 8 + 4)) <> 0
+        PokeL(at + i * 8 + 4, hi)
+      EndIf
+      j = i + 1
+      While j < count
+        If TcpSeqGt(PeekL(at + j * 8), PeekL(at + i * 8 + 4)) <> 0
+          Break
+        EndIf
+        If TcpSeqGt(PeekL(at + j * 8 + 4), PeekL(at + i * 8 + 4)) <> 0
+          PokeL(at + i * 8 + 4, PeekL(at + j * 8 + 4))
+        EndIf
+        j = j + 1
+      Wend
+      For k = j To count - 1
+        PokeL(at + (i + 1 + k - j) * 8, PeekL(at + k * 8))
+        PokeL(at + (i + 1 + k - j) * 8 + 4, PeekL(at + k * 8 + 4))
+      Next
+      ProcedureReturn count - (j - i - 1)
+    EndIf
+  EndIf
+  If count >= #TCP_RANGES
+    ProcedureReturn -1
+  EndIf
+  k = count
+  While k > i
+    PokeL(at + k * 8, PeekL(at + k * 8 - 8))
+    PokeL(at + k * 8 + 4, PeekL(at + k * 8 - 4))
+    k = k - 1
+  Wend
+  PokeL(at + i * 8, lo)
+  PokeL(at + i * 8 + 4, hi)
+  ProcedureReturn count + 1
 EndProcedure
 
-; RCV.NXT has advanced. Deliver, in order, every queued segment now
-; contiguous with it, freeing each slot as it goes; a slot that has
-; fallen wholly behind RCV.NXT (a duplicate the peer resent before our
-; ACK landed) is simply freed. Delivering one slot can make the next
-; contiguous, so the scan repeats until a full pass makes no progress.
-; It terminates because every pass either frees at least one slot or
-; sets progress = 0, and there are only #TCP_OOO_SLOTS slots. If the
-; receive ring cannot take a whole deliverable slot the drain stops and
-; leaves it queued; RCV.NXT is the truth, so the remainder is delivered
-; on a later drain once the application reads.
-Procedure TcpOooDrain()
-  Define s.i
-  Define progress.i
-  Define trim.i
-  Define n.i
+; Forget everything in front of low. The new count.
+Procedure.i tcp_RangeCut(at.i, count.i, low.l)
   Define i.i
-  Define base.i
-  Define w.i
-  Define nx.l
-  progress = 1
-  While progress = 1
-    progress = 0
-    s = 0
-    While s < #TCP_OOO_SLOTS
-      If tcp_ooo_used[s] <> 0
-        If TcpSeqLe(TcpSeqAdd(tcp_ooo_seq[s], tcp_ooo_len[s]), tcp_rcv_nxt) <> 0
-          tcp_ooo_used[s] = 0             ; wholly behind RCV.NXT: stale
-          tcp_ooo_count = tcp_ooo_count - 1
-          progress = 1
-        ElseIf TcpSeqLe(tcp_ooo_seq[s], tcp_rcv_nxt) <> 0
-          ; Contiguous: left edge at or before RCV.NXT, extends past it.
-          trim = tcp_rcv_nxt - tcp_ooo_seq[s]
-          If trim < 0
-            trim = 0
-          EndIf
-          n = tcp_ooo_len[s] - trim
-          If n > TcpRcvFree()
-            n = TcpRcvFree()              ; never overrun the receive ring
-          EndIf
-          If n > 0
-            base = tcp_oooBase + s * #TCP_OOO_BUFSZ
-            w = (tcp_rcv_tail + tcp_rcv_cnt) & #TCP_RCVMASK
-            i = 0
-            While i < n
-              tcp_rcv[tcp_rcvBase + w] = tcp_ooo_buf[base + trim + i] & $FF
-              w = (w + 1) & #TCP_RCVMASK
-              i = i + 1
-            Wend
-            tcp_rcv_cnt = tcp_rcv_cnt + n
-            tcp_bytes_rx = tcp_bytes_rx + n
-            nx = tcp_rcv_nxt + n
-            tcp_rcv_nxt = nx
-          EndIf
-          If (trim + n) >= tcp_ooo_len[s]
-            tcp_ooo_used[s] = 0           ; whole slot delivered
-            tcp_ooo_count = tcp_ooo_count - 1
-            tcp_ooo_deliver = tcp_ooo_deliver + 1
-            progress = 1
-          Else
-            ProcedureReturn               ; ring full; leave the rest queued
-          EndIf
-        EndIf
-      EndIf
-      s = s + 1
-    Wend
+  Define k.i
+  i = 0
+  While i < count
+    If TcpSeqGt(PeekL(at + i * 8 + 4), low) <> 0
+      Break
+    EndIf
+    i = i + 1
+  Wend
+  If i > 0
+    For k = i To count - 1
+      PokeL(at + (k - i) * 8, PeekL(at + k * 8))
+      PokeL(at + (k - i) * 8 + 4, PeekL(at + k * 8 + 4))
+    Next
+    count = count - i
+  EndIf
+  If count > 0
+    If TcpSeqLt(PeekL(at), low) <> 0
+      PokeL(at, low)
+    EndIf
+  EndIf
+  ProcedureReturn count
+EndProcedure
+
+; Bytes in piece k.
+Procedure.i tcp_RangeLen(at.i, k.i)
+  Define n.l
+  n = PeekL(at + k * 8 + 4) - PeekL(at + k * 8)
+  ProcedureReturn n
+EndProcedure
+
+; RCV.NXT has moved: what was waiting behind it is in order now.
+Procedure tcp_Absorb()
+  Define at.i
+  Define n.l
+  at = @tcp_kept[0] + tcp_keptBase * 4
+  While tcp_ooo_count > 0
+    If TcpSeqGt(PeekL(at), tcp_rcv_nxt) <> 0
+      Break
+    EndIf
+    n = PeekL(at + 4) - tcp_rcv_nxt
+    If n > 0
+      tcp_RcvTake(n)
+    EndIf
+    tcp_ooo_count = tcp_RangeCut(at, tcp_ooo_count, tcp_rcv_nxt)
+    tcp_ooo_deliver = tcp_ooo_deliver + 1
   Wend
 EndProcedure
 
@@ -1465,31 +1506,95 @@ EndProcedure
 ; file able to notice.
 ; ----------------------------------------------------------------------
 
+; The options of a segment with a SYN, all four bytes long with their padding:
+; the MSS (RFC 9293 3.7.1), the window scale (RFC 7323 2.2) and that selective
+; acknowledgments are understood (RFC 2018 2). An answer to a SYN names the last
+; two only when that SYN did. Returns the header's length.
+Procedure.i tcp_SynOptions(p.i)
+  PokeA(p + 20, 2)
+  PokeA(p + 21, 4)
+  If tcp_family = 6
+    tcp_PutBE16(p + 22, 1220)
+  Else
+    tcp_PutBE16(p + 22, #TCP_MSS_RX)
+  EndIf
+  p = p + 24
+  If tcp_ws_on <> 0
+    PokeA(p, 1)
+    PokeA(p + 1, 3)
+    PokeA(p + 2, 3)
+    PokeA(p + 3, #TCP_WS)
+    p = p + 4
+  EndIf
+  If tcp_sack <> 0
+    PokeA(p, 1)
+    PokeA(p + 1, 1)
+    PokeA(p + 2, 4)
+    PokeA(p + 3, 2)
+    p = p + 4
+  EndIf
+  ProcedureReturn 24 + 4 * Bool(tcp_ws_on <> 0) + 4 * Bool(tcp_sack <> 0)
+EndProcedure
+
+; Up to four selective acknowledgments (RFC 2018 3 and 4): first the piece the
+; last segment is in, then the others from the front. The header's length.
+Procedure.i tcp_SackOptions(p.i)
+  Define at.i
+  Define k.i
+  Define n.i
+  Define first.i
+  at = @tcp_kept[0] + tcp_keptBase * 4
+  first = 0
+  For k = 0 To tcp_ooo_count - 1
+    If TcpSeqLe(PeekL(at + k * 8), tcp_recent) <> 0
+      first = k
+    EndIf
+  Next
+  p = p + 24
+  tcp_PutBE32(p, PeekL(at + first * 8))
+  tcp_PutBE32(p + 4, PeekL(at + first * 8 + 4))
+  n = 1
+  k = 0
+  While k < tcp_ooo_count And n < 4
+    If k <> first
+      tcp_PutBE32(p + n * 8, PeekL(at + k * 8))
+      tcp_PutBE32(p + n * 8 + 4, PeekL(at + k * 8 + 4))
+      n = n + 1
+    EndIf
+    k = k + 1
+  Wend
+  PokeA(p - 4, 1)
+  PokeA(p - 3, 1)
+  PokeA(p - 2, 5)
+  PokeA(p - 1, 2 + n * 8)
+  ProcedureReturn 24 + n * 8
+EndProcedure
+
 ; datalen bytes of application data starting at sequence number seq are
-; copied out of the send ring behind the header. withmss adds the
-; 4-byte MSS option (RFC 9293 3.7.1 / 3.2: Kind 2, Length 4, then two
-; bytes of value, big-endian) - legal only on a segment carrying SYN.
-Procedure.i TcpSendSeg(seq.l, flags.i, datalen.i, withmss.i)
+; copied out of the send ring behind the header. A SYN carries its options, an
+; ACK without data the pieces we hold; both leave no question of room, because
+; neither has data.
+Procedure.i TcpSendSeg(seq.l, flags.i, datalen.i, syn.i)
   Define hl.i
   Define i.i
   Define seglen.i
   Define wnd.i
   Define p.i
-  Define cap.i
 
-  hl = 20
-  If withmss <> 0
-    hl = 24
-  EndIf
   If datalen < 0
     datalen = 0
   EndIf
-  cap = TcpTxCap()
-  If datalen > cap
+  If datalen > TcpTxCap()
     ProcedureReturn #NET_TCP_E_TOOBIG
   EndIf
 
   If tcp_family=6 : p=NetTcp6SegBuf() : Else : p=NetTcpSegBuf() : EndIf
+  hl = 20
+  If syn <> 0
+    hl = tcp_SynOptions(p)
+  ElseIf datalen = 0 And tcp_ooo_count > 0 And tcp_sack <> 0 And (flags & #TCP_RST) = 0
+    hl = tcp_SackOptions(p)
+  EndIf
   tcp_PutBE16(p + #TCP_H_SPORT, tcp_lport)
   tcp_PutBE16(p + #TCP_H_DPORT, tcp_rport)
   tcp_PutBE32(p + #TCP_H_SEQ, seq)
@@ -1512,7 +1617,7 @@ Procedure.i TcpSendSeg(seq.l, flags.i, datalen.i, withmss.i)
   If (flags & #TCP_RST) <> 0
     wnd = 0
   Else
-    wnd = TcpAdvertiseWnd()
+    wnd = TcpAdvertiseWnd(flags & #TCP_SYN)
   EndIf
   tcp_PutBE16(p + #TCP_H_WND, wnd)
   tcp_PutBE16(p + #TCP_H_SUM, 0)        ; net.pi4 zeroes it too; doing it
@@ -1520,18 +1625,9 @@ Procedure.i TcpSendSeg(seq.l, flags.i, datalen.i, withmss.i)
                                         ; means this buffer is never
                                         ; handed on carrying a stale one
   tcp_PutBE16(p + #TCP_H_URP, 0)        ; no urgent data, ever (gap 4)
-
-  If withmss <> 0
-    PokeB(p + 20, 2)                    ; Kind = 2, Maximum Segment Size
-    PokeB(p + 21, 4)                    ; Length = 4, the option's own size
-    If tcp_family=6 : tcp_PutBE16(p+22,1220) : Else : tcp_PutBE16(p + 22, #TCP_MSS_RX) : EndIf
+  If datalen > 0
+    tcp_SndCopy(p + hl, seq, datalen)
   EndIf
-
-  i = 0
-  While i < datalen
-    PokeB(p + hl + i, TcpSndByteAt(TcpSeqAdd(seq, i)) & $FF)
-    i = i + 1
-  Wend
 
   seglen = hl + datalen
   If tcp_family=6
@@ -1566,6 +1662,9 @@ Procedure.i TcpSendSeg(seq.l, flags.i, datalen.i, withmss.i)
     ProcedureReturn #NET_TCP_E_TX
   EndIf
   tcp_seg_tx = tcp_seg_tx + 1
+  If (flags & (#TCP_ACK | #TCP_RST)) = #TCP_ACK
+    tcp_ackdue = 0                       ; it named everything taken so far
+  EndIf
   ProcedureReturn #NET_TCP_OK
 EndProcedure
 
@@ -1639,7 +1738,23 @@ Procedure TcpWipe()
   tcp_persist_armed = 0
   tcp_keep_sent = 0
   tcp_snd_wnd = 0
-  TcpOooReset()                 ; a new connection inherits no stale segments
+  ; A new connection inherits no pieces, no scale and no loss of the last one.
+  tcp_ooo_count = 0
+  tcp_sacked = 0
+  tcp_ws_on = 0
+  tcp_snd_ws = 0
+  tcp_rcv_ws = 0
+  tcp_sack = 0
+  tcp_cwnd = 0
+  tcp_ssthresh = 0
+  tcp_grow = 0
+  tcp_dup = 0
+  tcp_mode = 0
+  tcp_recover = 0
+  tcp_rtx = 0
+  tcp_force = 0
+  tcp_ackdue = 0
+  tcp_fin_known = 0
 EndProcedure
 
 ; A bare RST for a segment that arrived for a connection that does not
@@ -1767,6 +1882,248 @@ Procedure.i TcpUsableWindow()
   ProcedureReturn usable
 EndProcedure
 
+; ======================================================================
+; CONGESTION CONTROL AND REPAIR - RFC 5681, 6582, 6675, 3042.
+; ======================================================================
+; Two windows bound the sender: the peer's (tcp_snd_wnd) and its own guess of
+; what the way to the peer can hold (tcp_cwnd). What counts against the second
+; is tcp_Pipe: bytes that are probably still on their way - not those the peer
+; says it holds, not those taken for lost, but those sent again.
+;
+; Lost is, in fast recovery, a gap with more than two segments' worth of bytes
+; behind it that the peer holds (RFC 6675 3, IsLost); after the retransmission
+; timer everything in front of tcp_recover that the peer does not hold. A peer
+; without selective acknowledgments says less: then only the first segment is
+; known to be missing, once for every new ACK (RFC 6582), and each duplicate ACK
+; stands for a segment that has left the way.
+
+; A connection opens: ten segments at first (RFC 6928).
+Procedure tcp_CwndOpen()
+  tcp_cwnd = 10 * tcp_snd_mss
+  If tcp_cwnd > 14600
+    tcp_cwnd = 14600
+    If tcp_cwnd < 2 * tcp_snd_mss
+      tcp_cwnd = 2 * tcp_snd_mss
+    EndIf
+  EndIf
+  tcp_ssthresh = $7FFFFFFF
+  tcp_grow = 0
+  tcp_dup = 0
+  tcp_mode = 0
+  tcp_sacked = 0
+  tcp_recover = tcp_iss
+  tcp_rtx = tcp_snd_una
+  tcp_sent_t0 = Micros()
+EndProcedure
+
+; Walk over what is unacknowledged: the gaps between the pieces the peer holds.
+; Returns the bytes on their way, and leaves the first gap that is lost and not
+; sent again in tcp_hole_seq and tcp_hole_len.
+Procedure.i tcp_Pipe()
+  Define at.i
+  Define k.i
+  Define above.i
+  Define pipe.i
+  Define lo.l
+  Define hi.l
+  Define cut.l
+  Define from.l
+  Define n.l
+  tcp_hole_len = 0
+  n = tcp_snd_nxt - tcp_snd_una
+  If tcp_mode = 0 And tcp_sacked = 0
+    pipe = n
+    If tcp_sack = 0
+      pipe = pipe - tcp_dup * tcp_snd_mss
+    EndIf
+    If pipe < 0
+      pipe = 0
+    EndIf
+    ProcedureReturn pipe
+  EndIf
+  If tcp_mode = 1 And tcp_sack = 0
+    If TcpSeqLe(tcp_rtx, tcp_snd_una) <> 0
+      tcp_hole_seq = tcp_snd_una
+      tcp_hole_len = tcp_snd_mss
+      If tcp_hole_len > n
+        tcp_hole_len = n
+      EndIf
+    EndIf
+    pipe = n - tcp_dup * tcp_snd_mss
+    If pipe < 0
+      pipe = 0
+    EndIf
+    ProcedureReturn pipe
+  EndIf
+  at = @tcp_have[0] + tcp_haveBase * 4
+  For k = 0 To tcp_sacked - 1
+    above = above + tcp_RangeLen(at, k)
+  Next
+  lo = tcp_snd_una
+  For k = 0 To tcp_sacked
+    hi = tcp_snd_nxt
+    If k < tcp_sacked
+      hi = PeekL(at + k * 8)
+    EndIf
+    n = hi - lo
+    If tcp_mode = 2 Or (tcp_mode = 1 And above > 2 * tcp_snd_mss)
+      cut = hi                             ; lost as far as this
+      If TcpSeqGt(cut, tcp_recover) <> 0
+        cut = tcp_recover
+        If TcpSeqLt(cut, lo) <> 0
+          cut = lo
+        EndIf
+      EndIf
+      from = tcp_rtx                       ; and sent again as far as this
+      If TcpSeqLt(from, lo) <> 0
+        from = lo
+      EndIf
+      If TcpSeqGt(from, cut) <> 0
+        from = cut
+      EndIf
+      n = cut - from
+      If n > 0 And tcp_hole_len = 0
+        tcp_hole_seq = from
+        tcp_hole_len = n
+      EndIf
+      n = (hi - lo) - n
+    EndIf
+    pipe = pipe + n
+    If k < tcp_sacked
+      above = above - tcp_RangeLen(at, k)
+      lo = PeekL(at + k * 8 + 4)
+    EndIf
+  Next
+  ProcedureReturn pipe
+EndProcedure
+
+; After an ACK: is something lost? Three duplicates, or enough held behind a gap.
+Procedure tcp_LossCheck()
+  Define at.i
+  Define k.i
+  Define above.i
+  Define lost.i
+  Define flight.l
+  If tcp_mode <> 0 Or tcp_snd_nxt = tcp_snd_una
+    ProcedureReturn
+  EndIf
+  If tcp_sack <> 0
+    at = @tcp_have[0] + tcp_haveBase * 4
+    For k = 0 To tcp_sacked - 1
+      above = above + tcp_RangeLen(at, k)
+    Next
+    If above > 2 * tcp_snd_mss Or (above > 0 And tcp_dup >= 3)
+      lost = 1
+    EndIf
+  ElseIf tcp_dup >= 3
+    lost = TcpSeqGt(tcp_snd_una, tcp_recover)     ; RFC 6582 3.2 step 1: not for echoes of the last loss
+  EndIf
+  If lost = 0
+    ProcedureReturn
+  EndIf
+  flight = tcp_snd_nxt - tcp_snd_una
+  tcp_ssthresh = flight / 2
+  If tcp_ssthresh < 2 * tcp_snd_mss
+    tcp_ssthresh = 2 * tcp_snd_mss
+  EndIf
+  tcp_cwnd = tcp_ssthresh
+  tcp_grow = 0
+  tcp_mode = 1
+  tcp_recover = tcp_snd_nxt
+  tcp_rtx = tcp_snd_una
+  tcp_force = 1
+  tcp_fast = tcp_fast + 1
+EndProcedure
+
+; New data was acknowledged; before is what had been on its way.
+Procedure tcp_CwndAcked(acked.i, before.i)
+  If tcp_mode <> 0
+    If TcpSeqGe(tcp_snd_una, tcp_recover) <> 0
+      If tcp_mode = 1
+        tcp_cwnd = tcp_ssthresh
+      EndIf
+      tcp_mode = 0
+      tcp_grow = 0
+      ProcedureReturn
+    EndIf
+    If tcp_mode = 1
+      If tcp_sack = 0
+        tcp_rtx = tcp_snd_una                     ; the next segment is missing too
+        tcp_force = 1
+      EndIf
+      ProcedureReturn
+    EndIf
+  ElseIf before + tcp_snd_mss <= tcp_cwnd
+    ProcedureReturn                               ; the window was not what held us back
+  EndIf
+  If tcp_cwnd < tcp_ssthresh
+    If acked > 2 * tcp_snd_mss
+      acked = 2 * tcp_snd_mss                     ; RFC 3465 2.2
+    EndIf
+    tcp_cwnd = tcp_cwnd + acked
+  Else
+    tcp_grow = tcp_grow + acked
+    If tcp_grow >= tcp_cwnd
+      tcp_grow = tcp_grow - tcp_cwnd
+      tcp_cwnd = tcp_cwnd + tcp_snd_mss
+    EndIf
+  EndIf
+  If tcp_cwnd > #TCP_SNDBUF + 2 * #TCP_MSS_RX
+    tcp_cwnd = #TCP_SNDBUF + 2 * #TCP_MSS_RX      ; more than the ring holds says nothing
+  EndIf
+EndProcedure
+
+; One segment of what is missing, if there is one and the window has room. 1 when
+; one went out, 0 when there is none, -1 when it has to wait.
+Procedure.i tcp_Repair(mss.i)
+  Define pipe.i
+  Define n.i
+  Define held.l
+  Define flags.i
+  pipe = tcp_Pipe()
+  If tcp_hole_len = 0
+    ProcedureReturn 0
+  EndIf
+  n = tcp_hole_len
+  If n > mss
+    n = mss
+  EndIf
+  If tcp_force = 0 And pipe > 0 And pipe + n > tcp_cwnd
+    ProcedureReturn -1
+  EndIf
+  flags = #TCP_ACK
+  held = (tcp_snd_una + tcp_snd_cnt) - tcp_hole_seq      ; data there; behind it only a FIN has a number
+  If held < 0
+    held = 0
+  EndIf
+  If n > held
+    n = held
+  EndIf
+  If tcp_fin_sent <> 0
+    If TcpSeqAdd(tcp_hole_seq, n) = tcp_fin_seq
+      flags = flags | #TCP_FIN
+    EndIf
+  EndIf
+  If n = 0 And flags = #TCP_ACK
+    ProcedureReturn 0
+  EndIf
+  tcp_drop_hold = 1                       ; a retransmission is never dropped
+  If TcpSendSeg(tcp_hole_seq, flags, n, 0) <> #NET_TCP_OK
+    tcp_drop_hold = 0
+    ProcedureReturn -1
+  EndIf
+  tcp_drop_hold = 0
+  tcp_rtx = tcp_hole_seq + n + Bool(flags & #TCP_FIN)
+  tcp_force = 0
+  tcp_retrans = tcp_retrans + 1
+  tcp_rtt_timing = 0                      ; Karn: an ACK of this says nothing about time
+  tcp_sent_t0 = Micros()
+  If tcp_rto_armed = 0
+    TcpArmRto()
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i TcpOutput()
   Define avail.i
   Define usable.i
@@ -1777,6 +2134,7 @@ Procedure.i TcpOutput()
   Define r.i
   Define mss.i
   Define nx.l
+  Define pipe.i
 
   If tcp_state = #TCP_CLOSED
     ProcedureReturn 0
@@ -1800,6 +2158,22 @@ Procedure.i TcpOutput()
   EndIf                                 ; a live connection
 
   sent = 0
+  ; What is missing goes first, whatever else waits.
+  While tcp_mode <> 0
+    r = tcp_Repair(mss)
+    If r < 0
+      ProcedureReturn sent
+    EndIf
+    If r = 0
+      Break
+    EndIf
+  Wend
+  ; After a rest the guess of what the way holds is old (RFC 5681 4.1).
+  If tcp_snd_nxt = tcp_snd_una And tcp_snd_cnt > 0
+    If (Micros() - tcp_sent_t0) > tcp_rto * 1000 And tcp_cwnd > 10 * tcp_snd_mss
+      tcp_cwnd = 10 * tcp_snd_mss
+    EndIf
+  EndIf
   ; Loop while there is something to send AND room to send it. Bounded
   ; by the send buffer, so it cannot spin: every pass either transmits
   ; and advances SND.NXT, or returns.
@@ -1809,6 +2183,13 @@ Procedure.i TcpOutput()
     usable = TcpUsableWindow()
     If avail > usable
       avail = usable
+    EndIf
+    pipe = tcp_Pipe()
+    If pipe > 0 And avail > tcp_cwnd - pipe
+      avail = tcp_cwnd - pipe             ; an ACK makes room again
+      If avail < 0
+        avail = 0
+      EndIf
     EndIf
     n = avail
     If n > mss
@@ -1848,9 +2229,12 @@ Procedure.i TcpOutput()
 
     r = TcpSendSeg(tcp_snd_nxt, flags, n, 0)
     If r <> #NET_TCP_OK
-      ProcedureReturn sent              ; the link refused it. The RTO
-    EndIf                               ; will bring us back; SND.NXT has
-                                        ; not moved, so nothing is lost
+      ProcedureReturn sent              ; the link has no room. The next
+    EndIf                               ; service brings us back; SND.NXT
+                                        ; has not moved, so nothing is lost
+    If n > 0
+      tcp_sent_t0 = Micros()
+    EndIf
     If tcp_rtt_timing = 0
       If n > 0
         ; RFC 6298 3.1: one measurement in flight at a time, and never
@@ -1922,18 +2306,21 @@ EndProcedure
 ; creates a way to be talked out of a connection by a stale segment.
 ; ----------------------------------------------------------------------
 
-; Read the MSS option out of a SYN's option area. RFC 9293 3.2: options
+; Read a segment's options into tcp_opt_*. RFC 9293 3.2: options
 ; are (Kind), or (Kind, Length, data...); Kind 0 is End of Option List
 ; and Kind 1 is No-Operation, a one-byte pad. ANY OTHER OPTION IS SKIPPED
-; BY ITS OWN LENGTH BYTE - and a length byte below 2 would not advance,
-; so it is treated as malformed and the walk stops. That check is the
+; BY ITS OWN LENGTH BYTE - and a length byte below 2 would not advance, and
+; one past the header is a lie, so the walk stops there. That check is the
 ; difference between ignoring an unknown option and hanging on one.
-Procedure.i TcpParseMss(hdr.i, hl.i)
+Procedure tcp_ParseOptions(hdr.i, hl.i)
   Define i.i
   Define kind.i
   Define len.i
-  Define mss.i
-  mss = 0
+  Define k.i
+  tcp_opt_mss = 0
+  tcp_opt_ws = -1
+  tcp_opt_sack = 0
+  tcp_opt_blocks = 0
   i = 20
   While i < hl
     kind = PeekA(hdr + i) & $FF
@@ -1946,22 +2333,29 @@ Procedure.i TcpParseMss(hdr.i, hl.i)
         i = hl                          ; a Kind with no Length: malformed
       Else
         len = PeekA(hdr + i + 1) & $FF
-        If len < 2
-          i = hl                        ; would not advance. Stop.
+        If len < 2 Or i + len > hl
+          i = hl                        ; would not advance, or lies. Stop.
         Else
-          If kind = 2
-            If len = 4
-              If (i + 3) < hl
-                mss = ((PeekA(hdr + i + 2) & $FF) << 8) | (PeekA(hdr + i + 3) & $FF)
-              EndIf
+          If kind = 2 And len = 4
+            tcp_opt_mss = tcp_GetBE16(hdr + i + 2)
+          ElseIf kind = 3 And len = 3
+            tcp_opt_ws = PeekA(hdr + i + 2) & $FF
+            If tcp_opt_ws > 14
+              tcp_opt_ws = 14           ; RFC 7323 2.3
             EndIf
+          ElseIf kind = 4 And len = 2
+            tcp_opt_sack = 1
+          ElseIf kind = 5 And len <= 34 And ((len - 2) & 7) = 0
+            tcp_opt_blocks = (len - 2) / 8
+            For k = 0 To tcp_opt_blocks * 2 - 1
+              tcp_opt_block[k] = tcp_GetBE32(hdr + i + 2 + k * 4)
+            Next
           EndIf
           i = i + len
         EndIf
       EndIf
     EndIf
   Wend
-  ProcedureReturn mss
 EndProcedure
 
 ; The peer's MSS, clamped. RFC 9293 3.7.1's default of 536 applies when
@@ -2039,12 +2433,10 @@ EndProcedure
 ; segment must be dropped.
 Procedure.i TcpAckArm()
   Define acked.i
-  If TcpSeqLe(tcp_seg_ack, tcp_snd_una) <> 0
-    ; "If the ACK is a duplicate ... it can be ignored." A duplicate ACK
-    ; is information we do not act on, because acting on it is fast
-    ; retransmit and fast retransmit belongs to congestion control.
-    ProcedureReturn 1
-  EndIf
+  Define before.l
+  Define at.i
+  Define k.i
+  Define n.i
   If TcpSeqGt(tcp_seg_ack, tcp_snd_nxt) <> 0
     ; "If the ACK acks something not yet sent, then send an ACK, drop the
     ; segment, and return." Answering with our own state is what breaks
@@ -2052,54 +2444,91 @@ Procedure.i TcpAckArm()
     TcpSendAck()
     ProcedureReturn 0
   EndIf
+  If TcpSeqLt(tcp_seg_ack, tcp_snd_una) <> 0
+    ProcedureReturn 1                     ; overtaken by a later one; it says nothing new
+  EndIf
+  before = tcp_snd_nxt - tcp_snd_una
 
-  acked = tcp_seg_ack - tcp_snd_una
-  ; The FIN's sequence number is acknowledged like a byte but is not one,
-  ; so it must not be removed from the send ring.
-  If tcp_fin_sent <> 0
-    If TcpSeqGt(tcp_seg_ack, tcp_fin_seq) <> 0
+  ; What the peer holds behind a gap. Nothing it could not hold is believed.
+  If tcp_sack <> 0 And tcp_opt_blocks > 0
+    at = @tcp_have[0] + tcp_haveBase * 4
+    For k = 0 To tcp_opt_blocks - 1
+      If TcpSeqGt(tcp_opt_block[k * 2], tcp_seg_ack) <> 0 And TcpSeqLt(tcp_opt_block[k * 2], tcp_opt_block[k * 2 + 1]) <> 0 And TcpSeqLe(tcp_opt_block[k * 2 + 1], tcp_snd_nxt) <> 0
+        n = tcp_RangeAdd(at, tcp_sacked, tcp_opt_block[k * 2], tcp_opt_block[k * 2 + 1])
+        If n >= 0
+          tcp_sacked = n
+        EndIf
+      EndIf
+    Next
+  EndIf
+
+  If tcp_seg_ack = tcp_snd_una
+    ; Nothing new is acknowledged. RFC 5681 2 says what makes it a duplicate:
+    ; data on its way, none in this segment, no FIN, and the same window.
+    If before > 0 And tcp_seg_dlen = 0 And (tcp_seg_flags & #TCP_FIN) = 0 And tcp_seg_wnd = tcp_snd_wnd
+      tcp_dup = tcp_dup + 1
+    EndIf
+    If tcp_seg_wnd = 0
+      tcp_retries = 0                     ; it answers, its window is shut: that is no
+    EndIf                                 ; dead peer, however long it lasts (3.8.6.1)
+  Else
+    acked = tcp_seg_ack - tcp_snd_una
+    k = acked
+    ; The FIN's sequence number is acknowledged like a byte but is not one,
+    ; so it must not be removed from the send ring.
+    If tcp_fin_sent <> 0
+      If TcpSeqGt(tcp_seg_ack, tcp_fin_seq) <> 0
+        acked = acked - 1
+      EndIf
+    EndIf
+    ; Likewise our SYN, which occupied ISS.
+    If TcpSeqLe(tcp_snd_una, tcp_iss) <> 0
       acked = acked - 1
     EndIf
-  EndIf
-  ; Likewise our SYN, which occupied ISS.
-  If TcpSeqLe(tcp_snd_una, tcp_iss) <> 0
-    acked = acked - 1
-  EndIf
-  If acked < 0
-    acked = 0
-  EndIf
-  If acked > tcp_snd_cnt
-    acked = tcp_snd_cnt
-  EndIf
-  tcp_snd_cnt = tcp_snd_cnt - acked
-  tcp_bytes_tx = tcp_bytes_tx + acked
-  tcp_snd_una = tcp_seg_ack
-
-  ; RFC 6298 3.1 and 5.3: a measurement completes when the ACK covers the
-  ; sequence number being timed, and Karn forbids it if that segment was
-  ; ever retransmitted (tcp_rtt_timing is cleared on retransmission).
-  If tcp_rtt_timing <> 0
-    If TcpSeqGe(tcp_seg_ack, tcp_rtt_seq) <> 0
-      TcpRttUpdate((Micros() - tcp_rtt_t0) / 1000)
-      tcp_rtt_timing = 0
+    If acked < 0
+      acked = 0
     EndIf
-  EndIf
+    If acked > tcp_snd_cnt
+      acked = tcp_snd_cnt
+    EndIf
+    tcp_snd_cnt = tcp_snd_cnt - acked
+    tcp_bytes_tx = tcp_bytes_tx + acked
+    tcp_snd_una = tcp_seg_ack
+    tcp_dup = 0
+    If tcp_sacked > 0
+      tcp_sacked = tcp_RangeCut(@tcp_have[0] + tcp_haveBase * 4, tcp_sacked, tcp_snd_una)
+    EndIf
+    If TcpSeqLt(tcp_rtx, tcp_snd_una) <> 0
+      tcp_rtx = tcp_snd_una
+    EndIf
 
-  ; RFC 6298 5.2/5.3: turn the timer off when everything is acknowledged,
-  ; restart it when something is still outstanding.
-  If tcp_snd_una = tcp_snd_nxt
-    TcpDisarmRto()
-  Else
-    TcpArmRto()
-    tcp_retries = 0
+    ; RFC 6298 3.1 and 5.3: a measurement completes when the ACK covers the
+    ; sequence number being timed, and Karn forbids it if that segment was
+    ; ever retransmitted (tcp_rtt_timing is cleared on retransmission).
+    If tcp_rtt_timing <> 0
+      If TcpSeqGe(tcp_seg_ack, tcp_rtt_seq) <> 0
+        TcpRttUpdate((Micros() - tcp_rtt_t0) / 1000)
+        tcp_rtt_timing = 0
+      EndIf
+    EndIf
+    tcp_CwndAcked(k, before)
+
+    ; RFC 6298 5.2/5.3: turn the timer off when everything is acknowledged,
+    ; restart it when something is still outstanding.
+    If tcp_snd_una = tcp_snd_nxt
+      TcpDisarmRto()
+    Else
+      TcpArmRto()
+      tcp_retries = 0
+    EndIf
   EndIf
 
   ; The window update, guarded by SND.WL1/SND.WL2 (3.10.7.4): "If
   ; SND.UNA =< SEG.ACK =< SND.NXT, the send window should be updated. If
   ; (SND.WL1 < SEG.SEQ or (SND.WL1 = SEG.SEQ and SND.WL2 =< SEG.ACK)) ..."
   ; Without that guard an old segment reordered into the present can
-  ; SHRINK the window and wedge the sender - the classic bug this guard
-  ; exists for.
+  ; SHRINK the window and wedge the sender. It is not only for an ACK of
+  ; something new: a peer that reopens its window repeats the last number.
   If TcpSeqLt(tcp_snd_wl1, tcp_seg_seq) <> 0
     tcp_snd_wnd = tcp_seg_wnd
     tcp_snd_wl1 = tcp_seg_seq
@@ -2115,6 +2544,7 @@ Procedure.i TcpAckArm()
   Else
     tcp_persist_armed = 0
   EndIf
+  tcp_LossCheck()
   ; Anything the peer says is proof it is alive, so the keepalive idle
   ; clock restarts here and only here. RFC 1122 4.2.3.6 is explicit that
   ; a keepalive measures IDLE time, not elapsed time.
@@ -2204,6 +2634,8 @@ Procedure.i tcp_InputCore()
   Define trim.i
   Define n.i
   Define acceptable.i
+  Define ahead.l
+  Define at.i
   Define who.i
   Define nx.l
   Define parent.i
@@ -2222,6 +2654,7 @@ Procedure.i tcp_InputCore()
   If tcp_seg_dlen < 0
     tcp_seg_dlen = 0
   EndIf
+  tcp_ParseOptions(hdr, hl)
 
   ; --- whose is it? ----------------------------------------------------
   who = tcp_Match()
@@ -2243,8 +2676,10 @@ Procedure.i tcp_InputCore()
     ProcedureReturn 0
   EndIf
   TcpUse(who)
-
   tcp_seg_rx = tcp_seg_rx + 1
+  If (tcp_seg_flags & #TCP_SYN) = 0
+    tcp_seg_wnd = tcp_seg_wnd << tcp_snd_ws     ; RFC 7323 2.2: never on a SYN
+  EndIf
 
   ; ====================================================================
   ; LISTEN - RFC 9293 3.10.7.2
@@ -2302,7 +2737,7 @@ Procedure.i tcp_InputCore()
     Wend
     tcp_irs = tcp_seg_seq
     tcp_rcv_nxt = TcpSeqAdd(tcp_seg_seq, 1)   ; the SYN occupies one number
-    tcp_rcv_edge = TcpSeqAdd(tcp_rcv_nxt, #TCP_RCVBUF)
+    tcp_rcv_edge = tcp_rcv_nxt                ; the SYN-ACK is the first to promise anything
     tcp_rcv_cnt = 0
     tcp_rcv_tail = 0
     tcp_iss = tcp_IssFor(tcp_lport)
@@ -2311,7 +2746,15 @@ Procedure.i tcp_InputCore()
     tcp_snd_wnd = tcp_seg_wnd
     tcp_snd_wl1 = tcp_seg_seq
     tcp_snd_wl2 = tcp_iss
-    TcpSetSndMss(TcpParseMss(hdr, hl))
+    TcpSetSndMss(tcp_opt_mss)
+    ; What the SYN offers is answered in kind, and nothing else is.
+    tcp_sack = tcp_opt_sack
+    If tcp_opt_ws >= 0
+      tcp_ws_on = 1
+      tcp_snd_ws = tcp_opt_ws
+      tcp_rcv_ws = #TCP_WS
+    EndIf
+    tcp_CwndOpen()
     tcp_state = #TCP_SYN_RECEIVED
     tcp_snd_cnt = 0
     tcp_snd_head = 0
@@ -2361,10 +2804,19 @@ Procedure.i tcp_InputCore()
     EndIf
     tcp_irs = tcp_seg_seq
     tcp_rcv_nxt = TcpSeqAdd(tcp_seg_seq, 1)
-    tcp_rcv_edge = TcpSeqAdd(tcp_rcv_nxt, #TCP_RCVBUF)
+    tcp_rcv_edge = TcpSeqAdd(tcp_rcv_nxt, tcp_rcv_wnd)   ; what our SYN promised
     tcp_rcv_cnt = 0
     tcp_rcv_tail = 0
-    TcpSetSndMss(TcpParseMss(hdr, hl))
+    TcpSetSndMss(tcp_opt_mss)
+    If tcp_opt_sack = 0
+      tcp_sack = 0
+    EndIf
+    If tcp_opt_ws < 0
+      tcp_ws_on = 0
+      tcp_rcv_ws = 0
+    Else
+      tcp_snd_ws = tcp_opt_ws
+    EndIf
     If (tcp_seg_flags & #TCP_ACK) <> 0
       tcp_snd_una = tcp_seg_ack
       tcp_snd_wnd = tcp_seg_wnd
@@ -2374,6 +2826,7 @@ Procedure.i tcp_InputCore()
       ; state, form an ACK segment <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>."
       If TcpSeqGt(tcp_snd_una, tcp_iss) <> 0
         tcp_state = #TCP_ESTABLISHED
+        tcp_CwndOpen()
         TcpDisarmRto()
         If tcp_rtt_timing <> 0
           TcpRttUpdate((Micros() - tcp_rtt_t0) / 1000)
@@ -2391,6 +2844,7 @@ Procedure.i tcp_InputCore()
     ; bench and free to be correct about.
     tcp_state = #TCP_SYN_RECEIVED
     tcp_snd_nxt = TcpSeqAdd(tcp_iss, 1)
+    tcp_CwndOpen()
     TcpSendSeg(tcp_iss, #TCP_SYN | #TCP_ACK, 0, 1)
     TcpArmRto()
     ProcedureReturn 0
@@ -2408,7 +2862,8 @@ Procedure.i tcp_InputCore()
   If (tcp_seg_flags & #TCP_FIN) <> 0
     seglen = seglen + 1
   EndIf
-  acceptable = TcpAcceptable(tcp_seg_seq, seglen, tcp_rcv_wnd)
+  ahead = tcp_rcv_edge - tcp_rcv_nxt    ; what the peer was told it may send
+  acceptable = TcpAcceptable(tcp_seg_seq, seglen, ahead)
   If acceptable = 0
     tcp_unacceptable = tcp_unacceptable + 1
     ; "If an incoming segment is not acceptable, an acknowledgment should
@@ -2431,7 +2886,21 @@ Procedure.i tcp_InputCore()
   ; unacknowledged bytes, a running retransmit timer, a half-written
   ; receive ring - has to be released in one step without leaving the
   ; board in a state that refuses the next connection.
+  ;
+  ; TWO RESETS ARE NOT ONE. In TIME-WAIT the peer is through and its machine
+  ; answers whatever still reaches it with a RST; taking that would end the
+  ; wait early and throw away data nobody has read yet (RFC 1337 3, F1). And
+  ; one inside the window but not at RCV.NXT may be a guess: the answer is an
+  ; ACK, to which a peer that means it replies with the right number (RFC 5961
+  ; 3.2).
   If (tcp_seg_flags & #TCP_RST) <> 0
+    If tcp_state = #TCP_TIME_WAIT
+      ProcedureReturn 0
+    EndIf
+    If tcp_seg_seq <> tcp_rcv_nxt
+      TcpSendAck()
+      ProcedureReturn 0
+    EndIf
     tcp_rst_rx = tcp_rst_rx + 1
     tcp_reset_seen = 1
     tcp_err = #NET_TCP_E_RESET
@@ -2519,6 +2988,12 @@ Procedure.i tcp_InputCore()
       If TcpSeqGt(tcp_snd_una, tcp_fin_seq) <> 0
         ; "the only thing that can arrive is an acknowledgment of our
         ; FIN ... delete the TCB, enter the CLOSED state, and return."
+        ; A program that said it is done sending may still be reading, though:
+        ; while there is something for it, TcpTimers does the deleting.
+        If tcp_rcv_cnt > 0
+          tcp_tw_t0 = Micros()
+          ProcedureReturn 0
+        EndIf
         TcpWipe()
         If tcp_listen_port <> 0
           tcp_state = #TCP_LISTEN       ; a listener re-arms itself, which
@@ -2544,55 +3019,62 @@ Procedure.i tcp_InputCore()
     If tcp_state = #TCP_ESTABLISHED Or tcp_state = #TCP_FIN_WAIT_1 Or tcp_state = #TCP_FIN_WAIT_2
       ; LEFT TRIM. A retransmission whose left edge is behind RCV.NXT is
       ; the COMMON case, not an error - it is exactly what arrives after
-      ; a peer stops stalling. Trimming it and taking the remainder is
-      ; how an overlapping retransmission is absorbed; the reorder queue
-      ; below handles the DISJOINT case, a segment wholly ahead of
-      ; RCV.NXT.
-      trim = tcp_rcv_nxt - tcp_seg_seq
-      If trim < 0
-        trim = 0
+      ; a peer stops stalling. What is left goes into the ring at its place,
+      ; ahead bytes behind the last one in order, whether or not there is a
+      ; gap in front of it.
+      ahead = tcp_seg_seq - tcp_rcv_nxt
+      trim = 0
+      If ahead < 0
+        trim = -ahead
+        ahead = 0
       EndIf
-      If trim >= tcp_seg_dlen
+      n = tcp_seg_dlen - trim
+      If n <= 0
         ; Entirely old. Acknowledge so the peer stops sending it.
         TcpSendAck()
         tcp_dupacks = tcp_dupacks + 1
-      ElseIf trim > 0 Or tcp_seg_seq = tcp_rcv_nxt
-        n = tcp_seg_dlen - trim
-        If n > TcpRcvFree()
-          n = TcpRcvFree()              ; right trim: never overrun the
-        EndIf                           ; ring, whatever was advertised
-        If n > 0
-          TcpRcvPush(tcp_seg_data + trim, n)
-          nx = tcp_rcv_nxt + n
-          tcp_rcv_nxt = nx
-          ; The gap in front of the queue may have just been filled.
-          ; Deliver everything now contiguous BEFORE acknowledging, so
-          ; the single ACK we send names the furthest RCV.NXT we can
-          ; reach.
-          TcpOooDrain()
-        EndIf
-        ; 3.8.6.3 permits delaying an ACK up to 500 ms. WE DO NOT DELAY.
-        ; An immediate ACK is never wrong, only sometimes wasteful, and
-        ; a delayed one is a class of stall nobody can see from a
-        ; console.
-        TcpSendAck()
       Else
-        ; A hole: this segment sits ahead of RCV.NXT with a gap. Hold it
-        ; in the bounded reassembly queue (3.10.7.4) instead of throwing
-        ; it away, so that when the missing segment arrives the whole
-        ; tail is delivered at once rather than re-fetched a segment at a
-        ; time. A duplicate ACK is sent whether or not it could be
-        ; queued: it names RCV.NXT unchanged, and the third such ACK is
-        ; what makes a conformant peer fast-retransmit (RFC 5681 3.2)
-        ; instead of waiting a full RTO. A segment the bounded queue
-        ; cannot hold falls back to the old drop-and-retransmit path with
-        ; no loss of correctness.
-        If TcpOooInsert(tcp_seg_data, tcp_seg_seq, tcp_seg_dlen) = 0
-          tcp_ooo_drop = tcp_ooo_drop + 1
+        If n > TcpRcvFree() - ahead
+          n = TcpRcvFree() - ahead      ; right trim: never overrun the
+        EndIf                           ; ring, whatever was advertised
+        If n <= 0
+          If ahead > 0
+            tcp_ooo_drop = tcp_ooo_drop + 1
+          EndIf
+          TcpSendAck()
+        Else
+          tcp_RcvPut(tcp_seg_data + trim, ahead, n)
+          If ahead = 0
+            ; In order. An ACK for every second segment (RFC 5681 4.2), or
+            ; when the service has nothing more to take in - TcpPoll sees to
+            ; that, so none is held back on a timer - and at once when a gap
+            ; is filled or one is still open.
+            tcp_RcvTake(n)
+            tcp_ackdue = tcp_ackdue + 1
+            If tcp_ooo_count > 0
+              tcp_Absorb()
+              tcp_ackdue = 2
+            EndIf
+            If tcp_ackdue >= 2
+              TcpSendAck()
+            EndIf
+          Else
+            ; Ahead of RCV.NXT, with a gap (3.10.7.4). The ACK names RCV.NXT
+            ; unchanged and, for a peer that understands it, the pieces that
+            ; are here, so that only what is missing comes again.
+            at = @tcp_kept[0] + tcp_keptBase * 4
+            tcp_recent = tcp_rcv_nxt + ahead
+            n = tcp_RangeAdd(at, tcp_ooo_count, tcp_recent, tcp_recent + n)
+            If n < 0
+              tcp_ooo_drop = tcp_ooo_drop + 1
+            Else
+              tcp_ooo_count = n
+              tcp_ooo_queued = tcp_ooo_queued + 1
+            EndIf
+            TcpSendAck()
+            tcp_dupacks = tcp_dupacks + 1
+          EndIf
         EndIf
-        TcpSendAck()
-        tcp_dupacks = tcp_dupacks + 1
-        ProcedureReturn 0
       EndIf
     EndIf
   EndIf
@@ -2603,9 +3085,14 @@ Procedure.i tcp_InputCore()
   ; FIN."  The FIN is only honoured once RCV.NXT has reached it - a FIN
   ; riding on a segment whose data we dropped as out-of-order must NOT
   ; close the connection early, or the tail of the transfer is lost and
-  ; the loss looks like the sender's fault.
+  ; the loss looks like the sender's fault. Its number is remembered: when
+  ; the data in front of it comes, the FIN need not come again.
   If (tcp_seg_flags & #TCP_FIN) <> 0
-    If TcpSeqAdd(tcp_seg_seq, tcp_seg_dlen) = tcp_rcv_nxt
+    tcp_fin_known = 1
+    tcp_fin_at = TcpSeqAdd(tcp_seg_seq, tcp_seg_dlen)
+  EndIf
+  If tcp_fin_known <> 0 And tcp_fin_rcvd = 0
+    If tcp_fin_at = tcp_rcv_nxt
       nx = tcp_rcv_nxt + 1
       tcp_rcv_nxt = nx
       tcp_fin_rcvd = 1
@@ -2662,7 +3149,7 @@ Procedure.i TcpTimers()
   Define n.i
   Define lim.i
   Define nx.l
-
+  Define mss.i
   now = Micros()
 
   ; --- TIME-WAIT ------------------------------------------------------
@@ -2677,13 +3164,23 @@ Procedure.i TcpTimers()
     ProcedureReturn 0
   EndIf
 
+  ; --- everything said and acknowledged, and the last data read, or left ---
+  If tcp_state = #TCP_LAST_ACK And tcp_snd_una = tcp_snd_nxt
+    If tcp_rcv_cnt = 0 Or (now - tcp_tw_t0) >= (#TCP_UNREAD_MS * 1000)
+      TcpWipe()
+      If tcp_listen_port <> 0
+        tcp_state = #TCP_LISTEN
+        tcp_lport = tcp_listen_port
+      EndIf
+    EndIf
+    ProcedureReturn 0
+  EndIf
   If tcp_state = #TCP_CLOSED
     ProcedureReturn 0
   EndIf
   If tcp_state = #TCP_LISTEN
     ProcedureReturn 0
   EndIf
-
   ; --- the keepalive, RFC 9293 3.8.4 and RFC 1122 4.2.3.6 -------------
   ; OFF unless the application asked (MUST-24), which is what
   ; tcp_keep_ms = 0 means and is the default. This is the gap the Pico's
@@ -2809,7 +3306,6 @@ Procedure.i TcpTimers()
   EndIf
 
   tcp_retries = tcp_retries + 1
-  tcp_retrans = tcp_retrans + 1
   ; RFC 6298 5.5: "the host MUST set RTO <- RTO * 2 ('back off the
   ; timer')". 5.6 restarts it. And Karn (3.1): any measurement in flight
   ; is now ambiguous and must be abandoned - THIS ONE LINE is the
@@ -2821,48 +3317,47 @@ Procedure.i TcpTimers()
 
   If tcp_state = #TCP_SYN_SENT
     TcpSendSeg(tcp_iss, #TCP_SYN, 0, 1)
+    tcp_retrans = tcp_retrans + 1       ; tcp_Repair counts its own
     ProcedureReturn 0
   EndIf
   If tcp_state = #TCP_SYN_RECEIVED
     TcpSendSeg(tcp_iss, #TCP_SYN | #TCP_ACK, 0, 1)
+    tcp_retrans = tcp_retrans + 1
     ProcedureReturn 0
   EndIf
 
-  ; RFC 6298 5.4: "retransmit the earliest segment that has not been
-  ; acknowledged". Not the newest, not everything - the oldest, once.
-  ; Whether the rest follows is decided by the next ACK.
-  ;
-  ; SND.NXT - SND.UNA counts everything in flight INCLUDING a FIN, which
-  ; occupies a sequence number but is not a byte in the ring; tcp_snd_cnt
-  ; counts exactly the data bytes from SND.UNA on. The smaller of the two
-  ; is therefore the data in flight, with no special case for the FIN.
-  n = tcp_snd_nxt - tcp_snd_una
-  If n > tcp_snd_cnt
-    n = tcp_snd_cnt
-  EndIf
-  If n > tcp_snd_mss
-    n = tcp_snd_mss
-  EndIf
-  If n > TcpTxCap()
-    n = TcpTxCap()
-  EndIf
-  If n < 0
-    n = 0
-  EndIf
-  If n > 0
-    tcp_drop_hold = 1                   ; a retransmission is never dropped
-    TcpSendSeg(tcp_snd_una, #TCP_ACK, n, 0)
-    tcp_drop_hold = 0
+  ; Nothing outstanding after all. Stop the timer rather than spin.
+  If tcp_snd_nxt = tcp_snd_una
+    TcpDisarmRto()
     ProcedureReturn 0
   EndIf
-  If tcp_fin_sent <> 0
-    If TcpSeqLe(tcp_snd_una, tcp_fin_seq) <> 0
-      TcpSendSeg(tcp_fin_seq, #TCP_ACK | #TCP_FIN, 0, 0)
-      ProcedureReturn 0
+  ; RFC 6298 5.4: "retransmit the earliest segment that has not been
+  ; acknowledged"; RFC 5681 3.1: from one segment on, and half of what was on
+  ; its way is where doubling ends - taken once for one loss. What the peer
+  ; said it holds is forgotten, because it may have dropped that (RFC 2018 8).
+  ; A shut window is no loss: the probe goes out again and nothing slows down.
+  If tcp_snd_wnd > 0
+    If tcp_retries = 1
+      n = tcp_Pipe() / 2
+      If n < 2 * tcp_snd_mss
+        n = 2 * tcp_snd_mss
+      EndIf
+      tcp_ssthresh = n
     EndIf
+    tcp_cwnd = tcp_snd_mss
+    tcp_grow = 0
   EndIf
-  ; Nothing outstanding after all. Stop the timer rather than spin.
-  TcpDisarmRto()
+  tcp_mode = 2
+  tcp_sacked = 0
+  tcp_dup = 0
+  tcp_recover = tcp_snd_nxt
+  tcp_rtx = tcp_snd_una
+  tcp_force = 1
+  mss = tcp_snd_mss
+  If mss > TcpTxCap()
+    mss = TcpTxCap()
+  EndIf
+  tcp_Repair(mss)                       ; whatever the link says, the timer runs on
   ProcedureReturn 0
 EndProcedure
 
@@ -2876,7 +3371,8 @@ Procedure TcpInit()
   tcp_s = 0
   tcp_rcvBase = 0
   tcp_sndBase = 0
-  tcp_oooBase = 0
+  tcp_keptBase = 0
+  tcp_haveBase = 0
   ; Wipe every slot, current one last so the working globals end up
   ; describing socket 0 rather than socket #TCP_SOCKETS-1.
   i = #TCP_SOCKETS - 1
@@ -2884,7 +3380,8 @@ Procedure TcpInit()
     tcp_s = i
     tcp_rcvBase = i * #TCP_RCVBUF
     tcp_sndBase = i * #TCP_SNDBUF
-    tcp_oooBase = i * #TCP_OOO_SLOTS * #TCP_OOO_BUFSZ
+    tcp_keptBase = i * #TCP_RANGES * 2
+    tcp_haveBase = i * #TCP_RANGES * 2
     TcpWipe()
     tcp_inuse = 0
     tcp_listen_port = 0
@@ -2901,7 +3398,7 @@ Procedure TcpInit()
     tcp_rttvar4 = 0
     tcp_rtt_valid = 0
     tcp_rtt_last = 0
-    tcp_rcv_wnd = #TCP_RCVBUF
+    tcp_rcv_wnd = 0
     tcp_rcv_edge = 0
     tcp_keep_ms = 0
     tcp_keep_t0 = 0
@@ -2917,7 +3414,8 @@ Procedure TcpInit()
   tcp_s = 0
   tcp_rcvBase = 0
   tcp_sndBase = 0
-  tcp_oooBase = 0
+  tcp_keptBase = 0
+  tcp_haveBase = 0
   tcp_Load(0)
 
   ; The ephemeral port. RFC 6335 4.2 names 49152-65535 the Dynamic
@@ -2932,6 +3430,8 @@ Procedure TcpInit()
   tcp_ooo_drop = 0
   tcp_ooo_queued = 0
   tcp_ooo_deliver = 0
+  tcp_fast = 0
+  tcp_recycled = 0
   tcp_unacceptable = 0
   tcp_rst_rx = 0
   tcp_rst_tx = 0
@@ -3043,8 +3543,9 @@ EndProcedure
 ; 3.6 MUST-13 keeps it for 2*MSL so a delayed duplicate from the old
 ; connection cannot be mistaken for a new one. tcp_inuse is what carries
 ; that, and it is cleared only when the socket genuinely leaves
-; TIME-WAIT or is aborted.
+; TIME-WAIT, is aborted, or has to make room for another.
 Procedure.i TcpAlloc()
+  Define oldest.i
   Define i.i
   Define keep.i
   Define hit.i
@@ -3059,6 +3560,29 @@ Procedure.i TcpAlloc()
     EndIf
     i = i + 1
   Wend
+  If hit < 0
+    ; None is free. One that only waits out TIME-WAIT has nothing left to say or
+    ; to hear, and the one that has waited longest makes room - or a server that
+    ; closes its connections itself would take fifteen visitors in four minutes.
+    ; Its generation tells whoever still holds its number (TcpGeneration).
+    oldest = 0
+    i = 0
+    While i < #TCP_SOCKETS
+      If tcp_Field(i, #TCP_SV_STATE) = #TCP_TIME_WAIT And tcp_parked[i * #TCP_SV_N + #TCP_SV_RCV_CNT] = 0 And tcp_parked[i * #TCP_SV_N + #TCP_SV_LISTEN] = 0
+        If hit < 0 Or tcp_parked[i * #TCP_SV_N + #TCP_SV_TW_T0] < oldest
+          hit = i
+          oldest = tcp_parked[i * #TCP_SV_N + #TCP_SV_TW_T0]
+        EndIf
+      EndIf
+      i = i + 1
+    Wend
+    If hit >= 0
+      TcpUse(hit)
+      TcpWipe()
+      tcp_inuse = 0
+      tcp_recycled = tcp_recycled + 1
+    EndIf
+  EndIf
   If hit < 0
     TcpUse(keep)
   EndIf
@@ -3157,7 +3681,9 @@ Procedure.i TcpConnect(kind.i, ip.i, port.i)
   tcp_snd_mss = #TCP_MSS_DEFAULT
   tcp_rcv_nxt = 0
   tcp_rcv_edge = 0
-  tcp_rcv_wnd = #TCP_RCVBUF
+  tcp_ws_on = 1                         ; offered, until the answer says
+  tcp_rcv_ws = #TCP_WS
+  tcp_sack = 1
   tcp_rto = #TCP_RTO_INIT_MS
   tcp_keep_t0 = Micros()
   tcp_keep_sent = 0
@@ -3202,7 +3728,9 @@ Procedure.i TcpConnect6(kind.i,source.i,destination.i,port.i)
   tcp_snd_mss = 1220
   tcp_rcv_nxt = 0
   tcp_rcv_edge = 0
-  tcp_rcv_wnd = #TCP_RCVBUF
+  tcp_ws_on = 1                         ; offered, until the answer says
+  tcp_rcv_ws = #TCP_WS
+  tcp_sack = 1
   tcp_rto = #TCP_RTO_INIT_MS
   tcp_keep_t0 = Micros()
   tcp_keep_sent = 0
@@ -3327,6 +3855,7 @@ EndProcedure
 Procedure.i TcpSend(src.i, len.i)
   Define n.i
   Define i.i
+  Define run.i
   If src = 0 Or len < 0
     ProcedureReturn 0
   EndIf
@@ -3345,11 +3874,16 @@ Procedure.i TcpSend(src.i, len.i)
   If n <= 0
     ProcedureReturn 0
   EndIf
-  i = 0
-  While i < n
-    tcp_snd[tcp_sndBase + tcp_snd_head] = PeekA(src + i) & $FF
-    tcp_snd_head = (tcp_snd_head + 1) & #TCP_SNDMASK
-    i = i + 1
+  i = n
+  While i > 0
+    run = #TCP_SNDBUF - tcp_snd_head
+    If run > i
+      run = i
+    EndIf
+    tcp_Move(@tcp_snd[0] + tcp_sndBase + tcp_snd_head, src, run)
+    src = src + run
+    tcp_snd_head = (tcp_snd_head + run) & #TCP_SNDMASK
+    i = i - run
   Wend
   tcp_snd_cnt = tcp_snd_cnt + n
   TcpOutput()
@@ -3429,12 +3963,10 @@ EndProcedure
 ; that is the only moment a receiver learns something the sender cannot
 ; work out for itself.
 ;
-; THE THRESHOLD IS NOT A NEW NUMBER. TcpAdvertiseWnd already refuses to
-; move the right edge for less than min(RCVBUF/2, Eff.snd.MSS) - that IS
-; 3.8.6.2.2's test, and it is the only receiver-side silly-window rule
-; this file has. So the update is sent when, and only when, calling it
-; actually MOVED the edge. One threshold, in one place; inventing a
-; second one here is how the two drift apart.
+; THE THRESHOLD, #TCP_UPDATE, is a quarter of a large ring: an update for every
+; read would be a frame for every read. When less than two segments of the window
+; are left the peer is about to stop, and one segment of room is told at once,
+; which is 3.8.6.2.2's own test.
 ;
 ; It is charged to tcp_wndup so the board can say it did this, because
 ; the failure it fixes is invisible from both ends: no drops, no
@@ -3442,7 +3974,7 @@ EndProcedure
 ; transfer that simply takes four hundred times as long.
 ;
 ; TWO RUNS AT MOST, the second only when the read wraps the end of the
-; ring - the same shape as TcpRcvPush and for the same measured reason.
+; ring - the same shape as tcp_RcvPut and for the same measured reason.
 ; See tcp_Move.
 ;
 ; tcp_rcv_tail IS ADVANCED ONCE PER RUN, not once per octet, and it is
@@ -3483,9 +4015,13 @@ Procedure.i TcpRead(dst.i, maxlen.i)
   ; something it will never take, and in every earlier or later state
   ; there is no established window to widen.
   If tcp_state = #TCP_ESTABLISHED Or tcp_state = #TCP_FIN_WAIT_1 Or tcp_state = #TCP_FIN_WAIT_2
-    edge = tcp_rcv_edge
-    TcpAdvertiseWnd()
-    If tcp_rcv_edge <> edge
+    edge = ((tcp_rcv_nxt - tcp_rcv_cnt) + #TCP_RCVBUF) - tcp_rcv_edge   ; how much more it could be told
+    run = #TCP_UPDATE
+    left = TcpSeqLt(tcp_rcv_edge, tcp_rcv_nxt + 2 * #TCP_MSS_RX)
+    If left <> 0
+      run = #TCP_MSS_RX                 ; the peer is about to stop
+    EndIf
+    If edge >= run
       tcp_wndup = tcp_wndup + 1
       TcpSendAck()
     EndIf
@@ -3634,6 +4170,9 @@ Procedure.i TcpPoll(slice_ms.i)
       Else
         TcpTimers()
         TcpOutput()
+        If tcp_ackdue > 0
+          TcpSendAck()                  ; a frame somebody else took in
+        EndIf
         If tcp_state = #TCP_CLOSED
           If tcp_listen_port = 0
             tcp_inuse = 0
@@ -3657,7 +4196,17 @@ Procedure.i TcpPoll(slice_ms.i)
       TcpInput()
     EndIf
   Wend
-
+  ; Nothing more has come: what is taken and not acknowledged is said now.
+  If took > 0
+    i = 0
+    While i < #TCP_SOCKETS
+      If tcp_Field(i, #TCP_SV_ACKDUE) > 0
+        TcpUse(i)
+        TcpSendAck()
+      EndIf
+      i = i + 1
+    Wend
+  EndIf
   TcpUse(keep)
   ProcedureReturn tcp_state
 EndProcedure
@@ -3732,7 +4281,7 @@ Procedure.i TcpErrorText(e.i)
     Case #NET_TCP_E_TX
       ProcedureReturn "tcp -308: the link refused the frame, so the segment was not transmitted. Over Wi-Fi that is usually the radio out of transmit credit for a moment and the retransmission timer will cover it; over the wire it is the controller"
     Case #NET_TCP_E_SOCKET
-      ProcedureReturn "tcp -309: that socket number does not exist. They are numbered from zero and there are four"
+      ProcedureReturn "tcp -309: that socket number does not exist. They are numbered from zero and there are sixteen"
     Case #NET_TCP_E_PORT
       ProcedureReturn "tcp -310: a port must be between 1 and 65535, so nothing was done"
     Case #NET_TCP_E_ROUTE

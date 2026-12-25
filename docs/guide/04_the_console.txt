@@ -868,11 +868,49 @@ And when the host has sent it:
       00400000 0018CE24 writes it to the boot medium.
 @ENDFRAG
 
+@NOTE That is the first transfer there ever was. On a Raspberry Pi 4 of
+December 2026 the network brings 7 to 9 MB a second over 5 GHz Wi-Fi and
+the digest is made at 128 MB a second: 16 MB are there and checked in
+1.8 seconds. TCP takes up to 262,144 bytes on their way at once, sends only
+what was lost again, and keeps what comes out of order.
+`docs/evidence/pi4-tcp-sha256-20261225` has the measurements.
+
 @NOTE A close is how the end of a file is announced. A host that stops
 sending without closing looks exactly like a host that has crashed, and
 the board cannot tell them apart - so a silent peer is reported as an
 **incomplete** transfer and what is in memory is part of an image.
 Nothing may be booted from it.
+
+@SECTION TCP by hand
+
+@FRAG
+tcp connect <host> <port>     tcp send <text>     tcp recv [n]
+tcp listen <port>             tcp close           tcp status
+@ENDFRAG
+
+`tcp` opens a connection from the prompt and carries lines of text over it,
+which is the quickest way to see whether a machine and a port answer. With
+`ncat -l 9000` running on a computer at 192.168.1.10:
+
+@FRAG
+pmf> tcp connect 192.168.1.10 9000
+pmf> tcp send hello from the board
+pmf> tcp recv
+pmf> tcp close
+@ENDFRAG
+
+There are sixteen sockets. `tcp use <n>` picks the one that send, recv and
+close act on, and `tcp abort` ends it with a reset. `tcp status` lists them all
+and then says how the network treated them since the last reset: how many
+segments went out again, after how many losses found without waiting for the
+timer; how many came out of order and were kept; the round trip; the peer's
+window, the board's own, and how many bytes may be on their way. A slow
+transfer explains itself there.
+
+@NOTE `tcp drop 100` throws away every hundredth segment with data after it
+was built, on every socket. It is a test: the transfer must still end with every
+byte right, and `tcp status` counts what had to be sent again. `tcp drop 0`
+turns it off.
 
 @SECTION run, go, and boot
 

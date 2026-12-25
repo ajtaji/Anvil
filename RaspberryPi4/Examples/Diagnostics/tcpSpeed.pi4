@@ -1,0 +1,132 @@
+; SPDX-License-Identifier: MIT
+; How fast the monitor's TCP carries data between this board and another machine,
+; one way or both at once, and whether every byte of it is right. The other end is
+; tools/tcp_speed.py: it says hello to a UDP port, so that the board knows where it
+; is, the board opens a connection back, and commands come over that.
+;
+; Build with --entry-returns --wants-services.
+EnableFloatingPoint
+Global tsServices.i
+Procedure tsTable()
+  ASM
+  adrp x1, global_tsservices
+  add x1, x1, #:lo12:global_tsservices
+  str x0, [x1]
+  EndASM
+EndProcedure
+tsTable()
+
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
+XIncludeFile "Anvil/Network/udp_payload.pbi"
+
+#TS_MAGIC = $50535354                  ; "TSSP"
+#TS_PORT = 55295
+#TS_REPORT = $06800000
+#TS_PIECE = 65536                      ; the pattern repeats after this many bytes
+#TS_QUIET = 40000000                   ; microseconds without anything after which it ends by itself
+Global Dim tsTables.a[16384 + 4096]
+Global Dim tsPattern.q[#TS_PIECE / 4 + 8]
+Global Dim tsIn.q[#TS_PIECE / 8 + 8]
+Global Dim tsCommand.q[4]
+Global tsInfo.UdpDatagramInfo
+Global tsConn.i, tsOut.i, tsOutAll.i, tsGot.i, tsGotAll.i, tsWrong.i, tsBegun.i, tsFirst.i, tsLast.i, tsCalls.i, tsHeard.i
+
+Procedure tsPut(word.i, value.i) : PokeL(#TS_REPORT + word * 4, value) : EndProcedure
+; The monitor's calls for programs, by their number.
+Procedure.i tsCall(slot.i, a.i, b.i, c.i)
+  Define *fn
+  *fn = PeekI(tsServices + 16 + slot * 8) : ProcedureReturn fn(a, b, c)
+EndProcedure
+Procedure.i tsOpen(ip.i, port.i) : ProcedureReturn tsCall(76, ip, port, 0) : EndProcedure
+Procedure.i tsSend(at.i, n.i) : ProcedureReturn tsCall(77, tsConn, at, n) : EndProcedure
+Procedure.i tsRecv(at.i, n.i) : ProcedureReturn tsCall(78, tsConn, at, n) : EndProcedure
+Procedure.i tsState() : ProcedureReturn tsCall(86, tsConn, 0, 0) : EndProcedure
+Procedure tsService() : tsCall(85, 0, 0, 0) : tsCalls = tsCalls + 1 : SafetyWatchdogPet() : EndProcedure
+
+; Compare n bytes with the pattern from place at on: a word at a time, by bytes where the ends are.
+Procedure tsCheck(src.i, at.i, n.i)
+  Define want.i, k.i, w.i
+  want = @tsPattern[0] + (at & (#TS_PIECE - 1))
+  While n >= 8 And ((src | want) & 7) = 0 : w = w | (PeekI(src) ! PeekI(want)) : src = src + 8 : want = want + 8 : n = n - 8 : Wend
+  If w : tsWrong = tsWrong + 1 : EndIf
+  For k = 0 To n - 1 : If PeekA(src + k) <> PeekA(want + k) : tsWrong = tsWrong + 1 : EndIf : Next
+EndProcedure
+
+; One command: so much out and so much in, at the same time. 0 while the connection holds.
+Procedure.i tsMove()
+  Define n.i, st.i, any.i, quiet.i = Micros(), place.i
+  tsOut = 0 : tsGot = 0 : tsWrong = 0 : tsCalls = 0 : tsBegun = Micros() : tsFirst = 0 : tsLast = tsBegun
+  While tsOut < tsOutAll Or tsGot < tsGotAll
+    tsService() : any = 0
+    Repeat
+      n = tsOutAll - tsOut : If n > #TS_PIECE : n = #TS_PIECE : EndIf
+      If n > 0 : n = tsSend(@tsPattern[0] + (tsOut & (#TS_PIECE - 1)), n) : EndIf
+      If n < 0 : tsPut(2, n) : ProcedureReturn 20 : EndIf
+      tsOut = tsOut + n : any = any + n
+    Until n <= 0
+    Repeat
+      ; As far into the buffer as into the pattern, so that whole words can be compared.
+      place = tsGot & 7 : n = tsGotAll - tsGot : If n > #TS_PIECE - 8 : n = #TS_PIECE - 8 : EndIf
+      If n > 0 : n = tsRecv(@tsIn[0] + place, n) : EndIf
+      If n < 0 : tsPut(2, n) : ProcedureReturn 21 : EndIf
+      If n > 0 : If tsFirst = 0 : tsFirst = Micros() : EndIf : tsCheck(@tsIn[0] + place, tsGot, n) : tsLast = Micros() : EndIf
+      tsGot = tsGot + n : any = any + n
+    Until n <= 0
+    If any : quiet = Micros() : ElseIf Micros() - quiet > #TS_QUIET : ProcedureReturn 22 : EndIf
+    st = tsState() : If st < 0 : tsPut(2, st) : ProcedureReturn 23 : EndIf
+  Wend
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i tsServe()
+  Define rc.i, sock.i, n.i, ip.i, port.i, k.i, got.i, done.i
+  rc = UdpPayloadBind(tsServices) : If rc : tsPut(2, rc) : ProcedureReturn 10 : EndIf
+  sock = UdpPayloadOpen(4, 0, #TS_PORT) : If sock < 1 : tsPut(2, sock) : ProcedureReturn 11 : EndIf
+  tsHeard = Micros()
+  Repeat
+    tsService() : n = UdpPayloadReceive(sock, @tsInfo, @tsIn[0], 1472)
+    If n >= 8 : If (PeekL(@tsIn[0]) & $FFFFFFFF) = #TS_MAGIC : port = PeekL(@tsIn[0] + 4) & $FFFF : EndIf : EndIf
+    If Micros() - tsHeard > #TS_QUIET : ProcedureReturn 12 : EndIf
+  Until port
+  For k = 0 To 3 : ip = (ip << 8) | PeekA(@tsInfo\peerAddress + k) : Next
+  UdpPayloadClose(sock)
+  tsConn = tsOpen(ip, port) : If tsConn < 1 : tsPut(2, tsConn) : ProcedureReturn 13 : EndIf
+  tsHeard = Micros()
+  Repeat : tsService() : n = tsState() : Until n <> 1 Or Micros() - tsHeard > 10000000        ; connecting is 1
+  If n <> 2 : tsPut(2, n) : ProcedureReturn 14 : EndIf
+  Repeat
+    ; Sixteen bytes: the magic, 1 to go on or 0 to leave, how much to send, how much will come.
+    got = 0 : tsHeard = Micros()
+    While got < 16
+      tsService() : n = tsRecv(@tsCommand[0] + got, 16 - got) : If n < 0 : tsPut(2, n) : ProcedureReturn 15 : EndIf
+      got = got + n : If Micros() - tsHeard > #TS_QUIET : ProcedureReturn 16 : EndIf
+    Wend
+    If (PeekL(@tsCommand[0]) & $FFFFFFFF) <> #TS_MAGIC : ProcedureReturn 17 : EndIf
+    If PeekL(@tsCommand[0] + 4) = 0 : done = 1
+    Else
+      tsOutAll = PeekL(@tsCommand[0] + 8) & $FFFFFFFF : tsGotAll = PeekL(@tsCommand[0] + 12) & $FFFFFFFF
+      rc = tsMove() : If rc : ProcedureReturn rc : EndIf
+      ; What came, what of it was wrong, how long it took, and the service calls.
+      PokeL(@tsCommand[0], #TS_MAGIC) : PokeL(@tsCommand[0] + 4, tsGot) : PokeL(@tsCommand[0] + 8, tsWrong) : PokeL(@tsCommand[0] + 12, tsLast - tsFirst) : PokeL(@tsCommand[0] + 16, Micros() - tsBegun) : PokeL(@tsCommand[0] + 20, tsCalls)
+      got = 0 : While got < 24 : n = tsSend(@tsCommand[0] + got, 24 - got) : If n < 0 : tsPut(2, n) : ProcedureReturn 18 : EndIf : got = got + n : tsService() : Wend
+    EndIf
+  Until done
+  tsCall(79, tsConn, 0, 0) : For k = 1 To 200 : tsService() : Next
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i Main()
+  Define k.i, rc.i, tables.i = ((@tsTables[0] + 4095) / 4096) * 4096
+  For k = 0 To 15 : tsPut(k, 0) : Next : tsPut(0, #TS_MAGIC)
+  MmuClearNc() : MmuAddNc(#TS_REPORT, #TS_REPORT + 4096)
+  If MmuBuildTables(tables) : tsPut(1, 1) : ProcedureReturn #TS_REPORT : EndIf
+  MmuEnableCached()
+  For k = 0 To 2 * #TS_PIECE + 31 : PokeA(@tsPattern[0] + k, (k & $FFFF) * 7 + ((k & $FFFF) >> 8) * 13) : Next
+  SafetyWatchdogStart(14) : rc = tsServe() : tsPut(1, rc) : tsPut(3, tsOut) : tsPut(4, tsGot) : tsPut(15, #TS_MAGIC)
+  MmuDisableCachedFlushed()
+  ProcedureReturn #TS_REPORT
+EndProcedure

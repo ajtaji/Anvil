@@ -974,6 +974,18 @@ PROGRAMS
   programs             the payload containers (.pmf) on the boot medium
   <name>               a listed name typed on its own runs that program
 
+TCP BY HAND
+  tcp connect <host> <port>   open a connection; the host is a name or address
+  tcp listen <port>    wait for one connection on that port
+  tcp send <text>      the text, then a carriage return and a line feed
+  tcp recv [n]         print what has arrived, n bytes at most
+  tcp close            end it politely; tcp abort ends it with a reset
+  tcp status           all sixteen sockets, what was sent again and why,
+                       both windows and the round trip
+  tcp use <n>          the socket that send, recv and close act on
+  tcp keepalive <s>    ask a silent peer after that many seconds; 0 is off
+  tcp drop <n>         a test: lose every nth segment on purpose; 0 is off
+
 PI 4 EL3 ACCEPTANCE
   el3test              one bounded secure-timer IRQ, then one controlled BRK
   coretest status      resident secondary-core ownership and last result

@@ -50,9 +50,10 @@ Procedure.i SixGate()
  GateResetCapture()
  If TcpConnect6(#HW_LINK_WIFI,@sixLocal[0],@sixRemote[0],80)<>0 : ProcedureReturn 403 : EndIf
  If TcpState()<>#TCP_SYN_SENT Or tcp_family<>6 : ProcedureReturn 404 : EndIf
- If gate_txLen<>78 Or gate_txKind<>#HW_LINK_WIFI : ProcedureReturn 405 : EndIf
+ ; 14 Ethernet, 40 IPv6, 20 TCP and 12 of options: MSS, window scale, selective ACKs.
+ If gate_txLen<>86 Or gate_txKind<>#HW_LINK_WIFI : ProcedureReturn 405 : EndIf
  rc=IPv6TcpParse(@gate_tx[14],gate_txLen-14,@view)
- If rc<>0 Or view\sourcePort<>tcp_lport Or view\headerBytes<>24 : ProcedureReturn 406 : EndIf
+ If rc<>0 Or view\sourcePort<>tcp_lport Or view\headerBytes<>32 : ProcedureReturn 406 : EndIf
  If NetReadBE16(@gate_tx[76])<>1220 : ProcedureReturn 407 : EndIf
  port=tcp_lport : ack=tcp_snd_nxt
  ; Switching sockets must preserve the full addresses and family.

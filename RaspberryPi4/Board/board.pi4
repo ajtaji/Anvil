@@ -1658,6 +1658,9 @@ XIncludeFile "Anvil/Core/ntp_service.pbi"
 ; hw_link.pi4, after net.pi4 and after uart.pi4, and it is the only file
 ; that decides where a console listens.
 XIncludeFile "Anvil/Core/netconsole.pbi"
+; Rings for what this board's network carries: 6 MiB for sixteen connections.
+#TCP_RCVBUF = 262144
+#TCP_SNDBUF = 131072
 XIncludeFile "RaspberryPi4/Lib/tcp.pi4"
 XIncludeFile "Anvil/Applications/Forum/http_head.pbi"
 XIncludeFile "Anvil/Services/Http/transport_tcp.pbi"
@@ -3095,6 +3098,18 @@ Procedure.i HwCommandDispatch(c.i)
       PrintN("PROGRAMS")
       PrintN("  programs             the payload containers (.pmf) on the boot medium")
       PrintN("  <name>               a listed name typed on its own runs that program")
+      PrintNl()
+      PrintN("TCP BY HAND")
+      PrintN("  tcp connect <host> <port>   open a connection; the host is a name or address")
+      PrintN("  tcp listen <port>    wait for one connection on that port")
+      PrintN("  tcp send <text>      the text, then a carriage return and a line feed")
+      PrintN("  tcp recv [n]         print what has arrived, n bytes at most")
+      PrintN("  tcp close            end it politely; tcp abort ends it with a reset")
+      PrintN("  tcp status           all sixteen sockets, what was sent again and why,")
+      PrintN("                       both windows and the round trip")
+      PrintN("  tcp use <n>          the socket that send, recv and close act on")
+      PrintN("  tcp keepalive <s>    ask a silent peer after that many seconds; 0 is off")
+      PrintN("  tcp drop <n>         a test: lose every nth segment on purpose; 0 is off")
       PrintNl()
       PrintN("PI 4 EL3 ACCEPTANCE")
       PrintN("  el3test              one bounded secure-timer IRQ, then one controlled BRK")

@@ -1,0 +1,283 @@
+; SPDX-License-Identifier: MIT
+; TCP against itself over a network that is made up here: the board's own Ethernet,
+; ARP, IP and TCP on two interfaces, and between them a wire with a speed, a length,
+; a queue that overflows, and dice that lose, delay, swap and double frames. Time is
+; made up too, so that a run that would take minutes takes milliseconds, and a run
+; can be repeated from its seed. Each run moves data both ways at once, in random
+; pieces, with readers that sometimes sleep, and closes. Every byte is checked, the
+; edge of the window may never move back, nobody may send beyond it, and a sequence
+; number wraps in every second run. tcpLoopProofCheck.py says what has to come out
+; of the runs that measure speed.
+#HW_LINK_NONE = 0 : #HW_LINK_WIRED = 1 : #HW_LINK_WIFI = 2 : #HW_LINK_UART = 3 : #HW_LINK_USB = 4 : #HW_LINK_FILE = 5
+#HW_LINK_SPEED_UNKNOWN = -1 : #HW_LINK_DUPLEX_UNKNOWN = -1 : #LINK_RX_BUDGET = 64
+#TCP_RCVBUF = 262144
+#TCP_SNDBUF = 131072
+
+#TL_REPORT = $06800000                 ; magic, error, run, socket state, runs, what the ends read, its size, what they sent, the socket; then 12 words a run from 64 on
+#TL_MAGIC = $504C4354
+#TL_FRAMES = 1024
+#TL_PORT = 5000
+Global tlNow.i, tlSeed.i
+; The wire: what it holds, sorted by nothing; when each frame arrives, 0 for a free place.
+Global Dim tlFrame.i[#TL_FRAMES * 192]
+Global Dim tlWhen.i[#TL_FRAMES], Dim tlOrder.i[#TL_FRAMES], Dim tlLen.i[#TL_FRAMES], Dim tlTo.i[#TL_FRAMES]
+Global tlOrders.i, tlWaiting.i
+Global Dim tlFree.i[4]                 ; when each direction's sender has the wire again
+Global Dim tlQueued.i[4]
+Global Dim tlMac.a[36]
+; One run's network: microseconds one way, bytes a second, bytes the queue holds, chances in 10,000.
+Global tlDelay.i, tlRate.i, tlQueue.i, tlLoss.i, tlLate.i, tlTwice.i, tlNoSack.i, tlNoScale.i
+Global tlLost.i, tlFull.i, tlSentFrames.i, tlError.i, tlHeld.i
+Global Dim tlEdge.l[4], Dim tlEdgeSet.i[4], Dim tlScale.i[4], Dim tlLast.i[4]
+
+Procedure.i Micros() : ProcedureReturn tlNow : EndProcedure
+Procedure.i millis() : ProcedureReturn tlNow / 1000 : EndProcedure
+Procedure.i tlRandom(below.i) : tlSeed = (tlSeed * 1103515245 + 12345) & $7FFFFFFF : ProcedureReturn (tlSeed >> 8) % below : EndProcedure
+Procedure tlPut(word.i, value.i) : PokeL(#TL_REPORT + word * 4, value) : EndProcedure
+Procedure tlWrong(what.i) : If tlError = 0 : tlError = what : EndIf : EndProcedure
+
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
+XIncludeFile "Anvil/Network/net.pbi"
+
+Procedure.i HwLinkHas(kind.i) : ProcedureReturn Bool(kind = #HW_LINK_WIRED Or kind = #HW_LINK_WIFI) : EndProcedure
+Procedure.i HwLinkReady(kind.i) : ProcedureReturn HwLinkHas(kind) : EndProcedure
+Procedure.i HwLinkTxMax(kind.i) : ProcedureReturn 1514 * HwLinkHas(kind) : EndProcedure
+Procedure.i HwLinkMacPtr(kind.i) : ProcedureReturn @tlMac[kind * 6] : EndProcedure
+Procedure.i HwLinkName(kind.i) : ProcedureReturn "made up" : EndProcedure
+Procedure.i HwLinkSpeed(kind.i) : ProcedureReturn 1000 : EndProcedure
+Procedure.i HwLinkDuplex(kind.i) : ProcedureReturn 1 : EndProcedure
+Procedure.i HwLinkWhyText(kind.i) : ProcedureReturn "" : EndProcedure
+Procedure.i HwLinkOfferRaw(kind.i, *frame, n.i) : ProcedureReturn 0 : EndProcedure
+Procedure.i HwLinkOfferUdp(kind.i, *frame) : ProcedureReturn 0 : EndProcedure
+Procedure HwLinkNoteRx(kind.i, rc.i) : EndProcedure
+Procedure.i NetIfUsable(kind.i) : ProcedureReturn NetConfigured(kind) : EndProcedure
+Procedure.i NetServiceInput(kind.i, *frame, rc.i)
+  If rc = #NET_IN_REPLY : LinkTxStagedOn(kind) : ProcedureReturn 1 : EndIf
+  If rc = #NET_IN_TCP : TcpInput() : ProcedureReturn 1 : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i tlWord(p.i) : ProcedureReturn (PeekA(p) << 24) | (PeekA(p + 1) << 16) | (PeekA(p + 2) << 8) | PeekA(p + 3) : EndProcedure
+; What a segment promises and claims, held against what was said before. A SYN's window is not scaled.
+Procedure tlWatch(kind.i, frame.i, n.i)
+  Protected p.i = frame + 34, h.i, k.i, len.i, data.i, edge.l, seq.l, d.l, other.i = 3 - kind
+  If PeekA(frame + 12) <> 8 Or PeekA(frame + 13) <> 0 Or PeekA(frame + 23) <> 6 : ProcedureReturn : EndIf
+  h = (PeekA(p + 12) >> 4) * 4 : data = ((PeekA(frame + 16) << 8) | PeekA(frame + 17)) - 20 - h : seq = tlWord(p + 4)
+  If PeekA(p + 13) & 2                     ; a SYN: its scale, or none; and what this run takes away from it
+    tlScale[kind] = 0 : k = 20
+    While k < h
+      len = 1 : If PeekA(p + k) > 1 : len = PeekA(p + k + 1) : If PeekA(p + k) = 3 : tlScale[kind] = PeekA(p + k + 2) : EndIf : EndIf : k = k + len
+    Wend
+    If tlNoScale : tlScale[kind] = 0 : EndIf
+    tlEdge[kind] = tlWord(p + 8) + ((PeekA(p + 14) << 8) | PeekA(p + 15)) : tlEdgeSet[kind] = Bool(PeekA(p + 13) & 16)
+    ProcedureReturn
+  EndIf
+  If PeekA(p + 13) & 4 : ProcedureReturn : EndIf
+  edge = tlWord(p + 8) + (((PeekA(p + 14) << 8) | PeekA(p + 15)) << tlScale[kind])
+  If tlEdgeSet[kind] : d = edge - tlEdge[kind] : If d < 0 : tlWrong(20) : EndIf : EndIf
+  tlEdge[kind] = edge : tlEdgeSet[kind] = 1
+  If data > 1 And tlEdgeSet[other] : d = tlEdge[other] - (seq + data) : If d < 0 : tlWrong(21) : EndIf : EndIf     ; one byte is a probe
+EndProcedure
+
+Procedure tlPlace(kind.i, buf.i, n.i, at.i)
+  Protected k.i
+  While k < #TL_FRAMES And tlWhen[k] : k = k + 1 : Wend
+  If k = #TL_FRAMES : tlFull = tlFull + 1 : ProcedureReturn : EndIf
+  NetMove(@tlFrame[k * 192], buf, n) : tlLen[k] = n : tlTo[k] = 3 - kind : tlWhen[k] = at : tlOrders = tlOrders + 1 : tlOrder[k] = tlOrders : tlWaiting = tlWaiting + 1
+EndProcedure
+; An option the run does without becomes padding; the checksum is made good.
+Procedure tlForget(buf.i, option.i)
+  Protected p.i = buf + 34, h.i, k.i, len.i, j.i, sum.i
+  If PeekA(buf + 23) <> 6 Or PeekA(buf + 12) <> 8 Or PeekA(buf + 13) Or (PeekA(p + 13) & 2) = 0 : ProcedureReturn : EndIf
+  h = (PeekA(p + 12) >> 4) * 4 : k = 20
+  While k < h
+    len = 1 : If PeekA(p + k) > 1 : len = PeekA(p + k + 1) : EndIf
+    If PeekA(p + k) = option : For j = 0 To len - 1 : PokeA(p + k + j, 1) : Next : EndIf
+    k = k + len
+  Wend
+  PokeA(p + 16, 0) : PokeA(p + 17, 0) : sum = 6 + h : For k = 0 To 7 Step 2 : sum = sum + ((PeekA(buf + 26 + k) << 8) | PeekA(buf + 27 + k)) : Next
+  For k = 0 To h - 1 Step 2 : sum = sum + ((PeekA(p + k) << 8) | PeekA(p + k + 1)) : Next
+  While sum >> 16 : sum = (sum & $FFFF) + (sum >> 16) : Wend
+  sum = $FFFF - sum : PokeA(p + 16, sum >> 8) : PokeA(p + 17, sum & 255)
+EndProcedure
+
+Procedure.i HwLinkSend(kind.i, *buf, n.i, ms.i)
+  Protected at.i, waits.i
+  If n < 14 Or n > 1514 : tlWrong(22) : ProcedureReturn 0 : EndIf
+  ; The link itself takes no more than it can queue, like a real one.
+  waits = tlFree[kind] - tlNow : If waits < 0 : waits = 0 : tlFree[kind] = tlNow : EndIf
+  tlWatch(kind, *buf, n) : tlSentFrames = tlSentFrames + 1
+  If tlNoSack : tlForget(*buf, 4) : EndIf : If tlNoScale : tlForget(*buf, 3) : EndIf
+  If waits * tlRate / 1000000 + n > tlQueue : tlFull = tlFull + 1 : ProcedureReturn 1 : EndIf            ; a full queue loses it, and says nothing
+  tlFree[kind] = tlFree[kind] + n * 1000000 / tlRate + 1 : at = tlFree[kind] + tlDelay
+  If PeekA(*buf + 12) = 8 And PeekA(*buf + 13) = 0
+    If tlRandom(10000) < tlLoss : tlLost = tlLost + 1 : ProcedureReturn 1 : EndIf
+    If tlRandom(10000) < tlLate : at = at + tlRandom(3 * tlDelay + 2000) : EndIf
+    If tlRandom(10000) < tlTwice : tlPlace(kind, *buf, n, at + tlRandom(tlDelay + 500)) : EndIf
+  EndIf
+  tlPlace(kind, *buf, n, at)
+  ProcedureReturn 1
+EndProcedure
+; The frame that is due first, if one is.
+Procedure.i tlNext(kind.i)
+  Protected k.i, best.i = -1
+  If tlWaiting = 0 : ProcedureReturn -1 : EndIf
+  For k = 0 To #TL_FRAMES - 1
+    If tlWhen[k] And (kind = 0 Or tlTo[k] = kind)
+      If best < 0 : best = k : ElseIf tlWhen[k] < tlWhen[best] Or (tlWhen[k] = tlWhen[best] And tlOrder[k] < tlOrder[best]) : best = k : EndIf
+    EndIf
+  Next
+  ProcedureReturn best
+EndProcedure
+Procedure.i HwLinkRecv(kind.i, *buf, max.i, ms.i)
+  Protected k.i = tlNext(kind)
+  If k < 0 : ProcedureReturn 0 : EndIf
+  If tlWhen[k] > tlNow : ProcedureReturn 0 : EndIf
+  tlLast[kind] = k : tlWhen[k] = 0 : tlWaiting = tlWaiting - 1
+  NetMove(*buf, @tlFrame[k * 192], tlLen[k]) : ProcedureReturn tlLen[k]
+EndProcedure
+Procedure.i HwLinkRxPtr(kind.i) : ProcedureReturn 0 : EndProcedure
+
+XIncludeFile "RaspberryPi4/Lib/link.pi4"
+XIncludeFile "RaspberryPi4/Lib/tcp.pi4"
+
+; Byte n of what end 0 or 1 sends.
+Procedure.i tlByte(whose.i, n.i) : ProcedureReturn ((n * 31 + (n >> 8) * 17 + (n >> 16) * 5 + whose * 77) ! (n >> 3)) & 255 : EndProcedure
+Global Dim tlOut.a[70000], Dim tlIn.a[70000]
+Global Dim tlSock.i[2], Dim tlToSend.i[2], Dim tlSent.i[2], Dim tlRead.i[2], Dim tlWake.i[2], Dim tlClosed.i[2]
+Procedure tlEnd(whose.i, lazy.i)
+  Protected n.i, k.i, got.i, other.i = 1 - whose
+  TcpUse(tlSock[whose])
+  If tlNow >= tlWake[whose]
+    got = 1
+    While got > 0
+      n = 1 + tlRandom(65536) : got = TcpRead(@tlIn[0], n)
+      For k = 0 To got - 1 : If tlIn[k] <> tlByte(other, tlRead[whose] + k) : tlWrong(30 + whose) : Break : EndIf : Next
+      tlRead[whose] = tlRead[whose] + got
+      If lazy And tlRandom(100) < lazy : tlWake[whose] = tlNow + tlRandom(400000) : Break : EndIf
+    Wend
+  EndIf
+  While tlSent[whose] < tlToSend[whose] And TcpSendSpace() > 0
+    n = 1 + tlRandom(60000) : If n > tlToSend[whose] - tlSent[whose] : n = tlToSend[whose] - tlSent[whose] : EndIf : If n > TcpSendSpace() : n = TcpSendSpace() : EndIf
+    For k = 0 To n - 1 : tlOut[k] = tlByte(whose, tlSent[whose] + k) : Next
+    k = TcpSend(@tlOut[0], n) : tlSent[whose] = tlSent[whose] + k : If k <> n : tlWrong(32) : EndIf : If k = 0 : Break : EndIf
+  Wend
+  If tlSent[whose] = tlToSend[whose] And tlClosed[whose] = 0 : TcpClose() : tlClosed[whose] = 1 : EndIf
+EndProcedure
+
+; One run. bytes0 from the end that connects, bytes1 from the one that listens.
+Procedure.i tlRun(number.i, bytes0.i, bytes1.i, lazy.i)
+  Protected k.i, begun.i, child.i, idle.i, rc.i, sleep.i, done.i, limit.i, step_.i
+  For k = 0 To #TL_FRAMES - 1 : tlWhen[k] = 0 : Next
+  For k = 0 To 3 : tlFree[k] = tlNow : tlEdgeSet[k] = 0 : tlScale[k] = 0 : Next
+  For k = 0 To 1 : tlSent[k] = 0 : tlRead[k] = 0 : tlWake[k] = 0 : tlClosed[k] = 0 : Next
+  tlWaiting = 0 : tlLost = 0 : tlFull = 0 : tlSentFrames = 0 : tlToSend[0] = bytes0 : tlToSend[1] = bytes1
+  TcpInit() : TcpUse(0) : If TcpListenQueued(#TL_PORT) <> #NET_TCP_OK : ProcedureReturn 1 : EndIf
+  TcpUse(1) : begun = tlNow
+  ; The first sequence number comes from the clock: near the end of the numbers in every second run.
+  If number & 1 : tlNow = (tlNow & ~$FFFFFFFF) + $100000000 + $FFFFFFFF - (1 << 20) - (50000 << 7) - tlRandom(200000) : begun = tlNow : EndIf
+  Repeat
+    rc = TcpConnect(#HW_LINK_WIRED, $0A000102, #TL_PORT) : TcpPoll(0) : TcpUse(1)
+    If rc <> #NET_TCP_OK : tlNow = tlNow + 500 : EndIf
+  Until rc <> #NET_TCP_E_ARP Or tlNow - begun > 3000000
+  If rc <> #NET_TCP_OK : ProcedureReturn 2 : EndIf
+  tlSock[0] = 1 : tlSock[1] = -1 : limit = begun + 600000000
+  Repeat
+    TcpPoll(0)
+    If tlSock[1] < 0 : child = TcpAccept(0) : If child >= 0 : tlSock[1] = child : EndIf : EndIf
+    TcpUse(1) : If TcpState() >= #TCP_ESTABLISHED Or tlClosed[0] : tlEnd(0, lazy) : EndIf
+    If tlSock[1] >= 0 : tlEnd(1, lazy) : EndIf
+    TcpUse(1) : done = Bool(tlRead[0] = bytes1 And tlRead[1] = bytes0 And tlClosed[0] And tlClosed[1])
+    If TcpError() <> #NET_TCP_OK : tlWrong(40) : EndIf
+    ; On to the next thing that happens, but not further than a timer's grain.
+    k = tlNext(0) : step_ = 5000 : If k >= 0 : If tlWhen[k] - tlNow < step_ : step_ = tlWhen[k] - tlNow : EndIf : EndIf
+    If step_ < 20 : step_ = 20 : EndIf : tlNow = tlNow + step_
+  Until done Or tlError Or tlNow > limit
+  If done = 0 And tlError = 0 : tlWrong(41) : EndIf
+  k = 64 + number * 12 : tlPut(k, tlNow - begun) : tlPut(k + 1, bytes0) : tlPut(k + 2, bytes1) : tlPut(k + 3, tlLost) : tlPut(k + 4, tlFull) : tlPut(k + 5, tcp_retrans) : tlPut(k + 6, tcp_fast) : tlPut(k + 7, tlSentFrames) : tlPut(k + 8, tcp_ooo_queued) : tlPut(k + 9, tcp_ooo_drop) : tlPut(k + 10, tcp_probes) : tlPut(k + 11, tcp_unacceptable)
+  ; Both ends get out of it: the FINs and their ACKs.
+  limit = tlNow + 60000000
+  While tlError = 0 And tlNow < limit
+    TcpPoll(0) : TcpUse(1) : k = TcpState() : TcpUse(tlSock[1]) : rc = TcpState()
+    If (k = #TCP_TIME_WAIT Or k = #TCP_CLOSED) And (rc = #TCP_TIME_WAIT Or rc = #TCP_CLOSED) : ProcedureReturn 0 : EndIf
+    tlNow = tlNow + 1000
+  Wend
+  tlWrong(42) : ProcedureReturn 0
+EndProcedure
+Procedure tlNet(delay.i, rate.i, queue.i, loss.i, late.i, twice.i, nosack.i, noscale.i)
+  tlDelay = delay : tlRate = rate : tlQueue = queue : tlLoss = loss : tlLate = late : tlTwice = twice : tlNoSack = nosack : tlNoScale = noscale
+EndProcedure
+
+; Sixty short visits, one right after the other, that the listening end closes first:
+; more than there are sockets, and each of those then waits four minutes.
+Procedure.i tlVisits()
+  Protected n.i, rc.i, child.i, who.i, late.i, got.i
+  tlNet(200, 10000000, 200000, 0, 0, 0, 0, 0) : TcpInit() : TcpUse(0) : If TcpListenQueued(#TL_PORT) <> #NET_TCP_OK : ProcedureReturn 1 : EndIf
+  For n = 0 To 59
+    tlPut(3, n) : who = TcpAlloc() : If who < 0 : ProcedureReturn 50 : EndIf
+    late = tlNow + 3000000
+    Repeat
+      TcpUse(who) : rc = TcpConnect(#HW_LINK_WIRED, $0A000102, #TL_PORT) : TcpPoll(0) : tlNow = tlNow + 200
+    Until rc <> #NET_TCP_E_ARP Or tlNow > late
+    If rc <> #NET_TCP_OK : ProcedureReturn 51 : EndIf
+    child = -1 : got = 0
+    While got = 0 And tlNow < late
+      TcpPoll(0) : tlNow = tlNow + 100
+      If child < 0 : child = TcpAccept(0) : If child >= 0 : TcpUse(child) : tlOut[0] = n : TcpSend(@tlOut[0], 1) : TcpClose() : EndIf : EndIf
+      TcpUse(who) : got = TcpRead(@tlIn[0], 4)
+    Wend
+    If got <> 1 Or tlIn[0] <> n : ProcedureReturn 52 : EndIf
+    TcpUse(who) : TcpClose() : For rc = 1 To 20 : TcpPoll(0) : tlNow = tlNow + 200 : Next
+  Next
+  tlPut(5, tcp_recycled) : ProcedureReturn 0
+EndProcedure
+
+#TL_FIXED = 14
+#TL_RUNS = 214
+Procedure.i tlProve()
+  Protected n.i, rc.i, a.i, b.i, lazy.i
+  For n = 0 To #TL_RUNS - 1
+    lazy = 0 : b = 0 : a = 4000000
+    Select n
+      Case 0 : tlNet(1000, 10000000, 200000, 0, 0, 0, 0, 0)               ; the Pi 4's radio on a good day, one way
+      Case 1 : tlNet(1000, 10000000, 200000, 0, 0, 0, 0, 0) : b = a : a = 0    ; and the other
+      Case 2 : tlNet(5000, 10000000, 200000, 0, 0, 0, 0, 0)               ; a long way
+      Case 3 : tlNet(1000, 100000000, 400000, 0, 0, 0, 0, 0)              ; a cable
+      Case 4 : tlNet(1000, 10000000, 200000, 10, 0, 0, 0, 0)              ; one in a thousand lost
+      Case 5 : tlNet(1000, 10000000, 200000, 100, 0, 0, 0, 0)             ; one in a hundred
+      Case 6 : tlNet(1000, 10000000, 200000, 100, 0, 0, 1, 0)             ; the same for a peer without selective acknowledgment
+      Case 7 : tlNet(1000, 10000000, 200000, 0, 0, 0, 0, 1)               ; and without scaled windows
+      Case 8 : tlNet(1000, 10000000, 200000, 0, 300, 0, 0, 0)             ; frames that overtake others
+      Case 9 : tlNet(1000, 10000000, 20000, 0, 0, 0, 0, 0)                ; a queue of thirteen frames: only the sender's restraint helps
+      Case 10 : tlNet(1000, 10000000, 200000, 0, 0, 500, 0, 0)            ; doubles
+      Case 11 : tlNet(20000, 2000000, 60000, 50, 50, 50, 0, 0) : a = 1000000 : b = 1000000
+      Case 12 : tlNet(1000, 10000000, 200000, 0, 0, 0, 0, 0) : lazy = 20 : a = 3000000      ; a reader that sleeps: shut windows and probes
+      Case 13 : tlNet(1000, 10000000, 200000, 1000, 500, 100, 0, 0) : a = 200000 : b = 200000   ; one in ten
+      Default
+        tlNet(100 + tlRandom(20000), 200000 + tlRandom(20000000), 8000 + tlRandom(200000), tlRandom(4) * tlRandom(400), tlRandom(3) * tlRandom(500), tlRandom(3) * tlRandom(300), Bool(tlRandom(4) = 0), Bool(tlRandom(4) = 0))
+        a = tlRandom(3) * tlRandom(300000) : b = tlRandom(3) * tlRandom(300000) : lazy = Bool(tlRandom(3) = 0) * tlRandom(30)
+    EndSelect
+    tlPut(2, n) : rc = tlRun(n, a, b, lazy)
+    If rc : ProcedureReturn rc : EndIf
+    If tlError : ProcedureReturn tlError : EndIf
+    tlPut(4, n + 1) : SafetyWatchdogPet()
+  Next
+  ProcedureReturn tlVisits()
+EndProcedure
+
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+Global Dim tlTables.a[16384 + 4096]
+Procedure.i Main()
+  Protected k.i, rc.i, tables.i = ((@tlTables[0] + 4095) / 4096) * 4096
+  For k = 0 To 63 + #TL_RUNS * 12 : tlPut(k, 0) : Next : tlSeed = 1225 : tlNow = 5000000
+  SafetyWatchdogStart(14) : MmuClearNc() : MmuAddNc(#TL_REPORT, #TL_REPORT + 65536)
+  If MmuBuildTables(tables) : tlPut(1, 99) : ProcedureReturn #TL_REPORT : EndIf
+  MmuEnableCached()
+  For k = 0 To 5 : tlMac[6 + k] = $20 + k : tlMac[12 + k] = $40 + k : Next
+  NetInit() : NetSetMac(1, @tlMac[6]) : NetSetMac(2, @tlMac[12]) : NetSetIPv4(1, $0A000101, $FFFFFF00, 0) : NetSetIPv4(2, $0A000102, $FFFFFF00, 0)
+  rc = tlProve() : tlPut(1, rc) : TcpUse(1) : tlPut(3, TcpState()) : tlPut(5, tlRead[0]) : tlPut(6, tlRead[1]) : tlPut(7, 256 + #TL_RUNS * 48) : tlPut(8, tlSent[1]) : tlPut(15, tlSent[0]) : tlPut(9, tlNow) : tlPut(10, TcpError()) : tlPut(11, tcp_cwnd) : tlPut(12, tcp_mode) : tlPut(13, tcp_snd_wnd) : tlPut(14, tcp_snd_nxt - tcp_snd_una)
+  ; and what the other end's socket says
+  TcpUse(tlSock[1]) : tlPut(16, TcpState()) : tlPut(17, tcp_rcv_cnt) : tlPut(18, tcp_ooo_count) : tlPut(19, tcp_fin_known | (tcp_fin_rcvd << 1)) : tlPut(20, TcpError()) : tlPut(21, tcp_rcv_nxt - tcp_irs) : tlPut(22, tcp_rcv_edge - tcp_rcv_nxt) : tlPut(23, tcp_snd_nxt - tcp_snd_una) : tlPut(24, tcp_snd_cnt) : tlPut(25, tcp_mode) : tlPut(26, tcp_cwnd) : tlPut(27, tcp_snd_wnd)
+  tlPut(0, #TL_MAGIC) : MmuDisableCachedFlushed()
+  ProcedureReturn #TL_REPORT
+EndProcedure
