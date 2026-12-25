@@ -175,7 +175,7 @@ Procedure vscFragmentEnd()
   EndIf
   If vscKey\alphaCover And vscKey\samples=4 And vscP(out+3) : vscEmit(#VSC_COVER,1,vsc1(#VSC_FTOC,vscP(out+3)),0,0,0,0,0) : EndIf
   If vscKey\alphaOne : vscPSet(out+3,vscC(#VSC_ONE)) : EndIf
-  v=vscP(at+6)
+  v=vscP(at+6) : If vscEarlyTests : v=0 : EndIf   ; the tests were before the shader, and took the depth the pixel has
   If v=0 And vscKey\flatDepth : v=vscDepthHere() : EndIf
   If v : vscEmit(#VSC_TLBZ,1,v,0,0,0,0,0) : EndIf
   For k=0 To 7

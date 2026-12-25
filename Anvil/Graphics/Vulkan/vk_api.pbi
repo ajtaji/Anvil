@@ -1264,18 +1264,22 @@ Procedure vkGetPhysicalDeviceProperties(physicalDevice.i, *pProperties.VkPhysica
     *pProperties\limits\maxComputeWorkGroupInvocations = #ANVIL_VK_MAX_WORKGROUP_SIZE
     *pProperties\limits\maxComputeSharedMemorySize = #ANVIL_VK_MAX_WORKGROUP_MEMORY
   EndIf
+  ; A program may compute what a filter has to give from these numbers, so they are what the chip does and no less: V3D
+  ; takes positions in 1/256 of a pixel, and filters in 256 steps between two texels and between two levels.
+  Define precision.i = 4
+  CompilerIf #ANVIL_VK_GENERAL = 1 : precision = 8 : CompilerEndIf
   If avkBackendCaps() & #ANVIL_VK_CAP_RASTER_SUBPIXEL_4
-    *pProperties\limits\subPixelPrecisionBits = 4
+    *pProperties\limits\subPixelPrecisionBits = precision
   EndIf
   If (avkBackendCaps() & #ANVIL_VK_CAP_TEXTURE_SUBTEXEL_4) <> 0
-    *pProperties\limits\subTexelPrecisionBits = 4
+    *pProperties\limits\subTexelPrecisionBits = precision
   EndIf
   Define mipmaps.i = 1
   CompilerIf #ANVIL_VK_GENERAL = 0
     mipmaps = avkNativeSamplerLod()
   CompilerEndIf
   If mipmaps
-    *pProperties\limits\mipmapPrecisionBits = 4
+    *pProperties\limits\mipmapPrecisionBits = precision
     PokeL(@*pProperties\limits\maxSamplerLodBias, $41600000)     ; 14.0, two below the sampler field's own end
   EndIf
   *pProperties\limits\maxViewports = 1
@@ -1685,9 +1689,24 @@ Procedure.i vkResetEvent(device.i, event.i)
   ProcedureReturn AnvilVkEventState(device, event, 2)
 EndProcedure
 
+; An event's place in the table of an operation, which takes it in when it is new. -1 when the table is full.
+Procedure.i avkEventPlace(op.i,handle.i)
+  Define i.i
+  For i=0 To avkOpEventCount[op]-1
+    If avkOpEvent[op*#ANVIL_VK_EVENTS_PER_OP+i]=handle : ProcedureReturn i : EndIf
+  Next
+  If i=#ANVIL_VK_EVENTS_PER_OP : ProcedureReturn -1 : EndIf
+  avkOpEvent[op*#ANVIL_VK_EVENTS_PER_OP+i]=handle : avkOpEventCount[op]=i+1
+  ProcedureReturn i
+EndProcedure
+Procedure.i avkEventOp(c.i,kind.i,stageMask.i)
+  Define op.i=avkOpAppend(c,kind)
+  If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool has no room for one more event operation.") : ProcedureReturn 0 : EndIf
+  avkOpEventCount[op]=0 : avkOpEventWrites[op]=0 : avkOpEventStage[op]=stageMask
+  ProcedureReturn op
+EndProcedure
 Procedure.i avkRecordEvent(commandBuffer.i,kind.i,stageMask.i,count.i,*events)
-  Define c.i=avkCmdSlot(commandBuffer),i.i,slot.i,op.i,unique.i,seen.i,handle.i
-  Define Dim handles.i[#ANVIL_VK_MAX_EVENTS]
+  Define c.i=avkCmdSlot(commandBuffer),i.i,slot.i,op.i,place.i,handle.i
   If c=0 : avkFault(#ANVIL_VK_ERR_HANDLE,"An event command requires a live command buffer.") : ProcedureReturn 0 : EndIf
   If avkCmdState[c]<>#ANVIL_VK_CB_RECORDING : avkCbFail(c,#ANVIL_VK_ERR_STATE,"Event commands require a recording command buffer.") : ProcedureReturn 0 : EndIf
   If avkCbRpActive[c] : avkCbFail(c,#ANVIL_VK_ERR_UNSUPPORTED,"Waiting or changing an event within a render pass is unavailable.") : ProcedureReturn 0 : EndIf
@@ -1696,39 +1715,30 @@ Procedure.i avkRecordEvent(commandBuffer.i,kind.i,stageMask.i,count.i,*events)
   EndIf
   If count<1 Or *events=0 : avkCbFail(c,#ANVIL_VK_ERR_ARGS,"An event command requires at least one event.") : ProcedureReturn 0 : EndIf
   For i=0 To count-1
-    handle=PeekI(*events+i*8) : slot=avkEventSlot(handle)
+    slot=avkEventSlot(PeekI(*events+i*8))
     If slot=0 Or avkEventDev[slot]<>avkPoolDev[avkCmdPool[c]] : avkCbFail(c,#ANVIL_VK_ERR_HANDLE,"Invalid event or event owner.") : ProcedureReturn 0 : EndIf
-    If (seen & (1<<slot))=0
-      handles[unique]=handle : unique=unique+1 : seen=seen | (1<<slot)
-    EndIf
   Next
-  If kind<>#ANVIL_VK_OP_EVENT_WAIT
-    op=avkCbOpTail[c]
-    If op=0 Or (avkOpKind[op]<>#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<>#ANVIL_VK_OP_EVENT_RESET) Or avkOpEventStage[op]<>stageMask Or avkOpEventWrites[op]=#ANVIL_VK_EVENT_WRITES_PER_OP
-      op=avkOpAppend(c,kind)
-      If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the event writes.") : ProcedureReturn 0 : EndIf
-      avkOpEventCount[op]=0 : avkOpEventWrites[op]=0 : avkOpEventStage[op]=stageMask
-    EndIf
-    For i=0 To avkOpEventCount[op]-1
-      If avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i]=handle : Break : EndIf
-    Next
-    If i=avkOpEventCount[op]
-      If i=#ANVIL_VK_MAX_EVENTS
-        op=avkOpAppend(c,kind)
-        If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain another event handle.") : ProcedureReturn 0 : EndIf
-        avkOpEventWrites[op]=0 : avkOpEventStage[op]=stageMask : i=0
+  If kind=#ANVIL_VK_OP_EVENT_WAIT
+    ; Waits one after another come to the same as one for all of them.
+    For i=0 To count-1
+      handle=PeekI(*events+i*8) : place=-1 : If op : place=avkEventPlace(op,handle) : EndIf
+      If place<0
+        op=avkEventOp(c,kind,stageMask) : If op=0 : ProcedureReturn 0 : EndIf
+        avkEventPlace(op,handle)
       EndIf
-      avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i]=handle
-      avkOpEventCount[op]=i+1
-    EndIf
-    avkOpEventAction[op*#ANVIL_VK_EVENT_WRITES_PER_OP+avkOpEventWrites[op]]=i | (Bool(kind=#ANVIL_VK_OP_EVENT_SET)<<7)
-    avkOpEventWrites[op]=avkOpEventWrites[op]+1
+    Next
     ProcedureReturn 1
   EndIf
-  op=avkOpAppend(c,kind)
-  If op=0 : avkCbFail(c,#VK_ERROR_OUT_OF_HOST_MEMORY,"The command pool cannot retain the event operation.") : ProcedureReturn 0 : EndIf
-  avkOpEventCount[op]=unique
-  For i=0 To unique-1 : avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i]=handles[i] : Next
+  op=avkCbOpTail[c] : handle=PeekI(*events) : place=-1
+  If op
+    If (avkOpKind[op]=#ANVIL_VK_OP_EVENT_SET Or avkOpKind[op]=#ANVIL_VK_OP_EVENT_RESET) And avkOpEventStage[op]=stageMask And avkOpEventWrites[op]<#ANVIL_VK_EVENT_WRITES_PER_OP : place=avkEventPlace(op,handle) : EndIf
+  EndIf
+  If place<0
+    op=avkEventOp(c,kind,stageMask) : If op=0 : ProcedureReturn 0 : EndIf
+    place=avkEventPlace(op,handle)
+  EndIf
+  avkOpEventAction[op*#ANVIL_VK_EVENT_WRITES_PER_OP+avkOpEventWrites[op]]=place | (Bool(kind=#ANVIL_VK_OP_EVENT_SET)<<7)
+  avkOpEventWrites[op]=avkOpEventWrites[op]+1
   ProcedureReturn 1
 EndProcedure
 

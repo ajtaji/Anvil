@@ -1043,6 +1043,7 @@ Structure AnvilVkStageInfo Align #PB_Structure_AlignC
   writesDepth.l : covers.l : stores.l : single.l : registers.l
   four.l : fill.l                      ; four threads share a processor
   early.l : bySample.l                 ; fragment: the depth and stencil tests come before the shader; it runs for every sample
+  blank.i                              ; fragment: its only color is one nobody asked for, and is not to be seen
 EndStructure
 Structure AnvilVkBackendProgram Align #PB_Structure_AlignC
   stage.i                              ; SPIR-V execution model
@@ -1162,6 +1163,7 @@ Structure AnvilVkGraphicsOp Align #PB_Structure_AlignC
   indexed.i : count.i : instances.i : first.i : vertexOffset.i : firstInstance.i
   buffer.i : offset.i : draws.i : stride.i
   counter.i : counterAt.i              ; a buffer with the number of draws, draws at most
+  list.i                               ; the host block with as many draws one after another in the same state, or 0
   value.l[4]                           ; a clear of attachment first; count has the aspects
   own.i                                ; the pass and framebuffer belong to this operation
 EndStructure
@@ -1300,9 +1302,9 @@ Global Dim avkCmdState.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCmdBeginFlags.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkCmdOps.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 Global Dim avkEventLive.a[#ANVIL_VK_MAX_EVENTS + 1]
-Global Dim avkEventGen.i[#ANVIL_VK_MAX_EVENTS + 1]
-Global Dim avkEventDev.i[#ANVIL_VK_MAX_EVENTS + 1]
-Global Dim avkEventInFlight.i[#ANVIL_VK_MAX_EVENTS+1]
+Global Dim avkEventGen.u[#ANVIL_VK_MAX_EVENTS + 1]
+Global Dim avkEventDev.a[#ANVIL_VK_MAX_EVENTS + 1]
+Global Dim avkEventInFlight.l[#ANVIL_VK_MAX_EVENTS+1]
 Global Dim avkEventSet.a[#ANVIL_VK_MAX_EVENTS + 1]
 Global Dim avkCacheLive.a[#ANVIL_VK_MAX_PIPELINE_CACHES + 1]
 Global Dim avkCacheGen.i[#ANVIL_VK_MAX_PIPELINE_CACHES + 1]
@@ -1391,7 +1393,7 @@ EndProcedure
 ; A free place in a table of objects, from the one taken last on, so that a full table is walked once and not for
 ; every object. *used is where place 0 says whether it is taken: a byte, or eight if a place has more; bytes from
 ; one place to the next. A number above most if every place is taken.
-Global Dim avkPlaceLast.i[17]
+Global Dim avkPlaceLast.i[18]
 Procedure.i avkPlace(table.i, *used, bytes.i, most.i)
   Define s.i, n.i, taken.i
   CompilerIf #ANVIL_VK_GENERAL = 1 : s = avkPlaceLast[table] : CompilerEndIf          ; small tables give the lowest one
@@ -1852,8 +1854,7 @@ Procedure.i AnvilVkEventCreate(device.i, *out)
   If (avkBackendCaps() & #ANVIL_VK_CAP_DRAW) = 0
     ProcedureReturn avkFault(#ANVIL_VK_ERR_UNSUPPORTED, "vkCreateEvent needs a graphics-capable queue family (Anvil code -20005, transfer-only backend); no event was created.")
   EndIf
-  s = 1
-  While s <= #ANVIL_VK_MAX_EVENTS And avkEventLive[s] <> 0 : s = s + 1 : Wend
+  s = avkPlace(17, @avkEventLive[0], 1, #ANVIL_VK_MAX_EVENTS)
   If s > #ANVIL_VK_MAX_EVENTS : ProcedureReturn #VK_ERROR_OUT_OF_HOST_MEMORY : EndIf
   avkEventGen[s] = avkNextGen(avkEventGen[s])
   avkEventDev[s] = d

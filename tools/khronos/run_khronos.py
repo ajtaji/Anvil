@@ -61,7 +61,7 @@ def main():
     cases = cases[::a.every]; results = a.out / 'results.txt'; done = {}
     if results.exists():
         for line in results.read_text().splitlines(): f = line.split('\t'); done[f[0]] = f[1]
-    todo = [c for c in cases if c not in done or (a.again and done[c] not in GOOD)]; careful = {c for c in todo if STRICT.match(c)}; todo.sort(key=lambda c: c in careful); print('%d cases, %d to run' % (len(cases), len(todo)), flush=True); server = Server(a); log = results.open('a'); start = time.time(); ran = 0; tally = collections.Counter()
+    todo = [c for c in cases if c not in done or (a.again and done[c] not in GOOD)]; [done.pop(c, None) for c in todo]; careful = {c for c in todo if STRICT.match(c)}; todo.sort(key=lambda c: c in careful); print('%d cases, %d to run' % (len(cases), len(todo)), flush=True); server = Server(a); log = results.open('a'); start = time.time(); ran = 0; tally = collections.Counter()
     if todo and not server.there(): server.again()
 
     def note(case, verdict, seconds, said):

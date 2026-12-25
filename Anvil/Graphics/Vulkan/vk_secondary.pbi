@@ -91,7 +91,7 @@ Procedure.i avkAppendSecondaryCommands(parent.i,child.i)
         EndIf
         avkOpEventCount[dst]=avkOpEventCount[src]
         For i=0 To avkOpEventCount[src]-1
-          avkOpEvent[dst*#ANVIL_VK_MAX_EVENTS+i]=avkOpEvent[src*#ANVIL_VK_MAX_EVENTS+i]
+          avkOpEvent[dst*#ANVIL_VK_EVENTS_PER_OP+i]=avkOpEvent[src*#ANVIL_VK_EVENTS_PER_OP+i]
         Next
     EndSelect
     CompilerIf #ANVIL_VK_GENERAL = 0

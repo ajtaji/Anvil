@@ -1,0 +1,38 @@
+Every 33rd case of core Vulkan in the Khronos conformance tests, on the Raspberry Pi 4: 50672 cases.
+
+group                     cases     pass  not supported
+api                        8107     1743           6363
+binding_model              4555      622           3933
+clipping                     10        0             10
+compute                    2047       19           2028
+descriptor_indexing           3        0              3
+draw                        893       74            819
+dynamic_state                20        1             19
+fragment_operations           4        2              2
+glsl                        860      499            361
+image                      3202      433           2769
+info                          1        0              1
+memory                      193       81            112
+memory_model                554       56            498
+multiview                    26       22              4
+pipeline                  14107     2115          11992
+query_pool                  584       11            573
+rasterization               455        6            449
+renderpasses               2475      589           1886
+robustness                 2984       91           2893
+spirv_assembly             2130      135           1995
+ssbo                        370      258            112
+subgroups                  1473        0           1473
+synchronization            1966      189           1777
+synchronization2           2473      218           2255
+texture                     778      175            603
+ubo                         402      187            215
+all                       50672     7526          43145
+
+The one that is neither, a remark of the quality of the driver and no failure:
+dEQP-VK.api.object_management.alloc_callback_fail.descriptor_set_layout_empty: QualityWarning, Allocation callbacks not called
+
+What had failed, with the driver as it was before:
+dEQP-VK.texture.explicit_lod.2d.sizes.57x35_nearest_linear_mipmap_linear_repeat: Fail, Verification failed
+dEQP-VK.api.command_buffers.record_many_draws_secondary_1: ResourceError, vk.endCommandBuffer(commandBuffer): VK_ERROR_OUT_OF_HOST_MEMORY at vkCmdUtil.cpp:74 | the driver says -1: The command operation pool is full. | the driver says -20004: A graphics command needs a comma
+dEQP-VK.spirv_assembly.instruction.graphics.opquantize.spec_const_negative_denorm_vert: Fail, vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:37 | the driver says -8: a specialization constant could not be c

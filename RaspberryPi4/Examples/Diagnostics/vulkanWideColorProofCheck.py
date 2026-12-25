@@ -3,8 +3,8 @@
 Every value is decoded and encoded here from the format's definition; no
 number comes from the driver under test. Two properties of the V3D 4.2
 texture unit are stated rather than hidden: it returns packed colors with
-binary16 precision, and its filter weights are good to 1/32 of a texel,
-twice as fine as the subTexelPrecisionBits the driver reports.
+binary16 precision, and its filter weights have 256 steps between two texels
+(tools/vulkan_replay_newer.py measures that), of which 1/32 is allowed here.
 """
 from __future__ import annotations
 

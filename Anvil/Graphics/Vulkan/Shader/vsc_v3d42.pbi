@@ -33,6 +33,7 @@ Global vsvVary.i,vsvVaryCount.i                  ; fragment: its inputs in the o
 Global Dim vsvAttr.a[32]                         ; vertex: how many numbers of the attribute at each location it reads
 Global vsvReads.i                                ; vertex: 1 the instance, 2 the first instance, 4 the vertex number
 Global vsvWritesDepth.i,vsvCovers.i,vsvStores.i  ; fragment: writes a depth, may drop samples, changes memory
+Global vsvBlank.i                                ; writes a color nobody asked for, because it has to write something
 Global vsvSingle.i                               ; vertex: never switches threads
 Global vsvLast.i                                 ; the last switch is made: only results follow
 Global vsvInputs.i                               ; vertex: words read from the vertex memory
@@ -617,12 +618,21 @@ Procedure vsvVaryings(i.i)
 EndProcedure
 ; Results go out behind the last switch. A program that may drop samples hands the
 ; rasterizer's depth on itself, or the depth test would have run without knowing;
-; one without any color does the same, because it has to write something.
+; one without any color does the same, because it has to write something. When the
+; tests come first it must not touch the depth: then it is the first color, which no
+; one stores, as the masks leave out what the shader does not write.
 Procedure vsvLastSwitch()
+  Protected k.i
   If vsvLast : ProcedureReturn : EndIf
   vsvWaitMemory() : vsvLast=1 : If vsvSingle=0 : vsvOut(V3dQpuLastThrsw()) : EndIf
   If vscStage=#VSC_STAGE_FRAGMENT And vsvWritesDepth=2
     vsvImmOn=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_A : vsvMuxB=#V3DQ_MUX_A : vsvAdd(#V3DQ_A_OR,#V3DQ_WADDR_TLBU,1,0,0,0) : vsvUniAdd(#VSC_U_CONST,$FFFFFF84,0)
+  EndIf
+  If vscStage=#VSC_STAGE_FRAGMENT And vsvBlank
+    For k=0 To 1+(vscKey\raw&1)*2
+      vsvImmOn=0 : vsvRa=0 : vsvRb=0 : vsvMuxA=#V3DQ_MUX_A : vsvMuxB=#V3DQ_MUX_A : vsvAdd(#V3DQ_A_OR,#V3DQ_WADDR_TLB+Bool(k=0),1,0,0,0)
+      If k=0 : vsvUniAdd(#VSC_U_CONST,$FFFFFFFF-(vscKey\raw&1)*$C0,0) : EndIf
+    Next
   EndIf
 EndProcedure
 ; A color: four half floats in two words, or up to four words as they are.
@@ -1055,7 +1065,9 @@ Procedure vsvInterface()
   vsvInputs=(vsvReads&1)+((vsvReads>>1)&1)+((vsvReads>>2)&1)
   For k=0 To 31 : vsvSlot[k]=vsvInputs : vsvInputs=vsvInputs+vsvAttr[k] : Next
   vsvSingle=Bool(vscStage=#VSC_STAGE_VERTEX And switches=0)
-  If own : vsvWritesDepth=1 : ElseIf color=0 Or (vsvCovers And vscEarlyTests=0) : vsvWritesDepth=2 : EndIf
+  ; The depth goes through the shader when pixels may still drop out in it, and when it stores: otherwise the chip leaves
+  ; out what fails the tests before the shader runs, and its stores are missing.
+  vsvBlank=0 : If own : vsvWritesDepth=1 : ElseIf vscEarlyTests : vsvBlank=Bool(color=0) : ElseIf color=0 Or vsvCovers Or vsvStores : vsvWritesDepth=2 : EndIf
 EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/Shader/vsc_schedule.pbi"

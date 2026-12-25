@@ -1,0 +1,7 @@
+vulkanCommandPoolsProof.pi4 with the driver before the correction:
+stopped at step 31, pool 254, result -20002 (not live)
+
+and after it:
+700 pools one after another: every word is right
+300 pools at the same time: every word is right
+Pi 4 Vulkan command pools PASS

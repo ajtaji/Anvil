@@ -1,0 +1,5 @@
+  between texels: 256 different values, at most 0.00366 (1/273) from the exact one
+  between levels: 256 different values, at most 0.00366 (1/273) from the exact one
+  thirty layers: 5055 us from the front, 108430 us from the back
+  49 tests, 366 answers
+PASS newer

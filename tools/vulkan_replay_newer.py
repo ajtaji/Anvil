@@ -359,6 +359,18 @@ def events_and_times(b):
     vk.vkResetQueryPool(vk.device, q, 0, 4); b.answer('taken back by the host', 'vkGetQueryPoolResults', vk.device, q, 0, 1, 8, At(vk.room(8)), 8, 1, want=1)
 
 
+@test
+def many_events(b):
+    """A wait for two events made 64 apart, and one for 300 with one named twice: neither is over before the last event is set."""
+    vk = b.vk; events = [vk.make('vkCreateEvent', vk.S('VkEventCreateInfo')) for _ in range(300)]; commands = b.commands(2)
+    for c, name, some in zip(commands, ('two', 'three hundred'), (events[3:68:64], events[:200] + events[199:])):
+        x, y = b.room(pack([len(some)])), b.room(pack([0])); vk.vkBeginCommandBuffer(c, vk.S('VkCommandBufferBeginInfo')); vk.vkCmdWaitEvents(c, len(some), some, 0x4000, ALL, 0, None, 0, None, 0, None); copy_word(b, c, x, y); vk.vkEndCommandBuffer(c)
+        vk.vkQueueSubmit(vk.queue, 1, vk.S('VkSubmitInfo', commandBufferCount=1, pCommandBuffers=[c]), vk.fence)
+        for e in some[:-1]: vk.vkSetEvent(vk.device, e)
+        b.answer(name + ', the last one missing', 'vkGetFenceStatus', vk.device, vk.fence, want=1); vk.vkSetEvent(vk.device, some[-1]); vk.vkWaitForFences(vk.device, 1, [vk.fence], 1, -1); vk.vkResetFences(vk.device, 1, [vk.fence]); b.expect(name + ', what comes behind the wait', y, 4, same([len(some)])); b.fetch()
+        for e in some: vk.vkResetEvent(vk.device, e)
+
+
 # --- shaders --------------------------------------------------------------------------------------------------------------------------
 @test
 def pointers(b):
@@ -593,6 +605,19 @@ def ways_to_be_read(b):
 
 
 @test
+def steps_of_a_filter(b):
+    """How finely the device filters is what it says: between two texels and between two levels, 0 on one side and 1 on the other."""
+    vk = b.vk; N = 4096; i, _ = vk.image(76, 2, 1, 7, levels=2); s = vk.make('vkCreateSampler', vk.S('VkSamplerCreateInfo', magFilter=1, minFilter=1, mipmapMode=1, addressModeU=2, addressModeV=2, maxLod=1.0)); vk.begin(); b.barrier((i, 1, 0, 1)); half = lambda x: struct.pack('<e', x)
+    for level, w, data in ((0, 2, half(0) + half(1)), (1, 1, half(1) + half(0))): vk.vkCmdCopyBufferToImage(vk.cmd, b.mem, i, 1, 1, vk.S('VkBufferImageCopy', bufferOffset=b.room(data), imageSubresource=vk.S('VkImageSubresourceLayers', aspectMask=1, mipLevel=level, layerCount=1), imageExtent=vk.S('VkExtent3D', width=w, height=1, depth=1)))
+    b.barrier(); v = vk.view(i, 76, levels=2)
+    def look(raw, name=''):
+        got = words(raw, 'f'); far = max(abs(x - k / N) for k, x in enumerate(got)); print('  %s: %d different values, at most %.5f (1/%.0f) from the exact one' % (name, len(set(got)), far, 1 / far)); return None if far <= 1 / 256 + 1 / 2048 else '%.5f off, more than a step of 1/256' % far
+    for name, where in (('between texels', 'vec2(0.25+x*0.5,0.5),0.0'), ('between levels', 'vec2(0.0,0.5),x')):
+        at = b.room(4 * N); b.compute(HEAD + 'layout(local_size_x=64) in;layout(std430,binding=0) buffer O{float v[];};layout(binding=1) uniform sampler2D t;void main(){uint k=gl_GlobalInvocationID.x;float x=float(k)/%d.0;v[k]=textureLod(t,%s).x;}' % (N, where), [(0, 7, (at, 4 * N)), (1, 1, (s, v))], (N // 64, 1, 1)); b.expect(name, at, 4 * N, lambda raw, name=name: look(raw, name))
+    b.run()
+
+
+@test
 def made_or_not(b):
     vk = b.vk; layout = b.layout([]); p = vk.put(b'\xff' * 8); source = HEAD + 'layout(local_size_x=1) in;void main(){}'; info = lambda flags, more=None: vk.S('VkComputePipelineCreateInfo', pNext=more, flags=flags, stage=vk.S('VkPipelineShaderStageCreateInfo', stage=32, module=b.shader(source, 'comp'), pName='main'), layout=layout)
     b.answer('only if it need not be compiled', 'vkCreateComputePipelines', vk.device, None, 1, info(0x100), None, At(p), want=1000297000); b.said('and then none', p, 8, same([0, 0])); told = [vk.room(16) for _ in range(2)]
@@ -723,6 +748,77 @@ def tests_before_shaders(b):
     def look(raw):
         t = struct.unpack('<4Q', raw); near, far = t[1] - t[0], t[3] - t[2]; print('  thirty layers: %d us from the front, %d us from the back' % (near, far)); return None if near * 3 < far else 'hidden layers cost time: %d us against %d us' % (near, far)
     b.said('hidden layers', t, 32, look)
+
+
+@test
+def one_after_another(b):
+    """Hundreds of draws in the same state, which share a record: each with its own numbers, the later over the earlier. In the
+    primary, in a secondary that runs twice, and with indices, where a plain draw and a new state come in between."""
+    vk = b.vk; W, H = 40, 25; vs = HEAD + 'layout(location=0) flat out uint n;void main(){uint k=uint(gl_VertexIndex);gl_Position=vec4((vec2(k%40u,k/40u)+0.5)/vec2(20,12.5)-1.0,0.5,1);gl_PointSize=1.0;n=k+1000u*uint(gl_InstanceIndex);}'; fs = HEAD + 'layout(location=0) flat in uint n;layout(location=0) out uint o;void main(){o=n;}'
+    images = [vk.image(98, W, H, 0x13)[0] for _ in range(4)]; views = [vk.view(i, 98) for i in images]; p = b.pipeline(vs, fs, W, H, topology=0, dynamic=(1,)); index = b.room(pack([999 - k for k in range(1000)])); inside, = b.commands(1, 1)
+    def paint(want, points, first, instances):
+        for n in range(first, first + instances):
+            for k in points:
+                if k < W * H: want[k] = k + 1000 * n
+    def plain(c, want):
+        vk.vkCmdBindPipeline(c, 0, p); vk.vkCmdSetScissor(c, 0, 1, b.rect(0, 0, W, H))
+        for k in range(700): count, instances, first, instance = 1 + k % 3, 1 + (k % 5 == 0), k * 7 % 1000, 1 + k % 9; vk.vkCmdDraw(c, count, instances, first, instance); paint(want, range(first, first + count), instance, instances)
+        return want
+    def indexed(c, want):
+        vk.vkCmdBindPipeline(c, 0, p); vk.vkCmdSetScissor(c, 0, 1, b.rect(0, 0, W, H)); vk.vkCmdBindIndexBuffer(c, b.mem, index, 1)
+        for k in range(600):
+            count, instances, first, more, instance = 1 + k % 4, 1 + (k % 7 == 0), k, (k * 11) % 200 - 100, 2 + k % 5
+            if 999 - first - count + 1 + more < 0: more = 0
+            vk.vkCmdDrawIndexed(c, count, instances, first, more, instance); paint(want, [999 - n + more for n in range(first, first + count)], instance, instances)
+            if k % 100 == 50: vk.vkCmdDraw(c, 5, 1, k, 77); paint(want, range(k, k + 5), 77, 1)
+            if k % 150 == 90: vk.vkCmdSetScissor(c, 0, 1, b.rect(0, 0, W, H))
+        return want
+    vk.vkBeginCommandBuffer(inside, vk.S('VkCommandBufferBeginInfo', flags=6, pInheritanceInfo=vk.S('VkCommandBufferInheritanceInfo', pNext=vk.S('VkCommandBufferInheritanceRenderingInfo', colorAttachmentCount=1, pColorAttachmentFormats=[98], rasterizationSamples=1)))); wants = [None, plain(inside, [0] * (W * H)), None, None]; wants[2] = wants[1]; vk.vkEndCommandBuffer(inside)
+    vk.begin(); b.barrier(*[(i, 1, 0, 1) for i in images])
+    for n in range(4):
+        b.begin_rendering(W, H, [b.attachment(views[n], 1)], flags=int(n in (1, 2)))
+        if n in (1, 2): vk.vkCmdExecuteCommands(vk.cmd, 1, [inside])
+        else: wants[n] = (plain if n == 0 else indexed)(vk.cmd, [0] * (W * H))
+        vk.vkCmdEndRendering(vk.cmd); b.barrier()
+    for n, name in enumerate(('in the primary', 'in a secondary', 'in the secondary again', 'with indices')): b.out(images[n], W, H, 4, what=name, check=same(wants[n]))
+    b.run()
+
+
+@test
+def tests_after_shaders(b):
+    """A shader that stores runs for every pixel, also where the depth or stencil test then keeps it out of the picture."""
+    vk = b.vk; W, H = 48, 36; face = lambda op: vk.S('VkStencilOpState', failOp=0, passOp=0, depthFailOp=0, compareOp=op, compareMask=255, writeMask=255, reference=3); left = lambda x, y: x < 20
+    for name, depth, stencil, drawn in (('nearer', 1, None, left), ('never by depth', 0, None, lambda x, y: False), ('equal', 2, None, lambda x, y: False), ('never by stencil', 7, 0, lambda x, y: False), ('by an equal stencil', 7, 2, left)):
+        ds, _ = vk.image(129, W, H, 0x22, flags=0); i, _ = vk.image(98, W, H, 0x13); v, cv = vk.view(ds, 129, 6), vk.view(i, 98); seen = b.room(pack([0] * W * H)); binds = [(0, 7, (seen, W * H * 4))]; sl = b.set_layout(binds, 16); layout = b.layout([sl]); s = b.sets(sl, binds)[0]; b.write(s, binds)
+        fs = HEAD + 'layout(location=0) out uint o;layout(std430,binding=0) buffer B{uint seen[];};void main(){uvec2 p=uvec2(gl_FragCoord.xy);atomicAdd(seen[p.y*%du+p.x],1u);o=5u;}' % W; more = dict(stencilTestEnable=1, front=face(stencil), back=face(stencil)) if stencil is not None else {}
+        p = b.pipeline(FULL, fs, W, H, (98,), layout, depth=129, stencil=129, deep=vk.S('VkPipelineDepthStencilStateCreateInfo', depthTestEnable=1, depthWriteEnable=1, depthCompareOp=depth, **more)); vk.begin(); b.barrier((ds, 6, 0, 1), (i, 1, 0, 1)); b.begin_rendering(W, H, [b.attachment(cv, 1)], depth=b.attachment(v, 1, 0, (bits(0.25), 0, 0, 0)), stencil=b.attachment(v, 1, 0, (0, 1, 0, 0)))
+        vk.vkCmdClearAttachments(vk.cmd, 1, vk.S('VkClearAttachment', aspectMask=6, clearValue=struct.pack('<fI', 0.75, 3)), 1, vk.S('VkClearRect', rect=b.rect(0, 0, 20, H), layerCount=1)); vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdBindDescriptorSets(vk.cmd, 0, layout, 0, 1, [s], 0, None); vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0); vk.vkCmdEndRendering(vk.cmd); b.barrier()
+        b.expect('%s: every pixel stored' % name, seen, W * H * 4, same([1] * (W * H))); b.out(i, W, H, 4, what='%s: what was drawn' % name, check=same([5 if drawn(x, y) else 0 for y in range(H) for x in range(W)])); b.run()
+
+
+@test
+def tests_before_nothing(b):
+    """The tests first, and then a shader that throws every pixel away, or draws no color at all: it stores for the pixels that
+    pass, and their depth and stencil are written; the depth it names itself is not."""
+    vk = b.vk; W, H = 48, 36; face = vk.S('VkStencilOpState', failOp=0, passOp=3, depthFailOp=0, compareOp=7, compareMask=255, writeMask=255)
+    for name, body, formats in (('all thrown away', 'layout(location=0) out uint o;%satomicAdd(seen[p.y*%du+p.x],1u);gl_FragDepth=0.1;o=5u;discard;}', (98,)), ('all thrown away, floats', 'layout(location=0) out vec4 o;%satomicAdd(seen[p.y*%du+p.x],1u);o=vec4(1);discard;}', (37,)), ('no color', '%satomicAdd(seen[p.y*%du+p.x],1u);}', (98,)), ('no attachment', '%satomicAdd(seen[p.y*%du+p.x],1u);gl_FragDepth=0.1;}', ())):
+        ds, _ = vk.image(129, W, H, 0x23, flags=0); v = vk.view(ds, 129, 6); colors = [(vk.image(f, W, H, 0x13)[0], f) for f in formats]; seen = b.room(pack([0] * W * H)); binds = [(0, 7, (seen, W * H * 4))]; sl = b.set_layout(binds, 16); layout = b.layout([sl]); s = b.sets(sl, binds)[0]; b.write(s, binds)
+        fs = HEAD + 'layout(early_fragment_tests) in;layout(std430,binding=0) buffer B{uint seen[];};' + body % ('void main(){uvec2 p=uvec2(gl_FragCoord.xy);', W); p = b.pipeline(FULL, fs, W, H, formats, layout, depth=129, stencil=129, deep=vk.S('VkPipelineDepthStencilStateCreateInfo', depthTestEnable=1, depthWriteEnable=1, depthCompareOp=1, stencilTestEnable=1, front=face, back=face))
+        vk.begin(); b.barrier((ds, 6, 0, 1), *[(i, 1, 0, 1) for i, _ in colors]); b.begin_rendering(W, H, [b.attachment(vk.view(i, f), 1) for i, f in colors], depth=b.attachment(v, 1, 0, (bits(0.25), 0, 0, 0)), stencil=b.attachment(v, 1, 0, (0, 1, 0, 0)))
+        vk.vkCmdClearAttachments(vk.cmd, 1, vk.S('VkClearAttachment', aspectMask=6, clearValue=struct.pack('<fI', 0.75, 3)), 1, vk.S('VkClearRect', rect=b.rect(0, 0, 20, H), layerCount=1)); vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdBindDescriptorSets(vk.cmd, 0, layout, 0, 1, [s], 0, None); vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0); vk.vkCmdEndRendering(vk.cmd); b.barrier()
+        b.expect('%s: stored where the tests pass' % name, seen, W * H * 4, same([int(x < 20) for y in range(H) for x in range(W)])); b.out(ds, W, H, 1, what='%s: stencil' % name, aspect=4, check=lambda raw: None if raw == bytes(4 if x < 20 else 1 for y in range(H) for x in range(W)) else 'is %s' % list(raw[:24]))
+        b.out(ds, W, H, 4, what='%s: depth' % name, aspect=2, check=lambda raw: None if all(abs((d & 0xFFFFFF) / 0xFFFFFF - (0.5 if k % W < 20 else 0.25)) < 1e-6 for k, d in enumerate(words(raw))) else 'is %s' % [round((d & 0xFFFFFF) / 0xFFFFFF, 4) for d in words(raw)[:24]])
+        for i, _ in colors: b.out(i, W, H, 4, what='%s: color' % name, check=same([0] * (W * H)))
+        b.run()
+
+
+@test
+def counted_without_images(b):
+    """A pass without attachments has the samples of its pipeline, and a query counts them."""
+    vk = b.vk; W, H = 70, 40; q = vk.make('vkCreateQueryPool', vk.S('VkQueryPoolCreateInfo', queryType=0, queryCount=2)); vk.begin(); vk.vkCmdResetQueryPool(vk.cmd, q, 0, 2)
+    for n, samples in enumerate((1, 4)):
+        p = b.pipeline(FULL, HEAD + 'void main(){}', W, H, (), samples=samples, dynamic=(1,)); b.begin_rendering(W, H, []); vk.vkCmdBeginQuery(vk.cmd, q, n, 1); vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdSetScissor(vk.cmd, 0, 1, b.rect(3, 5, 41, 23)); vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0); vk.vkCmdEndQuery(vk.cmd, q, n); vk.vkCmdEndRendering(vk.cmd); b.barrier()
+    at = b.room(8); vk.vkCmdCopyQueryPoolResults(vk.cmd, q, 0, 2, b.mem, at, 4, 2); b.expect('with one sample and with four', at, 8, same([41 * 23, 4 * 41 * 23])); b.run()
 
 
 @test

@@ -576,13 +576,43 @@ Procedure avkGraphicsReset(c.i)
   For k = 0 To SizeOf(AnvilVkDrawState) - 8 Step 8 : PokeI(@avkGs[c] + k, 0) : Next
   avkGsSaved[c] = 0
 EndProcedure
+; Draws one after another in the same state share an operation: from the second on their numbers stand in a host
+; block, five words each. In front of them: how many operations use the block, and how many draws it has room for.
+#ANVIL_VK_DRAW_WORDS = 20
+Procedure.i avkDrawListAt(block.i, n.i) : ProcedureReturn avkHostAddress(block) + 16 + n * #ANVIL_VK_DRAW_WORDS : EndProcedure
+Procedure avkDrawListPut(at.i, count.i, instances.i, first.i, vertexOffset.i, firstInstance.i)
+  PokeL(at, count) : PokeL(at + 4, instances) : PokeL(at + 8, first) : PokeL(at + 12, vertexOffset) : PokeL(at + 16, firstInstance)
+EndProcedure
+Procedure avkDrawListDrop(block.i)
+  Define at.i
+  If block = 0 : ProcedureReturn : EndIf
+  at = avkHostAddress(block) : PokeL(at, PeekL(at) - 1) : If PeekL(at) = 0 : avkHostFree(block) : EndIf
+EndProcedure
+; Into the last operation, if that is a draw in this state. 0 when the draw needs an operation of its own.
+Procedure.i avkDrawJoin(c.i, state.i, indexed.i, count.i, instances.i, first.i, vertexOffset.i, firstInstance.i)
+  Define op.i = avkCbOpTail[c], n.i, room.i, block.i
+  If op = 0 : ProcedureReturn 0 : EndIf
+  If avkOpKind[op] <> #ANVIL_VK_OP_DRAW Or avkDraw[op]\state <> state Or avkDraw[op]\indexed <> indexed Or avkDraw[op]\buffer : ProcedureReturn 0 : EndIf
+  n = avkDraw[op]\draws
+  If avkDraw[op]\list : If PeekL(avkHostAddress(avkDraw[op]\list)) > 1 : ProcedureReturn 0 : EndIf : room = PeekL(avkHostAddress(avkDraw[op]\list) + 4) : EndIf
+  If n >= room
+    room = room * 2 : If room < 16 : room = 16 : EndIf
+    block = avkHostAlloc(16 + room * #ANVIL_VK_DRAW_WORDS) : If block = 0 : ProcedureReturn 0 : EndIf
+    PokeL(avkHostAddress(block), 1) : PokeL(avkHostAddress(block) + 4, room)
+    If avkDraw[op]\list : avkCopyRecordedData(avkDrawListAt(block, 0), avkDrawListAt(avkDraw[op]\list, 0), n * #ANVIL_VK_DRAW_WORDS) : avkHostFree(avkDraw[op]\list)
+    Else : avkDrawListPut(avkDrawListAt(block, 0), avkDraw[op]\count, avkDraw[op]\instances, avkDraw[op]\first, avkDraw[op]\vertexOffset, avkDraw[op]\firstInstance) : EndIf
+    avkDraw[op]\list = block
+  EndIf
+  avkDrawListPut(avkDrawListAt(avkDraw[op]\list, n), count, instances, first, vertexOffset, firstInstance) : avkDraw[op]\draws = n + 1
+  ProcedureReturn 1
+EndProcedure
 Procedure avkSnapDrop(n.i)
   If n : avkSnapUses[n] = avkSnapUses[n] - 1 : EndIf
 EndProcedure
 Procedure avkGraphicsOpFree(op.i)
   Define n.i
   Select avkOpKind[op]
-    Case #ANVIL_VK_OP_DRAW : avkSnapDrop(avkDraw[op]\state)
+    Case #ANVIL_VK_OP_DRAW : avkSnapDrop(avkDraw[op]\state) : avkDrawListDrop(avkDraw[op]\list) : avkDraw[op]\list = 0
     Case #ANVIL_VK_OP_PASS
       If avkDraw[op]\clears : avkHostFree(avkDraw[op]\clears) : EndIf
       If avkDraw[op]\own
@@ -609,7 +639,10 @@ Procedure avkGraphicsOpCopy(into.i, from.i)
       If block : avkCopyRecordedData(avkHostAddress(block), avkHostAddress(avkDraw[from]\clears), bytes) : Else : avkDraw[into]\pass = 0 : EndIf
     EndIf
   EndIf
-  If avkOpKind[from] = #ANVIL_VK_OP_DRAW : avkSnapUses[avkDraw[from]\state] = avkSnapUses[avkDraw[from]\state] + 1 : EndIf
+  If avkOpKind[from] = #ANVIL_VK_OP_DRAW
+    avkSnapUses[avkDraw[from]\state] = avkSnapUses[avkDraw[from]\state] + 1
+    If avkDraw[from]\list : block = avkHostAddress(avkDraw[from]\list) : PokeL(block, PeekL(block) + 1) : EndIf          ; both read the same list
+  EndIf
 EndProcedure
 ; The command buffer, when it records and, with inside set, is in a render pass or not.
 Procedure.i avkRecording(commandBuffer.i, inside.i)
@@ -783,6 +816,7 @@ Procedure avkGeneralDraw(commandBuffer.i, indexed.i, count.i, instances.i, first
   EndIf
   n = avkSnapshot(c) : If n = 0 : ProcedureReturn : EndIf
   If indexed And avkGs[c]\indexBuffer = 0 : avkCbFail(c, #ANVIL_VK_ERR_STATE, "An indexed draw needs an index buffer.") : ProcedureReturn : EndIf
+  If buffer = 0 : If avkDrawJoin(c, n, indexed, count, instances, first, vertexOffset, firstInstance) : ProcedureReturn : EndIf : EndIf
   op = avkGraphicsOp(c, #ANVIL_VK_OP_DRAW) : If op = 0 : ProcedureReturn : EndIf
   avkSnapUses[n] = avkSnapUses[n] + 1 : avkDraw[op]\state = n
   avkDraw[op]\indexed = indexed : avkDraw[op]\count = count : avkDraw[op]\instances = instances : avkDraw[op]\first = first : avkDraw[op]\vertexOffset = vertexOffset : avkDraw[op]\firstInstance = firstInstance

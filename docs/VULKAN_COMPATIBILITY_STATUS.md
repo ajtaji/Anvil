@@ -12,11 +12,11 @@ described as a conformant Vulkan implementation.
 Since 2026-12-24 the Pi 4 answers to every function of Vulkan 1.1, 1.2 and 1.3
 and has every feature the 1.3 specification requires of a device, so it reports
 version 1.3. Anvil's own checks cover all of it. The Khronos conformance tests run
-on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 5,052
-cases from every group of core Vulkan, 736 pass, 4,315 are about optional features
-and extensions the device does not have. The one that failed wanted 16,384 render
-passes at the same time; there is room for that many of every kind of object now, and
-it passes. The group about objects and their lifetime has run whole: its 457 cases pass.
+on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 50,672
+cases from every group of core Vulkan, 7,526 pass, 43,145 are about optional features
+and extensions the device does not have, one is a remark and none fails
+([evidence](evidence/pi4-khronos-sample-50672-20261224/)). The group about objects and
+their lifetime has run whole: its 457 cases pass.
 The whole suite has not run, so this is not a conformant implementation.
 
 | Version | What is there |
@@ -38,8 +38,10 @@ smallest and largest filtering.
 A shader reads an image in every layout Vulkan 1.0 to 1.3 has for that: also those
 in which only depth or only stencil is to be read, and the one for any aspect.
 
-One limit comes from the chip: with triangles drawn as lines or points, a
-triangle too thin to contain the center of any pixel is left out.
+Two limits come from the chip. With triangles drawn as lines or points, a
+triangle too thin to contain the center of any pixel is left out. And the bias of a
+depth of 32-bit floats is counted in steps of 1/16777216, where Vulkan wants finer ones
+for depths below one half.
 [Physical evidence](evidence/pi4-newer-vulkan-20261224/)
 
 ## Pi 4 limits and formats of core Vulkan 1.0
@@ -106,8 +108,8 @@ R32_SFLOAT, RGB9E5, and R11G11B10F. The 4096-square configuration reports
 13 levels. Physical command streams verified per-level layout transitions,
 a region array upload and readback, a nonzero-mip clear, a copy between levels,
 a native V3D blit to a nonzero mip, and both fixed and derivative-driven
-sampling. The Pi 4 reports four bits of mipmap precision after physical
-draws matched the expected colors at LOD 0.4375 and 0.5625. Other image
+sampling. The Pi 4 reports eight bits of mipmap precision: it filters in 256
+steps between two levels. Other image
 usage combinations still need mip qualification.
 [Mip and LOD evidence](evidence/pi4-mip-subresources-20261210/)
 
@@ -129,15 +131,14 @@ explicit resolves after a render pass in the same command buffer.
 
 ## Pi 4 texture subtexel precision
 
-The Pi 4 reports four bits of subtexel precision for texture filtering.
-Physical draws sampled a BGRA8 texture at coordinates 1/32 texel apart
-and verified the resulting change in the two independently varied channels.
-[Physical evidence](evidence/pi4-texture-subtexel-20261210/)
+The Pi 4 reports eight bits of subtexel precision for texture filtering: it
+has 256 steps between two texels, measured at 4,096 places.
+[Physical evidence](evidence/pi4-khronos-sample-50672-20261224/)
 
 ## Pi 4 raster subpixel precision
 
-The Pi 4 reports four bits of raster subpixel precision. Physical draws
-matched the expected coverage with triangle edges 1/32 pixel on either
+The Pi 4 reports eight bits of raster subpixel precision; vertices lie in 1/256
+of a pixel. Physical draws matched the expected coverage with triangle edges 1/32 pixel on either
 side of the sample centers, through static and dynamic viewport paths.
 [Physical evidence](evidence/pi4-raster-subpixel-20261210/)
 

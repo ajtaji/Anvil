@@ -37,7 +37,8 @@ CompilerIf #ANVIL_VK_GENERAL = 1
   #ANVIL_VK_MAX_DRAW_STATES = 10240         ; different states of recorded draws
   #ANVIL_VK_MAX_COMMAND_POOLS = 16384
   #ANVIL_VK_MAX_COMMAND_BUFFERS = 128       ; recordings; handles are cheaper
-  #ANVIL_VK_MAX_EVENTS = 128
+  #ANVIL_VK_MAX_EVENTS = 16384
+  #ANVIL_VK_EVENTS_PER_OP = 128             ; a wait for more, or writes to more, take several operations
   #ANVIL_VK_MAX_FENCES = 1024
   #ANVIL_VK_MAX_QUERY_POOLS = 8192
   #ANVIL_VK_MAX_PIPELINE_CACHES = 256
@@ -71,6 +72,7 @@ CompilerElse
   #ANVIL_VK_MAX_COMMAND_POOLS = 16
   #ANVIL_VK_MAX_COMMAND_BUFFERS = 32
   #ANVIL_VK_MAX_EVENTS = 16
+  #ANVIL_VK_EVENTS_PER_OP = 16
   #ANVIL_VK_MAX_FENCES = 8
   #ANVIL_VK_MAX_QUERY_POOLS = 32
   #ANVIL_VK_MAX_PIPELINE_CACHES = 8

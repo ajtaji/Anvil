@@ -107,7 +107,7 @@ Global Dim avkOpEventWrites.i[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpEventStage.l[#ANVIL_VK_MAX_OPS+1]
 Global Dim avkOpEventAction.a[(#ANVIL_VK_HEAVY_OPS+1)*#ANVIL_VK_EVENT_WRITES_PER_OP]
 Global Dim avkOpEventCount.a[#ANVIL_VK_MAX_OPS+1]
-Global Dim avkOpEvent.i[(#ANVIL_VK_HEAVY_OPS+1)*#ANVIL_VK_MAX_EVENTS]
+Global Dim avkOpEvent.i[(#ANVIL_VK_HEAVY_OPS+1)*#ANVIL_VK_EVENTS_PER_OP]
 CompilerIf #ANVIL_VK_GENERAL = 0
   Global Dim avkOpPacked.AnvilVkBackendPackedCopy[#ANVIL_VK_HEAVY_OPS+1]
   Global Dim avkOpMipTransfer.AnvilVkBackendColorCopy[#ANVIL_VK_HEAVY_OPS+1]
@@ -1070,7 +1070,7 @@ Procedure.i avkFlightSyncRefs(c.i,d.i,delta.i)
     EndIf
     If avkOpKind[op]>=#ANVIL_VK_OP_EVENT_SET And avkOpKind[op]<=#ANVIL_VK_OP_EVENT_WAIT
       For i=0 To avkOpEventCount[op]-1
-        slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i])
+        slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_EVENTS_PER_OP+i])
         If slot=0 Or avkEventDev[slot]<>d : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
         avkEventInFlight[slot]=avkEventInFlight[slot]+delta
       Next
@@ -1201,13 +1201,13 @@ Procedure.i avkFlightAdvance()
         Define action.i
         For i=0 To avkOpEventWrites[op]-1
           action=avkOpEventAction[op*#ANVIL_VK_EVENT_WRITES_PER_OP+i]
-          slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+(action & $7F)])
+          slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_EVENTS_PER_OP+(action & $7F)])
           avkEventSet[slot]=action>>7
         Next
         job=#ANVIL_VK_JOB_DONE
       Case #ANVIL_VK_OP_EVENT_WAIT
         For i=0 To avkOpEventCount[op]-1
-          slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_MAX_EVENTS+i])
+          slot=avkEventSlot(avkOpEvent[op*#ANVIL_VK_EVENTS_PER_OP+i])
           If avkEventSet[slot]=0
             avkFlightWaitingForEvents=1
             ProcedureReturn #VK_SUCCESS

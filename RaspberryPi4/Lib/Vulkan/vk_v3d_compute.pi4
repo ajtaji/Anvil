@@ -48,7 +48,7 @@ Procedure avkV3dStageKey(*k.AnvilVkStageKey, vertex.i)
 EndProcedure
 Procedure avkV3dStageInfo(*i.AnvilVkStageInfo, vertex.i)
   Protected k.i, n.i, v.i
-  *i\reads = 0 : *i\inputWords = vsvInputs : *i\outputWords = vscOutputWords : *i\writesDepth = vsvWritesDepth : *i\covers = vsvCovers : *i\stores = vsvStores : *i\early = vscEarlyTests : *i\four = vsvFour : *i\bySample = vscBySample : *i\single = vsvSingle : *i\registers = vsvRegisters
+  *i\reads = 0 : *i\inputWords = vsvInputs : *i\outputWords = vscOutputWords : *i\writesDepth = vsvWritesDepth : *i\covers = vsvCovers : *i\blank = vsvBlank : *i\stores = vsvStores : *i\early = vscEarlyTests : *i\four = vsvFour : *i\bySample = vscBySample : *i\single = vsvSingle : *i\registers = vsvRegisters
   If vertex : *i\reads = vsvReads : EndIf
   For k = 0 To 15 : *i\attribute[k] = vsvAttr[k] : Next
   If vertex = 0

@@ -390,7 +390,7 @@ Procedure.i avkV3dEarly(*g.AnvilVkGraphics, *f.AnvilVkFixed)
   If way And (writes Or *f\stencilTest = 0) : avkV3dEz = way : EndIf
   ; A stencil that counts what fails, or keeps some of it from being drawn, has to see every pixel.
   If *f\stencilTest : For k = 0 To 1 : stencil = stencil | *f\ops[k * 4 + 2] | Bool(*f\ops[k * 4 + 3] <> #VK_COMPARE_OP_ALWAYS) : Next : EndIf
-  If stencil : ProcedureReturn 0 : EndIf
+  If stencil Or (*g\info[2]\stores And *g\info[2]\early = 0) : ProcedureReturn 0 : EndIf      ; nor may a pixel be missed whose shader stores
   If avkV3dEzFirst = 0 : avkV3dEzFirst = avkV3dEz : EndIf
   avkV3dEzDraws = 1
   ProcedureReturn (1 << 16) | (writes << 17)
@@ -401,7 +401,7 @@ Procedure avkV3dPipelineState(*g.AnvilVkGraphics, cfg.i)
   Define k.i, mask.i, blend.i, *b.VkPipelineColorBlendAttachmentState, no.i, msaa.i = Bool(*g\samples = 4)
   For k = 0 To 3
     *b = @*g\blend[k]
-    If k < *g\colors And *g\format[k] And (*g\outputs & (1 << k)) : mask = mask | ((~*b\colorWriteMask & 15) << (k * 4)) : Else : mask = mask | (15 << (k * 4)) : Continue : EndIf
+    If k < *g\colors And *g\format[k] And (*g\outputs & (1 << k)) And *g\info[2]\blank = 0 : mask = mask | ((~*b\colorWriteMask & 15) << (k * 4)) : Else : mask = mask | (15 << (k * 4)) : Continue : EndIf
     If *b\blendEnable : blend = blend | (1 << k) : EndIf
   Next
   V3dClCfgBits(cfg | (Bool(blend) << 19)) : V3dClColorWriteMasks(mask)

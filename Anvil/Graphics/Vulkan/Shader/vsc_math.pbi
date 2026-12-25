@@ -252,6 +252,15 @@ Procedure.i vscGlslScalar(f.i,x.i,y.i,z.i)
   ProcedureReturn 0
 EndProcedure
 
+; A number as sixteen bits hold it, rounded as the chip does: to the nearest, a tie to the even one. For any number,
+; also those the chip is left to compute elsewhere: a specialization constant has to be known.
+Procedure.i vscQuantized(v.i)
+  Protected sign.i=v&$80000000,a.i=v&$7FFFFFFF
+  If a>$7F800000 : ProcedureReturn v|$400000 : EndIf      ; not a number
+  If a<$38800000 : ProcedureReturn sign : EndIf
+  a=(a+$FFF+((a>>13)&1))&~$1FFF : If a>=$47800000 : a=$7F800000 : EndIf
+  ProcedureReturn sign|a
+EndProcedure
 ; Component by component instructions of the core: op, up to three operands.
 Procedure.i vscCoreScalar(op.i,x.i,y.i,z.i)
   Protected t.i,m.i
@@ -262,6 +271,7 @@ Procedure.i vscCoreScalar(op.i,x.i,y.i,z.i)
     Case 112 : ProcedureReturn vsc1(#VSC_U2F,x)
     Case 113,114,115,124,83,400 : ProcedureReturn x       ; same-width conversions, bitcast, copies
     Case 116                                              ; quantize to 16 bits; what is too small becomes a zero
+      If vscIsConst(x) : ProcedureReturn vscC(vscQuantized(vscConstValue(x))) : EndIf
       t=vsc1(#VSC_UNPKL,vsc2(#VSC_PACKH,x,vscC(0)))
       ProcedureReturn vscSel(vsc2(#VSC_FLT,vsc1(#VSC_FABS,x),vscC($38800000)),vsc2(#VSC_AND,x,vscC($80000000)),t)
     Case 126 : ProcedureReturn vsc1(#VSC_INEG,x)

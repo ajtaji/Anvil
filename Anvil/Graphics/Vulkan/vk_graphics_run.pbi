@@ -206,10 +206,11 @@ EndProcedure
 
 Procedure.i avkPassDraw(d.i, op.i, *last)
   Define *gp_g.AvkGraphicsPipeline
-  Define n.i = avkDraw[op]\state, *s.AnvilVkDrawState = @avkSnap[n], rc.i, at.i, b.i, g.i, draw.AnvilVkBackendVertices, args.i, many.i = 1, k.i, each.i
+  Define n.i = avkDraw[op]\state, *s.AnvilVkDrawState = @avkSnap[n], rc.i, at.i, b.i, g.i, draw.AnvilVkBackendVertices, args.i, many.i = 1, k.i, each.i, list.i
   g = avkGpFor(avkGpOf(*s\bind\pipeline), *s) : *gp_g = avkGpAt[g] : each = *gp_g\program[0]\everyDraw | *gp_g\program[1]\everyDraw
   If each = 0 And PeekI(*last) <> n : rc = avkStateReady(d, g, *s) : PokeI(*last, n) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf : EndIf
   draw\count = avkDraw[op]\count : draw\instances = avkDraw[op]\instances : draw\first = avkDraw[op]\first : draw\vertexOffset = avkDraw[op]\vertexOffset : draw\firstInstance = avkDraw[op]\firstInstance
+  If avkDraw[op]\list : list = avkDrawListAt(avkDraw[op]\list, 0) : many = avkDraw[op]\draws : EndIf
   If avkDraw[op]\buffer
     ; What a command before this pass wrote, so it is read only now.
     avkTransferBufferResolve(avkDraw[op]\buffer, d, #VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, avkDraw[op]\offset, 16 + 4 * avkDraw[op]\indexed, @args) : many = avkDraw[op]\draws
@@ -223,13 +224,17 @@ Procedure.i avkPassDraw(d.i, op.i, *last)
     avkRunSpan(draw\indexBase, draw\indexBytes)
   EndIf
   For k = 1 To many
+    If list
+      draw\count = PeekL(list) & $FFFFFFFF : draw\instances = PeekL(list + 4) & $FFFFFFFF : draw\first = PeekL(list + 8) & $FFFFFFFF : draw\vertexOffset = PeekL(list + 12) : draw\firstInstance = PeekL(list + 16) & $FFFFFFFF
+      list = list + #ANVIL_VK_DRAW_WORDS
+    EndIf
     If args
       draw\count = PeekL(args) & $FFFFFFFF : draw\instances = PeekL(args + 4) & $FFFFFFFF : draw\first = PeekL(args + 8) & $FFFFFFFF
       If avkDraw[op]\indexed : draw\vertexOffset = PeekL(args + 12) : draw\firstInstance = PeekL(args + 16) & $FFFFFFFF : Else : draw\firstInstance = PeekL(args + 12) & $FFFFFFFF : EndIf
       args = args + avkDraw[op]\stride
     EndIf
     If each And draw\count And draw\instances
-      avkDrawFirst = draw\first : If avkDraw[op]\indexed : avkDrawFirst = draw\vertexOffset : EndIf : avkDrawNumber = k - 1
+      avkDrawFirst = draw\first : If avkDraw[op]\indexed : avkDrawFirst = draw\vertexOffset : EndIf : avkDrawNumber = (k - 1) * Bool(args)          ; separate draws all have number 0
       rc = avkStateReady(d, g, *s) : PokeI(*last, 0) : If rc <> #VK_SUCCESS : Break : EndIf
     EndIf
     If draw\count And draw\instances : rc = avkBackendPassVertices(@*gp_g\g, @draw) : If rc <> #VK_SUCCESS : Break : EndIf : EndIf
@@ -348,6 +353,17 @@ Procedure avkPassGoOn(layer.i, more.i)
   If layer = 0 : avkPassSubNow = avkPassSubNow + 1 : EndIf
   avkPassLayerNow = layer : If more = 0 : avkPassSubNow = 0 : EndIf
 EndProcedure
+; A subpass without any attachment has as many samples as the pipelines that draw in it, which agree.
+Procedure.i avkPassBareSamples(*sub.AvkPassSub, o.i)
+  Define k.i, *gp_g.AvkGraphicsPipeline
+  If *sub\depth >= 0 : ProcedureReturn 0 : EndIf
+  For k = 0 To *sub\colors - 1 : If *sub\color[k] >= 0 : ProcedureReturn 0 : EndIf : Next
+  While avkOpKind[o] <> #ANVIL_VK_OP_NEXT And avkOpKind[o] <> #ANVIL_VK_OP_PASS_END
+    If avkOpKind[o] = #ANVIL_VK_OP_DRAW : *gp_g = avkGpAt[avkGpOf(avkSnap[avkDraw[o]\state]\bind\pipeline)] : ProcedureReturn *gp_g\g\samples : EndIf
+    o = avkOpNext[o]
+  Wend
+  ProcedureReturn 0
+EndProcedure
 ; One layer of a subpass as a job. *more says whether another follows.
 Procedure.i avkFlightPass(d.i, op.i, *more)
   Define p.i = avkPassOf(avkDraw[op]\pass), f.i = avkFrameOf(avkDraw[op]\framebuffer), o.i = avkOpNext[op], k.i, rc.i, last.i, draws.i, clears.i, first.i, job.AnvilVkBackendPass, *sub.AvkPassSub, values.i, at.i, own.AvkPassSub, idle.i, place.i, coming.i, which.i, parts.i, open.i, whole.i = avkFlightQuery, counting.i
@@ -369,6 +385,7 @@ Procedure.i avkFlightPass(d.i, op.i, *more)
   first = o : While avkOpKind[o] <> #ANVIL_VK_OP_NEXT And avkOpKind[o] <> #ANVIL_VK_OP_PASS_END : draws = draws + 1 : If avkOpKind[o] = #ANVIL_VK_OP_DRAW : draws = draws + avkDraw[o]\draws / 4 : EndIf : If avkOpKind[o] = #ANVIL_VK_OP_BEGIN_QUERY : job\uncounted = 1 : EndIf : o = avkOpNext[o] : Wend
   If avkOpKind[o] = #ANVIL_VK_OP_NEXT : If avkDraw[o]\own : parts = parts | 2 : EndIf : EndIf
   avkPassParts = parts : k = job\uncounted : clears = avkPassTargets(op, p, f, which, @job) : job\uncounted = Bool(k Or open Or whole)
+  k = avkPassBareSamples(*sub, first) : If k : job\samples = k : EndIf
   k = avkPassLayerNow + 1 : If own\views : If own\views >> k = 0 : k = 0 : EndIf : ElseIf k >= avkFrames[f]\layers : k = 0 : EndIf : coming = k
   k = Bool(coming Or avkOpKind[o] = #ANVIL_VK_OP_NEXT) : PokeI(*more, k)
   If draws = 0 And job\needed = 0 : avkPassGoOn(coming, k) : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
