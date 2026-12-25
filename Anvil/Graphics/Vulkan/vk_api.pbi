@@ -1990,7 +1990,7 @@ Procedure vkGetBufferMemoryRequirements(device.i, buffer.i, *pMemoryRequirements
   If *pMemoryRequirements = 0
     ProcedureReturn
   EndIf
-  *pMemoryRequirements\size = AnvilVkBufferSize(buffer)
+  *pMemoryRequirements\size = avkBufferMemoryBytes(avkBufSlot(buffer))
   *pMemoryRequirements\alignment = AnvilVkBufferAlignment(buffer)
   *pMemoryRequirements\memoryTypeBits = avkResourceMemoryTypeBits(0)
 EndProcedure

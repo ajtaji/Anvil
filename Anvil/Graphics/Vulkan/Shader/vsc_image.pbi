@@ -85,6 +85,7 @@ Procedure vscImagePlace(c.i,sample.i,inside.i)
   If vscImgAxes>1 : vscTexPut(#VSC_R_T,y) : EndIf
   If vscImgDim=2 : vscTexPut(#VSC_R_R,vscP(c+2))
   ElseIf vscImgDim=3 : vscTexPut(#VSC_R_I,vscP(c+2))
+  ElseIf vscImgDim=6 : vscTexPut(#VSC_R_I,vscUnif(#VSC_U_VIEW,5,0))     ; every view of a pass reads its own layer
   ElseIf vscImgLayered : vscTexPut(#VSC_R_I,vscP(c+vscImgAxes)) : EndIf
   vscTexS=x
 EndProcedure

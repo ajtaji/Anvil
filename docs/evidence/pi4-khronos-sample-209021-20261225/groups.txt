@@ -1,0 +1,68 @@
+Whole groups around the finds, with the corrected driver: 14805 cases.
+
+group                                                  cases    pass  not supported
+api.info                                                5933    1795           4138
+binding_model.buffer_device_address                     4718     867           3851
+glsl.builtin                                              20      16              4
+glsl.loops                                               624     624              0
+multiview.clear_attachments                                8       8              0
+multiview.depth                                            1       1              0
+multiview.depth_different_ranges                           1       0              1
+multiview.depth_without_fragment_shader                    1       1              0
+multiview.draw_indexed                                     8       8              0
+multiview.draw_indirect                                    8       8              0
+multiview.draw_indirect_indexed                            8       8              0
+multiview.dynamic_rendering                              274     233             41
+multiview.index                                           32      16             16
+multiview.input_attachments                                8       8              0
+multiview.input_attachments_geometry                       8       0              8
+multiview.input_instance                                   8       8              0
+multiview.instanced                                        8       8              0
+multiview.masks                                            8       8              0
+multiview.multisample                                      8       8              0
+multiview.multisample_resolve                              8       8              0
+multiview.nested_cmd_buffer                                8       0              8
+multiview.non_precise_queries                             16      16              0
+multiview.non_precise_queries_and_timestamps              16      16              0
+multiview.non_precise_queries_with_availability           16      16              0
+multiview.non_precise_queries_with_availability_and_timestamps      16      16              0
+multiview.point_size                                       8       8              0
+multiview.queries                                         16      16              0
+multiview.queries_and_timestamps                          16      16              0
+multiview.readback_explicit_clear                          8       8              0
+multiview.readback_implicit_clear                          8       8              0
+multiview.renderpass2                                    282     241             41
+multiview.secondary_cmd_buffer                             8       8              0
+multiview.secondary_cmd_buffer_geometry                    8       0              8
+multiview.stencil                                          1       1              0
+multiview.view_mask_iteration                             14      14              0
+pipeline.monolithic.input_assembly                       195      32            163
+pipeline.monolithic.max_varyings                           6       1              5
+pipeline.monolithic.multisample                           98       9             89
+pipeline.monolithic.stencil                               18       7             11
+pipeline.monolithic.timestamp                            278     222             56
+renderpasses.dynamic_rendering.complete_secondary_cmd_buff      83      83              0
+renderpasses.dynamic_rendering.graphics_pipeline_library      83       0             83
+renderpasses.dynamic_rendering.partial_secondary_cmd_buff      76      66             10
+renderpasses.dynamic_rendering.primary_cmd_buff           83      83              0
+renderpasses.renderpass1.dedicated_allocation            100       5             95
+renderpasses.renderpass1.suballocation                   166      71             95
+renderpasses.renderpass2.dedicated_allocation            100       5             95
+renderpasses.renderpass2.suballocation                   166      71             95
+robustness.buffer_access                                1212     414            798
+spirv_assembly.instruction.compute                         8       8              0
+all                                                    14805    5094           9711
+
+Not at once:
+
+dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.suballocation.low_resolution_z.blend.color_masked_after_color_depth
+  Pass, Pass
+  Crash, exit 86 the board is silent since vkAllocateMemory, vkMapMemory, vkBindImageMemory, vkCreateImage, vkGetImageMemoryRequirements
+  Pass, Pass
+dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.suballocation.low_resolution_z.cross_renderpass.clear_invalidates
+  Crash, exit 86 the board is silent since vkCmdBindPipeline, vkCmdBindDescriptorSets, vkCmdDispatch, vkCmdPipelineBarrier, vkCmdCopyImageToBuffer, v
+  Pass, Pass
+  Pass, Pass
+dEQP-VK.spirv_assembly.instruction.compute.non_semantic_info.placement
+  Fail, vk.createComputePipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:46 | t
+  Pass, Output match with expected

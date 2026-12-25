@@ -2,6 +2,7 @@
 memory afterwards, computed here. The random render passes run through the newer calls with NEWER=1, in their own suite."""
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -11,7 +12,7 @@ import tempfile
 from vulkan_replay import TYPES, At, Handle, Replay
 
 ONLY = os.environ.get('ONLY', ''); CODE = Path(__file__).with_suffix('.json'); MODULES = json.loads(CODE.read_text()) if CODE.exists() else {}
-HEAD = '#version 460\n'; ALL = 0x10000; READ, WRITE = 0x8000, 0x10000; INLINE = 1000138000; WAITING = 1000207000; ROOM = 4 << 20
+HEAD = '#version 460\n'; ALL = 0x10000; READ, WRITE = 0x8000, 0x10000; INLINE = 1000138000; WAITING = 1000207000; ROOM = 4 << 20; NOTES = '// with all a debugger wants\n'
 CHECKS, TESTS = {}, []
 
 
@@ -21,7 +22,7 @@ def module(source, stage, env='vulkan1.3'):
         sdk = Path(os.environ.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.328.1')) / 'Bin'
         with tempfile.TemporaryDirectory() as tmp:
             src, spv = Path(tmp) / ('a.' + stage), Path(tmp) / 'a.spv'; src.write_text(source)
-            for tool, args in (('glslangValidator', ['-V', '--target-env', env, '-g0', '-o', str(spv), str(src)]), ('spirv-val', ['--target-env', env, '--scalar-block-layout', str(spv)])):
+            for tool, args in (('glslangValidator', ['-V', '--target-env', env, '-gVS' if NOTES in source else '-g0', '-o', str(spv), str(src)]), ('spirv-val', ['--target-env', env, '--scalar-block-layout', str(spv)])):
                 r = subprocess.run([str(sdk / tool), *args], capture_output=True, text=True); assert r.returncode == 0, (source, r.stdout, r.stderr)
             MODULES[name] = base64.b64encode(spv.read_bytes()).decode()
     return base64.b64decode(MODULES[name])
@@ -880,6 +881,112 @@ def faces(b):
                     if wrong: return '%d of %d pixels are wrong, the first %d,%d: %d, not %d' % (len(wrong), len(inside), wrong[0] % W, wrong[0] // W, have[wrong[0]], want)
                 what = '%s, cull %d, front %d' % (name, cull, clockwise); b.out(i, W, H, 4, what=what, check=lambda raw, look=look: look(raw, 4)); b.out(ds, W, H, 1, what=what + ', stencil', check=lambda raw, look=look: look(raw, 1), aspect=4)
     b.run()
+
+
+@test
+def rows_of_nothing(b):
+    """Hundreds of draws in a row that make no triangle, between draws that do: too few corners, only restarts, no area."""
+    vk = b.vk; W, H = 40, 30; n = W * H; i, _ = vk.image(98, W, H, 0x13); v = vk.view(i, 98); RESTART = 1000377004
+    vs = HEAD + 'layout(location=0) flat out uint n;void main(){uint k=uint(gl_VertexIndex)%4u,c=uint(gl_VertexIndex)/4u;gl_Position=vec4((vec2(c%40u,c/40u)+vec2(k&1u,k>>1))/vec2(20,15)-1.0,0.5,1);n=c+1u;}'; fs = HEAD + 'layout(location=0) flat in uint n;layout(location=0) out uint o;void main(){o=n;}'
+    p = b.pipeline(vs, fs, W, H, topology=4, dynamic=(RESTART,)); index = b.room(struct.pack('<8H', 0, 1, 0xFFFF, 0xFFFF, 0xFFFF, 2, 0xFFFF, 3)); rows = b.room(pack([2, 1, 0, 0]) * 300); vk.begin(); b.barrier((i, 1, 0, 1)); b.begin_rendering(W, H, [b.attachment(v, 1)]); vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdSetPrimitiveRestartEnable(vk.cmd, 1); vk.vkCmdBindIndexBuffer(vk.cmd, b.mem, index, 0); want = [0] * n; at = 0
+    for empty in (lambda k: vk.vkCmdDraw(vk.cmd, 2, 1, k, 0), lambda k: vk.vkCmdDraw(vk.cmd, 1, 1, k, 0), lambda k: vk.vkCmdDrawIndexed(vk.cmd, 4, 1, 4 * (k & 1), k, 0), lambda k: vk.vkCmdDrawIndirect(vk.cmd, b.mem, rows, 300, 16) if k % 300 == 0 else None, lambda k: vk.vkCmdDraw(vk.cmd, 2 + k % 2 * 300, 1, 4 * n + 4000, 0)):
+        for k in range(3): vk.vkCmdDraw(vk.cmd, 4, 1, 4 * at, 0); want[at] = at + 1; at += 7
+        for k in range(600): empty(k)
+    vk.vkCmdDraw(vk.cmd, 4, 1, 4 * at, 0); want[at] = at + 1; vk.vkCmdEndRendering(vk.cmd); b.barrier(); b.out(i, W, H, 4, what='the draws around them', check=same(want)); b.run()
+
+
+@test
+def inputs_and_times_of_views(b):
+    """A subpass with views reads an input attachment: each view its own layer. A time taken in it is taken for every view."""
+    vk = b.vk; W, H, L = 13, 9, 4; mask = 0b1010; source, _ = vk.image(98, W, H, 0x83, layers=L); i, _ = vk.image(98, W, H, 0x13, layers=L); sv, v = vk.view(source, 98, kind=5, layers=L), vk.view(i, 98, kind=5, layers=L); ref = lambda k: vk.S('VkAttachmentReference2', attachment=k, layout=1, aspectMask=1)
+    rp = vk.make('vkCreateRenderPass2', vk.S('VkRenderPassCreateInfo2', attachmentCount=2, pAttachments=[vk.S('VkAttachmentDescription2', format=98, samples=1, loadOp=0, storeOp=0, stencilLoadOp=2, stencilStoreOp=1, initialLayout=1, finalLayout=1)] * 2, subpassCount=1, pSubpasses=vk.S('VkSubpassDescription2', viewMask=mask, inputAttachmentCount=1, pInputAttachments=ref(1), colorAttachmentCount=1, pColorAttachments=ref(0))))
+    fb = vk.make('vkCreateFramebuffer', vk.S('VkFramebufferCreateInfo', renderPass=rp, attachmentCount=2, pAttachments=[v, sv], width=W, height=H, layers=1)); binds = [(0, 10, sv)]; sl = b.set_layout(binds, 16); layout = b.layout([sl]); s = b.sets(sl, binds)[0]; b.write(s, binds); data = [k * 1000 + y * W + x + 1 for k in range(L) for y in range(H) for x in range(W)]
+    p = b.pipeline(FULL, HEAD + '#extension GL_EXT_multiview : require\nlayout(input_attachment_index=0,binding=0) uniform usubpassInput i;layout(location=0) out uint o;void main(){o=subpassLoad(i).x+100000u*uint(gl_ViewIndex);}', W, H, layout=layout, render_pass=rp); q = vk.make('vkCreateQueryPool', vk.S('VkQueryPoolCreateInfo', queryType=2, queryCount=5)); vk.vkResetQueryPool(vk.device, q, 0, 5)
+    vk.begin(); b.barrier((source, 1, 0, 1), (i, 1, 0, 1)); b.fill(source, W, H, pack(data), L); vk.vkCmdClearColorImage(vk.cmd, i, 1, pack([9, 0, 0, 0]), 1, vk.S('VkImageSubresourceRange', aspectMask=1, levelCount=1, layerCount=L)); b.barrier(); vk.vkCmdBeginRenderPass2(vk.cmd, vk.S('VkRenderPassBeginInfo', renderPass=rp, framebuffer=fb, renderArea=b.rect(0, 0, W, H)), vk.S('VkSubpassBeginInfo'))
+    vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdBindDescriptorSets(vk.cmd, 0, layout, 0, 1, [s], 0, None); vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0); vk.vkCmdWriteTimestamp(vk.cmd, 0x2000, q, 1); vk.vkCmdEndRenderPass2(vk.cmd, vk.S('VkSubpassEndInfo')); vk.vkCmdWriteTimestamp(vk.cmd, 0x2000, q, 4); b.barrier()
+    b.out(i, W, H, 4, L, 'a layer for every view', same([data[k * W * H + n] + 100000 * k if mask >> k & 1 else 9 for k in range(L) for n in range(W * H)])); b.run(); t = vk.room(80); vk.vkGetQueryPoolResults(vk.device, q, 0, 5, 80, At(t), 16, 1 | 4)
+    def look(raw): x = struct.unpack('<10Q', raw); return None if x[1::2] == (0, 1, 1, 0, 1) and 0 < x[2] <= x[4] <= x[8] else 'are %s' % (x,)
+    b.said('two times for two views', t, 80, look)
+
+
+@test
+def tests_of_no_part(b):
+    """A pass with only the depth or only the stencil: the test of the other always passes and changes nothing."""
+    vk = b.vk; W, H = 21, 11; never = vk.S('VkStencilOpState', failOp=1, passOp=1, depthFailOp=1, compareOp=0, compareMask=255, writeMask=255, reference=77); fs = HEAD + 'layout(location=0) out uint o;void main(){o=uint(gl_FragCoord.x)+5u;}'; RANGE = vk.S('VkImageSubresourceRange', aspectMask=6, levelCount=1, layerCount=1)
+    for name, fmt, aspects, parts, compare in (('no stencil in the format', 125, 2, 1, 1), ('no stencil in the pass', 129, 6, 1, 1), ('no depth in the pass', 129, 6, 2, 0)):
+        for how in (0, 1):
+            ds, _ = vk.image(fmt, W, H, 0x23, flags=0); i, _ = vk.image(98, W, H, 0x13); v, cv = vk.view(ds, fmt, aspects), vk.view(i, 98); face = never if parts == 1 else vk.S('VkStencilOpState', passOp=2, compareOp=7, compareMask=255, writeMask=255, reference=33); states = (1000267006, 1000267010) if how else ()
+            p = b.pipeline(FULL, fs, W, H, (98,), depth=fmt if parts & 1 else 0, stencil=fmt if parts & 2 else 0, dynamic=states, deep=vk.S('VkPipelineDepthStencilStateCreateInfo', depthTestEnable=1, depthWriteEnable=1, depthCompareOp=compare, stencilTestEnable=1, front=face, back=face)); vk.begin(); b.barrier((ds, aspects, 0, 1), (i, 1, 0, 1)); one = vk.S('VkImageSubresourceRange', aspectMask=aspects, levelCount=1, layerCount=1)
+            vk.vkCmdClearDepthStencilImage(vk.cmd, ds, 1, struct.pack('<fI', 0.75, 20), 1, one); b.barrier(); a = b.attachment(v, 0); b.begin_rendering(W, H, [b.attachment(cv, 1)], depth=a if parts & 1 else None, stencil=a if parts & 2 else None); vk.vkCmdBindPipeline(vk.cmd, 0, p)
+            if how: vk.vkCmdSetDepthTestEnable(vk.cmd, 1); vk.vkCmdSetStencilTestEnable(vk.cmd, 1)
+            vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0); vk.vkCmdEndRendering(vk.cmd); b.barrier(); b.out(i, W, H, 4, what=name + (', by command' if how else ''), check=same([x + 5 for y in range(H) for x in range(W)]))
+            if aspects & 4:
+                n = W * H; at = b.room((n + 3) & ~3); vk.vkCmdCopyImageToBuffer(vk.cmd, ds, 1, b.mem, 1, vk.S('VkBufferImageCopy', bufferOffset=at, imageSubresource=vk.S('VkImageSubresourceLayers', aspectMask=4, layerCount=1), imageExtent=vk.S('VkExtent3D', width=W, height=H, depth=1)))
+                b.expect('its stencil, ' + name, at, (n + 3) & ~3, lambda raw, n=n, w=20 if parts == 1 else 33: None if raw[:n] == bytes([w]) * n else 'is %s' % list(raw[:12]))
+            b.run()
+
+
+@test
+def covered_by_alpha(b):
+    """Alpha to coverage with one sample: a pixel is there from an alpha of one half on, in the picture and in the depth."""
+    vk = b.vk; W, H = 32, 8; ds, _ = vk.image(129, W, H, 0x20, flags=0); i, _ = vk.image(109, W, H, 0x13); v, cv = vk.view(ds, 129, 6), vk.view(i, 109); deep = vk.S('VkPipelineDepthStencilStateCreateInfo', depthTestEnable=1, depthWriteEnable=1, depthCompareOp=1)
+    made = lambda z, color, on: b.pipeline(FULL, HEAD + 'layout(location=0) out vec4 o;void main(){gl_FragDepth=%s;o=%s;}' % (z, color), W, H, (109,), depth=129, stencil=129, deep=deep, coverage=dict(alphaToCoverageEnable=on))
+    vk.begin(); b.barrier((ds, 6, 0, 1), (i, 1, 0, 1)); b.begin_rendering(W, H, [b.attachment(cv, 1)], depth=b.attachment(v, 1, 0, (bits(1.0), 0, 0, 0)), stencil=b.attachment(v, 1)); alpha = lambda x: x / 31.0
+    for p in (made('0.25', 'vec4(2.0,0,0,floor(gl_FragCoord.x)/31.0)', 1), made('0.75', 'vec4(3.0,0,0,1)', 0)): vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdDraw(vk.cmd, 3, 1, 0, 0)
+    vk.vkCmdEndRendering(vk.cmd); b.barrier(); b.out(i, W, H, 16, what='from one half on', check=lambda raw: None if [x for x in words(raw, 'f')[::4]] == [2.0 if alpha(x) >= 0.5 else 3.0 for y in range(H) for x in range(W)] else 'row %s' % (words(raw, 'f')[:4 * W:4],)); b.run()
+
+
+@test
+def far_powers(b):
+    """ldexp with exponents far beyond what a float has: zero below, the exact number where there is one."""
+    r = random.Random(12); cases = [(x, e) for x in (1.0, -1.5, 1.7e38, -3.1e38, 2.0 ** -126, 3.3e-20) for e in (0, 1, -1, 23, -126, -127, -149, -200, -252, -253, -254, -260, -275, -300, -400, -9999, -2 ** 31, 2 ** 31 - 1, 127, 252)] + [(r.uniform(1, 2) * 2.0 ** r.randint(-126, 126) * r.choice((1, -1)), r.randint(-400, 254)) for _ in range(300)]
+    n = len(cases); xs = b.room(struct.pack('<%df' % n, *(x for x, _ in cases))); es = b.room(pack([e for _, e in cases], 'i')); out = b.room(4 * n); vk = b.vk; vk.begin()
+    b.compute(HEAD + 'layout(local_size_x=1) in;layout(std430,binding=0) buffer X{float x[];};layout(std430,binding=1) buffer E{int e[];};layout(std430,binding=2) buffer O{float o[];};void main(){uint n=gl_GlobalInvocationID.x;o[n]=ldexp(x[n],e[n]);}', [(0, 7, (xs, 4 * n)), (1, 7, (es, 4 * n)), (2, 7, (out, 4 * n))], (n, 1, 1))
+    def look(raw):
+        bad = []
+        for (x, e), got in zip(cases, words(raw, 'f')):
+            x = struct.unpack('<f', struct.pack('<f', x))[0]; exact = x * 2.0 ** max(e, -900) if e < 800 else math.inf
+            if abs(exact) >= 2.0 ** 128 or got == exact or (abs(exact) < 2.0 ** -126 and (got == 0 or abs(got - exact) <= 2.0 ** -149)): continue
+            bad.append('ldexp(%g, %d) is %g' % (x, e, got))
+        return '%d wrong: %s' % (len(bad), bad[:3]) if bad else None
+    b.expect('every result', out, 4 * n, look); b.run()
+
+
+@test
+def notes_for_tools(b):
+    """A shader with a print in it, which means nothing to the driver, and does its work; and one with everything a debugger
+    wants to know, most of it in front of its functions and between them."""
+    vk = b.vk; vk.begin(); out = b.room(16); b.compute(HEAD + '#extension GL_EXT_debug_printf : require\nlayout(local_size_x=1) in;layout(std430,binding=0) buffer O{uint o[];};void main(){uint n=gl_GlobalInvocationID.x;debugPrintfEXT("at %u of %f",n,float(n)*0.5);o[n]=n*3u+1u;}', [(0, 7, (out, 16))], (4, 1, 1)); b.expect('what it stores', out, 16, same([1, 4, 7, 10]))
+    out = b.room(16); b.compute(HEAD + NOTES + 'layout(local_size_x=1) in;layout(std430,binding=0) buffer O{uint o[];};uint f(uint n){uint s=0u;for(uint k=0u;k<n;k++)s+=k;return s;}void main(){uint n=gl_GlobalInvocationID.x;o[n]=f(n+2u);}', [(0, 7, (out, 16))], (4, 1, 1)); b.expect('with a function', out, 16, same([1, 3, 6, 10])); b.run()
+
+
+@test
+def what_is_said_of_memory(b):
+    """The memory of a small buffer is whole pieces of sixteen bytes; what cannot be drawn into is no input of a pass."""
+    vk = b.vk
+    for size in (1, 4, 16, 17, 100):
+        h = vk.make('vkCreateBuffer', vk.S('VkBufferCreateInfo', size=size, usage=0x30)); at = vk.room(24); vk.vkGetBufferMemoryRequirements(vk.device, h, At(at)); b.said('a buffer of %d' % size, at, 24, lambda raw, size=size: None if struct.unpack('<Q', raw[:8])[0] == (size + 15) & ~15 else 'needs %d' % struct.unpack('<Q', raw[:8]))
+    for fmt, good in ((37, 1), (129, 1), (98, 1), (71, 0), (91, 0), (92, 0), (131, 0), (38, 0)): b.answer('format %d as an input' % fmt, 'vkGetPhysicalDeviceImageFormatProperties', vk.physical, fmt, 1, 0, 0x80, 0, At(vk.room(32)), want=0 if good else -11)
+
+
+@test
+def loops_without_registers(b):
+    """Loops over more values than there are registers, counters too, in a vertex shader with six vertices and in pixels at the
+    edge of a triangle; and all sixteen locations handed on."""
+    vk = b.vk; W, H = 32, 32; points = 'vec4((vec2[6](vec2(-1,-1),vec2(-1,1),vec2(1,1),vec2(-1,-1),vec2(1,-1),vec2(1,1)))[gl_VertexIndex],0,1)'; whole = lambda x: (x + 2 ** 31) % 2 ** 32 - 2 ** 31
+    def total(n, more):
+        x = 0
+        for k in range(n): x = whole(x * 3 + k + more)
+        return x
+    loop = lambda n, more: 'ivec4 t[%d];for(int i=0;i<%d;i++)t[i]=ivec4(i+%s);ivec4 s=ivec4(0);for(int i=0;i<%d;i++)s=s*3+t[i];' % (n, n, more, n)
+    for name, vs, fs, want in (('sixteen locations', 'layout(location=0) flat out ivec4 d[16];void main(){gl_Position=%s;for(int i=0;i<16;i++)d[i]=ivec4(i)*ivec4(1,2,3,4);}' % points, 'layout(location=0) flat in ivec4 d[16];layout(location=0) out uint o;void main(){uint n=0u;for(int i=0;i<16;i++)if(d[i]==ivec4(i)*ivec4(1,2,3,4))n+=1u<<i;o=n;}', lambda x, y: 0xFFFF),
+                               ('in the vertex shader', 'layout(location=0) flat out ivec4 d;void main(){gl_Position=%s;%sd=s;}' % (points, loop(17, '7')), 'layout(location=0) flat in ivec4 d;layout(location=0) out uint o;void main(){o=uint(d.x+d.w);}', lambda x, y: 2 * total(17, 7)),
+                               ('in pixels at an edge', 'void main(){gl_Position=vec4(gl_VertexIndex==1?0.9:-0.9,gl_VertexIndex==2?0.8:-0.9,0,1);}', 'layout(location=0) out uint o;void main(){int more=int(gl_FragCoord.x);%so=uint(s.x+s.w);}' % loop(17, 'more'), None)):
+        i, _ = vk.image(98, W, H, 0x13); p = b.pipeline(HEAD + vs, HEAD + fs, W, H); vk.begin(); b.barrier((i, 1, 0, 1)); b.begin_rendering(W, H, [b.attachment(vk.view(i, 98), 1)]); vk.vkCmdBindPipeline(vk.cmd, 0, p); vk.vkCmdDraw(vk.cmd, 6 if want else 3, 1, 0, 0); vk.vkCmdEndRendering(vk.cmd); b.barrier()
+        def edge(raw):
+            w = words(raw); inside = [k for k in range(W * H) if w[k]]; wrong = [k for k in inside if w[k] != 2 * total(17, k % W) & 0xFFFFFFFF]
+            return '%d of %d pixels are wrong' % (len(wrong), len(inside)) if wrong or not 300 < len(inside) < 500 else None
+        b.out(i, W, H, 4, what=name, check=same([want(x, y) for y in range(H) for x in range(W)]) if want else edge); b.run()
 
 
 @test

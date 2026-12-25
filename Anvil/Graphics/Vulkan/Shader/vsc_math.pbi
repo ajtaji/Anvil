@@ -176,10 +176,13 @@ Procedure.i vscUnitOther(x.i)                    ; sqrt(1-x*x)
   Protected one.i=vscC(#VSC_ONE)
   ProcedureReturn vscSqrt(vsc2(#VSC_FMAX,vscFMul(vscFSub(one,x),vscFAdd(one,x)),vscC(0)))
 EndProcedure
-; m*2^e for a whole e, in two steps so that neither factor leaves the range.
+; m*2^e for a whole e, in steps so that no factor leaves the range: two, and a
+; third for what is left below -252, where only the largest numbers are not zero.
 Procedure.i vscLdexp(x.i,e.i)
   Protected half.i,bias.i=vscC(127),s.i=vscC(23)
-  e=vsc2(#VSC_IMIN,vsc2(#VSC_IMAX,e,vscC(-252)),vscC(254))
+  e=vsc2(#VSC_IMIN,vsc2(#VSC_IMAX,e,vscC(-378)),vscC(254))
+  half=vsc2(#VSC_IMIN,vsc2(#VSC_IADD,e,vscC(252)),vscC(0)) : e=vsc2(#VSC_IMAX,e,vscC(-252))
+  x=vscFMul(x,vsc2(#VSC_SHL,vsc2(#VSC_IADD,half,bias),s))
   half=vsc2(#VSC_ASR,e,vscC(1)) : e=vsc2(#VSC_ISUB,e,half)
   x=vscFMul(x,vsc2(#VSC_SHL,vsc2(#VSC_IADD,half,bias),s))
   ProcedureReturn vscFMul(x,vsc2(#VSC_SHL,vsc2(#VSC_IADD,e,bias),s))

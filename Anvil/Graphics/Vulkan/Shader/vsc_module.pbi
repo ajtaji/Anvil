@@ -36,7 +36,7 @@ EndStructure
 Global vscCode.i,vscWords.i,vscBound.i,vscVersion.i
 Global vscIds.i,vscDecs.i,vscDecCount.i,vscDecMax.i
 Global vscRes.i,vscResCount.i
-Global vscStage.i,vscEntryPos.i,vscEntryId.i,vscGlsl.i
+Global vscStage.i,vscEntryPos.i,vscEntryId.i
 Global vscSharedBytes.i,vscBarriers.i,vscSubgroups.i                  ; its size; whether invocations wait for each other
 Global Dim vscLocal.i[3]
 Global vscLocalSizeId.i         ; the id WorkgroupSize is attached to, 0 when none
@@ -240,6 +240,14 @@ Procedure.i vscSameText(at.i,*name)
   Wend
   ProcedureReturn 0
 EndProcedure
+Procedure.i vscStartsWith(at.i,*name)
+  Protected n.i
+  While PeekA(*name+n)<>0
+    If PeekA(vscCode+at*4+n)<>PeekA(*name+n) : ProcedureReturn 0 : EndIf
+    n=n+1
+  Wend
+  ProcedureReturn 1
+EndProcedure
 Procedure.i vscTextWords(at.i)
   Protected n.i
   While at+n<vscWords
@@ -254,7 +262,7 @@ Procedure.i vscReadModule(*code,bytes.i,stage.i,*entry)
   Protected at.i,op.i,words.i,k.i,n.i,inside.i,*d.VscId,*g.VscDec,id.i
   vscTop=vscArena : vscErr=0 : vscErrText=0 : vscErrId=0 : vscErrOp=0
   If vscArena=0 : vscErr=#VSC_ERR_INTERNAL : vscErrText="the shader compiler has no working memory" : ProcedureReturn 0 : EndIf
-  vscCode=*code : vscWords=bytes/4 : vscStage=stage : vscEntryPos=0 : vscEntryId=0 : vscGlsl=0
+  vscCode=*code : vscWords=bytes/4 : vscStage=stage : vscEntryPos=0 : vscEntryId=0
   vscSharedBytes=0 : vscBarriers=0 : vscSubgroups=0 : vscLocal[0]=1 : vscLocal[1]=1 : vscLocal[2]=1 : vscLocalSizeId=0
   vscBySample=0 : vscInputs=0 : vscEarlyTests=0 : vscDepthMode=0 : vscOriginLower=0 : vscPixelInteger=0
   If bytes<20 Or (bytes&3)<>0 Or vscW(0)<>$07230203 : ProcedureReturn vscFail(#VSC_ERR_MODULE,0,"the code is no SPIR-V module of this machine's byte order") : EndIf
@@ -271,10 +279,14 @@ Procedure.i vscReadModule(*code,bytes.i,stage.i,*entry)
     If words=0 Or at+words>vscWords : ProcedureReturn vscFail(#VSC_ERR_MODULE,op,"an instruction of the module reaches past its end") : EndIf
     If inside=0
       Select op
-        Case 0,2,3,4,5,6,7,8,10,14,317,330               ; names, sources, lines, extensions, memory model
+        Case 0,2,3,4,5,6,7,8,10,14,317,330,5632,5633     ; names, sources, lines, extensions, memory model, names of meanings
         Case 11                                          ; extended instructions
           *d=vscId(vscW(at+1)) : *d\kind=#VSC_ID_EXT : *d\pos=at
-          If vscSameText(at+2,"GLSL.std.450") : vscGlsl=vscW(at+1) : EndIf
+          If vscSameText(at+2,"GLSL.std.450") : *d\a=1 : EndIf
+          If vscStartsWith(at+2,"NonSemantic.") : *d\a=2 : EndIf
+        Case 12                                          ; one of them, which only notes for tools may be here
+          *d=vscId(vscW(at+3)) : If vscErr<>0 : ProcedureReturn 0 : EndIf
+          If *d\kind<>#VSC_ID_EXT Or *d\a<>2 : ProcedureReturn vscFail(#VSC_ERR_MODULE,vscW(at+3),"the module calls a function set outside its functions") : EndIf
         Case 17
           If vscCapability(vscW(at+1))=0 : ProcedureReturn vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+1),"the shader needs a capability this compiler does not have") : EndIf
         Case 15

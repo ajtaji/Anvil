@@ -865,7 +865,9 @@ EndProcedure
 
 Procedure vsvJumpBack(k.i)
   Protected at.i,who.i=#V3DQ_MSFIGN_NONE
-  If vscStage=#VSC_STAGE_FRAGMENT : who=#V3DQ_MSFIGN_Q : EndIf          ; nobody waits for squares without a pixel
+  ; Nobody waits for squares without a pixel, nor for lanes without a vertex: what those
+  ; keep in memory never gets there, and a counter that comes back from it has no end.
+  If vscStage=#VSC_STAGE_FRAGMENT : who=#V3DQ_MSFIGN_Q : ElseIf vscStage=#VSC_STAGE_VERTEX : who=#V3DQ_MSFIGN_P : EndIf
   vsvPushWaiting(k) : at=V3dQpuCount()
   V3dQpuReset()
   V3dQpuBranchSet(#V3DQ_BR_ANYA,who,#V3DQ_BDEST_REL,1,#V3DQ_BDEST_REL,0,(vscL(vsvBlockIp,k)-(at+4))*8,0)

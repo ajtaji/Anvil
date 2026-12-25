@@ -622,6 +622,13 @@ Procedure.i AnvilVkBufferSize(buffer.i)
   ProcedureReturn avkBufSize[s]
 EndProcedure
 
+; What it is said to need of an allocation. A shader reads and writes up to sixteen
+; bytes at once and only asks whether the first is inside, so the last sixteen are the
+; buffer's as a whole.
+Procedure.i avkBufferMemoryBytes(s.i)
+  ProcedureReturn (avkBufSize[s] + 15) & ~15
+EndProcedure
+
 ; A buffer's alignment is the page granularity the backend reports, the
 ; same rule an image follows: the GPU reaches both through one page
 ; table, so both are placed on a page.
@@ -663,7 +670,7 @@ Procedure.i AnvilVkBufferBindMemory(device.i, buffer.i, memory.i, memoryOffset.i
   If memoryOffset < 0 Or memoryOffset > avkMemSize[m]
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkBindBufferMemory was given a memoryOffset outside the allocation (Anvil code -20001, offset out of range); the offset must be inside the VkDeviceMemory it names.")
   EndIf
-  If (avkMemSize[m] - memoryOffset) < avkBufSize[s]
+  If (((avkMemSize[m] + 15) & ~15) - memoryOffset) < avkBufferMemoryBytes(s)
     ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "vkBindBufferMemory was asked to place a buffer past the end of its allocation (Anvil code -20001, allocation too small); VkMemoryRequirements.size bytes must fit between memoryOffset and the end of the VkDeviceMemory.")
   EndIf
   If (avkResourceMemoryTypeBits(0) & (1<<avkMemType[m]))=0 : ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS,"The allocation has an incompatible buffer memory type.") : EndIf

@@ -507,11 +507,12 @@ Procedure.i avkGeneralPipelineCreate(device.i, *ci.VkGraphicsPipelineCreateInfo,
   If pass
     *sub = avkPassSubAt(pass, avkU32(@*ci\subpass)) : *g\colors = *sub\colors
     For k = 0 To *g\colors - 1 : If *sub\color[k] >= 0 : *a = avkPassAttachmentAt(pass, *sub\color[k]) : *g\format[k] = *a\format : EndIf : Next
-    If *sub\depth >= 0 : *a = avkPassAttachmentAt(pass, *sub\depth) : *g\depthFormat = *a\format : EndIf
+    If *sub\depth >= 0 : *a = avkPassAttachmentAt(pass, *sub\depth) : *g\depthFormat = *a\format : *g\parts = avkImageAspect(*a\format) >> 1 : EndIf
   ElseIf *dr
     *g\colors = *dr\colorAttachmentCount : If *g\colors > #ANVIL_VK_MAX_COLOR_TARGETS : avkGpDrop(s) : ProcedureReturn #ANVIL_VK_ERR_ARGS : EndIf
     For k = 0 To *g\colors - 1 : *g\format[k] = PeekL(*dr\pColorAttachmentFormats + k * 4) : Next
     *g\depthFormat = *dr\depthAttachmentFormat : If *g\depthFormat = 0 : *g\depthFormat = *dr\stencilAttachmentFormat : EndIf
+    *g\parts = Bool(*dr\depthAttachmentFormat) | (Bool(*dr\stencilAttachmentFormat) << 1)
   EndIf
   If *g\fixed\discard = 0
     If *ms
@@ -783,6 +784,9 @@ Procedure.i avkSnapshot(c.i)
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_DEPTH_BIAS) = 0 : avkCopyRecordedData(@*s\bias[0], @*g\bias[0], 12) : EndIf
   If avkIsDynamic(*g, #VK_DYNAMIC_STATE_BLEND_CONSTANTS) = 0 : avkCopyRecordedData(@*s\constants[0], @*g\constants[0], 16) : EndIf
   avkFixedState(@*s\fixed, @*g\fixed, *g\dynamic)
+  ; A test of a part the pass does not have always passes, and changes nothing.
+  If (*g\parts & 1) = 0 : *s\fixed\depthTest = 0 : *s\fixed\depthWrite = 0 : *s\fixed\biasOn = 0 : EndIf
+  If (*g\parts & 2) = 0 : *s\fixed\stencilTest = 0 : EndIf
   For k = 0 To 1
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK) = 0 : *s\stencil[k * 3] = *g\stencil[k]\compareMask : EndIf
     If avkIsDynamic(*g, #VK_DYNAMIC_STATE_STENCIL_WRITE_MASK) = 0 : *s\stencil[k * 3 + 1] = *g\stencil[k]\writeMask : EndIf

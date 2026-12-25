@@ -413,6 +413,7 @@ Procedure.i avkFlightPass(d.i, op.i, *more)
       Case #ANVIL_VK_OP_BEGIN_QUERY
         If idle = 0 : rc = avkBeginCounter(o, d, place) : at = avkQuerySlot(avkQueryOp[o]\pool, d) : counting = avkQueryCounterAddress(at, avkQueryOp[o]\first + place) : avkBackendPassCounter(counting) : EndIf
       Case #ANVIL_VK_OP_END_QUERY : If idle = 0 : counting = 0 : avkBackendPassCounter(0) : avkQueryOp[o]\count = place + 1 : EndIf
+      Case #ANVIL_VK_OP_TIMESTAMP : If idle = 0 : avkQueryOp[o]\count = place + 1 : EndIf
     EndSelect
     o = avkOpNext[o]
   Wend

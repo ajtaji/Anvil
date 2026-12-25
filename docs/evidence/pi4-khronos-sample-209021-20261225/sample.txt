@@ -1,0 +1,136 @@
+Every 8th case of core Vulkan in the Khronos conformance tests, on the Raspberry Pi 4: 209021 cases, with the driver of build 594.
+
+group                    cases    pass  not supported  failed
+api                      33439    7224          26205       5
+binding_model            18787    2567          16219       1
+clipping                    38       8             30       0
+compute                   8444      75           8369       0
+descriptor_indexing         15       0             15       0
+draw                      3684     326           3358       0
+dynamic_state               84      12             72       0
+fragment_operations         19      10              9       0
+glsl                      3550    2107           1442       1
+image                    13205    1611          11594       0
+info                         3       3              0       0
+memory                     795     581            213       1
+memory_model              2285     227           2058       0
+multiview                  105      85             15       5
+pipeline                 58194   11981          46208       5
+query_pool                2410      49           2361       0
+rasterization             1878      22           1856       0
+renderpasses             10211    2452           7757       2
+robustness               12308     161          12137      10
+spirv_assembly            8787     575           8211       1
+ssbo                      1528    1069            459       0
+subgroups                 6077       3           6074       0
+synchronization           8109     597           7512       0
+synchronization2         10202     927           9275       0
+texture                   3209    1077           2131       1
+ubo                       1655     844            811       0
+all                     209021   34593         174391      32
+
+Remarks of the quality of the driver, and no failures (it does not call the allocation functions a program may hand it):
+dEQP-VK.api.object_management.alloc_callback_fail.command_pool_transient
+dEQP-VK.api.object_management.alloc_callback_fail.device_memory_small
+dEQP-VK.api.object_management.alloc_callback_fail.image_3d
+dEQP-VK.api.object_management.alloc_callback_fail.instance
+dEQP-VK.api.object_management.alloc_callback_fail.query_pool
+
+What failed, and what the same case says with the corrected driver:
+
+dEQP-VK.api.info.unsupported_image_usage.optimal.input_attachment_b8g8r8a8_snorm
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.api.info.unsupported_image_usage.optimal.input_attachment_bc1_rgba_srgb_block
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.api.info.unsupported_image_usage.optimal.input_attachment_etc2_r8g8b8_srgb_block
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.api.info.unsupported_image_usage.optimal.input_attachment_r16_snorm
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.api.info.unsupported_image_usage.optimal.input_attachment_r16g16b16a16_unorm
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.pipeline.monolithic.stencil.no_stencil_att.dynamic_rendering.static_enable.x8_d24_unorm_pack32
+  before: Fail, Unexpected color in result buffer; check log for details
+  after:  Pass, Pass
+dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.suballocation.multisample_resolve.r16g16b16a16_sfloat.samples_4_resolve_level_4
+  before: Crash, exit 86 the board is silent since vkCreateFence, vkQueueSubmit, vkWaitForFences
+  after:  Pass, Pass
+dEQP-VK.renderpasses.renderpass1.suballocation.low_resolution_z.fuzz.12
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.glsl.builtin.precision.ldexp.highp.vec4
+  before: Fail, 732 test failed. Check log for the details
+  after:  Pass, Pass
+dEQP-VK.texture.explicit_lod.2d.sizes.31x55_nearest_nearest_mipmap_nearest_clamp
+  before: Crash, exit 86 the board is silent since vkMapMemory, vkBindBufferMemory, vkAllocateCommandBuffers, vkBeginCommandBuffer, vkCmdCopyImageToBuffer, vkCmdPipeli
+  after:  Pass, Success
+dEQP-VK.memory.mapping.suballocation.random.3
+  before: Crash, exit 86 the board is silent since vkFreeMemory, vkAllocateMemory, vkFreeMemory, vkAllocateMemory, vkFreeMemory, vkAllocateMemory, vkFreeMemory, vkAllo
+  after:  Pass, Pass
+dEQP-VK.robustness.buffer_access.compute.vec4_copy.r32_sfloat.oob_storage_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.compute.vec4_copy.r32_sfloat.oob_uniform_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.compute.vec4_copy.r32_uint.oob_storage_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.compute.vec4_copy.r32_uint.oob_uniform_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.fragment.vec4_copy.r32_sint.oob_storage_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.fragment.vec4_copy.r32_sint.oob_uniform_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.vertex.vec4_copy.r32_sfloat.oob_storage_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.vertex.vec4_copy.r32_sfloat.oob_uniform_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.vertex.vec4_copy.r32_uint.oob_storage_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.robustness.buffer_access.vertex.vec4_copy.r32_uint.oob_uniform_read.range_4_bytes
+  before: Fail, Invalid value(s) found
+  after:  Pass, All values OK
+dEQP-VK.multiview.dynamic_rendering.non_precise_queries_and_timestamps.get_query_pool_results.5_10_5_10
+  before: Crash, exit 86 the board is silent since vkGetQueryPoolResults
+  after:  Pass, Pass | a structure of type 1000451000 is left out | a structure of type 1000451000 is left out
+dEQP-VK.multiview.dynamic_rendering.non_precise_queries_with_availability_and_timestamps.get_query_pool_results.5_10_5_10
+  before: Crash, exit 86 the board is silent since vkGetQueryPoolResults
+  after:  Pass, Pass
+dEQP-VK.multiview.dynamic_rendering.queries_and_timestamps.get_query_pool_results.5_10_5_10
+  before: Crash, exit 86 the board is silent since vkGetQueryPoolResults
+  after:  Pass, Pass
+dEQP-VK.multiview.input_attachments.no_queries.8
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.multiview.renderpass2.input_attachments.no_queries.1_2_4_8
+  before: Fail, Fail
+  after:  Pass, Pass
+dEQP-VK.binding_model.buffer_device_address.op_access_chain.fragment_store
+  before: Fail, vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:37 | the driver
+  after:  Pass, Pass
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.restart_mix.restart_mix_extra_draw
+  before: DeviceLost, vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:338 | the driver says -4: The chip did not finish sorting a rend
+  after:  Pass, Pass
+dEQP-VK.pipeline.monolithic.max_varyings.test_vertex_io_between_vertex_fragment
+  before: DeviceLost, vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:338
+  after:  Pass, OK
+dEQP-VK.pipeline.monolithic.render_to_image.core.2d_array.huge.width_height_layers.r8g8b8a8_unorm_d16_unorm
+  before: DeviceLost, vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:338 | the driver says -2: The image exceeds the device's memory 
+  after:  Pass, Pass | the driver says -2: The image exceeds the device's memory heap. | the driver says -2: The image exceeds
+dEQP-VK.pipeline.monolithic.render_to_image.core.cube_array.huge.width_height.r8g8b8a8_unorm_d24_unorm_s8_uint
+  before: DeviceLost, vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:338 | the driver says -2: The image exceeds the device's memory 
+  after:  Pass, Pass | the driver says -2: The image exceeds the device's memory heap.
+dEQP-VK.spirv_assembly.instruction.compute.non_semantic_info.many_parameters
+  before: DeviceLost, vk.deviceWaitIdle(device): VK_ERROR_DEVICE_LOST at vkImageUtil.cpp:5006 | the driver says -4: a GPU submission has uncertain completion; its resources
+  after:  Pass, Output match with expected

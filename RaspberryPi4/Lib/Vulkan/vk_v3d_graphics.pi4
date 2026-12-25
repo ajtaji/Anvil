@@ -353,6 +353,12 @@ Procedure.i avkV3dDepthOffset(*g.AnvilVkGraphics, *s.AnvilVkDrawState)
 EndProcedure
 
 Global avkV3dLastCfg.i, avkV3dTopology.i, avkV3dRestart.i
+; The chip stops for good after a long row of draws that make no primitive (too few
+; corners, nothing but restarts, no area) when a primitive came before them and no state
+; in between: 200 were fine, 256 were not. Any state clears that, so the clip window is
+; named again in time.
+#AVK_V3D_DRAWS_A_STATE = 128
+Global avkV3dClipX.i, avkV3dClipY.i, avkV3dClipW.i, avkV3dClipH.i, avkV3dStateDraws.i
 ; Culling, depth and stencil tests.
 Procedure.i avkV3dCfg(*g.AnvilVkGraphics, *f.AnvilVkFixed)
   Define cfg.i, compare.i = #VK_COMPARE_OP_ALWAYS, depth.i = Bool(*g\depthFormat), cull.i = *f\cull
@@ -432,7 +438,8 @@ Procedure.i avkBackendPassState(*g.AnvilVkGraphics, *s.AnvilVkDrawState, *m.Anvi
   nothing = Bool(*s\fixed\discard Or w <= x Or h <= y Or (*g\samples = 1 And (*g\sampleMask & 1) = 0))
   avkV3dSkip = Bool(nothing And (*g\info[0]\stores | *g\info[1]\stores) = 0) : If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
   If nothing : x = avkV3dPass\x : y = avkV3dPass\y : w = x + 1 : h = y + 1 : EndIf
-  V3dClClipWindow(x, y, w - x, h - y)
+  avkV3dClipX = x : avkV3dClipY = y : avkV3dClipW = w - x : avkV3dClipH = h - y : avkV3dStateDraws = 0
+  V3dClClipWindow(avkV3dClipX, avkV3dClipY, avkV3dClipW, avkV3dClipH)
   If nothing = 0 : avkV3dViewport(@*s\viewport[0], *g\flatDepth) : Else : avkV3dViewport(@avkV3dWhole, 0) : EndIf      ; without rasterization there may be none
   n = avkV3dCfg(*g, @*s\fixed) : If nothing : n = n & ~3 : Else : n = n | avkV3dEarly(*g, @*s\fixed) : EndIf
   If avkV3dLastG <> *g Or avkV3dLastCfg <> n : avkV3dPipelineState(*g, n) : avkV3dLastG = *g : avkV3dLastCfg = n : EndIf
@@ -462,6 +469,8 @@ EndProcedure
 Procedure.i avkBackendPassVertices(*g.AnvilVkGraphics, *d.AnvilVkBackendVertices)
   Define mode.i = avkV3dTopology, type.i = 1 + *d\indexType
   If avkV3dSkip : ProcedureReturn #VK_SUCCESS : EndIf
+  If avkV3dStateDraws = #AVK_V3D_DRAWS_A_STATE : V3dClClipWindow(avkV3dClipX, avkV3dClipY, avkV3dClipW, avkV3dClipH) : avkV3dStateDraws = 0 : EndIf
+  avkV3dStateDraws = avkV3dStateDraws + 1
   If mode >= #VK_PRIMITIVE_TOPOLOGY_LINE_STRIP : mode = mode + 1 : EndIf         ; the chip has line loops before line strips
   If *d\firstInstance Or (*d\indexBase And *d\vertexOffset) : V3dClBaseVertexBaseInstance(*d\vertexOffset, *d\firstInstance) : EndIf
   If *d\indexBase

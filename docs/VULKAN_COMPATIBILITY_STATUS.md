@@ -12,10 +12,11 @@ described as a conformant Vulkan implementation.
 Since 2026-12-24 the Pi 4 answers to every function of Vulkan 1.1, 1.2 and 1.3
 and has every feature the 1.3 specification requires of a device, so it reports
 version 1.3. Anvil's own checks cover all of it. The Khronos conformance tests run
-on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 50,672
-cases from every group of core Vulkan, 7,526 pass, 43,145 are about optional features
-and extensions the device does not have, one is a remark and none fails
-([evidence](evidence/pi4-khronos-sample-50672-20261224/)). The group about objects and
+on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 209,021
+cases, one in eight of core Vulkan, 34,625 pass, 174,391 are about optional features
+and extensions the device does not have, five are remarks and none fails; 32 of those
+that pass needed corrections of the driver first
+([evidence](evidence/pi4-khronos-sample-209021-20261225/)). The group about objects and
 their lifetime has run whole: its 457 cases pass.
 The whole suite has not run, so this is not a conformant implementation.
 

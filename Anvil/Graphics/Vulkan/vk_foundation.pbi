@@ -1101,7 +1101,7 @@ Structure AnvilVkGraphics Align #PB_Structure_AlignC
   bias.l[3] : lineWidth.l
   samples.l : sampleMask.l : alphaCover.l : dynamic.l
   flatDepth.l : fill.l                 ; the fragment shader maps the depth into the viewport's range; triangles as 1 lines, 2 points
-  depthFormat.l
+  depthFormat.l : parts.l              ; what the pass has of it: bit 0 the depth, bit 1 the stencil
   stencil.VkStencilOpState[2]          ; the masks and references; the rest is in fixed
   fixed.AnvilVkFixed
   colors.l : outputs.l : format.l[4]

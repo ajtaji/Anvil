@@ -1,0 +1,8 @@
+  Vulkan11Features: multiview, shaderDrawParameters
+  Vulkan12Features: samplerMirrorClampToEdge, drawIndirectCount, scalarBlockLayout, imagelessFramebuffer, uniformBufferStandardLayout, shaderSubgroupExtendedTypes, separateDepthStencilLayouts, hostQueryReset, timelineSemaphore, bufferDeviceAddress, vulkanMemoryModel, vulkanMemoryModelDeviceScope, subgroupBroadcastDynamicId
+  Vulkan13Features: robustImageAccess, inlineUniformBlock, pipelineCreationCacheControl, privateData, shaderDemoteToHelperInvocation, shaderTerminateInvocation, subgroupSizeControl, computeFullSubgroups, synchronization2, shaderZeroInitializeWorkgroupMemory, dynamicRendering, shaderIntegerDotProduct, maintenance4
+  between texels: 256 different values, at most 0.00366 (1/273) from the exact one
+  between levels: 256 different values, at most 0.00366 (1/273) from the exact one
+  thirty layers: 5050 us from the front, 108432 us from the back
+  57 tests, 399 answers
+PASS newer

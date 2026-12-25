@@ -940,7 +940,9 @@ Procedure vscBody()
       Case 1                                                ; undefined value
         *d=vscId(vscW(at+2)) : *d\pos=at : *d\typ=vscW(at+1) : vscMakeConst(vscW(at+2))
       Case 12
-        If vscW(at+3)<>vscGlsl Or vscGlsl=0 : vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+3),"the shader calls a function set this compiler does not have") : ProcedureReturn : EndIf
+        *d=vscId(vscW(at+3)) : If vscErr<>0 : ProcedureReturn : EndIf
+        If *d\kind=#VSC_ID_EXT And *d\a=2 : at=at+words : Continue : EndIf                 ; notes for tools, nothing reads what they give
+        If *d\kind<>#VSC_ID_EXT Or *d\a<>1 : vscFail(#VSC_ERR_UNSUPPORTED,vscW(at+3),"the shader calls a function set this compiler does not have") : ProcedureReturn : EndIf
         *t=vscTypeOf(vscW(at+1)) : vscSetValue(vscW(at+2),vscW(at+1),vscGlslCall(vscW(at+4),at+5,words-5,vscW(at+1)),*t\a)
       Case 224                                              ; a subgroup runs together anyway
         If vscConstWord(vscW(at+1))=3 : vscEmit(#VSC_MEMWAIT,0,0,0,0,0,0,0) : Else : vscBarriers=1 : vscEmit(#VSC_BARRIER,0,0,0,0,vscConstWord(vscW(at+1)),0,0) : EndIf

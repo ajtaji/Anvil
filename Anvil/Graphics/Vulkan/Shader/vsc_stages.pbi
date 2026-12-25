@@ -173,7 +173,11 @@ Procedure vscFragmentEnd()
     If vscKey\samples=4 : v=vsc2(#VSC_AND,v,vscC(15)) : Else : v=vsc1(#VSC_INEG,vsc2(#VSC_AND,v,vscC(1))) : EndIf
     vscEmit(#VSC_COVER,1,v,0,0,0,0,0)
   EndIf
-  If vscKey\alphaCover And vscKey\samples=4 And vscP(out+3) : vscEmit(#VSC_COVER,1,vsc1(#VSC_FTOC,vscP(out+3)),0,0,0,0,0) : EndIf
+  If vscKey\alphaCover And vscP(out+3)
+    ; With one sample the pixel is covered from an alpha of one half on.
+    If vscKey\samples=4 : vscEmit(#VSC_COVER,1,vsc1(#VSC_FTOC,vscP(out+3)),0,0,0,0,0)
+    Else : vscEmit(#VSC_KILL,1,vsc2(#VSC_FLT,vscP(out+3),vscC(#VSC_HALF)),0,0,0,0,0) : EndIf
+  EndIf
   If vscKey\alphaOne : vscPSet(out+3,vscC(#VSC_ONE)) : EndIf
   v=vscP(at+6) : If vscEarlyTests : v=0 : EndIf   ; the tests were before the shader, and took the depth the pixel has
   If v=0 And vscKey\flatDepth : v=vscDepthHere() : EndIf

@@ -38,6 +38,7 @@ Procedure.i avkGeneralImageLimits(format.i, type.i, tiling.i, usage.i, flags.i, 
   If (flags & #VK_IMAGE_CREATE_EXTENDED_USAGE_BIT) And (flags & #VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) And avkImageAspect(format) = #VK_IMAGE_ASPECT_COLOR_BIT : f = f | #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : EndIf
   If (usage & #VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) And (f & #VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
   If (usage & #VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) And (f & #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) = 0 : ProcedureReturn 0 : EndIf
+  If (usage & #VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) And (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) = 0 : ProcedureReturn 0 : EndIf      ; what a pass draws into it can read
   If tiling = #VK_IMAGE_TILING_LINEAR
     ; Plain rows: to copy, to draw into, to look at. The texture unit cannot read them.
     If #ANVIL_VK_GENERAL = 0 Or type <> #VK_IMAGE_TYPE_2D Or (flags & ~(#VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | #VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | #VK_IMAGE_CREATE_ALIAS_BIT)) Or (f & (#VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | #VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) = 0 : ProcedureReturn 0 : EndIf

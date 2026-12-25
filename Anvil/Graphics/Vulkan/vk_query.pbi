@@ -143,7 +143,9 @@ Procedure.i avkExecuteQuery(op.i,d.i)
   row=avkInternalBase(avkQueryMemory[s])+16* *q\first
   Select avkOpKind[op]
     Case #ANVIL_VK_OP_TIMESTAMP
-      PokeI(row,avkBackendTicksUs() & $FFFFFFFFFFFF) : PokeI(row+8,1)
+      ; One for each view of a pass, like the queries that count.
+      If *q\first+*q\count>avkQueryCount[s] : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+      For i=0 To *q\count-1 : PokeI(row+i*16,avkBackendTicksUs() & $FFFFFFFFFFFF) : PokeI(row+i*16+8,1) : Next
     Case #ANVIL_VK_OP_RESET_QUERIES
       For i=0 To *q\count-1 : PokeI(row+i*16,0) : PokeI(row+i*16+8,0) : Next
     Case #ANVIL_VK_OP_BEGIN_QUERY
