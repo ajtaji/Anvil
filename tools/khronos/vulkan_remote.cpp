@@ -146,15 +146,18 @@ static bool rasterizes(const VkGraphicsPipelineCreateInfo* s) {
 }
 
 // --- mapped memory ------------------------------------------------------------------------------------------------------------------
-struct Memory { uint64_t size = 0, slot = 0, from = 0, to = 0; int64_t base = 0; uint8_t *mine = nullptr, *known = nullptr; bool mapped = false, written = false; uint64_t seen = 0; };
+struct Memory { uint64_t size = 0, slot = 0, from = 0, to = 0; int64_t base = 0; uint8_t *mine = nullptr, *known = nullptr; bool mapped = false, written = false, hidden = false, shown = false; uint64_t seen = 0; };
 static uint64_t submissions = 0;                                            // Memory::seen: how many of them were over when its bytes were last fetched
 static std::map<uint64_t, Memory> memories;
-static std::unordered_map<uint64_t, bool> writable;                          // a buffer or image: may the device write it
+enum Use { READ, WRITTEN, HIDDEN };                                          // of a buffer or image: by the device, or in an order of its own
+static std::unordered_map<uint64_t, Use> uses;
 static int64_t sum(const uint8_t* p, size_t n) {
   uint64_t h = 0x1F3D5B79; for (size_t k = 0; k < n; k += 8) { uint64_t v; memcpy(&v, p + k, 8); h = (h ^ v) * 0x1000001B3ull + (uint64_t)((int64_t)h >> 47); } return (int64_t)h;
 }
 static uint64_t whole(uint64_t v) { return (v + 7) & ~7ull; }
 // What the program changed since the two sides agreed, exactly: a byte beside it may just have been written by the device.
+// A stretch costs 48 bytes and what is in it. A picture in which every fourth byte is as it was would be thirteen times its
+// size that way: such a page goes over whole, with a bit for each byte that says whether it was changed.
 static void push() {
   Writer& w = writer;
   for (auto& [handle, m] : memories) {
@@ -162,7 +165,16 @@ static void push() {
     for (uint64_t a = m.from; a < m.to;) {
       uint64_t end = std::min(m.to, a + (4096 - a % 4096));
       if (memcmp(m.mine + a, m.known + a, end - a)) {
+        uint64_t cost = 0, size = end - a; uint8_t bits[512] = {};
         for (uint64_t k = a; k < end;) {
+          if (m.mine[k] == m.known[k]) { k++; continue; }
+          uint64_t e = k; while (e < end && m.mine[e] != m.known[e]) { bits[(e - a) >> 3] |= 1 << ((e - a) & 7); e++; }
+          cost += 40 + whole(e - k); k = e;
+        }
+        if (cost > 40 + whole(size) + whole(whole(size) / 8)) {
+          uint64_t at = w.space(whole(size) + whole(size) / 8); memcpy(&w.block[at], m.mine + a, size); memcpy(&w.block[at + whole(size)], bits, whole(size) / 8);
+          memcpy(m.known + a, m.mine + a, size); w.records.insert(w.records.end(), {8, m.slot, (uint64_t)m.base + a, at, whole(size)});
+        } else for (uint64_t k = a; k < end;) {
           if (m.mine[k] == m.known[k]) { k++; continue; }
           uint64_t e = k + 1; while (e < end && m.mine[e] != m.known[e]) e++;
           uint64_t at = w.space(e - k); memcpy(&w.block[at], m.mine + k, e - k); memcpy(m.known + k, m.mine + k, e - k); w.records.insert(w.records.end(), {2, m.slot, (uint64_t)m.base + k, at, e - k}); k = e;
@@ -174,7 +186,8 @@ static void push() {
   }
 }
 static void pull(Memory& m, bool ifZero) { writer.records.insert(writer.records.end(), {4 | (uint64_t)ifZero << 24, m.slot, (uint64_t)m.base + m.from, whole(m.to) - m.from}); }
-static bool news(const Memory& m) { return strict || (m.written && m.seen < submissions); }
+static bool touched(const Memory& m) { return m.written && m.seen < submissions; }
+static bool news(const Memory& m) { return touched(m) || (strict && (m.shown || !m.hidden)); }
 static void pullAll(bool ifZero) { for (auto& [handle, m] : memories) if (m.mapped && news(m)) pull(m, ifZero); }
 static void over(uint64_t n) { for (auto& [handle, m] : memories) if (m.mapped) m.seen = std::max(m.seen, n); }
 static void page(uint64_t slot, int64_t at, const uint8_t* data, uint64_t n) {
@@ -192,7 +205,10 @@ static std::vector<uint8_t> flush() {
   for (size_t k = 0; k < w.filled.size(); k++) { uint64_t e[2] = {w.filled[k].at, w.filled[k].size * w.filled[k].count}; memcpy(&m[at + n + k * 16], e, 16); }
   memcpy(m.data(), h, 64); std::vector<uint8_t> back = board.ask(m); uint64_t head[8];
   if (back.size() < 64) quit("half an answer");
-  memcpy(head, back.data(), 64); if ((uint32_t)head[0] != MAGIC) quit("the board could not carry out a message");
+  memcpy(head, back.data(), 64); if ((uint32_t)head[0] != MAGIC) {
+    const char* const why[] = {"it does not say why", "a stretch to fetch lies outside its memory", "more changed than an answer holds", "a new stretch lies outside its memory", "a record nobody knows"}; char t[300];
+    snprintf(t, sizeof t, "the board could not carry out a message: %s (%#llx, %#llx, %#llx)", why[head[1] < 5 ? head[1] : 0], (unsigned long long)head[2], (unsigned long long)head[3], (unsigned long long)head[4]); quit(t);
+  }
   if (head[6]) {
     const char* who = "a call"; for (int k = 0; k < known; k++) if (functions[k] == head[6]) who = named(k);
     fprintf(stderr, "vulkan_remote: %s was taken for granted and gave %d: %s\n", who, (int)head[7], head[3] ? (const char*)&back[head[3]] : ""); fflush(stderr); _exit(87);
@@ -301,7 +317,7 @@ static void hand_vkFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCa
 static VkResult hand_vkMapMemory(VkDevice d, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void** data) {
   Lock l; Writer& w = writer; uint64_t slot = number(); Call c(F_vkMapMemory, false); c.handle((uint64_t)d); c.handle((uint64_t)memory); c.arg(offset); c.arg(size); c.plain(flags); c.arg(board.table + slot * 8);
   VkResult r = (VkResult)c.granted(); if (r != VK_SUCCESS) return r;
-  Memory& m = memories[(uint64_t)memory]; bool fresh = !m.mine, wrote = news(m); uint64_t n = (m.size + 8191) & ~4095ull, end = size == VK_WHOLE_SIZE ? m.size : std::min<uint64_t>(m.size, offset + size);
+  Memory& m = memories[(uint64_t)memory]; bool fresh = !m.mine, wrote = fresh ? touched(m) : news(m); uint64_t n = (m.size + 8191) & ~4095ull, end = size == VK_WHOLE_SIZE ? m.size : std::min<uint64_t>(m.size, offset + size);
   if (fresh) for (uint8_t** p : {&m.mine, &m.known}) { *p = (uint8_t*)mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (*p == MAP_FAILED) quit("no memory for a mapping"); }
   // Whole pages, so that a page's sum is the same wherever a mapping begins.
   m.slot = slot; m.base = -(int64_t)offset; m.mapped = true; m.from = offset & ~4095ull; m.to = std::min<uint64_t>(m.size, (end + 4095) & ~4095ull);
@@ -324,10 +340,17 @@ static void hand_vkGetImageMemoryRequirements(VkDevice d, VkImage i, VkMemoryReq
 
 // Only what was made to be written by the device has to be looked at after a wait.
 static VkResult hand_vkCreateBuffer(VkDevice d, const VkBufferCreateInfo* i, const VkAllocationCallbacks* c, VkBuffer* b) {
-  Lock l; VkResult r = make_vkCreateBuffer(d, i, c, b); if (r == VK_SUCCESS) made[(uint64_t)*b] = recipe(i); if (r == VK_SUCCESS) writable[(uint64_t)*b] = i->usage & ~(VkBufferUsageFlags)(VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT); return r;
+  Lock l; VkResult r = make_vkCreateBuffer(d, i, c, b); if (r == VK_SUCCESS) made[(uint64_t)*b] = recipe(i); if (r == VK_SUCCESS) uses[(uint64_t)*b] = i->usage & ~(VkBufferUsageFlags)(VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) ? WRITTEN : READ; return r;
 }
-static VkResult hand_vkCreateImage(VkDevice d, const VkImageCreateInfo* i, const VkAllocationCallbacks* c, VkImage* m) { Lock l; VkResult r = make_vkCreateImage(d, i, c, m); if (r == VK_SUCCESS) made[(uint64_t)*m] = recipe(i); if (r == VK_SUCCESS) writable[(uint64_t)*m] = true; return r; }
-static void bound(uint64_t what, VkDeviceMemory m) { auto k = memories.find((uint64_t)m); auto o = writable.find(what); if (k != memories.end() && (o == writable.end() || o->second)) k->second.written = true; }
+// Where the texels of an optimal image lie is the driver's affair: no program reads them out of its memory.
+static VkResult hand_vkCreateImage(VkDevice d, const VkImageCreateInfo* i, const VkAllocationCallbacks* c, VkImage* m) {
+  Lock l; VkResult r = make_vkCreateImage(d, i, c, m); if (r == VK_SUCCESS) { made[(uint64_t)*m] = recipe(i); uses[(uint64_t)*m] = i->tiling == VK_IMAGE_TILING_OPTIMAL ? HIDDEN : WRITTEN; } return r;
+}
+static void bound(uint64_t what, VkDeviceMemory m) {
+  auto k = memories.find((uint64_t)m); auto o = uses.find(what); Use u = o == uses.end() ? WRITTEN : o->second; if (k == memories.end()) return;
+  if (u == WRITTEN) k->second.written = true;
+  if (u == HIDDEN) k->second.hidden = true; else k->second.shown = true;
+}
 static VkResult hand_vkBindBufferMemory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { Lock l; bound((uint64_t)b, m); return make_vkBindBufferMemory(d, b, m, o); }
 static VkResult hand_vkBindImageMemory(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) { Lock l; bound((uint64_t)i, m); return make_vkBindImageMemory(d, i, m, o); }
 static VkResult hand_vkBindBufferMemory2(VkDevice d, uint32_t n, const VkBindBufferMemoryInfo* p) { Lock l; for (uint32_t k = 0; k < n; k++) bound((uint64_t)p[k].buffer, p[k].memory); return make_vkBindBufferMemory2(d, n, p); }

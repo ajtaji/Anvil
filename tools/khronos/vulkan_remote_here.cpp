@@ -34,6 +34,7 @@ static bool run() {
         rc = ((Any)r[1])(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], f[0], f[1], f[2], f[3]); gave[r[0] >> 32] = rc; if ((r[0] >> 24 & 1) && (uint32_t)rc && !head[6]) { head[6] = r[1]; head[7] = rc; } at += 16 + 8 * (m + q); break;
       }
       case 2: memcpy((void*)spot(1), room + r[3], r[4]); at += 40; break;
+      case 8: for (uint64_t k = 0; k < r[4]; k++) if (room[r[3] + r[4] + (k >> 3)] >> (k & 7) & 1) ((uint8_t*)spot(1))[k] = room[r[3] + k]; at += 40; break;
       case 3: known[spot(1) >> 12] = (int64_t)r[3]; at += 32; break;
       case 4: if (!(r[0] >> 24 & 1) || !(uint32_t)rc) for (uint64_t k = spot(1), e = k + r[3], begin = k - r[2]; k < e;) {
           uint64_t z = std::min(e, ((k >> 12) + 1) << 12); int64_t s = sum(k, z - k); auto old = known.find(k >> 12);

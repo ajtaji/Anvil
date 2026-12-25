@@ -87,6 +87,12 @@ Global vrAgain.i,vrCalls.i,vrMessages.i,vrLeave.i
 
 Procedure.i vrw(at.i) : ProcedureReturn PeekL(at) & $FFFFFFFF : EndProcedure
 Procedure vrPut(word.i,value.i) : PokeL(#VR_REPORT+word*4,value) : EndProcedure
+; What the program is at, and since when: the report is still there when the watchdog has started the board again.
+#VR_AT_LISTEN = 1                      ; the monitor sees to the network
+#VR_AT_WORK = 2                        ; the records of a message
+#VR_AT_CALL = 3                        ; in the driver; word 5 is the function
+#VR_AT_ANSWER = 4                      ; sending
+Procedure vrAt(what.i) : vrPut(9,what) : vrPut(10,Micros()) : EndProcedure
 Procedure vrCopy(dst.i,src.i,bytes.i)
   While bytes>=8 : PokeI(dst,PeekI(src)) : dst=dst+8 : src=src+8 : bytes=bytes-8 : Wend
   While bytes>0 : PokeA(dst,PeekA(src)) : dst=dst+1 : src=src+1 : bytes=bytes-1 : Wend
@@ -196,13 +202,29 @@ Procedure.i vrSum(at.i,bytes.i)
   ProcedureReturn h
 EndProcedure
 
+; Eight bytes at a time, those whose bit is set: the mask has a byte for each eight. The others may be the device's.
+Procedure vrMasked(dst.i,src.i,mask.i,bytes.i)
+  Protected m.i,k.i
+  While bytes>0
+    m=PeekA(mask)
+    If m=255 : PokeI(dst,PeekI(src))
+    Else
+      k=0 : While m : If m & 1 : PokeA(dst+k,PeekA(src+k)) : EndIf : m=m>>1 : k=k+1 : Wend
+    EndIf
+    dst=dst+8 : src=src+8 : mask=mask+1 : bytes=bytes-8
+  Wend
+EndProcedure
+
 ; --- the records ------------------------------------------------------------------------------------------------------------------
 ; 1: a call, with what to give it. 2: bytes into mapped memory. 3: what a page is now known to be. 4: the pages of a stretch that
 ; differ. 5: a stretch nothing is known of, or that begins as zeros. 6: a handle out of the table into a structure. 7: one for an
-; argument of the next call. A record's first word: what it is, for a call how many arguments, how many floats and whether it has
+; argument of the next call. 8: like 2, with a mask behind the bytes. A record's first word: what it is, for a call how many arguments, how many floats and whether it has
 ; to succeed, for a stretch whether it only counts when the call before it gave 0. Places in mapped memory are a number in the
 ; table and how far from there.
 Global Dim vrPatchAt.i[16],Dim vrPatch.i[16]
+; A message that cannot be carried out: why, and the three numbers that say more.
+Global Dim vrWhy.i[4]
+Procedure.i vrRefuse(why.i,a.i,b.i,c.i) : vrWhy[0]=why : vrWhy[1]=a : vrWhy[2]=b : vrWhy[3]=c : ProcedureReturn 0 : EndProcedure
 Procedure.i vrSpot(at.i) : ProcedureReturn PeekI(#VR_TABLE+PeekI(at)*8)+PeekI(at+8) : EndProcedure
 Procedure.i vrRun()
   Protected at.i,stop.i,out.i=#VR_OUT+64,results.i,n.i,f.i,k.i,w.i,rc.i,p.i,e.i,sum.i,pages.i,pagesAt.i,tables.i,text.i,patches.i,wrong.i,wrongRc.i,zero.i,faults.i=AnvilVkFaultCount(),code.i
@@ -222,24 +244,25 @@ Procedure.i vrRun()
         For k=0 To f-1 : vrFrame[13+k]=PeekI(at+16+(n+k)*8) : Next
         For k=0 To patches-1 : vrFrame[1+vrPatchAt[k]]=vrPatch[k] : Next : patches=0
         SafetyWatchdogPet() : vrCalls=vrCalls+1 : vrPut(4,vrCalls) : vrPut(5,vrFrame[0])
-        vrCall(@vrFrame[0]) : rc=vrFrame[17]
+        vrAt(#VR_AT_CALL) : vrCall(@vrFrame[0]) : rc=vrFrame[17] : vrAt(#VR_AT_WORK)
         If text=0 And AnvilVkFaultCount()<>faults : text=AnvilVkFaultText() : code=AnvilVkFaultCode() : EndIf         ; the first thing it says explains the most
         k=(w>>32) & $FFFFFFFF
         If k<results : PokeI(out+k*8,rc) : EndIf
         If (w>>24) & 1 And (rc & $FFFFFFFF)<>0 And wrong=0 : wrong=vrFrame[0] : wrongRc=rc : EndIf
         at=at+16+(n+f)*8
       Case 2 : vrCopy(vrSpot(at+8),#VR_IN+PeekI(at+24),PeekI(at+32)) : at=at+40
+      Case 8 : k=PeekI(at+32) : f=#VR_IN+PeekI(at+24) : vrMasked(vrSpot(at+8),f,f+k,k) : at=at+40
       Case 3 : PokeI(#VR_HASH+((vrSpot(at+8)-#VR_HEAP)>>12)*8,PeekI(at+24)) : at=at+32
       Case 4
         If (w>>24) & 1=0 Or (rc & $FFFFFFFF)=0
           k=vrSpot(at+8) : f=k+PeekI(at+24) : zero=k-PeekI(at+16) : SafetyWatchdogPet()
-          If k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn 0 : EndIf
+          If k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn vrRefuse(1,k,f,PeekI(at+8)) : EndIf
           While k<f
             n=((k>>12)+1)<<12 : If n>f : n=f : EndIf
             sum=vrSum(k,n-k)
             If PeekI(#VR_HASH+((k-#VR_HEAP)>>12)*8)<>sum
               PokeI(#VR_HASH+((k-#VR_HEAP)>>12)*8,sum)
-              If p+n-k+24>#VR_OUT+#VR_OUT_BYTES : ProcedureReturn 0 : EndIf
+              If p+n-k+24>#VR_OUT+#VR_OUT_BYTES : ProcedureReturn vrRefuse(2,k,f,pages) : EndIf
               PokeI(p,PeekI(at+8)) : PokeI(p+8,k-zero) : PokeI(p+16,n-k) : vrCopy(p+24,k,n-k) : p=p+24+n-k : pages=pages+1
             EndIf
             k=n
@@ -248,7 +271,7 @@ Procedure.i vrRun()
         at=at+32
       Case 5
         k=vrSpot(at+8) : f=k+((PeekI(at+24)+7) & ~7)
-        If (k & 4095) Or k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn 0 : EndIf
+        If (k & 4095) Or k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn vrRefuse(3,k,f,PeekI(at+8)) : EndIf
         While k<f
           n=k+4096 : If n>f : n=f : EndIf
           sum=0 : If (w>>24) & 1 : For e=k To n-8 Step 8 : PokeI(e,0) : Next : sum=vrSum(k,n-k) : EndIf
@@ -257,7 +280,7 @@ Procedure.i vrRun()
         e=out+results*8 : at=at+32
       Case 6 : PokeI(#VR_IN+PeekI(at+8),PeekI(#VR_TABLE+PeekI(at+16)*8)) : at=at+24
       Case 7 : vrPatchAt[patches]=(w>>8) & 255 : vrPatch[patches]=PeekI(#VR_TABLE+PeekI(at+8)*8) : patches=patches+1 : at=at+16
-      Default : ProcedureReturn 0
+      Default : ProcedureReturn vrRefuse(4,w,at-#VR_IN,stop-#VR_IN)
     EndSelect
   Wend
   n=PeekI(#VR_IN+40)
@@ -319,8 +342,8 @@ Procedure.i vrStep()
       EndIf
       If vrCount>1 : vrAck(seq,vrCount,0) : EndIf
       vrMessages=vrMessages+1 : vrPut(3,vrMessages)
-      vrOutBytes=vrRun() : vrDone=seq
-      If vrOutBytes=0 : vrOutBytes=64 : PokeI(#VR_OUT,0) : EndIf
+      vrAt(#VR_AT_WORK) : vrOutBytes=vrRun() : vrDone=seq : vrAt(#VR_AT_ANSWER)
+      If vrOutBytes=0 : vrOutBytes=64 : PokeI(#VR_OUT,0) : For n=0 To 3 : PokeI(#VR_OUT+8+n*8,vrWhy[n]) : Next : EndIf
       vrOutCount=(vrOutBytes+#VR_PART-1)/#VR_PART : vrOutFirst=0 : vrOutNext=0 : vrAgain=Micros() : vrGoOn()
     Case #VR_ACK                                              ; of the answer: it has everything before k, and maybe misses that one
       If seq<>vrDone Or vrOutCount=0 : ProcedureReturn 1 : EndIf
@@ -351,7 +374,7 @@ Procedure.i vrServe()
   For k=0 To #VR_LANES-1 : vrSock[k]=UdpPayloadOpen(4,0,#VR_PORT+k) : If vrSock[k]<1 : vrPut(2,vrSock[k]) : ProcedureReturn 11 : EndIf : Next
   SafetyWatchdogStart(14)
   Repeat
-    SafetyWatchdogPet() : vrStep()
+    SafetyWatchdogPet() : vrAt(#VR_AT_LISTEN) : vrStep()
     If vrLeave=2
       vrLeave=0 : SafetyWatchdogPet() : rc=vrCable() : vrPut(6,rc) : vrPut(7,GenetError()) : vrPut(8,GenetSpeed())
     EndIf
