@@ -504,6 +504,12 @@ EndProcedure
 Procedure delayMicroseconds(us.i)
 EndProcedure
 
+; ---- the board's count of what its background work is at --------------
+; (RaspberryPi4/Board/stoprecord.pi4), which this harness has no use for
+XIncludeFile "RaspberryPi4/Board/guard_steps.pi4"
+Procedure.i MonGuardEnter(what.i) : ProcedureReturn 0 : EndProcedure
+Procedure MonGuardLeave(before.i) : EndProcedure
+
 ; ---- the fixture radio ----------------------------------------------
 Procedure.i Cyw43Receive(ms.i)
   Define n.i

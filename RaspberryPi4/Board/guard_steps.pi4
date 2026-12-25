@@ -1,0 +1,13 @@
+; SPDX-License-Identifier: MIT
+; The numbers of the background steps stoprecord.pi4 keeps count of. In a file of
+; their own, because the link's two sides name them before the record's page has a
+; place (memmap.pi4).
+#ANVIL_STOP_RECORD = 1                 ; the help lists `last stop`
+; The steps. With #GUARD_DOG the hardware watchdog stands behind it.
+#GUARD_DOG       = 256
+#GUARD_PROMPT    = 1                   ; and the four after it: a round of the prompt's work
+#GUARD_IDLE      = 6 | #GUARD_DOG      ; the sleep between two of them
+#GUARD_LAST_TEXT = 7 | #GUARD_DOG      ; the rest of a command's text, to the network console
+#GUARD_RADIO_IN  = 16 | #GUARD_DOG
+#GUARD_RADIO_OUT = 17 | #GUARD_DOG
+#GUARD_SECONDS   = 15

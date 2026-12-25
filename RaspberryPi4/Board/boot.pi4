@@ -37,6 +37,7 @@ Procedure BootConfigUp()
   ; boot that hung. The screen and the touch panel are already up here,
   ; so the sentence lands on the glass as well as on the wire.
   MonPhaseBegin()
+  StopRecordBegin()
   MonPhaseReport()
   ; THE BOOT WATCHDOG INSTRUMENT (forum 880): armed for this half only and
   ; petted by every marker, so it resets a boot that has STOPPED and the

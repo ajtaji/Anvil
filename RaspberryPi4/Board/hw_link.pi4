@@ -347,6 +347,7 @@ EndProcedure
 Procedure.i HwLinkSend(kind.i, buf.i, n.i, ms.i)
   Define dst.i
   Define i.i
+  Define guard.i
   If n <= 0
     ProcedureReturn 0
   EndIf
@@ -374,16 +375,15 @@ Procedure.i HwLinkSend(kind.i, buf.i, n.i, ms.i)
     If dst = 0
       ProcedureReturn 0
     EndIf
-    i = 0
-    While i < n
-      PokeB(dst + i, PeekA(buf + i))
-      i = i + 1
-    Wend
+    NetMove(dst, buf, n)
     ; Cyw43Send answers 0 for success, which is the opposite of
     ; GenetSend's convention. Normalising it is exactly what this seam
     ; is for: nothing above here should have to remember which driver
     ; reports which way round.
-    If Cyw43Send(n) <> 0
+    guard = MonGuardEnter(#GUARD_RADIO_OUT)
+    i = Cyw43Send(n)
+    MonGuardLeave(guard)
+    If i <> 0
       ProcedureReturn 0
     EndIf
     ProcedureReturn 1
@@ -443,6 +443,7 @@ Global gHwLinkRxPtr.i
 
 Procedure.i HwLinkRecv(kind.i, buf.i, max.i, ms.i)
   Define n.i
+  Define guard.i
   gHwLinkRxPtr = 0
   If kind = #HW_LINK_WIRED
     CompilerIf #PMF_CHIP = 2712
@@ -469,7 +470,9 @@ Procedure.i HwLinkRecv(kind.i, buf.i, max.i, ms.i)
     ProcedureReturn n
   EndIf
   If kind = #HW_LINK_WIFI
+    guard = MonGuardEnter(#GUARD_RADIO_IN)      ; stoprecord.pi4: it has an end, or the watchdog makes one
     n = Cyw43Receive(ms)
+    MonGuardLeave(guard)
     If n > 0
       gHwLinkRxPtr = Cyw43ReceivePtr()
     EndIf

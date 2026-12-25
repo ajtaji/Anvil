@@ -483,6 +483,9 @@ Procedure MonPhaseReport()
       PrintN("   (type trail at the prompt for all of them)")
     EndIf
   EndIf
+  If PeekI(#STOPREC_BASE + #STOPREC_TOLD) = 0
+    StopRecordSay(0)
+  EndIf
   If MonPhaseValid() = 0
     ProcedureReturn
   EndIf

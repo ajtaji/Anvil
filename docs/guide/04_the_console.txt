@@ -1034,6 +1034,26 @@ wedged board impossible: a monitor that petted a watchdog on behalf of a
 program it is not running has disarmed the one thing standing between a
 hung payload and somebody driving to the bench.
 
+@SECTION When the monitor itself stops
+
+@FRAG
+last stop
+@ENDFRAG
+
+A processor exception in the monitor, and a step of its background work that
+does not end, used to leave a board that somebody had to switch off. Since
+build 598 the Raspberry Pi 4 writes down where it was, starts again by itself -
+after a minute when there is an exception to read on its screen, after 15
+seconds when a step of its work at the prompt did not end - and says at the next
+boot what had happened. `last stop` has all of it: the address, the reason,
+every register and the top of the stack, or the name of the step. The record is
+in the same page as the one of `last run`, and like that one it is gone when the
+power was off.
+
+@NOTE A command is not such a step. Some of them take minutes and are right to,
+so a command that never ends still needs the power switch, and a payload has the
+deadman.
+
 @SECTION What happened to the last payload
 
 @FRAG

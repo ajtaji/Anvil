@@ -1,21 +1,31 @@
 ; Compose shared queue policies with this board's bounded driver callbacks.
 Procedure.i BoardLinkTxSubmit(kind.i,frame.i,bytes.i)
- Define rc.i
+ Define rc.i,guard.i
  rc=LinkDmaTxSubmit(kind,frame,bytes)
  If rc<>-2 : ProcedureReturn rc : EndIf
- ProcedureReturn LinkCywTxSubmit(kind,frame,bytes)
+ guard=MonGuardEnter(#GUARD_RADIO_OUT)
+ rc=LinkCywTxSubmit(kind,frame,bytes)
+ MonGuardLeave(guard)
+ ProcedureReturn rc
 EndProcedure
 
 Procedure BoardLinkTxProgress(kind.i)
+ Define guard.i
  LinkDmaTxProgress(kind)
+ If kind<>#HW_LINK_WIFI : ProcedureReturn : EndIf
+ guard=MonGuardEnter(#GUARD_RADIO_OUT)
  LinkCywTxProgress(kind)
+ MonGuardLeave(guard)
 EndProcedure
 
 Procedure.i BoardLinkTxSubmitReceipt(kind.i,frame.i,bytes.i)
- Define rc.i
+ Define rc.i,guard.i
  rc=LinkDmaTxSubmitReceipt(kind,frame,bytes)
  If rc<>-2 : ProcedureReturn rc : EndIf
- ProcedureReturn LinkCywTxSubmitReceipt(kind,frame,bytes)
+ guard=MonGuardEnter(#GUARD_RADIO_OUT)
+ rc=LinkCywTxSubmitReceipt(kind,frame,bytes)
+ MonGuardLeave(guard)
+ ProcedureReturn rc
 EndProcedure
 Procedure.i BoardLinkTxReceipt(kind.i,token.i)
  If kind=#HW_LINK_WIRED : ProcedureReturn LinkDmaTxReceipt(kind,token) : EndIf

@@ -19,6 +19,11 @@ Procedure.i AnvilPromptIdleWaitBind(provider.i)
 EndProcedure
 
 Global anvil_promptServiceSlot.i = 0
+; A board that keeps count of what its background work is at (the Pi 4's
+; stoprecord.pi4) is told: (slot + 1) when a round begins, 0 when it is over.
+Procedure AnvilPromptGuardDefault(round.i)
+EndProcedure
+Global *gAnvilPromptGuard=@AnvilPromptGuardDefault
 Global anvil_promptWindowStart.q = 0
 Global anvil_promptIdleTicks.q = 0
 Global anvil_promptCpuPercent.i = -1
@@ -75,6 +80,7 @@ EndProcedure
 
 
 Procedure AnvilPromptServiceOne()
+  gAnvilPromptGuard(anvil_promptServiceSlot + 1)
   UartMessageBegin()
   If anvil_promptServiceSlot<>1 And AnvilPromptService(#APS_SCREEN_READY)=1
     AnvilPromptService(#APS_SCREEN)
@@ -111,6 +117,7 @@ Procedure AnvilPromptServiceOne()
       CompilerEndIf
   EndSelect
   UartMessageEnd()
+  gAnvilPromptGuard(0)
   anvil_promptServiceSlot = anvil_promptServiceSlot + 1
   If anvil_promptServiceSlot > 4
     anvil_promptServiceSlot = 0

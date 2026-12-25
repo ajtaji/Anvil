@@ -2946,6 +2946,28 @@ EndProcedure
 ;  busy. A command issued while either is set is not queued - it is
 ;  lost, silently.
 ; ======================================================================
+; WHERE A BOARD MAY SEE WHAT THIS DRIVER IS AT, 0 for nowhere. Every wait below
+; has an end, but an access to the controller that is never answered has none, and
+; then the watchdog is the only one left to tell about it. So each phase leaves its
+; number in memory that a restart keeps (stoprecord.pi4):
+;   0 not at the bus     1 waiting for the lines     2 for the answer to a command
+;   3 for the card to let go    4 for data or room    5 moving a block's words
+;   6 for the end of a transfer    7 resetting the lines
+Global sdio_markAt.i = 0
+Procedure SdioMarkAt(address.i) : sdio_markAt = address : EndProcedure
+Procedure sdio_Mark(phase.i)
+  If sdio_markAt = 0
+    ProcedureReturn
+  EndIf
+  PokeI(sdio_markAt, phase)
+  ASM
+    adrp x16, global_sdio_markat
+    add  x16, x16, #:lo12:global_sdio_markat
+    ldr  x16, [x16]
+    dc civac, x16
+  EndASM
+EndProcedure
+
 Procedure.i sdio_WaitInhibit(needDat.i)
   Define mask.i
   Define t0.i
@@ -2954,6 +2976,7 @@ Procedure.i sdio_WaitInhibit(needDat.i)
   If needDat <> 0
     mask = mask | #SDIO_ST_DAT_INHIBIT
   EndIf
+  sdio_Mark(1)
   budget = #SDIO_TMO_INHIBIT_MS * sdio_tickPerMs
   t0 = sdio_Ticks()
   While (sdio_Rd(#SDIO_STATUS) & mask) <> 0
@@ -2988,6 +3011,7 @@ Procedure sdio_ResetLine(alsoData.i)
     bits = bits | #SDIO_SRST_DATA
   EndIf
   sdio_Wr(#SDIO_CONTROL1, sdio_Rd(#SDIO_CONTROL1) | bits)
+  sdio_Mark(7)
   budget = #SDIO_TMO_RESET_MS * sdio_tickPerMs
   t0 = sdio_Ticks()
   While (sdio_Rd(#SDIO_CONTROL1) & bits) <> 0
@@ -3057,6 +3081,7 @@ Procedure.i sdio_Command(cmdtm.i, arg.i, tmoIsOk.i)
   ; previous command.
   sdio_Wr(#SDIO_CMDTM, cmdtm)
 
+  sdio_Mark(2)
   budget = #SDIO_TMO_CMD_MS * sdio_tickPerMs
   t0 = sdio_Ticks()
   Repeat
@@ -3121,6 +3146,7 @@ Procedure.i sdio_Command(cmdtm.i, arg.i, tmoIsOk.i)
   ; busy. CMD7 is the only R1b this file sends and it is enough to make
   ; this necessary.
   If rsp = #SDIO_CMD_RSP_48B
+    sdio_Mark(3)
     budget = #SDIO_TMO_DATA_MS * sdio_tickPerMs
     t0 = sdio_Ticks()
     Repeat
@@ -3431,6 +3457,7 @@ Procedure sdio_Cmd53Done(t0.i, ok.i)
   If ok = 0
     sdio_cmd53Failures = sdio_cmd53Failures + 1
   EndIf
+  sdio_Mark(0)
 EndProcedure
 
 Procedure.i sdio_Cmd53Xfer(dir.i, fn.i, addr.i, *buf, blksz.i, blocks.i, blockMode.i, incr.i)
@@ -3573,6 +3600,7 @@ Procedure.i sdio_Cmd53Xfer(dir.i, fn.i, addr.i, *buf, blksz.i, blocks.i, blockMo
   p = *buf
 
   For b = 1 To blocks
+    sdio_Mark(4)
     budget = #SDIO_TMO_DATA_MS * sdio_tickPerMs
     t0 = sdio_Ticks()
     Repeat
@@ -3616,6 +3644,7 @@ Procedure.i sdio_Cmd53Xfer(dir.i, fn.i, addr.i, *buf, blksz.i, blocks.i, blockMo
       EndIf
     ForEver
 
+    sdio_Mark(5)
     If dir = 1
       For i = 0 To words - 1
         PokeL(p, sdio_Rd(#SDIO_BUFFER))
@@ -3634,6 +3663,7 @@ Procedure.i sdio_Cmd53Xfer(dir.i, fn.i, addr.i, *buf, blksz.i, blocks.i, blockMo
   ; carried. The controller raises it when the last block's CRC status
   ; has been seen, which is why it is waited for out here and not inside
   ; the loop.
+  sdio_Mark(6)
   budget = #SDIO_TMO_DATA_MS * sdio_tickPerMs
   t0 = sdio_Ticks()
   Repeat

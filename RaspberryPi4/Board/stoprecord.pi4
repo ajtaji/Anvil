@@ -1,0 +1,324 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  stoprecord.pi4 - WHY THE MONITOR STOPPED, KEPT WHERE A RESTART CANNOT
+;                   ERASE IT, AND THE `last stop` COMMAND THAT SAYS SO.
+; ======================================================================
+;
+;  runrecord.pi4 keeps what became of a payload. This keeps what became of
+;  the monitor itself, which on 2026-12-25 went silent at its own prompt a
+;  second after a transfer: nobody was in front of its panel, and the only
+;  way out was the mains, which wiped out whatever there was to read.
+;
+;  TWO WAYS TO STOP, one record:
+;
+;  * A PROCESSOR EXCEPTION. The reporter writes down where, why, every
+;    register and the top of the stack before it prints anything. Outside a
+;    payload the board then starts again by itself after a minute, which is
+;    long enough to read the panel. Inside one, the deadman decides, as ever.
+;  * A BACKGROUND STEP THAT DOES NOT END. The monitor lives from many small
+;    steps - a look at the radio, a frame sent, a round of the network's
+;    timers. Each of those is entered and left here (MonGuardEnter and
+;    MonGuardLeave), and the ones that never may take long have the hardware
+;    watchdog behind them. If one does not end within 15 seconds the board
+;    restarts, and the next boot finds which one it was.
+;
+;  The guard never touches a watchdog that somebody else has armed, and does
+;  not arm one inside a payload, whose watchdog may be its own.
+;
+;  WHERE. The page of the boot phase record (memmap.pi4), behind the boot
+;  trail: no image reaches it and _start does not erase it. DRAM keeps it
+;  through a restart and not through a power cut. Every write is cleaned to
+;  memory at once, because a restart loses what is only in a cache.
+; ======================================================================
+#STOPREC_BASE  = #MON_PHASE_LO + 2688
+#STOPREC_MAGIC = $414E5653544F5031     ; "ANVSTOP1"
+#STOPREC_BYTES = 640
+#STOPREC_KIND  = 8                     ; 0 nothing, or one of the two below
+#STOPREC_BOOT  = 16                    ; the boot it happened in
+#STOPREC_MS    = 24                    ; that boot's age
+#STOPREC_BUILD = 32
+#STOPREC_WHAT  = 40                    ; the step it was in
+#STOPREC_EL    = 48
+#STOPREC_SLOT  = 56
+#STOPREC_ESR   = 64
+#STOPREC_PC    = 72
+#STOPREC_FAR   = 80
+#STOPREC_SP    = 88
+#STOPREC_TOLD  = 96                    ; 1 once a boot has said it
+#STOPREC_RUN   = 104                   ; 1 if a payload was inside
+#STOPREC_BUS   = 112                   ; what the radio's bus driver was at (sdio_Mark)
+#STOPREC_SERVE = 120                   ; the prompt's service (#APS_...), 0 for none
+#STOPREC_X     = 128                   ; x0 to x30
+#STOPREC_STACK = 384                   ; 32 words from SP up
+#STOPREC_IS_FAULT = 1
+#STOPREC_IS_HANG  = 2
+
+; What is going on now. A cache line of its own; it is written all the time:
+; +8 the step, +16 since when, +24 the watchdog, +32 boot, +40 build, +48 the
+; bus driver's phase, +56 the prompt's service.
+#STOPREC_LIVE       = #MON_PHASE_LO + 3392
+#STOPREC_LIVE_MAGIC = $414E564755415244 ; "ANVGUARD"
+
+Global stoprec_what.i, stoprec_dog.i, stoprec_ready.i
+
+Procedure stoprec_Flush(from.i, bytes.i)
+  Define a.i
+  For a = from To from + bytes - 1 Step 64
+    MonTrailFlushAt(a)
+  Next
+  ASM
+    dsb sy
+  EndASM
+EndProcedure
+
+; Is a payload running, or was it when the exception came? Its record outlives a
+; restart, so a payload of an earlier boot, which never came back, does not count.
+Procedure.i stoprec_Inside()
+  Define state.i
+  state = RunRecordState()
+  If state <> #RUNREC_ENTERED And state <> #RUNREC_EXCEPTION
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn Bool(PeekI(#RUNREC_BASE + #RUNREC_OFF_BOOTS) = MonPhaseBoots())
+EndProcedure
+
+; The watchdog on or off for this step. Only when nobody else has it.
+Procedure stoprec_Watch(on.i)
+  If on <> 0 And SafetyWatchdogRunning() = 0 And stoprec_Inside() = 0
+    safety_WdogArm(SafetyWatchdogTicks(#GUARD_SECONDS))
+    stoprec_dog = 1
+  ElseIf stoprec_dog <> 0
+    stoprec_dog = 0
+    If SafetyWatchdogRunning() = 0
+      PokeL(#SAFETY_PM_BASE + #SAFETY_PM_RSTC, #SAFETY_PM_PASSWORD | #SAFETY_RSTC_STOP)
+    EndIf
+  EndIf
+EndProcedure
+
+; Before a step; what it gives back is for MonGuardLeave. Steps inside steps
+; are fine: the innermost is the one that is named.
+Procedure.i MonGuardEnter(what.i)
+  Define before.i
+  before = stoprec_what
+  stoprec_what = what
+  If stoprec_ready = 0
+    ProcedureReturn before
+  EndIf
+  stoprec_Watch(what & #GUARD_DOG)
+  PokeI(#STOPREC_LIVE + 8, what)
+  PokeI(#STOPREC_LIVE + 16, Ticks())
+  PokeI(#STOPREC_LIVE + 24, stoprec_dog)
+  MonTrailFlushAt(#STOPREC_LIVE)
+  ProcedureReturn before
+EndProcedure
+
+; Which of the prompt's services this is, for the record.
+Procedure MonMark(service.i)
+  If stoprec_ready <> 0
+    PokeI(#STOPREC_LIVE + 56, service)
+    MonTrailFlushAt(#STOPREC_LIVE)
+  EndIf
+EndProcedure
+
+Procedure MonGuardLeave(before.i)
+  stoprec_what = before
+  If stoprec_ready = 0
+    ProcedureReturn
+  EndIf
+  stoprec_Watch(before & #GUARD_DOG)
+  PokeI(#STOPREC_LIVE + 8, before)
+  PokeI(#STOPREC_LIVE + 24, stoprec_dog)
+  MonTrailFlushAt(#STOPREC_LIVE)
+EndProcedure
+
+; The prompt's rounds, by the hook in Anvil/Core/prompt_scheduler.pbi: one more
+; than the slot when it begins, 0 when it is over. None of them may take seconds,
+; so each has the watchdog; a save of the log that is cut off by it leaves the old
+; file in place, as a power cut does.
+Procedure MonGuardPrompt(round.i)
+  MonMark(0)
+  If round = 0
+    MonGuardLeave(0)
+  Else
+    MonGuardEnter(round | #GUARD_DOG)
+  EndIf
+EndProcedure
+
+; The sleep between two rounds. The timer's event stream ends it a thousand times
+; a second; if that ever stopped, the prompt would sleep for good.
+Procedure MonGuardIdleWait()
+  Define guard.i
+  guard = MonGuardEnter(#GUARD_IDLE)
+  HwPromptIdleWait()
+  MonGuardLeave(guard)
+EndProcedure
+
+Procedure stoprec_Head(kind.i)
+  PokeI(#STOPREC_BASE, #STOPREC_MAGIC)
+  PokeI(#STOPREC_BASE + #STOPREC_KIND, kind)
+  PokeI(#STOPREC_BASE + #STOPREC_BUILD, #ANVIL_BUILD)
+  PokeI(#STOPREC_BASE + #STOPREC_TOLD, 0)
+EndProcedure
+
+; From the exception reporter, before it prints. Plain stores and nothing that
+; could fault again: the stack is only read where the board has memory.
+Procedure StopRecordException()
+  Define k.i, f.i, sp.i
+  f = ExceptionFrame() : sp = ExceptionSp()
+  stoprec_Head(#STOPREC_IS_FAULT)
+  PokeI(#STOPREC_BASE + #STOPREC_BOOT, MonPhaseBoots())
+  PokeI(#STOPREC_BASE + #STOPREC_MS, millis())
+  PokeI(#STOPREC_BASE + #STOPREC_WHAT, stoprec_what)
+  PokeI(#STOPREC_BASE + #STOPREC_BUS, PeekI(#STOPREC_LIVE + 48))
+  PokeI(#STOPREC_BASE + #STOPREC_SERVE, PeekI(#STOPREC_LIVE + 56))
+  PokeI(#STOPREC_BASE + #STOPREC_EL, ExceptionEl())
+  PokeI(#STOPREC_BASE + #STOPREC_SLOT, ExceptionSlot())
+  PokeI(#STOPREC_BASE + #STOPREC_ESR, ExceptionEsr())
+  PokeI(#STOPREC_BASE + #STOPREC_PC, ExceptionPc())
+  PokeI(#STOPREC_BASE + #STOPREC_FAR, ExceptionFar())
+  PokeI(#STOPREC_BASE + #STOPREC_SP, sp)
+  PokeI(#STOPREC_BASE + #STOPREC_RUN, stoprec_Inside())
+  For k = 0 To 30
+    PokeI(#STOPREC_BASE + #STOPREC_X + k * 8, PeekI(f + k * 8))
+  Next
+  For k = 0 To 31
+    PokeI(#STOPREC_BASE + #STOPREC_STACK + k * 8, 0)
+  Next
+  If (sp & 7) = 0 And sp >= $80000 And sp < $30000000
+    For k = 0 To 31
+      PokeI(#STOPREC_BASE + #STOPREC_STACK + k * 8, PeekI(sp + k * 8))
+    Next
+  EndIf
+  stoprec_Flush(#STOPREC_BASE, #STOPREC_BYTES)
+EndProcedure
+
+; After the report: outside a payload the board starts again by itself.
+Procedure StopRecordRestart()
+  Define ends.i
+  If SafetyWatchdogRunning() <> 0 Or stoprec_Inside() <> 0
+    ProcedureReturn
+  EndIf
+  PrintN("   The board starts again in one minute. `last stop` has this then.")
+  ; What was printed is only in the console's queue, and nobody draws that any
+  ; more. If drawing is what is broken, the watchdog ends it.
+  safety_WdogArm(SafetyWatchdogTicks(#GUARD_SECONDS))
+  HwExceptionDraw()
+  ends = Ticks() + TickHz() * 45
+  While Ticks() < ends
+    safety_WdogArm(SafetyWatchdogTicks(#GUARD_SECONDS))
+  Wend
+EndProcedure
+
+; Once at boot, before anything is guarded. A step that had the watchdog behind
+; it when the last boot ended is what ended it.
+Procedure StopRecordBegin()
+  Define k.i
+  If PeekI(#STOPREC_LIVE) = #STOPREC_LIVE_MAGIC And PeekI(#STOPREC_LIVE + 24) = 1
+    For k = 0 To #STOPREC_BYTES - 8 Step 8
+      PokeI(#STOPREC_BASE + k, 0)
+    Next
+    stoprec_Head(#STOPREC_IS_HANG)
+    PokeI(#STOPREC_BASE + #STOPREC_BUILD, PeekI(#STOPREC_LIVE + 40))
+    PokeI(#STOPREC_BASE + #STOPREC_BOOT, PeekI(#STOPREC_LIVE + 32))
+    PokeI(#STOPREC_BASE + #STOPREC_MS, PeekI(#STOPREC_LIVE + 16) / (TickHz() / 1000))
+    PokeI(#STOPREC_BASE + #STOPREC_WHAT, PeekI(#STOPREC_LIVE + 8))
+    PokeI(#STOPREC_BASE + #STOPREC_BUS, PeekI(#STOPREC_LIVE + 48))
+    PokeI(#STOPREC_BASE + #STOPREC_SERVE, PeekI(#STOPREC_LIVE + 56))
+    stoprec_Flush(#STOPREC_BASE, #STOPREC_BYTES)
+  EndIf
+  PokeI(#STOPREC_LIVE, #STOPREC_LIVE_MAGIC)
+  PokeI(#STOPREC_LIVE + 8, 0)
+  PokeI(#STOPREC_LIVE + 16, 0)
+  PokeI(#STOPREC_LIVE + 24, 0)
+  PokeI(#STOPREC_LIVE + 32, MonPhaseBoots())
+  PokeI(#STOPREC_LIVE + 40, #ANVIL_BUILD)
+  PokeI(#STOPREC_LIVE + 48, 0)
+  PokeI(#STOPREC_LIVE + 56, 0)
+  stoprec_Flush(#STOPREC_LIVE, 64)
+  stoprec_what = 0 : stoprec_dog = 0 : stoprec_ready = 1
+  SdioMarkAt(#STOPREC_LIVE + 48)
+  gAnvilPromptGuard = @MonGuardPrompt
+  AnvilPromptIdleWaitBind(@MonGuardIdleWait)
+EndProcedure
+
+Procedure stoprec_SayWhat(what.i)
+  Select what & 255
+    Case 0 : Print("a command, or between two steps")
+    Case 1 : Print("the round that asks the USB pointer")
+    Case 2 : Print("the round that draws the screen")
+    Case 3 : Print("the round that keeps the Wi-Fi link and its address")
+    Case 4 : Print("the round for the fan, the temperature and the log file")
+    Case 5 : Print("the round for the network, its consoles and servers")
+    Case 6 : Print("the sleep between two rounds at the prompt")
+    Case 7 : Print("sending the rest of a command's text to the network console")
+    Case 16 : Print("taking a frame from the radio")
+    Case 17 : Print("giving a frame to the radio")
+    Default : Print("step ") : PrintDec(what & 255)
+  EndSelect
+EndProcedure
+
+; What stopped the monitor, in full or in short. 0 if there is nothing to say.
+Procedure.i StopRecordSay(full.i)
+  Define k.i
+  If PeekI(#STOPREC_BASE) <> #STOPREC_MAGIC Or PeekI(#STOPREC_BASE + #STOPREC_KIND) = 0
+    ProcedureReturn 0
+  EndIf
+  If PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_HANG
+    PrintN("!! The monitor stopped: a step of its background work did not end, and the")
+    Print("   watchdog restarted the board after ") : PrintDec(#GUARD_SECONDS) : Print(" seconds. It was ")
+  Else
+    PrintN("!! The monitor stopped at a processor exception.")
+    Print("   It was in ")
+  EndIf
+  stoprec_SayWhat(PeekI(#STOPREC_BASE + #STOPREC_WHAT)) : PrintN(".")
+  Print("   Build ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BUILD))
+  Print(", boot ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BOOT))
+  Print(", ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_MS) / 1000) : Print(" s after its start")
+  If PeekI(#STOPREC_BASE + #STOPREC_RUN) <> 0 : Print(", with a payload inside") : EndIf
+  Print("; service ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_SERVE))
+  Print(", radio bus phase ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BUS))
+  PrintN(".")
+  If PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_FAULT
+    Print("   PC=") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_PC))
+    Print(" ESR=") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_ESR))
+    Print(" FAR=") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_FAR)) : PrintNl()
+    Print("   LR=") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_X + 240))
+    Print(" SP=") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_SP))
+    Print(" EL=") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_EL))
+    Print(" slot ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_SLOT)) : PrintNl()
+    If full <> 0
+      For k = 0 To 30
+        If k % 4 = 0 : Print("   x") : PrintDec(k) : If k < 10 : Print(" ") : EndIf : EndIf
+        Print(" ") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_X + k * 8))
+        If k % 4 = 3 Or k = 30 : PrintNl() : EndIf
+      Next
+      PrintN("   the stack from SP up:")
+      For k = 0 To 31
+        If k % 4 = 0 : Print("      ") : EndIf
+        Print(" ") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_STACK + k * 8))
+        If k % 4 = 3 : PrintNl() : EndIf
+      Next
+    EndIf
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; Once in a boot, when its messages are kept in the file on the stick too.
+Procedure StopRecordTell()
+  If PeekI(#STOPREC_BASE) <> #STOPREC_MAGIC Or PeekI(#STOPREC_BASE + #STOPREC_TOLD) <> 0
+    ProcedureReturn
+  EndIf
+  UartMessageBegin()
+  If StopRecordSay(0) <> 0 And PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_FAULT
+    PrintN("   Type last stop for the registers.")
+  EndIf
+  UartMessageEnd()
+  PokeI(#STOPREC_BASE + #STOPREC_TOLD, 1)
+  stoprec_Flush(#STOPREC_BASE, 128)
+EndProcedure
+
+Procedure CmdLastStop()
+  If StopRecordSay(1) = 0
+    PrintN("Nothing is recorded: the monitor has not stopped since the power came on.")
+  EndIf
+EndProcedure

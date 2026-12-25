@@ -50,6 +50,12 @@ Procedure HwExceptionHex(value.i)
   Next
 EndProcedure
 
+; The report onto the panel: the console's queue is drawn once more.
+Procedure HwExceptionDraw()
+  gScreenServiceBusy = 0
+  ScreenServiceTick()
+EndProcedure
+
 Procedure HwExceptionReport()
   ; A payload that stops here never returns, and the deadman then resets the
   ; board and takes this report with the UART. Recording it first, in the
@@ -57,6 +63,7 @@ Procedure HwExceptionReport()
   ; at a processor exception" afterwards. Plain DRAM writes, flushed; it
   ; does nothing unless a payload is recorded as inside.
   RunRecordException(ExceptionEsr(), ExceptionPc(), ExceptionFar())
+  StopRecordException()
   HwExceptionText("ANVIL FATAL EL=")
   HwExceptionHex(ExceptionEl())
   HwExceptionText(" SLOT=")
@@ -84,6 +91,7 @@ Procedure HwExceptionReport()
   Print("   PC=") : PutHex16(ExceptionPc())
   Print(" FAR=") : PutHex16(ExceptionFar())
   Print(" SP=") : PutHex16(ExceptionSp()) : PrintNl()
+  StopRecordRestart()
 EndProcedure
 
 Procedure HwExceptionPrepare()

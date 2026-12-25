@@ -260,6 +260,13 @@ Procedure Help()
   PrintN("                  processor exception, or the board restarted under")
   PrintN("                  it with the deadman armed. Kept where a reset")
   PrintN("                  cannot erase it; the first line is for tools.")
+  CompilerIf Defined(ANVIL_STOP_RECORD, #PB_Constant)
+  PrintN("  last stop")
+  PrintN("                  why the monitor itself stopped, if it did: the")
+  PrintN("                  processor exception with its registers, or the step")
+  PrintN("                  of its background work that did not end. It starts")
+  PrintN("                  again by itself then, and says so at the next boot.")
+  CompilerEndIf
   PrintNl()
   PrintN("LOOKING AROUND")
   ; map IS FIRST IN THIS SECTION BECAUSE IT IS THE ANSWER TO THE FIRST

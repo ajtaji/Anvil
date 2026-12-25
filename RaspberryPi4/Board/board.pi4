@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 595        ; pmf:build
+#ANVIL_BUILD = 598        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261225   ; pmf:builddate
-#ANVIL_BUILD_TIME = 071625     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 082951     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1641,6 +1641,7 @@ XIncludeFile "RaspberryPi4/Board/wifi_control_service.pi4"
 ; sentence was what kept the whole portable stack above it - net, ping,
 ; dns, dhcp, tcp, http - off every other board. See Anvil/Hal/hal.pbi
 ; under HwLink*.
+XIncludeFile "RaspberryPi4/Board/guard_steps.pi4"
 XIncludeFile "RaspberryPi4/Board/hw_link.pi4"
 XIncludeFile "RaspberryPi4/Lib/link.pi4"
 XIncludeFile "Anvil/Network/link_tx_queue.pbi"
@@ -2049,6 +2050,7 @@ XIncludeFile "Anvil/Core/addrsafe.pbi"
 ; it.
 XIncludeFile "Anvil/Core/shotarm.pbi"
 XIncludeFile "RaspberryPi4/Board/runrecord.pi4"
+XIncludeFile "RaspberryPi4/Board/stoprecord.pi4"
 XIncludeFile "RaspberryPi4/Board/cache.pi4"
 ; The retained boot-timing record. After cache.pi4 because it cleans its
 ; own page to the point of coherency through CacheCleanRangePoc, and
@@ -2574,6 +2576,7 @@ CompilerEndIf
 
 ; This board wires its existing bounded services to the portable prompt.
 Procedure.i BoardPromptServices(operation.i)
+ MonMark(operation)
  Select operation
   Case #APS_POINTER
    MouseTick() : TouchTick()
@@ -2615,6 +2618,7 @@ Procedure.i BoardPromptInputs(operation.i)
 EndProcedure
 
 Procedure.i BoardPromptPump(operation.i)
+ MonMark(#APS_NET_PUMP)
  NetConsolePump()
  ProcedureReturn 0
 EndProcedure
@@ -2622,6 +2626,7 @@ EndProcedure
 XIncludeFile "Anvil/Core/command_loop.pbi"
 
 Procedure.i HwCommandLoopHook(phase.i)
+ Define guard.i
  Select phase
   Case #ACMD_BEFORE_PROMPT
    BootTimingPromptOnce()
@@ -2629,7 +2634,9 @@ Procedure.i HwCommandLoopHook(phase.i)
    UartScreenStyle(#UART_SCREEN_STYLE_PROMPT)
   Case #ACMD_AFTER_PROMPT
    UartScreenStyle(#UART_SCREEN_STYLE_NORMAL)
+   guard=MonGuardEnter(#GUARD_LAST_TEXT)
    NetConsoleFlush() : NetConsoleCommandDone()
+   MonGuardLeave(guard)
   Case #ACMD_AFTER_INPUT
    NetConsoleCommandBegin()
  EndSelect
@@ -3034,6 +3041,7 @@ Procedure.i HwCommandDispatch(c.i)
     ; last run - what happened to the last payload: returned and with what,
     ; stopped at an exception, or reset underneath by the deadman. Two whole
     ; words and no letter; a host whose return line was lost asks this.
+    ; last stop - why the monitor itself stopped, when it did (stoprecord.pi4).
     ElseIf WordIs("last") <> 0
       SkipSpace()
       gWordAt = gPos
@@ -3042,8 +3050,10 @@ Procedure.i HwCommandDispatch(c.i)
       SkipSpace()
       If WordIs("run") <> 0 And gLine[gPos] = 0
         CmdLastRun()
+      ElseIf WordIs("stop") <> 0 And gLine[gPos] = 0
+        CmdLastStop()
       Else
-        PrintN("? last takes exactly one word: last run.")
+        PrintN("? last takes exactly one word: last run or last stop.")
       EndIf
 
     ; trail - the boot trail, this boot's and the previous one's, one step
@@ -3555,6 +3565,7 @@ Procedure Main()
   AnvilPromptPumpBind(@BoardPromptPump)
   MessagesStart()
   MsgLogStart()                                    ; and every kept line to MSGLOG.TXT on the stick
+  StopRecordTell()                                 ; why the monitor stopped before this boot, if it did
 
   AnvilCommandLoop()
 EndProcedure
