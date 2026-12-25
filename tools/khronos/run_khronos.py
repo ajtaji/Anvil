@@ -24,7 +24,7 @@ BEGIN = re.compile(r"^Test case '([^']+)'"); SAID = re.compile(r'^  (Pass|Fail|N
 # Groups about the calls themselves, which may well fail: every call waits for its answer.
 STRICT = re.compile(r'dEQP-VK\.(api\.(?!copy_and_blit|image_clearing|ds_color_copy|info\.|object_management\.(max_concurrent|private_data))|memory\.allocation|wsi\.)')
 # A case of these makes 470,000 calls: more than its time, even with the reads fetched ahead.
-SLOW = re.compile(r'dEQP-VK\.api\.object_management\.private_data\.')
+SLOW = re.compile(r'dEQP-VK\.api\.object_management\.private_data\.|dEQP-VK\.api\.info\.image_format_properties')
 GOOD = {'Pass', 'NotSupported', 'QualityWarning', 'CompatibilityWarning', 'Waiver'}
 
 

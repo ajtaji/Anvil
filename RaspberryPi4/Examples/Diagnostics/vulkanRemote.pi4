@@ -50,8 +50,8 @@ XIncludeFile "Anvil/Network/udp_payload.pbi"
 #VR_ARENA_BYTES = $01000000
 #VR_HEAP = $1C000000                  ; the device memory: what is free below a gigabyte, where the DMA engine reaches
 #VR_HEAP_BYTES = $12E00000
-#VR_IN = $2F000000                    ; the message being received; its block's addresses are the other end's work
-#VR_IN_BYTES = $05000000
+#VR_IN = $60000000                    ; the message being received; its block's addresses are the other end's work
+#VR_IN_BYTES = $10000000              ; a copy of a million regions is one message of 92 MB
 #VR_OUT = $34000000
 #VR_OUT_BYTES = $05000000
 #VR_HASH = $39000000                  ; a word for each page of the heap: what the other end knows it to be
