@@ -291,7 +291,10 @@ Procedure.i Main()
   ; The last mapped byte below it, and the PCI Express window, are not.
   If HwAddrCheck($FFFFFFFC, $FFFFFFFF, 0) <> #HW_ADDR_SAFE : ProcedureReturn 124 : EndIf
   If HwAddrCheck($600000000, $600000003, 0) <> #HW_ADDR_SAFE : ProcedureReturn 125 : EndIf
-  If HwAddrCheck($7FFFFFFFC, $7FFFFFFFF, 0) <> #HW_ADDR_SAFE : ProcedureReturn 126 : EndIf
+  If HwAddrCheck($603FFFFFC, $603FFFFFF, 0) <> #HW_ADDR_SAFE : ProcedureReturn 126 : EndIf
+  ; The rest of what the chip sets aside for PCI Express, where nobody answers.
+  If HwAddrCheck($604000000, $604000003, 0) <> #HW_ADDR_UNCLOCKED : ProcedureReturn 146 : EndIf
+  If HwAddrCheck($7FFFFFFFC, $7FFFFFFFF, 0) <> #HW_ADDR_UNCLOCKED : ProcedureReturn 147 : EndIf
   ; Above the window, and past the top of what the tables span at all.
   If HwAddrCheck($800000000, $800000003, 0) <> #HW_ADDR_UNCLOCKED : ProcedureReturn 127 : EndIf
   If HwAddrCheck($FFFFFFFFC, $FFFFFFFFF, 0) <> #HW_ADDR_UNCLOCKED : ProcedureReturn 128 : EndIf
@@ -312,8 +315,8 @@ Procedure.i Main()
   ; the low mapped span ends and stop where the PCI Express window
   ; begins - recomputed here from mmu.pi4's slot numbers, never read out
   ; of the file under test.
-  pcieLo = #MMU_PCIE_SLOT_LO << 30
-  pcieHi = ((#MMU_PCIE_SLOT_HI + 1) << 30) - 1
+  pcieLo = #MMU_PCIE_SLOT << 30
+  pcieHi = pcieLo + (#MMU_PCIE_BLOCKS << 21) - 1
   If gPiAddrLo <> $100000000 : ProcedureReturn 136 : EndIf
   If gPiAddrHi <> pcieLo - 1 : ProcedureReturn 137 : EndIf
   If HwAddrCheck(pcieLo, pcieLo + 3, 0) <> #HW_ADDR_SAFE : ProcedureReturn 138 : EndIf

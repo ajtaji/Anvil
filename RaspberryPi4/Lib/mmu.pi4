@@ -1014,7 +1014,8 @@ EndProcedure
 ;  no driver's coherency is touched. That is the invariant that makes
 ;  stage 1 safe, and it is fully intact.
 ;
-;  Peripherals ARE mapped Device-nGnRnE, which is what they must be.
+;  Peripherals ARE mapped Device-nGnRnE, which is what they must be, and
+;  NEVER EXECUTE - see #MMU_ATTR_DEVICE for what leaving that out did.
 ;
 ;  A visible side effect, stated so it is not mistaken for a fault: the
 ;  console may get FASTER at stage 1, because framebuffer writes can be
@@ -1043,9 +1044,11 @@ EndProcedure
 ;  level 1 whenever va_bits < 39. With 36 bits the level-1 index is bits
 ;  [35:30], so SIXTY-FOUR entries cover the whole 64 GiB space.
 ;
-;  So the entire stage-1 map is ONE level-1 table of 64 used entries,
-;  plus ONE level-2 table to split the top gigabyte of the 32-bit
-;  space. 8 KiB of page tables in total, and no level-3 table at all.
+;  So the map is ONE level-1 table of 64 used entries, plus level-2
+;  tables that split three of its gigabytes: the top one of the 32-bit
+;  space, the low one once a region in it is Non-Cacheable, and the one
+;  the PCIe window begins. 16 KiB of page tables in total, and no
+;  level-3 table at all.
 ;
 ;  A full 4 KiB is allocated for the level-1 table even though only 64
 ;  of its 512 slots can ever be indexed. That is deliberate: 4 KiB
@@ -1062,9 +1065,10 @@ EndProcedure
 ;    1   $0_4000_0000  Normal NC   DRAM bank 1
 ;    2   $0_8000_0000  Normal NC   DRAM bank 1
 ;    3   $0_C000_0000  TABLE       split - see the level-2 table below
-;    4..23             INVALID     nothing is there
-;    24..31            Device      PCIe outbound window
-;    32..63            INVALID     nothing is there
+;    4..23             INVALID     nothing this map uses is there
+;    24  $6_0000_0000  TABLE       32 blocks of 2 MiB Device: the PCIe
+;                                  outbound window; the rest INVALID
+;    25..63            INVALID     nothing is there
 ;
 ;  Level 2 under slot 3, five hundred and twelve 2 MiB slots covering
 ;  $C000_0000..$FFFF_FFFF:
@@ -1086,16 +1090,16 @@ EndProcedure
 ;
 ;  THE TWO WINDOWS THAT MUST NOT BE MISSED, both mapped above:
 ;
-;    * THE PCIe OUTBOUND WINDOW AT CPU $6_0000_0000, ABOVE 4 GiB. Slots
-;      24..31. Omit it and the VL805 XHCI controller is unreachable -
+;    * THE PCIe OUTBOUND WINDOW AT CPU $6_0000_0000, ABOVE 4 GiB: slot
+;      24. Omit it and the VL805 XHCI controller is unreachable -
 ;      USB and the boot medium stop, silently, while a page table
 ;      checked against the DRAM map looks perfectly correct.
-;      Eight slots, 8 GiB, are mapped rather than the one gigabyte
-;      RaspberryPi4/Lib/pcie.pi4:462 and bcm2711.dtsi:551 strictly
-;      require, because pcie.pi4:205 reads the window as running to
-;      $7_FFFF_FFFF and the two readings disagree. Seven spare
-;      descriptors is a trivial price for covering both, and mapping
-;      Device address space that turns out to be empty costs nothing.
+;      EXACTLY the 64 MiB that pcie.pi4 opens (#PCIE_OUT_SIZE), and not
+;      a block more. Up to build 598 this mapped all 8 GiB that the
+;      address space sets aside for PCIe, on the grounds that mapping
+;      empty Device space costs nothing. It does not cost nothing. An
+;      access there is answered by nobody: it does not fault, it never
+;      ends, and the whole chip stands still with it.
 ;
 ;    * THE ARM-LOCAL WINDOW AT $FF80_0000, inside level-2 slots
 ;      480..511. It holds the local timers, the GIC-400 and THE
@@ -1103,7 +1107,7 @@ EndProcedure
 ;      and core 1 can never be started.
 ;
 ;  WHAT IS DELIBERATELY LEFT INVALID, and what that changes. Slots
-;  4..23 and 32..63 are zero, which is PTE_TYPE_FAULT
+;  4..23 and 25..63 are zero, which is PTE_TYPE_FAULT
 ;  (v2025.01_armv8_mmu.h:46). Nothing is there, so nothing should touch
 ;  them. But note the behaviour change, because it is real: today a
 ;  stray access to those addresses is a silent nothing, and after
@@ -1185,18 +1189,27 @@ EndProcedure
 ;   PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE=0)   $000   mmu.h:60, :28
 ;   PTE_BLOCK_NON_SHARE           (0<<8)    $000   mmu.h:62
 ;   PTE_BLOCK_AF                  (1<<10)   $400   mmu.h:65
+;   PTE_BLOCK_UXN, XN at EL2/EL3  (1<<54)          mmu.h:68
 ;
 ; THE ACCESS FLAG IS NOT OPTIONAL. With AF clear, the very first access
 ; through the descriptor takes an Access Flag fault. It is one bit, it
 ; is easy to leave out, and leaving it out produces a board that dies
 ; on the instruction after the enable with no console.
 ;
-; PXN and UXN are deliberately NOT set, unlike U-Boot's device
-; mappings. See ONE DELIBERATE DEPARTURE above: in stage 1 the
-; distinction between "memory we execute from" and "memory we do not"
-; is not yet expressed, so nothing is marked execute-never. Stage 2
-; introduces that split properly.
-#MMU_ATTR_DEVICE = $401
+; NEVER EXECUTE IS NOT OPTIONAL EITHER. A processor never reads Device
+; memory ahead of need for data, but it may FETCH INSTRUCTIONS from it
+; ahead of need, on a guessed branch, unless this bit says no. The guess
+; takes its target from a register, and the register can hold anything -
+; the time, for one. From 477.2 to 636.3 seconds after the start the
+; 54 MHz counter reads $6_0000_0000 to $7_FFFF_FFFF, which are also the
+; addresses of the PCIe range. Up to build 598 this bit was clear, and
+; the monitor's prompt froze the whole chip within seconds of getting
+; there while it was drawing or serving the network: no exception, the
+; other cores standing as well, only the hardware watchdog alive. With
+; the bit set and nothing else changed it ran through
+; (docs/evidence/pi4-build-599-20261225).
+; In the EL2 and EL3 regimes bit 54 is XN and bit 53 is reserved, zero.
+#MMU_ATTR_DEVICE = $40000000000401
 
 ; The same, for Normal Inner/Outer Non-Cacheable:
 ;   PTE_TYPE_BLOCK                (1<<0)    $001   mmu.h:49
@@ -1290,7 +1303,8 @@ EndProcedure
 CompilerIf #PMF_CHIP <> 2712
 #MMU_L1_ENTRIES  = 64            ; va_bits 36, level-1 index is [35:30]
 #MMU_L2_ENTRIES  = 512           ; a full 4 KiB table, 9 index bits
-#MMU_TABLE_BYTES = 8192          ; two 4 KiB tables, level 1 then level 2
+#MMU_TABLE_BYTES = 16384         ; four 4 KiB tables: level 1, then the level
+                                 ; 2s of slot 3, slot 0 and slot 24
 
 ; The one level-1 slot that is split by a level-2 table, and the
 ; boundary inside it. $FC000000 is where DRAM stops and the VideoCore
@@ -1299,10 +1313,11 @@ CompilerIf #PMF_CHIP <> 2712
 #MMU_SPLIT_SLOT  = 3
 #MMU_PERIPH_BASE = $FC000000
 
-; The PCIe outbound window, in level-1 slots. Slot 24 is
-; $6_0000_0000 (24 * 1 GiB). See THE MAP above for why eight slots.
-#MMU_PCIE_SLOT_LO = 24
-#MMU_PCIE_SLOT_HI = 31
+; The PCIe outbound window: the level-1 slot it begins, $6_0000_0000
+; (24 * 1 GiB), and its size in 2 MiB blocks - pcie.pi4's #PCIE_OUT_SIZE,
+; 64 MiB. See THE TWO WINDOWS above for why no more than that.
+#MMU_PCIE_SLOT = 24
+#MMU_PCIE_BLOCKS = 32
 CompilerElse
 ; ======================================================================
 ;  THE BCM2712 MAP (Raspberry Pi 5, Cortex-A76, -t pi5)
@@ -1498,6 +1513,7 @@ Procedure.i MmuBuildTables(base.i)
   Define pa.i
   Define l2.i
   Define l2low.i
+  Define l2pcie.i
   Define d.i
   Define k.i
 
@@ -1556,6 +1572,17 @@ Procedure.i MmuBuildTables(base.i)
     Next
   EndIf
 
+  ; ---- a THIRD level-2 table: the gigabyte the PCIe window begins ----
+  l2pcie = base + 12288
+  For i = 0 To #MMU_L2_ENTRIES - 1
+    If i < #MMU_PCIE_BLOCKS
+      d = (#MMU_PCIE_SLOT << 30) | (i << 21) | #MMU_ATTR_DEVICE
+    Else
+      d = #MMU_DESC_FAULT
+    EndIf
+    PokeI(l2pcie + (i << 3), d)
+  Next
+
   ; ---- the level-1 table: sixty-four 1 GiB slots --------------------
   For i = 0 To #MMU_L1_ENTRIES - 1
     pa = i << 30
@@ -1580,11 +1607,9 @@ Procedure.i MmuBuildTables(base.i)
         EndIf
         k = k + 1
       Wend
-    ElseIf i < #MMU_PCIE_SLOT_LO
-      d = #MMU_DESC_FAULT
-    ElseIf i <= #MMU_PCIE_SLOT_HI
+    ElseIf i = #MMU_PCIE_SLOT
       ; The PCIe outbound window, above 4 GiB.
-      d = pa | #MMU_ATTR_DEVICE
+      d = l2pcie | #MMU_DESC_TABLE
     Else
       d = #MMU_DESC_FAULT
     EndIf

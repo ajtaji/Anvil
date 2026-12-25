@@ -1,0 +1,40 @@
+; SPDX-License-Identifier: MIT
+; Copies the memory map the monitor's prompt runs under - the level-1 table and every
+; level-2 table it points at - out of the registers and memory, for
+; memoryMapProofCheck.py to walk and to hold against its own idea of the board. (The
+; monitor switches the map off while a program runs, but leaves it where it is.)
+; The report at $06800000: +0 "MMAP", +28 its size, +32 how many level-2 tables,
+; +64 TTBR0, +72 TCR, +80 MAIR (all _EL3), +128 the 64 level-1 entries,
+; +640 for each level-2 table its level-1 slot; the tables from +4096 on.
+EnableExplicit
+#MMP_REPORT = $06800000
+Procedure.i mmpTtbr()
+  Asm
+    mrs x0, ttbr0_el3
+  EndAsm
+EndProcedure
+Procedure.i mmpTcr()
+  Asm
+    mrs x0, tcr_el3
+  EndAsm
+EndProcedure
+Procedure.i mmpMair()
+  Asm
+    mrs x0, mair_el3
+  EndAsm
+EndProcedure
+Procedure.i Main()
+  Protected map.i, k.i, j.i, d.i, n.i, from.i, into.i
+  map = mmpTtbr() & $FFFFFFFFF000
+  PokeI(#MMP_REPORT + 64, mmpTtbr()) : PokeI(#MMP_REPORT + 72, mmpTcr()) : PokeI(#MMP_REPORT + 80, mmpMair())
+  For k = 0 To 63
+    d = PeekI(map + k * 8) : PokeI(#MMP_REPORT + 128 + k * 8, d)
+    If (d & 3) = 3 And n < 8
+      PokeI(#MMP_REPORT + 640 + n * 8, k) : from = d & $FFFFFFFFF000 : into = #MMP_REPORT + 4096 + n * 4096
+      For j = 0 To 511 : PokeI(into + j * 8, PeekI(from + j * 8)) : Next
+      n = n + 1
+    EndIf
+  Next
+  PokeL(#MMP_REPORT, $50414D4D) : PokeL(#MMP_REPORT + 28, 4096 + n * 4096) : PokeL(#MMP_REPORT + 32, n)
+  ProcedureReturn #MMP_REPORT
+EndProcedure

@@ -1050,6 +1050,17 @@ every register and the top of the stack, or the name of the step. The record is
 in the same page as the one of `last run`, and like that one it is gone when the
 power was off.
 
+The freeze this was built to catch is found and mended in build 599. Before that
+a Raspberry Pi 4 could stop dead between 8 and 10 1/2 minutes after it had
+started, while it was drawing or serving the network, and needed the power
+switch. The processor guesses ahead, and a wrong guess could make it fetch an
+instruction from whatever address a register held. At that age the clock's own
+count, 54 million a second, reads like the addresses set aside for PCI Express,
+where nothing answers, and the whole chip waited there for ever. Those addresses
+are no longer in the monitor's memory map, and no device's registers may be
+fetched as instructions any more. The Raspberry Pi 3 and 5 have the second half
+of that too.
+
 @NOTE A command is not such a step. Some of them take minutes and are right to,
 so a command that never ends still needs the power switch, and a payload has the
 deadman.

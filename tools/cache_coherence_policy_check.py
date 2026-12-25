@@ -99,17 +99,18 @@ def fixture(src):
     mmu, memmap, dma, cache = src[MMU], src[MEMMAP], src[DMA], src[CACHE]
     names = ("MMU_ATTR_DEVICE", "MMU_ATTR_NORMAL_NC", "MMU_DRAM_ATTR", "MMU_DESC_TABLE",
              "MMU_DESC_FAULT", "MMU_L1_ENTRIES", "MMU_L2_ENTRIES", "MMU_TABLE_BYTES",
-             "MMU_SPLIT_SLOT", "MMU_PERIPH_BASE", "MMU_PCIE_SLOT_LO", "MMU_PCIE_SLOT_HI",
-             "MMU_ERR_NULL", "MMU_ERR_ALIGN", "MMU_ERR_LOW", "MMU_NC_MAX", "MMU_TCR_EL2",
+             "MMU_SPLIT_SLOT", "MMU_PERIPH_BASE", "MMU_PCIE_SLOT", "MMU_PCIE_BLOCKS",
+             "MMU_ERR_NULL", "MMU_ERR_ALIGN", "MMU_ERR_LOW", "MMU_ERR_NC_HIGH", "MMU_NC_MAX", "MMU_TCR_EL2",
              "MMU_MAIR_EL2")
-    fb = ("MON_FB_LO", "MON_FB_HI", "MON_FB_SCAN", "MON_FB_DRAW", "MON_FB_BYTES")
+    fb = ("MON_FB_LO", "MON_FB_HI", "MON_FB_SCAN", "MON_FB_DRAW", "MON_FB_BYTES",
+          "MON_VK_HEAP_LO", "MON_VK_HEAP_HI", "MON_LOWDMA_LO", "MON_LOWDMA_HI")
     return ("EnableExplicit\n" + "\n".join(const(mmu, n) for n in names) + "\n"
             + "\n".join(const(memmap, n) for n in fb) + "\n"
             + const(dma, "DMA_CACHE_LINE") + "\n" + const(dma, "DMA_NC_MAX") + "\n"
             + "#ANVIL_CACHE = 1\n#ANVIL_V3D_CONSOLE = 0\n"
             "Global Dim mmu_ncLo.i[#MMU_NC_MAX]\nGlobal Dim mmu_ncHi.i[#MMU_NC_MAX]\n"
             "Global mmu_ncN.i\nGlobal mmu_ttbr.i\nGlobal mmu_tcr.i\nGlobal mmu_mair.i\n"
-            "Global gCacheOn.i\nGlobal gCacheDspLo.i\nGlobal gCacheDspHi.i\n"
+            "Global gCacheOn.i\nGlobal gCacheRetired.i\nGlobal gCacheDspLo.i\nGlobal gCacheDspHi.i\n"
             "Global dma_walklo.i\nGlobal dma_walkhi.i\nGlobal dma_cacheOff.i\n"
             "Global Dim dma_ncLo.i[#DMA_NC_MAX]\nGlobal Dim dma_ncHi.i[#DMA_NC_MAX]\nGlobal dma_ncN.i\n"
             "Global tReady.i\nGlobal tBase.i\nGlobal tSize.i\n"

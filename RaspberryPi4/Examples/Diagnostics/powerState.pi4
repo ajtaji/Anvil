@@ -1,0 +1,19 @@
+; SPDX-License-Identifier: MIT
+; What the firmware has seen of the board's supply and heat since it started, and the
+; clocks as it measures them. Returns the word of tag $00030046 as x0:
+;   bit 0 undervoltage now, 1 clock capped now, 2 throttled now, 3 soft temperature limit now,
+;   bits 16 to 19 the same at any time since the start. 0 is a healthy board.
+; The report has it too, with the clocks measured, in Hz: ARM, core, V3D.
+EnableExplicit
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+Procedure.i Main()
+  Protected w.i
+  If MailboxInit() = 0 : ProcedureReturn $FFFFFFFF : EndIf
+  If MailboxBegin($00030046, 4, 4) = 0 : ProcedureReturn $FFFFFFFE : EndIf
+  If MailboxSend() = 0 : ProcedureReturn $FFFFFFFD : EndIf
+  w = MailboxWord(0) & $FFFFFFFF
+  PokeL($06800000, w) : PokeL($06800004, MailboxClockRateMeasured(3)) : PokeL($06800008, MailboxClockRateMeasured(4)) : PokeL($0680000C, MailboxClockRateMeasured(5))
+  ProcedureReturn w
+EndProcedure

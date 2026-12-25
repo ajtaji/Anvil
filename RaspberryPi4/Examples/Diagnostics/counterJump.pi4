@@ -1,0 +1,34 @@
+; SPDX-License-Identifier: MIT
+; Sets the chip's 64-bit core counter forward to #CJ_SECONDS seconds, through the two
+; registers of the ARM local block that write it (low word first; the high word's write
+; takes both over), and returns. For trouble that comes at a certain time after the
+; start: whether it follows the counter or the time that really went by. With
+; tools/prompt_load.py it repeats in two minutes what froze the monitor up to build 598.
+; The report at $06800000: +0 ticks before, +8 ticks after, +16 system timer before, +20 after.
+EnableExplicit
+CompilerIf Defined(CJ_SECONDS, #PB_Constant) = 0
+  #CJ_SECONDS = 470
+CompilerEndIf
+Procedure.i cjTicks()
+  Asm
+    isb
+    mrs x0, cntpct_el0
+  EndAsm
+EndProcedure
+Procedure cjBarrier()
+  Asm
+    dsb sy
+    isb
+  EndAsm
+EndProcedure
+Procedure.i Main()
+  Protected want.i
+  PokeI($06800000, cjTicks()) : PokeL($06800010, PeekL($FE003004))
+  want = 54000000 * #CJ_SECONDS
+  If cjTicks() < want
+    PokeL($FF80001C, want & $FFFFFFFF) : cjBarrier()
+    PokeL($FF800020, (want >> 32) & $FFFFFFFF) : cjBarrier()
+  EndIf
+  PokeI($06800008, cjTicks()) : PokeL($06800014, PeekL($FE003004)) : PokeL($0680001C, 32) : cjBarrier()
+  ProcedureReturn $06800000
+EndProcedure

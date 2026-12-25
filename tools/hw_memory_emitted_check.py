@@ -129,6 +129,9 @@ def production() -> dict[str, str]:
     mem = HW_MEM.read_text(encoding="utf-8")
     addr = HW_ADDR.read_text(encoding="utf-8")
     mmu = MMU.read_text(encoding="utf-8")
+    # The BCM2711's half of the library: the BCM2712's repeats some of the names.
+    mmu = mmu[mmu.index("CompilerIf #PMF_CHIP <> 2712\n#MMU_L1_ENTRIES") :]
+    mmu = mmu[: mmu.index("\nCompilerElse")]
 
     decode = extract_procedure(
         mem, "Procedure.i HwMemFromRevision(rev.i)", "HwMemFromRevision"
@@ -149,6 +152,12 @@ def production() -> dict[str, str]:
     check = extract_procedure(
         addr, "Procedure.i HwAddrCheck(lo.i, hi.i, forWrite.i)", "HwAddrCheck"
     )
+    # The Raspberry Pi 5's arm answers for another chip and is not built here.
+    check, arms = re.subn(
+        r"(?ms)^  CompilerIf #PMF_CHIP = 2712\n.*?^  CompilerEndIf\n", "", check
+    )
+    if arms != 1:
+        raise SystemExit("hw memory gate: HwAddrCheck has %d arms for the BCM2712" % arms)
     if check.count("ProcedureReturn #HW_ADDR_ABSENT") != 1:
         raise SystemExit(
             "hw memory gate: HwAddrCheck does not have exactly one "
@@ -164,12 +173,12 @@ def production() -> dict[str, str]:
     return {
         # The three numbers the page tables are built from come out of
         # mmu.pi4, and the probe recomputes the window's addresses from the
-        # two slot numbers rather than being told them - which is what makes
+        # slot number and the block count rather than being told them - which is what makes
         # the edges in hw_addr.pi4 a claim something can falsify.
         "periph": (
             extract_constant(mmu, "#MMU_PERIPH_BASE", "#MMU_PERIPH_BASE")
-            + extract_constant(mmu, "#MMU_PCIE_SLOT_LO", "#MMU_PCIE_SLOT_LO")
-            + extract_constant(mmu, "#MMU_PCIE_SLOT_HI", "#MMU_PCIE_SLOT_HI")
+            + extract_constant(mmu, "#MMU_PCIE_SLOT", "#MMU_PCIE_SLOT")
+            + extract_constant(mmu, "#MMU_PCIE_BLOCKS", "#MMU_PCIE_BLOCKS")
         ),
         "edges": (
             extract_constant(addr, "#PI_DRAM_HIGH_BASE", "#PI_DRAM_HIGH_BASE")

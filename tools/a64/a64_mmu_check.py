@@ -99,7 +99,7 @@ UBOOT_ARMV8_MMU_MT = {
 UBOOT_SYSTEM_CR_M_SHIFT = 0
 
 
-def expected_map(dev: int, nc: int) -> tuple[list[int], list[int]]:
+def expected_map(dev: int, nc: int) -> tuple[list[int], list[int], list[int]]:
     """The map, recomputed here.  See mmu.pi4's THE MAP, ENTRY BY ENTRY."""
     l1 = []
     for i in range(64):
@@ -108,15 +108,17 @@ def expected_map(dev: int, nc: int) -> tuple[list[int], list[int]]:
             l1.append((TABLES + 4096) | 3)          # PTE_TYPE_TABLE
         elif i < 3:
             l1.append(pa | nc)
-        elif 24 <= i <= 31:
-            l1.append(pa | dev)
+        elif i == 24:
+            l1.append((TABLES + 12288) | 3)
         else:
             l1.append(0)                            # PTE_TYPE_FAULT
     l2 = []
     for i in range(512):
         pa = 0xC0000000 + (i << 21)
         l2.append(pa | (nc if pa < 0xFC000000 else dev))
-    return l1, l2
+    # The PCIe window: 64 MiB from $6_0000_0000, and nothing behind it.
+    l2pcie = [(0x600000000 + (i << 21)) | dev if i < 32 else 0 for i in range(512)]
+    return l1, l2, l2pcie
 
 
 def lib_constant(name: str) -> int:
@@ -314,7 +316,10 @@ def run_gate(compiler: str, probe: pathlib.Path = PROBE) -> int:
            "#MMU_TCR_EL2 is $%X, the headers give $%X"
            % (lib_constant("MMU_TCR_EL2"), tcr))
 
-    dev = (1 << 0) | (mt["MT_DEVICE_NGNRNE"] << 2) | (0 << 8) | (1 << 10)
+    # Bit 54, XN in the EL2 and EL3 regimes (PTE_BLOCK_UXN, armv8/mmu.h:68):
+    # without it the processor may fetch instructions from a device ahead of
+    # need, which froze the Pi 4 whenever its counter read like a PCIe address.
+    dev = (1 << 0) | (mt["MT_DEVICE_NGNRNE"] << 2) | (0 << 8) | (1 << 10) | (1 << 54)
     nc = (1 << 0) | (mt["MT_NORMAL_NC"] << 2) | (3 << 8) | (1 << 10)
     expect(dev == lib_constant("MMU_ATTR_DEVICE"),
            "#MMU_ATTR_DEVICE is $%X, the headers give $%X"
@@ -346,7 +351,7 @@ def run_gate(compiler: str, probe: pathlib.Path = PROBE) -> int:
     print("constants recomputed from the pinned U-Boot v2025.01 definitions:")
     print("   MAIR_EL2        $%016X" % mair)
     print("   TCR_EL2         $%016X" % tcr)
-    print("   attr Device     $%03X" % dev)
+    print("   attr Device     $%016X" % dev)
     print("   attr Normal NC  $%03X" % nc)
     print("   attr Normal WB  $%03X" % wb)
     print("   DRAM is mapped  $%03X   (%s)"
@@ -360,7 +365,7 @@ def run_gate(compiler: str, probe: pathlib.Path = PROBE) -> int:
         build(compiler, probe, img)
         mem, uart, msr_writes = run(img)
     text = uart.decode("utf-8", "replace")
-    l1_want, l2_want = expected_map(dev, dram)
+    l1_want, l2_want, l2pcie_want = expected_map(dev, dram)
 
     bad = 0
     for i, want in enumerate(l1_want):
@@ -377,18 +382,26 @@ def run_gate(compiler: str, probe: pathlib.Path = PROBE) -> int:
             if bad <= 5:
                 fails.append("L2 slot %d is $%016X, expected $%016X"
                              % (i, got, want))
+    for i, want in enumerate(l2pcie_want):
+        got = read_u64(mem, TABLES + 12288 + i * 8)
+        if got != want:
+            bad += 1
+            if bad <= 5:
+                fails.append("PCIe slot %d is $%016X, expected $%016X"
+                             % (i, got, want))
     if bad > 5:
         fails.append("...and %d more wrong descriptors" % (bad - 5))
-    count += 576
-    print("descriptors: 64 level-1 + 512 level-2 checked, %d wrong" % bad)
+    count += 1088
+    print("descriptors: 64 level-1 + 2 x 512 level-2 checked, %d wrong" % bad)
 
     # -- the two whose absence is silent on the bench ------------------
-    pcie = read_u64(mem, TABLES + 24 * 8)
-    expect(pcie == (24 << 30) | dev,
-           "L1 slot 24 is $%016X - the PCIe outbound window at CPU "
-           "$6_0000_0000 is NOT mapped Device. USB would die silently."
-           % pcie)
-    print("PCIe outbound   L1 slot 24   $%016X" % pcie)
+    pcie = read_u64(mem, TABLES + 12288)
+    expect(read_u64(mem, TABLES + 24 * 8) == (TABLES + 12288) | 3
+           and pcie == (24 << 30) | dev,
+           "the first block behind L1 slot 24 is $%016X - the PCIe outbound "
+           "window at CPU $6_0000_0000 is NOT mapped Device. USB would die "
+           "silently." % pcie)
+    print("PCIe outbound   first block  $%016X" % pcie)
 
     al_slot = (0xFF800000 - 0xC0000000) >> 21
     armlocal = read_u64(mem, TABLES + 4096 + al_slot * 8)

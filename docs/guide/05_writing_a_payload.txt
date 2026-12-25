@@ -354,6 +354,14 @@ constraint is the alignment one above - the emitter aligns the section,
 and a wide load off an unaligned address with the MMU off faults
 silently.
 
+@NOTE If your program switches on a memory map of its own with
+RaspberryPi4/Lib/mmu.pi4, give `MmuBuildTables` 16 KB on a 4 KB boundary: since
+build 599 it writes four tables. Of the PCI Express range it maps
+the 64 MB at $6_0000_0000 that the USB controller answers for, so a stray pointer
+past them is an exception with an address, not a board that stands still. If you
+write the tables yourself, mark every device never-execute (bit 54): the processor
+may fetch instructions ahead from anything that is not.
+
 @SECTION Returning a value
 
 Make `Main()` return a value and build with `--entry-returns`. It arrives

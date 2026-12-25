@@ -119,8 +119,9 @@
 ;
 ;      $0_00000000..$0_FFFFFFFF   slots 0..3: DRAM, then the peripheral
 ;                                 and ARM-local apertures
-;      $6_00000000..$7_FFFFFFFF   slots #MMU_PCIE_SLOT_LO.._HI: the
-;                                 PCIe outbound window
+;      $6_00000000..$6_03FFFFFF   #MMU_PCIE_BLOCKS blocks of slot
+;                                 #MMU_PCIE_SLOT: the PCIe outbound
+;                                 window
 ;
 ;  and everything else faults. A FAULT IS WORSE THAN A WRONG VALUE:
 ;  Anvil prints its fatal report and stops, the console dies with it,
@@ -146,7 +147,7 @@
 ;  inside the unmapped span, and it is refused for the stronger and
 ;  truer reason before the size is ever consulted.
 ;
-;  IT BORROWS #MMU_PERIPH_BASE, #MMU_PCIE_SLOT_LO AND #MMU_PCIE_SLOT_HI
+;  IT BORROWS #MMU_PERIPH_BASE, #MMU_PCIE_SLOT AND #MMU_PCIE_BLOCKS
 ;  FROM RaspberryPi4/Lib/mmu.pi4 rather than writing the addresses
 ;  again. Those are the numbers the page tables are actually built from,
 ;  and this file's whole claim is about what those tables map: a second
@@ -178,13 +179,15 @@
 #PI_DRAM_HIGH_BASE  = $100000000
 
 ; THE PCIe OUTBOUND WINDOW, THE ONLY OTHER THING THE TABLES MAP. These are
-; mmu.pi4's #MMU_PCIE_SLOT_LO and #MMU_PCIE_SLOT_HI turned into addresses -
-; slot 24 is $6_0000_0000 and slot 31 ends at $7_FFFFFFFF - written out
-; because a constant initialiser in this compiler takes no arithmetic and
-; `#MMU_PCIE_SLOT_LO << 30` cannot be written here. The gate recomputes both
-; from the slot numbers, so the two cannot drift apart in silence.
+; mmu.pi4's #MMU_PCIE_SLOT and #MMU_PCIE_BLOCKS turned into addresses -
+; slot 24 is $6_0000_0000 and 32 blocks of 2 MiB end at $6_03FFFFFF -
+; written out because a constant initialiser in this compiler takes no
+; arithmetic. The gate recomputes both from those numbers, so the two
+; cannot drift apart in silence. Up to build 598 this said $7_FFFFFFFF, and
+; `memory` on an address past the window was called safe and froze the chip:
+; nobody answers there.
 #PI_PCIE_WINDOW_LO  = $600000000
-#PI_PCIE_WINDOW_HI  = $7FFFFFFFF
+#PI_PCIE_WINDOW_HI  = $603FFFFFF
 
 ; THE TOP OF WHAT THE TRANSLATION REGIME COVERS AT ALL. mmu.pi4 builds 64
 ; level-1 slots of a gigabyte each, so the tables span 64 GiB and an address

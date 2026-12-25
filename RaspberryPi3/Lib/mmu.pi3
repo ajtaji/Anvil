@@ -266,12 +266,19 @@ EndProcedure
 ;   MEMTYPE index 0                          $000
 ;   NON_SHARE        (0<<8)                  $000
 ;   AF, the access flag (1<<10)              $400
+;   XN, never execute at EL2/EL3 (1<<54)
 ;
 ; THE ACCESS FLAG IS NOT OPTIONAL. With AF clear the very first access
 ; through the descriptor takes an Access Flag fault. It is one bit, it
 ; is easy to leave out, and leaving it out produces a board that dies on
 ; the instruction after the enable with nothing on the console.
-#MMU3_ATTR_DEVICE = $401
+;
+; NEVER EXECUTE IS NOT OPTIONAL EITHER. Without it the processor may fetch
+; instructions from the peripherals ahead of need, on a guessed branch
+; whose register holds whatever it holds; RaspberryPi4/Lib/mmu.pi4 tells
+; at #MMU_ATTR_DEVICE how that froze a Pi 4. Reading some of these
+; registers also changes them.
+#MMU3_ATTR_DEVICE = $40000000000401
 
 ; Normal Inner/Outer Non-Cacheable - MAIR index 3, inner shareable:
 ;   BLOCK $001 | (3<<2) $00C | INNER_SHARE $300 | AF $400

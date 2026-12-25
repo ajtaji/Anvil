@@ -237,6 +237,8 @@ def check_case(name: str, img: pathlib.Path, ram: int, nclo: int, nchi: int) -> 
             raise Fail(f"{name}: ${a:X} translates to ${pa:X}; the map must be identity")
         if not d & (1 << 10):
             errs.append(f"{name}: block for ${a:X} has no Access Flag (mmu.h:65)")
+        if MAIR_BYTE.get(idx) == 0 and not d >> 54 & 1:
+            errs.append(f"{name}: device block for ${a:X} may be executed: no XN, bit 54 (mmu.h:68)")
         return KIND.get(MAIR_BYTE.get(idx), f"attr{idx}")
 
     # RAM bands the monitor, stub, DTB and framebuffer occupy: mapped Normal.
@@ -307,6 +309,7 @@ def scenarios(img: pathlib.Path) -> list[str]:
 
 
 MUTANTS = [
+    ("devices executable", "#MMU_ATTR_DEVICE = $40000000000401", "#MMU_ATTR_DEVICE = $401"),
     ("PS 36-bit", "#MMU_TCR_2712     = $80823518", "#MMU_TCR_2712     = $80813518"),
     ("T0SZ 25 with a level-0 table", "#MMU_TCR_2712     = $80823518", "#MMU_TCR_2712     = $80823519"),
     ("RP1 window cacheable", "    ElseIf i >= #MMU_PCIE_SLOT_LO And i <= #MMU_PCIE_SLOT_HI\n      d = pa | #MMU_ATTR_DEVICE",

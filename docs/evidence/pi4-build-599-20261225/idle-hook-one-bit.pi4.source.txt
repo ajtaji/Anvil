@@ -1,0 +1,80 @@
+; For the installed build 598 only: hangs a small routine in the monitor's idle hook, in
+; front of the one that is there. With #HB_SET = 1 it marks the PCIe range's level-1
+; entries of the live map never-execute whenever the monitor has built the map anew;
+; with 0 it does all the same work but leaves the entries alone.
+EnableExplicit
+#HB_SET = 1
+#HB_HOOKVAR = 301099400
+#HB_OLD = 4128148
+#HB_CODE = $07D10000
+#HB_DATA = $07D18000   ; +0 rounds, +8 the old hook, +16 the bit to set (or 0), +24 how often set, +32 last entry 24
+ProcedureNaked HookCode()
+  ASM
+    movz x9, #0x07D1, lsl #16
+    movk x9, #0x8000
+    ldr x1, [x9]
+    add x1, x1, #1
+    str x1, [x9]
+    mrs x0, ttbr0_el3
+    ldr x3, [x9, #16]
+    ldr x1, [x0, #192]
+    and x2, x1, x3
+    cmp x2, x3
+    b.eq hookCodeDone
+    movz x4, #8
+    add x5, x0, #192
+hookCodeNext:
+    ldr x1, [x5]
+    orr x1, x1, x3
+    str x1, [x5]
+    add x5, x5, #8
+    subs x4, x4, #1
+    b.ne hookCodeNext
+    dsb sy
+    tlbi alle3
+    ic iallu
+    dsb sy
+    isb
+    ldr x1, [x9, #24]
+    add x1, x1, #1
+    str x1, [x9, #24]
+hookCodeDone:
+    ldr x1, [x0, #192]
+    str x1, [x9, #32]
+    ldr x16, [x9, #8]
+    br x16
+  EndASM
+EndProcedure
+ProcedureNaked HookCodeEnd()
+  ASM
+    ret
+  EndASM
+EndProcedure
+Procedure hbClean(address.i)
+  ASM
+    dc civac, x0
+  EndASM
+EndProcedure
+Procedure hbGo()
+  ASM
+    dsb sy
+    ic iallu
+    dsb sy
+    isb
+  EndASM
+EndProcedure
+Procedure.i Main()
+  Protected k.i, n.i
+  If PeekI(#HB_HOOKVAR) <> #HB_OLD : PokeI($06800000, PeekI(#HB_HOOKVAR)) : ProcedureReturn 1 : EndIf
+  n = @HookCodeEnd() - @HookCode()
+  For k = 0 To n - 1 Step 4 : PokeL(#HB_CODE + k, PeekL(@HookCode() + k)) : Next
+  For k = 0 To 63 Step 8 : PokeI(#HB_DATA + k, 0) : Next
+  PokeI(#HB_DATA + 8, #HB_OLD)
+  If #HB_SET = 1 : PokeI(#HB_DATA + 16, 1 << 54) : EndIf
+  hbGo()
+  For k = 0 To n + 63 Step 64 : hbClean(#HB_CODE + k) : Next
+  hbGo()
+  PokeI(#HB_HOOKVAR, #HB_CODE)
+  PokeL($0680001C, 32)
+  ProcedureReturn $06800000
+EndProcedure
