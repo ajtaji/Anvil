@@ -486,7 +486,7 @@ earlier run of the same payload on build 151; both WAVs `9fa6b9bdfb3e602f...`, 0
 samples clamped. Both runs exit 0, both ledger rows written and released.
 
 **The check is a digest, and so is an upload's verdict.** SHA-256 on the board
-ran at about 1.76 MB/s here. A resident asset costs the check; an asset that
+ran at about 1.76 MB/s here (128 MB/s since build 595). A resident asset costs the check; an asset that
 has to go up costs the check and then the upload with its own verdict. After a
 reset every asset pays both.
 

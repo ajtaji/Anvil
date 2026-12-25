@@ -634,8 +634,8 @@ A real invocation, putting the firmware stub on the boot medium:
 python tools/pi4_upload.py _work/armstub8.bin --to card --name ARMSTUB8.BIN --console wifi --board-ip <ip>
 @ENDFRAG
 
-@NOTE `--cache` is worth knowing about. On this part SHA-256 runs at
-about 61 KB/s with the caches off and about 4,041 KB/s with them on, so
+@NOTE `--cache` is worth knowing about. A Raspberry Pi 4 makes a SHA-256 at
+128 MB/s with the caches on, and at a small part of that with them off, so
 the digest is otherwise the slow half of the run. The default puts the
 caches back the way it found them.
 

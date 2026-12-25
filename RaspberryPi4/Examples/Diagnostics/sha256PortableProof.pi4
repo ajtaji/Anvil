@@ -1,0 +1,4 @@
+; SPDX-License-Identifier: MIT
+; sha256Proof.pi4 with the compression function that every processor can run.
+#SHA256_PORTABLE = 1
+XIncludeFile "RaspberryPi4/Examples/Diagnostics/sha256Proof.pi4"

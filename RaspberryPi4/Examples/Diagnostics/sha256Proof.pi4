@@ -1,0 +1,73 @@
+; SPDX-License-Identifier: MIT
+; SHA-256 on the Raspberry Pi 4, and what it does in a second. 400 messages of random
+; bytes, up to 2,000 long and at every alignment, are hashed whole, then in random
+; pieces with the state saved and another digest made in the middle; then a million
+; times "a". The same again while the MMU is off, for the first 40. All digests go
+; into the report and sha256ProofCheck.py compares them with Python's.
+; sha256PortableProof.pi4 is this program with the version for other processors.
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+XIncludeFile "RaspberryPi4/Lib/safety.pi4"
+XIncludeFile "RaspberryPi4/Lib/mailbox.pi4"
+XIncludeFile "RaspberryPi4/Lib/mmu.pi4"
+XIncludeFile "Anvil/Core/sha256.pbi"
+
+#SP_REPORT = $06800000                 ; magic, error, which version, digests, three free, its size, four times in microseconds; the digests from 256 on
+#SP_MAGIC = $35324853
+#SP_DIGESTS = #SP_REPORT + 256
+#SP_CASES = 400
+#SP_EARLY = 40
+#SP_LONG = 8388608
+Global Dim spTables.a[16384 + 4096]
+Global Dim spText.i[256 + 8]
+Global Dim spMany.i[#SP_LONG / 8 + 8]
+Global Dim spState.i[14]
+Global spSeed.i, spAt.i = #SP_DIGESTS
+
+; The checker makes the same numbers.
+Procedure.i spRandom(below.i)
+  spSeed = (spSeed * 1103515245 + 12345) & $7FFFFFFF
+  ProcedureReturn (spSeed >> 8) % below
+EndProcedure
+Procedure spKeep() : Sha256End(spAt) : spAt = spAt + 32 : EndProcedure
+Procedure spCases(count.i)
+  Protected n.i, k.i, at.i, left.i, piece.i, len.i, text.i, Dim other.i[4]
+  spSeed = 20261225
+  For n = 0 To count - 1
+    len = spRandom(2001) : If n < 130 : len = n : EndIf
+    text = @spText[0] + (n & 7) : For k = 0 To len - 1 : PokeA(text + k, spRandom(256)) : Next
+    Sha256Begin() : Sha256Update(text, len) : spKeep()
+    Sha256Begin() : at = text : left = len
+    While left > 0
+      piece = spRandom(200) : If piece > left : piece = left : EndIf
+      Sha256Update(at, piece) : at = at + piece : left = left - piece
+      If (n & 3) = 0 : Sha256Snapshot(@spState[0]) : Sha256Of(@spText[0], 77, @other[0]) : Sha256Restore(@spState[0]) : EndIf
+    Wend
+    spKeep()
+  Next
+EndProcedure
+Procedure spTime(slot.i, src.i, len.i, times.i)
+  Protected t.i = Micros(), k.i
+  For k = 1 To times : Sha256Begin() : Sha256Update(src, len) : Sha256End(@spState[0]) : Next
+  PokeL(#SP_REPORT + 32 + slot * 4, Micros() - t)
+EndProcedure
+
+Procedure.i Main()
+  Protected k.i, tables.i = ((@spTables[0] + 4095) / 4096) * 4096
+  SafetyWatchdogStart(14)
+  For k = 0 To 15 : PokeL(#SP_REPORT + k * 4, 0) : Next
+  spCases(#SP_EARLY)
+  MmuClearNc() : MmuAddNc(#SP_REPORT, #SP_REPORT + 65536)
+  If MmuBuildTables(tables) : PokeL(#SP_REPORT + 4, 1) : ProcedureReturn #SP_REPORT : EndIf
+  MmuEnableCached() : SafetyWatchdogPet()
+  spCases(#SP_CASES) : SafetyWatchdogPet()
+  For k = 0 To #SP_LONG / 8 : spMany[k] = $6161616161616161 : Next
+  Sha256Begin() : Sha256Update(@spMany[0], 1000000) : spKeep()
+  spTime(0, @spMany[0], #SP_LONG, 1) : SafetyWatchdogPet()
+  spTime(1, @spMany[0] + 1, #SP_LONG, 1) : SafetyWatchdogPet()
+  spTime(2, @spMany[0], 1460, 1000) : spTime(3, @spMany[0], 0, 10000)
+  CompilerIf #SHA256_A64 = 1 : PokeL(#SP_REPORT + 8, 1) : CompilerEndIf
+  PokeL(#SP_REPORT + 12, (spAt - #SP_DIGESTS) / 32) : PokeL(#SP_REPORT + 28, spAt - #SP_REPORT) : PokeL(#SP_REPORT, #SP_MAGIC)
+  MmuDisableCachedFlushed()
+  ProcedureReturn #SP_REPORT
+EndProcedure
