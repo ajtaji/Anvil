@@ -60,6 +60,8 @@ the model of the processor does not run while the board is there.
 
 ## Not known
 
-Whether the three silences of the Khronos test server on build 594 had the same cause: that program made its map with the same
-library, but how old the board was then was not kept. Whether an exception's report is drawn onto the panel (build 598) has still
-not been looked at.
+What ended the Khronos test server on build 594 at 07:01:40: the board had started at 06:33:11 and was 1,709 seconds old, so
+the clock's value was not it. That program made its map with the same library and lacked the same bit, so another value in a
+register may have done the same; longer runs will tell. Of two earlier silences the age was not kept.
+
+Whether an exception's report is drawn onto the panel (build 598) has still not been looked at.
