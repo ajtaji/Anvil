@@ -175,10 +175,11 @@ model.
 25 volumes: FAT12, FAT16 and FAT32 with clusters from 512 bytes to 64 KB, up to
 2 TB, full, with a root folder that is full, with 1,500 names in one folder, in an
 MBR, in a GPT and without a table; exFAT with clusters from 512 bytes to 1 MB, with
-4,096-byte sectors, up to 4 TB. 12,000 operations a round, all as required. Of
-the recorded writes, 40 a volume were taken as the moment the power goes: no file
-was lost that the operation did not touch, a saved file was the old one or the new
-one, and after Linux's repair tool had been at it that was still so.
+4,096-byte sectors, up to 4 TB. 12,000 operations a round, all as required. On 24
+of the volumes, 24 to 40 of the recorded writes were taken as the moment the power
+goes: no file was lost that the operation did not touch, a saved file was the old
+one or the new one, and after Linux's repair tool had been at it that was still
+so. The exFAT volume with 1,500 names is still to be put through that.
 
 What the first round found and what was fixed for it: a save that cut the old file
 to nothing first; names with Greek accents, Armenian, Vietnamese or fullwidth
