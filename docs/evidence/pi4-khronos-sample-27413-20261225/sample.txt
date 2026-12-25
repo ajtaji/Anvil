@@ -1,0 +1,27 @@
+group                                pass  not s. other  cases
+dEQP-VK.api                           938    3447     1   4386
+dEQP-VK.binding_model                 332    2132     0   2464
+dEQP-VK.clipping                        3       3     0      6
+dEQP-VK.compute                         9    1098     0   1107
+dEQP-VK.descriptor_indexing             0       2     0      2
+dEQP-VK.draw                           42     441     0    483
+dEQP-VK.dynamic_state                   1      10     0     11
+dEQP-VK.fragment_operations             2       0     0      2
+dEQP-VK.glsl                          276     189     0    465
+dEQP-VK.image                         243    1489     0   1732
+dEQP-VK.memory                         43      60     1    104
+dEQP-VK.memory_model                   31     269     0    300
+dEQP-VK.multiview                       9       4     0     13
+dEQP-VK.pipeline                     1118    6514     0   7632
+dEQP-VK.query_pool                      7     309     0    316
+dEQP-VK.rasterization                   3     244     0    247
+dEQP-VK.renderpasses                  332    1007     0   1339
+dEQP-VK.robustness                     32    1582     0   1614
+dEQP-VK.spirv_assembly                 75    1078     0   1153
+dEQP-VK.ssbo                          133      66     1    200
+dEQP-VK.subgroups                       0     797     0    797
+dEQP-VK.synchronization                78     986     0   1064
+dEQP-VK.synchronization2              131    1207     0   1338
+dEQP-VK.texture                        86     333     2    421
+dEQP-VK.ubo                            98     119     0    217
+all                                  4022   23386     5  27413

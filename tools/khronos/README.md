@@ -17,6 +17,9 @@ The Khronos conformance tests are a large C++ program. It runs on a computer, an
 - The server notes what it is at in its report (words 5, 9 and 10), which is still there after the watchdog has started the
   board again. A message it cannot carry out is answered with the reason.
 - `vulkan_remote_ctl.py` says hello or goodbye to the board.
+
+When the library ends with "the board is silent", nothing came for 25 seconds. A server at long work of its own says once a
+second that it goes on, so it is the network, a call that does not come back, or a board that has started anew.
 - `vulkan_remote_here.cpp` does the board's part on the computer with a driver of its own, such as Mesa's lavapipe. What
   passes that way and fails on the board is the board's fault. 1,379 of 5,052 cases taken from everywhere passed so, the
   others are for features that Vulkan 1.3 does not require, and none failed.

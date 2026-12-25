@@ -1058,6 +1058,37 @@ def depths_of_their_own(b):
         vk.vkCmdEndRendering(vk.cmd); b.barrier(); b.out(i, W, H, 4, what=name, check=same([have] * (W * H)))
     b.run()
 
+
+@test
+def orders_of_components(b):
+    """Views that put a component in the place of another, or zero or one there: also where nothing but zeros is left, and of a depth and a stencil."""
+    vk = b.vk; W, H = 12, 8; vk.begin(); s = vk.make('vkCreateSampler', vk.S('VkSamplerCreateInfo')); Z, O, R, G, B, A = 1, 2, 3, 4, 5, 6
+    ds, _ = vk.image(129, W, H, 7); vk.layout(ds, 6); vk.vkCmdClearDepthStencilImage(vk.cmd, ds, 1, struct.pack('<fI', 0.75, 41), 1, vk.S('VkImageSubresourceRange', aspectMask=6, levelCount=1, layerCount=1))
+    four, _ = vk.image(107, W, H, 7); one, _ = vk.image(98, W, H, 7); vk.layout(four); vk.layout(one); b.fill(four, W, H, pack([x + k * 1000 for x in range(W * H) for k in range(1, 5)])); b.fill(one, W, H, pack([x + 5 for x in range(W * H)])); b.barrier()
+    texel = {'four': lambda x: [x + k * 1000 for k in range(1, 5)], 'one': lambda x: [x + 5, 0, 0, 1], 'depth': lambda x: [768, 0, 0, 1024], 'stencil': lambda x: [41, 0, 0, 1]}
+    for name, image, fmt, aspect in (('four', four, 107, 1), ('one', one, 98, 1), ('depth', ds, 129, 2), ('stencil', ds, 129, 4)):
+        for order in ((0, 0, 0, 0), (R, G, B, A), (Z, Z, Z, Z), (O, O, O, O), (R, R, R, R), (G, G, G, G), (A, A, A, A), (A, B, G, R), (0, Z, 0, O), (Z, R, O, 0)):
+            def comes(x, name=name, order=order):
+                have = texel[name](x); full = 1024 if name == 'depth' else 1
+                return [have[k] if o == 0 else 0 if o == Z else full if o == O else have[o - R] for k, o in enumerate(order)]
+            at = b.room(16 * W * H); kind = 'sampler2D' if name == 'depth' else 'usampler2D'; value = 'uvec4(round(texelFetch(t,g,0)*1024.0))' if name == 'depth' else 'texelFetch(t,g,0)'
+            b.compute(HEAD + 'layout(local_size_x=4,local_size_y=4) in;layout(std430,binding=0) buffer O{uvec4 v[];};layout(binding=1) uniform %s t;void main(){ivec2 g=ivec2(gl_GlobalInvocationID.xy);v[g.y*%d+g.x]=%s;}' % (kind, W, value), [(0, 7, (at, 16 * W * H)), (1, 1, (s, vk.view(image, fmt, aspect, swizzle=order)))], (W // 4, H // 4, 1))
+            b.expect('%s as %s' % (name, ''.join('=01rgba'[o] for o in order)), at, 16 * W * H, same([v for x in range(W * H) for v in comes(x)]))
+    b.run()
+
+
+@test
+def many_constants(b):
+    """A shader that brings along more than 4096 words of constants: small as a module, since its functions call each other."""
+    vk = b.vk; W = 32; vk.begin(); pairs = [(0x9E3779B1 * (2 * k + 1) & 0xFFFFFFFF, 0x85EBCA77 * (2 * k + 3) & 0xFFFFFFFF) for k in range(16)]; at = b.room(4 * W)
+    b.compute(HEAD + 'layout(local_size_x=%d) in;layout(std430,binding=0) buffer O{uint v[];};uint a(uint x){%s return x;}uint c(uint x){%s return x;}void main(){uint x=gl_GlobalInvocationID.x;%s v[gl_GlobalInvocationID.x]=x;}' % (W, ''.join('x=(x^%du)+%du;' % p for p in pairs), 'x=a(x);' * 16, 'x=c(x);' * 12), [(0, 7, (at, 4 * W))]); want = []
+    for x in range(W):
+        for _ in range(16 * 12):
+            for p, q in pairs: x = (x ^ p) + q & 0xFFFFFFFF
+        want.append(x)
+    b.expect('%d words of them' % (16 * 12 * 32), at, 4 * W, same(want)); b.run()
+
+
 def record(vk):
     CHECKS.clear(); b = Bench(vk); vk.scenes()
     for n, f in enumerate(TESTS):

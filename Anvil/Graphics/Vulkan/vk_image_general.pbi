@@ -103,7 +103,9 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  VIEWS
 ; ----------------------------------------------------------------------
-; A mapping of components as the backend's swizzle, 0 for the plain order.
+; A mapping of components as the backend's swizzle: 0 for the plain order, and for any other
+; one #AVK_SWIZZLE_GIVEN with it, since four components that all read zero are 0 as well.
+#AVK_SWIZZLE_GIVEN = $1000
 Procedure.i avkViewSwizzle(*c)
   Define k.i, v.i, w.i, plain.i = 1
   For k = 0 To 3
@@ -119,7 +121,18 @@ Procedure.i avkViewSwizzle(*c)
     w = w | (v << (k * 3))
   Next
   If plain : ProcedureReturn 0 : EndIf
-  ProcedureReturn w
+  ProcedureReturn w | #AVK_SWIZZLE_GIVEN
+EndProcedure
+; The same on top of a stencil, which is read as the lowest byte of a color: there is a red,
+; green and blue are zero, and alpha is one.
+Procedure.i avkStencilSwizzle(view.i)
+  Define k.i, v.i, w.i
+  For k = 0 To 3
+    v = 2 + k : If view : v = (view >> (k * 3)) & 7 : EndIf
+    If v = 3 Or v = 4 : v = 0 : ElseIf v = 5 : v = 1 : EndIf
+    w = w | (v << (k * 3))
+  Next
+  ProcedureReturn w | #AVK_SWIZZLE_GIVEN
 EndProcedure
 
 Procedure.i avkGeneralViewCheck(img.i, type.i, format.i, layer.i, count.i, baseMip.i, mips.i)
@@ -190,7 +203,7 @@ Procedure avkGeneralSnapshot(iv.i, *out.AnvilVkBackendSampledImage)
   If avkIvType[iv] = #VK_IMAGE_VIEW_TYPE_CUBE : *out\cube = 1 : ElseIf avkIvType[iv] = #VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : *out\cube = 2 : EndIf
   *out\cacheBytes = 0                                                 ; the processor holds nothing of it
   If avkIvFormat[iv] = #VK_FORMAT_D24_UNORM_S8_UINT And avkIvAspect[iv] = #VK_IMAGE_ASPECT_STENCIL_BIT
-    *out\format = #VK_FORMAT_R8G8B8A8_UINT : *out\swizzle = 2 | (1 << 9)         ; the stencil is the lowest byte
+    *out\format = #VK_FORMAT_R8G8B8A8_UINT : *out\swizzle = avkStencilSwizzle(avkIvSwizzle[iv])         ; the stencil is the lowest byte
   EndIf
 EndProcedure
 

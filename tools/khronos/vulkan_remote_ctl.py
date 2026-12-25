@@ -9,6 +9,7 @@ import os
 import socket
 import struct
 import sys
+import time
 
 MAGIC, HELLO, BYE, WIRE = 0x524B5641, 3, 4, 5
 
@@ -24,8 +25,14 @@ def main():
     else: print('no answer'); return 1
     resolver, room, size, heap, wired, _ = struct.unpack_from('<6Q', raw, 32); print('there, %s; heap at %#x' % ('on the cable' if wired else 'over the monitor', heap))
     if what == 'wire': send(WIRE, int(ipaddress.IPv4Address(sys.argv[3])))
-    if what == 'bye':
-        for _ in range(3): send(BYE)
+    if what == 'bye':                                       # a datagram can be lost: until nobody answers any more
+        for _ in range(20):
+            for _ in range(3): send(BYE)
+            time.sleep(0.2); send(HELLO, 6)
+            try:
+                while struct.unpack_from('<2I', s.recv(2048)) != (MAGIC, HELLO): pass
+            except (TimeoutError, ConnectionError): return 0
+        print('it does not end'); return 1
     return 0
 
 

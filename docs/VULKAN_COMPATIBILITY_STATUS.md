@@ -16,7 +16,9 @@ on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 209,0
 cases, one in eight of core Vulkan, 34,625 pass, 174,391 are about optional features
 and extensions the device does not have, five are remarks and none fails; 32 of those
 that pass needed corrections of the driver first
-([evidence](evidence/pi4-khronos-sample-209021-20261225/)). The group about objects and
+([evidence](evidence/pi4-khronos-sample-209021-20261225/)). A second sample of 27,413,
+most of them others, found three more faults, corrected as well: 4,026 pass and none
+fails ([evidence](evidence/pi4-khronos-sample-27413-20261225/)). The group about objects and
 their lifetime has run whole: its 457 cases pass.
 The whole suite has not run, so this is not a conformant implementation.
 

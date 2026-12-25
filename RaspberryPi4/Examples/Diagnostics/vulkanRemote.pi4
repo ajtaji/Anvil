@@ -201,6 +201,37 @@ Procedure.i vrSum(at.i,bytes.i)
   While at<stop : h=(h ! PeekI(at))*$1000001B3+(h>>47) : at=at+8 : Wend
   ProcedureReturn h
 EndProcedure
+; Zeros over a stretch, and the sum of it. The device's memory is not cached, and reading back what was just written took
+; ten times as long as writing it.
+Global vrZeroBytes.i,vrZeroSum.i
+Procedure vrClear64(at.i,times.i)
+  ASM
+  vrClear64Next:
+    cbz x1, vrClear64Done
+    stp xzr, xzr, [x0]
+    stp xzr, xzr, [x0, #16]
+    stp xzr, xzr, [x0, #32]
+    stp xzr, xzr, [x0, #48]
+    add x0, x0, #64
+    sub x1, x1, #1
+    b vrClear64Next
+  vrClear64Done:
+  EndASM
+EndProcedure
+Procedure.i vrZeros(at.i,bytes.i)
+  Protected k.i,h.i
+  vrClear64(at,bytes>>6) : For k=bytes & ~63 To bytes-8 Step 8 : PokeI(at+k,0) : Next
+  If bytes<>vrZeroBytes
+    h=$1F3D5B79 : For k=0 To bytes-8 Step 8 : h=h*$1000001B3+(h>>47) : Next : vrZeroBytes=bytes : vrZeroSum=h
+  EndIf
+  ProcedureReturn vrZeroSum
+EndProcedure
+; In work that may take long: the watchdog, and every second a word to the other end that it goes on. That end gives up after
+; 25 s without any, and a test that maps 64 MB a hundred times in one message keeps this one busy for minutes.
+Global vrBeat.i
+Procedure vrAlive()
+  If Micros()-vrBeat>1000000 : vrBeat=Micros() : SafetyWatchdogPet() : vrAck(vrSeq,vrCount,0) : EndIf
+EndProcedure
 
 ; Eight bytes at a time, those whose bit is set: the mask has a byte for each eight. The others may be the device's.
 Procedure vrMasked(dst.i,src.i,mask.i,bytes.i)
@@ -259,7 +290,7 @@ Procedure.i vrRun()
           If k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn vrRefuse(1,k,f,PeekI(at+8)) : EndIf
           While k<f
             n=((k>>12)+1)<<12 : If n>f : n=f : EndIf
-            sum=vrSum(k,n-k)
+            vrAlive() : sum=vrSum(k,n-k)
             If PeekI(#VR_HASH+((k-#VR_HEAP)>>12)*8)<>sum
               PokeI(#VR_HASH+((k-#VR_HEAP)>>12)*8,sum)
               If p+n-k+24>#VR_OUT+#VR_OUT_BYTES : ProcedureReturn vrRefuse(2,k,f,pages) : EndIf
@@ -274,7 +305,7 @@ Procedure.i vrRun()
         If (k & 4095) Or k<#VR_HEAP Or f>#VR_HEAP+#VR_HEAP_BYTES : ProcedureReturn vrRefuse(3,k,f,PeekI(at+8)) : EndIf
         While k<f
           n=k+4096 : If n>f : n=f : EndIf
-          sum=0 : If (w>>24) & 1 : For e=k To n-8 Step 8 : PokeI(e,0) : Next : sum=vrSum(k,n-k) : EndIf
+          vrAlive() : sum=0 : If (w>>24) & 1 : sum=vrZeros(k,n-k) : EndIf
           PokeI(#VR_HASH+((k-#VR_HEAP)>>12)*8,sum) : k=n
         Wend
         e=out+results*8 : at=at+32
@@ -342,7 +373,7 @@ Procedure.i vrStep()
       EndIf
       If vrCount>1 : vrAck(seq,vrCount,0) : EndIf
       vrMessages=vrMessages+1 : vrPut(3,vrMessages)
-      vrAt(#VR_AT_WORK) : vrOutBytes=vrRun() : vrDone=seq : vrAt(#VR_AT_ANSWER)
+      vrAt(#VR_AT_WORK) : vrBeat=Micros() : vrOutBytes=vrRun() : vrDone=seq : vrAt(#VR_AT_ANSWER)
       If vrOutBytes=0 : vrOutBytes=64 : PokeI(#VR_OUT,0) : For n=0 To 3 : PokeI(#VR_OUT+8+n*8,vrWhy[n]) : Next : EndIf
       vrOutCount=(vrOutBytes+#VR_PART-1)/#VR_PART : vrOutFirst=0 : vrOutNext=0 : vrAgain=Micros() : vrGoOn()
     Case #VR_ACK                                              ; of the answer: it has everything before k, and maybe misses that one

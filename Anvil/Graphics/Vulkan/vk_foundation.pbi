@@ -431,7 +431,7 @@ Structure AnvilVkBackendSampledImage Align #PB_Structure_AlignC
   layerStride.i
   depth.i              ; of a 3D image, else zero
   pad.i                ; what the first level's layout adds to its height, in the backend's blocks
-  swizzle.i            ; a view's order of components: 0 as stored, else three bits each, red lowest: 0, 1, 2 to 5 for red to alpha
+  swizzle.i            ; a view's order of components: 0 as stored, else bit 12 and three bits each, red lowest: 0, 1, 2 to 5 for red to alpha
   aniso.a              ; 0, or 1 to 4 for at most 2, 4, 8 or 16 lookups a pixel
   compareOp.a          ; of a comparing sampler, else zero
   unnormalized.a

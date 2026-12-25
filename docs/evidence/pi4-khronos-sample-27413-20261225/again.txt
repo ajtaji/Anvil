@@ -1,0 +1,335 @@
+dEQP-VK.ssbo.layout.random.scalar.75	Pass	1.01	Result comparison and counter values are OK
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_uint_pack32_2d_npot_zzzz	Pass	0.15	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_uint_pack32_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_uint_pack32_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_uint_pack32_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_unorm_pack32_2d_npot_zzzz	Pass	0.12	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_unorm_pack32_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_unorm_pack32_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.a2r10g10b10_unorm_pack32_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.b10g11r11_ufloat_pack32_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.b10g11r11_ufloat_pack32_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.b10g11r11_ufloat_pack32_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.b10g11r11_ufloat_pack32_2d_pot_zzzz_compute	NotSupported	0.04	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.b4g4r4a4_unorm_pack16_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.b4g4r4a4_unorm_pack16_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.b4g4r4a4_unorm_pack16_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.b4g4r4a4_unorm_pack16_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.b5g5r5a1_unorm_pack16_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.b5g5r5a1_unorm_pack16_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.b5g5r5a1_unorm_pack16_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.b5g5r5a1_unorm_pack16_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.e5b9g9r9_ufloat_pack32_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.e5b9g9r9_ufloat_pack32_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.e5b9g9r9_ufloat_pack32_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.e5b9g9r9_ufloat_pack32_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_snorm_block_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_snorm_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_snorm_block_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_snorm_block_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_unorm_block_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_unorm_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_unorm_block_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11_unorm_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_snorm_block_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_snorm_block_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_snorm_block_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_snorm_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_unorm_block_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_unorm_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_unorm_block_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.eac_r11g11_unorm_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_srgb_block_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_srgb_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_srgb_block_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_srgb_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_unorm_block_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_unorm_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_unorm_block_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8_unorm_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_srgb_block_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_srgb_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_srgb_block_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_srgb_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_unorm_block_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_unorm_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_unorm_block_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a1_unorm_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_srgb_block_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_srgb_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_srgb_block_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_srgb_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_unorm_block_2d_npot_zzzz	Pass	0.12	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_unorm_block_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_unorm_block_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.etc2_r8g8b8a8_unorm_block_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sfloat_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sfloat_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sfloat_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sint_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_snorm_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_snorm_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_snorm_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_snorm_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_uint_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_uint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_unorm_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16_unorm_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16_unorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sfloat_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sfloat_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sfloat_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sint_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_snorm_2d_npot_zzzz	Pass	0.13	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_snorm_2d_pot_zzzz	Pass	0.13	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_snorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_uint_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_uint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_uint_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_unorm_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_unorm_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16_unorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sfloat_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R16G16B16_SFLOAT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sfloat_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_SFLOAT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sfloat_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sint_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_SINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sint_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_SINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_snorm_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_SNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_snorm_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_SNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_snorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_uint_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_UINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_uint_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_UINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_unorm_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_UNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_unorm_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R16G16B16_UNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16_unorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sfloat_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sfloat_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sfloat_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sint_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_snorm_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_snorm_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_snorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_uint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_uint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_unorm_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_unorm_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r16g16b16a16_unorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sfloat_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sfloat_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sfloat_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sint_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32_uint_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32_uint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sfloat_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sfloat_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sfloat_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sint_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sint_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_uint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_uint_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32_uint_2d_pot_zzzz_compute	NotSupported	0.04	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sfloat_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R32G32B32_SFLOAT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sfloat_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sfloat_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R32G32B32_SFLOAT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sfloat_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sint_2d_npot_zzzz	NotSupported	0.07	Format not supported: VK_FORMAT_R32G32B32_SINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sint_2d_pot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R32G32B32_SINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_uint_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R32G32B32_UINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_uint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_uint_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R32G32B32_UINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sfloat_2d_npot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sfloat_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sfloat_2d_pot_zzzz	Pass	0.15	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sfloat_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sint_2d_npot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sint_2d_pot_zzzz	Pass	0.14	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_uint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_uint_2d_pot_zzzz	Pass	0.13	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r32g32b32a32_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4_unorm_pack8_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R4G4_UNORM_PACK8 at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4_unorm_pack8_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4_unorm_pack8_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R4G4_UNORM_PACK8 at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4_unorm_pack8_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4b4a4_unorm_pack16_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4b4a4_unorm_pack16_2d_npot_zzzz_compute	NotSupported	0.04	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4b4a4_unorm_pack16_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r4g4b4a4_unorm_pack16_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r5g5b5a1_unorm_pack16_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r5g5b5a1_unorm_pack16_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r5g5b5a1_unorm_pack16_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r5g5b5a1_unorm_pack16_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r5g6b5_unorm_pack16_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r5g6b5_unorm_pack16_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r5g6b5_unorm_pack16_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r5g6b5_unorm_pack16_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_sint_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_sint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_sint_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_snorm_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_snorm_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_snorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_srgb_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8_SRGB at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8_srgb_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_srgb_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8_SRGB at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8_srgb_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_uint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_uint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_uint_2d_pot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_uint_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_unorm_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8_unorm_2d_pot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8_unorm_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_sint_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_sint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_sint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_snorm_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_snorm_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_snorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_srgb_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R8G8_SRGB at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_srgb_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_srgb_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8_SRGB at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_srgb_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_uint_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_uint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_uint_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_unorm_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_unorm_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_unorm_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8_unorm_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_sint_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R8G8B8_SINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_sint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_sint_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_SINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_snorm_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_SNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_snorm_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_SNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_snorm_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_srgb_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R8G8B8_SRGB at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_srgb_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_srgb_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_SRGB at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_srgb_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_uint_2d_npot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_UINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_uint_2d_npot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_uint_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_UINT at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_uint_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_unorm_2d_npot_zzzz	NotSupported	0.05	Format not supported: VK_FORMAT_R8G8B8_UNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_unorm_2d_pot_zzzz	NotSupported	0.04	Format not supported: VK_FORMAT_R8G8B8_UNORM at vktTextureTestUtil.cpp:845
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8_unorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_sint_2d_npot_zzzz	Pass	0.10	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_sint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_sint_2d_pot_zzzz	Pass	0.11	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_sint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_snorm_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_snorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_snorm_2d_pot_zzzz	Pass	0.13	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_snorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_srgb_2d_npot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_srgb_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_srgb_2d_pot_zzzz	Pass	0.12	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_srgb_2d_pot_zzzz_compute	NotSupported	0.03	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_uint_2d_npot_zzzz	Pass	0.13	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_uint_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_uint_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_uint_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_unorm_2d_npot_zzzz	Pass	0.08	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_unorm_2d_npot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_unorm_2d_pot_zzzz	Pass	0.09	Pass | a structure of type 1000391001 is left out
+dEQP-VK.texture.swizzle.component_mapping.color.r8g8b8a8_unorm_2d_pot_zzzz_compute	NotSupported	0.02	Exclusive compute queue not supported. at vktTextureTestUtil.cpp:766
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d16_unorm_s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d24_unorm_s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d24_unorm_s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d24_unorm_s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d24_unorm_s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.d32_sfloat_s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.x8_d24_unorm_pack32_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.x8_d24_unorm_pack32_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.x8_d24_unorm_pack32_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.depth.x8_d24_unorm_pack32_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d16_unorm_s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d16_unorm_s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d16_unorm_s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d16_unorm_s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d24_unorm_s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d24_unorm_s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d24_unorm_s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d24_unorm_s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d32_sfloat_s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d32_sfloat_s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d32_sfloat_s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.d32_sfloat_s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.s8_uint_2d_npot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.s8_uint_2d_npot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.s8_uint_2d_pot_oooo	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.texture.swizzle.component_mapping.stencil.s8_uint_2d_pot_oooo_compute	NotSupported	0.00	Extension VK_KHR_maintenance5 not supported at vktTextureSwizzleTests.cpp:84
+dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.variable.implicit_unmap	Pass	3.22	Pass
+dEQP-VK.memory.mapping.dedicated_alloc.buffer.full.variable.implicit_unmap_map2	NotSupported	0.01	VK_KHR_map_memory2 is not supported at vktTestCase.cpp:1395
+dEQP-VK.memory.mapping.dedicated_alloc.image.full.variable.implicit_unmap	Pass	3.24	Pass
+dEQP-VK.memory.mapping.dedicated_alloc.image.full.variable.implicit_unmap_map2	NotSupported	0.01	VK_KHR_map_memory2 is not supported at vktTestCase.cpp:1395
+dEQP-VK.memory.mapping.suballocation.full.variable.implicit_unmap	Pass	0.07	Pass
+dEQP-VK.memory.mapping.suballocation.full.variable.implicit_unmap_map2	NotSupported	0.01	VK_KHR_map_memory2 is not supported at vktTestCase.cpp:1395
