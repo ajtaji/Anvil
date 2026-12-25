@@ -1,0 +1,23 @@
+net recv on monitor build 595, 5 GHz. The digest is made on the board, of the memory, and compared with the sender's.
+The first line of each counts from the connection to the digest.
+
+== 16 MB from Windows
+16.0 MB in 1.83 s: digest matches
+Received 16000000 bytes from ADDR to 40000000 in 1796 ms.
+  That is 8699 KB/s.
+== 16 MB from Linux, nothing lost
+16.0 MB in 2.18 s: digest matches
+Received 16000000 bytes from ADDR to 40000000 in 1909 ms.
+  That is 8184 KB/s.
+== 16 MB from Linux, 1 % of what it sends lost, 3 % out of order
+16.0 MB in 6.49 s: digest matches
+Received 16000000 bytes from ADDR to 40000000 in 6345 ms.
+  That is 2462 KB/s.
+== 16 MB from Linux, 5 % of what it sends lost, 3 % out of order
+16.0 MB in 18.18 s: digest matches
+Received 16000000 bytes from ADDR to 40000000 in 18021 ms.
+  That is 867 KB/s.
+== 16 MB from Windows over IPv6
+16.0 MB in 9.65 s: digest matches
+Received 16000000 bytes from ADDR to 40000000 in 2612 ms.
+  That is 5982 KB/s.

@@ -1,0 +1,6 @@
+sha256Proof.pi4 and sha256PortableProof.pi4 on the board, 1.5 GHz
+
+in assembly: 881 digests are right; 128.0 MB/s, 83.9 from an odd address, 112.0 in pieces of 1,460 bytes; 2.14 us for an empty message
+PASS
+for any processor: 881 digests are right; 17.7 MB/s, 16.2 from an odd address, 17.2 in pieces of 1,460 bytes; 5.47 us for an empty message
+PASS

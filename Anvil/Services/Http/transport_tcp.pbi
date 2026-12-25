@@ -166,7 +166,7 @@ Procedure HtClose(handle.i)
   keep = TcpCurrent()
   TcpUse(slot)
   If TcpGeneration() = ht_epoch[slot]
-    If TcpClose() = #NET_TCP_OK
+    If TcpRelease() = #NET_TCP_OK
       ht_draining[slot] = 1
       ht_close_start[slot] = ht_clock
     EndIf

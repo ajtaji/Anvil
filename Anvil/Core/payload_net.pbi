@@ -1180,7 +1180,7 @@ Procedure.i PayNetTcpClose(h.i)
     keep = TcpCurrent()
     TcpUse(paynet_tcpSock[i])
     If TcpGeneration() = paynet_tcpGen[i]
-      TcpClose()
+      TcpRelease()                      ; the program's handle is gone: nobody can read what still comes
     EndIf
     TcpUse(keep)
   EndIf

@@ -1,0 +1,20 @@
+tcpLoopProof.pi4 on the board; MB/s of simulated time on a wire that carries the second number
+
+the radio on a good day, out       9.44 MB/s of  10.0    0.424 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+and in                             9.50 MB/s of  10.0    0.421 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+5 ms each way                      8.86 MB/s of  10.0    0.451 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+a gigabit cable, 128 KB to send   56.77 MB/s of 100.0    0.070 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+1 of 1,000 lost                    9.52 MB/s of  10.0    0.420 s  lost    2 +    0  repaired    0  found   0  kept    0  probes 0
+1 of 100 lost                      8.96 MB/s of  10.0    0.446 s  lost   50 +    0  repaired   17  found  12  kept  393  probes 0
+the same, no selective ACKs        4.72 MB/s of  10.0    0.848 s  lost   53 +    0  repaired   28  found  23  kept  502  probes 0
+no scaled windows                  9.52 MB/s of  10.0    0.420 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+3 of 100 overtaken                 4.75 MB/s of  10.0    0.841 s  lost    0 +    0  repaired   69  found  58  kept  551  probes 0
+a queue of 13 frames               9.50 MB/s of  10.0    0.421 s  lost    0 +   36  repaired   36  found  10  kept  306  probes 0
+5 of 100 doubled                   9.52 MB/s of  10.0    0.420 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+slow, far and bad, both ways       0.76 MB/s of   2.0    1.319 s  lost    7 +   34  repaired   41  found   5  kept  293  probes 0
+a reader that sleeps               0.57 MB/s of  10.0    5.253 s  lost    0 +    0  repaired    0  found   0  kept    0  probes 0
+1 of 10 lost, both ways            0.09 MB/s of  10.0    2.133 s  lost   50 +    0  repaired   36  found  10  kept  177  probes 0
+214 runs, 110.0 MB, every byte right; 3233 frames lost, 2867 sent again
+PASS
+
+Then 60 visits one after the other, more than there are sockets, two in three saying more than anybody reads: all answered.

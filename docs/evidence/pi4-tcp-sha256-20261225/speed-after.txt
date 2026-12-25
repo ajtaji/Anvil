@@ -1,0 +1,17 @@
+tools/tcp_speed.py --mb 16 --times 3 with tcpSpeed.pi4, monitor build 595, 5 GHz
+
+to the board        8.74 MB/s   (35129 calls of the service)
+from the board      7.94 MB/s   (54654 calls)
+both at once        6.85 MB/s to it, 4.54 from it
+to the board        8.97 MB/s   (32117 calls of the service)
+from the board      7.97 MB/s   (54139 calls)
+both at once        5.53 MB/s to it, 3.89 from it
+to the board        9.18 MB/s   (29529 calls of the service)
+from the board      8.03 MB/s   (53298 calls)
+both at once        6.29 MB/s to it, 4.69 from it
+every byte right
+
+The same with the board losing every so many-th segment with data on purpose (tcp drop N):
+
+1 in 100    to the board  8.79 MB/s, from the board  3.11 MB/s
+1 in 20     to the board  8.92 MB/s, from the board  1.53 MB/s

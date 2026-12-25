@@ -607,6 +607,7 @@ Global tcp_recent.l           ; the piece that came last is told first
 Global tcp_ackdue.i           ; segments taken that no ACK has named yet
 Global tcp_fin_known.i        ; the peer's FIN has come, maybe ahead of data
 Global tcp_fin_at.l           ; and has this number
+Global tcp_released.i         ; nobody will read this socket again (TcpRelease)
 
 ; --- the retransmission timer (RFC 6298) ------------------------------
 ; SRTT is held multiplied by 8 and RTTVAR multiplied by 4, which is the
@@ -794,7 +795,8 @@ Global tcp_drop_hold.i        ; 1 while a retransmission is being emitted
 #TCP_SV_ACKDUE   = 70
 #TCP_SV_FIN_KNOWN = 71
 #TCP_SV_FIN_AT   = 72
-#TCP_SV_N        = 73          ; must exceed every index above
+#TCP_SV_RELEASED = 73
+#TCP_SV_N        = 74          ; must exceed every index above
 
 Global Dim tcp_parked.i[#TCP_SOCKETS * #TCP_SV_N]
 
@@ -877,6 +879,7 @@ Procedure tcp_Load(s.i)
   tcp_ackdue        = tcp_parked[b + #TCP_SV_ACKDUE]
   tcp_fin_known     = tcp_parked[b + #TCP_SV_FIN_KNOWN]
   tcp_fin_at        = tcp_parked[b + #TCP_SV_FIN_AT]
+  tcp_released      = tcp_parked[b + #TCP_SV_RELEASED]
 EndProcedure
 
 Procedure tcp_Save(s.i)
@@ -958,6 +961,7 @@ Procedure tcp_Save(s.i)
   tcp_parked[b + #TCP_SV_ACKDUE]    = tcp_ackdue
   tcp_parked[b + #TCP_SV_FIN_KNOWN] = tcp_fin_known
   tcp_parked[b + #TCP_SV_FIN_AT]    = tcp_fin_at
+  tcp_parked[b + #TCP_SV_RELEASED] = tcp_released
 EndProcedure
 
 ; One value of a connection, without moving the window to it: the way to look
@@ -1339,11 +1343,19 @@ Procedure tcp_RcvPut(src.i, ahead.i, n.i)
     n = n - run
   Wend
 EndProcedure
+; What has come in order is thrown away; what comes next still has its place.
+Procedure tcp_Forget()
+  tcp_rcv_tail = (tcp_rcv_tail + tcp_rcv_cnt) & #TCP_RCVMASK
+  tcp_rcv_cnt = 0
+EndProcedure
 ; The next n bytes are here in order.
 Procedure tcp_RcvTake(n.i)
   tcp_rcv_nxt = tcp_rcv_nxt + n
   tcp_rcv_cnt = tcp_rcv_cnt + n
   tcp_bytes_rx = tcp_bytes_rx + n
+  If tcp_released <> 0
+    tcp_Forget()
+  EndIf
 EndProcedure
 
 Procedure.i TcpSndFree()
@@ -1755,6 +1767,7 @@ Procedure TcpWipe()
   tcp_force = 0
   tcp_ackdue = 0
   tcp_fin_known = 0
+  tcp_released = 0
 EndProcedure
 
 ; A bare RST for a segment that arrived for a connection that does not
@@ -3564,11 +3577,12 @@ Procedure.i TcpAlloc()
     ; None is free. One that only waits out TIME-WAIT has nothing left to say or
     ; to hear, and the one that has waited longest makes room - or a server that
     ; closes its connections itself would take fifteen visitors in four minutes.
-    ; Its generation tells whoever still holds its number (TcpGeneration).
+    ; Its generation tells whoever still holds its number (TcpGeneration). Data
+    ; nobody has read yet protects it for #TCP_UNREAD_MS, and no longer.
     oldest = 0
     i = 0
     While i < #TCP_SOCKETS
-      If tcp_Field(i, #TCP_SV_STATE) = #TCP_TIME_WAIT And tcp_parked[i * #TCP_SV_N + #TCP_SV_RCV_CNT] = 0 And tcp_parked[i * #TCP_SV_N + #TCP_SV_LISTEN] = 0
+      If tcp_Field(i, #TCP_SV_STATE) = #TCP_TIME_WAIT And tcp_parked[i * #TCP_SV_N + #TCP_SV_LISTEN] = 0 And (tcp_parked[i * #TCP_SV_N + #TCP_SV_RCV_CNT] = 0 Or (Micros() - tcp_parked[i * #TCP_SV_N + #TCP_SV_TW_T0]) >= #TCP_UNREAD_MS * 1000)
         If hit < 0 Or tcp_parked[i * #TCP_SV_N + #TCP_SV_TW_T0] < oldest
           hit = i
           oldest = tcp_parked[i * #TCP_SV_N + #TCP_SV_TW_T0]
@@ -4072,6 +4086,21 @@ Procedure.i TcpClose()
   EndIf
   ProcedureReturn #NET_TCP_E_STATE      ; already closing. 3.10.4:
                                         ; "error: connection closing"
+EndProcedure
+
+; TcpRelease - a close by a program that will not come back to this socket.
+; TcpClose ends only what we say; the peer may still be answering, and what it
+; says is kept for whoever reads it. A program that is done says so here: what is
+; unread is thrown away and what still comes too, so that the peer can finish and
+; the socket makes room for the next visitor (TcpAlloc). RFC 1122 4.2.2.13 would
+; send a reset then, but that can take our own last bytes away from a peer that
+; has not read them yet; RFC 9112 9.6 asks a web server to do it like this.
+Procedure.i TcpRelease()
+  Define r.i
+  r = TcpClose()
+  tcp_released = 1
+  tcp_Forget()
+  ProcedureReturn r
 EndProcedure
 
 ; TcpAbort - RFC 9293 3.10.5, ABORT. "Send a reset segment

@@ -1,0 +1,70 @@
+tools/a64/a64_tcp_check.py --board --mutate: the frames of the TCP code on the Pi 4 against those the check computes
+
+a64_tcp_check: PASS - 267 cases, every frame byte-exact
+           the handshake, a data exchange, a retransmission with
+           Karn, both directions of RST, a FIN close through
+           TIME-WAIT, the 32-bit width rule, the socket table,
+           the 1136-octet link ceiling, a passive open, bounded
+           reassembly, the acceptability edge, the zero-window
+           persist timer, the TcpDropEvery loss injector and the
+           keepalive to its third unanswered probe.
+           AND THE UPLOAD RECEIVER, Anvil/Core/netrecv.pbi: an
+           image arriving over a scripted connection, the FIN as
+           the end-of-file marker, the bytes read back out of
+           DRAM, the board's own SHA-256 against Python's, the
+           listener REFUSING a second connection, and a peer
+           sending past the ceiling stopped AT it with the
+           memory beyond it proven untouched.
+           2*MSL, THE RTO, THE PERSIST INTERVAL AND THE KEEPALIVE
+           ARE PROVEN BY WARPING CNTPCT_EL0, not by executing for
+           four minutes - see THE CLOCK in this file's header for
+           exactly what that models.
+           NOT covered: the congestion window over time, which
+           tcpLoopProof.pi4 does,
+           simultaneous open, CLOSING and LAST-ACK.
+           THE BENCH IS 192.168.x.x, so EVERY case above is
+           measured across the bit-31 boundary that the
+           2026-09-04 tcp_rip defect narrowed; the hb_ group
+           asserts it again on 172.20.0.20.  A 10-net bench
+           would retire that property in silence.
+
+What it says when the code is broken on purpose (two of the 33 were put right and run again alone):
+
+  `Global tcp_rip.l` PUT BACK - the 2026-09-04 high-bit defe RED   (139 assertion(s) failed)
+  TcpSeqLt subtracts into a plain `.i` local - THE WIDTH BUG RED   (3 assertion(s) failed)
+  the MSS option written LITTLE-endian                       RED   (8 assertion(s) failed)
+  the FIN does not occupy a sequence number                  RED   (6 assertion(s) failed)
+  the RTO does not double on backoff                         RED   (4 assertion(s) failed)
+  Karn's lines deleted - a sample taken from a retransmissio RED   (1 assertion(s) failed)
+        RFC 6298 3.1; this one line is the difference between an RTO that recovers and one that collapses under loss
+  TcpSendRstFor does not put the peer's address back         RED   (4 assertion(s) failed)
+  the acceptability test's `<` made `<=`                     RED   (2 assertion(s) failed)
+  the receive window edge allowed to move backwards          RED   (63 assertion(s) failed)
+  TcpAckArm removes the SYN from `acked` unconditionally     RED   (29 assertion(s) failed)
+  TcpTxCap ignores LinkTxMax and assumes Ethernet            RED   (7 assertion(s) failed)
+  the acknowledgment field written from SND.NXT              RED   (60 assertion(s) failed)
+  a RST answered with an ACK                                 RED   (2 assertion(s) failed)
+  the retransmission sent from SND.NXT instead of SND.UNA    RED   (5 assertion(s) failed)
+  the SYN carries no MSS option at all                       RED   (8 assertion(s) failed)
+  the zero-window persist timer never expires                RED   (5 assertion(s) failed)
+  the persist interval does not back off                     RED   (1 assertion(s) failed)
+  the loss injector eats RETRANSMISSIONS too                 RED   (2 assertion(s) failed)
+  the keepalive probe sent at SND.NXT, not SND.NXT-1         RED   (3 assertion(s) failed)
+  TcpAckArm does not remove the FIN from `acked`             GREEN (clean)
+        EXPECTED GREEN, and here is why:
+        EXPECTED GREEN: `If acked > tcp_snd_cnt : acked = tcp_snd_cnt` two lines below already clamps the count to the octets in the ring, and tcp_bytes_tx is accumulated after that clamp, so the adjustment changes nothing observable.  It is defensive, not load bearing
+  tcp_RcvPut ignores the end of the ring - THE WRAP          RED   (1 assertion(s) failed)
+  TcpRead ignores the end of the ring - THE WRAP, reading    RED   (1 assertion(s) failed)
+  what arrives ahead is put where the next octet belongs     RED   (2 assertion(s) failed)
+  the peer's window is not scaled                            RED   (8 assertion(s) failed)
+  the piece that came last is not named first                RED   (2 assertion(s) failed)
+  a loss is only found by the timer                          RED   (3 assertion(s) failed)
+  a reset anywhere in the window ends the connection         RED   (2 assertion(s) failed)
+  netrecv: the ceiling clamp deleted - THE WINDOW STOPS MEAN RED   (3 assertion(s) failed)
+  netrecv: a peer sending past the ceiling is not noticed    RED   (2 assertion(s) failed)
+  netrecv: CLOSE-WAIT is not treated as the end of the file  RED   (3 assertion(s) failed)
+  the window update is COUNTED but never SENT - the 2026-09- RED   (1 assertion(s) failed)
+  a segment is built from the CABLE's row whatever kind it l RED   (4 assertion(s) failed)
+  TcpUnlisten does not actually clear the passive open       RED   (2 assertion(s) failed)
+
+  33 mutations one after the other on the board in 299 s

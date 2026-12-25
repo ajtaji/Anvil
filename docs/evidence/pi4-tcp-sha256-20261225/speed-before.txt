@@ -1,0 +1,9 @@
+tools/tcp_speed.py --mb 16 --times 3 with tcpSpeed.pi4, monitor build 594, 5 GHz
+
+to the board        1.80 MB/s   (119804 calls of the service)
+from the board      1.24 MB/s   (170592 calls)
+to the board        2.46 MB/s   (81747 calls of the service)
+from the board      1.21 MB/s   (173028 calls)
+to the board        2.52 MB/s   (79092 calls of the service)
+from the board      1.20 MB/s   (171919 calls)
+both at once, in the same run: 2.1 MB/s to it, 0.95 from it

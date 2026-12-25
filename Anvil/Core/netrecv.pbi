@@ -385,7 +385,7 @@ Procedure.i NetRecvStep()
       ; FIN so the later LAST_ACK completion frees rather than re-listens.
       If st = #TCP_CLOSE_WAIT
         TcpUnlisten()
-        TcpClose()
+        TcpRelease()
       EndIf
       gNrT1 = millis()
       gNrState = #NR_DONE

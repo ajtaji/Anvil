@@ -791,7 +791,7 @@ Procedure gnss_NetClose()
   Protected previous.i
   If gnss_netSock >= 0
     previous=TcpCurrent() : TcpUse(gnss_netSock)
-    If TcpState() <> #TCP_CLOSED : TcpClose() : EndIf
+    If TcpState() <> #TCP_CLOSED : TcpRelease() : EndIf
     TcpUse(previous)
   EndIf
   gnss_netSock = -1 : gnss_netState = 0

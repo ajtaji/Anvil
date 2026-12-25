@@ -3998,8 +3998,9 @@ def mutate(clean_steps: int) -> int:
     import shutil
     shutil.rmtree(root, ignore_errors=True)
     print()
-    print("  %d mutations across %d workers in %.0f s"
-          % (len(MUTATIONS), procs, time.time() - t0))
+    print("  %d mutations %s in %.0f s"
+          % (len(MUTATIONS), "one after the other on the board" if BOARD
+             else "across %d workers" % procs, time.time() - t0))
     print("  pool reaped: %s build processes still alive"
           % ("could not check" if alive < 0 else alive))
     if alive > 0:

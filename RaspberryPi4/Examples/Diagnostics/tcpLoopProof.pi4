@@ -209,7 +209,8 @@ Procedure tlNet(delay.i, rate.i, queue.i, loss.i, late.i, twice.i, nosack.i, nos
 EndProcedure
 
 ; Sixty short visits, one right after the other, that the listening end closes first:
-; more than there are sockets, and each of those then waits four minutes.
+; more than there are sockets, and each of those then waits four minutes. Two in three
+; visitors say more than anybody reads, before that end closes and after it.
 Procedure.i tlVisits()
   Protected n.i, rc.i, child.i, who.i, late.i, got.i
   tlNet(200, 10000000, 200000, 0, 0, 0, 0, 0) : TcpInit() : TcpUse(0) : If TcpListenQueued(#TL_PORT) <> #NET_TCP_OK : ProcedureReturn 1 : EndIf
@@ -223,11 +224,13 @@ Procedure.i tlVisits()
     child = -1 : got = 0
     While got = 0 And tlNow < late
       TcpPoll(0) : tlNow = tlNow + 100
-      If child < 0 : child = TcpAccept(0) : If child >= 0 : TcpUse(child) : tlOut[0] = n : TcpSend(@tlOut[0], 1) : TcpClose() : EndIf : EndIf
+      If child < 0 : child = TcpAccept(0) : If child >= 0 : If n % 3 : TcpUse(who) : TcpSend(@tlOut[0], 700) : TcpPoll(0) : tlNow = tlNow + 1000 : TcpPoll(0) : EndIf
+        TcpUse(child) : If n % 3 And TcpAvailable() <> 700 : ProcedureReturn 53 : EndIf
+        tlOut[0] = n : TcpSend(@tlOut[0], 1) : TcpRelease() : EndIf : EndIf
       TcpUse(who) : got = TcpRead(@tlIn[0], 4)
     Wend
     If got <> 1 Or tlIn[0] <> n : ProcedureReturn 52 : EndIf
-    TcpUse(who) : TcpClose() : For rc = 1 To 20 : TcpPoll(0) : tlNow = tlNow + 200 : Next
+    TcpUse(who) : If n % 3 = 2 : TcpSend(@tlOut[0], 900) : EndIf : TcpClose() : For rc = 1 To 20 : TcpPoll(0) : tlNow = tlNow + 200 : Next
   Next
   tlPut(5, tcp_recycled) : ProcedureReturn 0
 EndProcedure
