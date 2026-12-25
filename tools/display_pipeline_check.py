@@ -103,9 +103,9 @@ def main() -> None:
     assert "fb = #MON_FB_SCAN" in snapshot
     assert "fb = DisplayViewBase()" in snapshot
     assert SCREEN.count("ScrCaptureSnapshot(@fb") == 2
-    # The current screen command has four capture probes plus the two legacy
-    # protocol paths; each path samples its row anchor and pixel body.
-    assert SCREEN.count("ScrCapturePixel(fb, pitch, rot") == 12
+    # Three paths send a picture, and each samples its row anchor and its
+    # pixels through the common map.
+    assert SCREEN.count("ScrCapturePixel(fb, pitch, rot") == 6
 
     # Producer-side draining updates only the model AT THE PROMPT. The
     # renderer remains a ScreenPump concern, which is what turns a 45 KB help

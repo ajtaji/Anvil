@@ -179,11 +179,11 @@ MUTATIONS = (
      lambda s, so, c: (once(s, "  gScrScale = scale" + NL,
                             "  gScrScale = scale" + NL + "  DisplayAdopt(#MON_FB_SCAN, 3200, 800, 1280, 32)" + NL), so, c)),
     ("the shared composition tail keeps the old surface's touch events",
-     lambda s, so, c: (once(s, "  HwTouchFlush()" + NL + NL + "  ScrPresentAll()" + NL,
-                            "  ScrPresentAll()" + NL), so, c)),
+     lambda s, so, c: (once(s, "  HwTouchFlush()" + NL + NL + "  If keepVulkan = 0 And gScreenDeferFirstFrame = 0 : ScrPresentAll()",
+                            "  If keepVulkan = 0 And gScreenDeferFirstFrame = 0 : ScrPresentAll()"), so, c)),
     ("the shared composition tail re-acquires a surface",
-     lambda s, so, c: (once(s, "  gDma = ScreenDmaUp()" + NL + "  DisplayAutoFlush(1)" + NL,
-                            "  DisplayInit(1920, 1080, 32)" + NL + "  gDma = ScreenDmaUp()" + NL + "  DisplayAutoFlush(1)" + NL), so, c)),
+     lambda s, so, c: (once(s, "  If keepVulkan = 0 : gDma = ScreenDmaUp() : EndIf" + NL,
+                            "  DisplayInit(1920, 1080, 32)" + NL + "  If keepVulkan = 0 : gDma = ScreenDmaUp() : EndIf" + NL), so, c)),
 )
 
 

@@ -54,6 +54,10 @@ Procedure PutHexN(v.i, digits.i)
   gate_prints = gate_prints + 1
 EndProcedure
 
+Procedure MonPhaseSay(p.i)
+  gate_prints = gate_prints + 1
+EndProcedure
+
 ; @@BODY@@
 
 Procedure.i Main()
