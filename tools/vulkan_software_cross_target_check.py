@@ -13,7 +13,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "Anvil/Graphics/Vulkan/vk_backend_software_test.pi4"
+SOURCE = ROOT / "Anvil/Graphics/Vulkan/Tests/vk_backend_software_test.pbi"
 CASES = (("pi3", 0x00400000, 0x08000000),
          ("rockpi4c", 0x02000000, 0x09000000),
          ("unoq", 0x70000000, 0x68000000))

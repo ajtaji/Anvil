@@ -8,8 +8,11 @@ XIncludeFile "Anvil/Graphics/truetype_kern.pbi"
 XIncludeFile "Anvil/Graphics/truetype_gpos.pbi"
 XIncludeFile "Anvil/Graphics/truetype_raster.pbi"
 XIncludeFile "Anvil/Graphics/truetype_slots.pbi"
+XIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"      ; the font Anvil brings: DejaVu Sans Bold
 
 #NEON_VK_CHROME_OK = 0
+#NEON_VK_CHROME_ERR_ARGS = -21201
+#NVC_TT_INDEX_SIZE = 1024
 #NEON_VK_CHROME_ERR_STATE = -21202
 #NEON_VK_CHROME_ERR_CAPACITY = -21203
 #NEON_VK_CHROME_ERR_ATLAS = -21204
@@ -19,12 +22,13 @@ XIncludeFile "Anvil/Graphics/truetype_slots.pbi"
 #NEON_VK_CHROME_ATLAS_PAD = 64
 #VK_SUCCESS = 0
 #VK_ERROR_DEVICE_LOST = -4
-#TC_META = $0F000000
-#TC_BASE = $10000000
-#TC_MAGIC = $54534C54
 
 Global nvcReady.i=1, nvcInFrame.i, nvcError.i
+Global nvcFrameAbortable.i, nvcFramePending.i
 Global nvcTTDirty.i, nvcTTCacheHits.i, nvcTTCacheMisses.i
+Global nvcTTForceFull.i, nvcTTDirtyRectValid.i, nvcTTDirtyLeft.i, nvcTTDirtyTop.i, nvcTTDirtyRight.i, nvcTTDirtyBottom.i
+Global nvcTTLimitY.i=64
+Global Dim nvcTTIndex.i[#NVC_TT_INDEX_SIZE]
 Global nvcTTNextX.i=32, nvcTTNextY.i=1, nvcTTRowH.i, nvcTTCount.i
 Global nvcAtlasW.i=128, nvcAtlasH.i=64, nvcAtlasUploadMapped.i
 Global nvcStubUploadCount.i, nvcStubUploadFail.i
@@ -48,7 +52,7 @@ Global Dim tcTextEmpty.a[1]
 Global Dim tcTextBad.a[2]
 Global tcChecks.i, tcFails.i, tcFirstFailure.i
 
-Procedure.i nvcAtlasUploadWarm()
+Procedure.i nvcAtlasUploadWarm(partial.i)
   nvcStubUploadCount+1
   If nvcStubUploadFail<>0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   ProcedureReturn #VK_SUCCESS
@@ -71,14 +75,13 @@ Procedure.i Main()
   nvcReady=1 : nvcInFrame=0 : nvcError=0
   nvcAtlasW=128 : nvcAtlasH=64 : nvcTTNextX=32 : nvcTTNextY=1
   nvcTTCount=0 : nvcTTDirty=0 : nvcTTCacheHits=0 : nvcTTCacheMisses=0
-  If PeekL(#TC_META)<>#TC_MAGIC : ProcedureReturn 90 : EndIf
-  bytes=PeekL(#TC_META+4)
+  bytes=#ANVIL_BOOT_TTF_BYTES
   If bytes<1 Or bytes>#ANVIL_TTS_MAX_BYTES : ProcedureReturn 91 : EndIf
   nvcAtlasUploadMapped=@tcAtlas[0]
   tcTextA[0]=73 : tcTextA[1]=0 ; ASCII I
   tcTextEmpty[0]=0
   tcTextBad[0]=$C0 : tcTextBad[1]=0
-  If AnvilTrueTypeSlotLoad(0,#TC_BASE,bytes)=0 : ProcedureReturn 92 : EndIf
+  If AnvilTrueTypeSlotLoad(0,?anvilBootTtf,bytes)=0 : ProcedureReturn 92 : EndIf
   If AnvilTrueTypeSlotSelect(0)=0 : ProcedureReturn 93 : EndIf
   glyph=AnvilTrueTypeGlyphForCodepoint(73)
   generation=AnvilTrueTypeSlotGeneration(0)
@@ -95,7 +98,7 @@ Procedure.i Main()
   tcCheck(nvcTTCount=2 And nvcTTCacheMisses=2 And nvcStubUploadCount=2)
 
   ; Slot identity is part of the key even when both slots borrow equal bytes.
-  If AnvilTrueTypeSlotLoad(1,#TC_BASE,bytes)=0 : ProcedureReturn 95 : EndIf
+  If AnvilTrueTypeSlotLoad(1,?anvilBootTtf,bytes)=0 : ProcedureReturn 95 : EndIf
   If AnvilTrueTypeSlotSelect(1)=0 : ProcedureReturn 96 : EndIf
   tcCheck(NeonVkChromeWarmTrueTypeText(24,@tcTextA[0])=1)
   tcCheck(nvcTTCount=3 And nvcTTCacheMisses=3 And nvcStubUploadCount=3)
@@ -103,7 +106,7 @@ Procedure.i Main()
   ; Reusing the same slot and glyph after unload/reload must miss on generation.
   If AnvilTrueTypeSlotDeselect()=0 : ProcedureReturn 97 : EndIf
   If AnvilTrueTypeSlotUnload(0)=0 : ProcedureReturn 98 : EndIf
-  If AnvilTrueTypeSlotLoad(0,#TC_BASE,bytes)=0 : ProcedureReturn 99 : EndIf
+  If AnvilTrueTypeSlotLoad(0,?anvilBootTtf,bytes)=0 : ProcedureReturn 99 : EndIf
   If AnvilTrueTypeSlotSelect(0)=0 : ProcedureReturn 100 : EndIf
   tcCheck(AnvilTrueTypeSlotGeneration(0)>generation)
   tcCheck(NeonVkChromeWarmTrueTypeText(24,@tcTextA[0])=1)

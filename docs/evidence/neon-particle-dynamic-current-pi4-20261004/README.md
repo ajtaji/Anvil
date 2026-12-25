@@ -38,3 +38,6 @@ Recheck from the repository root:
 ```text
 python tools/neon_vk_particle_dynamic_check.py docs/evidence/neon-particle-dynamic-current-pi4-20261004/cpu-report.bin docs/evidence/neon-particle-dynamic-current-pi4-20261004/csd-report.bin
 ```
+
+The builder, `tools/neon_vk_particle_dynamic_build.py`, put its stopwatches into the driver as it was in October 2026 and
+was removed on December 24, 2026. It is in the history, at commit `d1301766`.

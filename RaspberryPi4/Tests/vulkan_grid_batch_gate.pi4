@@ -6,7 +6,12 @@
 #NEON_VK_CHROME_ERR_CAPACITY = -21203
 #NEON_VK_CHROME_ERR_ATLAS = -21204
 #NVC_PATH_NONE = 0
-#NEON_VK_CHROME_MAX_VERTEX_QUADS = 20992
+#NEON_MAX_DRAWS = 4096
+#NEON_MAX_VERTS = 262144
+#NEON_MAX_TDRAWS = 2048
+#NEON_MAX_TVERTS = 98304
+#NEON_VK_CHROME_MAX_VERTEX_QUADS = ((#NEON_MAX_VERTS * 32 + #NEON_MAX_TVERTS * 24 + #NEON_MAX_DRAWS * 16) + 143) / 144
+#GRID_CELLS = 16384                    ; what Neon's budget of textured vertices holds
 
 Global nvcReady.i, nvcInFrame.i, nvcMapped.i, nvcGridBatchActive.i
 Global nvcGridBatchFirst.i, nvcGridBatchSlot.i, nvcGridBatchGeneration.i
@@ -18,6 +23,9 @@ Global nvcGridLastQuadX0.i, nvcGridLastQuadY0.i, nvcGridLastQuadX1.i, nvcGridLas
 Global nvcGridLastU0.i, nvcGridLastV0.i, nvcGridLastU1.i, nvcGridLastV1.i
 Global nvcGridLastDrawFirst.i, nvcGridLastDrawCount.i, nvcGridLastColour.i
 Global nvcGridQuadCalls.i, nvcGridDrawCalls.i
+Global nvcBoxBatchActive.i, nvcDescriptorSet.i
+Global nvcFlatDraws.i, nvcFlatVertices.i, nvcTexDraws.i, nvcTexVertices.i, nvcTexGlyphs.i
+Global nvcGridMetricSlot.i, nvcGridMetricGeneration.i, nvcGridMetricPixels.i, nvcGridMetricW.i, nvcGridMetricH.i, nvcGridMetricBaseline.i
 Global Dim nvcTTSlot.i[512]
 Global Dim nvcTTGen.i[512]
 Global Dim nvcTTHeight.i[512]
@@ -80,11 +88,11 @@ Procedure.i AnvilTrueTypeDescender()
   ProcedureReturn -604
 EndProcedure
 
-Procedure.i neon_F32Ratio(numerator.i, denominator.i)
+Procedure.i GraphicsF32RatioBits(numerator.i, denominator.i)
   ProcedureReturn numerator
 EndProcedure
 
-Procedure nvcQuad(first.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+Procedure nvcBoundedQuad(first.i, batchFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
   nvcGridQuadCalls + 1
   nvcGridLastQuadX0 = x0 : nvcGridLastQuadY0 = y0
   nvcGridLastQuadX1 = x1 : nvcGridLastQuadY1 = y1
@@ -92,9 +100,9 @@ Procedure nvcQuad(first.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
   nvcGridLastU1 = u1 : nvcGridLastV1 = v1
 EndProcedure
 
-Procedure.i nvcDraw(first.i, count.i, colour.i)
+Procedure.i nvcDrawQuads(first.i, count.i, colour.i, setHandle.i, textured.i)
   If nvcDrawCount >= nvcMaxQuads : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
-  nvcGridDrawCalls + 1 : nvcDrawCount + 1
+  nvcGridDrawCalls + 1 : nvcDrawCount + 1 : nvcTexDraws + 1
   nvcGridLastDrawFirst = first : nvcGridLastDrawCount = count : nvcGridLastColour = colour
   ProcedureReturn #NEON_VK_CHROME_OK
 EndProcedure
@@ -120,13 +128,14 @@ Procedure.i Main()
   nvcTTX[0] = 100 : nvcTTY[0] = 200 : nvcTTW[0] = 10 : nvcTTH[0] = 12
   nvcTTBearingX[0] = -2 : nvcTTBearingY[0] = 9 : nvcTTAdvance[0] = 12
 
-  ; An oversized bitmap is fit uniformly, retaining the complete atlas UV range.
+  ; A bitmap larger than its cell is cut to the cell in each direction by itself, so that the heights of a line stay
+  ; aligned. It keeps its complete atlas UV range.
   rc = NeonVkChromeGridBatchBegin() : If rc <> 0 : ProcedureReturn 1 : EndIf
-  rc = NeonVkChromeGridBatchReserve(20480 + 512, 2) : If rc <> 0 : ProcedureReturn 2 : EndIf
+  rc = NeonVkChromeGridBatchReserve(#GRID_CELLS, 2) : If rc <> 0 : ProcedureReturn 2 : EndIf
   beforeVertices = nvcVertices
   rc = NeonVkChromeGridGlyphAppend(65, 16, 0, 0, 8, 8)
   If rc <> 0 Or nvcVertices <> beforeVertices + 6 : ProcedureReturn 3 : EndIf
-  If nvcGridLastQuadX0 <> 1 Or nvcGridLastQuadY0 <> 0 Or nvcGridLastQuadX1 <> 7 Or nvcGridLastQuadY1 <> 8 : ProcedureReturn 4 : EndIf
+  If nvcGridLastQuadX0 <> 0 Or nvcGridLastQuadY0 <> 0 Or nvcGridLastQuadX1 <> 8 Or nvcGridLastQuadY1 <> 8 : ProcedureReturn 4 : EndIf
   If nvcGridLastU0 <> 100 Or nvcGridLastV0 <> 200 Or nvcGridLastU1 <> 110 Or nvcGridLastV1 <> 212 : ProcedureReturn 5 : EndIf
 
   ; A fitting digit-zero quad is byte-for-byte stable; a below-baseline
@@ -147,7 +156,7 @@ Procedure.i Main()
   nvcTTX[3] = 220 : nvcTTY[3] = 2 : nvcTTW[3] = 14 : nvcTTH[3] = 13
   nvcTTBearingX[3] = 0 : nvcTTBearingY[3] = 12 : nvcTTAdvance[3] = 16
   rc = NeonVkChromeGridGlyphAppend(99, 16, 50, 60, 8, 16)
-  If rc <> 0 Or nvcGridLastQuadX0 <> 50 Or nvcGridLastQuadY0 <> 64 Or nvcGridLastQuadX1 <> 58 Or nvcGridLastQuadY1 <> 71 : ProcedureReturn 28 : EndIf
+  If rc <> 0 Or nvcGridLastQuadX0 <> 50 Or nvcGridLastQuadY0 <> 61 Or nvcGridLastQuadX1 <> 58 Or nvcGridLastQuadY1 <> 74 : ProcedureReturn 28 : EndIf
   If nvcGridLastU0 <> 220 Or nvcGridLastV0 <> 2 Or nvcGridLastU1 <> 234 Or nvcGridLastV1 <> 15 : ProcedureReturn 29 : EndIf
   ; A zero-area glyph and an unwarmed glyph leave the append cursor untouched.
   beforeVertices = nvcVertices
@@ -169,25 +178,26 @@ Procedure.i Main()
 
   ; A concrete create-time cap below the global maximum must still be honored.
   nvcInFrame = 1 : nvcGridBatchActive = 0 : nvcGridBatchFirst = nvcVertices : nvcGridBatchSlot = -1
-  nvcMaxVertexQuads = 20480
+  nvcMaxVertexQuads = 8000 : nvcTexVertices = 0
   rc = NeonVkChromeGridBatchBegin() : If rc <> 0 : ProcedureReturn 21 : EndIf
-  rc = NeonVkChromeGridBatchReserve(20481, 1)
+  rc = NeonVkChromeGridBatchReserve(8001, 1)
   If rc = 0 Or nvcVertices <> 30 Or nvcDrawCount <> 2 : ProcedureReturn 22 : EndIf
   rc = NeonVkChromeGridBatchEnd() : If rc <> 0 : ProcedureReturn 23 : EndIf
 
-  ; Full 256x80 logical grid fits one vertex reservation and uses at most two draws.
+  ; The largest grid Neon's budget holds fits one reservation and takes one draw; a cell more is refused.
   nvcInFrame = 1 : nvcGridBatchActive = 0 : nvcGridBatchFirst = 0 : nvcGridBatchSlot = -1
   nvcMaxVertexQuads = #NEON_VK_CHROME_MAX_VERTEX_QUADS
-  nvcVertices = 0 : nvcDrawCount = 0 : nvcGridDrawCalls = 0
+  nvcVertices = 0 : nvcDrawCount = 0 : nvcGridDrawCalls = 0 : nvcTexVertices = 0 : nvcTexDraws = 0
   rc = NeonVkChromeGridBatchBegin() : If rc <> 0 : ProcedureReturn 14 : EndIf
-  rc = NeonVkChromeGridBatchReserve(20480 + 512, 2) : If rc <> 0 : ProcedureReturn 15 : EndIf
-  For i = 0 To 20479
+  rc = NeonVkChromeGridBatchReserve(#GRID_CELLS + 1, 2) : If rc = 0 : ProcedureReturn 30 : EndIf
+  rc = NeonVkChromeGridBatchReserve(#GRID_CELLS, 2) : If rc <> 0 : ProcedureReturn 15 : EndIf
+  For i = 0 To #GRID_CELLS - 1
     rc = NeonVkChromeGridGlyphAppend(65, 16, 0, 0, 32, 32)
     If rc <> 0 : ProcedureReturn 16 : EndIf
   Next
-  If nvcVertices <> 20480 * 6 Or nvcVertices > nvcMaxVertexQuads * 6 : ProcedureReturn 17 : EndIf
+  If nvcVertices <> #GRID_CELLS * 6 Or nvcTexVertices <> #NEON_MAX_TVERTS : ProcedureReturn 17 : EndIf
   rc = NeonVkChromeGridBatchFlush($FF00FF00) : If rc <> 0 : ProcedureReturn 18 : EndIf
   rc = NeonVkChromeGridBatchEnd() : If rc <> 0 : ProcedureReturn 19 : EndIf
-  If nvcDrawCount <> 1 Or nvcGridLastDrawCount <> 20480 * 6 : ProcedureReturn 20 : EndIf
+  If nvcDrawCount <> 1 Or nvcGridLastDrawCount <> #GRID_CELLS * 6 : ProcedureReturn 20 : EndIf
   ProcedureReturn 0
 EndProcedure

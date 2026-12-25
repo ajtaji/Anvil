@@ -12,7 +12,7 @@ Procedure.i NpFrames(kind.i,base.i,pitch.i)
  Protected i.i,frame.i,rc.i,t0.i,t1.i,t2.i,out.i,dest.i,beforeDraws.i,colour.i,phase.i
  If pitch<>3200 : ProcedureReturn 201 : EndIf
  If (MmuSctlr() & $1005)<>0 : ProcedureReturn 202 : EndIf
- MmuClearNc() : MmuAddNc($03000000,$04200000)
+ MmuClearNc() : MmuAddNc($03000000,$04C00000)          ; the surface and the whole window behind it
  rc=MmuBuildTables($E2530000) : If rc<>0 : ProcedureReturn rc : EndIf
  MmuEnableCached()
  If (MmuSctlr() & $1005)<>$1005 : ProcedureReturn NpFinish(203) : EndIf

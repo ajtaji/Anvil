@@ -16,7 +16,8 @@ on the Pi 4 since then ([how](../tools/khronos/README.md)): of a sample of 5,052
 cases from every group of core Vulkan, 736 pass, 4,315 are about optional features
 and extensions the device does not have. The one that failed wanted 16,384 render
 passes at the same time; there is room for that many of every kind of object now, and
-it passes. The whole suite has not run, so this is not a conformant implementation.
+it passes. The group about objects and their lifetime has run whole: its 457 cases pass.
+The whole suite has not run, so this is not a conformant implementation.
 
 | Version | What is there |
 | --- | --- |
@@ -4673,6 +4674,10 @@ physical interaction or conformance is claimed. Forum 1523 is fixed and closed;
 the wider topic 1483 remains open. Architecture still refuses publication with
 67 findings; provenance passes 1,411 checks. Evidence:
 `docs/evidence/vulkan-clear-initial-layout117-20261029`.
+
+Since December 24, 2026 the Pi 4 follows no layouts: every one is the same memory to
+the chip, and a wrong claim about one is the application's error, as in the
+specification. The test of these refusals was removed with its checker.
 
 
 ### Color attachment final layout and continuation - 29 October 2026

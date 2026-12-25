@@ -2,7 +2,8 @@
 
 A gate is a program for the Pi 4 that needs no hardware: the driver's own files between stand-ins. Without a board its
 emitted code runs in tools/a64/a64_interp.py. With --images DIR nothing runs here: every gate is built as a program that
-returns to Anvil's monitor, DIR/NAME/proof.img.pmf, for tools/board_run.py with --expect-x0 0.
+returns to Anvil's monitor, DIR/NAME/proof.img.pmf, for tools/board_run.py with --expect-x0 0. A gate with a fault put in
+on purpose is DIR/NAME_faulty, and passes when it returns anything but 0.
 """
 import argparse
 import importlib.util
@@ -38,21 +39,20 @@ def load_interpreter(path: Path):
     return module
 
 
+def symbols(path: Path) -> dict[str, int]:
+    pairs = (line.split("=", 1) for line in path.read_text(encoding="utf-8-sig").splitlines() if "=" in line)
+    return {key.strip(): int(value.strip(), 0) for key, value in pairs if key.strip().startswith("__")}
+
+
 def symbol_bounds(path: Path) -> tuple[int, int]:
-    found: dict[str, int] = {}
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        if key in ("__bss_start__", "__bss_end__"):
-            found[key] = int(value.strip(), 0)
+    found = symbols(path)
     return found["__bss_start__"], found["__bss_end__"]
 
 
 def execute(a64, image: Path, step_limit: int = STEP_LIMIT) -> tuple[int, int]:
     blob = image.read_bytes()
-    bss = symbol_bounds(Path(str(image) + ".sym"))
+    found = symbols(Path(str(image) + ".sym"))
+    bss = found["__bss_start__"], found["__bss_end__"]
     code = (LOAD, LOAD + len(blob))
     stack = (STACK - STACK_BYTES, STACK + 16)
 
@@ -87,6 +87,8 @@ def execute(a64, image: Path, step_limit: int = STEP_LIMIT) -> tuple[int, int]:
             raise AssertionError("emitted gate exceeded its five-minute wall-clock bound")
         if cpu.pc == LOADER_LR:
             return cpu.x[0], steps
+        if cpu.pc == LOAD + found["__a64_bss_zero"]:
+            cpu.pc = LOAD + found["__a64_bss_done"]     # memory reads as zero here; clearing the whole driver's takes minutes
         cpu.step()
     raise AssertionError(f"emitted gate did not return within {step_limit:,} instructions")
 
@@ -103,11 +105,13 @@ def procedure_body(text: str, name: str) -> str:
 
 
 class Gates:
-    def __init__(self, doc: str):
+    def __init__(self, doc: str, *switches: str):
         ap = argparse.ArgumentParser(description=doc)
+        for switch in switches:
+            ap.add_argument(switch, action="store_true")
         ap.add_argument("--compiler", type=Path, default=DEFAULT_COMPILER)
         ap.add_argument("--images", type=Path, metavar="DIR", help="build for the board and run nothing here")
-        a = ap.parse_args()
+        self.options = a = ap.parse_args()
         self.compiler = resolve_compiler(a.compiler)
         self.images = a.images.resolve() if a.images else None
         self.a64 = None
@@ -122,15 +126,22 @@ class Gates:
         self.compile(label, source, image, flags)
         print(f"PASS: {label}")
 
-    def judge(self, label: str, source: Path, work: Path, step_limit: int = 3_000_000) -> None:
+    def judge_text(self, label: str, name: str, text: str, work: Path, step_limit: int = 3_000_000, faulty: bool = False, whole_driver: bool = False) -> int | None:
+        source = work / f"{name}.pi4"
+        source.write_text(text, encoding="utf-8")
+        return self.judge(label, source, work, step_limit, faulty, whole_driver)
+
+    def judge(self, label: str, source: Path, work: Path, step_limit: int = 3_000_000, faulty: bool = False, whole_driver: bool = False) -> int | None:
+        """The instructions the gate took, or None when nothing ran here. The whole driver's variables need a place of their own."""
         if self.images:
-            place = self.images / source.stem
+            place = self.images / (source.stem + ("_faulty" if faulty else ""))
             place.mkdir(parents=True, exist_ok=True)
-            self.compile(label, source, place / "proof.img", ["--load-addr", "0x1000000", "--stack-addr", "0x4F00000", "--wants-services"])
+            self.compile(label, source, place / "proof.img", ["--load-addr", "0x1000000", "--stack-addr", "0x4F00000", "--wants-services",
+                                                               *(["--bss-addr", "0x50000000"] if whole_driver else [])])
             print(f"BUILT, not run: {label}: {place / 'proof.img.pmf'}")
-            return
+            return None
         image = work / (source.stem + ".img")
-        self.compile(label, source, image, ["--load-addr", "0x400000", "--bss-addr", "0x800000", "--stack-addr", "0x3000000"])
+        self.compile(label, source, image, ["--load-addr", "0x400000", "--bss-addr", "0x10000000" if whole_driver else "0x800000", "--stack-addr", "0x3000000"])
         if self.a64 is None:
             self.a64 = load_interpreter(ROOT / "tools/a64/a64_interp.py")
             base = self.a64.A64
@@ -142,6 +153,9 @@ class Gates:
 
             self.a64.A64 = FloatingPointA64
         result, steps = execute(self.a64, image, step_limit)
-        if result:
+        if faulty and not result:
+            raise AssertionError(f"{label}: nothing noticed the fault")
+        if result and not faulty:
             raise AssertionError(f"{label}: check {result} failed after {steps:,} instructions")
-        print(f"PASS: {label} ({steps:,} emitted A64 instructions)")
+        print(f"PASS: {label} ({f'caught by check {result}' if faulty else f'{steps:,} emitted A64 instructions'})")
+        return steps

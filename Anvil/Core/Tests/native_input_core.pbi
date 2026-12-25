@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: MIT
 ; Deterministic normalized-input and payload-lifetime qualification.
 ; Executes real shared code on the CPU; no physical-input actuation claim.
-Global nipClock.i=1000,gLastCR.i
+Global nipClock.i=1000
 Procedure.i Ticks()
   nipClock=nipClock+1 : ProcedureReturn nipClock
 EndProcedure

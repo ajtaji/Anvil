@@ -1,20 +1,14 @@
-"""Compare emitted Chrome particle Prepare geometry and instruction work."""
-
-import argparse
-import os
+"""The chrome's list of moving particles: the short way for upright ones gives the general way's corners, for less work."""
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 
-from pmf_compiler import resolve_compiler
-import neon_vk_chrome_acceptance_check as emitted
+from neon_gate_run import Gates, VULKAN, procedure_body
 
-
-ROOT = Path(__file__).resolve().parent.parent
-PARTICLES = ROOT / "Anvil/Graphics/Vulkan/neon_vk_particles.pi4"
+PARTICLES = VULKAN / "neon_vk_particles.pbi"
 
 FIXTURE = r'''
+EnableFloatingPoint
+XIncludeFile "Anvil/Graphics/neon_particle_types.pbi"
 #VK_SUCCESS = 0
 #NEON_VK_CHROME_OK = 0
 #NEON_VK_CHROME_ERR_ARGS = -21201
@@ -33,6 +27,7 @@ Structure NvcParticleCorners
   x0.i : y0.i : x1.i : y1.i : x2.i : y2.i : x3.i : y3.i
 EndStructure
 Global nvcReady.i : Global nvcInFrame.i : Global nvcExternalProducerQuarantined.i
+Global nvcExternalProducerAttached.i : Global nvcParticleFloatPrepared.i
 Global nvcDevice.i : Global nvcError.i : Global nvcTargetGeneration.i
 Global nvcLogicalW.i : Global nvcLogicalH.i
 Global nvcPhysicalW.i : Global nvcPhysicalH.i
@@ -71,6 +66,13 @@ Procedure.i nvcParticleUploadNow()
   ProcedureReturn 0
 EndProcedure
 
+; The list of fractional particles is not what this gate is about.
+Procedure.i nvcParticleGeometryFloat(*p.NeonParticleRecord, *corners.NvcParticleCorners, cameraX.f, cameraY.f, zoom.f, halfWindowX.f, halfWindowY.f)
+  ProcedureReturn 0
+EndProcedure
+Procedure.i nvcParticleRoundFloat(value.f)
+  ProcedureReturn 0
+EndProcedure
 ; @GEOMETRY@
 ; @PREPARE@
 ; @MAIN@
@@ -187,64 +189,30 @@ def source_with(geometry: str, prepare: str, main: str) -> str:
 
 
 def reference_prepare(current: str) -> str:
-    """Reconstruct the pre-fast-path call for an independent work comparison."""
-    viewport = ("  If nvcLogicalW < 1 Or nvcLogicalH < 1 Or nvcLogicalW > 8192 Or nvcLogicalH > 8192 "
-                "Or nvcPhysicalW < 1 Or nvcPhysicalH < 1 Or nvcPhysicalW > 8192 Or nvcPhysicalH > 8192\n"
-                "    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)\n"
-                "  EndIf\n")
-    if current.count(viewport) != 1:
-        raise AssertionError("viewport precheck not found exactly once")
-    baseline = current.replace(viewport, "", 1)
-    first = "    If *p\\angleQ16 = 0 And *p\\ignoreCamera <> 0\n"
-    after = "    If reusePalette <> 0 And *p\\colour <> nvcParticleItems[i]\\colour\n"
-    if baseline.count(first) != 1 or baseline.count(after) != 1:
-        raise AssertionError("axis fast-path splice is ambiguous")
-    start = baseline.index(first)
-    end = baseline.index(after, start)
-    return (baseline[:start]
-            + "    If nvcParticleGeometry(*p, *candidate) = 0\n"
-              "      ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)\n"
-              "    EndIf\n"
-            + baseline[end:])
-
-
-def run(compiler: str, name: str, source: str, work: Path, a64) -> int:
-    source_path = work / f"{name}.pi4"
-    image = work / f"{name}.img"
-    source_path.write_text(source, encoding="utf-8")
-    result = subprocess.run([compiler, "--compile", str(source_path), "-t", "pi4", "-s", "--entry-returns",
-                             "--load-addr", "0x400000", "--bss-addr", "0x800000", "--stack-addr", "0x3000000",
-                             "-o", str(image)], cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-                            text=True, capture_output=True)
-    if result.returncode or not image.is_file():
-        raise AssertionError(f"{name} compile failed:\n{result.stdout}\n{result.stderr}")
-    rc, steps = emitted.execute(a64, image, 6_000_000)
-    if rc:
-        raise AssertionError(f"{name} returned assertion {rc} after {steps:,} steps")
-    return steps
+    """The same procedure without its short way, for a comparison of the work."""
+    short = "    ElseIf *p\\angleQ16 = 0 And *p\\ignoreCamera <> 0\n"
+    if current.count(short) != 1:
+        raise AssertionError("the short way for upright particles is not where it was")
+    return current.replace(short, "    ElseIf count < 0\n")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--compiler", required=True)
-    args = parser.parse_args()
-    compiler = resolve_compiler(args.compiler)
+    gates = Gates(__doc__)
     current = PARTICLES.read_text(encoding="utf-8-sig")
-    geometry = emitted.procedure_body(current, "nvcParticleGeometry")
-    current_prepare = emitted.procedure_body(current, "NeonVkChromeParticlesPrepare")
+    geometry = procedure_body(current, "nvcParticleGeometry")
+    current_prepare = "\n\n".join(procedure_body(current, name) for name in ("nvcParticlesPrepareValidated", "NeonVkChromeParticlesPrepare"))
     baseline_prepare = reference_prepare(current_prepare)
-    a64 = emitted.load_interpreter(ROOT / "tools/a64/a64_interp.py")
     with tempfile.TemporaryDirectory(prefix="neon-vk-particle-axis-") as temp:
         work = Path(temp)
-        semantic = run(compiler, "axis_semantics", source_with(geometry, current_prepare, SEMANTIC_MAIN), work, a64)
-        old_steps = run(compiler, "axis_baseline", source_with(geometry, baseline_prepare, PERF_MAIN), work, a64)
-        new_steps = run(compiler, "axis_fast", source_with(geometry, current_prepare, PERF_MAIN), work, a64)
-    if new_steps >= old_steps:
-        raise AssertionError(f"fast path did not reduce emitted work: old={old_steps}, new={new_steps}")
-    print(f"PASS: exact axis geometry and refusal parity ({semantic:,} A64 steps)")
-    print(f"PASS: 1000 moving items, emitted work {old_steps:,} -> {new_steps:,} steps ({100 * (old_steps - new_steps) / old_steps:.1f}% less)")
+        gates.judge_text("exact axis geometry and refusal parity", "axis_semantics", source_with(geometry, current_prepare, SEMANTIC_MAIN), work, 6_000_000)
+        old_steps = gates.judge_text("1000 moving items, every one through the general geometry", "axis_baseline", source_with(geometry, baseline_prepare, PERF_MAIN), work, 6_000_000)
+        new_steps = gates.judge_text("1000 moving items, as the driver does them", "axis_fast", source_with(geometry, current_prepare, PERF_MAIN), work, 6_000_000)
+    if old_steps is not None and new_steps is not None:
+        if new_steps >= old_steps:
+            raise AssertionError(f"fast path did not reduce emitted work: old={old_steps}, new={new_steps}")
+        print(f"PASS: emitted work {old_steps:,} -> {new_steps:,} steps ({100 * (old_steps - new_steps) / old_steps:.1f}% less)")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

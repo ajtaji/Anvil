@@ -1,5 +1,6 @@
 ; SPDX-License-Identifier: MIT
-; Public Vulkan LOAD: null clear pointer, actual layout claim and full pixels.
+; Public Vulkan LOAD: null clear pointer and full pixels. The driver follows no layouts: whatever a pass claims about the
+; one it finds, it loads what is there.
 Procedure NalPublicEmptyCase(*c.NeonVkCanvas)
   Protected att.VkAttachmentDescription,ref.VkAttachmentReference,sub.VkSubpassDescription
   Protected pi.VkRenderPassCreateInfo,fi.VkFramebufferCreateInfo,ai.VkCommandBufferAllocateInfo
@@ -27,8 +28,9 @@ Procedure NalPublicEmptyCase(*c.NeonVkCanvas)
   sub\colorAttachmentCount=1 : sub\pColorAttachments=@ref
   pi\sType=#VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
   pi\attachmentCount=1 : pi\pAttachments=@att : pi\subpassCount=1 : pi\pSubpasses=@sub
-  NalCheck(303,vkCreateRenderPass(dev,@pi,0,@pass),#ANVIL_VK_ERR_UNSUPPORTED)
-  NalCheck(304,pass,0)
+  NalCheck(303,vkCreateRenderPass(dev,@pi,0,@pass),0)
+  NalCheck(304,Bool(pass<>0),1)
+  vkDestroyRenderPass(dev,pass,0) : pass=0
   att\initialLayout=#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
   NalCheck(305,vkCreateRenderPass(dev,@pi,0,@pass),0)
   If NalFailure<>0 : Goto NalPublicDone : EndIf
@@ -124,7 +126,7 @@ Procedure NalPublicOrderedCase(*c.NeonVkCanvas)
   NalCheck(407,vkBeginCommandBuffer(cmd,@bi),0)
   vkCmdBeginRenderPass(cmd,@ri,#VK_SUBPASS_CONTENTS_INLINE) : vkCmdEndRenderPass(cmd)
   NalCheck(408,vkEndCommandBuffer(cmd),0)
-  NalCheck(409,vkQueueSubmit(nvcQueue,1,@si,0),#ANVIL_VK_ERR_STATE)
+  NalCheck(409,vkQueueSubmit(nvcQueue,1,@si,0),0) : vkQueueWaitIdle(nvcQueue)
   NalPublicPixels(*c,410,0)
   NalCheck(412,vkResetCommandBuffer(cmd,0),0)
   If NalFailure<>0 : Goto NalOrderedDone : EndIf
@@ -181,7 +183,7 @@ Procedure NalPublicOrderedCase(*c.NeonVkCanvas)
   vkCmdBeginRenderPass(cmd,@ri,#VK_SUBPASS_CONTENTS_INLINE) : vkCmdEndRenderPass(cmd)
   NalCheck(437,vkEndCommandBuffer(cmd),0)
   vkDestroyFramebuffer(dev,fb,0) : fb=0 : vkDestroyRenderPass(dev,pass,0) : pass=0
-  NalCheck(438,vkQueueSubmit(nvcQueue,1,@si,0),#ANVIL_VK_ERR_STATE)
+  NalCheck(438,vkQueueSubmit(nvcQueue,1,@si,0),#ANVIL_VK_ERR_HANDLE)     ; its render pass is gone
   NalPublicPixels(*c,439,2)
   NalCheck(441,AnvilVkSubmissionOutstanding(),0)
   NalOrderedDone:

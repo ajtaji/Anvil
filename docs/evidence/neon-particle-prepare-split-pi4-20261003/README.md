@@ -30,3 +30,6 @@ Prepare**, primarily geometry validation and item copying. Repeating Prepare
 for an unchanged list is a deliberately controlled diagnostic workload;
 applications may retain a prepared list instead. No resident image, display
 scanout, or storage was changed.
+
+The builder, `tools/neon_vk_particle_prepare_split_build.py`, put its stopwatches into the driver as it was in October 2026 and
+was removed on December 24, 2026. It is in the history, at commit `d1301766`.

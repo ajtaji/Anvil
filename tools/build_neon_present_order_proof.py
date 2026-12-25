@@ -16,7 +16,7 @@ def main():
  ap.add_argument('--snapshot-root',type=Path,help='Explicit old source tree for a negative reproduction; no automatic fallback.')
  a=ap.parse_args();r=Path(__file__).resolve().parents[1];base=a.snapshot_root.resolve() if a.snapshot_root else r
  d=a.out.resolve();d.mkdir(parents=True,exist_ok=False);layout=state_proof_layout(a.target)
- chrome=(base/'Anvil/Graphics/Vulkan/neon_vk_chrome.pi4').read_text(encoding='utf8')
+ chrome=(base/'Anvil/Graphics/Vulkan/neon_vk_chrome.pbi').read_text(encoding='utf8')
  console=(base/'RaspberryPi4/Board/vulkan_console.pi4').read_text(encoding='utf8')
  names=['nvcFail','NeonVkChromePresentPending','NeonVkChromePresentConsume']
  bodies=[procedure_body(chrome,n) for n in names]
@@ -27,17 +27,19 @@ def main():
  pump=procedure_body(console,'VulkanConsolePump');start=pump.index('  rc = NeonVkChromeError()');stop=pump.index('  avcFramePresented = 1',start)
  tail=pump[start:stop]
  bodies.append('Procedure.i CpFullTail()\n Define rc.i,endRc.i,st1.i,st2.i\n'+tail+' ProcedureReturn 1\nEndProcedure')
- production='\n\n'.join(bodies)
+ production=re.sub(r'(?m)^\s*;.*\n','','\n\n'.join(bodies))          # a comment names no procedure
  calls=set(re.findall(r'\b(\w+)\s*\(',production))
  input_procedures=set(re.findall(r'^Procedure(?:\.[A-Za-z])?\s+(\w+)\s*\(',chrome+'\n'+console,re.M))
  globals_=sorted((set(re.findall(r'\b(?:nvc|avc)[A-Z]\w*\b',production))-calls-input_procedures)|{'avcDisplayCopyPending','nvcFramebuffer','nvcTargetGeneration'})
  arrays=set(re.findall(r'\b((?:nvc|avc)\w+)\[',production));assert arrays=={'avcClear','avcStatBanner'},arrays
- decl='\n'.join('Global '+n+'.i' for n in globals_ if n not in arrays)+'\nGlobal *gV3dWaitIdle\nGlobal Dim avcClear.l[4]\nGlobal Dim avcStatBanner.i[3]\n'
+ decl='\n'.join('Global '+n+'.i' for n in globals_ if n not in arrays)+'\nGlobal *gV3dWaitIdle,*gScrFrameWaitIdle\nGlobal gScrSrc.i,cpAcquires.i\nGlobal Dim avcClear.l[4]\nGlobal Dim avcStatBanner.i[3]\n'
  const='#VK_SUCCESS=0\n'
  for source,names in [(chrome,['NEON_VK_CHROME_ERR_STATE','NEON_VK_CHROME_OK']),(console,['AVC_ERR_CHROME','AVC_ERR_PRESENT'])]:
   for n in names:
    values=re.findall(r'^#'+n+r'\s*=\s*([^;\r\n]+)',source,re.M);assert len(values)==1,n
    const+='#'+n+'='+values[0].strip()+'\n'
+ source=re.findall(r'^#SCR_SRC_DSI\s*=\s*(\d+)',(base/'RaspberryPi4/Board/screen_geom.pi4').read_text(encoding='utf8'),re.M);assert len(source)==1
+ const+='#SCR_SRC_DSI='+source[0]+'\n'
  decl+='Global Dim gBannerClockText.a[1024]\n'
  providers='''
 Procedure.i ScrFrameRestore() : ProcedureReturn 1 : EndProcedure
@@ -96,6 +98,8 @@ Procedure.i NeonVkChromeDestroyChecked() : CpEvent(17) : cpPending=0 : Procedure
 Procedure NeonVkChromeLogoSource(a.i,b.i,c.i)
  If a<>0 Or b<>0 Or c<>0 : cpFault=cpFault+1 : EndIf
 EndProcedure
+Procedure.i NeonVkPresentTargetAcquire(device.i,image.i,*target) : cpAcquires=cpAcquires+1 : ProcedureReturn 0 : EndProcedure
+Procedure.i NeonVkPresentTargetDestroy(instance.i,device.i,*target) : ProcedureReturn 0 : EndProcedure
 Procedure avcDestroyBannerTarget() : CpEvent(18) : cpBannerReleases=cpBannerReleases+1 : EndProcedure
 '''
  for name in ['Framebuffer','RenderPass','ImageView','Image','CommandPool']:
@@ -112,7 +116,7 @@ Procedure vkDestroyInstance(handle.i,alloc.i) : If handle<>0 : cpReleases=cpRele
  cpMainRebindRc=0 : cpReady=1 : cpQuarantine=0 : cpQuiet=1 : cpCopySawPending=-1 : cpCopySawTarget=-1
  cpCopyCalls=0 : cpConsumes=0 : cpMatches=0 : cpMainRebinds=0 : cpFailovers=0 : cpBannerReleases=0
  cpIdleCalls=0 : cpReleases=0 : cpEventsUsed=0
- avcFramebuffer=1000 : avcBanFramebuffer=2000 : avcBanReady=1
+ gScrSrc=#SCR_SRC_DSI : avcFramebuffer=1000 : avcBanFramebuffer=2000 : avcBanReady=1
  avcLogicalW=64 : avcLogicalH=64 : avcWidth=64 : avcHeight=64 : avcPitch=256
  avcBanW=64 : avcBanH=8 : avcBanPitch=256 : avcBanBase=3000 : avcImageBase=4000 : avcImagePitch=256
  nvcFramebuffer=1000 : nvcTargetGeneration=7
@@ -145,7 +149,7 @@ EndProcedure
  (d/'identity.json').write_text(json.dumps(dict(target=a.target,bytes=image.stat().st_size,sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
  checked_ranges=ranges,old_snapshot=bool(a.snapshot_root),source_root=str(base),cases=14,controlled_providers=True,
  executed=False,gpu_execution=False,dma_execution=False,full_pump_scope='exact tail after drawing, not entire pump',
- source_hashes={str(base/'Anvil/Graphics/Vulkan/neon_vk_chrome.pi4'):hashlib.sha256((base/'Anvil/Graphics/Vulkan/neon_vk_chrome.pi4').read_bytes()).hexdigest(),
+ source_hashes={str(base/'Anvil/Graphics/Vulkan/neon_vk_chrome.pbi'):hashlib.sha256((base/'Anvil/Graphics/Vulkan/neon_vk_chrome.pbi').read_bytes()).hexdigest(),
  str(base/'RaspberryPi4/Board/vulkan_console.pi4'):hashlib.sha256((base/'RaspberryPi4/Board/vulkan_console.pi4').read_bytes()).hexdigest()},
  fixture_source=fixture_path.relative_to(r).as_posix(),fixture_sha256=hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
  builder_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

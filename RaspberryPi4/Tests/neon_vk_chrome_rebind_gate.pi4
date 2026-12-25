@@ -12,7 +12,8 @@ Global nvcReady.i, nvcInFrame.i, nvcTargetGeneration.i, nvcNextTargetGeneration.
 Global nvcFramebuffer.i, nvcLogicalW.i, nvcLogicalH.i, nvcPhysicalW.i, nvcPhysicalH.i
 Global nvcPitch.i, nvcRotation.i, nvcWidth.i, nvcHeight.i, nvcError.i
 Global nvcClipX.i, nvcClipY.i, nvcClipW.i, nvcClipH.i
-Global nvdPending.i, nvdAttached.i
+Global nvcFramePending.i, nvcFrameAbortable.i, nvcExternalProducerQuarantined.i, nvcDevice.i, nvcRenderPass.i
+Global nvdPending.i, nvdAttached.i, nvgTargetRc.i
 Global nvcMapped.i
 Global Dim nvgWords.l[7]
 Global nvgXBits.i, nvgYBits.i
@@ -22,9 +23,11 @@ Procedure.i nvcFail(code.i)
 EndProcedure
 Procedure.i nvdPresentPending() : ProcedureReturn nvdPending : EndProcedure
 Procedure.i nvdWsiEnabled() : ProcedureReturn nvdAttached : EndProcedure
+Procedure.i AnvilVkFramebufferTargetCheck(device.i, renderPass.i, framebuffer.i, width.i, height.i, pitch.i) : ProcedureReturn nvgTargetRc : EndProcedure
 
-Procedure.i nvcClipXBits(x.i) : nvgXBits = (x * 2) - nvcPhysicalW : ProcedureReturn nvgXBits : EndProcedure
-Procedure.i nvcClipYBits(y.i) : nvgYBits = (y * 2) - nvcPhysicalH : ProcedureReturn nvgYBits : EndProcedure
+; Twice the coordinate comes in, and what goes into the vertex here is the numerator of the clip coordinate.
+Procedure.i nvcClipXBits2(x2.i) : nvgXBits = x2 - nvcPhysicalW : ProcedureReturn nvgXBits : EndProcedure
+Procedure.i nvcClipYBits2(y2.i) : nvgYBits = y2 - nvcPhysicalH : ProcedureReturn nvgYBits : EndProcedure
 
 @PRODUCTION_VERTEX@
 @PRODUCTION_SCISSOR@
@@ -53,6 +56,17 @@ Procedure.i Main()
   If nvcFramebuffer <> $200 Or nvcTargetGeneration <> 10 Or nvcLogicalW <> 640 Or nvcLogicalH <> 480 Or nvcPhysicalW <> 480 Or nvcPhysicalH <> 640 Or nvcWidth <> 640 Or nvcHeight <> 480 Or nvcRotation <> 90 : ProcedureReturn 8 : EndIf
   If NeonVkChromeRebind($300, 640, 480, 640, 640, 2560, 90) <> #NEON_VK_CHROME_ERR_ARGS : ProcedureReturn 9 : EndIf
   If nvcFramebuffer <> $200 Or nvcTargetGeneration <> 10 Or nvcPhysicalW <> 480 Or nvcPhysicalH <> 640 : ProcedureReturn 10 : EndIf
+  ; Every state a frame can be left in refuses, and so does a framebuffer the driver does not take.
+  nvcFramePending = 1
+  If NeonVkChromeRebind($300, 640, 480, 480, 640, 2560, 90) <> #NEON_VK_CHROME_ERR_STATE : ProcedureReturn 19 : EndIf
+  nvcFramePending = 0 : nvcFrameAbortable = 1
+  If NeonVkChromeRebind($300, 640, 480, 480, 640, 2560, 90) <> #NEON_VK_CHROME_ERR_STATE : ProcedureReturn 20 : EndIf
+  nvcFrameAbortable = 0 : nvcExternalProducerQuarantined = 1
+  If NeonVkChromeRebind($300, 640, 480, 480, 640, 2560, 90) <> #NEON_VK_CHROME_ERR_STATE : ProcedureReturn 21 : EndIf
+  nvcExternalProducerQuarantined = 0 : nvgTargetRc = -3
+  If NeonVkChromeRebind($300, 640, 480, 480, 640, 2560, 90) <> -3 : ProcedureReturn 22 : EndIf
+  nvgTargetRc = 0
+  If nvcFramebuffer <> $200 Or nvcTargetGeneration <> 10 : ProcedureReturn 23 : EndIf
   nvcMapped = @nvgWords[0]
   nvcRotation = 90 : nvcVertex(0, 10, 20, 0, 0) : If nvgWords[0] <> 440 Or nvgWords[1] <> -620 : ProcedureReturn 11 : EndIf
   NeonVkChromeScissorSet(10, 20, 100, 50) : If nvcClipX <> 410 Or nvcClipY <> 10 Or nvcClipW <> 50 Or nvcClipH <> 100 : ProcedureReturn 12 : EndIf

@@ -145,6 +145,14 @@ XIncludeFile "RaspberryPi4/Examples/Diagnostics/vulkanNeonWidgetAcceptanceScene.
 
 Global Dim nwReport.l[#NW_REPORT_WORDS]
 Global Dim nwDmaScratch.a[768]
+; The display's DMA reaches the first gigabyte only. A program whose variables lie above it names a place below.
+Procedure.i nwDmaScratchPlace()
+  CompilerIf Defined(NW_DMA_SCRATCH, #PB_Constant)
+    ProcedureReturn #NW_DMA_SCRATCH
+  CompilerElse
+    ProcedureReturn (@nwDmaScratch[0] + 255) / 256 * 256
+  CompilerEndIf
+EndProcedure
 Global Dim nwClear.l[4]
 Global Dim nwPairClear.l[4]
 Global Dim nwFlat0.a[25]
@@ -1262,7 +1270,7 @@ Procedure.i Main()
     vkDestroyInstance(inst, 0) : NeonShutdown()
     ProcedureReturn nwReturn(#NW_ERR_DISPLAY)
   EndIf
-  dmaScratch = @nwDmaScratch[0] + 255 : dmaScratch = dmaScratch - (dmaScratch % 256)
+  dmaScratch = nwDmaScratchPlace()
   If DmaSetScratch(dmaScratch, 512) = 0 Or DisplayDmaBind() = 0 Or DmaInit() = 0
     NeonVkChromeDestroy()
     vkDestroyFramebuffer(dev, framebuffer, 0) : vkDestroyRenderPass(dev, renderPass, 0)

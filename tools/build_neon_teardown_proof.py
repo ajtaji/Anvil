@@ -14,7 +14,7 @@ from neon_teardown_proof_check import expected_rows
 
 ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);ap.add_argument('--target',choices=['pi4','pi3','unoq','rockpi4c'],required=True);a=ap.parse_args()
 r=Path(__file__).resolve().parents[1];d=a.out.resolve();d.mkdir(parents=True,exist_ok=False);layout=state_proof_layout(a.target)
-spec=[('Anvil/Graphics/Vulkan/neon_vk_chrome.pi4',['nvcFail','NeonVkChromeDestroyChecked','NeonVkChromeDestroy','nvcLifecycleShutdown']),('Anvil/Graphics/Vulkan/neon_vk_lifecycle.pbi',['nvlShutdown']),('RaspberryPi4/Board/vulkan_console.pi4',['VulkanConsoleDestroy'])]
+spec=[('Anvil/Graphics/Vulkan/neon_vk_chrome.pbi',['nvcFail','NeonVkChromeDestroyChecked','NeonVkChromeDestroy','nvcLifecycleShutdown']),('Anvil/Graphics/Vulkan/neon_vk_lifecycle.pbi',['nvlShutdown']),('RaspberryPi4/Board/vulkan_console.pi4',['VulkanConsoleDestroy'])]
 bodies=[];hashes={};sources={}
 for rel,names in spec:
  raw=(r/rel).read_bytes();s=raw.decode('utf-8-sig');sources[rel]=hashlib.sha256(raw).hexdigest()
@@ -52,6 +52,8 @@ Procedure.i nvdWsiRollback()
  acdRollbackCalls=acdRollbackCalls+1
  ProcedureReturn acdRollbackRc
 EndProcedure
+Procedure.i nvdWsiCancelSuspended() : ProcedureReturn 0 : EndProcedure
+Procedure.i NeonVkPresentTargetDestroy(instance.i,device.i,*target) : ProcedureReturn 0 : EndProcedure
 Procedure nvdPresentClear() : acdPresentClears=acdPresentClears+1 : EndProcedure
 Procedure NeonDrawBackendClear() : acdDrawClears=acdDrawClears+1 : EndProcedure
 Procedure.i NeonDrawBackendActive() : ProcedureReturn nvcHooksInstalled : EndProcedure

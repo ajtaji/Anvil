@@ -90,9 +90,6 @@ CompilerEndIf
 CompilerIf #NCT_ATTACHMENT_LOAD_PROOF=7
 XIncludeFile "RaspberryPi4/Tests/Vulkan/vulkan_clear_value_count.pbi"
 CompilerEndIf
-CompilerIf #NCT_ATTACHMENT_LOAD_PROOF=8
-XIncludeFile "RaspberryPi4/Tests/Vulkan/vulkan_clear_initial_layout.pbi"
-CompilerEndIf
 Procedure.i NeonAttachmentLoadProof(*c.NeonVkCanvas,*child.NeonVkCanvas,*primary.NeonVkCanvas)
   PokeI($E1C02840,$4E414C31)
   CompilerIf #NCT_ATTACHMENT_LOAD_PROOF=6
@@ -136,9 +133,6 @@ Procedure.i NeonAttachmentLoadProof(*c.NeonVkCanvas,*child.NeonVkCanvas,*primary
   CompilerEndIf
   CompilerIf #NCT_ATTACHMENT_LOAD_PROOF=7
   If NalFailure=0 : NalClearValueCountCase(*c) : EndIf
-  CompilerEndIf
-  CompilerIf #NCT_ATTACHMENT_LOAD_PROOF=8
-  If NalFailure=0 : NalClearInitialLayoutCase(*c) : EndIf
   CompilerEndIf
   NalDone:
   PokeI($E1C02848,NalFailure) : PokeI($E1C02850,NalCount)

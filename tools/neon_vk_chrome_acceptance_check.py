@@ -113,7 +113,8 @@ def replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
-def build(compiler: Path, work: Path, name: str, source: str) -> Path:
+def build(compiler: Path, work: Path, name: str, source: str, board: tuple[str, str] | None = None) -> Path:
+    """For the interpreter, or with the addresses of `board` as a program for the monitor."""
     work = work.resolve()
     src = work / f"{name}.pi4"
     image = work / f"{name}.img"
@@ -123,8 +124,9 @@ def build(compiler: Path, work: Path, name: str, source: str) -> Path:
     run = subprocess.run(
         [
             str(compiler), "--compile", str(src), "-t", "pi4", "-s",
-            "--entry-returns", "--load-addr", hex(LOAD), "--bss-addr", "0x800000",
-            "--stack-addr", hex(STACK), "-o", str(image),
+            "--entry-returns", *(("--load-addr", board[0], "--stack-addr", board[1], "--wants-services") if board
+                                 else ("--load-addr", hex(LOAD), "--bss-addr", "0x800000", "--stack-addr", hex(STACK))),
+            "-o", str(image),
         ],
         cwd=ROOT,
         env=env,
@@ -369,15 +371,18 @@ def source_gate(text: str) -> int:
     if "nvcAtlasMapBitmapUV(@nvcBitmapPlan[i], NeonBitmapFontBold(font))" not in glyph:
         raise AssertionError("bitmap text ignores the configured NeonFontSetup bold face")
     checks += 1
+    # Begin and End are their public names; the work is in what they share with a section and a finished frame.
+    bodies["NeonVkChromeBegin"] += "\n" + procedure_body(text, "nvcBeginPass")
+    bodies["NeonVkChromeEnd"] += "\n" + procedure_body(text, "nvcEndSection") + "\n" + procedure_body(text, "nvcFramePublish")
     batch_begin = bodies["NeonVkChromeBoxBatchBegin"]
     batch_end = bodies["NeonVkChromeBoxBatchEnd"]
     if "nvcBoxBatchActive = 1" not in batch_begin or "nvcBoxBatchCount = nvcBoxBatchCount + 6" not in box:
         raise AssertionError("box batch does not retain consecutive geometry")
-    if "nvcDraw(first, count, colour)" not in batch_end or "nvcBoxBatchActive <> 0" not in bodies["NeonVkChromeEnd"]:
+    if "nvcDrawQuads(first, count, colour, 0, 0)" not in batch_end or "nvcBoxBatchActive <> 0" not in bodies["NeonVkChromeEnd"]:
         raise AssertionError("box batch is not flushed explicitly before frame end")
     checks += 2
     textured = bodies["NeonVkChromeTextTex"]
-    for marker in ("Neon_A(colour)", "Neon_AtlasRasterGeneration()", "glyphCount * 6", "Neon_AtlasRasterGlyphUV(", "nvcDrawSet(first, glyphCount * 6, colour, nvcDescriptorSet)"):
+    for marker in ("Neon_A(colour)", "Neon_AtlasRasterGeneration()", "glyphCount * 6", "Neon_AtlasRasterGlyphUV(", "nvcDrawQuads(first, glyphCount * 6, colour, nvcDescriptorSet, 1)"):
         if marker not in textured:
             raise AssertionError("textured text path lacks " + marker)
     checks += 5
@@ -400,11 +405,11 @@ def source_gate(text: str) -> int:
         "nvdWsiTargetGeneration <> targetGeneration",
         "imageKey = avkWsiImageKey(device, nvdWsiSwapchain, nvdWsiImageIndex)",
         "If imageKey = 0 Or imageKey <> nvdWsiImageKey : ProcedureReturn 0 : EndIf",
-        "ProcedureReturn Bool(avkWsiImageState(device, nvdWsiSwapchain, nvdWsiImageIndex) = #ANVIL_VK_WSI_IMAGE_ACQUIRED)",
+        "ProcedureReturn Bool(avkWsiAcquiredValidate(device,nvdWsiSwapchain,nvdWsiImageIndex,imageKey)=#VK_SUCCESS)",
     )
     if any(marker not in recording for marker in markers):
         raise AssertionError("WSI recording preflight loses acquired-image identity")
-    calls=set(re.findall(r"\b(\w+)\s*\(",recording)) - {"nvdWsiRecordingAllowed","Bool","avkWsiImageKey","avkWsiImageState"}
+    calls=set(re.findall(r"\b(\w+)\s*\(",recording)) - {"nvdWsiRecordingAllowed","Bool","avkWsiImageKey","avkWsiAcquiredValidate"}
     if calls or re.search(r"(?m)^\s*nvdWsi\w+\s*=",recording):
         raise AssertionError("WSI recording preflight is not read-only")
     checks += 4
@@ -492,7 +497,9 @@ def source_gate(text: str) -> int:
     if "nvdPresentConsume(nvcTargetGeneration, nvcFramebuffer)" not in consume or "ProcedureReturn 1" not in consume:
         raise AssertionError("PresentConsume does not consume exactly one generation-tagged owner record")
     publish = procedure_body(text, "nvcFramePublish")
-    finish = procedure_body(text, "NeonVkChromeFinish")
+    finish = procedure_body(text, "NeonVkChromeFinishWithin")
+    if "ProcedureReturn NeonVkChromeFinishWithin(" not in procedure_body(text, "NeonVkChromeFinish"):
+        raise AssertionError("Finish is not the bounded one with a default")
     if end.count("ProcedureReturn nvcFramePublish()") != 1 or finish.count("ProcedureReturn nvcFramePublish()") != 1:
         raise AssertionError("End/Finish do not delegate one completed-frame publication")
     if publish.count("nvdPresentPublish(nvcTargetGeneration, nvcFramebuffer") != 1:
@@ -520,7 +527,7 @@ def source_gate(text: str) -> int:
 
     for name in ("NeonVkChromeBox", "NeonVkChromeText"):
         body = bodies[name]
-        write_at = body.find("nvcQuad(")
+        write_at = body.find("nvcBoundedQuad(")
         if write_at < 0:
             raise AssertionError(f"{name} emits no geometry")
         prefix = body[:write_at]
@@ -529,7 +536,7 @@ def source_gate(text: str) -> int:
         physical_bound = ("glyphCount * 6 > nvcMaxVertexQuads * 6 - nvcVertices" in prefix) if name == "NeonVkChromeText" else bool(re.search(r"nvcVertices\s*\+[^\r\n]*>\s*nvcMaxVertexQuads\s*\*\s*6", prefix))
         if not physical_bound:
             raise AssertionError(f"{name} does not preflight complete vertex capacity before its first geometry write")
-    first_text_write = glyph.find("nvcQuad(")
+    first_text_write = glyph.find("nvcBoundedQuad(")
     if glyph[:first_text_write].count("While ") < 1:
         raise AssertionError("Text has no complete preflight pass before writing its first glyph")
     if "#NEON_VK_CHROME_ERR_CAPACITY" in glyph[first_text_write:]:
@@ -538,7 +545,7 @@ def source_gate(text: str) -> int:
 
     for name, budget in (("NeonVkChromeText", "nvcBudgetCan(0, 1, logicalVertices)"), ("NeonVkChromeTextTex", "nvcBudgetCan(1, 1, glyphCount * 6)")):
         body = bodies[name]
-        before, after = body.split("nvcQuad(", 1)
+        before, after = body.split("nvcBoundedQuad(", 1)
         if budget not in before or "nvcBitmapPlanLive[i] = 0" not in before or "nvcBitmapPlanLive[i] = 1" not in before:
             raise AssertionError(f"{name} lacks complete copied-glyph/budget preflight")
         if "Neon_AtlasRasterGlyphUV(" in after or "nvcAtlasMapBitmapUV(" in after:
@@ -560,7 +567,7 @@ RESOURCE_MUTATION_ENTRIES = {
     "nvcImageSpriteReplace": "vkGetPhysicalDeviceImageFormatProperties(",
     "nvcImageSpriteClear": "vkDeviceWaitIdle(",
     "nvcTTCacheClear": "For y =",
-    "NeonVkChromeWarmTrueTypeText": "AnvilTrueTypeSlotSelected(",
+    "NeonVkChromeWarmTrueTypeTextControls": "AnvilTrueTypeSlotSelected(",
     "NeonVkChromeGridWarm": "AnvilTrueTypeSlotSelected(",
     "NeonVkChromeTTCacheReset": "nvcTTCacheClear(",
     "NeonVkChromeRebind": "nvcFramebuffer = framebuffer",
@@ -732,6 +739,20 @@ def real_scene_gate(text: str) -> int:
     return 5
 
 
+def build_for_board(compiler: Path, images: Path, adapter_text: str) -> None:
+    """Every emitted gate as a program that returns to Anvil's monitor; a mutant is right when it returns its own number."""
+    oracle = GATE.read_text(encoding="utf-8-sig")
+    geometry, _ = compose_geometry(GEOMETRY_GATE.read_text(encoding="utf-8-sig"), adapter_text, procedure_body)
+    programs = [("hook", HOOK_GATE.read_text(encoding="utf-8-sig"), 0), ("chrome_oracle", oracle, 0), ("geometry", geometry, 0),
+                ("box_batch", box_batch_source(adapter_text), 0)]
+    programs += [(f"chrome_oracle_{i}_faulty", replace_once(oracle, old, new), code) for i, (_, old, new, code) in enumerate(MUTANTS, 1)]
+    for name, source, code in programs:
+        place = images.resolve() / name
+        place.mkdir(parents=True, exist_ok=True)
+        build(compiler, place, "proof", source, ("0x1000000", "0x4F00000"))
+        print(f"BUILT, not run: {place / 'proof.img.pmf'}, x0 = {code}")
+
+
 def run_oracle(compiler: Path, a64) -> tuple[int, int, int]:
     source = GATE.read_text(encoding="utf-8-sig")
     with tempfile.TemporaryDirectory(prefix="anvil-neon-vk-chrome-") as temporary:
@@ -783,6 +804,7 @@ def main() -> int:
     parser.add_argument("--interp", default=os.environ.get("PMF_A64_INTERP"))
     parser.add_argument("--oracle-only", action="store_true", help="prove the independent emitted oracle even before the adapter lands")
     parser.add_argument("--source-only", action="store_true", help="check exact named source owners only; never resolves a compiler, loads an interpreter or executes hardware")
+    parser.add_argument("--images", type=Path, metavar="DIR", help="build every emitted gate for the board and run nothing here")
     parser.add_argument("--source-report", type=Path, help="write the source-only result, source hashes and explicitly unrun emitted/hardware legs")
     args = parser.parse_args()
     if args.source_report and not args.source_only:
@@ -807,6 +829,13 @@ def main() -> int:
     args.compiler = _pmfpath.Path(resolve_compiler(args.compiler)) if args.compiler else args.compiler
     try:
         compiler = locate(args.compiler, DEFAULT_COMPILER, "PureMetalForge.exe")
+        if args.images:
+            hooks, adapter_text, _ = source_inputs()
+            print(f"source checks: {neon_hook_source_gate(hooks)} of Neon's hooks, {source_gate(adapter_text)} of the chrome")
+            validate_geometry_constants(hooks, adapter_text)
+            validate_vulkan_constants((ROOT / "Anvil/Graphics/Vulkan/vk_core_1_0.pbi").read_text(encoding="utf8"))
+            build_for_board(compiler, args.images, adapter_text)
+            return 0
         interp = locate(args.interp, DEFAULT_INTERP, "A64 interpreter")
         a64 = load_interpreter(interp)
         if args.oracle_only or not ADAPTER.is_file():

@@ -7,10 +7,10 @@ def main():
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);ap.add_argument('--scene',choices=['boxes','mixed'],default='boxes');a=ap.parse_args()
  r=Path(__file__).resolve().parents[1];d=a.out.resolve();d.mkdir(parents=True,exist_ok=False)
  name='RaspberryPi4/Examples/Diagnostics/vulkanNeonWidgetAll15Proof.pi4'
- original=(r/name).read_bytes();s=original.decode('utf-8-sig')
- for before,after in [('#NW_ARENA             = $0A000000','#NW_ARENA             = $05000000'),('#NW_SURFACE           = $06000000','#NW_SURFACE           = $03000000'),('#NW_WINDOW            = $063E8000','#NW_WINDOW            = $033E8000'),('#NW_BANNER0           = $07000000','#NW_BANNER0           = $04000000'),('#NW_BANNER90          = $07060000','#NW_BANNER90          = $04060000'),('#NW_BANNER270         = $07100000','#NW_BANNER270         = $04100000'),('#NW_BANNER_CHANGED    = $071A0000','#NW_BANNER_CHANGED    = $041A0000'),('#NW_PROOF_MODE        = 0','#NW_PROOF_MODE        = 17')]:
+ original=(r/name).read_bytes();s=original.decode('utf-8-sig').replace('\r\n','\n')
+ for before,after in [('#NW_ARENA             = $0A000000','#NW_ARENA             = $05000000'),('#NW_SURFACE           = $06000000','#NW_SURFACE           = $03000000'),('#NW_WINDOW            = $063E8000','#NW_WINDOW            = $033E8000'),('#NW_WINDOW_BYTES      = $00C00000','#NW_WINDOW_BYTES      = $01800000'),('#NW_MAP_SPAN          = $00FE8000','#NW_MAP_SPAN          = $01BE8000'),('#NW_BANNER0           = $07000000','#NW_BANNER0           = $06000000'),('#NW_BANNER90          = $07060000','#NW_BANNER90          = $06060000'),('#NW_BANNER270         = $07100000','#NW_BANNER270         = $06100000'),('#NW_BANNER_CHANGED    = $071A0000','#NW_BANNER_CHANGED    = $061A0000'),('#NW_PROOF_MODE        = 0','#NW_PROOF_MODE        = 17')]:
   assert s.count(before)==1,before;s=s.replace(before,after)
- s=('#NP_SCENE='+str(int(a.scene=='mixed'))+'\n')+'#ANVIL_VULKAN_BACKEND=1\nXIncludeFile "RaspberryPi4/Lib/mmu.pi4"\n'+s
+ s=('#NP_SCENE='+str(int(a.scene=='mixed'))+'\n')+'#NW_DMA_SCRATCH=$02000000\n#ANVIL_VULKAN_BACKEND=1\nXIncludeFile "RaspberryPi4/Lib/mmu.pi4"\n'+s
  inc='XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"';assert s.count(inc)==1
  s=s.replace(inc,inc+'\nXIncludeFile "Anvil/Graphics/Vulkan/vk_backend_select.pbi"')
  s=s.replace('  If #NW_PROOF_MODE = 3 Or #NW_PROOF_MODE = 4 : adapterDraws = 128 : adapterQuads = 512 : EndIf','  If #NW_PROOF_MODE = 17 : adapterDraws = 4096 : adapterQuads = 4096 : EndIf')
@@ -50,11 +50,11 @@ EndProcedure
 
  (d/'proof.pi4').write_text(s,encoding='utf8',newline='\n')
  compiler=resolve_compiler(a.compiler)
- q=subprocess.run([str(compiler),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--entry-returns','--wants-services','-o',str(d/'proof.img')],env=dict(os.environ,PMF_ROOT=str(r)),capture_output=True,text=True,encoding='utf8',timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
+ q=subprocess.run([str(compiler),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--bss-addr',hex(state_proof_layout('pi4')['bss']),'--entry-returns','--wants-services','-o',str(d/'proof.img')],env=dict(os.environ,PMF_ROOT=str(r)),capture_output=True,text=True,encoding='utf8',timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
  log=q.stdout+q.stderr;(d/'compile.txt').write_text(log,encoding='utf8',newline='\n');print(log[-2000:]);assert q.returncode==0
  assert inputs=={n:hashlib.sha256((r/n).read_bytes()).hexdigest() for n in inputs}
  ranges=check_linked_layout(state_proof_layout('pi4'),log);ranges.pop('heap')
- ranges.update(report=['0xe1c00000','0xe1c03fff'],pixels=['0xe2800000','0xe2fcffff'],tables=['0xe2530000','0xe2532fff'],surface=['0x03000000','0x033e7fff'],gpu_window=['0x033e8000','0x03fe7fff'],banners=['0x04000000','0x041fdbff'],neon_arena=['0x05000000','0x05ffffff'])
+ ranges.update(report=['0xe1c00000','0xe1c03fff'],pixels=['0xe2800000','0xe2fcffff'],tables=['0xe2530000','0xe2532fff'],surface=['0x03000000','0x033e7fff'],gpu_window=['0x033e8000','0x04be7fff'],banners=['0x06000000','0x061fdbff'],neon_arena=['0x05000000','0x05ffffff'])
  items=[(n,*(int(v,16) for v in pair)) for n,pair in ranges.items()]
  for i,(n,first,last) in enumerate(items):
   assert first<=last,n

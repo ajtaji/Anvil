@@ -20,7 +20,7 @@ Procedure.i CnvFrame(dev.i,renderPass.i,originalFramebuffer.i,base.i,pitch.i)
   Protected x.i,y.i,rotation.i,logicalW.i,logicalH.i,dest.i
 
   CnvCheck(SizeOf(NeonVkTargetInfo),88)
-  CnvCheck(SizeOf(NeonVkCanvas),264)
+  CnvCheck(SizeOf(NeonVkCanvas),288)
   CnvCheck(NeonCanvasFit(@v,64,32,320,240),0)
   CnvCheck(v\x,0)
   CnvCheck(v\y,40)

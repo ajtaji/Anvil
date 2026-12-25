@@ -8,7 +8,7 @@
     },
     {
       "actual": "SizeOf(NeonVkCanvas)",
-      "expected": 264,
+      "expected": 288,
       "label": "canvas ABI"
     },
     {

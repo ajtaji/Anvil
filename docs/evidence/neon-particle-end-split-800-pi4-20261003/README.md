@@ -32,3 +32,6 @@ not be added to it. They do not yet account for every part of the 188.8 ms
 submit call. This establishes that the large End time is in synchronous
 queue submission, not the subsequent fence wait. The timing calls add small
 overhead. No resident image, display scanout, or storage was changed.
+
+The builder, `tools/neon_vk_particle_end_split_build.py`, put its stopwatches into the driver as it was in October 2026 and
+was removed on December 24, 2026. It is in the history, at commit `d1301766`.

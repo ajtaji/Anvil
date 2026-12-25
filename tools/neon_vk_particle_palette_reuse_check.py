@@ -1,21 +1,14 @@
-"""Execute Chrome's particle Prepare control flow in emitted A64."""
-
-import os
+"""When the chrome's particle list may keep its uploaded colours, and when it must send them again."""
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
-PARTICLES = ROOT / "Anvil/Graphics/Vulkan/neon_vk_particles.pi4"
-COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
+from neon_gate_run import Gates, VULKAN, procedure_body
 
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "tools/a64"))
-import neon_vk_chrome_acceptance_check as gate  # noqa: E402
-
+PARTICLES = VULKAN / "neon_vk_particles.pbi"
 
 FIXTURE = r'''
+EnableFloatingPoint
+XIncludeFile "Anvil/Graphics/neon_particle_types.pbi"
 #VK_SUCCESS = 0
 #NEON_VK_CHROME_OK = 0
 #NEON_VK_CHROME_ERR_ARGS = -21201
@@ -33,6 +26,7 @@ Structure NvcParticleCorners
   x0.i : y0.i : x1.i : y1.i : x2.i : y2.i : x3.i : y3.i
 EndStructure
 Global nvcReady.i : Global nvcInFrame.i : Global nvcExternalProducerQuarantined.i
+Global nvcExternalProducerAttached.i : Global nvcParticleFloatPrepared.i
 Global nvcDevice.i : Global nvcError.i : Global nvcTargetGeneration.i
 Global nvcLogicalW.i : Global nvcLogicalH.i
 Global nvcPhysicalW.i : Global nvcPhysicalH.i
@@ -85,6 +79,13 @@ Procedure.i nvcParticleUploadNow()
   ProcedureReturn 0
 EndProcedure
 
+; The list of fractional particles is not what this gate is about.
+Procedure.i nvcParticleGeometryFloat(*p.NeonParticleRecord, *corners.NvcParticleCorners, cameraX.f, cameraY.f, zoom.f, halfWindowX.f, halfWindowY.f)
+  ProcedureReturn 0
+EndProcedure
+Procedure.i nvcParticleRoundFloat(value.f)
+  ProcedureReturn 0
+EndProcedure
 ; @PRODUCTION_PREPARE@
 
 Procedure.i Main()
@@ -147,25 +148,11 @@ EndProcedure
 
 
 def main() -> int:
+    gates = Gates(__doc__)
     source = PARTICLES.read_text(encoding="utf-8-sig")
-    body = gate.procedure_body(source, "NeonVkChromeParticlesPrepare")
+    body = "\n\n".join(procedure_body(source, name) for name in ("nvcParticlesPrepareValidated", "NeonVkChromeParticlesPrepare"))
     with tempfile.TemporaryDirectory(prefix="neon-vk-palette-reuse-") as temp:
-        path = Path(temp) / "palette_reuse.pi4"
-        image = Path(temp) / "palette_reuse.img"
-        path.write_text(FIXTURE.replace("; @PRODUCTION_PREPARE@", body), encoding="utf-8")
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(path), "-t", "pi4", "-s", "--entry-returns",
-             "--load-addr", "0x400000", "--bss-addr", "0x800000", "--stack-addr", "0x3000000",
-             "-o", str(image)], cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode or not image.is_file():
-            raise AssertionError(f"palette reuse compile failed:\n{run.stdout}\n{run.stderr}")
-        a64 = gate.load_interpreter(ROOT / "tools/a64/a64_interp.py")
-        result, steps = gate.execute(a64, image, 1_000_000)
-        if result:
-            raise AssertionError(f"palette reuse assertion {result} failed after {steps:,} instructions")
-        print(f"PASS: Chrome particle palette reuse ({steps:,} emitted A64 instructions)")
+        gates.judge_text("chrome particle palette reuse", "palette_reuse", FIXTURE.replace("; @PRODUCTION_PREPARE@", body), Path(temp))
     return 0
 
 

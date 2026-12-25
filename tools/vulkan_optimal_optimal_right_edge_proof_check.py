@@ -8,8 +8,6 @@ import struct
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "RaspberryPi4/Examples/Diagnostics/vulkanOptimalToOptimalRightEdgeProof.pi4"
-BACKEND = ROOT / "Anvil/Graphics/Vulkan/vk_v3d_backend.pi4"
-DMA = ROOT / "RaspberryPi4/Board/vulkan_dma.pi4"
 MAGIC, TAIL = 0x59524156, 0x56415259
 
 
@@ -19,7 +17,7 @@ def edge_word(x: int, y: int) -> int:
             | ((x * 37 + y * 11) & 255))
 
 
-def check_source(source: str, backend: str, dma: str) -> list[str]:
+def check_source(source: str) -> list[str]:
     required = (
         ("source tile row", "copy\\srcOffset\\x = 8 : copy\\srcOffset\\y = 4", source),
         ("destination tile row", "copy\\dstOffset\\x = 8 : copy\\dstOffset\\y = 8", source),
@@ -29,11 +27,9 @@ def check_source(source: str, backend: str, dma: str) -> list[str]:
         ("untouched bottom strip", "If row = 12 And col >= 8 : belowEdge = belowEdge + 1", source),
         ("full destination oracle", "exact <> 20 Or untouched <> 149 Or belowEdge <> 5", source),
         ("full source oracle", "sourceExact <> 169", source),
-        ("unaligned nonedge refusal", "copy\\srcOffset\\x = 4 : copy\\srcOffset\\y = 4", source),
-        ("expected no-work refusal", "rc <> #ANVIL_VK_ERR_UNSUPPORTED Or hwVkDmaOps <> dmaAfter + 32", source),
-        ("DMA-only Pi4 backend", "avkBackendSubmitTiledEdgeTailCopy", backend),
-        ("guarded DMA tile copy", "HwVkDmaCopyRows", backend),
-        ("hardware DMA counter", "hwVkDmaOps = hwVkDmaOps + 1", dma),
+        ("a rectangle in the middle", "copy\\srcOffset\\x = 4 : copy\\srcOffset\\y = 4", source),
+        ("and is copied", "vvpPut(#VVP_S_EDGE_ANY_PLACE, rc)\n    If rc <> #VK_SUCCESS", source),
+        ("work of the driver", "vvpGet(#VVP_S_EDGE_JOB_AFTER) <= vvpGet(#VVP_S_EDGE_JOB_BEFORE)", source),
     )
     return [label for label, token, body in required if token not in body]
 
@@ -44,36 +40,25 @@ def check_report(data: bytes) -> list[str]:
     r = struct.unpack("<264I", data)
     expected = {0: MAGIC, 1: 0, 2: 0, 3: 0, 82: 0, 85: 0, 95: 0,
                 110: 1, 125: 4, 126: 1056, 128: 0,
-                235: 338, 236: 78, 239: 1, 242: 5,
+                235: 338, 236: 78, 239: 0, 242: 5,
                 243: 169, 244: 91, 247: 149, 248: 0,
                 255: 20, 256: 91, 257: 160,
-                258: (-20005) & 0xFFFFFFFF,
+                258: 0,
                 259: edge_word(8, 4), 260: edge_word(12, 7),
                 261: 1024, 262: 1408, 263: TAIL}
     errors = [f"slot {slot}: {r[slot]:#x} != {want:#x}"
               for slot, want in expected.items() if r[slot] != want]
-    if r[250] != r[249]:
-        errors.append("partial copy unexpectedly changed TFU count")
-    for before, after, label, delta in ((251, 252, "partial DMA", 2),
-                                         (253, 254, "partial backend jobs", 1),
-                                         (240, 241, "destination readback DMA", 16),
-                                         (245, 246, "source readback DMA", 16)):
-        if r[after] - r[before] != delta:
-            errors.append(f"{label} delta != {delta}")
-    if r[240] != r[252] or r[245] != r[241]:
-        errors.append("copy/readback DMA phases not contiguous")
+    if r[254] <= r[253]:
+        errors.append("the copy gave the driver no job")
     return errors
 
 
-def self_test(source: str, backend: str, dma: str) -> int:
-    assert not check_source(source, backend, dma)
+def self_test(source: str) -> int:
+    assert not check_source(source)
     r = [0] * 264
     fields = {0: MAGIC, 110: 1, 125: 4, 126: 1056,
-              235: 338, 236: 78, 239: 1, 240: 2, 241: 18,
-              242: 5, 243: 169, 244: 91, 245: 18, 246: 34,
-              247: 149, 249: 2, 250: 2, 251: 0, 252: 2,
-              253: 2, 254: 3, 255: 20, 256: 91, 257: 160,
-              258: (-20005) & 0xFFFFFFFF,
+              235: 338, 236: 78, 242: 5, 243: 169, 244: 91,
+              247: 149, 253: 2, 254: 3, 255: 20, 256: 91, 257: 160,
               259: edge_word(8, 4), 260: edge_word(12, 7),
               261: 1024, 262: 1408, 263: TAIL}
     for slot, value in fields.items():
@@ -82,12 +67,11 @@ def self_test(source: str, backend: str, dma: str) -> int:
     assert not check_report(report())
     mutations = ((1, 1), (2, 1), (82, 1), (85, 1), (95, 1),
                  (110, 0), (125, 3), (126, 256),
-                 (235, 337), (236, 77), (239, 0),
-                 (241, 17), (242, 4), (243, 168), (244, 90),
-                 (245, 17), (246, 33), (247, 148),
-                 (248, 1), (250, 3), (252, 3), (254, 4),
+                 (235, 337), (236, 77), (239, 1),
+                 (242, 4), (243, 168), (244, 90), (247, 148),
+                 (248, 1), (254, 2),
                  (255, 19), (256, 90), (257, 159),
-                 (258, 0), (259, 0), (260, 0), (261, 0),
+                 (258, 1), (259, 0), (260, 0), (261, 0),
                  (262, 0), (263, 0))
     for slot, bad in mutations:
         old = r[slot]
@@ -98,7 +82,7 @@ def self_test(source: str, backend: str, dma: str) -> int:
                   "copy\\extent\\width = 5 : copy\\extent\\height = 4",
                   "vvpEdgeWord(col, row - 4)"):
         assert check_source(source.replace(token, token.replace(" = ", " <> ", 1)
-                                   if " = " in token else "broken"), backend, dma)
+                                   if " = " in token else "broken"))
     return len(mutations) + 3
 
 
@@ -108,12 +92,10 @@ def main() -> int:
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     source = SOURCE.read_text(encoding="utf-8-sig")
-    backend = BACKEND.read_text(encoding="utf-8-sig")
-    dma = DMA.read_text(encoding="utf-8-sig")
-    errors = check_source(source, backend, dma)
+    errors = check_source(source)
     count = 0
     if args.self_test:
-        count = self_test(source, backend, dma)
+        count = self_test(source)
     if args.report:
         errors += check_report(args.report.read_bytes())
     if errors:

@@ -1,5 +1,5 @@
-; Emitted-A64 proof of the Pi 4 backend's shared V3D GPU lease.
-; No V3D initialization, register writes or board work is performed.
+; The Pi 4 backend's lease of the GPU: who may take it, give it back and shut it for good.
+; It starts nothing and writes no register of the V3D. Main() is 0, or the number of the step that came out wrong.
 EnableFloatingPoint
 XIncludeFile "RaspberryPi4/Lib/uart.pi4"
 XIncludeFile "RaspberryPi4/Lib/timer.pi4"
@@ -15,29 +15,29 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"
 XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 
-#LEASE_REPORT = $06100000
+Global leaseWrong.i
 
-Procedure leasePut(index.i, value.i)
-  PokeI(#LEASE_REPORT + index * 8, value)
+Procedure leasePut(index.i, value.i, wanted.i)
+  If value <> wanted And leaseWrong = 0 : leaseWrong = index + 1 : EndIf
 EndProcedure
 
 Procedure.i Main()
-  leasePut(0, avkBackendGpuLeaseState())
-  leasePut(1, avkBackendGpuLeaseAcquire(0))
-  leasePut(2, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE))
-  leasePut(3, avkBackendGpuLeaseState())
-  leasePut(4, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_EXTERNAL))
-  leasePut(5, avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL))
-  leasePut(6, avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL))
-  leasePut(7, avkBackendGpuLeaseState())
-  leasePut(8, avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE))
-  leasePut(9, avkBackendGpuLeaseState())
-  leasePut(10, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_EXTERNAL))
-  leasePut(11, avkBackendGpuLeaseState())
-  leasePut(12, avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL))
-  leasePut(13, avkBackendGpuLeaseState())
-  leasePut(14, avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL))
-  leasePut(15, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE))
-  leasePut(16, avkBackendGpuLeaseState())
-  ProcedureReturn 0
+  leasePut(0, avkBackendGpuLeaseState(), 0)
+  leasePut(1, avkBackendGpuLeaseAcquire(0), 0)
+  leasePut(2, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE), 1)
+  leasePut(3, avkBackendGpuLeaseState(), 1)
+  leasePut(4, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_EXTERNAL), 0)
+  leasePut(5, avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL), 0)
+  leasePut(6, avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL), 0)
+  leasePut(7, avkBackendGpuLeaseState(), 1)
+  leasePut(8, avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_QUEUE), 1)
+  leasePut(9, avkBackendGpuLeaseState(), 0)
+  leasePut(10, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_EXTERNAL), 1)
+  leasePut(11, avkBackendGpuLeaseState(), 2)
+  leasePut(12, avkBackendGpuLeaseQuarantine(#ANVIL_VK_GPU_LEASE_EXTERNAL), 1)
+  leasePut(13, avkBackendGpuLeaseState(), -2)
+  leasePut(14, avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL), 0)
+  leasePut(15, avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_QUEUE), 0)
+  leasePut(16, avkBackendGpuLeaseState(), -2)
+  ProcedureReturn leaseWrong
 EndProcedure

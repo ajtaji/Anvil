@@ -12,17 +12,21 @@ def main():
     ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);a=ap.parse_args()
     root=Path(__file__).resolve().parents[1];out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     layout=state_proof_layout(a.target);assert 64+16*len(expected_records())<=4096
-    chrome=(root/'Anvil/Graphics/Vulkan/neon_vk_chrome.pi4').read_text(encoding='utf8')
-    production='\n\n'.join(procedure_body(chrome,name) for name in ['nvcFail','NeonVkChromeBegin'])
+    chrome=(root/'Anvil/Graphics/Vulkan/neon_vk_chrome.pbi').read_text(encoding='utf8')
+    production='\n\n'.join(procedure_body(chrome,name) for name in ['nvcFail','nvcBeginPass','NeonVkChromeBegin'])
+    # The framebuffer has its own proof; here every one is good, so that admission alone decides.
+    production=production.replace('AnvilVkFramebufferTargetCheck(','nwtTargetCheck(')
     calls=set(re.findall(r'\b(\w+)\s*\(',production))
     globals_=sorted(set(re.findall(r'\bnvc[A-Z]\w*\b',production))-calls)
-    decl='\n'.join('Global '+name+'.i' for name in globals_)+'\n'
+    decl='XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_target_info.pbi"\n'+'\n'.join('Global '+name+('.NeonVkTargetInfo' if name=='nvcSuspendedTarget' else '.i') for name in globals_)+'\n'
     spies='''
 XIncludeFile "Anvil/Graphics/float_bits.pbi"
 Procedure.i nvcAtlasRefresh()
  nwtBeforeRecordingWork=nwtBeforeRecordingWork+1
  ProcedureReturn -29999
 EndProcedure
+Procedure.i nwtTargetCheck(device.i,renderPass.i,framebuffer.i,width.i,height.i,pitch.i) : ProcedureReturn 0 : EndProcedure
+Procedure nvcDrawStateInvalidate() : nwtBeforeRecordingWork=nwtBeforeRecordingWork+1 : EndProcedure
 Procedure nvcBudgetReset() : nwtBeforeRecordingWork=nwtBeforeRecordingWork+1 : EndProcedure
 Procedure nvcOutlineResetFrame() : nwtBeforeRecordingWork=nwtBeforeRecordingWork+1 : EndProcedure
 Procedure NeonVkChromeScissorClear() : nwtBeforeRecordingWork=nwtBeforeRecordingWork+1 : EndProcedure
@@ -56,7 +60,7 @@ EndProcedure
     ranges=check_linked_layout(layout,q.stdout+q.stderr);image=out/'proof.img.pmf'
     paths=['Anvil/Graphics/Vulkan/Tests/neon_wsi_transaction_proof.pbi','Anvil/Graphics/Vulkan/neon_vk_wsi_bridge.pbi',
            'Anvil/Graphics/Vulkan/neon_vk_display.pbi','Anvil/Graphics/Vulkan/vk_wsi.pbi',
-           'Anvil/Graphics/Vulkan/vk_backend_test.pbi','Anvil/Graphics/Vulkan/neon_vk_chrome.pi4',
+           'Anvil/Graphics/Vulkan/vk_backend_test.pbi','Anvil/Graphics/Vulkan/neon_vk_chrome.pbi',
            'Anvil/Graphics/float_bits.pbi','tools/neon_wsi_transaction_proof_check.py','tools/build_neon_wsi_transaction_proof.py']
     identity=dict(target=a.target,bytes=image.stat().st_size,sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
        checked_ranges=ranges,report_bytes=4096,planned_observations=len(expected_records()),executed=False,

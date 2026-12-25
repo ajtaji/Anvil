@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from vulkan_state_proof_layouts import state_proof_layout
+
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "RaspberryPi4/Examples/Diagnostics/vulkanNeonParticleCsdModuleProof.pi4"
 COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
@@ -51,11 +53,11 @@ def replace_once(text: str, old: str, new: str) -> str:
 
 def build_source() -> str:
     text = SOURCE.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-    marker = 'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_csd.pi4"'
+    marker = 'XIncludeFile "RaspberryPi4/Lib/Vulkan/neon_vk_particle_csd.pi4"'
     text = replace_once(text, marker, marker + '\n'
-        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pi4"\n'
-        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pi4"\n'
-        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_csd_port.pi4"')
+        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"\n'
+        'XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_particle_port.pbi"\n'
+        'XIncludeFile "RaspberryPi4/Lib/Vulkan/neon_vk_particle_csd_port.pi4"')
     start = text.index("Procedure ngpBuildParticles()")
     end = text.index("EndProcedure", start) + len("EndProcedure")
     text = text[:start] + PORT_PARTICLES + "\n\n" + PORT_SNAPSHOT + text[end:]
@@ -82,9 +84,10 @@ def main() -> int:
     src = args.out / "vulkanNeonParticleCsdPortProof.pi4"
     img = args.out / "vulkanNeonParticleCsdPortProof.img"
     src.write_text(build_source(), encoding="utf-8", newline="\n")
+    layout = state_proof_layout("pi4")
     cmd = [str(args.compiler), "--compile", str(src), "-t", "pi4", "-s",
-           "--entry-returns", "--load-addr", "0x800000", "--bss-addr", "0x2000000",
-           "--stack-addr", "0x4000000", "-o", str(img)]
+           "--entry-returns", "--load-addr", hex(layout["load"]), "--bss-addr", hex(layout["bss"]),
+           "--stack-addr", hex(layout["stack"]), "-o", str(img)]
     run = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
                          capture_output=True, text=True)
     (args.out / "compiler.log").write_text(run.stdout + run.stderr, encoding="utf-8")

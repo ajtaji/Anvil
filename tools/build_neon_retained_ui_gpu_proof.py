@@ -2,6 +2,7 @@ from pathlib import Path
 import os,subprocess,json,hashlib,sys
 import argparse,re
 from pmf_compiler import resolve_compiler
+from vulkan_state_proof_layouts import state_proof_layout,check_linked_layout
 ap=argparse.ArgumentParser(description='Compile retained UI against actual Pi4 Vulkan; never boot or emulate it.')
 ap.add_argument('--truetype',action='store_true',help='Mixed retained TrueType faces, sizes and Unicode.')
 ap.add_argument('--font-setup-only',action='store_true',help='Isolate font registry validation; no glyph warming or frame rendering.')
@@ -9,7 +10,7 @@ ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,re
 a=ap.parse_args();r=Path(__file__).resolve().parents[1];d=a.out.resolve();d.mkdir(parents=True,exist_ok=False)
 assert not a.font_setup_only or a.truetype,'font setup requires --truetype'
 s=(r/'RaspberryPi4/Examples/Diagnostics/vulkanNeonWidgetAll15Proof.pi4').read_text(encoding='utf-8-sig')
-s='EnableFloatingPoint\n#ANVIL_VULKAN_BACKEND=1\n#NRG_FONT_KIND='+str(int(a.truetype))+'\n'+s
+s='EnableFloatingPoint\n#NW_DMA_SCRATCH=$02000000\n#ANVIL_VULKAN_BACKEND=1\n#NRG_FONT_KIND='+str(int(a.truetype))+'\n'+s
 s='#NRG_FONT_SETUP_ONLY='+str(int(a.font_setup_only))+'\n'+s
 if a.truetype:
     s='XIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"\nXIncludeFile "RaspberryPi4/Tests/Vulkan/neon_retained_probe_font.pbi"\n'+s
@@ -53,9 +54,8 @@ def literal_inputs(source):
 (d/'proof.pi4').write_text(s,encoding='utf8');env=os.environ.copy();env['PMF_ROOT']=str(r)
 inputs_before,missing=literal_inputs(s)
 
-q=subprocess.run([str(resolve_compiler(a.compiler)),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--entry-returns','--wants-services','-o',str(d/'proof.img')],capture_output=True,text=True,encoding='utf8',env=env,timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
+q=subprocess.run([str(resolve_compiler(a.compiler)),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--bss-addr',hex(state_proof_layout('pi4')['bss']),'--entry-returns','--wants-services','-o',str(d/'proof.img')],capture_output=True,text=True,encoding='utf8',env=env,timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
 (d/'compile.txt').write_text(q.stdout+q.stderr,encoding='utf8');print((q.stdout+q.stderr)[-2000:]);assert q.returncode==0
-sys.path.insert(0,str(r/'tools'));from vulkan_state_proof_layouts import state_proof_layout,check_linked_layout
 ranges=check_linked_layout(state_proof_layout('pi4'),q.stdout+q.stderr)
 # The generic CPU proof's hypothetical heap is not used here. Record the
 # actual disjoint surface/window/capture/arena ownership of this GPU program.

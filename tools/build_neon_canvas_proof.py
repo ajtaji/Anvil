@@ -7,10 +7,10 @@ def main():
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);a=ap.parse_args()
  r=Path(__file__).resolve().parents[1];d=a.out.resolve();d.mkdir(parents=True,exist_ok=False)
  name='RaspberryPi4/Examples/Diagnostics/vulkanNeonWidgetAll15Proof.pi4'
- original=(r/name).read_bytes();s=original.decode('utf-8-sig')
+ original=(r/name).read_bytes();s=original.decode('utf-8-sig').replace('\r\n','\n')
  for before,after in [('#NW_ARENA             = $0A000000','#NW_ARENA             = $05000000'),('#NW_SURFACE           = $06000000','#NW_SURFACE           = $03000000'),('#NW_WINDOW            = $063E8000','#NW_WINDOW            = $033E8000'),('#NW_BANNER0           = $07000000','#NW_BANNER0           = $04000000'),('#NW_BANNER90          = $07060000','#NW_BANNER90          = $04060000'),('#NW_BANNER270         = $07100000','#NW_BANNER270         = $04100000'),('#NW_BANNER_CHANGED    = $071A0000','#NW_BANNER_CHANGED    = $041A0000'),('#NW_PROOF_MODE        = 0','#NW_PROOF_MODE        = 19')]:
   assert s.count(before)==1,before;s=s.replace(before,after)
- s='#ANVIL_VULKAN_BACKEND=1\nXIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"\n'+s
+ s='#NW_DMA_SCRATCH=$02000000\n#ANVIL_VULKAN_BACKEND=1\nXIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"\n'+s
  inc='XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"';assert s.count(inc)==1
  s=s.replace(inc,inc+'\nXIncludeFile "Anvil/Graphics/Vulkan/vk_backend_select.pbi"')
  s=s.replace('  If #NW_PROOF_MODE = 3 Or #NW_PROOF_MODE = 4 : adapterDraws = 128 : adapterQuads = 512 : EndIf','  If #NW_PROOF_MODE = 3 Or #NW_PROOF_MODE = 4 Or #NW_PROOF_MODE = 19 : adapterDraws = 128 : adapterQuads = 512 : EndIf')
@@ -50,7 +50,7 @@ EndProcedure
  inputs['tools/neon_canvas_cases.json']=hashlib.sha256((r/'tools/neon_canvas_cases.json').read_bytes()).hexdigest()
  (d/'proof.pi4').write_text(s,encoding='utf8',newline='\n')
  compiler=resolve_compiler(a.compiler)
- q=subprocess.run([str(compiler),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--entry-returns','--wants-services','-o',str(d/'proof.img')],env=dict(os.environ,PMF_ROOT=str(r)),capture_output=True,text=True,encoding='utf8',timeout=190,creationflags=subprocess.CREATE_NO_WINDOW)
+ q=subprocess.run([str(compiler),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--bss-addr',hex(state_proof_layout('pi4')['bss']),'--entry-returns','--wants-services','-o',str(d/'proof.img')],env=dict(os.environ,PMF_ROOT=str(r)),capture_output=True,text=True,encoding='utf8',timeout=190,creationflags=subprocess.CREATE_NO_WINDOW)
  log=q.stdout+q.stderr;(d/'compile.txt').write_text(log,encoding='utf8',newline='\n');print(log[-2000:]);assert q.returncode==0
  assert inputs=={n:hashlib.sha256((r/n).read_bytes()).hexdigest() for n in inputs}
  ranges=check_linked_layout(state_proof_layout('pi4'),log);ranges.pop('heap')

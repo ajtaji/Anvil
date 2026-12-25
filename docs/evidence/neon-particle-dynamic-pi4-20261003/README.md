@@ -34,3 +34,6 @@ Saved reports: [CPU](cpu-report.bin) SHA-256
 `E90DFF32D5DA2D72788A02C6F0D27FF7273B2339CE2C92DAB0518EDE9C70B948`.
 From the repository root, recheck them with
 `python tools/neon_vk_particle_dynamic_check.py docs/evidence/neon-particle-dynamic-pi4-20261003/cpu-report.bin docs/evidence/neon-particle-dynamic-pi4-20261003/csd-report.bin`.
+
+The builder, `tools/neon_vk_particle_dynamic_build.py`, put its stopwatches into the driver as it was in October 2026 and
+was removed on December 24, 2026. It is in the history, at commit `d1301766`.

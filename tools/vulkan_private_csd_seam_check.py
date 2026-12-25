@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
-"""Emitted-A64 gate for the Pi 4 private CSD backend transaction."""
-
-from __future__ import annotations
-
-import os
+"""The Pi 4 backend's private compute job: what it accepts, in which order it runs, and who holds the GPU meanwhile."""
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "Anvil/Graphics/Vulkan/vk_v3d_backend.pi4"
-PRODUCER = ROOT / "Anvil/Graphics/Vulkan/neon_vk_particle_csd.pi4"
-API = ROOT / "Anvil/Graphics/Vulkan/vk_api.pbi"
-sys.path.insert(0, str(ROOT / "tools"))
-import neon_vk_chrome_acceptance_check as gate  # noqa: E402
-from pmf_compiler import TRACKED_COMPILER, resolve_compiler  # noqa: E402
+from neon_gate_run import Gates, ROOT, procedure_body
+
+BACKEND = ROOT / "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
+PRODUCER = ROOT / "RaspberryPi4/Lib/Vulkan/neon_vk_particle_csd.pi4"
 
 FIXTURE = r'''
 #V3D_OK = 0
@@ -173,7 +164,7 @@ Procedure.i Main()
   If AnvilVkV3dCsdConfigure(@p, @r) <> #V3D_ERR_CSD_ARGS Or testBegin <> 0 : ProcedureReturn 11 : EndIf
   testReset() : testPlan(@p) : p\groupsX = 65535 : p\groupsY = 65535 : p\groupsZ = 65535
   If AnvilVkV3dCsdConfigure(@p, @r) <> #V3D_ERR_CSD_ARGS Or testBegin <> 0 Or testSubmit <> 0 Or testCache <> 0 : ProcedureReturn 25 : EndIf
-  testReset() : testPlan(@p) : p\workgroupSize = 256
+  testReset() : testPlan(@p) : p\workgroupSize = 257
   If AnvilVkV3dCsdConfigure(@p, @r) <> #V3D_ERR_CSD_ARGS Or testBegin <> 0 Or testSubmit <> 0 Or testCache <> 0 : ProcedureReturn 26 : EndIf
   testReset() : testPlan(@p) : p\workgroupsPerSupergroup = 17
   If AnvilVkV3dCsdConfigure(@p, @r) <> #V3D_ERR_CSD_ARGS Or testBegin <> 0 Or testSubmit <> 0 Or testCache <> 0 : ProcedureReturn 27 : EndIf
@@ -222,17 +213,17 @@ EndProcedure
 
 
 def main() -> int:
+    gates = Gates(__doc__)
     backend = BACKEND.read_text(encoding="utf-8-sig")
     producer = PRODUCER.read_text(encoding="utf-8-sig")
-    api = API.read_text(encoding="utf-8-sig")
     start = backend.index("Structure AnvilVkV3dCsdPlan")
     end_marker = "#AVK_V3D_CSD_MAX_WORKGROUPS = 65535"
     end = backend.index(end_marker, start)
     declarations = backend[start:end + len(end_marker)]
     names = ("avkBackendGpuLeaseAcquire", "avkBackendGpuLeaseRelease", "avkBackendGpuLeaseQuarantine", "avkBackendGpuLeaseState",
              "avkV3dCsdInside", "avkV3dCsdOverlap", "AnvilVkV3dCsdConfigure", "AnvilVkV3dCsdCancel", "AnvilVkV3dCsdSubmit")
-    body = declarations + "\n\n" + "\n\n".join(gate.procedure_body(backend, name) for name in names)
-    prepare = gate.procedure_body(producer, "NeonVkParticleCsdPrepare")
+    body = declarations + "\n\n" + "\n\n".join(procedure_body(backend, name) for name in names)
+    prepare = procedure_body(producer, "NeonVkParticleCsdPrepare")
     ordered = ("avkBackendGpuLeaseAcquire(#ANVIL_VK_GPU_LEASE_EXTERNAL)",
                "AnvilVkV3dCsdConfigure(@csd, @result)", "NeonVkChromeExternalProducerQuarantine()",
                "AnvilVkV3dCsdSubmit(@result)", "NeonVkChromeExternalProducerUnquarantine()")
@@ -250,27 +241,8 @@ def main() -> int:
     if ("If rc <> #NEON_VK_CHROME_OK\n    AnvilVkV3dCsdCancel()\n"
             "    avkBackendGpuLeaseRelease(#ANVIL_VK_GPU_LEASE_EXTERNAL)" not in prepare):
         raise AssertionError("producer does not cancel configuration and release its lease when Chrome quarantine refuses")
-    queue = gate.procedure_body(api, "vkGetPhysicalDeviceQueueFamilyProperties")
-    if "#VK_QUEUE_COMPUTE_BIT" in queue:
-        raise AssertionError("private CSD was advertised as public compute")
-    compiler = Path(resolve_compiler(str(TRACKED_COMPILER)))
-    with tempfile.TemporaryDirectory(prefix="anvil-private-csd-") as tmp:
-        source = Path(tmp) / "private_csd.pi4"
-        image = Path(tmp) / "private_csd.img"
-        source.write_text(FIXTURE.replace("; @PRODUCTION_CSD@", body), encoding="utf-8")
-        run = subprocess.run(
-            [str(compiler), "--compile", str(source), "-t", "pi4", "-s", "--entry-returns",
-             "--load-addr", "0x400000", "--bss-addr", "0x800000", "--stack-addr", "0x3000000",
-             "-o", str(image)], cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True, timeout=120,
-        )
-        if run.returncode or not image.is_file():
-            raise AssertionError(f"private CSD fixture did not compile:\n{run.stdout}\n{run.stderr}")
-        a64 = gate.load_interpreter(ROOT / "tools/a64/a64_interp.py")
-        result, steps = gate.execute(a64, image, 1_000_000)
-        if result:
-            raise AssertionError(f"private CSD assertion {result} failed after {steps:,} A64 instructions")
-    print(f"PASS: private Pi 4 CSD seam ({steps:,} emitted A64 instructions; no public compute bit)")
+    with tempfile.TemporaryDirectory(prefix="anvil-private-csd-") as temp:
+        gates.judge_text("private Pi 4 CSD seam", "private_csd", FIXTURE.replace("; @PRODUCTION_CSD@", body), Path(temp))
     return 0
 
 

@@ -13,7 +13,7 @@
     },
     {
       "actual": "SizeOf(NeonCanvasInput)",
-      "expected": 224,
+      "expected": 232,
       "label": "context size"
     },
     {

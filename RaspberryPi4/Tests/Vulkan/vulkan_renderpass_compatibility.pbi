@@ -100,7 +100,7 @@ Procedure NalCompatibilityCase(*c.NeonVkCanvas)
   NalCheck(517,vkEndCommandBuffer(cmd),0)
   vkDestroyRenderPass(dev,pass,0) : pass=0
   NalCheck(518,vkCreateRenderPass(dev,@pi,0,@pass),0)
-  NalCheck(519,vkQueueSubmit(nvcQueue,1,@si,0),#ANVIL_VK_ERR_STATE)
+  NalCheck(519,vkQueueSubmit(nvcQueue,1,@si,0),#ANVIL_VK_ERR_HANDLE)     ; the pass it was recorded with is gone
   NalCheck(520,AnvilVkSubmissionOutstanding(),0)
   NalCompatibilityPixels(*c,521)
   NalCompatDone:

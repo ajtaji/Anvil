@@ -4,15 +4,14 @@ import os,subprocess,json,hashlib,sys,argparse,re
 from pmf_compiler import resolve_compiler
 from vulkan_state_proof_layouts import state_proof_layout,check_linked_layout
 def main():
- ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);ap.add_argument('--clear-values',action='store_true',help='Check surplus and missing clear values through the public API');ap.add_argument('--clear-initial-layout',action='store_true');a=ap.parse_args()
- assert not (a.clear_values and a.clear_initial_layout)
+ ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);ap.add_argument('--clear-values',action='store_true',help='Check surplus and missing clear values through the public API');a=ap.parse_args()
  r=Path(__file__).resolve().parents[1];d=a.out.resolve();d.mkdir(parents=True,exist_ok=False)
  name='RaspberryPi4/Examples/Diagnostics/vulkanNeonWidgetAll15Proof.pi4'
- original=(r/name).read_bytes();s=original.decode('utf-8-sig')
+ original=(r/name).read_bytes();s=original.decode('utf-8-sig').replace('\r\n','\n')
  for before,after in [('#NW_ARENA             = $0A000000','#NW_ARENA             = $05000000'),('#NW_SURFACE           = $06000000','#NW_SURFACE           = $03000000'),('#NW_WINDOW            = $063E8000','#NW_WINDOW            = $033E8000'),('#NW_BANNER0           = $07000000','#NW_BANNER0           = $04000000'),('#NW_BANNER90          = $07060000','#NW_BANNER90          = $04060000'),('#NW_BANNER270         = $07100000','#NW_BANNER270         = $04100000'),('#NW_BANNER_CHANGED    = $071A0000','#NW_BANNER_CHANGED    = $041A0000'),('#NW_PROOF_MODE        = 0','#NW_PROOF_MODE        = 20')]:
   assert s.count(before)==1,before;s=s.replace(before,after)
  s=s.replace('#NW_WINDOW_BYTES      = $00C00000','#NW_WINDOW_BYTES      = $01000000').replace('#NW_MAP_SPAN          = $00FE8000','#NW_MAP_SPAN          = $013E8000')
- s=('#NCT_ATTACHMENT_LOAD_PROOF=8\n' if a.clear_initial_layout else '#NCT_ATTACHMENT_LOAD_PROOF=7\n' if a.clear_values else '#NCT_ATTACHMENT_LOAD_PROOF=2\n')+'#ANVIL_VULKAN_BACKEND=1\nXIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"\n'+s
+ s=('#NCT_ATTACHMENT_LOAD_PROOF=7\n' if a.clear_values else '#NCT_ATTACHMENT_LOAD_PROOF=2\n')+'#NW_DMA_SCRATCH=$02000000\n#ANVIL_VULKAN_BACKEND=1\nXIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"\n'+s
  inc='XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"';assert s.count(inc)==1
  s=s.replace(inc,inc+'\nXIncludeFile "Anvil/Graphics/Vulkan/vk_backend_select.pbi"')
  s=s.replace('  If #NW_PROOF_MODE = 3 Or #NW_PROOF_MODE = 4 : adapterDraws = 128 : adapterQuads = 512 : EndIf','  If #NW_PROOF_MODE = 3 Or #NW_PROOF_MODE = 4 Or #NW_PROOF_MODE = 20 : adapterDraws = 128 : adapterQuads = 512 : EndIf')
@@ -69,7 +68,7 @@ EndProcedure
  inputs['RaspberryPi4/Tests/Vulkan/neon_canvas_keyboard.pbi']=hashlib.sha256((r/'RaspberryPi4/Tests/Vulkan/neon_canvas_keyboard.pbi').read_bytes()).hexdigest()
  (d/'proof.pi4').write_text(s,encoding='utf8',newline='\n')
  compiler=resolve_compiler(a.compiler)
- q=subprocess.run([str(compiler),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--entry-returns','--wants-services','-o',str(d/'proof.img')],env=dict(os.environ,PMF_ROOT=str(r)),capture_output=True,text=True,encoding='utf8',timeout=200,creationflags=subprocess.CREATE_NO_WINDOW)
+ q=subprocess.run([str(compiler),'--compile',str(d/'proof.pi4'),'-t','pi4','--load-addr','0x1000000','--stack-addr','0x4F00000','--bss-addr',hex(state_proof_layout('pi4')['bss']),'--entry-returns','--wants-services','-o',str(d/'proof.img')],env=dict(os.environ,PMF_ROOT=str(r)),capture_output=True,text=True,encoding='utf8',timeout=200,creationflags=subprocess.CREATE_NO_WINDOW)
  log=q.stdout+q.stderr;(d/'compile.txt').write_text(log,encoding='utf8',newline='\n');print(log[-2000:]);assert q.returncode==0
  assert inputs=={n:hashlib.sha256((r/n).read_bytes()).hexdigest() for n in inputs}
  ranges=check_linked_layout(state_proof_layout('pi4'),log);ranges.pop('heap')
@@ -79,5 +78,5 @@ EndProcedure
   assert first<=last,n
   for other,of,ol in items[i+1:]:assert last<of or ol<first,n+' overlaps '+other
  p=d/'proof.img.pmf'
- (d/'identity.json').write_text(json.dumps(dict(bytes=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest(),checked_ranges=ranges,source_hashes=inputs,compiler_sha256=hashlib.sha256(Path(compiler).read_bytes()).hexdigest(),scratch_source_hashes={'targets_fixture.pbi':hashlib.sha256(generated.read_bytes()).hexdigest()},clear_value_count=a.clear_values,clear_initial_layout=a.clear_initial_layout,scope=('Public CLEAR defined initial layouts and mismatched-layout refusal; complete pixels plus retained native/target/keyboard regressions. Compiled only.' if a.clear_initial_layout else 'Public CLEAR array count/refusal/retry and complete attachment pixels, plus native load, target lifecycle and scripted keyboard regressions. Compiled only; no physical input claim.' if a.clear_values else 'Actual V3D color-load packet and attachment preservation, multi-target lifecycle and original scripted keyboard scene. Public Vulkan LOAD and ordered-clear probes. No physical input claim.'),executed=False),indent=2),encoding='utf8',newline='\n')
+ (d/'identity.json').write_text(json.dumps(dict(bytes=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest(),checked_ranges=ranges,source_hashes=inputs,compiler_sha256=hashlib.sha256(Path(compiler).read_bytes()).hexdigest(),scratch_source_hashes={'targets_fixture.pbi':hashlib.sha256(generated.read_bytes()).hexdigest()},clear_value_count=a.clear_values,scope=('Public CLEAR array count/refusal/retry and complete attachment pixels, plus native load, target lifecycle and scripted keyboard regressions. Compiled only; no physical input claim.' if a.clear_values else 'Actual V3D color-load packet and attachment preservation, multi-target lifecycle and original scripted keyboard scene. Public Vulkan LOAD and ordered-clear probes. No physical input claim.'),executed=False),indent=2),encoding='utf8',newline='\n')
 if __name__=='__main__':main()

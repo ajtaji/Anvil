@@ -656,37 +656,27 @@ hold pending the console check. Topics 1453 and 1454 remain open. Exact scope:
 docs/evidence/neon-async-teardown-candidates-20261026/README.md.
 
 
-@SECTION Checking current Neon source owners
+@SECTION Checking the Neon adapter
 
-Five named source owners cover shared callbacks, copied glyph plans, publication
-and compact/indexed geometry: 62 hook, 396 adapter and five scene checks; 39
-targeted source faults are rejected. From the repository root,
-tools/neon_vk_chrome_acceptance_check.py --source-only uses no compiler,
-interpreter or board. Its --source-report option records owner hashes and marks
-emitted, GPU and full acceptance NOT RUN. The emitted geometry fixture and
-physical async/teardown checks remain owed; the board hold is unchanged.
-Exact scope: docs/evidence/neon-acceptance-source-repair-20261026/README.md.
+tools/neon_vk_chrome_acceptance_check.py checks the adapter that draws Neon
+through Vulkan. With --source-only it needs no compiler, interpreter or board:
+62 rules of Neon's hooks, 448 of the adapter and five of the widget scene hold
+against the source, and tools/neon_vk_acceptance_source_selftest.py shows that
+planted faults break them. --source-report writes the result with the hash of
+every owner.
 
+Four small programs follow, built from the adapter's own procedures between
+stand-ins: Neon's hooks, an independent oracle with eight planted faults, box
+batches, and the geometry of lines, outlines and fills. The geometry has 1,332
+checks at all four rotations: every corner and index, every draw, and every way
+to run out of room, where nothing may be written or drawn. What it wants is
+worked out in tools/neon_vk_geometry_contract.py from the drawing alone.
 
-@SECTION Current emitted acceptance candidates
-
-The geometry fixture now follows the current compact/indexed recording paths,
-with 1,200 planned observations over real production procedures and controlled
-Vulkan providers. Four rotations, exact corner/index words, ordered records,
-whole reservations and refusal/retry inputs are included. It compiles for four
-CPU targets, but has not executed. Synthetic positive and negative checker
-tests each reject 2,412 corruptions; they do not run the renderer.
-
-The canonical hook, current geometry and 28-assertion box fixtures now compile.
-Their host-gate images at 00400000 overlap the resident monitor and must NEVER
-be uploaded directly. Separate returning CPU candidates for hooks, box spans
-and the independent oracle compile at prospective safe ranges; current map and
-ownership checks are still required before entry. Their reports are fixture
-status, not GPU traces. No board command, emulator or installation occurred.
-
-Full execution, hostile oracle variants, current GPU pixels and async/teardown
-proof remain owed after console reconciliation. The board hold is unchanged.
-See docs/evidence/neon-current-emitted-candidates-20261026/README.md.
+Without a board the programs run in the A64 interpreter. With --images FOLDER
+they are built for a Pi 4 instead, as programs that return to the monitor, for
+tools/board_run.py with --expect-x0 0. All of them passed on the board on
+December 24, 2026. The smaller checks of the adapter that build programs of their
+own, such as tools/vulkan_grid_batch_check.py, take --images as well.
 
 
 @SECTION Shared ABI and fixture ownership

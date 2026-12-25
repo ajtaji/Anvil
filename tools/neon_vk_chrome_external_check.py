@@ -1,20 +1,11 @@
-"""Emitted-code desk gate for Chrome's optional external particle vertex seam."""
-
-import os
+"""Particles whose vertices somebody else wrote: when the chrome draws from such a buffer, and what it does when that fails."""
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
-CHROME = ROOT / "Anvil/Graphics/Vulkan/neon_vk_chrome.pi4"
-PARTICLES = ROOT / "Anvil/Graphics/Vulkan/neon_vk_particles.pi4"
-COMPILER = Path(r"C:\Embedded Compiler\PureBasicCode\OpenGl Work\ArduinoBasic\PureMetalForge.exe")
+from neon_gate_run import Gates, VULKAN, procedure_body
 
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "tools/a64"))
-import neon_vk_chrome_acceptance_check as gate  # noqa: E402
-
+CHROME = VULKAN / "neon_vk_chrome.pbi"
+PARTICLES = VULKAN / "neon_vk_particles.pbi"
 
 FIXTURE = r'''
 #NEON_VK_CHROME_OK = 0
@@ -25,9 +16,15 @@ FIXTURE = r'''
 #ANVIL_VK_OK = 0
 #VK_SUCCESS = 0
 #NVC_PATH_NONE = 0
+#NEON_MAX_DRAWS = 4096
+#NEON_MAX_VERTS = 262144
+#NEON_MAX_TDRAWS = 2048
+#NEON_MAX_TVERTS = 98304
 Global nvcError.i
 Global nvcReady.i : Global nvcInFrame.i : Global nvcFrameAbortable.i
 Global nvcExternalProducerAttached.i : Global nvcExternalProducerQuarantined.i
+Global nvcParticleFloatPrepared.i : Global nvcTestOutlineResets.i
+Global nvcFlatDraws.i : Global nvcFlatVertices.i : Global nvcTexDraws.i : Global nvcTexVertices.i : Global nvcTexGlyphs.i
 Global nvcCommand.i : Global nvcDevice.i : Global nvcVertexMemory.i
 Global nvcVertexBuffer.i : Global nvcMapped.i
 Global nvcVertices.i : Global nvcExternalVertices.i : Global nvcDrawCount.i
@@ -88,6 +85,9 @@ Procedure vkUnmapMemory(device.i, memory.i)
   nvcTestUnmapCount = nvcTestUnmapCount + 1
 EndProcedure
 
+Procedure nvcOutlineResetFrame()
+  nvcTestOutlineResets = nvcTestOutlineResets + 1
+EndProcedure
 ; @PRODUCTION_PROCEDURES@
 
 Procedure nvcTestFrame()
@@ -107,7 +107,7 @@ Procedure nvcTestFrame()
 EndProcedure
 
 Procedure.i Main()
-  nvcReady = 1
+  nvcReady = 1 : nvcDevice = 2
   If NeonVkChromeExternalProducerAttach() <> 0 : ProcedureReturn 1 : EndIf
   If NeonVkChromeExternalProducerAttach() <> #NEON_VK_CHROME_ERR_STATE : ProcedureReturn 2 : EndIf
   If NeonVkChromeExternalProducerQuarantine() <> 0 : ProcedureReturn 3 : EndIf
@@ -131,6 +131,7 @@ Procedure.i Main()
   nvcTestBytes = 288
   If NeonVkChromeAbort() <> 0 Or nvcInFrame <> 0 Or nvcMapped <> 0 : ProcedureReturn 14 : EndIf
   If nvcTestResetCount <> 1 Or nvcTestUnmapCount <> 1 Or NeonVkChromeVertexCount() <> 0 : ProcedureReturn 15 : EndIf
+  If nvcTexVertices <> 0 Or nvcTestOutlineResets <> 1 : ProcedureReturn 31 : EndIf
   If NeonVkChromeAbort() <> #NEON_VK_CHROME_ERR_STATE : ProcedureReturn 16 : EndIf
 
   nvcTestFrame() : nvcTestBindFault = 1
@@ -150,6 +151,14 @@ Procedure.i Main()
   If nvcInFrame <> 1 Or nvcFrameAbortable <> 1 Or nvcMapped <> 1234 : ProcedureReturn 25 : EndIf
   nvcTestResetFault = 0
   If NeonVkChromeAbort() <> 0 : ProcedureReturn 26 : EndIf
+  ; Neon's budget of textured vertices, and a list of fractional particles.
+  nvcTestFrame() : nvcTexVertices = #NEON_MAX_TVERTS - 11
+  If NeonVkChromeParticlesDrawExternal(77, 12) <> #NEON_VK_CHROME_ERR_CAPACITY Or nvcTestBindCount <> 0 : ProcedureReturn 32 : EndIf
+  nvcTexVertices = #NEON_MAX_TVERTS - 12
+  If NeonVkChromeParticlesDrawExternal(77, 12) <> 0 Or nvcTexVertices <> #NEON_MAX_TVERTS : ProcedureReturn 33 : EndIf
+  nvcTestFrame() : nvcTexVertices = 0 : nvcParticleFloatPrepared = 1
+  If NeonVkChromeParticlesDrawExternal(77, 12) <> #NEON_VK_CHROME_ERR_STATE Or nvcTestBindCount <> 0 : ProcedureReturn 34 : EndIf
+  nvcParticleFloatPrepared = 0
   nvcTestFrame() : nvcTestFault = -96
   If NeonVkChromeParticlesDrawExternal(77, 12) <> -96 : ProcedureReturn 27 : EndIf
   If nvcTestBindCount <> 0 Or nvcInFrame <> 0 : ProcedureReturn 28 : EndIf
@@ -159,37 +168,23 @@ EndProcedure
 
 
 def main() -> int:
+    gates = Gates(__doc__)
     chrome = CHROME.read_text(encoding="utf-8-sig")
     particles = PARTICLES.read_text(encoding="utf-8-sig")
-    names = ("nvcFail", "NeonVkChromeVertexCount", "NeonVkChromeAbort",
+    names = ("nvcFail", "nvcBudgetReset", "nvcBudgetCan", "nvcBudgetVertices", "NeonVkChromeVertexCount", "NeonVkChromeAbort",
              "NeonVkChromeExternalProducerAttach", "NeonVkChromeExternalProducerQuarantine",
              "NeonVkChromeExternalProducerUnquarantine", "NeonVkChromeExternalProducerDetach")
-    source = "\n\n".join(gate.procedure_body(chrome, name) for name in names)
-    source += "\n\n" + gate.procedure_body(particles, "NeonVkChromeParticlesDrawExternal")
-    if "nvcExternalProducerAttached <> 0 Or nvcExternalProducerQuarantined <> 0" not in gate.procedure_body(chrome, "NeonVkChromeDestroy"):
+    source = "\n\n".join(procedure_body(chrome, name) for name in names)
+    source += "\n\n" + procedure_body(particles, "NeonVkChromeParticlesDrawExternal")
+    if "nvcExternalProducerAttached <> 0 Or nvcExternalProducerQuarantined <> 0" not in procedure_body(chrome, "NeonVkChromeDestroyChecked"):
         raise AssertionError("Destroy lacks the external producer ownership guard")
-    for name in ("NeonVkChromeBegin", "NeonVkChromeRebind"):
-        if "nvcExternalProducerQuarantined <> 0" not in gate.procedure_body(chrome, name):
+    for name in ("nvcBeginPass", "NeonVkChromeRebind"):
+        if "nvcExternalProducerQuarantined <> 0" not in procedure_body(chrome, name):
             raise AssertionError(f"{name} lacks the CSD quarantine guard")
-    if "nvcExternalProducerQuarantined <> 0" not in gate.procedure_body(particles, "NeonVkChromeParticlesPrepare"):
+    if "nvcExternalProducerQuarantined <> 0" not in procedure_body(particles, "nvcParticlesPrepareValidated"):
         raise AssertionError("particle Prepare lacks the CSD quarantine guard")
     with tempfile.TemporaryDirectory(prefix="neon-vk-external-") as temp:
-        path = Path(temp) / "external.pi4"
-        image = Path(temp) / "external.img"
-        path.write_text(FIXTURE.replace("; @PRODUCTION_PROCEDURES@", source), encoding="utf-8")
-        run = subprocess.run(
-            [str(COMPILER), "--compile", str(path), "-t", "pi4", "-s", "--entry-returns",
-             "--load-addr", "0x400000", "--bss-addr", "0x800000", "--stack-addr", "0x3000000",
-             "-o", str(image)], cwd=ROOT, env=dict(os.environ, PMF_ROOT=str(ROOT)),
-            capture_output=True, text=True,
-        )
-        if run.returncode or not image.is_file():
-            raise AssertionError(f"external seam compile failed:\n{run.stdout}\n{run.stderr}")
-        a64 = gate.load_interpreter(ROOT / "tools/a64/a64_interp.py")
-        result, steps = gate.execute(a64, image, 1_000_000)
-        if result:
-            raise AssertionError(f"external seam assertion {result} failed after {steps:,} instructions")
-        print(f"PASS: Chrome external particle seam ({steps:,} emitted A64 instructions)")
+        gates.judge_text("chrome external particle seam", "external_seam", FIXTURE.replace("; @PRODUCTION_PROCEDURES@", source), Path(temp))
     return 0
 
 

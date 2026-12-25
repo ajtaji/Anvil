@@ -35,8 +35,9 @@ def source_checks(selector: str, fixture: str, board: str) -> list[str]:
         errors.append("software fixture does not select through seam")
     if "#ANVIL_VULKAN_BACKEND = 1" not in board or "vk_backend_select.pbi" not in board:
         errors.append("Pi4 board does not retain V3D default through seam")
-    if 'XIncludeFile "Anvil/Graphics/Vulkan/vk_v3d_backend.pi4"' in board:
-        errors.append("Pi4 board still directly includes V3D backend")
+    # The board brings the backend, which says which one it is, and the selector after it compares.
+    if not 0 <= board.find('XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"') < board.find("vk_backend_select.pbi"):
+        errors.append("Pi4 board does not include the V3D backend before the selector")
     return errors
 
 
@@ -93,6 +94,7 @@ def run_self_test() -> int:
         (selector.replace("CompilerElseIf #ANVIL_VULKAN_BACKEND = #ANVIL_VULKAN_BACKEND_SOFTWARE", "CompilerElseIf 0"), fixture, board),
         (selector, fixture.replace("#ANVIL_VULKAN_BACKEND = 2", "#ANVIL_VULKAN_BACKEND = 1"), board),
         (selector, fixture, board.replace("#ANVIL_VULKAN_BACKEND = 1", "#ANVIL_VULKAN_BACKEND = 2")),
+        (selector, fixture, board.replace('XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"', "")),
     ]
     if any(not source_checks(*candidate) for candidate in mutants):
         return 2

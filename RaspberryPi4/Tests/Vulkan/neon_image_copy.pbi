@@ -80,7 +80,7 @@ Procedure.i NciFrame(dev.i,renderPass.i,mainFramebuffer.i,base.i,pitch.i)
   NciCheck(NeonVkChromePresentConsume(),1)
   NciCheck(NeonVkChromeImageSpriteCopy(image,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),0)
   NciCheck(NeonVkChromeImageSpriteCopyId(16,image,#VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),0)
-  NciCheck(AnvilVkImageLayout(image),6)
+  NciCheck(AnvilVkImageLayout(image),#VK_IMAGE_LAYOUT_GENERAL)    ; every layout is the same memory to this chip
   NciCheck(NeonVkChromeImageSpriteGenerationId(1),2)
   NciCheck(NeonVkChromeImageSpriteGenerationId(16),2)
   NciCheck(NeonVkChromeBegin(@NciClear[0]),0)

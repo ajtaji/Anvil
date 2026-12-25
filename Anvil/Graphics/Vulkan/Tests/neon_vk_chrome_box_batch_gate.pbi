@@ -49,13 +49,13 @@ Procedure.i nvcFail(code.i)
   ProcedureReturn code
 EndProcedure
 
-Procedure nvcQuad(index.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+Procedure nvcBoundedQuad(index.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
   nbgQuadCalls = nbgQuadCalls + 1
   nbgLastX = x0
   nbgLastW = x1-x0 : nbgLastH = y1-y0
 EndProcedure
 
-Procedure.i nvcDraw(first.i, count.i, colour.i)
+Procedure.i nvcDrawQuads(first.i, count.i, colour.i, setHandle.i, textured.i)
   If nvcDrawCount >= nvcMaxQuads : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
   nbgFirst = first : nbgCount = count : nbgColour = colour
   nvcDrawCount = nvcDrawCount + 1

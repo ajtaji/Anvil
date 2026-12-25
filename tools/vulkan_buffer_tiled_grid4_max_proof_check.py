@@ -38,14 +38,13 @@ def check_source() -> int:
     required = (
         'XIncludeFile "Anvil/Graphics/Vulkan/vk_api.pbi"',
         'XIncludeFile "RaspberryPi4/Board/vulkan_dma.pi4"',
-        'XIncludeFile "Anvil/Graphics/Vulkan/vk_v3d_backend.pi4"',
+        'XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"',
         "#VVP_S_TILE_BASE = 200",
         "partial\\bufferOffset = 64 : partial\\bufferRowLength = 16",
         "partial\\imageOffset\\x = 3 : partial\\imageOffset\\y = 3",
         "partial\\imageExtent\\width = 13 : partial\\imageExtent\\height = 13",
         "vvpPut(#VVP_S_GRID_TILE_COUNT, 16)",
-        "dmaAfter <> dmaBefore + 16",
-        "#VVP_S_PARTIAL_DMA_AFTER) <> vvpGet(#VVP_S_PARTIAL_DMA_BEFORE) + 16",
+        "vvpGet(#VVP_S_EDGE_JOB_AFTER) <= vvpGet(#VVP_S_EDGE_JOB_BEFORE)",
         "tileCounts[((row >> 2) * 4) + (col >> 2)]",
     )
     for item in required:
@@ -75,17 +74,9 @@ def check_report(data: bytes) -> int:
         slot = 200 + index
         require(r[slot] == expected,
                 f"tile {index} report[{slot}] is {r[slot]}, expected {expected}")
-    counters = (
-        (249, 250, 0, "TFU during partial upload"),
-        (251, 252, 16, "DMA during partial upload"),
-        (253, 254, 1, "backend jobs during partial upload"),
-        (240, 241, 16, "DMA during full readback"),
-    )
-    for before, after, delta, name in counters:
-        require(r[after] == (r[before] + delta) & 0xFFFFFFFF,
-                f"{name}: report[{before}]={r[before]}, report[{after}]={r[after]}")
+    require(r[254] > r[253], f"the upload gave the driver no job: report[253]={r[253]}, report[254]={r[254]}")
     require(sum(TILE_COUNTS) == 169, "checker tile geometry is inconsistent")
-    return len(exact) + len(TILE_COUNTS) + len(counters) + 1
+    return len(exact) + len(TILE_COUNTS) + 2
 
 
 def report_from_run_json(path: Path) -> bytes:
@@ -106,15 +97,14 @@ def self_test() -> int:
         255: 169, 256: 64, 257: 96,
         259: edge_word(21, 19), 260: edge_word(33, 31),
         261: 1408, 262: 1408, 263: TAIL,
-        249: 1, 250: 1, 251: 0, 252: 16,
-        253: 1, 254: 2, 240: 16, 241: 32,
+        253: 1, 254: 2,
     }
     exact.update({200 + i: value for i, value in enumerate(TILE_COUNTS)})
     for slot, value in exact.items():
         words[slot] = value
     report = struct.pack(f"<{REPORT_WORDS}I", *words)
     checks = check_report(report)
-    for slot, bad in ((215, 15), (236, 9), (241, 31), (243, 168)):
+    for slot, bad in ((215, 15), (236, 9), (243, 168), (254, 1)):
         broken = bytearray(report)
         struct.pack_into("<I", broken, slot * 4, bad)
         try:

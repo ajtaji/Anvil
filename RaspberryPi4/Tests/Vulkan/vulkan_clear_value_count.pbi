@@ -18,7 +18,8 @@ Procedure NalClearValueCountCase(*c.NeonVkCanvas)
   ; First value is opaque green. The unused second value is opaque red.
   clear[1]=$3F800000 : clear[3]=$3F800000
   clear[4]=$3F800000 : clear[7]=$3F800000
-  ; Refused recordings must reset cleanly before the successful case.
+  ; Clear values that are missing count as zero, and a null pointer is not read. The first two recordings leave their
+  ; pass open, which is refused, and must reset cleanly before the successful one.
   For i=0 To 2
     NalCheck(501+i*4,vkBeginCommandBuffer(cmd,@bi),0)
     ri\clearValueCount=0 : ri\pClearValues=@clear[0]
@@ -27,7 +28,7 @@ Procedure NalClearValueCountCase(*c.NeonVkCanvas)
     vkCmdBeginRenderPass(cmd,@ri,#VK_SUBPASS_CONTENTS_INLINE)
     If i=2 : vkCmdEndRenderPass(cmd) : EndIf
     If i<2
-      NalCheck(502+i*4,vkEndCommandBuffer(cmd),#ANVIL_VK_ERR_ARGS)
+      NalCheck(502+i*4,vkEndCommandBuffer(cmd),#ANVIL_VK_ERR_STATE)
       NalCheck(503+i*4,vkResetCommandBuffer(cmd,0),0)
     Else
       NalCheck(510,vkEndCommandBuffer(cmd),0)
