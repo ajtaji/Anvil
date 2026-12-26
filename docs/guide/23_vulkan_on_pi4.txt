@@ -2581,6 +2581,18 @@ texts drawn from their kept corners N, worked out N; ...
 faces since the start: parsed N times, put back from what was kept N
 @ENDFRAG
 
+Since build 604 two more lines appear when a program was refused
+something. The first is with the `Resident Neon End timings`, the second
+with the shapes; chapter 26 reads them, under "When a program stops by
+itself".
+
+@FRAG
+requests refused since the program opened the screen: N; the first was
+    request N (what it is) on frame N, answered N
+Runs of shapes refused for a number that is none: N; in the last,
+    shape N of N, its number N of 0 to 31
+@ENDFRAG
+
 Frames are shown where they were drawn only for a program, on the panel,
 and where a row of the image is a row of the panel. The prompt's own
 pictures are still copied: they bring the banner and the keyboard along.

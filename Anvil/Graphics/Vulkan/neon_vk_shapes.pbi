@@ -57,6 +57,9 @@ Global Dim nvsDrawOf.a[#NVS_STAGE]                             ; and the draw it
 Global Dim nvsDrawWhat.a[#NVS_DRAWS], Dim nvsDrawCount.i[#NVS_DRAWS], Dim nvsDrawAt.i[#NVS_DRAWS], nvsDraws.i
 Global Dim nvsCell.w[#NVS_GRID * #NVS_GRID], nvsCellsX.i, nvsCellsY.i   ; the last draw that painted in a cell, one more than its number
 Global nvsOut.i                                                ; pieces staged for the list that is being drawn
+; Runs of shapes refused for a number that is none (a NaN, an infinity): how many, and of the last of them
+; which shape of the run and which of its 32 numbers (from 0, as they lie in the record).
+Global nvsNoneRuns.i, nvsNoneShape.i, nvsNoneNumber.i, nvsNoneOf.i
 Global nvsFull.i                                               ; the buffer of the frame is full
 ; The shape that is being cut: where its own coordinates lie on the canvas, the cuts across and down, pixels a canvas unit.
 Global nvsX.f, nvsY.f, nvsKX.f, nvsKY.f, nvsL.f, nvsT.f, nvsPxX.f, nvsPxY.f
@@ -98,6 +101,10 @@ Procedure NeonVkShapesReport()
   Next
   Print("Draw states since the last look: ") : PrintDec(avkStatesMade) : Print(" made ready, ") : PrintDec(avkStatesKept) : PrintN(" found ready")
   avkStatesMade = 0 : avkStatesKept = 0
+  If nvsNoneRuns > 0
+    Print("Runs of shapes refused for a number that is none: ") : PrintDec(nvsNoneRuns) : Print("; in the last, shape ") : PrintDec(nvsNoneShape)
+    Print(" of ") : PrintDec(nvsNoneOf) : Print(", its number ") : PrintDec(nvsNoneNumber) : PrintN(" of 0 to 31")
+  EndIf
   Print("Shapes of the frame before the last: ") : PrintDec(nvsSeenShapes) : Print(" in ") : PrintDec(n) : Print(" pieces and ")
   PrintDec(nvsSeenDraws) : Print(" draws, ") : PrintDec(area / 1000) : Print(" thousand pixels; ")
   PrintDec(nvsSeenHidden / 1000) : PrintN(" thousand more were hidden and left out")
@@ -387,7 +394,7 @@ EndProcedure
 
 ; count shapes at *data, on a canvas canvasW by canvasH that fills the frame.
 Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
-  Define rc.i, buffer.i, offset.q, k.i, first.i, what.i, base.i, flat.i, cut.i, *rec.nvsShape, two.q, bad.i, sx.f, sy.f, blur.f, Dim place.f[8]
+  Define rc.i, buffer.i, offset.q, k.i, first.i, what.i, base.i, flat.i, cut.i, *rec.nvsShape, two.q, bad.i, none.i, sx.f, sy.f, blur.f, Dim place.f[8]
   If nvcInFrame = 0 Or canvasW <= 0.0 Or canvasH <= 0.0 : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
   If count <= 0 : ProcedureReturn 0 : EndIf
   rc = nvsReady() : If rc <> 0 : ProcedureReturn rc : EndIf
@@ -403,9 +410,15 @@ Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
   If nvcWidth < 1 Or nvcHeight < 1 Or nvcWidth > #NVS_GRID * #NVS_CELL Or nvcHeight > #NVS_GRID * #NVS_CELL : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
   For k = 0 To count * #NEON_SERVICE_SHAPE_BYTES / 8 - 1        ; two numbers at a time; one that is none is refused, not drawn
     two = PeekQ(*data + k * 8)
-    If (two & $7F800000) = $7F800000 Or ((two >> 32) & $7F800000) = $7F800000 : bad = 1 : EndIf
+    If (two & $7F800000) = $7F800000 Or ((two >> 32) & $7F800000) = $7F800000
+      If bad = 0 : none = k * 2 : If (two & $7F800000) <> $7F800000 : none = none + 1 : EndIf : EndIf
+      bad = 1
+    EndIf
   Next
-  If bad : ProcedureReturn #NEON_VK_CHROME_ERR_ARGS : EndIf
+  If bad
+    nvsNoneRuns = nvsNoneRuns + 1 : nvsNoneShape = none / 32 : nvsNoneNumber = none % 32 : nvsNoneOf = count
+    ProcedureReturn #NEON_VK_CHROME_ERR_ARGS
+  EndIf
   sx = 2.0 / canvasW : sy = 2.0 / canvasH                       ; to -1 .. 1, then turned as the panel is
   nvsPxX = sx * nvcWidth * 0.5 : nvsPxY = sy * nvcHeight * 0.5
   nvsCellsX = (nvcWidth + #NVS_CELL - 1) / #NVS_CELL : nvsCellsY = (nvcHeight + #NVS_CELL - 1) / #NVS_CELL

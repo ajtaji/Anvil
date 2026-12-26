@@ -63,6 +63,38 @@ NeonApp_ErrorText()   the same with the place it happened
 A frame may have 8,192 shapes, 8,192 runs of shapes, texts and clips, and
 256 KB of text. More than that is an error, not a frame with parts missing.
 
+@SECTION When a program stops by itself
+
+`NeonApp_FrameEnd` answers `#False` when Anvil refused something of the
+frame, and a loop like the one above ends there. The program hands back
+`NeonApp_Error()`, a number, and `last run` at the prompt shows it. `vkstat`
+says what was refused:
+
+@FRAG
+requests refused since the program opened the screen: 1; the first was
+    request 52 (a run of shapes) on frame 532, answered -21201
+Runs of shapes refused for a number that is none: 1; in the last,
+    shape 31 of 33, its number 22 of 0 to 31
+@ENDFRAG
+
+-21201 is something that cannot be drawn as it was asked for. For a shape
+that is a number that is none: what 0.0 / 0.0 gives, or a calculation that
+ran over. A frame with such a shape is refused whole; a picture with a
+part missing is never shown as if it were right. A shape is 32 numbers,
+counted from 0: where it lies and how big it is (0 to 3), its corners from
+its middle (4 to 7), four radii (8 to 11), two colours (12 to 19), four
+numbers that belong to its kind (20 to 23; for an arc how thick it is,
+where it starts and how far it goes), the clip (24 to 27), half its size
+(28 and 29), the clip's radius and the kind.
+
+Those two lines are from the gallery up to build 603. Its waiting ring
+breathes by `Sin(seconds * 2.6)`, and `Sin` gave a number that is none for
+an angle beyond 12,867 radians. After 83 minutes the ring had no length
+and the frame was refused. Since build 604 `Sin`, `Cos` and `Tan` answer
+for an angle of any size, as they do on the PC
+(`Anvil/Math/float32.pbi`; `Anvil/Math/Tests/sin_large_gate.pbi` is the
+check that runs on the board).
+
 @SECTION The gallery
 
 `RaspberryPi4/Examples/UiGallery/ui_gallery.pi4` is the engine's own gallery:

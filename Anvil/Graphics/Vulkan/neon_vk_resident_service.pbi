@@ -370,7 +370,7 @@ Procedure VulkanNeonServiceSettle()
   If avsPending <> 0 And avsReady <> 0 : avsShowPending() : EndIf
 EndProcedure
 
-Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
+Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
   Define *api.NeonServiceApi, *surface.NeonServiceSurface
   Define *box.NeonServiceBoxRequest, *text.NeonServiceTextRequest
   Define *measure.NeonServiceMeasureRequest, *polygon.NeonServicePolygonRequest
@@ -678,6 +678,20 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
   EndSelect
   If rc > 0 : rc = #NEON_SERVICE_ERR_PROVIDER : EndIf
   avsError = rc
+  ProcedureReturn rc
+EndProcedure
+
+; Every request of a program comes through here. One that is refused is counted, and the first since the
+; program opened the screen is kept for vkstat (AnvilVkResidentEndReport). The UI kit's gallery stopped after
+; 83 minutes with -21201 and nothing said that it was a run of shapes, on which frame (2026-12-26).
+Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
+  Define rc.i
+  If op = #NEON_SERVICE_OPEN : avsRefused = 0 : avsRefusedOp = 0 : avsRefusedRc = 0 : avsRefusedFrame = 0 : EndIf
+  rc = avsDispatch(op, context, request, bytes)
+  If rc < 0 And op <> #NEON_SERVICE_QUERY And op <> #NEON_SERVICE_ERROR
+    If avsRefused = 0 : avsRefusedOp = op : avsRefusedRc = rc : avsRefusedFrame = avsEndFrames + 1 : EndIf
+    avsRefused = avsRefused + 1
+  EndIf
   ProcedureReturn rc
 EndProcedure
 

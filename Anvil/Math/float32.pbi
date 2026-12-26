@@ -277,9 +277,9 @@
 ;            program that moved between two chips starts disagreeing
 ;            with itself. MathFToInt() below is the unclamped 64-bit
 ;            spelling for anyone who wants the wider answer here.
-;   Sin Cos  refuse an argument beyond 12867 radians instead of returning
-;   Tan      a plausible number. The desktop keeps answering; its answers
-;            out there are wrong too, just quietly. See TRIG below.
+;   Sin Cos  answer for every finite argument, as the desktop does (since
+;   Tan      2026-12-26; until then an argument beyond 12867 radians was
+;            refused with a NaN). See TRIG below.
 ;   Pow      for a non-integer exponent is exp(y*log(x)) and carries that
 ;            composition's error. An INTEGER exponent up to +/-64 takes a
 ;            repeated-squaring path instead. A NEGATIVE base is refused
@@ -301,22 +301,23 @@
 ;     Pow(x, 0)        1.0 always     ATan2(0, 0)   0.0
 ;     Sign(NaN)        0              anything(NaN) NaN
 ;
-; The two places this file DIFFERS from the desktop, both deliberate and
-; both inherited from the RP2350 file rather than introduced here:
+; The place this file DIFFERS from the desktop, deliberate and inherited
+; from the RP2350 file rather than introduced here:
 ;
 ;   Int(NaN) is 0. The desktop returns the CPU's "integer indefinite"
 ;   (-9223372036854775808), which is a plausible-looking number that is
 ;   not an answer. 0 is not an answer either, but it is not a number
 ;   anyone will mistake for one.
 ;
-;   Sin/Cos/Tan return NaN beyond 12867 radians. See TRIG.
+; (Until 2026-12-26 there was a second: Sin/Cos/Tan returned NaN beyond
+; 12867 radians. See TRIG.)
 ;
 ; ======================================================================
-; TRIG: THE RANGE LIMIT IS A REFUSAL, AND IT IS THE POINT
+; TRIG: TWO REDUCTIONS, AND NO RANGE LIMIT (2026-12-26)
 ; ======================================================================
 ; Reducing an angle modulo pi/2 is where a float trig function actually
-; goes wrong. pi/2 is carried here in THREE pieces so that each product
-; n*piece is exact:
+; goes wrong. UP TO 12867 RADIANS pi/2 is carried in THREE pieces so that
+; each product n*piece is exact:
 ;
 ;     A = 1.5703125                    = 201 * 2^-7,  8 significant bits
 ;     B = 0.0004837512969970703125     11 significant bits
@@ -324,13 +325,42 @@
 ;
 ; n*A stays exact while 201*|n| < 2^24 and n*B while 2029*|n| < 2^24. The
 ; second is the binding one: |n| < 8267, i.e. |x| < about 12986 radians.
-; Past that the reduction quietly loses bits and the error grows with no
-; outward sign at all, so beyond 12867 radians (2048 whole turns) these
-; return NaN. A NaN propagates and can be tested for; a sine that is
-; wrong in the fourth digit cannot.
+; Past that this reduction quietly loses bits and the error grows with no
+; outward sign at all.
 ;
-; If you are accumulating an angle in a loop, wrap it as you go rather
-; than letting it grow.
+; BEYOND 12867 RADIANS (2048 whole turns) THERE WAS A NaN UNTIL
+; 2026-12-26, "a refusal, not a failure", with the advice to wrap an
+; angle that is added up in a loop. The advice is still good - a float
+; that has grown to 100000 radians only has two decimals of an angle
+; left in it - but the refusal was a trap for the commonest line there
+; is in a program that moves something: Sin(seconds * speed). Nothing is
+; wrong with that line and it ran on the desktop for as long as anyone
+; cared to leave it; here it turned into a NaN after an hour or so, the
+; NaN went into a coordinate, and the program stopped. It happened twice
+; in this repository alone: a focused control's pulse after 54 minutes
+; (Anvil/Graphics/neon_retained_ui.pbi, which then wrapped its phase) and
+; the UI kit's waiting ring after 83 (2026-12-26, on a Raspberry Pi 4).
+;
+; SO THE LARGE ARGUMENT IS REDUCED EXACTLY INSTEAD (MathReduceLarge).
+; x is m * 2^p with m a 24-bit integer, and x * 2/pi is wanted modulo 4:
+; every bit of 2/pi that weighs 4 or more in that product only adds whole
+; turns and is left out, and the 96 bits after those decide the quarter
+; turn and what is left of it to 2^-70 - a product of whole numbers, with
+; no rounding anywhere before the last step. 2/pi is kept to 224 bits
+; (MathTwoOverPiWord), which is enough for the largest binary32 there
+; is, so Sin(3.4e38) is the sine of that number and not of a neighbour.
+; What is left is multiplied by pi/2 and rounded ONCE.
+;
+; Up to 12867 radians nothing changed: the same operations in the same
+; order, the same bits. Infinity is still a NaN, because it has no sine.
+;
+; MEASURED against the true value (the host's 600-bit arithmetic), on a
+; model of this file that does the same operations in the same order:
+; 39773 random arguments between 12867 and 3.4e38, worst error 1.42 ULP
+; in the sine and 1.34 in the cosine; 1508 arguments lying nearest a
+; multiple of pi/2, where a reduction is easiest to get wrong, 0.98. And
+; on the board itself: Anvil/Math/Tests/sin_large_gate.pbi, 1323 cases
+; whose bits a Raspberry Pi 4 gave as the model does.
 ;
 ; ======================================================================
 ; NO FILE-LEVEL GLOBALS - AND WHAT THAT DOES *NOT* BUY ON THIS BACKEND
@@ -1566,7 +1596,142 @@ EndProcedure
 ; arguments and `-1 & 3` is 3 in two's complement at every width, so the
 ; quadrant selection is unaffected by .i having grown. A mask that keeps
 ; only low bits is one of the few bit operations that does not care.
+;
+; Beyond 12867 radians the quarter turn and the reduced argument come
+; from MathReduceLarge instead (2026-12-26, see TRIG at the top); what
+; follows the reduction is the same for both.
 ; ----------------------------------------------------------------------
+
+; ----------------------------------------------------------------------
+; MathTwoOverPiWord(i) - 2/pi after the binary point, 32 bits to a word:
+; word 1 is the first 32 bits, word 7 the last of 224. Word 0, and any
+; other, is 0: 2/pi is less than 1, so there is nothing before the point.
+; (fdlibm's two_over_pi table holds the same bits, 24 to a word.)
+; A procedure and not a table, because this file keeps no globals.
+; ----------------------------------------------------------------------
+Procedure.i MathTwoOverPiWord(i.i)
+  If i = 1 : ProcedureReturn $A2F9836E : EndIf
+  If i = 2 : ProcedureReturn $4E441529 : EndIf
+  If i = 3 : ProcedureReturn $FC2757D1 : EndIf
+  If i = 4 : ProcedureReturn $F534DDC0 : EndIf
+  If i = 5 : ProcedureReturn $DB629599 : EndIf
+  If i = 6 : ProcedureReturn $3C439041 : EndIf
+  If i = 7 : ProcedureReturn $FE5163AB : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+; ----------------------------------------------------------------------
+; MathReduceLarge(b) - the binary32 of pattern b, finite and above 12867
+; in size, reduced by a multiple of pi/2. The answer is two things in one
+; integer: the pattern of what is left, between -pi/4 and pi/4, in the
+; low 32 bits, and the quarter turn (0 to 3) above them.
+;
+; |x| is m * 2^(E - 23), m the 24-bit significand. In |x| * 2/pi the bit
+; of 2/pi that weighs 2^-k weighs 2^(E - 23 - k) times m: for k up to
+; E - 25 that is a multiple of 4, whole turns, and those bits are never
+; fetched. The window is the 96 bits from k = E - 24 on, w2 w1 w0, and
+; m times it is a 120-bit whole number whose bits 94 and 95 are the
+; quarter turn and whose bits below are the fraction of one. Above 2^95
+; are whole turns again. A fraction above a half is the next quarter
+; turn less the rest, so what is left is never more than pi/4.
+;
+; THE WIDTHS, because every one of them matters: m * w is below 2^56 and
+; the carry below 2^24, so each step is exact in a 64-bit integer; the
+; fraction's upper 62 bits are hi and its lower 32 lo; the 32 leading
+; bits of it times pi/2 * 2^30 (1686629713, good to 2^-34) are below
+; 2^63, and MathFRound makes one correctly rounded binary32 of that. The
+; bits of 2/pi left out below the window weigh less than 2^-70 of a
+; quarter turn; the smallest fraction a binary32 above 12867 leaves is
+; 2^-29.86 of one (16367173 * 2^72 - all 965 million were tried,
+; 2026-12-26), so forty good bits are left where 24 are wanted.
+; ----------------------------------------------------------------------
+Procedure.i MathReduceLarge(b.i)
+  Protected m.i
+  Protected skip.i
+  Protected wi.i
+  Protected sh.i
+  Protected ta.i
+  Protected tb.i
+  Protected tc.i
+  Protected td.i
+  Protected w0.i
+  Protected w1.i
+  Protected w2.i
+  Protected t.i
+  Protected p0.i
+  Protected p1.i
+  Protected p2.i
+  Protected q.i
+  Protected hi.i
+  Protected lo.i
+  Protected down.i
+  Protected length.i
+  Protected top.i
+  Protected rb.i
+  m = (b & 8388607) | 8388608
+  ; the bits of 2/pi that only add whole turns, counted from word 0 (the zeros before the point)
+  skip = ((b >> 23) & 255) - 120
+  wi = skip >> 5
+  sh = skip & 31
+  ta = MathTwoOverPiWord(wi)
+  tb = MathTwoOverPiWord(wi + 1)
+  tc = MathTwoOverPiWord(wi + 2)
+  td = MathTwoOverPiWord(wi + 3)
+  w2 = ((ta << sh) | (tb >> (32 - sh))) & $FFFFFFFF
+  w1 = ((tb << sh) | (tc >> (32 - sh))) & $FFFFFFFF
+  w0 = ((tc << sh) | (td >> (32 - sh))) & $FFFFFFFF
+  t = m * w0
+  p0 = t & $FFFFFFFF
+  t = m * w1 + (t >> 32)
+  p1 = t & $FFFFFFFF
+  t = m * w2 + (t >> 32)
+  p2 = t & $FFFFFFFF
+  q = (p2 >> 30) & 3
+  hi = ((p2 & $3FFFFFFF) << 32) | p1
+  lo = p0
+  down = 0
+  If hi >= 2305843009213693952            ; 2^61: more than half a quarter turn
+    q = (q + 1) & 3
+    down = 1
+    hi = 4611686018427387904 - hi         ; 2^62
+    If lo <> 0
+      hi = hi - 1
+      lo = 4294967296 - lo
+    EndIf
+  EndIf
+  rb = 0
+  If hi <> 0
+    length = 0
+    t = hi
+    While t <> 0
+      t = t >> 1
+      length = length + 1
+    Wend
+    If length >= 32
+      top = hi >> (length - 32)
+    Else
+      top = (hi << (32 - length)) | (lo >> length)
+    EndIf
+    rb = MathFRound(down, length + 32 - 133, top * 1686629713, 1)
+  Else
+    If lo <> 0
+      length = 0
+      t = lo
+      While t <> 0
+        t = t >> 1
+        length = length + 1
+      Wend
+      top = lo << (32 - length)
+      rb = MathFRound(down, length - 133, top * 1686629713, 1)
+    EndIf
+  EndIf
+  If ((b >> 31) & 1) = 1                  ; -x: the quarter turns the other way round, and what is left with the other sign
+    q = (4 - q) & 3
+    rb = rb ! 2147483648
+  EndIf
+  ProcedureReturn (q << 32) | (rb & $FFFFFFFF)
+EndProcedure
+
 Procedure.f MathSinCos(x.f, wantCos.l)
   Protected a.f
   Protected t.f
@@ -1577,20 +1742,27 @@ Procedure.f MathSinCos(x.f, wantCos.l)
   Protected v.f
   Protected n.l
   Protected q.l
+  Protected big.i
   If MathFIsNaNB(MathBitsOf(x)) = 1
     ProcedureReturn x
   EndIf
   a = MathFAbs(x)
-  If MathFGt(a, 12867.0) = 1              ; reduction stops being exact
-    ProcedureReturn MathFromBits(2143289344)
+  If MathFGt(a, 12867.0) = 1              ; the three pieces stop being exact
+    If MathFIsInfB(MathBitsOf(x)) = 1
+      ProcedureReturn MathFromBits(2143289344)
+    EndIf
+    big = MathReduceLarge(MathBitsOf(x))
+    r = MathFromBits(big & $FFFFFFFF)
+    q = (big >> 32) & 3
+  Else
+    t = MathFMul(x, 0.6366197723675814) ; x * 2/pi - which quadrant
+    n = MathNearestInt(t)
+    nf = MathFFromInt(n)
+    r = MathFSub(x, MathFMul(nf, 1.5703125))    ; pi/2 in three exact pieces
+    r = MathFSub(r, MathFMul(nf, 0.0004837512969970703125))
+    r = MathFSub(r, MathFMul(nf, 0.0000000754979012640433))
+    q = n & 3
   EndIf
-  t = MathFMul(x, 0.6366197723675814) ; x * 2/pi - which quadrant
-  n = MathNearestInt(t)
-  nf = MathFFromInt(n)
-  r = MathFSub(x, MathFMul(nf, 1.5703125))    ; pi/2 in three exact pieces
-  r = MathFSub(r, MathFMul(nf, 0.0004837512969970703125))
-  r = MathFSub(r, MathFMul(nf, 0.0000000754979012640433))
-  q = n & 3
   If wantCos <> 0
     q = (q + 1) & 3
   EndIf
@@ -1626,7 +1798,9 @@ EndProcedure
 ;     Sin(0)          0.0
 ;     Sin(Radian(30)) 0.5
 ;     Sin(NaN)        NaN
-;     |x| > 12867     NaN     - a refusal, not a failure. See TRIG above.
+;     Sin(Infinity)   NaN
+;     any finite x    its sine - 12867 radians was the end until 2026-12-26,
+;                     see TRIG above
 ;
 ; Within 0.001 radians of a multiple of pi the ABSOLUTE error is about
 ; 1.4e-10 and the ULP count is meaningless: the answer is near zero, so
@@ -1641,7 +1815,7 @@ EndProcedure
 
 ; ----------------------------------------------------------------------
 ; Cos(x) - the cosine of an angle given in RADIANS. Result -1.0 to 1.0.
-; Same accuracy, same 12867-radian refusal and same reasoning as Sin().
+; Same accuracy, same range and same reasoning as Sin().
 ; ----------------------------------------------------------------------
 Procedure.f Cos(x.f)
   ProcedureReturn MathSinCos(x, 1)
@@ -1662,7 +1836,7 @@ EndProcedure
 ; representable - but if it ever were, the answer would be the correctly
 ; signed Infinity, which is also right.
 ;
-;     Tan(0)       0.0        |x| > 12867   NaN
+;     Tan(0)       0.0        Tan(Infinity) NaN
 ; ----------------------------------------------------------------------
 Procedure.f Tan(x.f)
   Protected s.f

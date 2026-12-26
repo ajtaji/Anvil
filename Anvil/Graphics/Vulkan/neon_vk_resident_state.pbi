@@ -13,6 +13,9 @@ Global avsParticleCameraX.f,avsParticleCameraY.f,avsParticleCameraZoom.f
 Global avsEndFrames.i,avsEndFailed.i,avsEndWorstFrame.i,avsEndWorstRc.i
 Global avsPending.i, avsPendingTicks.i, avsLaterFrames.i     ; a frame that is shown later: see avsShowPending
 Global avsLater.i                                            ; 1: the program has asked for it (#NEON_SERVICE_LATER_SET)
+; What the program that has the screen was refused: how many requests, and the first of them - which request,
+; on which frame, with what answer. A program that stops for a refusal hands back a number; this says of what.
+Global avsRefused.i, avsRefusedOp.i, avsRefusedRc.i, avsRefusedFrame.i
 Global Dim avsEndTotal.i[6]
 Global Dim avsEndWorst.i[6]
 

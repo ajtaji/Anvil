@@ -563,9 +563,11 @@ Procedure nruDrawPoly(x.f,y.f,radius.f,r.f,g.f,b.f)
   rc=nruPolygon(x,y,radius,radius,16,r,g,b,1.0,1)
   If rc<0 : nruDrawError=rc : EndIf
 EndProcedure
-; Keep the pulse bounded for an indefinitely focused control. MathSinCos
-; intentionally refuses angles above12867; accumulating seconds would reach
-; that limit after about54minutes. Reduce elapsed time before multiplying,
+; Keep the pulse bounded for an indefinitely focused control. Until
+; 2026-12-26 MathSinCos refused angles above12867, and accumulating seconds
+; reached that limit after about54minutes; it answers for every angle now,
+; but a binary32 that grows keeps fewer and fewer digits of the angle, so
+; the bound stays. Reduce elapsed time before multiplying,
 ; so even a finite very large dt cannot overflow. Each loop is bounded by
 ; the binary32 exponent range, independent of session length.
 Procedure.f nruPhaseAdvance(old.f,dt.f)

@@ -25,9 +25,30 @@ Procedure avsEndProfileLine(worst.i,values.i)
   Print(", end ") : PrintDec(PeekI(values+40)) : PrintNl()
 EndProcedure
 
+; What a request's number means, for the ones a program makes frame after frame.
+Procedure avsRequestName(op.i)
+  If op = #NEON_SERVICE_OPEN : Print(" (opening the screen)") : EndIf
+  If op = #NEON_SERVICE_BEGIN : Print(" (beginning a frame)") : EndIf
+  If op = #NEON_SERVICE_END : Print(" (ending a frame)") : EndIf
+  If op = #NEON_SERVICE_BOX Or op = #NEON_SERVICE_BOX_MAPPED : Print(" (a box)") : EndIf
+  If op = #NEON_SERVICE_TEXT Or op = #NEON_SERVICE_TEXT_MAPPED : Print(" (a text)") : EndIf
+  If op = #NEON_SERVICE_WIDTH : Print(" (the width of a text)") : EndIf
+  If op = #NEON_SERVICE_PREPARE : Print(" (making a text's letters)") : EndIf
+  If op = #NEON_SERVICE_POLYGON Or op = #NEON_SERVICE_POLYGON_MAPPED : Print(" (a polygon)") : EndIf
+  If op = #NEON_SERVICE_SCISSOR_SET Or op = #NEON_SERVICE_SCISSOR_CLEAR : Print(" (a clip)") : EndIf
+  If op = #NEON_SERVICE_SPRITE_DRAW Or op = #NEON_SERVICE_SPRITE_UPLOAD : Print(" (a sprite)") : EndIf
+  If op = #NEON_SERVICE_SHAPES_DRAW : Print(" (a run of shapes)") : EndIf
+  If op = #NEON_SERVICE_SHOW : Print(" (showing the last frame)") : EndIf
+EndProcedure
+
 Procedure AnvilVkResidentEndReport(hz.i)
   Print("Resident Neon End timings: frames ") : PrintDec(avsEndFrames)
   Print(", failed ") : PrintDec(avsEndFailed) : Print(", tick Hz ") : PrintDec(hz) : PrintNl()
+  If avsRefused > 0
+    Print("  requests refused since the program opened the screen: ") : PrintDec(avsRefused)
+    Print("; the first was request ") : PrintDec(avsRefusedOp) : avsRequestName(avsRefusedOp)
+    Print(" on frame ") : PrintDec(avsRefusedFrame) : Print(", answered ") : PrintDec(avsRefusedRc) : PrintNl()
+  EndIf
   If avsEndFrames>0
     avsEndProfileLine(0,@avsEndTotal[0])
     Print("  worst End frame ") : PrintDec(avsEndWorstFrame)
