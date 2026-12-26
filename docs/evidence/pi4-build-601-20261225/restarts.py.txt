@@ -1,0 +1,61 @@
+"""restarts.py ADDRESS N [GAP_SECONDS] : restart the installed monitor N times with `reset` and write down every return:
+how long until it answered again, its start step by step (last start), and what it says about a stop (last stop).
+Stops at the first restart that has not come back after 240 s. Log: restarts.log"""
+import re, sys, time
+sys.path.insert(0, "tools")                       # run from the repository root
+import board_run
+IP = sys.argv[1]                                  # the board's address comes first
+N = int(sys.argv[2]); GAP = float(sys.argv[3]) if len(sys.argv) > 3 else 45
+log = open("restarts.log", "a", encoding="utf-8")
+def say(*a):
+    line = " ".join(str(x) for x in a); print(line, flush=True); log.write(line + "\n"); log.flush()
+def mask(t):
+    t = re.sub(r"\$?[0-9A-Fa-f]{2}([:-]\$?[0-9A-Fa-f]{2}){5}", "xx:xx", t)
+    return re.sub(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", "x.x.x.x", t)
+def ask(cmd, wait=14):
+    c = board_run.NetConsole(IP, board_run.DEFAULT_CONSOLE_PORT)
+    c.settle(0.3, 2); c.send(cmd); t = ""; t0 = time.time()
+    while time.time() - t0 < wait:
+        t += c.settle(0.6, 3) or ""
+        if t.rstrip().endswith("pmf>"): break
+    return t.replace("\r", "")
+def uptime():
+    try:
+        m = re.search(r"up for (\d+) seconds", ask("uptime", 6))
+        return int(m[1]) if m else None
+    except Exception:
+        return None
+def steps():
+    t = ask("last start", 10)
+    head = re.search(r"This start, number (\d+) since the power came on, build (\d+): (\d+) ms", t)
+    rows = re.findall(r"^\s+(\d+) ms  (.+)$|^\s+(left out)\s+(.+)$", t, re.M)
+    short = "; ".join((a + " " + b.strip()) if a else ("LEFT OUT " + d.strip()) for a, b, c, d in rows[:15])
+    before = re.search(r"The start before it.*", t)
+    return head, short, (before[0] if before else ""), t
+say("=== resets.py", N, "restarts, each after the board has been up for", GAP, "s;", time.strftime("%Y-%m-%d %H:%M:%S"))
+u = uptime()
+if u is None: say("the board does not answer: nothing was done"); sys.exit(2)
+head, short, before, _ = steps()
+say("before: up for", u, "s;", head[0] if head else "no start record", "|", short)
+for k in range(1, N + 1):
+    while True:
+        u = uptime()
+        if u is not None and u >= GAP: break
+        time.sleep(2)
+    stop_before = ask("last stop", 8)
+    t0 = time.time()
+    try: ask("reset", 1.5)
+    except Exception: pass
+    back = None
+    while time.time() - t0 < 240:
+        time.sleep(2.5)
+        u2 = uptime()
+        if u2 is not None and u2 < u + (time.time() - t0) - 5:
+            back = time.time() - t0; break
+    if back is None:
+        say("restart", k, ": NOT BACK after", round(time.time() - t0), "s at", time.strftime("%H:%M:%S")); sys.exit(1)
+    head, short, before, whole = steps()
+    stop = ask("last stop", 8)
+    told = "" if "Nothing is recorded" in stop or stop.split("last stop", 1)[-1].strip() == stop_before.split("last stop", 1)[-1].strip() else " | NEW STOP: " + " ".join(mask(stop).split())[:400]
+    say("restart", k, ": back after", round(back), "s, up for", u2, "s;", head[0] if head else "NO START RECORD", "|", short, "|", before[:110], told)
+say("done:", N, "restarts, all came back;", time.strftime("%H:%M:%S"))

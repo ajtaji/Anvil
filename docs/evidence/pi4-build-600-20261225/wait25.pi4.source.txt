@@ -1,0 +1,9 @@
+; 25 seconds without a word and without feeding any watchdog, then back: a payload nobody armed a deadman for.
+EnableExplicit
+XIncludeFile "RaspberryPi4/Lib/uart.pi4"
+XIncludeFile "RaspberryPi4/Lib/timer.pi4"
+Procedure.i Main(services.i)
+  Protected t.i = Ticks()
+  While Ticks() - t < TickHz() * 25 : Wend
+  ProcedureReturn $06800000
+EndProcedure

@@ -31,11 +31,28 @@ Procedure RunRecordException(esr.i, pc.i, far.i)
     gate_record = gate_record + 100
   EndIf
 EndProcedure
+; The stop record (RaspberryPi4/Board/stoprecord.pi4) has the board behind it. Here: that the
+; report writes the stop down before anything else, arms the watchdog before the first mirror
+; and asks for the restart after the last. Anything else adds 10000 to the mirror count.
+Global gate_stop.i, gScreenServiceBusy.i
+Procedure ScreenServiceTick() : EndProcedure
+Procedure StopRecordException()
+  If gate_stop = 0 And gate_mirror = 0 : gate_stop = 1 : Else : gate_stop = 100 : EndIf
+EndProcedure
+Procedure StopRecordArm()
+  If gate_stop = 1 And gate_mirror = 0 : gate_stop = 2 : Else : gate_stop = 100 : EndIf
+EndProcedure
+Procedure StopRecordRestart()
+  If gate_stop = 2 And gate_mirror > 0 : gate_stop = 3 : Else : gate_stop = 100 : EndIf
+EndProcedure
 ; @SUPPORT@
 Procedure.i Main()
   HwExceptionReport()
   If gate_record <> 1
     ProcedureReturn gate_mirror + 1000
+  EndIf
+  If gate_stop <> 3
+    ProcedureReturn gate_mirror + 10000
   EndIf
   ProcedureReturn gate_mirror
 EndProcedure

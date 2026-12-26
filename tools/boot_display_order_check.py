@@ -30,6 +30,10 @@ What it refuses, and why each one is a defect that boots perfectly:
                                   reorder exists to remove.
   live painting never turned off  every long command afterwards would repaint
                                   the whole console once per line.
+  the record of the start after
+    one of its steps              a step that does not end then leaves a dark
+                                  screen, no restart and nothing that says
+                                  which step it was (build 600, 2026-12-25).
   the caches after the banner,
     the font or the screen        every byte of all of them is then a trip to
                                   DRAM, and the first picture comes seconds
@@ -47,8 +51,10 @@ SCREEN = ROOT / "RaspberryPi4/Board/screen_cmd.pi4"
 
 NL = chr(10)
 FONT_SCREEN = ('  If fontBootReady <> 0\n'
-               '    gScreenDeferFirstFrame = 1\n'
-               '    ScreenUp()\n'
+               '    If MonBootStep(#BOOTSTEP_SCREEN) <> 0\n'
+               '      gScreenDeferFirstFrame = 1\n'
+               '      ScreenUp()\n'
+               '    EndIf\n'
                '  Else\n'
                '    PrintN("!! no screen frame will be drawn without the embedded TrueType font")\n'
                '  EndIf\n')
@@ -58,11 +64,22 @@ def statement(token: str) -> str:
     if token == "ScreenUp()":
         return FONT_SCREEN
     if token == "CacheEnable()":
-        return "  CompilerIf #PMF_CHIP <> 2712\n    CacheEnable()\n  CompilerEndIf\n"
+        return ("  CompilerIf #PMF_CHIP <> 2712\n    If MonBootStep(#BOOTSTEP_CACHES) <> 0\n"
+                "      CacheEnable()\n    EndIf\n  CompilerEndIf\n")
+    if token == START_RECORD:
+        return "  CompilerIf #PMF_CHIP = 2711\n    MonPhaseBegin()\n    StopRecordBegin()\n  CompilerEndIf\n"
+    if token in STEPPED:
+        return f"  If MonBootStep(#BOOTSTEP_{STEPPED[token]}) <> 0\n    {token}\n  EndIf\n"
     return "  " + token + NL
+
+
+# A step of the start that can be left out: the start ended in it twice in a row (stoprecord.pi4).
+STEPPED = {"TouchBoot()": "TOUCH", "BootNetUp()": "NET"}
+START_RECORD = "the record of the start"
 
 # Exactly one of each, in this order, at Main()'s own indentation.
 ORDER = (
+    START_RECORD,
     "CacheEnable()",
     "BootTimingBegin(hz, ClockMeasuredHz(#MBX_CLK_ARM))",
     "ScreenEarlyLogStart()",

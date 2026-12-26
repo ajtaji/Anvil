@@ -1011,7 +1011,9 @@ deadman off          also deadman 0
 
 It is a one-shot hardware watchdog, armed by the monitor immediately
 before it enters a payload and stopped immediately after the payload
-returns. **It is never running at the prompt.**
+returns. **The deadman is never running at the prompt.** On the Raspberry
+Pi 4 the monitor has a watchdog of its own there since build 600: see
+"When the monitor itself stops" below.
 
 @FRAG
 The deadman watchdog is armed for 15 seconds. If the payload hangs and
@@ -1038,17 +1040,106 @@ hung payload and somebody driving to the bench.
 
 @FRAG
 last stop
+last start
 @ENDFRAG
 
-A processor exception in the monitor, and a step of its background work that
-does not end, used to leave a board that somebody had to switch off. Since
-build 598 the Raspberry Pi 4 writes down where it was, starts again by itself -
-after a minute when there is an exception to read on its screen, after 15
-seconds when a step of its work at the prompt did not end - and says at the next
-boot what had happened. `last stop` has all of it: the address, the reason,
-every register and the top of the stack, or the name of the step. The record is
-in the same page as the one of `last run`, and like that one it is gone when the
-power was off.
+A processor exception in the monitor, and something it was doing that does not
+end, used to leave a board that somebody had to switch off. The Raspberry Pi 4
+writes down where it was, starts again by itself - after a minute when there is
+an exception to read on its screen, after 15 seconds when something did not end
+- and says at the next boot what had happened. `last stop` has all of it: the
+address, the reason, every register and the top of the stack, or the name of
+the step. The record is in the same page as the one of `last run`, and like
+that one it is gone when the power was off.
+
+Build 598 put the chip's watchdog behind the steps of the monitor's background
+work. Since build 600 it is never off once the prompt is there:
+
+- **A command** may take as long as it likes, but it may not be silent for 15
+  seconds. A sign of life is a character printed, a look for the break key, a
+  block read or written, a frame of the network, or a marker of the boot trail.
+  A command that gives none is taken for hung, the board restarts, and
+  `last stop` names the command by its first word. The rest of the line is not
+  kept: it may hold a passphrase.
+- **Between two rounds at the prompt**, where there was no watchdog before.
+- **The crash report itself.** The watchdog is armed before the report is
+  mirrored to the screen and the network. A second fault in there used to park
+  the processor for good.
+- **A payload that stops at an exception with no deadman armed** restarts the
+  board after a minute as well. `last run` has the exception.
+
+A payload has the processor to itself as ever: the monitor's watchdog lets go
+before it is entered, and the deadman is the payload's, if it was asked for.
+`wifi test`, which is silent on purpose, is not watched either. A restart that
+is meant, `reset` for one, is not written down as a stop.
+
+Since build 601 the same holds for the start, from its first step. Until then
+the record and the watchdog began behind the display and the Vulkan console, so
+a start that stopped before them was a dark screen that only the mains ended,
+with nothing afterwards that said what it had been. That happened to build 600
+once, after a `reset`.
+
+The start of a Raspberry Pi 4 is fifteen steps: the processor's clock, the
+memory map, the timer, the caches, the banner and the font, the display, the
+touch panel, the console's renderer, USB with the boot medium and the settings,
+the time, the network, the modules, the boot wait and the boot file, the fan,
+and what is left before the prompt. Each is written into the page that outlives
+a restart before it begins, and each has the watchdog behind it for as long as
+it may take: 45 seconds, more for the renderer (90), USB and the stick (180),
+the network (300), the modules (120) and the last one (90), and no limit for
+the boot wait and the boot file, which a person set. While the board starts, a
+look at the clock counts as a sign of life too, so a step that waits for a
+device is not cut short; it is ended when its time is up, and one that spins
+without looking at anything after 15 seconds.
+
+`last start` lists the steps of this start with the milliseconds each took, and
+the start before it:
+
+@CODE
+pmf> last start
+This start, number 2 since the power came on, build 601: 11795 ms to the prompt.
+       1 ms  the processor's clock
+      12 ms  the caches
+      92 ms  the banner and the font
+     776 ms  the display
+      10 ms  the touch panel
+     137 ms  the console's renderer
+    2995 ms  USB, the boot medium and the settings
+      34 ms  the time
+    7659 ms  the network
+      33 ms  the modules
+      33 ms  the fan
+       8 ms  the last preparations before the prompt
+@ENDCODE
+
+A step that does not end restarts the board, and the next start says which one
+it was, on the screen and in `last stop`. A board must not restart for ever
+over one broken step, so a step that ends the start **twice in a row** is left
+out the third time: the board comes up without its display, or its network, or
+its boot file, says so on the console and at the top of its messages,
+and `reset` has the step tried again. The clock, the caches, the display, the
+touch panel, the renderer, the network, the modules, the boot file and the fan
+can be left out. The others cannot, and run without the watchdog instead. After
+six starts in a row that the chip ended, the next one runs without it
+altogether.
+
+Every start also leaves one line in the messages, and so in `MSGLOG.TXT` on the
+stick, which the power switch does not erase: its number, the build, and how
+long it took to the prompt. A start that is not in that file never got to its
+prompt.
+
+@NOTE The other boards do not have the steps yet. On them the record begins
+where it always did, behind the display.
+
+@TRAP If you write a command for the monitor that computes for a long time,
+have it look for the break key in its loop (`OutBreak()`), as the long commands
+do. That is its sign of life, and it lets a person stop it.
+
+On 2026-12-25 a Raspberry Pi 4 with build 599 froze three times in one
+afternoon, twice within half a minute of being switched on, and each time only
+the mains ended it. It froze where the watchdog did not stand then. What froze
+it is not found. Build 600 was made so that the next time it starts again and
+says where it was.
 
 The freeze this was built to catch is found and mended in build 599. Before that
 a Raspberry Pi 4 could stop dead between 8 and 10 1/2 minutes after it had

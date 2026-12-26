@@ -77,6 +77,10 @@ Procedure HwExceptionReport()
   HwExceptionByte(13)
   HwExceptionByte(10)
 
+  ; From here on the chip's watchdog is counting: a second fault in the mirrors
+  ; parks the processor, and until build 600 nothing ended that.
+  StopRecordArm()
+
   ; These mirrors can use a working display or network console, but cannot
   ; be guaranteed if the fault occurred inside those devices or renderers.
   ; A FAULT IS NOT A MESSAGE: one taken inside a background service would

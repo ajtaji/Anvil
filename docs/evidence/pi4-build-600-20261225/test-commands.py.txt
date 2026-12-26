@@ -1,0 +1,47 @@
+"""Test-only changes for trying the watchdog fix as a monitor in RAM (argument: scratch folder). None of this is in the build that is installed.
+- runs from $1C200000; the deadman its starter armed is fed while it starts (40 s); after 12 minutes it restarts the board on purpose;
+- commands that misbehave on purpose: trialhang, trialfault, trialnest, trialbegin, trialslow, trialbusy, trialsilent."""
+import sys
+S = sys.argv[1].replace('/c/', 'C:/', 1) + '/'
+def sub(f, *pairs):
+    s = open(S + f, encoding='utf-8', newline='').read().replace('\r\n', '\n')
+    for a, b in pairs:
+        assert s.count(a) == 1, (f, s.count(a), a)
+        s = s.replace(a, b)
+    open(S + f, 'w', encoding='utf-8', newline='\n').write(s)
+sub('RaspberryPi4/Board/board.pi4', ('LoadAddress  $200000', 'LoadAddress  $1C200000'), ('BssAddress   $0D000000', 'BssAddress   $28C00000'),
+    ('''    ElseIf WordIs("last") <> 0
+''', '''    ElseIf WordIs("trialhang") <> 0
+      PrintN("hanging on purpose")
+      Repeat : ForEver
+    ElseIf WordIs("trialfault") <> 0
+      PrintN("faulting on purpose")
+      PrintDec(PeekI($604000000))
+    ElseIf WordIs("trialnest") <> 0
+      PrintN("faulting on purpose, and again in the report")
+      trialNest = 1 : PrintDec(PeekI($604000000))
+    ElseIf WordIs("trialbegin") <> 0                    ; the next boot's part, with a record as a hung command leaves it
+      PokeI(#STOPREC_LIVE + 8, #GUARD_COMMAND) : PokeI(#STOPREC_LIVE + 24, 1) : StopRecordBegin() : CmdLastStop()
+    ElseIf WordIs("trialslow") <> 0                     ; 40 s, a line every 5 s
+      For trialK = 1 To 8 : trialT = Ticks() : While Ticks() - trialT < TickHz() * 5 : Wend : Print("still here ") : PrintDec(trialK * 5) : PrintNl() : Next
+    ElseIf WordIs("trialbusy") <> 0                     ; 40 s without a word, looking for the break key
+      trialT = Ticks() : While Ticks() - trialT < TickHz() * 40 And OutBreak() = 0 : Wend : PrintN("busy for 40 s and back")
+    ElseIf WordIs("trialsilent") <> 0                   ; 40 s without any sign of life: has to be ended
+      trialT = Ticks() : While Ticks() - trialT < TickHz() * 40 : Wend : PrintN("silent for 40 s and back: THE WATCHDOG DID NOT END IT")
+    ElseIf WordIs("last") <> 0
+'''), ('''Global hwCommandGuard.i
+''', '''Global hwCommandGuard.i, trialK.i, trialT.i
+'''))
+sub('RaspberryPi4/Board/exception_support.pi4', ('''  StopRecordArm()
+''', '''  StopRecordArm()
+  If trialNest <> 0 : trialNest = 0 : PrintDec(PeekI($604000000)) : EndIf
+'''), ('''Global gExceptionReady.i
+''', '''Global gExceptionReady.i, trialNest.i
+'''))
+sub('RaspberryPi4/Lib/timer.pi4', ('''  ProcedureReturn TimerConvert(Ticks(), 1000, timer_ms_div)
+''', '''  Define now.i = TimerConvert(Ticks(), 1000, timer_ms_div)
+  If trialBorn = 0 : trialBorn = now + 1 : EndIf
+  If now - trialBorn < 40000 And now - trialFed > 1000 : trialFed = now : PokeL($FE100024, $5A0FFFFF) : PokeL($FE10001C, $5A000020) : EndIf
+  If now - trialBorn > 720000 : PokeL($FE100024, $5A00000A) : PokeL($FE10001C, $5A000020) : Repeat : ForEver : EndIf
+  ProcedureReturn now
+'''), ('Procedure.i millis()\n', 'Global trialBorn.i, trialFed.i\nProcedure.i millis()\n'))

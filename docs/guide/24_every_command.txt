@@ -178,9 +178,18 @@ RUNNING IT
                   cannot erase it; the first line is for tools.
 <...>  last stop
                   why the monitor itself stopped, if it did: the
-                  processor exception with its registers, or the step
-                  of its background work that did not end. It starts
-                  again by itself then, and says so at the next boot.
+                  processor exception with its registers, or what did
+                  not end - a step of its background work, or the
+                  command it was carrying out, which may not be silent
+                  for 15 seconds. It starts again by itself then, and
+                  says so at the next boot.
+  last start
+                  this start step by step, each with the time it took,
+                  and the start before it. On the Raspberry Pi 4 every
+                  step of the start is written down and has the
+                  watchdog behind it: one that does not end restarts
+                  the board, and one that ends the start twice in a
+                  row is left out the third time.
 
 LOOKING AROUND
   map

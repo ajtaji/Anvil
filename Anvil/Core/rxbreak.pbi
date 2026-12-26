@@ -140,10 +140,20 @@ EndProcedure
 ; filter admits only the command owner; another peer gets BUSY and leaves
 ; no byte here. Guard the pump because a driver/transfer callback may ask
 ; OutBreak while servicing a network turn of its own.
+; Who wants to know that a command looks for the break key (a board's guard: it
+; lives). Nobody, until a board binds one.
+Procedure AnvilAliveNone()
+EndProcedure
+Global *gAnvilAlive = @AnvilAliveNone
+Procedure AnvilAliveBind(*fn)
+  *gAnvilAlive = *fn
+EndProcedure
+
 Procedure.i OutBreakByte()
   Define c.i
   Define n.i
   Dim event.q[4]
+  gAnvilAlive()
   If UartReadReady() <> 0
     c = UartRead()
     AnvilPromptInput(#APS_CLAIM_LOCAL)

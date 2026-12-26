@@ -1,0 +1,25 @@
+"""testA.py : the watchdog fix on its test monitor - what has to survive, then one command that has to be ended."""
+import hashlib, pathlib, sys, time
+sys.path.insert(0, "tools")                       # run from the repository root
+import board_run
+ip = sys.argv[1]                                  # the board's address comes first
+con = board_run.NetConsole(ip, board_run.DEFAULT_CONSOLE_PORT); con.settle(0.4, 4)
+def cmd(line, wait=8.0):
+    con.send(line); t0 = time.time(); t = ""
+    while time.time() - t0 < wait:
+        t += con.settle(0.4, 2.0) or ""
+        if t.rstrip().endswith("pmf>"): return t.replace("\r", ""), time.time() - t0
+    return t.replace("\r", "") + "\n<<NO PROMPT>>", time.time() - t0
+def say(name, ok, more=""): print("%s  %s  %s" % ("PASS" if ok else "FAIL", name, more)); sys.stdout.flush(); return ok
+t, s = cmd("uptime"); say("answers at its prompt", "up for" in t, t.split("This monitor has been ")[-1].split("\n")[0])
+t, s = cmd("trialbegin"); say("the next boot's sentence for a hung command", "carrying out the command 'trialbegin'" in t, " | ".join(x.strip() for x in t.split("\n") if "!!" in x or "restarted" in x)[:230])
+if "nolong" not in sys.argv: t, s = cmd("trialslow", 60); say("40 s command that prints every 5 s is left alone", "still here 40" in t and "NO PROMPT" not in t, "%.0f s" % s)
+if "nolong" not in sys.argv: t, s = cmd("trialbusy", 60); say("40 s silent command that looks for the break key is left alone", "busy for 40 s and back" in t, "%.0f s" % s)
+if "payload" in sys.argv:
+    data = pathlib.Path("wait25.img.pmf").read_bytes()
+    con.settle(0.3, 3); con.send("net recv 5001 2F000000"); a = con.read_until(["for ONE connection", "!!"], 15)
+    board_run.stream_file(ip, 5001, data); a += con.read_until(["sha256 ", "!!"], 30); con.settle(0.3, 3)
+    t, s = cmd("boot mem 2F000000", 50); say("a payload of 25 s with no deadman is left alone", "0000000006800000" in t and "NO PROMPT" not in t, "%.0f s" % s)
+t, s = cmd("uptime"); say("still there", "up for" in t, t.split("This monitor has been ")[-1].split("\n")[0])
+if "end" in sys.argv:
+    con.send(sys.argv[sys.argv.index("end") + 1]); print("sent the command that has to be ended at", time.strftime("%H:%M:%S")); time.sleep(3); print((con.settle(0.5, 3) or "").replace("\r", "")[-400:])

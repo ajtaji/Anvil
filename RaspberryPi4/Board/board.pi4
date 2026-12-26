@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 599        ; pmf:build
+#ANVIL_BUILD = 601        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261225   ; pmf:builddate
-#ANVIL_BUILD_TIME = 111830     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 192712     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -2625,12 +2625,15 @@ EndProcedure
 
 XIncludeFile "Anvil/Core/command_loop.pbi"
 
+Global hwCommandGuard.i
 Procedure.i HwCommandLoopHook(phase.i)
  Define guard.i
  Select phase
   Case #ACMD_BEFORE_PROMPT
    BootTimingPromptOnce()
    BootAliveEnd()
+   MonBootDone()
+   MonGuardAtPrompt()
    UartScreenStyle(#UART_SCREEN_STYLE_PROMPT)
   Case #ACMD_AFTER_PROMPT
    UartScreenStyle(#UART_SCREEN_STYLE_NORMAL)
@@ -2639,6 +2642,10 @@ Procedure.i HwCommandLoopHook(phase.i)
    MonGuardLeave(guard)
   Case #ACMD_AFTER_INPUT
    NetConsoleCommandBegin()
+   StopRecordCommand(@gLine[0])
+   hwCommandGuard=MonGuardEnter(#GUARD_COMMAND)
+  Case #ACMD_AFTER_COMMAND
+   MonGuardLeave(hwCommandGuard)
  EndSelect
  ProcedureReturn 1
 EndProcedure
@@ -3052,8 +3059,10 @@ Procedure.i HwCommandDispatch(c.i)
         CmdLastRun()
       ElseIf WordIs("stop") <> 0 And gLine[gPos] = 0
         CmdLastStop()
+      ElseIf WordIs("start") <> 0 And gLine[gPos] = 0
+        CmdLastStart()
       Else
-        PrintN("? last takes exactly one word: last run or last stop.")
+        PrintN("? last takes exactly one word: last run, last stop or last start.")
       EndIf
 
     ; trail - the boot trail, this boot's and the previous one's, one step
@@ -3217,6 +3226,16 @@ Procedure Main()
   HttpServerInit()
   UartInit(115200)
   BootAliveBegin()
+  ; THE RECORD OF THE START, BEFORE ITS FIRST STEP. From here every step is written into the page that
+  ; outlives a restart and has the chip's watchdog behind it: a step that does not end restarts the
+  ; board, the next start says which one it was, and a step that ends the start twice in a row is left
+  ; out the third time, so the board still gets to its prompt (stoprecord.pi4, MonBootStep). Until
+  ; 2026-12-25 this began behind the display and the Vulkan console, and a start that stopped before
+  ; them stayed a dark screen with nothing to tell what it was.
+  CompilerIf #PMF_CHIP = 2711
+    MonPhaseBegin()
+    StopRecordBegin()
+  CompilerEndIf
   CompilerIf #PMF_CHIP = 2712
     If gPi5LoadWrong <> 0
       Print("!! Anvil was loaded at ")
@@ -3280,19 +3299,23 @@ Procedure Main()
   ; IT IS NOT FATAL IF IT FAILS. A board running at 600 MHz is slow, not
   ; broken, and refusing to boot the monitor over it would turn a
   ; performance question into a dead board with no console.
-  If ClockInit() = 0
-    PrintN("!! the ARM clock could not be raised - running at the firmware's")
-    PrintN("   boot speed. Everything here still works, just slower. 'c' shows it.")
+  If MonBootStep(#BOOTSTEP_CLOCK) <> 0
+    If ClockInit() = 0
+      PrintN("!! the ARM clock could not be raised - running at the firmware's")
+      PrintN("   boot speed. Everything here still works, just slower. 'c' shows it.")
+    EndIf
   EndIf
 
   ; The middle payload window and the firmware device tree's pages
   ; (memmap.pi4, THE MIDDLE WINDOW): asked once, before anything can load.
+  MonBootStep(#BOOTSTEP_MAP)
   HwMapProbe(HwFirmwareDtb())
 
   ; TimerInit() does two things and only the second is worth calling
   ; for: it caches CNTFRQ_EL0, which Micros()/millis() would do lazily
   ; anyway, and it WATCHES THE COUNTER MOVE. Having a frequency and
   ; having a running counter are different claims.
+  MonBootStep(#BOOTSTEP_TIMER)
   If TimerInit() = 0
     PrintN("!! the architectural counter is not running - every timeout")
     PrintN("   in this monitor is guesswork. Transfers may not time out.")
@@ -3317,7 +3340,9 @@ Procedure Main()
   ; follows every DisplayInit. A board whose tables cannot be built goes
   ; on without caches, as before.
   CompilerIf #PMF_CHIP <> 2712
-    CacheEnable()
+    If MonBootStep(#BOOTSTEP_CACHES) <> 0
+      CacheEnable()
+    EndIf
   CompilerEndIf
 
   ; Two seconds of silence ends a transfer. ubsend.py pauses 4 ms
@@ -3341,6 +3366,7 @@ Procedure Main()
   ; precondition a table of ticks has. See Board/boot_timing.pi4 - it is
   ; at a fixed address in the display's own reserved window, it survives
   ; the boot it describes, and `screen timing` reads it back.
+  MonBootStep(#BOOTSTEP_FONT)
   BootTimingBegin(hz, ClockMeasuredHz(#MBX_CLK_ARM))
 
   ScreenEarlyLogStart()
@@ -3400,12 +3426,16 @@ Procedure Main()
   ; bounded RAM history, not extra probes; disable retains it for touch trace.
   I2cTraceEnable(1)
   If fontBootReady <> 0
-    gScreenDeferFirstFrame = 1
-    ScreenUp()
+    If MonBootStep(#BOOTSTEP_SCREEN) <> 0
+      gScreenDeferFirstFrame = 1
+      ScreenUp()
+    EndIf
   Else
     PrintN("!! no screen frame will be drawn without the embedded TrueType font")
   EndIf
-  TouchBoot()
+  If MonBootStep(#BOOTSTEP_TOUCH) <> 0
+    TouchBoot()
+  EndIf
   ; BCM2712: caches on, after ScreenUp so DisplayBase() is known when
   ; CacheMapNc builds the Non-Cacheable map, and after Pi5DtbApply (top of
   ; Main), whose MmuSetRamBytes sized RAM from the live /memory.
@@ -3424,6 +3454,8 @@ Procedure Main()
   If gScreen <> 0
     If AnvilTrueTypeSlotSelected() < 0 Or gScreenFontMetricFault <> 0
       PrintN("!! TrueType face or metrics unavailable; screen rendering remains deferred.")
+    ElseIf MonBootStep(#BOOTSTEP_VULKAN) = 0
+      ConNoRenderer()
     Else
       vulkanBootRc = VulkanConsoleStart()
       If vulkanBootRc = #AVC_OK
@@ -3456,6 +3488,7 @@ Procedure Main()
   ; the panel as it is produced: StorageUp and UsbEnumerate call
   ; ScreenServiceTick themselves (boot.pi4), so this is live progress and
   ; not a buffer flushed at the end.
+  MonBootStep(#BOOTSTEP_CONFIG)
   BootTimingMark(#BTM_CONFIG_BEGIN, 0, 0)
   BootConfigUp()
   BootTimingMark(#BTM_CONFIG_END, gFatUp, 0)
@@ -3464,6 +3497,7 @@ Procedure Main()
   ; not use, the console moves to it in place and the retained boot log is
   ; replayed into the rebuilt grid. Returns without touching anything when
   ; the stored answer and the default agree.
+  MonBootStep(#BOOTSTEP_TIME)
   ScreenApplyStoredGeometry()
   ScreenServiceTick()
 
@@ -3483,7 +3517,9 @@ Procedure Main()
   ; network bring-up behind it - until the first prompt.
   ScreenServiceTick()
   BootTimingMark(#BTM_NET_BEGIN, 0, 0)
-  BootNetUp()
+  If MonBootStep(#BOOTSTEP_NET) <> 0
+    BootNetUp()
+  EndIf
   BootTimingMark(#BTM_NET_END, 0, 0)
 
   ; ------------------------------------------------------------------
@@ -3510,7 +3546,9 @@ Procedure Main()
   ;  reach the prompt: every seam a module would fill has a core answer
   ;  or an honest refusal behind it.
   ; ------------------------------------------------------------------
-  ModBoot()
+  If MonBootStep(#BOOTSTEP_MODULES) <> 0
+    ModBoot()
+  EndIf
   ScreenServiceTick()
 
   ; THE DRAM AUTOBOOT RECORD FIRST, THE PERSISTED BOOT TARGET SECOND, and
@@ -3521,8 +3559,10 @@ Procedure Main()
   ; survives a power cycle. The deliberate, just-typed thing wins over the
   ; standing configuration, and on a cold start the DRAM record correctly
   ; fails its magic so the persisted target is what acts.
-  BootWait()
-  BootFileWait()
+  If MonBootStep(#BOOTSTEP_WAIT) <> 0
+    BootWait()
+    BootFileWait()
+  EndIf
 
   ; THE FAN, LAST, AND AFTER THE SETTINGS ARE IN. FanBoot() resets the
   ; curve to its documented defaults, lets SETTINGS.TXT override what it
@@ -3532,8 +3572,11 @@ Procedure Main()
   ; while PCIe is still enumerating would be a fan running on a
   ; temperature nobody has read yet. It prints one line when a fan is
   ; configured and nothing at all when one is not.
-  FanBoot()
+  If MonBootStep(#BOOTSTEP_FAN) <> 0
+    FanBoot()
+  EndIf
   ScreenServiceTick()
+  MonBootStep(#BOOTSTEP_REST)
 
   CompilerIf #PMF_CHIP = 2711
   If AnvilSchedulerQualifyPi4Wfe() <> 0

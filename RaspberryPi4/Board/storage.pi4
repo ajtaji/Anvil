@@ -313,6 +313,34 @@ EndProcedure
 ;  a data partition worth reaching, so one bad slot does not take the whole
 ;  medium away. Partition 1's own refusal is printed before the others are
 ;  tried, because it is the one a path with no N: would have used.
+; A block read or written is a sign of life for the guard (stoprecord.pi4): a long copy is no hang.
+Procedure.i StorUsbRead(lba.i, count.i, *buf)
+  MonGuardAlive()
+  ProcedureReturn MscReadBlocks(lba, count, *buf)
+EndProcedure
+Procedure.i StorUsbWrite(lba.i, count.i, *buf)
+  MonGuardAlive()
+  ProcedureReturn MscWriteBlocks(lba, count, *buf)
+EndProcedure
+Procedure.i StorSdRead(lba.i, count.i, *buf)
+  MonGuardAlive()
+  ProcedureReturn SdReadBlocks(lba, count, *buf)
+EndProcedure
+CompilerIf #PMF_CHIP = 2712
+Procedure.i StorSdWrite(lba.i, count.i, *buf)
+  MonGuardAlive()
+  ProcedureReturn SdWriteBlocks(lba, count, *buf)
+EndProcedure
+Procedure.i StorNvmeRead(lba.i, count.i, *buf)
+  MonGuardAlive()
+  ProcedureReturn NvmeReadBlocks(lba, count, *buf)
+EndProcedure
+Procedure.i StorNvmeWrite(lba.i, count.i, *buf)
+  MonGuardAlive()
+  ProcedureReturn NvmeWriteBlocks(lba, count, *buf)
+EndProcedure
+CompilerEndIf
+
 Procedure.i storage_MountAny(*medium)
   Define n.i
   If FsSelectPartition(1) <> 0
@@ -351,7 +379,7 @@ CompilerIf #PMF_CHIP = 2712
       EndIf
       gSdUp = 1
     EndIf
-    FsSetRangeReader(@SdReadBlocks)
+    FsSetRangeReader(@StorSdRead)
     If storage_MountAny("SD card") = 0
       PrintN("!! the SD card is readable but none of its four partitions could be")
       PrintN("   mounted, so no file on it can be opened.")
@@ -364,7 +392,7 @@ CompilerIf #PMF_CHIP = 2712
     gFatUp = 1
     gHwFileWritable = 1
     gHwFileMounted  = 1
-    gHwFileWriter   = @SdWriteBlocks
+    gHwFileWriter   = @StorSdWrite
     PrintN("Mounted the SD card. Files will be read from and written to this.")
     ProcedureReturn 1
   EndProcedure
@@ -404,7 +432,7 @@ CompilerIf #PMF_CHIP = 2712
       PrintNl()
       ProcedureReturn 0
     EndIf
-    FsSetRangeReader(@NvmeReadBlocks)
+    FsSetRangeReader(@StorNvmeRead)
     If storage_MountAny("NVMe drive") = 0
       PrintN("!! the NVMe drive is readable but none of its partitions could be mounted.")
       Print("   The last partition tried said: ")
@@ -416,7 +444,7 @@ CompilerIf #PMF_CHIP = 2712
     gFatUp = 1
     gHwFileWritable = 1
     gHwFileMounted  = 1
-    gHwFileWriter   = @NvmeWriteBlocks
+    gHwFileWriter   = @StorNvmeWrite
     FsSetBlockFlusher(@NvmeFlush)
     PrintN("Mounted the NVMe drive. Files will be read from and written to this.")
     ProcedureReturn 1
@@ -453,7 +481,7 @@ Procedure.i StorageUp()
   MonPhaseMark(#BPH_STORAGE | 1)
   If UsbDiskUp() <> 0
     MonPhaseMark(#BPH_STORAGE | 2)
-    FsSetRangeReader(@MscReadBlocks)
+    FsSetRangeReader(@StorUsbRead)
     If storage_MountAny("USB stick") = 0
       MonPhaseMark(#BPH_STORAGE | 4)
       PrintN("!! the USB stick is readable but none of its four partitions could be")
@@ -474,7 +502,7 @@ Procedure.i StorageUp()
     ; that gets a 1.
     gHwFileWritable = 1
     gHwFileMounted  = 1
-    gHwFileWriter   = @MscWriteBlocks  ; the medium that mounted names its
+    gHwFileWriter   = @StorUsbWrite  ; the medium that mounted names its
                                        ; own writer - see hwfile.pbi
     FsSetBlockFlusher(@MscFlush)       ; SYNCHRONIZE CACHE before the dirty
                                        ; mark is cleared - see MscFlush
@@ -514,7 +542,7 @@ Procedure.i StorageUp()
     EndIf
     gSdUp = 1
   EndIf
-  FsSetRangeReader(@SdReadBlocks)
+  FsSetRangeReader(@StorSdRead)
   If storage_MountAny("SD card") = 0
     PrintN("!! the SD card is readable but none of its four partitions could be")
     PrintN("   mounted, so no file on it can be opened. This monitor reads FAT, exFAT")

@@ -152,7 +152,9 @@ Procedure MsgLogTick()
 EndProcedure
 
 Procedure MsgLogStart()
-  gMlLast = millis()
+  ; What the start said is written at the prompt's first idle round, not half a minute later: a
+  ; board that lives for less than that still leaves its start in the file.
+  gMlLast = millis() - #MLOG_EVERY_MS
   gMsgLineHook = @MsgLogLine
   gAnvilIdleHook = @MsgLogTick
 EndProcedure

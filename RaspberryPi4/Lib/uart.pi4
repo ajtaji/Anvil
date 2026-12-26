@@ -842,6 +842,12 @@ Procedure.i UartLent()
   ProcedureReturn uart_lent
 EndProcedure
 
+; Who wants to know that the console is written to (a board's guard: what prints, lives), or 0.
+Global *uart_alive = 0
+Procedure UartSetAlive(*fn)
+  *uart_alive = *fn
+EndProcedure
+
 Procedure UartWrite(c.i)
   Define f.i
   Define n.i
@@ -850,6 +856,9 @@ Procedure UartWrite(c.i)
   If UartMessageActive()<>0
     UartMessagePut(c)
     ProcedureReturn 1
+  EndIf
+  If *uart_alive <> 0
+    uart_alive()
   EndIf
   CompilerIf #PMF_CHIP = 2712
   ; The debug-connector tee (Uart10Tee). A log port, so it sees every

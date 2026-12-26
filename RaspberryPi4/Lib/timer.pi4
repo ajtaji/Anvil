@@ -378,9 +378,18 @@ EndProcedure
 ;  four-term decomposition of a 64-bit divide into 32-bit pieces; see
 ;  the header for why that is gone rather than ported.
 ; ----------------------------------------------------------------------
+; Who takes a look at the clock for a sign of life (a board's start), or 0.
+Global *timer_alive = 0
+Procedure TimerSetAlive(*fn)
+  *timer_alive = *fn
+EndProcedure
+
 Procedure.i millis()
   If timer_hz = 0
     TimerScale()
+  EndIf
+  If *timer_alive <> 0
+    timer_alive()
   EndIf
   ProcedureReturn TimerConvert(Ticks(), 1000, timer_ms_div)
 EndProcedure

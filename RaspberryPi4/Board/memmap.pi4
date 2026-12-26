@@ -1165,6 +1165,11 @@ EndProcedure
 
 ; Who wants to know of every phase as it begins (boot_alive.pi4), or 0.
 Global *monphase_watch = 0
+; And who takes every marker for a sign of life (stoprecord.pi4), or 0.
+Global *monphase_alive = 0
+Procedure MonPhaseSetAlive(*fn)
+  *monphase_alive = *fn
+EndProcedure
 
 Procedure MonPhaseSetWatch(*fn)
   *monphase_watch = *fn
@@ -1181,6 +1186,9 @@ Procedure MonPhaseMark(p.i)
   EndASM
   If *monphase_watch <> 0
     monphase_watch()
+  EndIf
+  If *monphase_alive <> 0
+    monphase_alive()
   EndIf
 EndProcedure
 

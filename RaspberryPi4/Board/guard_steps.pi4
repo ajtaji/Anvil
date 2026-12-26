@@ -10,4 +10,26 @@
 #GUARD_LAST_TEXT = 7 | #GUARD_DOG      ; the rest of a command's text, to the network console
 #GUARD_RADIO_IN  = 16 | #GUARD_DOG
 #GUARD_RADIO_OUT = 17 | #GUARD_DOG
+#GUARD_COMMAND   = 8 | #GUARD_DOG      ; carrying out a command: it has to show a sign of life now and then
+#GUARD_PAYLOAD   = 9                   ; a payload has the processor: its watchdog is the deadman, or none
+#GUARD_AT_PROMPT = 10 | #GUARD_DOG     ; at the prompt, between two rounds
+#GUARD_QUIET     = 11                  ; a silent wait that was asked for (wifi test)
 #GUARD_SECONDS   = 15
+; A step of the start: 32 and its number. The watchdog stands behind each, for as long as the step may take.
+#GUARD_BOOT       = 32
+#BOOTSTEP_CLOCK   = 1                  ; the processor's clock
+#BOOTSTEP_MAP     = 2                  ; the memory map
+#BOOTSTEP_TIMER   = 3
+#BOOTSTEP_CACHES  = 4
+#BOOTSTEP_FONT    = 5                  ; the banner and the font
+#BOOTSTEP_SCREEN  = 6                  ; the display
+#BOOTSTEP_TOUCH   = 7
+#BOOTSTEP_VULKAN  = 8                  ; the console's renderer
+#BOOTSTEP_CONFIG  = 9                  ; USB, the boot medium, the settings
+#BOOTSTEP_TIME    = 10
+#BOOTSTEP_NET     = 11
+#BOOTSTEP_MODULES = 12
+#BOOTSTEP_WAIT    = 13                 ; the boot wait and the boot file
+#BOOTSTEP_FAN     = 14
+#BOOTSTEP_REST    = 15                 ; what is left before the prompt
+#BOOTSTEP_LAST    = 15

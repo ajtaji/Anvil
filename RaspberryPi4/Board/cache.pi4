@@ -698,6 +698,8 @@ Procedure RunAt(a.i)
   ; setting stayed, so every later payload got a watchdog nobody had asked
   ; for (forum 879). Taken after every refusal above, so a jump that was
   ; refused leaves it armed for the payload it was meant for.
+  ; The guard lets go of the chip's watchdog before the deadman may take it.
+  MonGuardPayloadBegin()
   dead = gDead
   gDead = 0
   If dead > 0
@@ -730,6 +732,7 @@ Procedure RunAt(a.i)
 
   CallAddr()
   RunRecordReturn(gGoRc)
+  MonGuardPayloadEnd()
 
   ; ------------------------------------------------------------------
   ;  THE PICTURE, BEFORE ANYTHING ELSE HAPPENS.
@@ -997,6 +1000,7 @@ Procedure RunAt(a.i)
 
   If dead > 0
     SafetyWatchdogStop()
+    MonGuardAgain()                    ; the command that started it has its own again
     PrintN("The payload came back, so the deadman watchdog has been stopped. The")
     PrintN("board will not reset itself.")
   EndIf

@@ -692,7 +692,16 @@ EndProcedure
 ;      says "I decided I was dead and could not leave" is worth a great
 ;      deal more than one that just stops.
 ; ----------------------------------------------------------------------
+; Who has to know that this restart is meant (a board's stop record), or 0.
+Global *safety_leaving = 0
+Procedure SafetySetLeaving(*fn)
+  *safety_leaving = *fn
+EndProcedure
+
 Procedure.i SafetyToFirmware()
+  If *safety_leaving <> 0
+    safety_leaving()
+  EndIf
   PokeL(#SAFETY_COUNT_ADDR, 0)
   safety_escape = 1
 
