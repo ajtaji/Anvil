@@ -560,9 +560,24 @@
 ;
 ; ======================================================================
 ; AN OPEN QUESTION: EVERY EXPANDER *GET* PASSES AND EVERY EXPANDER *SET*
-; COMES BACK AS #MBX_ERR_TAG. TWO EXPLANATIONS FIT AND THEY ARE
-; OPPOSITES. DO NOT ACT ON EITHER YET.
+; COMES BACK AS #MBX_ERR_TAG. TWO EXPLANATIONS FITTED AND THEY ARE
+; OPPOSITES. SETTLED FOR SET_GPIO_STATE ON 2026-12-25: IT IS THE SECOND.
 ; ======================================================================
+; THE ANSWER, MEASURED ON THE BOARD in a start from memory, where the
+; radio was still running:
+;
+;     WL_ON as found            output, high
+;     SET_GPIO_STATE 0          #MBX_ERR_TAG, an answer of zero bytes
+;     GET_GPIO_STATE            0      - the pin went low
+;     SET_GPIO_STATE 1          #MBX_ERR_TAG, an answer of zero bytes
+;     GET_GPIO_STATE            1      - and high again
+;
+; The firmware carries the write out and leaves the tag's response bit
+; clear. SdioAssertWlOn() therefore judges every write by reading the pin
+; back, and since that day it switches a radio it finds powered off and
+; on (see there for why). SET_GPIO_CONFIG was not sent again and is not
+; settled. What follows is as it was written while the question stood.
+;
 ; THIS SECTION USED TO STATE A PLATFORM CONSTRAINT AND IT NO LONGER
 ; DOES. It said, in as many words, that this firmware lets a bare-metal
 ; program observe the expander and not command it. That conclusion was
@@ -629,11 +644,11 @@
 ; documented eight bytes while still failing the check is not.
 ;
 ; ---- AND SO NOTHING HERE DEPENDS ON THE ANSWER ----------------------
-; SdioAssertWlOn() reads first and writes only if it must, and on this
-; board it sends no write at all. That is correct under BOTH readings,
-; which is why it was safe to land while the question is open. If
-; explanation two turns out to be right, nothing in this file has to
-; change; only this section does.
+; SdioAssertWlOn() read first and wrote only if it had to, and on this
+; board it sent no write at all. That was correct under BOTH readings,
+; which is why it was safe to land while the question was open. Since
+; 2026-12-25 it writes, and what makes that safe under both readings is
+; the read back: a pin that will not go low is left as it was found.
 ;
 ; ======================================================================
 ; THE POWER RAIL - WL_ON, AND THIS FILE NOW ASSERTS IT
@@ -1649,6 +1664,11 @@ Global sdio_clkSetResp.i   = -1
 ; second call a no-op, and that matters more than it looks - see the
 ; ONCE PER RUN paragraph above SdioAssertWlOn.
 Global sdio_wlOnDone.i   = 0
+; What became of a radio that was found powered: 1 switched off and on, 2 the pin stayed high whatever
+; was written, 0 it was found off, -1 not asked. And what the pin said after it was driven low.
+Global sdio_wlOnCycled.i  = -1
+Global sdio_wlOnLowSeen.i = -1
+Global sdio_wlOnLowErr.i  = -1
 
 ; What SET_CLOCK_STATE actually DID, as opposed to what the state looked
 ; like afterwards. "The state did not change" and "the firmware refused
@@ -2347,7 +2367,10 @@ EndProcedure
 ;  So sdio_wlOnDone latches on success and the second call returns 1
 ;  without sending anything, leaving every recorded value from the first
 ;  call intact for the log. SdioForgetWlOn() clears the latch for a
-;  caller that genuinely wants the radio power-cycled again.
+;  caller that genuinely wants the radio power-cycled again: the Wi-Fi
+;  library, at the start of every bring-up from nothing (WifiRadioUp and
+;  the background re-initialisation), so that each bring-up cycles the
+;  radio once and the call SdioInit makes later in it is the no-op.
 ;
 ;  THE LADDER IS RECORDED IN sdio_wlOnStep AND EVERY RUNG HAS A SENTENCE
 ;  in SdioWlOnStepText(). That text lives in this file, not in a report,
@@ -2397,6 +2420,30 @@ EndProcedure
 ;
 ;  Returns 1 only if the readback says the pin is high.
 ; ----------------------------------------------------------------------
+Procedure.i SdioWlOnCycled()
+  ProcedureReturn sdio_wlOnCycled
+EndProcedure
+
+CompilerIf #PMF_CHIP <> 2712
+; What GET_GPIO_STATE says the radio's power line is: 0 or 1, and -1 when the firmware could not be asked.
+Procedure.i sdio_WlOnRead()
+  If MailboxBegin(#SDIO_TAG_GET_GPIO_STATE, #SDIO_MBX_TWO_WORDS, #SDIO_MBX_TWO_WORDS) = 0
+    sdio_wlOnMbxErr = MailboxError()
+    ProcedureReturn -1
+  EndIf
+  MailboxSetWord(0, #SDIO_WL_ON_GPIO)
+  If MailboxSend() = 0
+    sdio_wlOnMbxErr = MailboxError()
+    ProcedureReturn -1
+  EndIf
+  If MailboxWord(0) <> 0
+    sdio_wlOnMbxErr = MailboxError()
+    ProcedureReturn -1
+  EndIf
+  ProcedureReturn MailboxWord(1) & 1
+EndProcedure
+CompilerEndIf
+
 Procedure.i SdioAssertWlOn()
 CompilerIf #PMF_CHIP = 2712
   ; ---- BCM2712: WL_ON is gio GPIO28, driven directly. ------------------
@@ -2413,8 +2460,9 @@ CompilerIf #PMF_CHIP = 2712
   ;   6  done: the readback says output, high
   ;
   ; ALWAYS A FULL CYCLE, whatever the pin was found at. The Pi 4 branch
-  ; skips its low phase because each edge there is a firmware property
-  ; transaction that the board has refused; here an edge is one store,
+  ; does the same since 2026-12-25; until then it left a radio it found
+  ; on alone, because each edge there is a firmware property transaction
+  ; that looked refused. Here an edge is one store,
   ; and a radio that some earlier stage left powered is exactly the warm
   ; start the low phase exists to turn into a cold one ("a warm restart
   ; looks like a cold one", RP2040/Lib/cyw43.pico line 1973). Once per
@@ -2552,146 +2600,120 @@ CompilerElse
   level = MailboxWord(1)
   sdio_wlOnLevelFound = level
 
-  ; --- THE SHORT CIRCUIT, AND ON THIS BOARD IT IS THE WHOLE ANSWER -----
-  ; If the pin is ALREADY an output and ALREADY high, the radio is
-  ; already powered and there is nothing to do. Land on the success rung
-  ; with the level the read just returned and send no write at all.
+  ; --- A RADIO THAT IS FOUND POWERED IS SWITCHED OFF AND ON ONCE --------
+  ; Until 2026-12-25 a pin found high and an output was left alone ("the
+  ; short circuit", 2026-08-26): the firmware had powered the radio at
+  ; boot, the SET of a pin that was already set came back as #MBX_ERR_TAG,
+  ; and the bring-up called that a failure while it stood on its goal.
+  ; Leaving the pin alone is right after a start from the firmware, where
+  ; the radio has only just been switched on.
   ;
-  ; THE BOARD FAILED FOR WANT OF THIS, on 2026-08-26:
+  ; IT IS WRONG AFTER A START FROM MEMORY. The monitor that ran before
+  ; this one left the radio running: its firmware loaded, joined, and
+  ; awake or asleep by its own clock. Asleep it answers no command, and
+  ; SdioInit ended with "command timed out - no response" - on 2 of 11
+  ; such starts on 2026-12-25, each of which then had no link for a
+  ; minute. The pin cannot tell the two cases apart, so the radio is
+  ; switched off and on whenever it is found on: a warm start then looks
+  ; like a cold one, as on the Raspberry Pi 5 above and in
+  ; RP2040/Lib/cyw43.pico.
   ;
-  ;     WL_ON dir as found     1     already an output
-  ;     WL_ON level as found   1     already high
-  ;     WL_ON step             8     SET_GPIO_STATE HIGH did not complete
-  ;     WL_ON mailbox err      8     MBX_ERR_TAG
+  ; THE READ BACK JUDGES EVERY WRITE, not the tag's response bit. Whether
+  ; this firmware leaves that bit clear on a SET it has carried out (AN
+  ; OPEN QUESTION, in the header) does not matter here: the pin is low
+  ; when GET_GPIO_STATE says 0 and high when it says 1. SdioWlOnCycled()
+  ; says what became of it: 1 switched off and on, 2 the pin stayed high
+  ; whatever was written - then the radio is as it was found, which is
+  ; all the short circuit ever did - and 0 when it was found off.
   ;
-  ; The firmware had powered the radio at boot, we asked it to set a pin
-  ; that was already set, the set came back as #MBX_ERR_TAG, and this
-  ; procedure reported failure over a state of affairs that was exactly
-  ; what it wanted. That is the worst kind of bug in a bring-up: it
-  ; reports the goal as unreached while standing on it.
-  ;
-  ; AND THIS SHORT CIRCUIT IS RIGHT WHICHEVER WAY THE OPEN QUESTION IN
-  ; THE HEADER GOES. If the firmware really does decline expander
-  ; writes, skipping the write is the only thing that can work. If we
-  ; have instead been misreading a successful set, skipping it is still
-  ; correct, because the write was a no-op on an already-correct pin.
-  ; A fix that does not depend on an unsettled question is a fix that
-  ; can land while the question is unsettled.
-  ;
-  ; IT IS ALSO STRICTLY SAFER. On the common path there is now no write
-  ; to the expander at all, so the sequence cannot disturb a radio that
-  ; is already running, and the Bluetooth question raised further up
-  ; stops being a question.
-  If level = 1 And sdio_wlOnDirFound = #SDIO_EXP_DIR_OUT
-    sdio_wlOnLevel = level
-    sdio_wlOnStep  = 13
-    sdio_wlOnDone  = 1
-    ProcedureReturn 1
-  EndIf
-
-  ; --- ADVISORY: SET_GPIO_CONFIG, direction OUT ------------------------
-  ; struct gpio_set_config, SIX words, 24 bytes. Expander driver lines
-  ; 32-39, sent at line 122 as sizeof(set_out).
-  ;
-  ; THE STATE WORD IS THE LEVEL WE JUST READ, NOT A NEW ONE. This call
-  ; is about the DIRECTION; making it also move the pin would give a tag
-  ; the board reports as #MBX_ERR_TAG a say in whether the radio ends
-  ; up powered. Writing back the level that is already there means the call
-  ; changes nothing if it succeeds and nothing if it fails, which is
-  ; what "advisory" has to mean to be worth sending at all.
-  ;
-  ; NOT FATAL, and no rung. This tag came back as #MBX_ERR_TAG on
-  ; 2026-08-26 while both GETs on the same pin passed, and the sequence
-  ; below does not need it either way. See AN OPEN QUESTION.
-  sdio_wlOnCfgOk = 0
-  If MailboxBegin(#SDIO_TAG_SET_GPIO_CONFIG, #SDIO_MBX_SET_CFG_BYTES, #SDIO_MBX_SET_CFG_BYTES) <> 0
-    MailboxSetWord(0, #SDIO_WL_ON_GPIO)
-    MailboxSetWord(1, #SDIO_EXP_DIR_OUT)
-    MailboxSetWord(2, polarity)
-    MailboxSetWord(3, 0)            ; term_en      - n/a for an output
-    MailboxSetWord(4, 0)            ; term_pull_up - no termination
-    MailboxSetWord(5, level)        ; state - unchanged, deliberately
-    If MailboxSend() <> 0
-      If MailboxWord(0) = 0
-        sdio_wlOnCfgOk = 1
+  ; The advisory SET_GPIO_CONFIG is sent only to a pin that is not an
+  ; output yet. It came back as #MBX_ERR_TAG on 2026-08-26 while both
+  ; GETs on the same pin passed, and nothing below needs it.
+  sdio_wlOnCycled  = 0
+  sdio_wlOnLowSeen = -1
+  sdio_wlOnLowErr  = -1
+  If sdio_wlOnDirFound <> #SDIO_EXP_DIR_OUT
+    sdio_wlOnCfgOk = 0
+    If MailboxBegin(#SDIO_TAG_SET_GPIO_CONFIG, #SDIO_MBX_SET_CFG_BYTES, #SDIO_MBX_SET_CFG_BYTES) <> 0
+      MailboxSetWord(0, #SDIO_WL_ON_GPIO)
+      MailboxSetWord(1, #SDIO_EXP_DIR_OUT)
+      MailboxSetWord(2, polarity)
+      MailboxSetWord(3, 0)            ; term_en      - n/a for an output
+      MailboxSetWord(4, 0)            ; term_pull_up - no termination
+      MailboxSetWord(5, level)        ; state - unchanged, deliberately
+      If MailboxSend() <> 0
+        If MailboxWord(0) = 0
+          sdio_wlOnCfgOk = 1
+        EndIf
       EndIf
     EndIf
+    sdio_wlOnCfgErr  = MailboxError()
+    sdio_wlOnCfgResp = MailboxRespBytes()
   EndIf
-  sdio_wlOnCfgErr  = MailboxError()
-  sdio_wlOnCfgResp = MailboxRespBytes()
 
-  ; --- the low phase, ONLY if there is something to cycle --------------
-  ; See fault 2 in the block above. A pin found HIGH means a radio that
-  ; has been running, and the Pico driver's reason for the cycle applies
-  ; - ">= 10 ms guarantees the regulator has actually dropped, so a warm
-  ; restart looks like a cold one", RP2040/Lib/cyw43.pico line 1973. A
-  ; pin found LOW is already where the cycle would put it, so the cycle
-  ; is skipped and the pin is only ever driven towards ON.
+  ; --- the low phase, for a pin that is found high ----------------------
+  ; ">= 10 ms guarantees the regulator has actually dropped, so a warm
+  ; restart looks like a cold one", RP2040/Lib/cyw43.pico line 1973.
   If level = 1
     If MailboxBegin(#SDIO_TAG_SET_GPIO_STATE, #SDIO_MBX_TWO_WORDS, #SDIO_MBX_TWO_WORDS) <> 0
       MailboxSetWord(0, #SDIO_WL_ON_GPIO)
       MailboxSetWord(1, 0)
       MailboxSend()
     EndIf
+    sdio_wlOnLowErr = MailboxError()
     sdio_DelayMs(#SDIO_WL_ON_LOW_MS)
+    sdio_wlOnLowSeen = sdio_WlOnRead()
+    If sdio_wlOnLowSeen = 0
+      sdio_wlOnCycled = 1
+    Else
+      sdio_wlOnCycled = 2
+      If sdio_wlOnLowSeen = 1 And sdio_wlOnDirFound = #SDIO_EXP_DIR_OUT
+        ; It would not go low: powered, as it was found.
+        sdio_wlOnLevel = 1
+        sdio_wlOnStep  = 13
+        sdio_wlOnDone  = 1
+        ProcedureReturn 1
+      EndIf
+    EndIf
   EndIf
 
-  ; --- rungs 7..9: SET_GPIO_STATE, HIGH. The one that matters ----------
-  ; struct gpio_get_set_state again, TWO words, 8 bytes - expander
-  ; driver lines 49-52, sent at line 189 as sizeof(set). This is
-  ; rpi_exp_gpio_set()'s whole body.
-  sdio_wlOnStep = 7
-  If MailboxBegin(#SDIO_TAG_SET_GPIO_STATE, #SDIO_MBX_TWO_WORDS, #SDIO_MBX_TWO_WORDS) = 0
-    sdio_wlOnMbxErr = MailboxError()
-    ProcedureReturn 0
-  EndIf
-  MailboxSetWord(0, #SDIO_WL_ON_GPIO)
-  MailboxSetWord(1, 1)
-  sdio_wlOnStep = 8
-  If MailboxSend() = 0
-    sdio_wlOnMbxErr  = MailboxError()
+  ; --- rungs 7..13: HIGH, the startup delay, and the read back ----------
+  ; struct gpio_get_set_state, TWO words, 8 bytes - expander driver lines
+  ; 49-52. A pin that reads low after it was driven high is driven again,
+  ; three times in all: a radio this procedure has switched off is not
+  ; left off for want of a second try.
+  Define tries.i
+  tries = 0
+  Repeat
+    sdio_wlOnStep = 7
+    If MailboxBegin(#SDIO_TAG_SET_GPIO_STATE, #SDIO_MBX_TWO_WORDS, #SDIO_MBX_TWO_WORDS) = 0
+      sdio_wlOnMbxErr = MailboxError()
+      ProcedureReturn 0
+    EndIf
+    MailboxSetWord(0, #SDIO_WL_ON_GPIO)
+    MailboxSetWord(1, 1)
+    sdio_wlOnStep = 8
+    If MailboxSend() = 0
+      If MailboxError() <> #MBX_ERR_TAG
+        sdio_wlOnMbxErr  = MailboxError()
+        sdio_wlOnSetResp = MailboxRespBytes()
+        ProcedureReturn 0
+      EndIf
+    EndIf
     sdio_wlOnSetResp = MailboxRespBytes()
-    ProcedureReturn 0
-  EndIf
-  sdio_wlOnSetResp = MailboxRespBytes()
-  sdio_wlOnStep = 9
-  If MailboxWord(0) <> 0
-    sdio_wlOnMbxErr = MailboxError()
-    ProcedureReturn 0
-  EndIf
 
-  ; 150 ms, "the largest of the three numbers the datasheet gives
-  ; (3/50/150)" - RP2040/Lib/cyw43.pico line 1975, and that driver has
-  ; run. Spent here whether or not the low phase happened, because it is
-  ; the time the radio needs to come up, not the time the rail needs to
-  ; fall.
-  sdio_DelayMs(#SDIO_WL_ON_HIGH_MS)
+    ; The regulator's startup delay, before anything talks to the radio.
+    sdio_DelayMs(#SDIO_WL_ON_HIGH_MS)
 
-  ; --- rungs 10..12: GET_GPIO_STATE, the readback ----------------------
-  ; struct gpio_get_set_state, TWO words, 8 bytes, expander driver lines
-  ; 49-52 and line 167.
-  sdio_wlOnStep = 10
-  If MailboxBegin(#SDIO_TAG_GET_GPIO_STATE, #SDIO_MBX_TWO_WORDS, #SDIO_MBX_TWO_WORDS) = 0
-    sdio_wlOnMbxErr = MailboxError()
-    ProcedureReturn 0
-  EndIf
-  MailboxSetWord(0, #SDIO_WL_ON_GPIO)
-  sdio_wlOnStep = 11
-  If MailboxSend() = 0
-    sdio_wlOnMbxErr = MailboxError()
-    ProcedureReturn 0
-  EndIf
-  sdio_wlOnStep = 12
-  If MailboxWord(0) <> 0
-    sdio_wlOnMbxErr = MailboxError()
-    ProcedureReturn 0
-  EndIf
-  sdio_wlOnLevel = MailboxWord(1)
-  sdio_wlOnStep = 13
+    sdio_wlOnStep = 11
+    sdio_wlOnLevel = sdio_WlOnRead()
+    If sdio_wlOnLevel < 0
+      ProcedureReturn 0
+    EndIf
+    sdio_wlOnStep = 13
+    tries = tries + 1
+  Until sdio_wlOnLevel = 1 Or tries >= 3
 
-  ; SUCCESS IS THE READBACK, not the acceptance. A firmware that took
-  ; every write and still reports the pin low has told us something, and
-  ; it is not "yes".
   If sdio_wlOnLevel = 1
     sdio_wlOnDone = 1
     ProcedureReturn 1

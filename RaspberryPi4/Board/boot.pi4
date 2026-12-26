@@ -105,6 +105,29 @@ EndProcedure
 ;  either, and the two halves are separately callable, so a value passed
 ;  between them would be a fact about the past rather than about now.
 ; ----------------------------------------------------------------------
+; Why the Wi-Fi join of the start did not get through (WifiStopStage), -1 if it did not say; 0 if it did.
+Global gBootWifiStop.i = 0
+
+; Once, when the messages are kept: what stopped the join. On the console it has scrolled away by
+; then, and over the network nobody saw it at all - the link it would have come over is the one that failed.
+Procedure BootNetTell()
+  If gBootWifiStop = 0
+    ProcedureReturn
+  EndIf
+  UartMessageBegin()
+  Print("Wi-Fi did not join while the board started: ")
+  If gBootWifiStop > 0 And WifiStopStage() = gBootWifiStop
+    WifiStopSay()
+  ElseIf gBootWifiStop > 0
+    Print("it stopped at step ") : PrintDec(gBootWifiStop) : Print(" of the bring-up")
+  Else
+    Print("the join did not say why")
+  EndIf
+  PrintN(".")
+  PrintN("   The link is tried again in the background; this line stays as the record of the first try.")
+  UartMessageEnd()
+EndProcedure
+
 Procedure BootNetUp()
   CompilerIf #PMF_CHIP = 2712
   CompilerIf #CAP_NET = 0
@@ -259,6 +282,8 @@ Procedure BootNetUp()
     ; the ordinary recovery cadence. A failed radio bring-up is reported but
     ; is not synchronously reloaded from the prompt; that requires a separate
     ; incremental radio-initialization contract.
+    gBootWifiStop = WifiStopStage()
+    If gBootWifiStop = 0 : gBootWifiStop = -1 : EndIf
     WifiRecoveryInitialJoinFailed()
     ScreenServiceTick()
   EndIf

@@ -1,0 +1,14 @@
+#!/bin/bash
+# wifihunt.sh N AGE : N times: restart the installed build, let it get AGE s old, start the test monitor w601 from memory,
+# and print its network step and what its messages say about a join that did not get through. Stops at the first such start.
+P=python; export PYTHONIOENCODING=utf-8      # run where the helpers are: askpi.py (one command to the console), resets.py, tw.sh (starts a test monitor)
+m() { sed -E 's/\$?[0-9A-Fa-f]{2}([:-]\$?[0-9A-Fa-f]{2}){5}/xx:xx/g; s/192\.168\.[0-9]+\.[0-9]+/x.x.x.x/g; s/"[^"]*"/"..."/g'; }
+for k in $(seq 1 $1); do
+  $P -u resets.py 1 1 2>&1 | grep -q "all came back" || { echo "the installed build did not come back"; exit 1; }
+  while :; do u=$(timeout 8 $P askpi.py uptime 2>/dev/null | tr -d '\r' | grep -o "up for [0-9]*" | grep -o "[0-9]*$"); [ -n "$u" ] && [ "$u" -ge $2 ] && break; sleep 3; done
+  bash tw.sh w601 > /dev/null 2>&1; t0=$(date +%s); n=""
+  for i in $(seq 1 30); do sleep 4; n=$(timeout 10 $P askpi.py "last start" 2>/dev/null | tr -d '\r' | grep "the network" | head -1 | grep -o "[0-9]* ms" | grep -o "^[0-9]*"); [ -n "$n" ] && break; done
+  echo "try $k at $(date +%T): installed build was up $u s; test monitor answered after $(($(date +%s)-t0)) s; network step ${n:-?} ms"
+  if [ -n "$n" ] && [ "$n" -lt 1000 ]; then timeout 15 $P askpi.py "messages" 2>/dev/null | tr -d '\r' | m | grep -A3 "did not join" | cut -c1-200; exit 0; fi
+done
+echo "no start gave up its join in $1 tries"

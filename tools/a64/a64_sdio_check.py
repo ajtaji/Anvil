@@ -2249,7 +2249,19 @@ class Firmware:
         # is correct under both explanations.  If the second one wins,
         # the fix belongs in mailbox.pi4 and these two lines go away
         # without sdio.pi4 changing.
+        #
+        # SETTLED FOR SET_GPIO_STATE ON 2026-12-25, ON THE BOARD: the
+        # write is CARRIED OUT.  WL_ON was found high, driven low, and
+        # GET_GPIO_STATE then said 0; driven high, and it said 1.  The
+        # tag's response bit was clear both times and its answer was
+        # zero bytes long.  So the model below changes the pin for a
+        # SET_GPIO_STATE and still answers it with the bit clear.
+        # SET_GPIO_CONFIG was not measured again and stays as it was.
         self.declined = {"SET_GPIO_CONFIG", "SET_GPIO_STATE"}
+        self.carried_out = {"SET_GPIO_STATE"}
+        # SD commands issued while WL_ON was low.  There must be none.
+        self.wl_on_low_since = None
+        self.commands_while_off = 0
         self.declined_seen: list[str] = []
         # Whether the FIRST GET_GPIO_STATE of the run found the pin
         # already high.  The low half of a power cycle is only legal
@@ -2327,6 +2339,12 @@ class Firmware:
             return [0, lvl]
         if name == "SET_GPIO_STATE":
             g = values[0]
+            if g == self.k["RPI_EXP_GPIO_BASE"] + 1:
+                if values[1] == 0:
+                    self.wl_on_low_since = self.commands_so_far()
+                elif self.wl_on_low_since is not None:
+                    self.commands_while_off += self.commands_so_far() - self.wl_on_low_since
+                    self.wl_on_low_since = None
             self.gpio_level[g] = values[1]
             self.gpio_set.append((g, self.gpio_dir.get(g, 0), values[1]))
             return [0, values[1]]
@@ -2404,6 +2422,8 @@ class Board:
             if name == "SET_GPIO_CONFIG" or name == "SET_GPIO_STATE":
                 if values and values[0] == self.k["RPI_EXP_GPIO_BASE"] + 1:
                     self.fw.wl_on_writes += 1
+            if name in self.fw.carried_out:
+                self.fw.answer(name, values)
             st(arm + 4, 0x80000000, 4)
             st(arm + 16, 0, 4)
             self.reply = msg
@@ -3132,19 +3152,35 @@ def probe_gate(k: dict, verbose: bool, compiler: str, work: pathlib.Path) -> int
        "WL_ON is not high at the end of the run; the radio was powered "
        "down and left that way")
 
-    # THE SHORT CIRCUIT MUST ACTUALLY SHORT-CIRCUIT.  When the pin is
-    # found already an output and already high there is nothing to do,
-    # and the library must send NO write to it at all.  This is the
-    # regression that cost the third bench run: the sequence asked the
-    # firmware to set a pin that was already set, the firmware declined
-    # the tag, and the library reported failure while standing on the
-    # goal.
-    if fw.wl_on_found_high and fw.gpio_dir.get(wl, 0) == 1:
-        ck(fw.wl_on_writes == 0,
-           "WL_ON was found already high and already an output, and the "
-           "library wrote to it %d time(s) anyway.  On this firmware "
-           "those writes are refused and the refusal was being reported "
-           "as a failure to power the radio." % fw.wl_on_writes)
+    # A RADIO THAT IS FOUND POWERED IS SWITCHED OFF AND ON, ONCE.  Until
+    # 2026-12-25 the rule here was the opposite: found high and an
+    # output, the library had to send no write at all ("the short
+    # circuit").  That left a radio which the monitor before this one
+    # had been running exactly as it was - asleep, as often as not, and
+    # then SdioInit's first command got no answer (2 of 11 starts from
+    # memory on the board that day).  The pin cannot tell a radio the
+    # firmware has just switched on from one that has been running, so
+    # it is cycled whenever it is found on: one LOW, then HIGH, and no
+    # SD command in between.
+    if fw.wl_on_found_high:
+        states = [st for (g, d, st) in fw.gpio_set if g == wl]
+        ck(states[:2] == [0, 1],
+           "WL_ON was found high and the library did not switch it off "
+           "and on (the writes it sent: %s).  A radio left running by "
+           "the monitor before this one answers no command while it "
+           "sleeps." % states)
+        ck(states.count(0) == 1,
+           "WL_ON was driven low %d times in one bring-up; the cycle is "
+           "once" % states.count(0))
+    ck(fw.commands_while_off == 0 and fw.wl_on_low_since is None,
+       "SD commands were issued while WL_ON was low, or it was left "
+       "low: a radio that is switched off answers nothing")
+
+    # THE TAG'S RESPONSE BIT DOES NOT JUDGE THE WRITE.  This firmware
+    # carries a SET_GPIO_STATE out and leaves that bit clear; the
+    # library has to read the pin back, and must not call the clear bit
+    # a failure to power the radio.  The checks above on the level at
+    # the end of the run and on the probe's own verdict hold it to that.
 
     # If a write IS attempted - on a board where the pin is not already
     # right - the direction in a SET_GPIO_CONFIG still has to be

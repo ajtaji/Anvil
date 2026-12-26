@@ -1342,6 +1342,30 @@ wifi link [on|off]    the keepalive and auto-reconnect
 Four networks can be stored, in slots 1 to 4, and **the number is the
 order they are tried in** - slot 1 first.
 
+The board joins a stored network while it starts. When that join does not
+get through, the reason is not lost with the lines that scroll off the
+screen: it is kept as a message, and so in `MSGLOG.TXT` on the stick, and
+the link is tried again in the background about a minute later.
+
+@FRAG
+pmf> messages
+  #1  at 4 s
+      Wi-Fi did not join while the board started: the radio's bus did not come up: sdio: command timed out - no response.
+         The link is tried again in the background; this line stays as the record of the first try.
+@ENDFRAG
+
+That message is from a Raspberry Pi 4 on 2026-12-25, and it named a fault
+that is mended since. A monitor that is started from memory - a test
+monitor, or `boot mem` with a monitor's image - finds the radio as the
+monitor before it left it: still running, and awake or asleep by its own
+clock. Asleep it answers no command, and two such starts in eleven lost
+their link for a minute. The radio is now switched off and on at the
+beginning of every bring-up, so a start from memory finds it as a start
+from the firmware does. The firmware had seemed to refuse that switch
+since August: it carries the write out and only leaves its answer
+unmarked, so the monitor now reads the line back instead of trusting the
+answer.
+
 `dhcp` takes no arguments. What you will see on success:
 
 @FRAG

@@ -80,14 +80,15 @@ def probe_source(source: str | None = None) -> str:
     globals_ = source_range(source, "Global gWifiRecPhase", "Global Dim wifi_recPmk")
     globals_ += "\n" + source_range(source, "Global gWifiRinitPhase", "Global gWifiRinitFwCalls")
     globals_ += "\n" + "\n".join(line for line in source.splitlines() if line.startswith("Global gWifiRxReady"))
+    globals_ += "\n" + "\n".join(line for line in source.splitlines() if line.startswith("Global gWifiStop"))
     names = (
-        "wifi_RadioGenerationPreflight", "WifiRadioUp",
+        "wifi_RadioGenerationPreflight", "wifi_Stop", "WifiRadioUp",
         "WifiRadioInitCancel", "WifiRecoveryCancel", "wifi_RecordLinkDown",
         "WifiRadioInitActive", "WifiRadioInitPhase",
         "WifiRadioInitAttempts", "WifiRadioInitFirmwareCalls",
         "WifiRadioInitLastFailPhase", "WifiRadioInitLastFailRc",
         "WifiRadioInitArm", "wifi_RadioInitStillOwned", "wifi_RadioInitFail",
-        "WifiRadioInitTick", "WifiRecoveryInitialJoinFailed",
+        "WifiRadioInitTick", "wifi_RetryDelayAfterFail", "WifiRecoveryInitialJoinFailed",
         "WifiRecoveryStart", "WifiRecoveryReconcile", "WifiConfigChanged",
         "WifiHealSet", "WifiLinkSet",
         "WifiRxReadyArm", "WifiRxReadyDisable", "WifiRxReadyActive",

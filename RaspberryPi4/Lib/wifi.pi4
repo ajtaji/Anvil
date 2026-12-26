@@ -273,6 +273,59 @@ Procedure.i wifi_RadioGenerationPreflight()
   ProcedureReturn 1
 EndProcedure
 
+; WHERE THE LAST BRING-UP OR JOIN STOPPED, for whoever has to say it where nobody reads the console: the
+; start of a board keeps it as a message (boot.pi4). 0 when nothing stopped it. The numbers are the
+; order of the steps in WifiRadioUp, and 20 onwards those of WifiJoinKnown.
+Global gWifiStop.i = 0
+Procedure.i wifi_Stop(stage.i)
+  gWifiStop = stage
+  ProcedureReturn 0
+EndProcedure
+Procedure.i WifiStopStage()
+  ProcedureReturn gWifiStop
+EndProcedure
+; One sentence for it, without its full stop.
+Procedure WifiStopSay()
+  Define s.i
+  s = gWifiStop
+  If s = 0
+    Print("nothing stopped it")
+  ElseIf s = 1
+    Print("the radio's receive line of an earlier bring-up was not given back")
+  ElseIf s = 2
+    Print("the radio's firmware files could not be read from the boot medium")
+  ElseIf s = 3
+    Print("the VideoCore mailbox would not initialise")
+  ElseIf s = 4
+    Print("the firmware would not report the radio's clock")
+  ElseIf s = 5
+    Print("the radio's power line would not assert: ") : UartWriteStr(SdioWlOnStepText())
+  ElseIf s = 6
+    Print("the radio's bus did not come up: ") : UartWriteStr(SdioErrorText())
+    If SdioWlOnCycled() = 2
+      Print(" (its power line stayed on when it was switched off, so the radio was as the monitor before this one left it)")
+    EndIf
+  ElseIf s = 7
+    Print("the radio's first function would not come ready")
+  ElseIf s >= 8 And s <= 13
+    Print("the radio would not take its firmware (step ") : PrintDec(s) : Print("): ") : UartWriteStr(Cyw43ErrorText())
+  ElseIf s = 14
+    Print("the radio's firmware did not start: its second function never came ready")
+  ElseIf s = 15
+    Print("the radio's firmware refused its regulatory data or its event mask")
+  ElseIf s = 20
+    Print("the radio would not take the security settings")
+  ElseIf s = 21 Or s = 22
+    Print("the selected network could not be joined")
+  ElseIf s = 23
+    Print("the scan for the stored networks would not start")
+  ElseIf s = 24
+    Print("no stored network on the air could be joined")
+  Else
+    Print("step ") : PrintDec(s)
+  EndIf
+EndProcedure
+
 Procedure.i WifiRadioUp()
   Define r.i
   Define hz.i
@@ -280,16 +333,17 @@ Procedure.i WifiRadioUp()
   If gWifiUp <> 0
     ProcedureReturn 1
   EndIf
+  gWifiStop = 0
 
   r = wifi_RadioGenerationPreflight()
   If r <> 1
     PrintN("!! Wi-Fi radio initialization cannot replace the current SDIO generation")
     PrintN("   because its optional receive-readiness snapshot was not restored.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(1)
   EndIf
 
   If WifiLoadBlobs() = 0
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(2)
   EndIf
 
   ; -- the bus --
@@ -300,7 +354,7 @@ CompilerElse
   If MailboxInit() = 0
     PrintN("!! the VideoCore mailbox would not initialise, so the radio's clock")
     PrintN("   cannot be asked for. Nothing was brought up.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(3)
   EndIf
 CompilerEndIf
   hz = WifiClockHz()
@@ -309,24 +363,27 @@ CompilerEndIf
     PrintN("   framebuffer is the known cause of this - type screen off and try")
     PrintN("   again. This monitor will not guess a base clock and neither will")
     PrintN("   sdio.pi4.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(4)
   EndIf
   SdioSetBaseClockKhz(hz / 1000)
 
+  ; A bring-up from nothing begins with the radio's power line: whatever ran on the radio before
+  ; this - the monitor before this one, or an earlier bring-up of this one - is switched off with it.
+  SdioForgetWlOn()
   If SdioAssertWlOn() = 0
     PrintN("!! WL_ON would not assert - the radio's own power line. Nothing was")
     PrintN("   brought up.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(5)
   EndIf
   If SdioInit() = 0
     Print("!! ")
     UartWriteStr(SdioErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(6)
   EndIf
   If SdioEnableFunction(1) = 0
     PrintN("!! SDIO function 1 would not come ready.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(7)
   EndIf
 
   ; -- the chip and the firmware --
@@ -336,14 +393,14 @@ CompilerEndIf
     Print("!! ")
     UartWriteStr(Cyw43ErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(8)
   EndIf
   Cyw43SetBlockMode(1)
   If Cyw43PrepareDownload() = 0
     Print("!! ")
     UartWriteStr(Cyw43ErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(9)
   EndIf
   ; Head-and-tail read-back verify, not the full 609 KB byte compare -
   ; the reset vector and the tail are checked, the middle is caught
@@ -356,7 +413,7 @@ CompilerEndIf
     Print("!! ")
     UartWriteStr(Cyw43ErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(10)
   EndIf
   Print("  firmware uploaded to the radio in ")
   PrintDec(millis() - upMs)
@@ -366,24 +423,24 @@ CompilerEndIf
     Print("!! ")
     UartWriteStr(Cyw43ErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(11)
   EndIf
   If Cyw43Start() = 0
     Print("!! ")
     UartWriteStr(Cyw43ErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(12)
   EndIf
   If Cyw43HtClock() = 0
     Print("!! ")
     UartWriteStr(Cyw43ErrorText())
     PrintNl()
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(13)
   EndIf
   Cyw43AnnounceHost()
   If SdioEnableFunction(2) = 0
     PrintN("!! SDIO function 2 never came ready - the firmware did not boot.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(14)
   EndIf
 
   ; -- the transport, with the join event mask so milestone 2 can join --
@@ -391,7 +448,7 @@ CompilerEndIf
   If r <> 0
     PrintN("!! Cyw43WifiUp refused - the CLM blob or the event mask. The radio")
     PrintN("   is powered but not configured.")
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(15)
   EndIf
 
   ; --------------------------------------------------------------
@@ -1350,18 +1407,18 @@ Procedure.i WifiJoinKnown(selectedSlot.i = 0)
     ProcedureReturn 0
   EndIf
   If wifi_SecuritySetup() = 0
-    ProcedureReturn 0
+    ProcedureReturn wifi_Stop(20)
   EndIf
   If selectedSlot <> 0
     ssid = SettingsWifiSlotSsid(selectedSlot)
-    If ssid = 0 : ProcedureReturn 0 : EndIf
+    If ssid = 0 : ProcedureReturn wifi_Stop(21) : EndIf
     ssidLen = StrLenZ(ssid)
     PrintN("Joining the selected Wi-Fi network...")
     ; Join this SSID directly. A one-time selection can reuse a cached key
     ; but does not write settings when it has to derive a new key.
     If wifi_JoinSelected(selectedSlot, ssid, ssidLen) = 0
       PrintN("The selected network could not be joined.")
-      ProcedureReturn 0
+      ProcedureReturn wifi_Stop(22)
     EndIf
     slot = selectedSlot
   Else
@@ -1370,7 +1427,7 @@ Procedure.i WifiJoinKnown(selectedSlot.i = 0)
     If AnvilWifiJoinKnownScan(@wifi_FindStoredCandidate, @wifi_JoinCandidate, @wifi_Progress, @slot, @ssid, @ssidLen, wifi_PreferredSlot()) < 0
       PrintN("!! the scan would not start, so there is no way to tell which stored")
       PrintN("   network is in range. Not joining.")
-      ProcedureReturn 0
+      ProcedureReturn wifi_Stop(23)
     EndIf
   EndIf
   If slot <> 0
@@ -1384,7 +1441,7 @@ Procedure.i WifiJoinKnown(selectedSlot.i = 0)
   EndIf
   wifi_PersistPmkIfDirty()
   PrintN("No stored network could be joined - none on the air keyed cleanly.")
-  ProcedureReturn 0
+  ProcedureReturn wifi_Stop(24)
 EndProcedure
 
 ; ======================================================================
@@ -2986,6 +3043,7 @@ CompilerEndIf
       gWifiRinitPhase = #WIFI_RINIT_WLON
 
     Case #WIFI_RINIT_WLON
+      SdioForgetWlOn()                 ; as in WifiRadioUp: this bring-up begins with the power line too
       r = SdioAssertWlOn()
       If wifi_RadioInitStillOwned(generation) = 0
         ProcedureReturn

@@ -6,6 +6,7 @@ EnableExplicit
 
 #HW_LINK_WIFI = 2
 #CYW43_EVMASK_JOIN = 2
+#CYW43_PM_FAST = 2                     ; as RaspberryPi4/Lib/cyw43.pi4 has it; the stand-in only passes it on
 #CYW43_PM_OFF = 0
 #WPA2_PASS_MAX = 63
 
@@ -51,6 +52,10 @@ Global Dim wifi_pmk.a[32]
 Global Dim wifi_snonce.a[32]
 Global gWifiHealLast.i
 
+Global gWifiUpGeneration.i
+Global gWifiAuthFails.i
+Global gWifiConnFails.i
+Global gWifiHealDelay.i
 ; @@PRODUCTION_GLOBALS@@
 
 Procedure.i millis()
@@ -150,6 +155,9 @@ Procedure.i MailboxClockRate(id.i)
   ProcedureReturn gate_clockHz
 EndProcedure
 Procedure SdioSetBaseClockKhz(khz.i) : GateOp(4, 1) : EndProcedure
+; A bring-up begins with the radio's power line: the latch of the one before it is dropped first.
+Global gate_wlOnForgotten.i
+Procedure SdioForgetWlOn() : gate_wlOnForgotten = gate_wlOnForgotten + 1 : EndProcedure
 Procedure.i SdioAssertWlOn() : ProcedureReturn GateOp(5, 1) : EndProcedure
 Procedure.i SdioInit() : ProcedureReturn GateOp(6, 1) : EndProcedure
 Procedure.i SdioEnableFunction(fn.i)
@@ -180,6 +188,8 @@ Procedure.i Cyw43AnnounceHost() : ProcedureReturn GateOp(18, 1) : EndProcedure
 Procedure.i Cyw43WifiUp(a.i, n.i, mask.i, ms.i) : ProcedureReturn GateOp(20, 0) : EndProcedure
 Procedure.i Cyw43SetRoamOff(on.i, ms.i) : ProcedureReturn GateOp(21, 0) : EndProcedure
 Procedure.i Cyw43SetPowerMode(mode.i, ms.i) : ProcedureReturn GateOp(22, 0) : EndProcedure
+; The radio's settings as Raspberry Pi OS has them (2026-10-15). How many were refused: none here.
+Procedure.i Cyw43ConfigLikeRaspbian(ms.i) : ProcedureReturn 0 : EndProcedure
 
 ; @@PRODUCTION_PROCEDURES@@
 

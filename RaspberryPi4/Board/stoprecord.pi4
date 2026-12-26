@@ -628,7 +628,7 @@ Procedure stoprec_SayWhat(what.i)
   If (what & 255) >= #GUARD_BOOT And (what & 255) <= #GUARD_BOOT + #BOOTSTEP_LAST
     Print("starting ") : stoprec_StepName((what & 255) - #GUARD_BOOT)
     If (what & #STOPREC_WHAT_LATE) <> 0
-      Print(", which took longer than the ") : PrintDec(stoprec_Budget((what & 255) - #GUARD_BOOT)) : Print(" seconds a start gives it")
+      Print(", which may take ") : PrintDec(stoprec_Budget((what & 255) - #GUARD_BOOT)) : Print(" seconds")
     EndIf
     ProcedureReturn
   EndIf
@@ -662,7 +662,10 @@ Procedure.i StopRecordSay(full.i)
   If PeekI(#STOPREC_BASE) <> #STOPREC_MAGIC Or PeekI(#STOPREC_BASE + #STOPREC_KIND) = 0
     ProcedureReturn 0
   EndIf
-  If PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_HANG
+  If PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_HANG And (PeekI(#STOPREC_BASE + #STOPREC_WHAT) & #STOPREC_WHAT_LATE) <> 0
+    PrintN("!! The monitor stopped: a step of its start did not end in the time a start gives it,")
+    Print("   and the watchdog restarted the board. It was ")
+  ElseIf PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_HANG
     PrintN("!! The monitor stopped: what it was doing did not end, and the watchdog")
     Print("   restarted the board after ") : PrintDec(#GUARD_SECONDS) : Print(" seconds without a sign of life. It was ")
   Else
