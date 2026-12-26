@@ -140,9 +140,25 @@ EndProcedure
 ; gMonHitWhich is the region INDEX, added 2026-09-08 with the enumeration
 ; below, so a caller that wants the region's name can ask the board for it
 ; (HwMonRegionSay) instead of guessing from the addresses.
+; A set for each core where the monitor works on two.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim gMonHitLos.i[#ANVIL_CORES]
+Macro gMonHitLo
+gMonHitLos[AnvilCore()]
+EndMacro
+Global Dim gMonHitHis.i[#ANVIL_CORES]
+Macro gMonHitHi
+gMonHitHis[AnvilCore()]
+EndMacro
+Global Dim gMonHitWhichs.i[#ANVIL_CORES]
+Macro gMonHitWhich
+gMonHitWhichs[AnvilCore()]
+EndMacro
+CompilerElse
 Global gMonHitLo.i
 Global gMonHitHi.i
 Global gMonHitWhich.i
+CompilerEndIf
 
 Procedure.i HitsMonitor(lo.i, hi.i)
   ; Strictly redundant for the loaders - no payload window overlaps a

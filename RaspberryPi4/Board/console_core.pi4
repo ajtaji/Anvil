@@ -1,0 +1,1156 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  console_core.pi4 - THE CONSOLE STAYS ALIVE WHILE A PROGRAM RUNS.
+;
+;  Until 2026-12-26 a program on core 0 took the prompt with it: the network was
+;  served when the program asked for it, every host was answered BUSY, and nobody
+;  could type a command, take a picture or end the program from outside. The
+;  board has four cores. From the moment a program turns the monitor's caches on
+;  (service slot 187; the UI kit does it when it opens), the monitor's network and
+;  its network console live on core 3, until the program returns or turns the
+;  caches off.
+;
+;  THERE IS NO LOCK AROUND THE MONITOR. Every part of it has ONE OWNER, the core
+;  that calls into it, and a core that wants something of the other one asks:
+;
+;    CORE 3 OWNS   the radio, the links and the network stack; DHCP, DNS, NTP; the
+;                  sockets, the program's too; the HTTP server; the network console,
+;                  its line and the parser; the message log; the wall clock; the
+;                  settings table; the random numbers and SHA-256
+;    CORE 0 OWNS   the screen, the graphics driver, the fonts and the DMA engine;
+;                  touch, mouse and keyboard; USB, the boot medium and the files;
+;                  the serial port and the screen mirror; the firmware's mailbox;
+;                  GPIO, I2C, SPI, UART; the watchdog; the other cores
+;    EACH CORE HAS its own frame, stack and FPCR; SvcErrDetail's sentence, the
+;                  settings' error word and the message bracket's depth
+;
+;  THREE WAYS ACROSS, each with one writer an index:
+;    THE REQUEST   a service call of the program's that core 3 owns: the slot and its
+;                  arguments go over, core 3 runs the same procedure, and the answer
+;                  and its sentence come back. The program waits (monAsk, monServe). What
+;                  the program's pointers name is copied by the program's core, into and out of
+;                  buffers of the monitor's: core 3 follows no pointer of a program
+;    THE KNOCK     something of core 0's that the console wants: a copy of the screen.
+;                  Core 0 does it at its next service call (monKnock, monDoor)
+;    THE TEXT      what core 0 prints for the network or for the message log, a ring
+;                  (uart.pi4, UartCrossPut)
+;
+;  WHAT HAS NOT BEEN MADE FIT FOR TWO CORES IS NOT DONE ON TWO. A command that needs
+;  a part core 0 owns is refused by name (the table below). The radio's incidents,
+;  a new key and the radio's cold start wait for the boot medium
+;  (Anvil/Core/storage_owner.pbi). TLS, and a satellite receiver on the network, work
+;  on one core only, so the first of these brings the network back to core 0 for as
+;  long as the program runs, and the console closes with it (monHome).
+;
+;  A PROGRAM THAT NEVER TURNS THE CACHES ON is alone with the board as before, and
+;  the console answers BUSY: two cores see the same memory only while both have the
+;  MMU and the caches on, over the same tables. A program that builds tables of its
+;  own is such a program too.
+;
+;  OPEN OR CLOSED. `console while-running off` puts all of it out of the way, for a
+;  board that is installed somewhere. It is a setting, console.running.
+;
+;  Include after command_loop.pbi and exception_support.pi4, before the board's
+;  HwCommandDispatch. MonConsoleInstall is called once, before the boot wait may
+;  enter a program.
+; ======================================================================
+#MON_CONSOLE_CORE    = 3
+#MON_CONSOLE_PAUSE_US = 4000           ; between two rounds with nothing to do
+; HOW LONG ONE ROUND OF CORE 3 CAN BE. What makes one long is the radio's recovery against a
+; radio that has stopped answering (RaspberryPi4/Lib/wifi.pi4): each of its commands gives up after
+; 2 seconds, and one step of it is done in one round. Leaving a network is the longest step:
+; the disassociation, then the clearing of every key the radio holds, six places at most, whether or
+; not the one before was answered: 7 commands, 14 seconds. The start of a join gives up at its first
+; failure but for two of its eight, so 6. Every other step is one command or two, a look at a
+; link that works is under one second. Of the console's commands a picture as text is the longest,
+; some seconds of sending; pr waits for datagrams and serves requests meanwhile (MonConsoleWait).
+#MON_ROUND_SECONDS   = 14
+#MON_ASK_SECONDS     = 15              ; the longest a request waits to be taken: a round, and a second
+; And to be answered once it is taken: 32 KiB for a connection is 23 segments, and the link gives
+; up on one after 200 ms at most.
+#MON_ANSWER_SECONDS  = 5
+#MON_KNOCK_MS        = 3000            ; the longest the console waits for the program
+
+Global gMonHome.i                      ; the network has come home for the rest of this program
+Global gMonEvents.i                    ; core 0's event stream, for the pause
+Global gMonRounds.i, gMonCommands.i, gMonRefused.i, gMonAsked.i
+
+; ----------------------------------------------------------------------
+;  OPEN OR CLOSED
+; ----------------------------------------------------------------------
+Procedure.i MonConsoleKey()
+  ProcedureReturn "console.running"
+EndProcedure
+; Is `*v` the word?
+Procedure.i monIs(*v, *word)
+  Define i.i
+  i = 0
+  While PeekA(*word + i) <> 0
+    If PeekA(*v + i) <> PeekA(*word + i) : ProcedureReturn 0 : EndIf
+    i = i + 1
+  Wend
+  ProcedureReturn Bool(PeekA(*v + i) = 0)
+EndProcedure
+; Open unless the setting says otherwise. A value that is neither on nor off keeps it
+; closed: somebody has tried to close it, and `console` says what stands there.
+Procedure.i MonConsoleOpen()
+  Define v.i
+  CompilerIf #CAP_PARALLEL <> 1 Or #ANVIL_PAYLOAD_NET <> 1
+  ProcedureReturn 0
+  CompilerEndIf
+  v = SettingsGet(MonConsoleKey())
+  If v = 0 : ProcedureReturn 1 : EndIf
+  ProcedureReturn monIs(v, "on")
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE KNOCK. Core 3 writes what it wants and the number of the request, core 0 the
+;  answer and the number it has answered. gsrKnock is the one word core 0 looks at on
+;  its way through a service call (graphics_service.pbi), so that a call without a
+;  knock costs a load and a compare.
+;
+;  THE PICTURE'S PLACE HAS ONE USER AT A TIME. Core 0 copies frames there and core 3
+;  reads them, for as long as a host takes to fetch one. gMonReading is set by core 0
+;  when it hands the place over and cleared by core 3 when it has done, and while it
+;  is set core 0 copies nothing there (ScrShotNow).
+; ----------------------------------------------------------------------
+#MON_KNOCK_COPY = 1                    ; copy the newest finished frame, and hand it over
+#MON_KNOCK_HOLD = 2                    ; hand over the picture that is there
+Global Dim gMonKnock.i[32]             ; [0] number, [1] what; [16] answered, [17] 1 if it was done
+
+; On core 0, between two requests of the program's.
+Procedure monDoor()
+  Define n.i, ok.i
+  If gsrKnock = 0 Or UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
+  ; Taken down first: a knock that comes after this load is there at the next call.
+  AnvilStore(@gsrKnock, 0)
+  n = AnvilLoad(@gMonKnock[0])
+  If n = gMonKnock[16] : ProcedureReturn : EndIf
+  ok = 1
+  If gMonKnock[1] = #MON_KNOCK_COPY
+    gMonReading = 0
+    ok = ScrShotNow(#MON_SHOT_WHO_PAYLOAD, 0)
+  EndIf
+  gMonReading = ok
+  gMonKnock[17] = ok
+  AnvilStore(@gMonKnock[16], n)
+EndProcedure
+
+; A KNOCK THAT NOBODY WAITED FOR IS STILL ANSWERED, at the program's next service call, and the
+; place is handed over to a console that has gone on. gMonLeft is its number: core 3 gives the
+; place back once the answer is there. What is still open when core 3 comes home, core 0 clears
+; (monKnockForget).
+Global gMonLeft.i
+Procedure monKnockLeft()
+  If gMonLeft = 0 Or AnvilLoad(@gMonKnock[16]) < gMonLeft : ProcedureReturn : EndIf
+  gMonLeft = 0
+  AnvilStore(@gMonReading, 0)
+EndProcedure
+Procedure monKnockForget()
+  gsrKnock = 0
+  gMonReading = 0
+  gMonKnock[0] = 0 : gMonKnock[16] = 0
+  gMonLeft = 0
+EndProcedure
+
+; On core 3: 1 done, 0 core 0 could not, -1 it made no service call in time, or the
+; console has to end. The program's own requests are answered meanwhile, or two cores
+; would wait for each other.
+Procedure.i monKnock(what.i)
+  Define n.i, t0.i
+  monKnockLeft()
+  n = gMonKnock[0] + 1
+  gMonKnock[1] = what
+  AnvilStore(@gMonKnock[0], n)
+  AnvilStore(@gsrKnock, 1)
+  t0 = millis()
+  While AnvilLoad(@gMonKnock[16]) <> n
+    monServe()
+    If AnvilLoad(@gMonEnd) <> 0 Or (millis() - t0) > #MON_KNOCK_MS
+      gMonLeft = n
+      ProcedureReturn -1
+    EndIf
+  Wend
+  ProcedureReturn gMonKnock[17]
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE REQUEST. One at a time, because only core 0 asks and it waits.
+;
+;  THE STATE IS THE CLAIM. Core 0 writes the slot and the arguments and then ASKED. Core 3
+;  takes the request by turning ASKED into TAKEN, and core 0 that has waited too long takes it
+;  back by turning ASKED into WITHDRAWN: one of the two succeeds (AnvilSwapIf). A request taken back
+;  has not been looked at and never will be, so the next one may follow. One that was taken and
+;  is not answered is never asked over: core 3 may still be writing its answer, into the buffers
+;  below, and nothing uses those again until core 3 has come home.
+; ----------------------------------------------------------------------
+#MON_ASKED     = 1
+#MON_TAKEN     = 2
+#MON_ANSWERED  = 3
+#MON_WITHDRAWN = 4
+Global Dim gMonAsk.i[32]               ; [0] state, [1] slot, [2..5] arguments; [16] answer, [17] sentence
+Global gMonAskOk.i                     ; core 0's own: the last request was answered
+
+; WHAT GOES OVER BY ADDRESS. Core 0 copies what the program gave into these before it asks, and
+; what came back out of them once it has the answer. So a pointer that is wrong stops the
+; program's core, inside the program's call, and an answer that comes too late writes here.
+#MON_BOUNCE_BYTES = 32768
+#MON_TEXT_BYTES = 304                  ; more than a DNS name, a setting's name and its value may have
+Global Dim gMonData.i[#MON_BOUNCE_BYTES / 8 + 2]
+Global Dim gMonText.i[#MON_TEXT_BYTES / 8 + 2]
+Global Dim gMonValue.i[#MON_TEXT_BYTES / 8 + 2]
+Global Dim gMonRecord.i[64]
+Global Dim gMonShaRun.i[16]
+Global Dim gMonShaKept.i[16]
+
+Procedure.i monAsk1(slot.i, a.i, b.i, c.i, d.i)
+  Define t0.i, seconds.i
+  gMonAskOk = 0
+  If uart_consoleDead <> 0 Or AnvilLoad(@gMonEnd) <> 0
+    gSvcDetail = "the core that has the monitor's network has stopped, so nothing of it can be reached until the board restarts"
+    ProcedureReturn #SVC_EIO
+  EndIf
+  gMonAsk[1] = slot
+  gMonAsk[2] = a : gMonAsk[3] = b : gMonAsk[4] = c : gMonAsk[5] = d
+  AnvilStore(@gMonAsk[0], #MON_ASKED)
+  AnvilWakeCores()
+  t0 = Ticks()
+  seconds = #MON_ASK_SECONDS
+  While AnvilLoad(@gMonAsk[0]) <> #MON_ANSWERED
+    monDoor()                          ; it may be waiting for this core
+    SafetyWatchdogPet()                ; the wait is the monitor's and has its own end
+    If uart_consoleDead <> 0
+      gSvcDetail = "the core that has the monitor's network has stopped, so nothing of it can be reached until the board restarts"
+      ProcedureReturn #SVC_EIO
+    EndIf
+    If Ticks() - t0 > TickHz() * seconds
+      If AnvilSwapIf(@gMonAsk[0], #MON_ASKED, #MON_WITHDRAWN) <> 0
+        gSvcDetail = "the core that has the monitor's network was busy for too long, so the request was taken back and nothing was done; ask again"
+        ProcedureReturn #SVC_ETIMEOUT
+      EndIf
+      If seconds > #MON_ASK_SECONDS And AnvilLoad(@gMonAsk[0]) = #MON_TAKEN
+        uart_consoleDead = #UART_CONSOLE_SILENT
+        gSvcDetail = "the core that has the monitor's network took the request and did not answer it, so nothing of it can be reached until the board restarts"
+        ProcedureReturn #SVC_ETIMEOUT
+      EndIf
+      seconds = #MON_ASK_SECONDS + #MON_ANSWER_SECONDS
+    EndIf
+  Wend
+  gMonAskOk = 1
+  gSvcDetail = gMonAsk[17]
+  ProcedureReturn gMonAsk[16]
+EndProcedure
+
+; A buffer of the monitor's in the place of a pointer, and 0 for 0: the procedure that is
+; asked refuses that, with its own sentence.
+Procedure.i monInstead(p.i, buffer.i)
+  If p = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn buffer
+EndProcedure
+; A text of the program's. One that is too long arrives cut, and longer than any slot takes.
+Procedure.i monTextIn(buffer.i, p.i)
+  Define i.i, c.i
+  If p = 0 : ProcedureReturn 0 : EndIf
+  For i = 0 To #MON_TEXT_BYTES - 2
+    c = PeekA(p + i) & $FF
+    PokeA(buffer + i, c)
+    If c = 0 : ProcedureReturn buffer : EndIf
+  Next
+  PokeA(buffer + #MON_TEXT_BYTES - 1, 0)
+  ProcedureReturn buffer
+EndProcedure
+Procedure.i monPart(n.i)
+  If n > #MON_BOUNCE_BYTES : ProcedureReturn #MON_BOUNCE_BYTES : EndIf
+  ProcedureReturn n
+EndProcedure
+
+; The slots with bytes in them. Many bytes go over in pieces; each piece is a request.
+Procedure.i monAskSend(h.i, p.i, n.i)
+  Define at.i, part.i, r.i
+  If p = 0 Or n <= 0 : ProcedureReturn monAsk1(77, h, monInstead(p, @gMonData[0]), n, 0) : EndIf
+  Repeat
+    part = monPart(n - at)
+    NetMove(@gMonData[0], p + at, part)
+    r = monAsk1(77, h, @gMonData[0], part, 0)
+    If r < 0
+      If at = 0 : ProcedureReturn r : EndIf
+      gSvcDetail = 0                   ; what went before it did go; the next call hears why
+      ProcedureReturn at
+    EndIf
+    at = at + r
+    If r < part Or at >= n : ProcedureReturn at : EndIf
+  ForEver
+EndProcedure
+Procedure.i monAskRecv(h.i, p.i, n.i)
+  Define at.i, part.i, r.i
+  If p = 0 Or n <= 0 : ProcedureReturn monAsk1(78, h, monInstead(p, @gMonData[0]), n, 0) : EndIf
+  Repeat
+    part = monPart(n - at)
+    r = monAsk1(78, h, @gMonData[0], part, 0)
+    If r < 0
+      If at = 0 : ProcedureReturn r : EndIf
+      gSvcDetail = 0
+      ProcedureReturn at
+    EndIf
+    NetMove(p + at, @gMonData[0], r)
+    at = at + r
+    If r < part Or at >= n : ProcedureReturn at : EndIf
+  ForEver
+EndProcedure
+#MON_SHA_BEGIN  = 0
+#MON_SHA_UPDATE = 1
+#MON_SHA_END    = 2
+Procedure.i monAskSha(p.i, n.i, out.i)
+  Define at.i, part.i, r.i
+  If p = 0 Or out = 0 Or n < 0
+    gSvcDetail = "a zero input or output pointer, or a negative length"
+    ProcedureReturn #SVC_EARG
+  EndIf
+  r = monAsk1(168, #MON_SHA_BEGIN, 0, 0, 0)
+  While gMonAskOk <> 0 And at < n
+    part = monPart(n - at)
+    NetMove(@gMonData[0], p + at, part)
+    r = monAsk1(168, #MON_SHA_UPDATE, part, 0, 0)
+    at = at + part
+  Wend
+  If gMonAskOk <> 0 : r = monAsk1(168, #MON_SHA_END, 0, 0, 0) : EndIf
+  If gMonAskOk <> 0 : NetMove(out, @gMonRecord[0], 32) : EndIf
+  ProcedureReturn r
+EndProcedure
+; On core 3. The engine has one state, and between two pieces the network may hash something of
+; its own, so the program's message has a state of its own that is put in for a piece.
+Procedure.i monSha(what.i, n.i)
+  Sha256Snapshot(@gMonShaKept[0])
+  If what = #MON_SHA_BEGIN : Sha256Begin() : Else : Sha256Restore(@gMonShaRun[0]) : EndIf
+  If what = #MON_SHA_UPDATE : Sha256Update(@gMonData[0], n) : EndIf
+  If what = #MON_SHA_END : Sha256End(@gMonRecord[0]) : EndIf
+  Sha256Snapshot(@gMonShaRun[0])
+  Sha256Restore(@gMonShaKept[0])
+  ProcedureReturn #SVC_OK
+EndProcedure
+
+; The datagram slots refuse a place that is not the program's to give; asked here, where the place
+; is known, and what is refused goes over as 0, which gets the slot's own refusal.
+Procedure.i monAskSendTo(h.i, peer.i, p.i, n.i)
+  Define who.i, what.i
+  If udp_ClientSpan(peer, SizeOf(UdpEndpoint)) <> 0
+    who = @gMonRecord[0]
+    NetMove(who, peer, SizeOf(UdpEndpoint))
+  EndIf
+  If n > 0 And n <= #UDP_SERVICE_BYTES
+    If udp_ClientSpan(p, n) <> 0
+      what = @gMonData[0]
+      NetMove(what, p, n)
+    EndIf
+  EndIf
+  ProcedureReturn monAsk1(201, h, who, what, n)
+EndProcedure
+Procedure.i monAskReceive(h.i, info.i, p.i, n.i)
+  Define r.i, who.i
+  If udp_ClientSpan(info, SizeOf(UdpDatagramInfo)) <> 0 : who = @gMonRecord[0] : EndIf
+  If n > 0 And n <= #UDP_SERVICE_BYTES
+    If udp_ClientSpan(p, n) = 0 : who = 0 : EndIf
+    If udp_Overlap(info, SizeOf(UdpDatagramInfo), p, n) <> 0 : who = 0 : EndIf
+  EndIf
+  r = monAsk1(202, h, who, @gMonData[0], n)
+  If gMonAskOk <> 0 And r >= 0
+    NetMove(info, @gMonRecord[0], SizeOf(UdpDatagramInfo))
+    NetMove(p, @gMonData[0], r)
+  EndIf
+  ProcedureReturn r
+EndProcedure
+; A record that only comes back.
+Procedure.i monAskRecord(slot.i, h.i, p.i, bytes.i)
+  Define r.i, where.i
+  If udp_ClientSpan(p, bytes) <> 0 : where = @gMonRecord[0] : EndIf
+  r = monAsk1(slot, h, where, 0, 0)
+  If gMonAskOk <> 0 And r = 0 : NetMove(p, @gMonRecord[0], bytes) : EndIf
+  ProcedureReturn r
+EndProcedure
+
+; On core 0 (abi.pbi, SvcAsk).
+Procedure.i monAsk(slot.i, a.i, b.i, c.i, d.i)
+  Define r.i
+  Select slot
+    Case 17
+      r = monAsk1(17, monInstead(a, @gMonRecord[0]), 0, 0, 0)
+      If a <> 0
+        If gMonAskOk <> 0 : NetMove(a, @gMonRecord[0], 28) : Else : NetZero(a, 28) : EndIf
+      EndIf
+      ProcedureReturn r
+    Case 64
+      PokeA(@gMonData[0], 1)           ; 0 is the answer for no such setting, which writes nothing, and for an empty one
+      r = monAsk1(64, monTextIn(@gMonText[0], a), monInstead(b, @gMonData[0]), monPart(c), 0)
+      If gMonAskOk <> 0 And r >= 0
+        If r > 0 Or PeekA(@gMonData[0]) = 0 : NetMove(b, @gMonData[0], r + 1) : EndIf
+      EndIf
+      ProcedureReturn r
+    Case 65 : ProcedureReturn monAsk1(65, monTextIn(@gMonText[0], a), monTextIn(@gMonValue[0], b), 0, 0)
+    Case 67 : ProcedureReturn monAsk1(67, monTextIn(@gMonText[0], a), 0, 0, 0)
+    Case 168 : ProcedureReturn monAskSha(a, b, c)
+    Case 175
+      r = monAsk1(175, monInstead(a, @gMonData[0]), b, 0, 0)
+      If gMonAskOk <> 0 And r > 0 : NetMove(a, @gMonData[0], r) : EndIf
+      ProcedureReturn r
+  EndSelect
+  CompilerIf #ANVIL_PAYLOAD_NET = 1
+  Select slot
+    Case 75 : ProcedureReturn monAsk1(75, monTextIn(@gMonText[0], a), 0, 0, 0)
+    Case 77 : ProcedureReturn monAskSend(a, b, c)
+    Case 78 : ProcedureReturn monAskRecv(a, b, c)
+    Case 88
+      If a <> 0 : NetMove(@gMonRecord[0], a, 16) : EndIf
+      ProcedureReturn monAsk1(88, monInstead(a, @gMonRecord[0]), b, 0, 0)
+    Case 89
+      r = monAsk1(89, monTextIn(@gMonText[0], a), monInstead(b, @gMonRecord[0]), 0, 0)
+      If gMonAskOk <> 0 And r > 0 : NetMove(b, @gMonRecord[0], 16) : EndIf
+      ProcedureReturn r
+    Case 201 : ProcedureReturn monAskSendTo(a, b, c, d)
+    Case 202 : ProcedureReturn monAskReceive(a, b, c, d)
+    Case 203 : ProcedureReturn monAskRecord(203, a, b, SizeOf(UdpDatagramInfo))
+    Case 204 : ProcedureReturn monAskRecord(204, a, b, SizeOf(UdpSocketStatus))
+  EndSelect
+  CompilerEndIf
+  ; The rest has no address in it.
+  r = monAsk1(slot, a, b, c, d)
+  ; An address, and whether the table took an entry, have 0 for no.
+  If gMonAskOk = 0 And (slot = 74 Or slot = #SVC_ASK_FAILS_ZERO) : r = 0 : EndIf
+  ProcedureReturn r
+EndProcedure
+
+; On core 3: the same procedures the table names. There SvcAway is 0, so each does its work. The
+; addresses are the monitor's own, monAsk's.
+Procedure.i monAnswer(slot.i, a.i, b.i, c.i, d.i)
+  Select slot
+    Case #SVC_ASK_FAILS_ZERO    : ProcedureReturn svcFailsZero()
+    Case #SVC_ASK_SETTINGS_TEXT : ProcedureReturn SettingsSaveMake()
+    Case 17 : ProcedureReturn SvcUtc(a)
+    Case 18 : ProcedureReturn SvcClockProvenance()
+    Case 19 : ProcedureReturn SvcClockUncertaintyMs()
+    Case 20 : ProcedureReturn SvcUtcLastSyncTicks()
+    Case 64 : ProcedureReturn SvcSettingGet(a, b, c)
+    Case 65 : ProcedureReturn SvcSettingSet(a, b)
+    Case 67 : ProcedureReturn SvcSettingDel(a)
+    Case 168 : ProcedureReturn monSha(a, b)
+    Case 175 : ProcedureReturn svcRandomFill(a, b)
+    Case 176 : ProcedureReturn SvcRandomReady()
+  EndSelect
+  CompilerIf #ANVIL_PAYLOAD_NET = 1
+  Select slot
+    ; Without the round of the network that SvcNetUp begins with. This core runs one every few
+    ; milliseconds, and here it may be in the middle of a picture, whose acknowledgements the
+    ; network's pump would take for typing.
+    Case 72 : ProcedureReturn PayNetUpState()
+    Case 73 : ProcedureReturn SvcNetLink()
+    Case 74 : ProcedureReturn SvcNetAddr()
+    Case 75 : ProcedureReturn SvcDnsResolve(a)
+    Case 76 : ProcedureReturn SvcTcpOpen(a, b)
+    Case 77 : ProcedureReturn SvcTcpSend(a, b, c)
+    Case 78 : ProcedureReturn SvcTcpRecv(a, b, c)
+    Case 79 : ProcedureReturn SvcTcpClose(a)
+    Case 86 : ProcedureReturn SvcTcpState(a)
+    Case 88 : ProcedureReturn SvcTcpOpen6(a, b)
+    Case 89 : ProcedureReturn SvcDnsResolve6(a, b)
+    Case 200 : ProcedureReturn SvcUdpOpen(a, b, c)
+    Case 201 : ProcedureReturn SvcUdpSendTo(a, b, c, d)
+    Case 202 : ProcedureReturn SvcUdpReceive(a, b, c, d)
+    Case 203 : ProcedureReturn SvcUdpPeek(a, b)
+    Case 204 : ProcedureReturn SvcUdpStatus(a, b)
+    Case 205 : ProcedureReturn SvcUdpClose(a)
+    Case 207 : ProcedureReturn SvcUdpDiscard(a)
+  EndSelect
+  CompilerEndIf
+  gSvcDetail = "the monitor's network core was asked for a slot it does not know, which is a defect worth reporting"
+  ProcedureReturn #SVC_ENOSYS
+EndProcedure
+
+; Is a request waiting? The program that asks stands still until it has its answer, so
+; every pause looks at this.
+Procedure.i monAskedFor()
+  ProcedureReturn Bool(AnvilLoad(@gMonAsk[0]) = #MON_ASKED)
+EndProcedure
+Procedure monServe()
+  If gMonServing <> 0 Or monAskedFor() = 0 : ProcedureReturn : EndIf
+  If AnvilSwapIf(@gMonAsk[0], #MON_ASKED, #MON_TAKEN) = 0 : ProcedureReturn : EndIf   ; taken back
+  gMonServedSlot = gMonAsk[1]
+  gMonServing = 1
+  gMonAsked = gMonAsked + 1
+  gSvcDetail = 0
+  UartMessageBegin()                   ; what the network says of it is a message
+  gMonAsk[16] = monAnswer(gMonAsk[1], gMonAsk[2], gMonAsk[3], gMonAsk[4], gMonAsk[5])
+  gMonAsk[17] = gSvcDetail
+  UartMessageEnd()
+  AnvilStore(@gMonAsk[0], #MON_ANSWERED)
+  gMonServing = 0
+EndProcedure
+
+; WHEN IT IS ANSWERED: between two rounds, in the pause, and while a command waits for a
+; datagram, which is what sending a picture does most of the time. Not from inside a print
+; or a look for the break key: the network's own code prints and looks too, and would come
+; back to itself. So a request waits for the command that is running, and that is what
+; keeps the long ones off the list below.
+; In a wait for a datagram; 1 when the console has to end.
+Procedure.i MonConsoleWait()
+  If UartOnConsoleCore() = 0 : ProcedureReturn 0 : EndIf
+  If UartMessageDepth() = 0 : monServe() : EndIf
+  ProcedureReturn AnvilLoad(@gMonEnd)
+EndProcedure
+
+; Is this core the owner of what SvcAway is asked for?
+Procedure.i monOwns()
+  ProcedureReturn UartOnConsoleCore()
+EndProcedure
+
+; THE COMMAND THAT STARTED THE PROGRAM IS NOT OVER. Its line, the place the parser was
+; at and the host it came from are put aside and put back at the end.
+Global Dim gMonLine.b[#LINE_MAX + 8]
+Global gMonLineLen.i, gMonLineTrunc.i, gMonLineCtrlC.i, gMonLinePos.i, gMonLineWordAt.i, gMonLineWordLen.i
+Global gMonLineWidth.i, gMonLineOk.i, gMonLineOver.i, gMonLineAbort.i, gMonLineTimed.i, gMonLineTime.i
+Global gMonLineCaret.i, gMonLineDone.i, gMonLineCR.i
+
+Procedure monAside()
+  Define i.i
+  For i = 0 To #LINE_MAX + 7 : gMonLine[i] = gLine[i] : Next
+  gMonLineLen = gLineLen : gMonLineTrunc = gLineTrunc : gMonLineCtrlC = gLineCtrlC
+  gMonLinePos = gPos : gMonLineWordAt = gWordAt : gMonLineWordLen = gWordLen
+  gMonLineWidth = gMemWidth : gMonLineOk = gParseOk : gMonLineOver = gParseOver
+  gMonLineAbort = gAbort : gMonLineTimed = gTimeArmed : gMonLineTime = gTimeAt
+  gMonLineCaret = gTeCaret : gMonLineDone = gTeDone : gMonLineCR = gLastCR
+  NetConsoleOwnerAside()
+  TextEditBegin()
+EndProcedure
+Procedure monBack()
+  Define i.i
+  NetConsoleOwnerBack()
+  For i = 0 To #LINE_MAX + 7 : gLine[i] = gMonLine[i] : Next
+  gLineLen = gMonLineLen : gLineTrunc = gMonLineTrunc : gLineCtrlC = gMonLineCtrlC
+  gPos = gMonLinePos : gWordAt = gMonLineWordAt : gWordLen = gMonLineWordLen
+  gMemWidth = gMonLineWidth : gParseOk = gMonLineOk : gParseOver = gMonLineOver
+  gAbort = gMonLineAbort : gTimeArmed = gMonLineTimed : gTimeAt = gMonLineTime
+  gTeCaret = gMonLineCaret : gTeDone = gMonLineDone : gLastCR = gMonLineCR
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE COMMANDS. One row for each: its names, the words that may follow it, and what
+;  is done with it. What runs reads what core 3 owns, or single words that core 0
+;  writes. A command that is in no row is refused as well: a new one runs beside a
+;  program when somebody has looked at what it touches.
+;
+;  The second column: 0, anything may follow; otherwise the one word that may, and
+;  nothing behind it. The bare command is allowed in both.
+; ----------------------------------------------------------------------
+#MCC_RUN     = 1                       ; the prompt's own handler
+#MCC_PR      = 2                       ; the picture, acknowledged (tools/pmfshot_wifi.py)
+#MCC_P       = 3                       ; the picture as text
+#MCC_KEPT    = 4                       ; the handler reads the kept picture
+#MCC_SHOT    = 5                       ; shot: now, or one of the two before
+#MCC_MEMORY  = 6                       ; memory, but not a device's registers
+#MCC_ENTER   = 10                      ; and from here on refused, each with its reason
+#MCC_WRITE   = 11
+#MCC_MEDIUM  = 12
+#MCC_DEVICE  = 13
+#MCC_LONG    = 14
+#MCC_CHANGE  = 15
+#MCC_ROWS    = 48
+Global Dim gMonWords.i[#MCC_ROWS]
+Global Dim gMonSubs.i[#MCC_ROWS]
+Global Dim gMonClass.i[#MCC_ROWS]
+Global gMonRows.i
+
+Procedure monRow(*words, *subs, class.i)
+  If gMonRows >= #MCC_ROWS : ProcedureReturn : EndIf
+  gMonWords[gMonRows] = *words
+  gMonSubs[gMonRows] = *subs
+  gMonClass[gMonRows] = class
+  gMonRows = gMonRows + 1
+EndProcedure
+
+Procedure monTable()
+  gMonRows = 0
+  monRow("help commands h ?", 0, #MCC_RUN)
+  monRow("version ver", 0, #MCC_RUN)
+  monRow("uptime up", 0, #MCC_RUN)
+  monRow("echo", 0, #MCC_RUN)
+  monRow("console", 0, #MCC_RUN)
+  monRow("stop", 0, #MCC_RUN)
+  monRow("reset reboot r", 0, #MCC_RUN)
+  monRow("messages", 0, #MCC_RUN)
+  monRow("map", 0, #MCC_RUN)
+  monRow("last", "run stop start", #MCC_RUN)
+  monRow("trail", 0, #MCC_RUN)
+  monRow("vkstat", 0, #MCC_RUN)
+  monRow("memory dump md m", 0, #MCC_MEMORY)
+  monRow("net", "show stats counters", #MCC_RUN)
+  monRow("wifi", "show status ip addr bus transport link health eapol", #MCC_RUN)
+  monRow("tcp", "status", #MCC_RUN)
+  monRow("settings", "show", #MCC_RUN)
+  monRow("time", "show status", #MCC_RUN)
+  monRow("deadman d", "", #MCC_RUN)
+  monRow("cache", "status", #MCC_RUN)
+  monRow("coretest", "status", #MCC_RUN)
+  monRow("shot", "now status header arm disarm off", #MCC_SHOT)
+  monRow("sr", 0, #MCC_KEPT)
+  monRow("pr", 0, #MCC_PR)
+  monRow("screenshot p", 0, #MCC_P)
+
+  monRow("run go g boot booti bootm autoboot a programs receive b wb srecord loads l get", 0, #MCC_ENTER)
+  monRow("write poke w fill mw copy cp mm nm mtest force base", 0, #MCC_WRITE)
+  monRow("mount load fatload f save mkdir rmdir rm del rename mv fatls ls dir cat put mmc usb mod font", 0, #MCC_MEDIUM)
+  monRow("info board i baud clock c screen s dsi touch mouse bt gnss i2c spi gpio fan mmio el3test", 0, #MCC_DEVICE)
+  monRow("ping dns dhcp http https tls crypto crc32 checksum sha1sum sha256sum compare cmp readback sleep", 0, #MCC_LONG)
+  monRow("setenv saveenv env printenv setexpr", 0, #MCC_CHANGE)
+EndProcedure
+
+; Is the word of `n` letters at `at` in the line one of those in *list? They are
+; parted by blanks and written small.
+Procedure.i monInList(*list, at.i, n.i)
+  Define i.i, k.i, c.i, same.i
+  i = 0
+  Repeat
+    While PeekA(*list + i) = 32 : i = i + 1 : Wend
+    If PeekA(*list + i) = 0 : ProcedureReturn 0 : EndIf
+    k = 0 : same = 1
+    While PeekA(*list + i + k) <> 0 And PeekA(*list + i + k) <> 32
+      If k < n
+        c = gLine[at + k] & $FF
+        If c >= 65 And c <= 90 : c = c + 32 : EndIf
+        If c <> PeekA(*list + i + k) : same = 0 : EndIf
+      EndIf
+      k = k + 1
+    Wend
+    If same <> 0 And k = n : ProcedureReturn 1 : EndIf
+    i = i + k
+  ForEver
+EndProcedure
+
+Procedure monSayWord()
+  Define k.i
+  k = 0
+  While k < gWordLen And k < 24
+    UartWrite(gLine[gWordAt + k] & $FF)
+    k = k + 1
+  Wend
+EndProcedure
+
+; The row of the command in the line, or -1.
+Procedure.i monFindRow()
+  Define i.i
+  For i = 0 To gMonRows - 1
+    If monInList(gMonWords[i], gWordAt, gWordLen) <> 0 : ProcedureReturn i : EndIf
+  Next
+  ProcedureReturn -1
+EndProcedure
+
+; Do the words behind the command allow it?
+Procedure.i monSubAllowed(row.i)
+  Define at.i, n.i
+  If gMonSubs[row] = 0 : ProcedureReturn 1 : EndIf
+  at = gPos
+  While gLine[at] = 32 : at = at + 1 : Wend
+  If gLine[at] = 0 : ProcedureReturn 1 : EndIf
+  n = 0
+  While gLine[at + n] <> 0 And gLine[at + n] <> 32 : n = n + 1 : Wend
+  If monInList(gMonSubs[row], at, n) = 0 : ProcedureReturn 0 : EndIf
+  at = at + n
+  While gLine[at] = 32 : at = at + 1 : Wend
+  ProcedureReturn Bool(gLine[at] = 0)
+EndProcedure
+
+Procedure monSayNothingDone()
+  PrintN("   Nothing was done. stop asks the program to end; console lists what runs beside it.")
+EndProcedure
+
+Procedure monRefuse(class.i)
+  gMonRefused = gMonRefused + 1
+  Print("!! ") : monSayWord()
+  Select class
+    Case #MCC_ENTER
+      PrintN(" is refused while a program runs: it would start or load another one over it.")
+    Case #MCC_WRITE
+      PrintN(" is refused while a program runs: it writes into memory the program may be using.")
+    Case #MCC_MEDIUM
+      PrintN(" is refused while a program runs: the boot medium, USB and the fonts are the program's.")
+    Case #MCC_DEVICE
+      PrintN(" is refused while a program runs: the device it asks is the program's.")
+    Case #MCC_LONG
+      PrintN(" is refused while a program runs: the program's network would wait until it is done.")
+    Case #MCC_CHANGE
+      PrintN(" is refused while a program runs: it changes settings, or shows them with their secrets.")
+    Default
+      PrintN(" is not a command that runs beside a program.")
+  EndSelect
+  monSayNothingDone()
+EndProcedure
+
+Procedure monRefuseSub(row.i)
+  Define *s
+  gMonRefused = gMonRefused + 1
+  *s = gMonSubs[row]
+  Print("!! ") : monSayWord() : Print(" with those words is refused while a program runs. What runs is ")
+  monSayWord() : Print(" alone")
+  If PeekA(*s) <> 0
+    Print(", or with one of: ") : UartWriteStr(*s)
+  EndIf
+  PrintN(".")
+  monSayNothingDone()
+EndProcedure
+
+; THE PICTURE OF A PROGRAM'S SCREEN. The screen is core 0's, so core 0 copies it, at the
+; program's next service call: the newest frame the program has finished, in one piece,
+; through the graphics service's own settling (ScrCaptureSnapshot). What is sent is that
+; copy. 1 when the picture's place is this core's to read; monPictureDone gives it back.
+Procedure.i monPicture(what.i)
+  Define r.i
+  If gScreen = 0
+    PrintN("!! there is no screen to photograph, so nothing was sent.")
+    ProcedureReturn 0
+  EndIf
+  r = monKnock(what)
+  If r = 0
+    PrintN("!! the program's screen could not be copied, so nothing was sent.")
+    ProcedureReturn 0
+  EndIf
+  If r < 0
+    PrintN("!! the program has made no service call for 3 seconds. Its screen belongs to its")
+    PrintN("   core, which copies it between two calls, so there is no picture. Try again.")
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure monPictureDone()
+  AnvilStore(@gMonReading, 0)
+EndProcedure
+
+Procedure monSendPicture(reliable.i)
+  If monPicture(#MON_KNOCK_COPY) = 0 : ProcedureReturn : EndIf
+  If reliable <> 0
+    AnvilScreenshotReliable(ScrShotPixels(), ScrShotField(#MON_SHOT_OFF_W), ScrShotField(#MON_SHOT_OFF_H), ScrShotField(#MON_SHOT_OFF_PITCH), ScrShotField(#MON_SHOT_OFF_ROT), ScrShotField(#MON_SHOT_OFF_PANELW), ScrShotField(#MON_SHOT_OFF_PANELH))
+  Else
+    AnvilScreenshotStream(ScrShotPixels(), ScrShotField(#MON_SHOT_OFF_W), ScrShotField(#MON_SHOT_OFF_H), ScrShotField(#MON_SHOT_OFF_PITCH), ScrShotField(#MON_SHOT_OFF_ROT), ScrShotField(#MON_SHOT_OFF_PANELW), ScrShotField(#MON_SHOT_OFF_PANELH), ScrShotField(#MON_SHOT_OFF_BPP))
+  EndIf
+  monPictureDone()
+EndProcedure
+
+; The prompt's handler, with the kept picture held still for it.
+Procedure monKept(c.i)
+  If monPicture(#MON_KNOCK_HOLD) = 0 : ProcedureReturn : EndIf
+  HwCommandDispatch(c)
+  monPictureDone()
+EndProcedure
+
+Procedure monShot(c.i)
+  Define at.i, n.i
+  at = gPos
+  While gLine[at] = 32 : at = at + 1 : Wend
+  n = 0
+  While gLine[at + n] <> 0 And gLine[at + n] <> 32 : n = n + 1 : Wend
+  If n = 0
+    monKept(c)
+  ElseIf monInList("now", at, n) <> 0
+    If monPicture(#MON_KNOCK_COPY) <> 0
+      Print("Kept the program's newest frame; it is picture number ")
+      PrintDec(ScrShotField(#MON_SHOT_OFF_SEQ)) : PrintN(".")
+      monPictureDone()
+    EndIf
+  Else
+    HwCommandDispatch(c)
+  EndIf
+EndProcedure
+
+; `memory` reads the program's memory as it likes, but a device's registers are the program's:
+; a look at one may take a byte out of a queue or clear what it says. The range is worked out as
+; the command does it; what it would refuse itself is left to it.
+Procedure.i monOverlaps(lo.i, hi.i, from.i, last.i)
+  ProcedureReturn Bool(lo <= last And hi >= from)
+EndProcedure
+Procedure monMemory(c.i)
+  Define at.i, lo.i, n.i, ok.i, over.i
+  at = gPos
+  lo = ParseHex()
+  ok = gParseOk
+  n = ParseHex()
+  If gParseOk = 0 : n = 64 : EndIf
+  If n > 4096 : n = 4096 : EndIf
+  gPos = at
+  If ok <> 0 And n > 0
+    lo = lo + gBase
+    over = monOverlaps(lo, lo + n - 1, #MMU_PERIPH_BASE, $FFFFFFFF)
+    If over = 0 : over = monOverlaps(lo, lo + n - 1, #PI_PCIE_WINDOW_LO, #PI_PCIE_WINDOW_HI) : EndIf
+    If over <> 0
+      monRefuse(#MCC_DEVICE)
+      ProcedureReturn
+    EndIf
+  EndIf
+  If HwCommandDispatch(c) = 0 : AnvilCommandUnknown() : EndIf
+EndProcedure
+
+; A finished line, as the prompt does it: AnvilCommandStep, with the table before the
+; dispatcher.
+Procedure monCommand()
+  Define c.i, row.i
+  PrintNl()
+  If gLineTrunc <> 0
+    PrintN("!! that line was too long; what runs is only the part that was echoed.")
+  EndIf
+  NetConsoleCommandBegin()
+  c = AnvilCommandPrepare()
+  If c <> 0
+    gMonCommands = gMonCommands + 1
+    row = monFindRow()
+    If row < 0
+      monRefuse(0)
+    ElseIf gMonClass[row] >= #MCC_ENTER
+      monRefuse(gMonClass[row])
+    ElseIf monSubAllowed(row) = 0
+      monRefuseSub(row)
+    Else
+      Select gMonClass[row]
+        Case #MCC_PR   : monSendPicture(1)
+        Case #MCC_P    : monSendPicture(0)
+        Case #MCC_KEPT : monKept(c)
+        Case #MCC_SHOT : monShot(c)
+        Case #MCC_MEMORY : monMemory(c)
+        Default
+          If HwCommandDispatch(c) = 0 : AnvilCommandUnknown() : EndIf
+      EndSelect
+    EndIf
+  EndIf
+  TimeReport()
+  Print("pmf> ")
+  NetConsoleFlush()
+  NetConsoleCommandDone()
+  TextEditBegin()
+EndProcedure
+
+; A byte from the network, as InputFeedByte understands it. Not by way of the input
+; queue: that is the program's while it has the input service.
+Procedure monByte(c.i)
+  If c = 10 And gLastCR <> 0
+    gLastCR = 0
+    ProcedureReturn
+  EndIf
+  gLastCR = Bool(c = 13)
+  If c = 13 Or c = 10
+    TextEditKey(#AIK_ENTER)
+  ElseIf c = 8 Or c = 127
+    TextEditKey(#AIK_BACKSPACE)
+  ElseIf c = 3
+    TextEditKey(#AIK_CANCEL_COMMAND)
+  ElseIf c >= 32 And c < 127
+    TextEditInsert(c)
+  EndIf
+EndProcedure
+
+; What core 0 has printed for the network or the log (uart.pi4).
+Procedure monText()
+  Define v.i
+  v = UartCrossGet()
+  While v >= 0
+    If (v & #UART_CROSS_MESSAGE) <> 0
+      UartMessagePut(v & $FF)
+    ElseIf UartAuxOn() <> 0
+      uart_AuxPut(v & $FF)
+    EndIf
+    v = UartCrossGet()
+  Wend
+EndProcedure
+
+; One round: what the prompt does for the network, then whatever has been typed.
+Procedure monRound()
+  Define c.i
+  gMonRounds = gMonRounds + 1
+  monText()
+  monKnockLeft()
+  CompilerIf #ANVIL_PAYLOAD_NET = 1
+  PayNetService(0)
+  CompilerEndIf
+  monServe()
+  c = NetConsoleGetc()
+  While c >= 0 And AnvilLoad(@gMonEnd) = 0
+    monByte(c)
+    If TextEditDone() <> 0 : monCommand() : EndIf
+    c = NetConsoleGetc()
+  Wend
+  NetConsoleFlush()
+EndProcedure
+
+; The core sleeps between looks at the clock where the prompt may; the timer's event
+; stream wakes it, and so does whoever asks for something (AnvilWakeCores).
+Procedure monPause()
+  Define ends.i, sleeps.i
+  ends = Ticks() + TickHz() / 1000000 * #MON_CONSOLE_PAUSE_US
+  sleeps = HwPromptIdleReady()
+  While AnvilLoad(@gMonEnd) = 0 And monAskedFor() = 0 And Ticks() < ends
+    If sleeps <> 0 : HwPromptIdleWait() : EndIf
+  Wend
+EndProcedure
+
+Procedure.i monVectors()
+  ASM
+    mrs x0, vbar_el3
+  EndASM
+EndProcedure
+Procedure monSetVectors(base.i)
+  ASM
+    msr vbar_el3, x0
+    isb
+  EndASM
+EndProcedure
+
+; THE SERVICE ON CORE 3 (core_service.pi4). With the monitor's exception vectors, so that a
+; fault here is written down (exception_support.pi4) and the program goes on without a
+; network, instead of a core that is silently gone.
+Procedure.i MonConsoleCore(*unused)
+  Define vectors.i, events.i
+  vectors = monVectors()
+  If gExceptionReady <> 0 : monSetVectors(ExceptionVbar()) : EndIf
+  events = AnvilSchedulerReadControl()
+  If HwPromptIdleReady() <> 0 : AnvilSchedulerWriteControl(gMonEvents) : EndIf
+  monAside()
+  While AnvilLoad(@gMonEnd) = 0
+    monRound()
+    monPause()
+    monServe()
+  Wend
+  monText()
+  monBack()
+  AnvilSchedulerWriteControl(events)
+  If gExceptionReady <> 0 : monSetVectors(vectors) : EndIf
+  ; Who owns what is not this core's to change: core 0 may have given up waiting and must not
+  ; find the network its own while this one is still on its way out. The worker's store-release
+  ; behind this procedure's return is what core 0 waits for, and then it says so (MonConsoleJoined).
+  ProcedureReturn 0
+EndProcedure
+
+; The address core 3 begins at. The compiler refuses procedures that call each other in
+; a loop, and takes a call through a pointer it knows nothing of, the module loader's
+; for one, for a call of every procedure whose address is taken. MonConsoleCore is called
+; through no pointer of the monitor's: only the worker on core 3 enters it, once, on a
+; stack of its own. So its address is given to the worker from here and not taken with @.
+; Whether it could come back to itself is the table's matter: every command that enters a
+; program or a module is refused beside one (#MCC_ENTER, #MCC_MEDIUM).
+ProcedureNaked MonConsoleEnter()
+  ASM
+    b    monconsolecore
+  EndASM
+EndProcedure
+
+; On core 0, from whoever quiesces the services. It asks and does not wait.
+Procedure MonConsoleEnd(core.i, seconds.i)
+  AnvilStore(@gMonEnd, 1)
+  AnvilWakeCores()
+EndProcedure
+
+; The deepest the console's stack has been in any program since the start. It is looked at while the
+; console runs and when it has come home; the core's next service fills the stack again.
+Global gMonStackUsed.i
+Procedure monStackLook()
+  Define n.i
+  n = CoreServiceStackUsed(#MON_CONSOLE_CORE)
+  If n > gMonStackUsed : gMonStackUsed = n : EndIf
+EndProcedure
+
+; On core 0, from the join (core_service.pi4), with the core's return just seen: everything is this
+; core's again, and nothing the console had asked for is left for the next program.
+Procedure MonConsoleJoined(core.i)
+  If uart_consoleCore = 0 Or core <> uart_consoleCore : ProcedureReturn : EndIf
+  monKnockForget()
+  monStackLook()
+  uart_consoleCore = 0
+  gSvcOwner = 0
+EndProcedure
+
+; On core 0 (abi.pbi, SvcHome): the network comes back for as long as this program runs.
+Procedure.i monHome(*why)
+  gMonHome = 1
+  If CoreServiceQuiesce(#CORE_SVC_QUIESCE_S) = 0 : ProcedureReturn 0 : EndIf
+  UartMessageBegin()
+  Print("The console beside the running program has closed: ") : UartWriteStr(*why)
+  PrintN(" needs the network on the program's core.")
+  UartMessageEnd()
+  ProcedureReturn 1
+EndProcedure
+
+; A program is about to be entered (abi.pbi, HwPayloadServicesOpen).
+Procedure MonConsoleForget()
+  gMonHome = 0
+  If uart_consoleCore = 0 : monKnockForget() : EndIf
+EndProcedure
+
+; On core 0, from CachePayload, with the caches just on.
+Procedure MonConsoleStart()
+  Define i.i
+  If gMonHome <> 0 Or gSvcOwner <> 0 Or MonConsoleOpen() = 0 : ProcedureReturn : EndIf
+  ; A TLS connection the program has opened already keeps the network where it is.
+  If TlsWorkerBusy() <> 0 Or TlsClientOpenCount() <> 0 : ProcedureReturn : EndIf
+  ; A program that the board has started by itself runs before Main has come to these.
+  If AnvilPromptInputsPresent() = 0 : AnvilPromptInputsBind(@BoardPromptInputs) : EndIf
+  If AnvilPromptPumpPresent() = 0 : AnvilPromptPumpBind(@BoardPromptPump) : EndIf
+  If anvilConsoleMsgBound = 0 : MessagesStart() : EndIf
+  HwMemoryBytes()                      ; asked of the firmware once, and its mailbox is this core's
+  For i = 0 To 31 : gMonAsk[i] = 0 : gMonKnock[i] = 0 : Next
+  monKnockForget()
+  gMonServing = 0
+  gMonRounds = 0 : gMonCommands = 0 : gMonRefused = 0 : gMonAsked = 0
+  gMonEvents = AnvilSchedulerReadControl()
+  gMonEnd = 0 : uart_consoleDead = 0
+  uart_consoleCore = #MON_CONSOLE_CORE
+  gSvcOwner = 1
+  If CoreServiceOnStop(#MON_CONSOLE_CORE, @MonConsoleEnd) <> 0
+    If CoreServiceStart(#MON_CONSOLE_CORE, @MonConsoleEnter, 0) <> 0 : ProcedureReturn : EndIf
+  EndIf
+  ; It did not start. The program has its caches and the board to itself, as before.
+  gSvcOwner = 0
+  uart_consoleCore = 0
+  UartMessageBegin()
+  PrintN("The console could not stay alive beside the program that runs:")
+  CoreServiceSayWhy()
+  UartMessageEnd()
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE TWO COMMANDS
+; ----------------------------------------------------------------------
+Procedure CmdStop()
+  SkipSpace()
+  If gLine[gPos] <> 0
+    PrintN("? stop takes no argument, so nothing was done.")
+    ProcedureReturn
+  EndIf
+  If UartOnConsoleCore() = 0
+    PrintN("!! no program is running, so there is nothing to stop.")
+    ProcedureReturn
+  EndIf
+  gSvcStopAsked = 1
+  PrintN("The program has been asked to end.")
+  If gSvcStopLooks = 0
+    PrintN("  It has never looked whether it is asked to (service slot 188), so it may well")
+    PrintN("  go on. reset ends it, and everything else, at once.")
+  Else
+    PrintN("  It has looked for this before, and ends when it looks again. If it does not,")
+    PrintN("  reset ends it, and everything else, at once.")
+  EndIf
+EndProcedure
+
+Procedure monListRunning()
+  Define i.i
+  PrintN("These run beside a program:")
+  For i = 0 To gMonRows - 1
+    If gMonClass[i] < #MCC_ENTER
+      Print("  ") : UartWriteStr(gMonWords[i])
+      If gMonSubs[i] <> 0
+        If PeekA(gMonSubs[i]) = 0
+          Print("     (alone)")
+        Else
+          Print("     (alone, or with one of: ") : UartWriteStr(gMonSubs[i]) : Print(")")
+        EndIf
+      EndIf
+      PrintNl()
+    EndIf
+  Next
+EndProcedure
+
+Procedure monSayCounts()
+  If UartOnConsoleCore() <> 0 : monStackLook() : EndIf
+  Print("rounds ") : PrintDec(gMonRounds) : Print(", commands ") : PrintDec(gMonCommands)
+  Print(", refused ") : PrintDec(gMonRefused) : Print(", requests of the program answered ")
+  PrintDec(gMonAsked) : PrintN(".")
+  Print("  Characters of the program's that found no room on the way here: ") : PrintDec(uart_crossLost)
+  PrintN(".")
+  Print("  The deepest its stack has been since the board started: ") : PrintDec(gMonStackUsed)
+  Print(" of ") : PrintDec(CoreServiceStackSize()) : PrintN(" bytes.")
+EndProcedure
+
+Procedure CmdConsole()
+  Define v.i, open.i
+  SkipSpace()
+  gWordAt = gPos : SkipWord() : gWordLen = gPos - gWordAt
+  If gWordLen = 0
+    CompilerIf #CAP_PARALLEL <> 1
+    PrintN("This board keeps no core for its console, so while a program runs the network")
+    PrintN("console answers BUSY.")
+    ProcedureReturn
+    CompilerEndIf
+    v = SettingsGet(MonConsoleKey())
+    Print("The console while a program runs: ")
+    If MonConsoleOpen() <> 0
+      PrintN("on. It lives on a core of its own as soon as the")
+      PrintN("program has the monitor's caches (service slot 187); until then, and for a")
+      PrintN("program that never asks for them, the network console answers BUSY.")
+    Else
+      PrintN("off. The network console answers BUSY until the")
+      PrintN("program has ended.")
+      If v <> 0
+        If monIs(v, "off") = 0
+          Print("!! the setting console.running holds '") : UartWriteStr(v)
+          PrintN("', which is neither on nor off, and counts as off.")
+        EndIf
+      EndIf
+    EndIf
+    PrintN("  console while-running on|off changes it, for the next program, and saves it.")
+    If UartOnConsoleCore() <> 0
+      Print("  A program is running. This console is on core ") : PrintDec(uart_consoleCore)
+      Print("; ") : monSayCounts()
+    ElseIf gMonRounds > 0
+      Print("  Beside the last program: ") : monSayCounts()
+    EndIf
+    monListRunning()
+    PrintN("stop is the clean way to end the program: it puts its work away and returns.")
+    PrintN("reset is the hard way: it ends the program at once, as a power cut does.")
+    ProcedureReturn
+  EndIf
+  If WordIs("while-running") = 0
+    PrintN("? console takes while-running on, while-running off, or nothing at all.")
+    ProcedureReturn
+  EndIf
+  SkipSpace()
+  gWordAt = gPos : SkipWord() : gWordLen = gPos - gWordAt
+  SkipSpace()
+  open = -1
+  If WordIs("on") <> 0 And gLine[gPos] = 0 : open = 1 : EndIf
+  If WordIs("off") <> 0 And gLine[gPos] = 0 : open = 0 : EndIf
+  If open < 0
+    PrintN("? console while-running takes on or off, so nothing was changed.")
+    ProcedureReturn
+  EndIf
+  CompilerIf #CAP_PARALLEL <> 1
+  PrintN("!! this board keeps no core for its console, so there is nothing to turn on or off.")
+  ProcedureReturn
+  CompilerEndIf
+  If UartOnConsoleCore() <> 0
+    PrintN("!! console while-running is changed at the prompt and not beside a program: it is")
+    PrintN("   saved to the boot medium, and the program may be in the middle of a file.")
+    monSayNothingDone()
+    ProcedureReturn
+  EndIf
+  If open <> 0 : v = SettingsSet(MonConsoleKey(), "on") : Else : v = SettingsSet(MonConsoleKey(), "off") : EndIf
+  If v = 0
+    PrintN("!! the settings store would not take it, so nothing was changed.")
+    SettingsSayWhyNot()
+    ProcedureReturn
+  EndIf
+  If open <> 0
+    PrintN("From the next program on, the console stays open while it runs.")
+  Else
+    PrintN("From the next program on, the console is closed while it runs: every host is")
+    PrintN("answered BUSY, and nothing can be typed, photographed or stopped from outside.")
+  EndIf
+  If SettingsSave() = 0
+    PrintN("!! it could not be saved to the boot medium and lasts until the next reset. Type")
+    PrintN("   settings save when the medium is back.")
+    SettingsSayWhyNot()
+  EndIf
+EndProcedure
+
+; Once, before the first program can be entered, which is the boot wait's.
+Procedure MonConsoleInstall()
+  monTable()
+  CompilerIf #CAP_PARALLEL = 1 And #ANVIL_PAYLOAD_NET = 1
+  SvcOwnerBind(@monOwns, @monAsk, @monHome)
+  SvcEnterBind(@MonConsoleForget)
+  StorageOwnerBind(@UartOnConsoleCore)
+  gsrDoor = @monDoor
+  gCachePayloadUp = @MonConsoleStart
+  NetConsoleSetWaitHook(@MonConsoleWait)
+  CompilerEndIf
+EndProcedure

@@ -632,7 +632,9 @@ EndProcedure
 ;  watchdog that is not running should not quietly start one.
 ; ----------------------------------------------------------------------
 Procedure.i SafetyWatchdogPet()
-  If safety_wdog_on = 0
+  ; The board is on its way out (SafetyToFirmware), asked for on another core perhaps:
+  ; a program that goes on petting must not hold the restart up.
+  If safety_wdog_on = 0 Or safety_escape <> 0
     ProcedureReturn 0
   EndIf
   safety_WdogArm(safety_wdog_ticks)
@@ -643,7 +645,10 @@ EndProcedure
 ;  SafetyWatchdogStop() - stop the watchdog. Does NOT reset the chip;
 ;  see the note on PM_RSTC_RESET's name in the header.
 ; ----------------------------------------------------------------------
+; Not once the board is on its way to a reset: that may be another core's doing, beside a
+; program that has just come back, and its reset must not be called off.
 Procedure SafetyWatchdogStop()
+  If safety_escape <> 0 : ProcedureReturn : EndIf
   PokeL(#SAFETY_PM_BASE + #SAFETY_PM_RSTC, #SAFETY_PM_PASSWORD | #SAFETY_RSTC_STOP)
   safety_wdog_on = 0
 EndProcedure
@@ -699,6 +704,7 @@ Procedure SafetySetLeaving(*fn)
 EndProcedure
 
 Procedure.i SafetyToFirmware()
+  Define again.i
   If *safety_leaving <> 0
     safety_leaving()
   EndIf
@@ -722,7 +728,17 @@ Procedure.i SafetyToFirmware()
   ; The old one returned 0 because there was nothing it could do; this
   ; one has lit the fuse, and returning would let the caller run on for
   ; 150 microseconds of undefined usefulness first.
+  ;
+  ; THE FUSE IS LIT AGAIN EVERY MILLISECOND, which it never lives to see on one core.
+  ; This may be asked for on one core while a program on another is inside a pet or a stop
+  ; that looked at safety_escape a moment too early: its long count, or its stop, lands
+  ; behind the arm above and would hold the reset up or call it off.
+  again = safety_Ticks()
   Repeat
+    If safety_Ticks() - again > safety_TickHz() / 1000
+      safety_WdogArm(#SAFETY_WDOG_EXPIRE)
+      again = safety_Ticks()
+    EndIf
   ForEver
 
   ProcedureReturn 1

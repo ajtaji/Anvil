@@ -1650,6 +1650,18 @@ EndProcedure
 ;  policy: WHAT to do with a datagram and WHERE its bytes may land are
 ;  the caller's.
 
+; Asked in every round of the wait below: 1 ends the wait as if its time were up.
+; A board whose console runs beside a program lets the program's service calls in
+; here, and ends the wait when the console has to stop
+; (RaspberryPi4/Board/console_core.pi4). Nobody, until a board binds one.
+Procedure.i NetConsoleWaitNone()
+  ProcedureReturn 0
+EndProcedure
+Global *gConWaitHook = @NetConsoleWaitNone
+Procedure NetConsoleSetWaitHook(*fn)
+  *gConWaitHook = *fn
+EndProcedure
+
 ; Wait up to `ms` milliseconds for one UDP datagram on the console port.
 ; Returns its payload length with the bytes at NetUdpRxData() - a copy
 ; that stays valid until the NEXT call here, so consume it before asking
@@ -1707,7 +1719,7 @@ Procedure.i NetConsolePollUdp(ms.i)
       EndIf
       k = NetIfNext(k)
     Wend
-    If (millis() - t0) >= ms
+    If (millis() - t0) >= ms Or gConWaitHook() <> 0
       ProcedureReturn -1
     EndIf
   ForEver
@@ -1729,6 +1741,45 @@ Procedure.i NetConsoleSendPeer(src.i, len.i)
     ProcedureReturn 0
   EndIf
   ProcedureReturn 1
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE CONSOLE CHANGES HANDS FOR AS LONG AS A PROGRAM RUNS. The host that
+;  started the program is the console's owner, and its command, the start, is
+;  not over: what the monitor says when the program comes back is for that
+;  host. Meanwhile a board that keeps its console alive beside the program
+;  serves whoever speaks. So the owner is put aside at the start and put back
+;  at the end, whoever has spoken in between.
+; ----------------------------------------------------------------------
+Global gConAside.i
+Global gConAsideOwner.i, gConAsideOk.i, gConAsideIp.i, gConAsidePort.i
+Global gConAsideKind.i, gConAsideDst.i, gConAsideAtPrompt.i, gConAsideSeen.i
+Global Dim gConAsideMac.a[6]
+Procedure NetConsoleOwnerAside()
+  Define i.i
+  NetConsoleFlush()                      ; the last of what is the owner's
+  gConAsideOwner = gConOwner : gConAsideOk = gConPeerOk
+  gConAsideIp = gConPeerIp : gConAsidePort = gConPeerPort
+  gConAsideKind = gConPeerKind : gConAsideDst = gConPeerDstIp
+  gConAsideAtPrompt = gConAtPrompt : gConAsideSeen = gConOwnerLastMs
+  For i = 0 To 5 : gConAsideMac[i] = gConPeerMac[i] : Next
+  gConAside = 1
+  netcon_ForgetOwner()
+  gConAtPrompt = 1
+EndProcedure
+Procedure NetConsoleOwnerBack()
+  Define i.i
+  If gConAside = 0
+    ProcedureReturn
+  EndIf
+  gConAside = 0
+  NetConsoleFlush()                      ; the last of what is the other host's
+  netcon_ForgetOwner()
+  gConOwner = gConAsideOwner : gConPeerOk = gConAsideOk
+  gConPeerIp = gConAsideIp : gConPeerPort = gConAsidePort
+  gConPeerKind = gConAsideKind : gConPeerDstIp = gConAsideDst
+  gConAtPrompt = gConAsideAtPrompt : gConOwnerLastMs = gConAsideSeen
+  For i = 0 To 5 : gConPeerMac[i] = gConAsideMac[i] : Next
 EndProcedure
 
 ; The next byte the peer sent, or -1. The prompt reads it like a

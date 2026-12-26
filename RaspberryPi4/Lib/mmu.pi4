@@ -1986,19 +1986,20 @@ EndProcedure
 #MMU_CACHE_LINE = 64
 
 ; ----------------------------------------------------------------------
-;  MmuCleanLine() - clean (to the point of coherency) the one line named
-;  by mmu_flushaddr. `dc cvac`, clean ONLY: it writes a dirty line back to
-;  DRAM and leaves it valid, which is exactly what flushing CPU writes out
-;  before disabling the cache wants - no invalidate, nothing discarded.
-;  "ldr x9", never "ldr w9": mmu_flushaddr is a .i, eight bytes; the
-;  narrow load would drop the top half of the address (v3d.pi4:1305-1309).
+;  mmu_CleanLines(a, e) - clean (to the point of coherency) the lines from a
+;  up to e, a on a line's start and below e. `dc cvac`, clean ONLY: it writes
+;  a dirty line back to DRAM and leaves it valid, which is exactly what
+;  flushing CPU writes out before disabling the cache wants - no invalidate,
+;  nothing discarded. The addresses stay in registers: until 2026-12-26 the
+;  line's went through a Global, which only one core at a time could do.
 ; ----------------------------------------------------------------------
-Procedure MmuCleanLine()
+Procedure mmu_CleanLines(a.i, e.i)
   ASM
-    adrp x9, global_mmu_flushaddr
-    add  x9, x9, #:lo12:global_mmu_flushaddr
-    ldr  x9, [x9]
-    dc cvac, x9
+mmuCleanLinesNext:
+    dc   cvac, x0
+    add  x0, x0, #64
+    cmp  x0, x1
+    b.lo mmuCleanLinesNext
   EndASM
 EndProcedure
 
@@ -2017,11 +2018,7 @@ Procedure MmuCleanRange(addr.i, len.i)
   EndIf
   a = (addr / #MMU_CACHE_LINE) * #MMU_CACHE_LINE
   e = addr + len
-  While a < e
-    mmu_flushaddr = a
-    MmuCleanLine()
-    a = a + #MMU_CACHE_LINE
-  Wend
+  mmu_CleanLines(a, e)
   MmuBarrier()
 EndProcedure
 

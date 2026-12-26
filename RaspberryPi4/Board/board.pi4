@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 605        ; pmf:build
+#ANVIL_BUILD = 607        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261226   ; pmf:builddate
-#ANVIL_BUILD_TIME = 092039     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 115129     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1695,6 +1695,14 @@ XIncludeFile "RaspberryPi4/Board/memmap.pi4"
 ; same raw worker that the standalone emitted gates exercise.
 XIncludeFile "RaspberryPi4/Lib/mmu_secondary.pi4"
 XIncludeFile "RaspberryPi4/Lib/core_accept.pi4"
+; One secondary core for one long-lived procedure of the monitor. Before
+; cache.pi4 as well: a payload is entered only when no service is left.
+#ANVIL_CONSOLE_CORE = 1                ; core_service.pi4 tells Board/console_core.pi4 when its core is back
+XIncludeFile "RaspberryPi4/Lib/core_service.pi4"
+; The console's core is asked to end (Board/console_core.pi4).
+Global gMonEnd.i
+; It is inside a request of the program's, and for this service slot: a fault there names it.
+Global gMonServing.i, gMonServedSlot.i
 
 ; ======================================================================
 ;  THIS BOARD'S CAPABILITIES - what it offers Anvil's command families.
@@ -2392,6 +2400,7 @@ XIncludeFile "Anvil/Core/programs_cmd.pbi"
 ; can see the ownership boundary. This reporting half uses the console's real
 ; PrintDec routine already included above; it defines no private formatter.
 XIncludeFile "RaspberryPi4/Board/core_accept_cmd.pi4"
+XIncludeFile "RaspberryPi4/Board/core_service_cmd.pi4"
 XIncludeFile "Anvil/Core/coretest_cmd.pbi"
 ; fan - the temperature, the curve and the pulse width. Core, chip-free;
 ; it gates on #CAP_PWM through RequireCap (Anvil/Hal/hal.pbi), drives the
@@ -2611,6 +2620,13 @@ Procedure.i BoardPromptServices(operation.i)
 EndProcedure
 
 Procedure.i BoardPromptInputs(operation.i)
+ ; The console's own core beside a program (Board/console_core.pi4) reads the network
+ ; and nothing of the program's. When it has to end, its command is told to break off.
+ If UartOnConsoleCore()<>0
+  If operation<>#APS_NET_INPUT : ProcedureReturn 0 : EndIf
+  If PeekI(@gMonEnd)<>0 : ProcedureReturn 3 : EndIf
+  ProcedureReturn NetConsoleGetc()
+ EndIf
  Select operation
   Case #APS_KEYBOARD
    If gKbdH<>0 : ProcedureReturn KeyboardChar() : EndIf
@@ -2627,6 +2643,8 @@ Procedure.i BoardPromptPump(operation.i)
 EndProcedure
 
 XIncludeFile "Anvil/Core/command_loop.pbi"
+; The console on a core of its own while a program runs, and `console` and `stop`.
+XIncludeFile "RaspberryPi4/Board/console_core.pi4"
 
 Global hwCommandGuard.i
 Procedure.i HwCommandLoopHook(phase.i)
@@ -2895,6 +2913,14 @@ Procedure.i HwCommandDispatch(c.i)
     ElseIf WordIs("messages") <> 0
       CmdMessages()
 
+    ; The console while a program runs, and the program's end asked for from
+    ; outside (Board/console_core.pi4).
+    ElseIf WordIs("console") <> 0
+      CmdConsole()
+
+    ElseIf WordIs("stop") <> 0
+      CmdStop()
+
     ; THE PORTABLE CONSOLE/FLOW COMMANDS, from U-Boot. Hardware-agnostic,
     ; so they live in Anvil/Core/flow_cmd.pbi and every board that builds
     ; the core gets them. echo and version keep their U-Boot names; sleep
@@ -3133,10 +3159,19 @@ Procedure.i HwCommandDispatch(c.i)
       PrintN("  tcp keepalive <s>    ask a silent peer after that many seconds; 0 is off")
       PrintN("  tcp drop <n>         a test: lose every nth segment on purpose; 0 is off")
       PrintNl()
+      PrintN("WHILE A PROGRAM RUNS")
+      PrintN("  console              is this console open then, and which commands run")
+      PrintN("  console while-running on|off   open it or close it, saved in the settings")
+      PrintN("  stop                 ask the program that runs to end: the clean way. It puts its")
+      PrintN("                       work away and returns, when it looks for being asked")
+      PrintN("  reset                the hard way: it ends the program at once, as a power cut")
+      PrintN("                       does, and says so when that cuts off a file being written")
+      PrintNl()
       PrintN("PI 4 EL3 ACCEPTANCE")
       PrintN("  el3test              one bounded secure-timer IRQ, then one controlled BRK")
       PrintN("  coretest status      resident secondary-core ownership and last result")
       PrintN("  coretest run         16 coherent job rounds on cores 1, 2 and 3")
+      PrintN("  coretest service     a long job on core 3 beside a parallel run, then stopped")
       PrintN("  coretest stop        acknowledge and permanently park those workers")
       PrintN("These are explicit diagnostics, never boot actions. After coretest run,")
       PrintN("restart before changing cache policy or entering a payload.")
@@ -3562,6 +3597,8 @@ Procedure Main()
   ; survives a power cycle. The deliberate, just-typed thing wins over the
   ; standing configuration, and on a cold start the DRAM record correctly
   ; fails its magic so the persisted target is what acts.
+  ; The console beside a program first: the program a board starts by itself has it too.
+  MonConsoleInstall()
   If MonBootStep(#BOOTSTEP_WAIT) <> 0
     BootWait()
     BootFileWait()

@@ -167,6 +167,47 @@ monitor, or a board that cannot switch them under a payload, answers
 @TRAP Do not call it if your program includes an MMU library and builds its
 own tables. Two owners of one translation table is one too many.
 
+On the Raspberry Pi 4 it does one thing more: from then on the monitor's network
+and its console live on core 3 beside your program (chapter 4, "The console while
+a program runs"), unless that is turned off. You take no lock and call nothing
+differently. The slots for the network, the clock, the settings, the random
+numbers and SHA-256 hand your request to that core and wait for its answer; all
+others work on your core as before. Five consequences are yours to know:
+
+- Such a call takes some microseconds more than it did, and longer when core 3 is
+  in the middle of something: a round of the network's work is about a tenth of a
+  millisecond, a long command's output some milliseconds.
+- When core 3 is busy for longer than 15 seconds, which takes a radio that has
+  stopped answering, the call answers `SVC_ETIMEOUT`, nothing of it was done, and
+  you may make it again. If core 3 has stopped it answers `SVC_EIO`, from then on
+  every time. The deadman does not count the time you wait there.
+- `SvcParallelCores()` answers 3 and not 4, and a run of four partitions is
+  refused as busy. Ask after the caches are on, as chapter 7 says anyway.
+- `SvcNetService` answers 0 at once: the network, and your connections, are moved
+  on without it. Call it all the same, for the boards and the settings where they
+  are not.
+- The first `SvcTlsOpen` brings the network back to your core, and the console
+  closes for as long as your program runs. From then on `SvcNetService` is what
+  moves the network, as it always was.
+
+@SECTION End when you are asked to
+
+@FRAG
+slot 188  SvcStopAsked()               1 once `stop` was typed (ABI 1.19)
+@ENDFRAG
+
+This is how a program ends cleanly beside the console. The other way is `reset`,
+which ends it at once as a power cut does, in the middle of a file if it is
+writing one. A program that looks here is never in need of that.
+
+Somebody at the console types `stop`; the monitor keeps that and does nothing
+else. Look once a frame, or once a round of your loop. At 1, put away what you
+have open and return from your entry point. It stays 1 until the next program is
+entered, and it is always 0 on a board whose console does not run beside a
+program, so the same code is right everywhere. A program of the UI kit does not
+need the slot: `NeonApp_FrameEnd` looks, and answers `#False` with
+`NeonApp_Error()` 0 and `NeonApp_Stopped` `#True`.
+
 @SECTION The service table
 
 `x0` points at a table. Sixteen bytes of header, then one 8-byte pointer
@@ -230,7 +271,8 @@ base  group                  reserved   state today
  144  Vehicle link              12      11, all ENOCAP today
  156  GNSS                      12      7, all ENOCAP today
  168  Crypto and entropy        16      ONE live: SvcSha256
- 184  Parallel execution         8      3 live - new at 1.3
+ 184  Parallel execution         8      5 live - three new at 1.3, the
+                                        caches at 1.18, stop at 1.19
 @ENDFRAG
 
 @NOTE The net group being empty is deliberate and documented as such in

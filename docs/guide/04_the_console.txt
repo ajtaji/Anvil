@@ -1416,7 +1416,9 @@ not a zero. For the radio, `net` and `wifi status` are the readings.
 The network console answers one host at a time. The first datagram that
 arrives while nobody owns it makes that host the owner, and every other
 host is answered `BUSY` while the owner's command runs. When the command
-finishes, the console is nobody's again.
+finishes, the console is nobody's again. A command that starts a program
+is over when the program is; what happens to the console meanwhile is the
+next section.
 
 A host that stops talking cannot keep it:
 
@@ -1434,6 +1436,129 @@ So a host tool that finishes and exits hands the console on to the next
 host at once. An empty datagram is how a host keeps its own flow alive
 through a firewall during a long command; it neither claims nor refuses
 anything. See forum topic 888.
+
+@SECTION The console while a program runs
+
+On the Raspberry Pi 4 the network console stays open while a program runs.
+You can type commands, take a picture of the program's screen and ask the
+program to end, however busy the program is, because the network and the
+console move to a core of their own, core 3.
+
+Three things have to be so:
+
+@FRAG
+the board      a Raspberry Pi 4. Every other board answers BUSY while a
+               program runs, as all of them did before
+the program    has turned the monitor's caches on (service slot 187,
+               chapter 5). Every program of the UI kit does
+the setting    console while-running is on, which it is unless you turn it off
+@ENDFRAG
+
+@TRAP A program that never turns the caches on, or that builds an MMU table of
+its own, has the board to itself exactly as before, and the network console
+answers `BUSY` until it returns. Two cores see the same memory only while both
+have the caches on over the same tables, so there is no console to be had
+beside such a program.
+
+Every part of the monitor belongs to one of the two cores then. Core 3 has the
+network, the console, the message log, the clock and the settings. The
+program's core keeps what a program uses: the screen, the fonts, the touch
+panel, mouse and keyboard, USB, the files, the serial port and the pins. A
+command runs when what it asks belongs to core 3, or is only looked at:
+
+@FRAG
+help version uptime echo console messages map last trail vkstat
+memory                       the program's memory too, to look at, but not
+                             the registers of a device
+net  wifi  tcp status        what they show, not what they change
+settings  time  deadman  cache  coretest      what they show
+pr  screenshot  shot  sr     the program's screen
+stop                         ask the program to end: the clean way
+reset                        end everything: the hard way
+@ENDFRAG
+
+Everything else is refused, and the refusal says why: `run`, `boot`, `get`
+and the loaders would put another program over the one that runs; `write`,
+`fill` and `copy` write into memory it may be using; `ls`, `cat`, `load` and
+`save` need the boot medium, and `info`, `gpio`, `i2c` and `screen` a device,
+that are the program's now; `ping`, `https` and the checksums would keep the
+program's own network calls waiting for too long. The name of a program typed on
+its own is refused as well. `console` on its own prints the list.
+
+What a command prints goes to the host that typed it. It is not drawn on the
+program's screen and does not go to the serial line. The keyboard, the mouse and
+the touch panel are the program's too: this console is the network's.
+
+@FRAG
+pmf> stop
+The program has been asked to end.
+@ENDFRAG
+
+`stop` is the clean way to end a program, and `reset` the hard one. `stop` is a
+question and not an order. A program looks whether it has been
+asked (service slot 188) and ends itself; one of the UI kit looks once a frame.
+`stop` tells you when the program has never looked, and then `reset` is what is
+left. When the program has ended, what the monitor says about it goes to the
+host that started it.
+
+A picture is a copy, and the program's core makes it: `pr` and `screenshot` ask,
+and at the program's next service call its newest finished frame is copied in one
+piece. That takes some tens of milliseconds, once a picture. Then it is sent
+while the program goes on. It is the same place `shot` and `sr` read, so a
+picture kept there before is replaced, and while one is being sent a program that
+wants to keep a frame itself (`SvcScreenCapture`) is told that it could not. A
+program that makes no service call for three seconds cannot be photographed, and
+the command says so.
+
+@NOTE What waits until the program has ended, because it needs the boot medium: the
+radio's incidents go to WIFILOG.TXT, a new network key goes to SETTINGS.TXT, and
+a radio that has to be started from cold is started. A radio that only lost its
+access point joins again meanwhile, as at the prompt.
+
+@TRAP TLS works on one core only so far, and so does a satellite receiver on the
+network. A program that opens the first of either takes the network back to its own
+core. The console closes with it for as long as that program runs, every host is
+answered `BUSY`, and `messages` says so afterwards.
+
+If the console's core fails, the program goes on, without a network: its network
+calls say that the core has stopped. The fault is written to the serial line, with
+the service slot it was answering for the program if it was at one, and `last stop`
+has it afterwards. When such a program ends, the board restarts by itself: a core that
+did not come back cannot be given its work again, and the monitor does not go on beside
+it. The serial line names the core, and `last run` says that the program returned.
+
+@NOTE A program's network call waits its turn: for as long as core 3 is busy, 15 seconds
+at the most, which is a radio that has stopped answering. After that the request is
+taken back, nothing of it was done, and the call answers `SVC_ETIMEOUT`; it can be made
+again. The deadman does not count this wait.
+
+@TRAP `reset` beside a program is a power cut to it. If the program is writing a file
+at that moment, what is written so far is what is there: the file can be short or old, and
+space on the medium can be lost until it is checked. `reset` is never refused, but it
+says so when it cuts off a file:
+
+@FRAG
+!! A file was being written just now, and this reset cuts it off, as a power cut would.
+@ENDFRAG
+
+After the restart `messages` and `last stop` say it too, with the number of the start it
+ended. Ask with `stop` first, and keep `reset` for a program that does not end.
+
+`console` also says how deep the console core's stack has been since the board started, out
+of its size. It is measured: the stack is filled with a pattern before the console starts.
+
+For a board that is installed somewhere, close it:
+
+@FRAG
+console while-running off     closed from the next program on, and saved
+console while-running on      open again
+@ENDFRAG
+
+Closed is what every board did before: while a program runs every host is
+answered `BUSY`, and nothing can be typed, photographed or stopped from
+outside. It is the setting `console.running`. A value that is neither `on` nor
+`off` counts as off, and `console` says so. It is changed at the prompt, not
+beside a program.
 
 @SECTION reset
 

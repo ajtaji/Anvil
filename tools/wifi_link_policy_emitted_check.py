@@ -233,6 +233,11 @@ Procedure.i NetDhcpStart(kind.i, automatic.i) : gate_dhcpStarts = gate_dhcpStart
 Global gate_recEvents.i, gate_recSaves.i, gate_radioResets.i
 Procedure WifiRec(code.i, a.i, b.i) : gate_recEvents = gate_recEvents + 1 : EndProcedure
 Procedure wifi_PtkRekeyFinish() : gWifiPtkPend = 0 : EndProcedure
+; The boot medium is this core's here (Anvil/Core/storage_owner.pbi).
+Global gWifiPmkOwed.i, gWifiRadioWaits.i, wrec_owed.i
+Procedure.i StorageElsewhere() : ProcedureReturn 0 : EndProcedure
+Procedure WifiRecOwed(*counters) : wrec_owed = 0 : EndProcedure
+Procedure wifi_PersistPmkIfDirty() : gWifiPmkOwed = 0 : EndProcedure
 Procedure.i WifiRecSave(*why, *counters) : gate_recSaves = gate_recSaves + 1 : ProcedureReturn 1 : EndProcedure
 #WIFI_EP_SAVE_EVERY = 10
 #WIFI_EP_RESET_AFTER = 8

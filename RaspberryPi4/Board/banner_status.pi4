@@ -103,7 +103,10 @@ EndProcedure
 ; own formatting on the print path. So a repaint draws what the last
 ; service tick composed.
 ; Before the first tick the buffer holds the clock alone.
+; The caption's clock and messages are the console's core's while a program runs beside it
+; (Board/console_core.pi4): it stays as it was then, under the program's picture.
 Procedure.i BannerCaptionLast()
+  If UartTapElsewhere() <> 0 : ProcedureReturn @gBannerStatusBuf[0] : EndIf
   If gBannerStatusBuf[0] = 0
     BannerStatusPut(0, WallClockCaption())
   EndIf
@@ -118,6 +121,7 @@ Procedure.i BannerCaption()
   Define duty.i
   Define n.i
   Define cpu.i
+  If UartTapElsewhere() <> 0 : ProcedureReturn @gBannerStatusBuf[0] : EndIf
   p = BannerStatusPut(0, WallClockCaption())
   ; Core 0's scheduler-accounted busy percentage; -1 means the first
   ; complete one-second sample is not available yet.

@@ -769,6 +769,8 @@ Global uart_lent.i             ; 1 while the PL011 is lent to Bluetooth - see Ua
 ;  is going wrong and output is heavy, which is the wrong half to lose.
 ;  Either way it is counted, because a silently lossy console is worse
 ;  than no console - this whole file is written around that idea.
+; Which core this is, which one has the console beside a program, and what crosses.
+XIncludeFile "Anvil/Kernel/AArch64/two_cores.pbi"
 XIncludeFile "Anvil/Core/console_mirror.pbi"
 
 ; ======================================================================
@@ -848,13 +850,32 @@ Procedure UartSetAlive(*fn)
   *uart_alive = *fn
 EndProcedure
 
+; A byte of core 0's for the network tap.
+Procedure uart_Tap(c.i)
+  If UartTapElsewhere() <> 0
+    UartCrossPut(c & $FF)
+  ElseIf uart_auxOn <> 0
+    uart_AuxPut(c)
+  EndIf
+EndProcedure
+
 Procedure UartWrite(c.i)
   Define f.i
   Define n.i
   ; A MESSAGE NEVER TOUCHES THE WIRE, THE SCREEN OR THE NETWORK TAP. See
   ; THE MESSAGE CONTEXT above. One compare when no bracket is open.
   If UartMessageActive()<>0
+    If UartTapElsewhere() <> 0
+      UartCrossPut((c & $FF) | #UART_CROSS_MESSAGE)
+      ProcedureReturn 1
+    EndIf
     UartMessagePut(c)
+    ProcedureReturn 1
+  EndIf
+  If UartOnConsoleCore() <> 0
+    If uart_auxOn <> 0
+      uart_AuxPut(c)
+    EndIf
     ProcedureReturn 1
   EndIf
   If *uart_alive <> 0
@@ -872,9 +893,7 @@ Procedure UartWrite(c.i)
     If uart_mirrorOn <> 0
       uart_MirrorPut(c)
     EndIf
-    If uart_auxOn <> 0
-      uart_AuxPut(c)
-    EndIf
+    uart_Tap(c)
     ProcedureReturn 1
   EndIf
   n = 0
@@ -889,9 +908,7 @@ Procedure UartWrite(c.i)
       If uart_mirrorOn <> 0
         uart_MirrorPut(c)
       EndIf
-      If uart_auxOn <> 0
-        uart_AuxPut(c)
-      EndIf
+      uart_Tap(c)
       ProcedureReturn 1
     EndIf
     n = n + 1
@@ -926,7 +943,7 @@ XIncludeFile "Anvil/Core/console_bytes.pbi"
 ;  mini-UART, whose LSR bit 0 is "Data ready".
 ; ----------------------------------------------------------------------
 Procedure UartReadReady()
-  If uart_lent <> 0
+  If uart_lent <> 0 Or UartOnConsoleCore() <> 0
     ProcedureReturn 0
   EndIf
   If (PeekN(#UART_BASE + #UART_FR_OFF) & #FR_RXFE) = 0
@@ -971,7 +988,7 @@ Procedure.i UartReadWait(spins.i)
   If spins <= 0
     spins = #UART_SPIN_MAX
   EndIf
-  If uart_lent <> 0
+  If uart_lent <> 0 Or UartOnConsoleCore() <> 0
     ProcedureReturn -1
   EndIf
   n = 0
@@ -996,6 +1013,9 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure UartDrain()
   Define n.i
+  If UartOnConsoleCore() <> 0            ; nothing of its own is in the port
+    ProcedureReturn 1
+  EndIf
   n = 0
   Repeat
     If (PeekN(#UART_BASE + #UART_FR_OFF) & #FR_BUSY) = 0

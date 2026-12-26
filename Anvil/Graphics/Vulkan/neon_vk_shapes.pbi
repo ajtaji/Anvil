@@ -100,7 +100,13 @@ Procedure NeonVkShapesReport()
     n = n + nvsSeenCount[k] : area = area + nvsSeenArea[k]
   Next
   Print("Draw states since the last look: ") : PrintDec(avkStatesMade) : Print(" made ready, ") : PrintDec(avkStatesKept) : PrintN(" found ready")
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  If UartOnConsoleCore() = 0             ; beside a program the counts are another core's: read, not begun anew
+    avkStatesMade = 0 : avkStatesKept = 0
+  EndIf
+  CompilerElse
   avkStatesMade = 0 : avkStatesKept = 0
+  CompilerEndIf
   If nvsNoneRuns > 0
     Print("Runs of shapes refused for a number that is none: ") : PrintDec(nvsNoneRuns) : Print("; in the last, shape ") : PrintDec(nvsNoneShape)
     Print(" of ") : PrintDec(nvsNoneOf) : Print(", its number ") : PrintDec(nvsNoneNumber) : PrintN(" of 0 to 31")

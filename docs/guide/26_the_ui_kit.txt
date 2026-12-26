@@ -95,6 +95,32 @@ for an angle of any size, as they do on the PC
 (`Anvil/Math/float32.pbi`; `Anvil/Math/Tests/sin_large_gate.pbi` is the
 check that runs on the board).
 
+@SECTION When somebody ends it from outside
+
+`stop`, typed at the console that runs beside your program (chapter 4), asks it to
+end. That is the clean way; `reset` is the hard one and works like a power cut.
+You ask Anvil nothing: `NeonApp_FrameEnd` looks once a frame, and when `stop` was
+typed it answers `#False`, `NeonApp_Error()` is 0 and `NeonApp_Stopped` is `#True`.
+So a loop that ends when `NeonApp_FrameEnd` says so ends here too, and
+`NeonApp_Stopped` tells you why it did:
+
+@FRAG
+  Repeat
+    NeonApp_FrameBegin()
+    done = NeonF_Button(64.0, 230.0, 160.0, 44.0, "Close")
+    If NeonApp_FrameEnd() = #False : Break : EndIf
+  Until done
+  If NeonApp_Stopped Or done
+    SaveMyWork()                       ; nothing went wrong: put it away
+  EndIf
+  NeonApp_Close()
+  ProcedureReturn NeonApp_Error()
+@ENDFRAG
+
+`NeonApp_Stopped` stays `#True` until the next `NeonApp_Open`. A wait or a long
+calculation of your own between two frames is as long as `stop` has to wait. On a
+board whose console does not run beside a program it is always `#False`.
+
 @SECTION The network while your program runs
 
 Anvil keeps its Wi-Fi up, renews its address and answers the network from

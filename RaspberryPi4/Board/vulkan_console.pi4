@@ -1503,14 +1503,17 @@ Procedure CmdVkStat()
   Print("  text layouts reused ") : PrintDec(nvcTTLCHits) : Print(", shaped afresh ") : PrintDec(nvcTTLCMisses) : PrintNl()
   Print("  texts drawn from their kept corners ") : PrintDec(nvcTKHits) : Print(", worked out ") : PrintDec(nvcTKMisses) : Print("; all dropped ") : PrintDec(nvcTKDrops) : Print(" times, ") : PrintDec(nvcTKTop / 1024) : Print(" KB kept now") : PrintNl()
   Print("  faces since the start: parsed ") : PrintDec(AnvilTrueTypeSlotsParsed()) : Print(" times, put back from what was kept ") : PrintDec(AnvilTrueTypeSlotsPutBack()) : PrintNl()
-  nvcTTLCHits = 0 : nvcTTLCMisses = 0
-  avcStatBeginTicks = 0 : gVkBanTicksText = 0 : gVkBanTicksLogo = 0
   busy = avcStatBanner[0] + avcStatBanner[1] + avcStatBanner[2] + avcStatFull[0] + avcStatFull[1] + avcStatFull[2]
   If span > 0
     share = (busy * 10000) / span
     Print("  their share of the time, the GPU waits included: ")
     PrintDec(share / 100) : Print(".") : PrintDec(share % 100) : PrintN("%")
   EndIf
+  ; The counts are the renderer's. Beside a program this command runs on another core: it
+  ; reads them, each a whole word, and starts nothing anew.
+  If UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
+  nvcTTLCHits = 0 : nvcTTLCMisses = 0
+  avcStatBeginTicks = 0 : gVkBanTicksText = 0 : gVkBanTicksLogo = 0
   avcStatBannerN = 0 : avcStatFullN = 0
   avcStatBanner[0] = 0 : avcStatBanner[1] = 0 : avcStatBanner[2] = 0
   avcStatFull[0] = 0 : avcStatFull[1] = 0 : avcStatFull[2] = 0

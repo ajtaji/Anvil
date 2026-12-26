@@ -159,6 +159,12 @@ Procedure CmdReset()
   ; is exactly the kind a proofreading pass does not catch.
   PrintN("Resetting the board now. The firmware reloads this monitor from the boot")
   PrintN("medium and it starts again in a few seconds. Nothing in memory survives.")
+  ; It may be typed beside a program (Board/console_core.pi4), whose core may be in the middle of
+  ; a file. That is allowed, and it is said, here and after the restart.
+  If StorageWriting() <> 0
+    StopRecordCut()
+    PrintN("!! A file was being written just now, and this reset cuts it off, as a power cut would.")
+  EndIf
   UartDrain()
   ; Does not return: SafetyToFirmware lights the fuse and spins. The
   ; drain above is the last chance for any of this to reach the wire.

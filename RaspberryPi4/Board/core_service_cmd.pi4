@@ -1,0 +1,194 @@
+; The console half of core_service.pi4: what a refusal means, in a sentence,
+; and `coretest service`, the board's own proof of a service job. Include
+; after core_accept_cmd.pi4.
+
+; Why the last CoreService call refused, with the core it was about.
+Procedure CoreServiceSayWhy()
+  Print("!! core ") : PrintDec(CoreServiceFailedCore()) : Print(": ")
+  Select CoreServiceErr()
+    Case #CORE_SVC_ERR_NONE
+      PrintN("nothing was refused.")
+    Case #CORE_SVC_ERR_CORE
+      PrintN("a service runs on core 3 or core 2 and on no other.")
+    Case #CORE_SVC_ERR_ARG
+      PrintN("the service's procedure, its stop procedure or the seconds are not valid.")
+    Case #CORE_SVC_ERR_CONTEXT
+      PrintN("services are handled from core 0 at EL3, interrupts masked, caches on.")
+    Case #CORE_SVC_ERR_BOARD
+      PrintN("this board offers no resident owner for its other cores.")
+    Case #CORE_SVC_ERR_RUNNING
+      PrintN("it already runs a service.")
+    Case #CORE_SVC_ERR_ORDER
+      PrintN("services take core 3 first, and core 3 is free.")
+    Case #CORE_SVC_ERR_START
+      PrintN("the secondary cores would not start; coretest status has the error.")
+    Case #CORE_SVC_ERR_STATE
+      PrintN("the workers are parked, not ready or have failed; only a reset recovers them.")
+    Case #CORE_SVC_ERR_OUTSTANDING
+      PrintN("it has a job outstanding.")
+    Case #CORE_SVC_ERR_IDLE
+      PrintN("it runs no service.")
+    Case #CORE_SVC_ERR_TIMEOUT
+      PrintN("its service did not stop inside the bound.")
+    Case #CORE_SVC_ERR_STATUS
+      PrintN("its service was acknowledged with the status of another job.")
+    Case #CORE_SVC_ERR_PAGE
+      PrintN("its worker page ran over the guard; nothing it wrote can be trusted.")
+    Case #CORE_SVC_ERR_STACK
+      PrintN("its service ran over the guard of its stack; nothing it wrote can be trusted.")
+    Case #CORE_SVC_ERR_FPCR
+      PrintN("its service has stopped, but the core no longer rounds the way core 0 does.")
+    Case #CORE_SVC_ERR_NOSTOP
+      PrintN("its service registered no way to be asked to stop.")
+    Default
+      Print("refused with an unknown code ") : PrintDec(CoreServiceErr()) : PrintNl()
+  EndSelect
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  coretest service
+; ----------------------------------------------------------------------
+#CST_CORE     = 3
+#CST_SECONDS  = 3
+#CST_DEEP     = 8192              ; 64 KiB of locals: sixteen times the worker's own page
+#CST_PARTS    = 3
+#CST_SPAN     = 100000
+#CST_BLOCK    = 64                ; one line per partition: first, last, sum, core
+
+; The words the service shares with core 0, each on a line of its own.
+#CST_O_COUNT  = 0
+#CST_O_STOP   = 64
+#CST_O_WHERE  = 128
+Global Dim cst_words.i[24]
+Global Dim cst_parts.i[#CST_PARTS * 8]
+Global cst_failed.i
+
+; The service: ordinary generated code. It counts a shared word up until the
+; stop word is set, and walks an array of locals far larger than the worker's
+; page, reading each slot back before it writes it again.
+Procedure.i CoreServiceTestLoop(*p)
+  Protected Dim deep.i[#CST_DEEP]
+  Protected n.i
+  Protected slot.i
+  Protected was.i
+  PokeI(*p + #CST_O_WHERE, @deep[0])
+  n = 0
+  While PeekI(*p + #CST_O_STOP) = 0
+    slot = n & (#CST_DEEP - 1)
+    was = 0
+    If n >= #CST_DEEP : was = n - #CST_DEEP : EndIf
+    If deep[slot] <> was : ProcedureReturn 1 : EndIf
+    deep[slot] = n
+    n = n + 1
+    PokeI(*p + #CST_O_COUNT, n)
+  Wend
+  ProcedureReturn 0
+EndProcedure
+
+Procedure CoreServiceTestStop(core.i, seconds.i)
+  PokeI(@cst_words[0] + #CST_O_STOP, 1)
+EndProcedure
+
+; One partition of the run beside it: its own sum, and the core it ran on.
+Procedure.i CoreServiceTestPart(*p)
+  Protected i.i
+  Protected sum.i
+  sum = 0
+  For i = PeekI(*p) To PeekI(*p + 8)
+    sum = sum + i
+  Next
+  PokeI(*p + 16, sum)
+  PokeI(*p + 24, CoreRawId())
+  ProcedureReturn 0
+EndProcedure
+
+Procedure cstSay(good.i, *what)
+  If good <> 0
+    Print("  ok    ")
+  Else
+    Print("  FAIL  ")
+    cst_failed = cst_failed + 1
+  EndIf
+  str_print_at(*what)
+  PrintNl()
+EndProcedure
+
+; Does the counter move within a tenth of a second?
+Procedure.i cstMoves()
+  Define was.i
+  Define t0.i
+  was = PeekI(@cst_words[0] + #CST_O_COUNT)
+  t0 = millis()
+  While millis() - t0 < 100
+    If PeekI(@cst_words[0] + #CST_O_COUNT) <> was : ProcedureReturn 1 : EndIf
+  Wend
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.i cstPartsRight()
+  Define i.i
+  Define a.i
+  Define b.i
+  For i = 0 To #CST_PARTS - 1
+    a = i * #CST_SPAN + 1
+    b = (i + 1) * #CST_SPAN
+    If cst_parts[i * 8 + 2] <> (a + b) * #CST_SPAN / 2 : ProcedureReturn 0 : EndIf
+    If cst_parts[i * 8 + 3] <> i : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
+
+Procedure CmdCoreAcceptService()
+  Define i.i
+  Define at.i
+  Define before.i
+  Define r.i
+  cst_failed = 0
+  For i = 0 To 23 : cst_words[i] = 0 : Next
+  For i = 0 To #CST_PARTS * 8 - 1 : cst_parts[i] = 0 : Next
+  For i = 0 To #CST_PARTS - 1
+    cst_parts[i * 8 + 0] = i * #CST_SPAN + 1
+    cst_parts[i * 8 + 1] = (i + 1) * #CST_SPAN
+  Next
+  PrintN("coretest service: a service on core 3, and a parallel run on cores 0, 1 and 2.")
+
+  If CoreServiceStart(#CST_CORE, @CoreServiceTestLoop, @cst_words[0]) = 0
+    CoreServiceSayWhy()
+    PrintN("coretest service FAIL: it was not started, so nothing was tested.")
+    ProcedureReturn
+  EndIf
+  cstSay(CoreServiceOnStop(#CST_CORE, @CoreServiceTestStop), "the service was started, and has a way to be stopped")
+  cstSay(cstMoves(), "its counter moves")
+  cstSay(Bool(CoreParallelCores() = #CST_PARTS), "three partitions are offered while it runs")
+
+  r = CoreParallelRun(@CoreServiceTestPart, @cst_parts[0], #CST_BLOCK, #CST_PARTS)
+  cstSay(Bool(r <> 0 And cstPartsRight() <> 0), "a run of three partitions beside it is right, on cores 0, 1 and 2")
+  r = CoreParallelRun(@CoreServiceTestPart, @cst_parts[0], #CST_BLOCK, #CST_PARTS + 1)
+  cstSay(Bool(r = 0 And CoreParallelErr() = #CORE_PAR_ERR_BUSY), "a run of four is refused as busy")
+  r = CoreAcceptReclaim()
+  cstSay(Bool(r = 0 And core_accept_refused = #CORE_ACCEPT_REFUSED_SERVICE And core_accept_fault = 0), "the cores are not given back while it runs")
+
+  before = PeekI(@cst_words[0] + #CST_O_COUNT)
+  cstSay(Bool(cstMoves() <> 0 And CoreServiceDone(#CST_CORE) = 0), "the service still runs after all of that")
+  at = PeekI(@cst_words[0] + #CST_O_WHERE)
+  i = CoreServiceStackBase(#CST_CORE)
+  cstSay(Bool(at >= i + #CORE_SVC_GUARD_BYTES And at + #CST_DEEP * 8 <= i + #CORE_SVC_STACK_BYTES), "its locals are on the service stack")
+
+  r = CoreServiceStopAll(#CST_SECONDS)
+  If r <> 0 : r = CoreServiceJoin(#CST_CORE, #CST_SECONDS) : EndIf
+  cstSay(r, "it stopped when asked; status, both stack guards and rounding are right")
+  If r = 0 : CoreServiceSayWhy() : EndIf
+  If CoreServiceActive(#CST_CORE) = 0
+    cstSay(Bool(CoreServiceResult(#CST_CORE) = 0 And PeekI(@cst_words[0] + #CST_O_COUNT) > before And before > #CST_DEEP), "every local it read back held what it had written")
+  Else
+    PrintN("  The service is still on core 3. The next payload will ask it again, and")
+    PrintN("  is refused if it does not stop.")
+  EndIf
+  cstSay(Bool(CoreParallelCores() = #CORE_PAR_MAX_PARTS), "four partitions are offered again")
+
+  If cst_failed = 0
+    PrintN("coretest service PASS")
+  Else
+    Print("coretest service FAIL: ") : PrintDec(cst_failed) : PrintN(" of the checks above.")
+  EndIf
+EndProcedure

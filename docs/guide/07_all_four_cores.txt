@@ -42,10 +42,13 @@ SvcParallelCores()                                   slot 184
 SvcParallelRun(entry, argsBase, argsStride, count)   slot 185
 SvcParallelStatus(index)                             slot 186
 SvcCaches(want)                                      slot 187 (chapter 5)
+SvcStopAsked()                                       slot 188 (chapter 5)
 @ENDFRAG
 
 `SvcParallelCores()` tells you how many partitions this monitor will run
-at once. It returns 4 or 1, and **it is never an error**. One is a real
+at once. It returns 4 or 1, and **it is never an error**. It returns 3 while
+the monitor's console lives on core 3 beside your program (chapter 4); turn
+that off, `console while-running off`, for a program that needs all four. One is a real
 answer, not a failure: it means "this Anvil will run your work on the
 core you are already on". A monitor older than ABI 1.3 gives you the
 same answer by not having the slot at all. So your payload has exactly
@@ -75,7 +78,7 @@ Call `SvcParallelCores()` **after** your payload has enabled its own MMU
 and caches, not before.
 
 The count is not a constant for the life of your payload. The service
-answers 4 only when the calling context is right, and one of the
+answers more than 1 only when the calling context is right, and one of the
 conditions it checks is that your translation regime and caches are on.
 Ask too early and you get 1 - correctly, and silently, because 1 is a
 legitimate answer - and your payload quietly runs everything on one
@@ -261,6 +264,7 @@ you blame your own kernel for a silence.
 coretest           report ownership, run count, nonces, per-core state
 coretest status    the same thing, spelled out
 coretest run       start cores 1-3 if needed, run 16 verified rounds
+coretest service   run a long job on core 3 beside a parallel run, stop it
 coretest stop      publish stop requests, wait for permanent park
 @ENDFRAG
 

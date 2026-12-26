@@ -60,6 +60,25 @@ EndProcedure
 Procedure.i CoreAcceptReclaim()
   ProcedureReturn 1
 EndProcedure
+; No secondary core is in use here, so no service is either.
+#CORE_SVC_QUIESCE_S = 2
+Procedure.i CoreServiceCount()
+  ProcedureReturn 0
+EndProcedure
+Procedure.i CoreServiceQuiesce(seconds.i)
+  ProcedureReturn 1
+EndProcedure
+Procedure CoreServiceSayWhy()
+EndProcedure
+Procedure.i CacheSecondariesHome(say.i)
+  ProcedureReturn 1
+EndProcedure
+Procedure.i CacheCoreNotHome()
+  ProcedureReturn 0
+EndProcedure
+; And no console's core that could have stopped (Anvil/Kernel/AArch64/two_cores.pbi).
+#UART_CONSOLE_FAULT = 2
+Global uart_consoleDead.i
 Global gShotSeq.i
 
 ; ---- the vocabulary the product files use ----------------------------

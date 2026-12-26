@@ -699,6 +699,15 @@ Procedure.i TlsClientClose(h.i)
   ProcedureReturn #SVC_OK
 EndProcedure
 
+; How many connections are open or being opened.
+Procedure.i TlsClientOpenCount()
+ Define slot.i,n.i
+ For slot=0 To #TLSC_CONNECTIONS-1
+  If tlsc_handles[slot]>0 : n=n+1 : EndIf
+ Next
+ ProcedureReturn n
+EndProcedure
+
 ; A payload's connection ends with it (RunAt -> PayNetPayloadReturned).
 Procedure TlsClientPayloadReturned()
  Define slot.i,rc.i

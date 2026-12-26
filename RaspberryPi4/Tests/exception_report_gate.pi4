@@ -5,6 +5,10 @@ Procedure GatePrint(p.i) : gate_mirror = gate_mirror + 1 : EndProcedure
 Procedure GatePrintN(p.i) : gate_mirror = gate_mirror + 1 : EndProcedure
 Procedure PrintNl() : gate_mirror = gate_mirror + 1 : EndProcedure
 Procedure PutHex16(v.i) : gate_mirror = gate_mirror + 1 : EndProcedure
+; The console's own core (RaspberryPi4/Lib/uart.pi4): here the report is always core 0's.
+#UART_CONSOLE_FAULT = 2
+Global uart_consoleDead.i, gMonServing.i, gMonServedSlot.i
+Procedure.i UartOnConsoleCore() : ProcedureReturn 0 : EndProcedure
 ; The message context (forum 791): the report leaves it before the mirror.
 Global gate_abandoned.i
 Procedure UartMessageAbandon() : gate_abandoned = gate_abandoned + 1 : EndProcedure

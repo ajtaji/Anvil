@@ -84,6 +84,10 @@
 #STOPREC_CMD        = #MON_PHASE_LO + 3456
 #STOPREC_CMD_KEPT   = #MON_PHASE_LO + 3520
 #STOPREC_CMD_BYTES  = 32
+; Behind the command, on its line: a reset that was meant cut off a file. No stop, so it takes
+; nothing from the record of one. +0 the word, +8 the boot it was in.
+#STOPREC_CUT        = #MON_PHASE_LO + 3488
+#STOPREC_CUT_MAGIC  = $414E56435554464C ; "ANVCUTFL"
 ; THE START, STEP BY STEP. Behind the command's word, to the end of the page: a head of 64 bytes, a
 ; word for each of 16 steps (milliseconds, and above them its longest silence), the same 128 bytes of
 ; the start before this one, and 32 bytes about that one.
@@ -166,8 +170,13 @@ EndProcedure
 
 ; Before a step; what it gives back is for MonGuardLeave. Steps inside steps
 ; are fine: the innermost is the one that is named.
+;
+; THE RECORD IS CORE 0'S. While a program runs the network may live on a core of its own
+; (console_core.pi4), and its steps are entered there: what is recorded then stays "a
+; payload", which is what this board is doing, and the steps of the other core are its own.
 Procedure.i MonGuardEnter(what.i)
   Define before.i
+  If UartOnConsoleCore() <> 0 : ProcedureReturn 0 : EndIf
   before = stoprec_what
   stoprec_what = what
   If stoprec_ready = 0
@@ -183,6 +192,7 @@ EndProcedure
 
 ; Which of the prompt's services this is, for the record.
 Procedure MonMark(service.i)
+  If UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
   If stoprec_ready <> 0
     PokeI(#STOPREC_LIVE + 56, service)
     MonTrailFlushAt(#STOPREC_LIVE)
@@ -190,6 +200,7 @@ Procedure MonMark(service.i)
 EndProcedure
 
 Procedure MonGuardLeave(before.i)
+  If UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
   stoprec_what = before
   If stoprec_ready = 0
     ProcedureReturn
@@ -205,6 +216,7 @@ EndProcedure
 ; and a read of the counter; the chip is told four times a second at most.
 Procedure MonGuardAlive()
   Define now.i
+  If UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
   If stoprec_dog = 0 And stoprec_booting = 0
     ProcedureReturn
   EndIf
@@ -299,6 +311,23 @@ Procedure StopRecordLeaving()
     PokeI(#STOPREC_START + #START_NOW, 0)
     MonTrailFlushAt(#STOPREC_START)
   EndIf
+EndProcedure
+
+; `reset`, when it cuts off a file that is being written (Board/power.pi4).
+Procedure StopRecordCut()
+  PokeI(#STOPREC_CUT + 8, MonPhaseBoots())
+  PokeI(#STOPREC_CUT, #STOPREC_CUT_MAGIC)
+  MonTrailFlushAt(#STOPREC_CUT)
+EndProcedure
+; 1 when there was such a reset and it has been told: the last one, or only the one that began this start.
+Procedure.i StopRecordSayCut(ofThisStart.i)
+  Define n.i
+  If PeekI(#STOPREC_CUT) <> #STOPREC_CUT_MAGIC : ProcedureReturn 0 : EndIf
+  n = PeekI(#STOPREC_CUT + 8)
+  If ofThisStart <> 0 And n + 1 <> MonPhaseBoots() : ProcedureReturn 0 : EndIf
+  Print("The reset that ended start ") : PrintDec(n)
+  PrintN(" cut off a file that was being written.")
+  ProcedureReturn 1
 EndProcedure
 
 ; The prompt's rounds, by the hook in Anvil/Core/prompt_scheduler.pbi: one more
@@ -795,6 +824,7 @@ Procedure StopRecordTell()
     If stoprec_row >= #BOOT_ROW_MAX
       Print("!! This start ran without the watchdog: the chip had ended ") : PrintDec(stoprec_row) : PrintN(" starts in a row.")
     EndIf
+    StopRecordSayCut(1)
     UartMessageEnd()
   EndIf
   CompilerEndIf
@@ -814,4 +844,5 @@ Procedure CmdLastStop()
   If StopRecordSay(1) = 0
     PrintN("Nothing is recorded: the monitor has not stopped since the power came on.")
   EndIf
+  StopRecordSayCut(0)
 EndProcedure

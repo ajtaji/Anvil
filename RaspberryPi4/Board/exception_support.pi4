@@ -62,6 +62,32 @@ Procedure HwExceptionReport()
   ; run record that survives the reset, is what lets `last run` say "stopped
   ; at a processor exception" afterwards. Plain DRAM writes, flushed; it
   ; does nothing unless a payload is recorded as inside.
+  ; A fault of the monitor's own console core, which works beside a program, is not the
+  ; program's: the run record stays as it is and the program goes on. What that core owned,
+  ; the network, is out of reach from here on, and says so to whoever asks for it. The
+  ; report goes to the stop record and the serial port and nowhere else: the other ways to
+  ; print were this core's own or are the program's. Then the core stands still.
+  If UartOnConsoleCore() <> 0
+    uart_consoleDead = #UART_CONSOLE_FAULT
+    StopRecordException()
+    HwExceptionText("ANVIL: THE CONSOLE'S CORE HAS FAILED, NOT THE PROGRAM'S.")
+    HwExceptionByte(13)
+    HwExceptionByte(10)
+    ; It may have been at work for the program, on a copy of what the program gave it. The slot is
+    ; the first thing to look at then; -1 and -2 are the monitor's own two (Anvil/Hal/abi.pbi).
+    If gMonServing <> 0
+      HwExceptionText("IT WAS ANSWERING THE PROGRAM'S SERVICE SLOT=") : HwExceptionHex(gMonServedSlot)
+      HwExceptionByte(13)
+      HwExceptionByte(10)
+    EndIf
+    HwExceptionText("EL=") : HwExceptionHex(ExceptionEl())
+    HwExceptionText(" ESR=") : HwExceptionHex(ExceptionEsr())
+    HwExceptionText(" PC=") : HwExceptionHex(ExceptionPc())
+    HwExceptionText(" FAR=") : HwExceptionHex(ExceptionFar())
+    HwExceptionByte(13)
+    HwExceptionByte(10)
+    ProcedureReturn                      ; its frame, stack and guard are its own (Anvil/Kernel/exceptions.pbi)
+  EndIf
   RunRecordException(ExceptionEsr(), ExceptionPc(), ExceptionFar())
   StopRecordException()
   HwExceptionText("ANVIL FATAL EL=")

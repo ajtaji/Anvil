@@ -57,7 +57,14 @@ Procedure crc_Build()
     Next
     crc_Tab[n] = c
   Next
+  ; TWO CORES MAY COME HERE AT ONCE, the monitor's console and a program's load. Both then
+  ; write the same 256 words, so neither harms the other; what must not happen is that a core
+  ; sees the flag before the words. The store-release and the load-acquire see to that.
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  AnvilStore(@crc_TabReady, 1)
+  CompilerElse
   crc_TabReady = 1
+  CompilerEndIf
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -75,9 +82,15 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i Crc32Part(crc.i, addr.i, len.i)
   Define i.i
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  If AnvilLoad(@crc_TabReady) = 0
+    crc_Build()
+  EndIf
+  CompilerElse
   If crc_TabReady = 0
     crc_Build()
   EndIf
+  CompilerEndIf
   i = 0
   While i < len
     crc = (crc >> 8) ! crc_Tab[(crc ! PeekA(addr + i)) & $FF]

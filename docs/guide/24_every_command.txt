@@ -1000,10 +1000,19 @@ TCP BY HAND
   tcp keepalive <s>    ask a silent peer after that many seconds; 0 is off
   tcp drop <n>         a test: lose every nth segment on purpose; 0 is off
 
+WHILE A PROGRAM RUNS
+  console              is this console open then, and which commands run
+  console while-running on|off   open it or close it, saved in the settings
+  stop                 ask the program that runs to end: the clean way. It puts its
+                       work away and returns, when it looks for being asked
+  reset                the hard way: it ends the program at once, as a power cut
+                       does, and says so when that cuts off a file being written
+
 PI 4 EL3 ACCEPTANCE
   el3test              one bounded secure-timer IRQ, then one controlled BRK
   coretest status      resident secondary-core ownership and last result
   coretest run         16 coherent job rounds on cores 1, 2 and 3
+  coretest service     a long job on core 3 beside a parallel run, then stopped
   coretest stop        acknowledge and permanently park those workers
 These are explicit diagnostics, never boot actions. After coretest run,
 restart before changing cache policy or entering a payload.

@@ -1356,10 +1356,12 @@ EndProcedure
 ;                 runs (see the header). Join at the prompt first; a radio
 ;                 that drops while the payload runs re-associates by itself
 ;                 as long as the service slot is called.
+; PayNetUpState() is the second half alone, for a caller that must not run the network from
+; where it is: the console's core answers this slot while a command of its own waits for a
+; datagram, and the network it runs in every round would take that datagram for keystrokes.
 ; ----------------------------------------------------------------------
-Procedure.i PayNetUp()
+Procedure.i PayNetUpState()
   Define k.i
-  PayNetService(0)
   If NetIfPreferred() <> #HW_LINK_NONE
     gSvcDetail = 0
     ProcedureReturn #SVC_OK
@@ -1376,6 +1378,10 @@ Procedure.i PayNetUp()
     gSvcDetail = "no network link is up: join a Wi-Fi network at the monitor prompt before starting the payload (the wired port is stopped while a payload runs); a radio that drops re-associates by itself while the network service slot is called"
   CompilerEndIf
   ProcedureReturn #SVC_ESTATE
+EndProcedure
+Procedure.i PayNetUp()
+  PayNetService(0)
+  ProcedureReturn PayNetUpState()
 EndProcedure
 
 ; Slot 73. #HW_LINK_NONE, _WIRED or _WIFI: the interface an outbound

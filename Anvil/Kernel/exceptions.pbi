@@ -1,27 +1,34 @@
-; Primary-core exception capture and current-EL SPx IRQ return, EL2/EL3.
+; Exception capture for each core and current-EL SPx IRQ return, EL2/EL3.
 ; Post-implementation architectural verification (not imported handler code):
 ; Arm 102412_0103_02 pp31-35: vector slots and ERET SPSR/ELR restoration.
 ; Arm Cortex-A72 TRM 100095_0003_06 4.3.35/4.3.40: CPTR TFP bit10.
 ; Arm DDI0595 ID092421 pp310-317,1973-1976,2019-2022: TFP coverage,
 ; TPIDR register access and VBAR alignment. Exact official document URLs and
 ; scope are recorded in docs/EL3_STARTUP_REVIEW.md. No silicon proof claimed.
-; TPIDR_EL2/EL3 is reserved as vector-entry scratch while installed.
+; TPIDR_EL2/EL3 and TPIDRRO_EL0 are reserved as vector-entry scratch while installed.
 ; No interrupt is enabled/unmasked here. No SMC or lower-EL payload ABI.
 ; Only slot 5 (current EL SPx IRQ) may return, and only when callback returns 1.
 ; All other exceptions and unhandled IRQs report once and park.
 ; Nested exceptions park before overwriting the first saved frame.
 ; Callbacks have no arguments. IRQ callback must acknowledge the controller.
 ; Reporter runs after complete capture on an 16 KiB emergency stack.
-; Single primary-core storage: install refuses secondary cores.
+; EACH CORE HAS ITS OWN frame, emergency stack and guard, found by the lowest two
+; bits of MPIDR_EL1, so that two cores can fault at once and each report is of its
+; own core. Install is the primary core's and sets its VBAR; a secondary that runs
+; the monitor's code loads the same VBAR itself (ExceptionVbar). A chip that numbers
+; its cores in another field of MPIDR has one set for all, as every chip had before.
 ; The guard is raised immediately after saving bootstrap x10, before slot/GPR
 ; capture. The mapped writable frame and guard themselves are prerequisites:
 ; a fault accessing that bootstrap memory cannot promise a complete record.
 ; IRQ callbacks must not change EL, translation, stack ownership or DAIF masks.
 ; Return restoration assumes the saved frame remains mapped and unmodified.
 ; ExceptionSp is the handler-entry SP; only slot 5 supports resumable context.
-Global Dim exception_frame.i[114]
-Global Dim exception_stack.i[2050]
-Global exception_active.i
+#EXCEPTION_CORES = 4
+#EXCEPTION_FRAME_BYTES = 1024          ; 832 are used; the vectors shift a core's number by 10
+#EXCEPTION_STACK_BYTES = 16384         ; and here by 14
+Global Dim exception_frame.i[#EXCEPTION_CORES * #EXCEPTION_FRAME_BYTES / 8 + 2]
+Global Dim exception_stack.i[#EXCEPTION_CORES * #EXCEPTION_STACK_BYTES / 8 + 2]
+Global Dim exception_active.i[#EXCEPTION_CORES]
 Global exception_error.i
 Global exception_vbar.i
 Global exception_level.i
@@ -46,8 +53,21 @@ EndProcedure
 Procedure.i ExceptionPc()
   ProcedureReturn ExceptionElr()
 EndProcedure
+; Which set is this core's: what the vectors compute.
+Procedure.i ExceptionCore()
+  ASM
+    mrs x0, mpidr_el1
+    lsl x0, x0, #62
+    lsr x0, x0, #62
+  EndASM
+EndProcedure
+; Is this core inside an exception?
+Procedure.i ExceptionActive()
+  ProcedureReturn exception_active[ExceptionCore()]
+EndProcedure
+; This core's frame, and everything below reads this core's.
 Procedure.i ExceptionFrame()
-  ProcedureReturn ((@exception_frame[0] + 15) >> 4) << 4
+  ProcedureReturn (((@exception_frame[0] + 15) >> 4) << 4) + ExceptionCore() * #EXCEPTION_FRAME_BYTES
 EndProcedure
 Procedure.i ExceptionSlot()
   ProcedureReturn PeekI(ExceptionFrame() + 256)
@@ -73,385 +93,433 @@ ProcedureNaked ExceptionVectors2()
     .align 2048
 exception_vectors_2:
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #0
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #1
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #2
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #3
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #4
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #5
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #6
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #7
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #8
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #9
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #10
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #11
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #12
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #13
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #14
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
     msr tpidr_el2, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #15
     str x10, [x9, #256]
     b exception_capture_2
@@ -539,6 +607,10 @@ exception_capture_2:
     add x10, x10, #:lo12:global_exception_stack
     movz x11, #16384
     add x10, x10, x11
+    mrs x11, mpidr_el1
+    lsl x11, x11, #62
+    lsr x11, x11, #48
+    add x10, x10, x11
     lsr x10, x10, #4
     lsl x10, x10, #4
     mov sp, x10
@@ -557,6 +629,10 @@ exception_capture_2:
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
     ldr q0, [x9, #320]
     ldr q1, [x9, #336]
     ldr q2, [x9, #352]
@@ -601,6 +677,10 @@ exception_capture_2:
     mov sp, x10
     adrp x10, global_exception_active
     add x10, x10, #:lo12:global_exception_active
+    mrs x11, mpidr_el1
+    lsl x11, x11, #62
+    lsr x11, x11, #59
+    add x10, x10, x11
     movz x11, #0
     str x11, [x10]
     ldr x0, [x9, #0]
@@ -652,385 +732,433 @@ ProcedureNaked ExceptionVectors3()
     .align 2048
 exception_vectors_3:
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #0
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #1
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #2
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #3
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #4
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #5
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #6
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #7
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #8
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #9
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #10
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #11
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #12
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #13
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #14
     str x10, [x9, #256]
     b exception_capture_3
     .align 128
     msr tpidr_el3, x9
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    ldr x9, [x9]
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
     cbnz x9, exception_park_3
+    movz x9, #1
+    str x9, [x10]
     adrp x9, global_exception_frame
     add x9, x9, #:lo12:global_exception_frame
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
     str x10, [x9, #80]
-    adrp x9, global_exception_active
-    add x9, x9, #:lo12:global_exception_active
-    movz x10, #1
-    str x10, [x9]
-    adrp x9, global_exception_frame
-    add x9, x9, #:lo12:global_exception_frame
-    add x9, x9, #15
-    lsr x9, x9, #4
-    lsl x9, x9, #4
     movz x10, #15
     str x10, [x9, #256]
     b exception_capture_3
@@ -1118,6 +1246,10 @@ exception_capture_3:
     add x10, x10, #:lo12:global_exception_stack
     movz x11, #16384
     add x10, x10, x11
+    mrs x11, mpidr_el1
+    lsl x11, x11, #62
+    lsr x11, x11, #48
+    add x10, x10, x11
     lsr x10, x10, #4
     lsl x10, x10, #4
     mov sp, x10
@@ -1136,6 +1268,10 @@ exception_capture_3:
     add x9, x9, #15
     lsr x9, x9, #4
     lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
     ldr q0, [x9, #320]
     ldr q1, [x9, #336]
     ldr q2, [x9, #352]
@@ -1180,6 +1316,10 @@ exception_capture_3:
     mov sp, x10
     adrp x10, global_exception_active
     add x10, x10, #:lo12:global_exception_active
+    mrs x11, mpidr_el1
+    lsl x11, x11, #62
+    lsr x11, x11, #59
+    add x10, x10, x11
     movz x11, #0
     str x11, [x10]
     ldr x0, [x9, #0]

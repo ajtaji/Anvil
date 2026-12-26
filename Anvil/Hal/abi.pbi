@@ -149,6 +149,13 @@
 ;      assembly - but no slot may be called from any core but the one
 ;      that was entered. The thing that changed at 1.3 is what the
 ;      payload may put on a secondary, never who may call into Anvil.
+;    * THE MONITOR ITSELF MAY BE AT WORK ON ANOTHER CORE MEANWHILE, where a
+;      board keeps its console alive beside a program (the Raspberry Pi 4,
+;      RaspberryPi4/Board/console_core.pi4). Then the network, the clock, the
+;      settings and the random numbers belong to that core, and the slots that
+;      reach them hand the request over and wait for its answer (SvcAway
+;      below). A payload calls them exactly as before, from the core it was
+;      entered on.
 ;
 ;  The witness for this constraint is a FAILING-BY-DESIGN payload, kept so
 ;  that nobody later concludes the constraint was theoretical. It lives in
@@ -383,7 +390,8 @@ XIncludeFile "Anvil/Hal/service_errors.pbi"
 ;    156   GNSS                      12         7
 ;    168   Crypto and entropy        16         8
 ;    184   Parallel execution         8         3   (new at 1.3; 4 at 1.18:
-;                                                   slot 187 SvcCaches)
+;                                                   slot 187 SvcCaches; 5 at
+;                                                   1.19: 188 SvcStopAsked)
 ;    192   (next group starts here)
 ;
 ;  THE VEHICLE-LINK GROUP KEPT CAN'S BASE AND CAN'S BLOCK SIZE. The
@@ -452,7 +460,63 @@ Global gSvcBuilt.i             ; 1 once BuildServiceTable has filled it
 ; last failed with something board-specific to add. 0 when there is
 ; nothing. VALID ONLY IMMEDIATELY AFTER THE FAILING CALL, and the comment
 ; on SvcErrDetail says so to the payload as well.
+;
+; ONE FOR EACH CORE where the monitor is at work on two (#ANVIL_CORES): the
+; network's owner fails and explains itself while the payload's core does the
+; same, and neither may read the other's sentence. A request that was handed
+; over brings the owner's sentence back with its answer.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim gSvcDetails.i[#ANVIL_CORES]
+Macro gSvcDetail
+gSvcDetails[AnvilCore()]
+EndMacro
+CompilerElse
 Global gSvcDetail.i
+CompilerEndIf
+
+; ----------------------------------------------------------------------
+;  A SLOT WHOSE OWNER IS ANOTHER CORE.
+;
+;  Some of the monitor belongs to one core while a program runs on another: its
+;  state has one writer, and that is not the program's core. gSvcOwner is not 0
+;  then, and a slot that needs such a part asks SvcAway and hands itself over
+;  with SvcAsk: the slot's number and its arguments go to the owner, which runs
+;  the same procedure and gives back what it answered. On the owner SvcAway is
+;  0, so there the procedure goes on and does the work.
+;
+;  A board with one core at work binds nothing, and this is one compare.
+; ----------------------------------------------------------------------
+Global gSvcOwner.i
+Procedure.i SvcOwnNever()
+  ProcedureReturn 1
+EndProcedure
+Procedure.i SvcAskNobody(slot.i, a.i, b.i, c.i, d.i)
+  ProcedureReturn #SVC_ENOSYS
+EndProcedure
+Procedure.i SvcHomeAlready(*why)
+  ProcedureReturn 1
+EndProcedure
+Global *gSvcOwnHook = @SvcOwnNever               ; is this core the owner?
+Global *gSvcAskHook = @SvcAskNobody
+Global *gSvcHomeHook = @SvcHomeAlready
+Procedure SvcOwnerBind(*own, *ask, *home)
+  *gSvcOwnHook = *own
+  *gSvcAskHook = *ask
+  *gSvcHomeHook = *home
+EndProcedure
+Procedure.i SvcAway()
+  If gSvcOwner = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(gSvcOwnHook() = 0)
+EndProcedure
+Procedure.i SvcAsk(slot.i, a.i, b.i, c.i, d.i)
+  ProcedureReturn gSvcAskHook(slot, a, b, c, d)
+EndProcedure
+; For a part that cannot be split between two cores yet: bring what the other core
+; owns back to this one, for as long as this program runs. 1 when it is home.
+Procedure.i SvcHome(*why)
+  If SvcAway() = 0 : ProcedureReturn 1 : EndIf
+  ProcedureReturn gSvcHomeHook(*why)
+EndProcedure
 
 ; 1 when the container being entered declared #PMF_FLAG_RETURNS. Set by
 ; PmfEnter() in Anvil/Core/pmfboot.pbi immediately before the jump; see
@@ -655,6 +719,20 @@ Procedure.i SvcKeyIsGuarded(*key)
   ProcedureReturn 0
 EndProcedure
 
+; THE SETTINGS TABLE AND THE BOOT MEDIUM MAY HAVE TWO OWNERS (SvcAway). Then the
+; table's owner writes the entry and the text of the file, and the file itself is
+; written here.
+#SVC_ASK_FAILS_ZERO = -1               ; not slots: what these two ask the owner for
+#SVC_ASK_SETTINGS_TEXT = -2
+Procedure.i svcFailsZero()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(#SVC_ASK_FAILS_ZERO, 0, 0, 0, 0) : EndIf
+  ProcedureReturn SettingsSet(SvcKeyFails(), "0")
+EndProcedure
+Procedure.i svcSettingsWrite()
+  If SvcAway() <> 0 : ProcedureReturn SettingsSaveText(SvcAsk(#SVC_ASK_SETTINGS_TEXT, 0, 0, 0, 0)) : EndIf
+  ProcedureReturn SettingsSave()
+EndProcedure
+
 ; Slot 7. Clear boot.fails.
 ;
 ; THE PAYLOAD CALLS THIS ONCE, WHEN IT REACHES ITS OWN STEADY STATE - NOT
@@ -666,11 +744,11 @@ EndProcedure
 ; IT IS THE ONLY SANCTIONED WAY TO CLEAR THE COUNTER. SvcSettingSet
 ; refuses the key outright - see slot 65.
 Procedure.i SvcBootOk()
-  If SettingsSet(SvcKeyFails(), "0") = 0
+  If svcFailsZero() = 0
     gSvcDetail = "the settings store would not accept the write"
     ProcedureReturn #SVC_EIO
   EndIf
-  If SettingsSave() = 0
+  If svcSettingsWrite() = 0
     gSvcDetail = "the settings store could not be written to the medium"
     ProcedureReturn #SVC_EIO
   EndIf
@@ -746,13 +824,10 @@ Procedure.i SvcParallelCores()
   ProcedureReturn CoreParallelCores()
 EndProcedure
 
-; Slot 185. RUN entry ON count CORES AND JOIN.
-Procedure.i SvcParallelRun(entry.i, argsBase.i, argsStride.i, count.i)
-  Define r.i
-  If SvcRequireCap(#CAP_PARALLEL, "parallel", "this monitor cannot run a payload procedure on more than one core") = 0
-    ProcedureReturn #SVC_ENOCAP
-  EndIf
-  r = CoreParallelRun(entry, argsBase, argsStride, count)
+; What the last CoreParallelRun answered, in the table's words. Apart from the
+; run, because a board with its console on another core runs the partitions
+; without holding the monitor and holds it only for this.
+Procedure.i SvcParallelAnswer(r.i)
   If r <> 0
     gSvcDetail = 0
     ProcedureReturn #SVC_OK
@@ -768,7 +843,7 @@ Procedure.i SvcParallelRun(entry.i, argsBase.i, argsStride.i, count.i)
       gSvcDetail = "a parallel run may only be started from the core the payload was entered on, at EL3, with interrupts masked"
       ProcedureReturn #SVC_EPERM
     Case #CORE_PAR_ERR_BUSY
-      gSvcDetail = "the secondary cores could not be started because something else already holds them"
+      gSvcDetail = "fewer cores are free than partitions were asked for: the monitor's network and console may live on one while a program runs, so ask slot 184 for the number first"
       ProcedureReturn #SVC_EBUSY
     Case #CORE_PAR_ERR_STATE
       gSvcDetail = "a secondary core has an unfinished job outstanding or was permanently parked, and neither is recoverable without a reset"
@@ -788,6 +863,16 @@ Procedure.i SvcParallelRun(entry.i, argsBase.i, argsStride.i, count.i)
   EndSelect
   gSvcDetail = "the parallel run did not complete and gave no reason, which is itself a defect worth reporting"
   ProcedureReturn #SVC_EIO
+EndProcedure
+
+; Slot 185. RUN entry ON count CORES AND JOIN.
+Procedure.i SvcParallelRun(entry.i, argsBase.i, argsStride.i, count.i)
+  Define r.i
+  If SvcRequireCap(#CAP_PARALLEL, "parallel", "this monitor cannot run a payload procedure on more than one core") = 0
+    ProcedureReturn #SVC_ENOCAP
+  EndIf
+  r = CoreParallelRun(entry, argsBase, argsStride, count)
+  ProcedureReturn SvcParallelAnswer(r)
 EndProcedure
 
 ; Slot 186. WHAT PARTITION index DID. The entry's own return value on a
@@ -858,11 +943,45 @@ Procedure.i SvcCaches(want.i)
     ProcedureReturn #SVC_ENOSYS
   EndIf
   If gSvcCachesHook(want) = 0
+    If want = 0
+      gSvcDetail = "one of the monitor's other cores would not leave its work, so the caches stay on"
+      ProcedureReturn #SVC_EIO
+    EndIf
     gSvcDetail = "the monitor could not build its tables, so the caches stay as they were"
     ProcedureReturn #SVC_EIO
   EndIf
   gSvcDetail = 0
   ProcedureReturn #SVC_OK
+EndProcedure
+
+; Slot 188. HAS SOMEBODY ASKED THIS PROGRAM TO END (ABI 1.19)? 1 from the moment
+; `stop` is typed at the console while the program runs, until the next program is
+; entered; 0 otherwise, and always 0 on a board whose console does not run beside a
+; program. IT IS A QUESTION AND NOT AN ORDER: nothing happens to a program that does
+; not ask. One that does looks once a frame, or once a round of its loop, puts away
+; what it has open, and returns from its entry point.
+;
+; gSvcStopLooks counts the questions, so that `stop` can say whether the program
+; that is running has ever looked.
+Global gSvcStopAsked.i
+Global gSvcStopLooks.i
+Procedure.i SvcStopAsked()
+  gSvcStopLooks = gSvcStopLooks + 1
+  If gsrKnock <> 0 : gsrDoor() : EndIf             ; a program without graphics is asked here
+  ProcedureReturn gSvcStopAsked
+EndProcedure
+; A program is about to be entered: nobody has asked it anything yet, and the board
+; may have something of the last one's to forget as well.
+Procedure SvcEnterNothing()
+EndProcedure
+Global *gSvcEnterHook = @SvcEnterNothing
+Procedure SvcEnterBind(*fn)
+  *gSvcEnterHook = *fn
+EndProcedure
+Procedure SvcStopForget()
+  gSvcStopAsked = 0
+  gSvcStopLooks = 0
+  gSvcEnterHook()
 EndProcedure
 
 ; Slot 8. Back to the prompt. DOES NOT RETURN - unless the container did
@@ -1130,6 +1249,7 @@ EndProcedure
 ; is how a #HW_CLK_RESTORED floor gets logged as a measurement.
 Procedure.i SvcUtc(*out)
   Define i.i
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(17, *out, 0, 0, 0) : EndIf
   If *out = 0
     gSvcDetail = "the record pointer was zero"
     ProcedureReturn #SVC_EARG
@@ -1152,6 +1272,7 @@ EndProcedure
 
 ; Slot 18. The same code without filling anything.
 Procedure.i SvcClockProvenance()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(18, 0, 0, 0, 0) : EndIf
   ProcedureReturn SvcClockProv()
 EndProcedure
 
@@ -1166,6 +1287,7 @@ EndProcedure
 ; authoritative sync", which is not a large uncertainty - it is no
 ; measurement at all, and the caller must not treat it as a number.
 Procedure.i SvcClockUncertaintyMs()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(19, 0, 0, 0, 0) : EndIf
   CompilerIf #CAP_RTC = 1
   ProcedureReturn HwClockUncertaintyMs()
   CompilerElse
@@ -1175,6 +1297,7 @@ EndProcedure
 
 ; Slot 20. Native monotonic microseconds at authoritative sync, or -1.
 Procedure.i SvcUtcLastSyncTicks()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(20, 0, 0, 0, 0) : EndIf
   CompilerIf #CAP_RTC = 1
   ProcedureReturn HwClockLastSyncTicks()
   CompilerElse
@@ -1920,6 +2043,7 @@ Procedure.i SvcSettingGet(*key, *buf, n.i)
   Define src.i
   Define i.i
   Define c.i
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(64, *key, *buf, n, 0) : EndIf
   If *key = 0 Or *buf = 0 Or n <= 0
     gSvcDetail = "a zero key or buffer pointer, or a length of zero"
     ProcedureReturn #SVC_EARG
@@ -1957,6 +2081,7 @@ EndProcedure
 ; counter through SvcBootOk() at its own steady state, which is the whole
 ; point of that being a separate slot.
 Procedure.i SvcSettingSet(*key, *val)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(65, *key, *val, 0, 0) : EndIf
   If *key = 0 Or *val = 0
     gSvcDetail = "a zero key or value pointer"
     ProcedureReturn #SVC_EARG
@@ -1974,7 +2099,7 @@ Procedure.i SvcSettingSet(*key, *val)
 EndProcedure
 
 Procedure.i SvcSettingSave()
-  If SettingsSave() = 0
+  If svcSettingsWrite() = 0
     gSvcDetail = "the settings store could not be written to the medium"
     ProcedureReturn #SVC_EIO
   EndIf
@@ -1983,6 +2108,7 @@ Procedure.i SvcSettingSave()
 EndProcedure
 
 Procedure.i SvcSettingDel(*key)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(67, *key, 0, 0, 0) : EndIf
   If *key = 0
     gSvcDetail = "the key pointer was zero"
     ProcedureReturn #SVC_EARG
@@ -2104,31 +2230,39 @@ Procedure.i SvcUdpResult(rc.i)
  ProcedureReturn rc
 EndProcedure
 Procedure.i SvcUdpOpen(family.i,kind.i,port.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(200, family, kind, port, 0) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServiceOpen(family,kind,port))
 EndProcedure
 Procedure.i SvcUdpSendTo(handle.i,peer.i,data.i,bytes.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(201, handle, peer, data, bytes) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServiceSendTo(handle,peer,data,bytes))
 EndProcedure
 Procedure.i SvcUdpReceive(handle.i,info.i,data.i,capacity.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(202, handle, info, data, capacity) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServiceReceive(handle,info,data,capacity))
 EndProcedure
 Procedure.i SvcUdpPeek(handle.i,info.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(203, handle, info, 0, 0) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServicePeek(handle,info))
 EndProcedure
 Procedure.i SvcUdpStatus(handle.i,status.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(204, handle, status, 0, 0) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServiceStatus(handle,status))
 EndProcedure
 Procedure.i SvcUdpClose(handle.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(205, handle, 0, 0, 0) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServiceClose(handle))
 EndProcedure
 Procedure.i SvcUdpService()
  Define before.i
+  ; The network's owner is another core and serves it by itself, this program's connections too.
+  If SvcAway() <> 0 : gSvcDetail = 0 : ProcedureReturn 0 : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  CompilerIf #ANVIL_PAYLOAD_NET = 1
   ProcedureReturn PayNetService(0)
@@ -2147,6 +2281,7 @@ Procedure.i SvcUdpService()
  CompilerEndIf
 EndProcedure
 Procedure.i SvcUdpDiscard(handle.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(207, handle, 0, 0, 0) : EndIf
  If SvcUdpReady()=0 : ProcedureReturn #SVC_ENOCAP : EndIf
  ProcedureReturn SvcUdpResult(UdpServiceDiscard(handle))
 EndProcedure
@@ -2155,6 +2290,7 @@ CompilerEndIf
 CompilerIf #ANVIL_PAYLOAD_NET = 1
 
 Procedure.i SvcNetUp()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(72, 0, 0, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2162,6 +2298,7 @@ Procedure.i SvcNetUp()
 EndProcedure
 
 Procedure.i SvcNetLink()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(73, 0, 0, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2170,6 +2307,7 @@ Procedure.i SvcNetLink()
 EndProcedure
 
 Procedure.i SvcNetAddr()
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(74, 0, 0, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn 0
   EndIf
@@ -2178,6 +2316,7 @@ Procedure.i SvcNetAddr()
 EndProcedure
 
 Procedure.i SvcDnsResolve(*name)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(75, *name, 0, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2185,6 +2324,7 @@ Procedure.i SvcDnsResolve(*name)
 EndProcedure
 
 Procedure.i SvcTcpOpen(ip.i, port.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(76, ip, port, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2194,6 +2334,7 @@ EndProcedure
 ; Slot88, ABI1.11: destination is 16 network-order bytes, copied on open.
 ; Uses the existing TCP handle state/send/receive/close services.
 Procedure.i SvcTcpOpen6(destination.i,port.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(88, destination, port, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET,"net","this board has no network interface Anvil can reach")=0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2201,6 +2342,7 @@ Procedure.i SvcTcpOpen6(destination.i,port.i)
 EndProcedure
 
 Procedure.i SvcDnsResolve6(name.i,destination.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(89, name, destination, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET,"net","this board has no network interface Anvil can reach")=0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2208,6 +2350,7 @@ Procedure.i SvcDnsResolve6(name.i,destination.i)
 EndProcedure
 
 Procedure.i SvcTcpSend(h.i, *b, n.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(77, h, *b, n, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2215,6 +2358,7 @@ Procedure.i SvcTcpSend(h.i, *b, n.i)
 EndProcedure
 
 Procedure.i SvcTcpRecv(h.i, *b, n.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(78, h, *b, n, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2222,6 +2366,7 @@ Procedure.i SvcTcpRecv(h.i, *b, n.i)
 EndProcedure
 
 Procedure.i SvcTcpClose(h.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(79, h, 0, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2229,6 +2374,8 @@ Procedure.i SvcTcpClose(h.i)
 EndProcedure
 
 Procedure.i SvcNetService(sliceMs.i)
+  ; The network's owner is another core and serves it by itself, this program's connections too.
+  If SvcAway() <> 0 : gSvcDetail = 0 : ProcedureReturn 0 : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2236,6 +2383,7 @@ Procedure.i SvcNetService(sliceMs.i)
 EndProcedure
 
 Procedure.i SvcTcpState(h.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(86, h, 0, 0, 0) : EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2249,6 +2397,12 @@ EndProcedure
 ; Nothing waits: Open answers at once and the name, TCP and the handshake
 ; advance in SvcNetService and every TLS slot.
 Procedure.i SvcTlsOpen(*host, port.i)
+  ; TLS works on one core only: its arithmetic runs in slices behind this core's timer, and the root
+  ; certificates come from the boot medium, which is this core's. So the network comes home first.
+  If SvcHome("a TLS connection") = 0
+    gSvcDetail = "the monitor's network is on another core and would not come back for a TLS connection"
+    ProcedureReturn #SVC_EBUSY
+  EndIf
   If SvcRequireCap(#CAP_NET, "net", "this board has no network interface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2294,6 +2448,12 @@ EndProcedure
 ; ABI 1.13, reserved network slots 90/91. No existing slot moves.
 Procedure.i SvcTlsOpenAlpn(host.i,port.i,protocols.i,bytes.i)
   Define i.i,terminated.i
+  ; TLS works on one core only: its arithmetic runs in slices behind this core's timer, and the root
+  ; certificates come from the boot medium, which is this core's. So the network comes home first.
+  If SvcHome("a TLS connection") = 0
+    gSvcDetail = "the monitor's network is on another core and would not come back for a TLS connection"
+    ProcedureReturn #SVC_EBUSY
+  EndIf
   If SvcRequireCap(#CAP_NET,"net","this board has no network interface Anvil can reach")=0 : ProcedureReturn #SVC_ENOCAP : EndIf
   If bytes<0 Or bytes>256 : ProcedureReturn #SVC_EARG : EndIf
   If bytes>0
@@ -2804,11 +2964,25 @@ EndProcedure
 ;  SvcGnssFix(*fix) the 64-byte record, laid out in gnss.pbi; answers the
 ;                   quality (#HW_GNSS_*). Always fills.
 ; ======================================================================
+; A receiver on USB is this core's; one on the network reads a socket and its own framer
+; in one piece, so the network comes home for it (SvcHome). 1 when it may go on.
+Procedure.i svcGnssHome()
+  Define *v
+  If SvcAway() = 0 : ProcedureReturn 1 : EndIf
+  *v = SettingsGet("gnss.source")
+  If *v = 0 : ProcedureReturn 1 : EndIf
+  If (PeekA(*v) | 32) <> 110 : ProcedureReturn 1 : EndIf       ; n, network
+  If SvcHome("a satellite receiver on the network") <> 0 : ProcedureReturn 1 : EndIf
+  gSvcDetail = "the monitor's network is on another core and would not come back for the receiver"
+  ProcedureReturn 0
+EndProcedure
+
 Procedure.i SvcGnssUp()
   If SvcRequireCap(#CAP_GNSS, "gnss", "this board has no satellite receiver Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
   CompilerIf #CAP_GNSS = 1
+  If svcGnssHome() = 0 : ProcedureReturn #SVC_EBUSY : EndIf
   If HwGnssUp() = 0
     gSvcDetail = HwGnssErrText()
     ProcedureReturn #SVC_EIO
@@ -2825,6 +2999,7 @@ Procedure.i SvcGnssPoll()
     ProcedureReturn #SVC_ENOCAP
   EndIf
   CompilerIf #CAP_GNSS = 1
+  If svcGnssHome() = 0 : ProcedureReturn #SVC_EBUSY : EndIf
   ProcedureReturn HwGnssPoll()
   CompilerElse
   ProcedureReturn #SVC_ENOSYS
@@ -2893,6 +3068,7 @@ EndProcedure
 ;  and answer #SVC_ENOSYS.
 ; ======================================================================
 Procedure.i SvcSha256(*in, n.i, *out32)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(168, *in, n, *out32, 0) : EndIf
   If *in = 0 Or *out32 = 0 Or n < 0
     gSvcDetail = "a zero input or output pointer, or a negative length"
     ProcedureReturn #SVC_EARG
@@ -2904,18 +3080,25 @@ Procedure.i SvcSha256(*in, n.i, *out32)
 EndProcedure
 
  ; ABI1.10 fills the reserved entropy slots. Providers remain board-owned.
-Procedure.i SvcRandom(dst.i,n.i)
+Procedure.i svcRandomFill(dst.i,n.i)
   Define rc.i
-  If randomServiceBound<>0
-    If dst<=0 Or n<1 Or n>#RANDOM_SERVICE_MAX Or dst>$7FFFFFFFFFFFFFFF-n : ProcedureReturn #SVC_EARG : EndIf
-    If InPayload(dst,dst+n-1)=0 : ProcedureReturn #SVC_EARG : EndIf
-  EndIf
   rc=RandomServiceBytes(dst,n)
   If rc<0 : gSvcDetail="random bytes unavailable, invalid request, or entropy provider failure" : EndIf
   ProcedureReturn rc
 EndProcedure
+; Where the bytes may go is asked on the program's own core, before the request is handed over: the
+; owner fills a buffer of the monitor's.
+Procedure.i SvcRandom(dst.i,n.i)
+  If randomServiceBound<>0
+    If dst<=0 Or n<1 Or n>#RANDOM_SERVICE_MAX Or dst>$7FFFFFFFFFFFFFFF-n : ProcedureReturn #SVC_EARG : EndIf
+    If InPayload(dst,dst+n-1)=0 : ProcedureReturn #SVC_EARG : EndIf
+  EndIf
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(175, dst, n, 0, 0) : EndIf
+  ProcedureReturn svcRandomFill(dst,n)
+EndProcedure
 Procedure.i SvcRandomReady()
   Define rc.i
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(176, 0, 0, 0, 0) : EndIf
   rc=RandomServiceReady()
   If rc<0 : gSvcDetail="no usable resident entropy provider" : EndIf
   ProcedureReturn rc
@@ -3154,6 +3337,7 @@ Procedure BuildServiceTable()
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 1] = @SvcParallelRun
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 2] = @SvcParallelStatus
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 3] = @SvcCaches
+  gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 4] = @SvcStopAsked
 
   ; --- file handles, base 192 (new at 1.4) ----------------------------
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_FILEH + 0] = @SvcFileHOpen

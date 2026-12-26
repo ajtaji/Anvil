@@ -778,7 +778,15 @@ Global Dim set_keys.a[#SET_KEY_BYTES]
 Global Dim set_vals.a[#SET_VAL_BYTES]
 Global set_count.i = 0
 
+; Why the last call failed, for each core where the monitor works on two.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim set_errs.i[#ANVIL_CORES]
+Macro set_err
+set_errs[AnvilCore()]
+EndMacro
+CompilerElse
 Global set_err.i     = #SET_ERR_NONE
+CompilerEndIf
 Global set_errLine.i = 0     ; which line of the file, counting from 1
 Global set_fatErr.i  = 0     ; fat.pi4's code, when set_err = #SET_ERR_FAT
 Global set_dirty.i   = 0     ; 1 when the table differs from the file
@@ -792,12 +800,11 @@ Global set_wifiRevision.i = 0
 Global set_wifiBatchDepth.i = 0
 Global set_wifiBatchChanged.i = 0
 
-; The key the caller asked for, folded and validated by set_MakeKey.
-; SAME PATTERN AS fat.pi4's fat_wantName (fat.pi4:1338) and for the same
-; reason: parameters lower to fixed global slots on this target, so the
-; validated form is put somewhere stable and the search reads it from
-; there rather than being handed a pointer that may have moved.
-Global Dim set_wantKey.a[#SET_KEY_STRIDE]
+; THE KEY THE CALLER ASKED FOR, folded and validated by set_MakeKey, lives in the
+; frame of the procedure that looks for it and is handed on by address. Until
+; 2026-12-26 it was one global buffer, and two cores that read a setting at the
+; same moment looked for a mixture of two names. Reading the table is safe on any
+; number of cores now; writing it (Set, Remove, Parse, Reset) has one owner.
 
 ; The file's text, both directions. See the note at #SET_TEXT_MAX.
 Global Dim set_text.a[#SET_TEXT_MAX]
@@ -999,7 +1006,7 @@ Procedure.i set_FoldByte(c.i)
   ProcedureReturn c
 EndProcedure
 
-Procedure.i set_MakeKey(*key)
+Procedure.i set_MakeKey(*key, *want)
   Define i.i
   Define c.i
   Define n.i
@@ -1035,10 +1042,10 @@ Procedure.i set_MakeKey(*key)
     Else
       ProcedureReturn set_Fail(#SET_ERR_KEY_CHAR)
     EndIf
-    set_wantKey[i] = c
+    PokeA(*want + i, c)
     i = i + 1
   Wend
-  set_wantKey[n] = 0
+  PokeA(*want + n, 0)
   ProcedureReturn 1
 EndProcedure
 
@@ -1094,7 +1101,7 @@ EndProcedure
 ; Where set_wantKey is in the table, or -1. Takes no argument for the
 ; same reason fat_FindEntry does not (fat.pi4:2703): the thing being
 ; looked for is already in a stable place.
-Procedure.i set_FindWant()
+Procedure.i set_FindWant(*want)
   Define i.i
   Define j.i
   Define *k
@@ -1108,7 +1115,7 @@ Procedure.i set_FindWant()
     j = 0
     While j < #SET_KEY_STRIDE
       a = PeekA(*k + j)
-      b = set_wantKey[j]
+      b = PeekA(*want + j)
       If a <> b
         same = 0
         Break
@@ -1275,6 +1282,7 @@ EndProcedure
 ;  the caller would have no way to tell it from success.
 ; ----------------------------------------------------------------------
 Procedure.i SettingsSet(*key, *value)
+  Dim set_wantKey.a[#SET_KEY_STRIDE]
   Define idx.i
   Define n.i
   Define i.i
@@ -1282,14 +1290,14 @@ Procedure.i SettingsSet(*key, *value)
 
   set_err = #SET_ERR_NONE
 
-  If set_MakeKey(*key) = 0
+  If set_MakeKey(*key, @set_wantKey[0]) = 0
     ProcedureReturn 0
   EndIf
   If set_CheckValue(*value) = 0
     ProcedureReturn 0
   EndIf
 
-  idx = set_FindWant()
+  idx = set_FindWant(@set_wantKey[0])
   same = 0
   If idx >= 0
     same = 1
@@ -1406,12 +1414,13 @@ EndProcedure
 ; the whole point: a caller prints it, or hands it to a radio, without
 ; needing a buffer of its own.
 Procedure.i SettingsGet(*key)
+  Dim set_wantKey.a[#SET_KEY_STRIDE]
   Define idx.i
   set_err = #SET_ERR_NONE
-  If set_MakeKey(*key) = 0
+  If set_MakeKey(*key, @set_wantKey[0]) = 0
     ProcedureReturn 0
   EndIf
-  idx = set_FindWant()
+  idx = set_FindWant(@set_wantKey[0])
   If idx < 0
     set_err = #SET_ERR_NOTFOUND
     ProcedureReturn 0
@@ -1424,14 +1433,15 @@ EndProcedure
 ; #SET_ERR_NOTFOUND behind would poison the next SettingsErrorText() the
 ; monitor happened to print.
 Procedure.i SettingsHas(*key)
+  Dim set_wantKey.a[#SET_KEY_STRIDE]
   Define idx.i
   Define save.i
   save = set_err
-  If set_MakeKey(*key) = 0
+  If set_MakeKey(*key, @set_wantKey[0]) = 0
     set_err = save
     ProcedureReturn 0
   EndIf
-  idx = set_FindWant()
+  idx = set_FindWant(@set_wantKey[0])
   set_err = save
   If idx < 0
     ProcedureReturn 0
@@ -1460,16 +1470,17 @@ EndProcedure
 ;  changes nobody made. Thirty-two entries of 128 bytes is nothing.
 ; ----------------------------------------------------------------------
 Procedure.i SettingsRemove(*key)
+  Dim set_wantKey.a[#SET_KEY_STRIDE]
   Define idx.i
   Define i.i
   Define j.i
   Define wifiChanged.i
 
   set_err = #SET_ERR_NONE
-  If set_MakeKey(*key) = 0
+  If set_MakeKey(*key, @set_wantKey[0]) = 0
     ProcedureReturn 0
   EndIf
-  idx = set_FindWant()
+  idx = set_FindWant(@set_wantKey[0])
   If idx < 0
     ProcedureReturn set_Fail(#SET_ERR_NOTFOUND)
   EndIf
@@ -1534,9 +1545,10 @@ EndProcedure
 ; ======================================================================
 
 Procedure.i SettingsIsSecret(*key)
+  Dim set_wantKey.a[#SET_KEY_STRIDE]
   Define save.i
   save = set_err
-  If set_MakeKey(*key) = 0
+  If set_MakeKey(*key, @set_wantKey[0]) = 0
     set_err = save
     ProcedureReturn 0
   EndIf
@@ -2070,7 +2082,11 @@ EndProcedure
 ;  save was refused and nothing was touched", which is the difference
 ;  between a settings file and half a settings file.
 ; ----------------------------------------------------------------------
-Procedure.i SettingsSave()
+; IN TWO HALVES, because the table and the medium may belong to two cores
+; (Anvil/Hal/abi.pbi, svcSettingsWrite): the table's owner makes the text, and
+; whoever has the medium writes it.
+; The length of the text, or a negative number with set_err saying why there is none.
+Procedure.i SettingsSaveMake()
   Define n.i
 
   set_err = #SET_ERR_NONE
@@ -2079,13 +2095,20 @@ Procedure.i SettingsSave()
   ; The partial-load guard. See THE STRICT PARSE in the header - this is
   ; the whole reason set_loadState exists.
   If set_loadState = 2
-    ProcedureReturn set_Fail(#SET_ERR_UNSAFE_SAVE)
+    set_Fail(#SET_ERR_UNSAFE_SAVE)
+    ProcedureReturn -1
   EndIf
 
   n = SettingsSerialise(@set_text[0], #SET_TEXT_MAX)
   If n < 0
-    ProcedureReturn 0            ; SettingsSerialise set the code
+    ProcedureReturn -1           ; SettingsSerialise set the code
   EndIf
+  ProcedureReturn n
+EndProcedure
+
+; The text of `n` bytes that SettingsSaveMake left, into the file. 1 on success.
+Procedure.i SettingsSaveText(n.i)
+  If n < 0 : ProcedureReturn 0 : EndIf
 
   If HwFileWritable() = 0
     set_fatErr = #HW_FILE_READONLY
@@ -2107,6 +2130,10 @@ Procedure.i SettingsSave()
   set_dirty = 0
   set_loadState = 1
   ProcedureReturn 1
+EndProcedure
+
+Procedure.i SettingsSave()
+  ProcedureReturn SettingsSaveText(SettingsSaveMake())
 EndProcedure
 
 Procedure.i SettingsLoadState()

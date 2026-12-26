@@ -491,7 +491,7 @@ EndProcedure
 ;  them itself: if nothing is loaded, load them. Idempotent - a second
 ;  call with slots already in memory does nothing.
 Procedure wifi_EnsureSettings()
-  If SettingsWifiSlotCount() <> 0
+  If SettingsWifiSlotCount() <> 0 Or StorageElsewhere() <> 0
     ProcedureReturn
   EndIf
   ; SettingsLoad() does NOT bring the medium up - CmdSettingsLoad does
@@ -512,6 +512,9 @@ Global wifi_preferenceSaved.i = 0
 
 Procedure.i wifi_PreferredSlot()
   Define n.i
+  If wifi_preferenceLoaded = 0 And StorageElsewhere() <> 0
+    ProcedureReturn 0                    ; not read yet, and the medium is another core's now
+  EndIf
   If wifi_preferenceLoaded = 0 And StorageUp() <> 0
     wifi_preferenceLoaded = 1
     If HwFileOpen("WIFIPREF.TXT") <> 0
@@ -1194,12 +1197,19 @@ Procedure.i wifi_PmkKey(slot.i)
   ProcedureReturn @wifi_keyBuf[0]
 EndProcedure
 
+Global gWifiPmkOwed.i                    ; a key to keep, found while the medium was another core's
+Global gWifiRadioWaits.i                 ; it has been said that the radio's restart waits
 ; Write SETTINGS.TXT if a new PMK was cached this run. Arms the block
 ; writer exactly as CmdSettingsSave does and disarms it after.
 Procedure wifi_PersistPmkIfDirty()
   If gWifiPmkDirty = 0
     ProcedureReturn
   EndIf
+  If StorageElsewhere() <> 0             ; it stays owed: WifiLinkTick asks again
+    gWifiPmkOwed = 1
+    ProcedureReturn
+  EndIf
+  gWifiPmkOwed = 0
   If StorageUp() = 0
     gWifiPmkDirty = 0
     ProcedureReturn
@@ -2940,6 +2950,18 @@ Procedure WifiRadioInitTick()
     ProcedureReturn
   EndIf
 
+  ; The start of the radio needs its firmware from the boot medium and the clock and the
+  ; power from the firmware's mailbox. Both are the program's core's while one runs.
+  If StorageElsewhere() <> 0
+    If gWifiRadioWaits = 0
+      gWifiRadioWaits = 1
+      PrintN("Wi-Fi: the radio has to be started again, which needs the boot medium. That is")
+      PrintN("   the running program's, so it waits until the program has ended.")
+    EndIf
+    ProcedureReturn
+  EndIf
+  gWifiRadioWaits = 0
+
   phase = gWifiRinitPhase
   generation = gWifiRinitGeneration
 
@@ -3565,7 +3587,9 @@ Procedure.i wifi_EpAttemptFailed()
   If gWifiEpFails % #WIFI_EP_SAVE_EVERY = 0
     WifiRecSave("STILL FAILING - recovery attempts keep failing", wifi_EpCounters())
   EndIf
-  If gWifiEpFails >= #WIFI_EP_RESET_AFTER And gWifiEpReset = 0 And gWifiUp <> 0
+  ; The reset loads the firmware from the boot medium again. While that is another core's
+  ; the radio is not let go: the re-associations go on, and the reset comes when it is here.
+  If gWifiEpFails >= #WIFI_EP_RESET_AFTER And gWifiEpReset = 0 And gWifiUp <> 0 And StorageElsewhere() = 0
     gWifiEpReset = 1 : gWifiRadioResets = gWifiRadioResets + 1
     WifiRec(#WR_RADIO_RESET, gWifiEpFails, 0)
     WifiRecSave("RADIO RESET - re-associations keep failing, so the radio is let go and brought up from cold (firmware reloaded). A backstop: this episode is a defect to find", wifi_EpCounters())
@@ -4389,6 +4413,10 @@ Procedure WifiLinkTick()
 
   ; Generic settings/env mutation and load paths publish only a revision; they
   ; never call back while the settings table or parser buffers are owned.
+  ; What had to wait for the boot medium, once it is this core's again.
+  If gWifiPmkOwed <> 0 : wifi_PersistPmkIfDirty() : EndIf
+  If wrec_owed <> 0 : WifiRecOwed(wifi_EpCounters()) : EndIf
+
   settingsRevision = SettingsWifiRevision()
   If settingsRevision <> gWifiSettingsRevisionSeen
     gWifiSettingsRevisionSeen = settingsRevision

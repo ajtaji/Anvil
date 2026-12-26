@@ -63,6 +63,9 @@ Procedure CmdCoreAcceptStop()
  EndIf
  CmdCoreAcceptStatus()
 EndProcedure
+Procedure CmdCoreAcceptService()
+ PrintN("!! coretest service is refused: Zentaji's secondary cores have no stack, so none can carry a service.")
+EndProcedure
 Procedure CmdCoreAcceptRun()
  Protected count.i=ZentajiCoreCount(),id.i,base.i,round.i,start.q
  If count<2 : PrintN("!! coretest needs a fitted secondary core.") : ProcedureReturn : EndIf

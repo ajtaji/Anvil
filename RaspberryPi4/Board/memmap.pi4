@@ -1010,9 +1010,11 @@ EndProcedure
 
 ; Clean the cache line holding one address. The page is written with the
 ; caches in whatever state the boot has them, so each write is flushed.
+; The address stays in a register, so any core may.
 Procedure MonTrailFlushAt(a.i)
-  monphase_flush = (a / 64) * 64
-  MonPhaseFlush()
+  ASM
+    dc civac, x0
+  EndASM
 EndProcedure
 
 Procedure.i MonTrailValid(base.i)

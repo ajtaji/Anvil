@@ -1504,7 +1504,12 @@ EndProcedure
 ; Take a capture of the live screen right now, on the operator's behalf.
 ; The same copy the service slot makes, so `shot now` and a payload's own
 ; call leave the area in exactly one shape.
+; While the console sends the kept picture from another core (console_core.pi4) the place
+; is not free, and a capture is refused rather than written into what is being read. A
+; console's core that has stopped at an exception reads nothing any more.
+Global gMonReading.i
 Procedure.i ScrShotNow(who.i, x0.i)
+  If gMonReading <> 0 And uart_consoleDead <> #UART_CONSOLE_FAULT : ProcedureReturn 0 : EndIf
   ProcedureReturn ScrCaptureToArea(who, x0, ScrShotTier())
 EndProcedure
 

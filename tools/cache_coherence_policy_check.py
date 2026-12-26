@@ -121,6 +121,8 @@ def fixture(src):
             "Procedure.i DisplaySize()\n ProcedureReturn tSize\nEndProcedure\n"
             "Procedure.i MmuBuildable()\n ProcedureReturn 1\nEndProcedure\n"
             "Procedure.i CacheTablesBase()\n ProcedureReturn $A00000\nEndProcedure\n"
+            "Procedure.i CoreServiceCount()\n ProcedureReturn 0\nEndProcedure\n"
+            "Procedure.i CacheSecondariesHome(say.i)\n ProcedureReturn 1\nEndProcedure\n"
             "Procedure MmuEnableCached()\n Ev(1)\nEndProcedure\n"
             "Procedure MmuDisableCachedFlushed()\n Ev(2)\nEndProcedure\n"
             + "\n".join(proc(mmu, n) for n in ("MmuClearNc", "MmuAddNc", "mmu_BlockNc", "MmuBuildTables"))

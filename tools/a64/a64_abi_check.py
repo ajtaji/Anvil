@@ -187,7 +187,8 @@ ABI_MAJOR = 1
 # 1.8/1.9 filled graphics/input38/39;1.10 fills entropy175/176.
 # 1.17 moved no slot either: x1..x3 at entry became the heap window.
 # 1.18 filled parallel slot 187, the caches while a payload runs.
-ABI_MINOR = 18
+# 1.19 filled parallel slot 188, whether the running program was asked to end.
+ABI_MINOR = 19
 SLOT_COUNT = 216
 HDR_BYTES = 16
 MAGIC = 0x53564E41              # 'ANVS'
@@ -279,6 +280,7 @@ INSTALLED = {
     # without the capability answers one core and #SVC_ENOCAP rather than
     # leaving the slots pointing at SvcUnimplemented.
     184: "SvcParallelCores", 185: "SvcParallelRun", 186: "SvcParallelStatus", 187: "SvcCaches",
+    188: "SvcStopAsked",
 
     # ABI 1.4: several files open at once.
     192: "SvcFileHOpen", 193: "SvcFileHSize", 194: "SvcFileHReadAt",

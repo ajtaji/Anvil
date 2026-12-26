@@ -1,4 +1,5 @@
 XIncludeFile "Anvil/Storage/exfat_profile.pbi"
+XIncludeFile "Anvil/Core/storage_owner.pbi"   ; a change of the medium is marked there while it lasts
 ; ======================================================================
 ;  hwfile.pbi - THE FILE SEAM OVER THE SHARED FILESYSTEMS, for any board
 ;  with a block device.
@@ -435,7 +436,7 @@ Procedure hwfile_SettleAfterFailure()
   gHwFileErr = keep
 EndProcedure
 
-Procedure.i HwFileWriteAll(*name, src.i, n.i)
+Procedure.i hwfile_WriteAll(*name, src.i, n.i)
   Define opened.i
 
   gHwFileErr = #HW_FILE_OK
@@ -461,6 +462,7 @@ Procedure.i HwFileWriteAll(*name, src.i, n.i)
     ProcedureReturn 0
   EndIf
 
+  StorageWriteMark(1)
   FsSetRangeWriter(gHwFileWriter)
   hwfile_Stamp()
 
@@ -497,6 +499,13 @@ Procedure.i HwFileWriteAll(*name, src.i, n.i)
   FsSetRangeWriter(0)                         ; DISARM - success
   ProcedureReturn 1
 EndProcedure
+; However it went, the change is over when it comes back.
+Procedure.i HwFileWriteAll(*name, src.i, n.i)
+  Define done.i
+  done = hwfile_WriteAll(*name, src, n)
+  StorageWriteMark(0)
+  ProcedureReturn done
+EndProcedure
 
 ; ----------------------------------------------------------------------
 ;  HwFileRemove / HwFileRename / HwDirCreate - the three directory-level
@@ -526,6 +535,7 @@ Procedure.i hwfile_ArmForChange(*path)
     FsClose()
     gHwFileOpen = 0
   EndIf
+  StorageWriteMark(1)                         ; the four below take it back
   FsSetRangeWriter(gHwFileWriter)
   hwfile_Stamp()
   ProcedureReturn 1
@@ -551,7 +561,10 @@ Procedure.i HwFileRemove(*path)
   If hwfile_ArmForChange(*path) = 0
     ProcedureReturn 0
   EndIf
-  ProcedureReturn hwfile_FinishChange(FsRemove(*path))
+  Define done.i
+  done = hwfile_FinishChange(FsRemove(*path))
+  StorageWriteMark(0)
+  ProcedureReturn done
 EndProcedure
 
 Procedure.i HwFileRename(*oldPath, *newPath)
@@ -562,14 +575,20 @@ Procedure.i HwFileRename(*oldPath, *newPath)
   If hwfile_ArmForChange(*oldPath) = 0
     ProcedureReturn 0
   EndIf
-  ProcedureReturn hwfile_FinishChange(FsRename(*oldPath, *newPath))
+  Define done.i
+  done = hwfile_FinishChange(FsRename(*oldPath, *newPath))
+  StorageWriteMark(0)
+  ProcedureReturn done
 EndProcedure
 
 Procedure.i HwDirCreate(*path)
   If hwfile_ArmForChange(*path) = 0
     ProcedureReturn 0
   EndIf
-  ProcedureReturn hwfile_FinishChange(FsMkdir(*path))
+  Define done.i
+  done = hwfile_FinishChange(FsMkdir(*path))
+  StorageWriteMark(0)
+  ProcedureReturn done
 EndProcedure
 
 ; Remove an EMPTY folder, and refuse a file: `rmdir` cannot take a file by
@@ -578,7 +597,10 @@ Procedure.i HwDirRemove(*path)
   If hwfile_ArmForChange(*path) = 0
     ProcedureReturn 0
   EndIf
-  ProcedureReturn hwfile_FinishChange(FsRmdir(*path))
+  Define done.i
+  done = hwfile_FinishChange(FsRmdir(*path))
+  StorageWriteMark(0)
+  ProcedureReturn done
 EndProcedure
 
 ; ----------------------------------------------------------------------

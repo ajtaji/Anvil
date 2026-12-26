@@ -61,6 +61,11 @@ Global uart_mirrorBusy.i
 ; switched on again should show what happens next, not a backlog from
 ; before it existed.
 Procedure UartMirror(on.i)
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  ; The mirror is the screen's core's. What the console's core prints beside a program
+  ; never reaches it, so there is nothing there to turn off for a picture.
+  If UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
+  CompilerEndIf
   uart_mirrorOn = on
   If on = 0
     uart_mirrorHead = 0
@@ -69,6 +74,9 @@ Procedure UartMirror(on.i)
 EndProcedure
 
 Procedure.i UartMirrorOn()
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  If UartOnConsoleCore() <> 0 : ProcedureReturn 0 : EndIf
+  CompilerEndIf
   ProcedureReturn uart_mirrorOn
 EndProcedure
 

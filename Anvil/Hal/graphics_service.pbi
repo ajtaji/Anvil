@@ -23,8 +23,16 @@ EndProcedure
 Procedure.i GraphicsServiceState()
   ProcedureReturn gsrScope
 EndProcedure
+; Where the monitor works on two cores the screen is this one's, and the other may want
+; something of it, a copy of the newest frame. It sets gsrKnock, and between two requests
+; of the program's, here, the board's gsrDoor answers. Nobody knocks where it is unbound.
+Procedure gsrNobody()
+EndProcedure
+Global gsrKnock.i
+Global *gsrDoor=@gsrNobody
 Procedure.i GraphicsServiceCall(op.i,context.i,request.i,bytes.i)
   Protected rc.i
+  If gsrKnock<>0 : gsrDoor() : EndIf
   If gsrBusy<>0 : ProcedureReturn #NEON_SERVICE_ERR_BUSY : EndIf
   If op<>#NEON_SERVICE_QUERY And gsrScope<>1 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
   gsrBusy=1 : rc=gsrDispatch(op,context,request,bytes) : gsrBusy=0

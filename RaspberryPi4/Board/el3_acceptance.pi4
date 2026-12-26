@@ -143,7 +143,7 @@ Procedure.i E3AcceptTimer()
   Protected result.i
   Protected leased.i
   Protected watchdogOwned.i
-  If AtEnvironment() = 0 Or exception_active <> 0 : ProcedureReturn -1 : EndIf
+  If AtEnvironment() = 0 Or ExceptionActive() <> 0 : ProcedureReturn -1 : EndIf
   If E3StackMode() <> 1 : ProcedureReturn -1 : EndIf
   If ExceptionEl() <> 3 Or ExceptionVbar() <> InterruptVbar() : ProcedureReturn -1 : EndIf
   If SafetyWatchdogRunning() <> 0 : ProcedureReturn -2 : EndIf
@@ -364,7 +364,7 @@ EndProcedure
 
 Procedure.i E3AcceptFault()
   Protected result.i
-  If AtEnvironment() = 0 Or exception_active <> 0 : ProcedureReturn -1 : EndIf
+  If AtEnvironment() = 0 Or ExceptionActive() <> 0 : ProcedureReturn -1 : EndIf
   If E3StackMode() <> 1 : ProcedureReturn -1 : EndIf
   If ExceptionEl() <> 3 Or ExceptionVbar() <> InterruptVbar() : ProcedureReturn -1 : EndIf
   If SafetyWatchdogRunning() <> 0 : ProcedureReturn -2 : EndIf

@@ -111,10 +111,58 @@ Global core_par_runs.i
 Global core_par_callentry.i
 Global core_par_callargs.i
 Global core_par_callret.i
+
+; ----------------------------------------------------------------------
+;  THE SERVICE JOB, AND WHAT THIS FILE HAS TO KNOW OF IT.
+;
+;  core_service.pi4 gives one secondary core a procedure that runs until it
+;  is asked to stop. To the worker it is one more generic-entry job; to
+;  everything here it is a job whose acknowledgement is outstanding on
+;  purpose. So this file keeps the one word per core that says so, and each
+;  of its own jobs asks before it writes a row. A refusal for this reason
+;  is a refusal and not a fault: nothing is wrong with the core, nothing is
+;  latched, and the same call works once the service has been stopped.
+;
+;  A PARALLEL RUN USES CORES 1..count-1 WITHOUT A GAP, so what is free is
+;  counted up to the lowest core that carries a service. Services take
+;  core 3 first and then core 2.
+; ----------------------------------------------------------------------
+#CORE_ACCEPT_REFUSED_SERVICE = -40
+Global Dim core_svc_active.i[4]
+Global core_accept_refused.i
+Global core_accept_refused_core.i
 XIncludeFile "RaspberryPi4/Lib/acceptance_lease.pi4"
 
 Procedure.i CoreAcceptOwnsSecondaries()
   ProcedureReturn accept_secondary_owner
+EndProcedure
+
+; How many secondary cores carry a service now.
+Procedure.i CoreServiceCount()
+  Define core.i
+  Define n.i
+  n = 0
+  For core = 1 To 3
+    If core_svc_active[core] <> 0 : n = n + 1 : EndIf
+  Next
+  ProcedureReturn n
+EndProcedure
+
+; The lowest core that carries a service; #CORE_PAR_MAX_PARTS when none does,
+; which makes the answer the number of partitions that can run at once.
+Procedure.i CoreServiceLowest()
+  Define core.i
+  For core = 1 To 3
+    If core_svc_active[core] <> 0 : ProcedureReturn core : EndIf
+  Next
+  ProcedureReturn #CORE_PAR_MAX_PARTS
+EndProcedure
+
+; Not coreAcceptFail: a running service is no fault, so nothing is latched.
+Procedure.i coreAcceptRefuseService()
+  core_accept_refused = #CORE_ACCEPT_REFUSED_SERVICE
+  core_accept_refused_core = CoreServiceLowest()
+  ProcedureReturn 0
 EndProcedure
 
 Procedure.i CoreAcceptRow(core.i)
@@ -252,6 +300,7 @@ Procedure.i coreAcceptRound(count.i)
   Define row.i
   Define seed.i
   Define expected.i
+  If CoreServiceCount() <> 0 : ProcedureReturn coreAcceptRefuseService() : EndIf
   ; Never replace inputs under an outstanding reader, including after timeout.
   For core = 1 To 3
     row = CoreAcceptRow(core)
@@ -294,6 +343,8 @@ EndProcedure
 
 Procedure.i CoreAcceptRun()
   Define round.i
+  core_accept_refused = 0
+  If CoreServiceCount() <> 0 : ProcedureReturn coreAcceptRefuseService() : EndIf
   If CoreAcceptContext() = 0 : ProcedureReturn coreAcceptFail(-1, 0) : EndIf
   If core_accept_stopped <> 0 Or core_accept_fault <> 0 : ProcedureReturn 0 : EndIf
   If core_accept_started = 0
@@ -307,6 +358,8 @@ Procedure.i CoreAcceptRun()
 EndProcedure
 
 Procedure.i CoreAcceptStop()
+  core_accept_refused = 0
+  If CoreServiceCount() <> 0 : ProcedureReturn coreAcceptRefuseService() : EndIf
   If CoreAcceptContext() = 0 : ProcedureReturn coreAcceptFail(-1, 0) : EndIf
   If core_accept_started = 0 Or core_accept_stopped <> 0 : ProcedureReturn 0 : EndIf
   ; Stop may recover a completed timed-out job, never a pending job or failed join.
@@ -348,6 +401,10 @@ EndProcedure
 ;      that reads nothing and there is no warm rejoin, deliberately;
 ;    * a job whose acknowledgement is still outstanding.
 ;  For all three the answer is unchanged and it is a reset.
+;
+;  A RUNNING SERVICE IS REFUSED TOO, AND THAT ONE IS NOT A RESET. The caller
+;  stops the services first (CoreServiceQuiesce) and asks again; the refusal
+;  is #CORE_ACCEPT_REFUSED_SERVICE in core_accept_refused and latches nothing.
 ; ======================================================================
 Procedure.i CoreAcceptReclaim()
   Define core.i
@@ -355,7 +412,9 @@ Procedure.i CoreAcceptReclaim()
   Define start.i
   Define limit.i
   Define pending.i
+  core_accept_refused = 0
   If core_accept_started = 0 : ProcedureReturn 1 : EndIf
+  If CoreServiceCount() <> 0 : ProcedureReturn coreAcceptRefuseService() : EndIf
   If CoreAcceptContext() = 0 : ProcedureReturn coreAcceptFail(-30, 0) : EndIf
   If core_accept_fault <> 0 Or core_accept_stopped <> 0 : ProcedureReturn 0 : EndIf
   ; Every core ready, released, and with nothing outstanding - checked in
@@ -503,10 +562,16 @@ EndProcedure
 ; 1 is the honest answer for "this Anvil will run it on the core you are
 ; already on". An older monitor answers the same 1 by not having the slot
 ; at all, so the payload's fallback path is the same one either way.
+; A core that carries a service is not counted. #CORE_PAR_ERR_BUSY does not
+; hold the answer at 1: it says the last run asked for more than was free, and
+; where it stands for a start that failed, core_accept_fault says so already.
 Procedure.i CoreParallelCores()
   Define core.i
   If CoreAcceptContext() = 0 : ProcedureReturn 1 : EndIf
-  If core_accept_stopped <> 0 Or core_accept_fault <> 0 Or core_par_err <> 0
+  If core_accept_stopped <> 0 Or core_accept_fault <> 0
+    ProcedureReturn 1
+  EndIf
+  If core_par_err <> #CORE_PAR_ERR_NONE And core_par_err <> #CORE_PAR_ERR_BUSY
     ProcedureReturn 1
   EndIf
   If core_accept_started = 0
@@ -516,7 +581,7 @@ Procedure.i CoreParallelCores()
       EndIf
     Next
   EndIf
-  ProcedureReturn #CORE_PAR_MAX_PARTS
+  ProcedureReturn CoreServiceLowest()
 EndProcedure
 
 ; What partition `index` did on the last CoreParallelRun: its entry's own
@@ -565,6 +630,11 @@ Procedure.i CoreParallelRun(entry.i, argsBase.i, argsStride.i, count.i)
   EndIf
   If core_accept_stopped <> 0 Or core_accept_fault <> 0
     ProcedureReturn coreParFail(#CORE_PAR_ERR_STATE, 0)
+  EndIf
+  ; A core that carries a service is not free. Refused before any row is
+  ; written, so the service and the cores beside it see nothing of this call.
+  If count > CoreServiceLowest()
+    ProcedureReturn coreParFail(#CORE_PAR_ERR_BUSY, CoreServiceLowest())
   EndIf
 
   ; Arm the bound BEFORE anything is dispatched, so it covers the primary's

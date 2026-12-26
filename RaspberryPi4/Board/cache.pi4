@@ -345,9 +345,64 @@ Procedure CacheDisable()
   CompilerEndIf
 EndProcedure
 
+; ----------------------------------------------------------------------
+;  CacheSecondariesHome - before core 0 turns its caches off with other
+;  cores in use: stop the services, then send the workers back to the
+;  firmware spin state. 1 when no secondary core is left.
+;
+;  BOTH HALVES ARE NEEDED. CacheDisable cleans core 0's own L1 and the
+;  shared L2; what a service wrote last sits in the L1 of the core it ran
+;  on, and a core 0 without caches would read the older word from DRAM.
+;  The worker cleans its own L1 on the way out (CoreAcceptReclaim), so the
+;  stop alone is not enough. The next parallel run or service starts the
+;  workers again. `say` 0 keeps a refusal off the console, for the one
+;  place where nothing may be printed yet.
+; ----------------------------------------------------------------------
+; Which core it was, after a 0 of the procedure below.
+Procedure.i CacheCoreNotHome()
+  If CoreServiceFailedCore() <> 0 : ProcedureReturn CoreServiceFailedCore() : EndIf
+  ProcedureReturn core_accept_failed_core
+EndProcedure
+Procedure.i CacheSecondariesHome(say.i)
+  If CoreAcceptOwnsSecondaries() = 0 : ProcedureReturn 1 : EndIf
+  ; Asked here, because the reclaim latches a wrong context as a fault and
+  ; this one is the caller's: the cores themselves are well.
+  If CoreAcceptContext() = 0
+    If say <> 0 : PrintN("!! the other cores are taken back from core 0 at EL3, interrupts masked, caches on.") : EndIf
+    ProcedureReturn 0
+  EndIf
+  If CoreServiceQuiesce(#CORE_SVC_QUIESCE_S) = 0
+    If say <> 0 : CoreServiceSayWhy() : EndIf
+    ProcedureReturn 0
+  EndIf
+  If CoreAcceptReclaim() = 0
+    If say <> 0
+      Print("!! core ") : PrintDec(core_accept_failed_core)
+      PrintN(" would not go back to the firmware spin state; only a reset recovers it.")
+    EndIf
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; Called when a payload has got the monitor's caches: from here on a service of the monitor can live on
+; another core beside it (RaspberryPi4/Board/console_core.pi4), until CacheSecondariesHome. It answers for
+; itself; a payload that has its caches is not refused them because the monitor's service would not start.
+Procedure CachePayloadAlone()
+EndProcedure
+Global *gCachePayloadUp = @CachePayloadAlone
 ; Service slot 187 (Anvil/Hal/abi.pbi): the same switch, for a payload that asks. 0 when it could not.
 Procedure.i CachePayload(want.i)
-  If want : ProcedureReturn CacheEnable() : EndIf
+  If want
+    If CacheEnable() = 0 : ProcedureReturn 0 : EndIf
+    gCachePayloadUp()
+    ProcedureReturn 1
+  EndIf
+  ; A fault latched before this call is not this call's to refuse: the payload
+  ; was told when its run failed, and no service can have started since.
+  If core_accept_fault = 0 Or CoreServiceCount() <> 0
+    If CacheSecondariesHome(1) = 0 : ProcedureReturn 0 : EndIf
+  EndIf
   CacheDisable()
   ProcedureReturn 1
 EndProcedure
@@ -389,6 +444,14 @@ Procedure CacheDisplayMoved()
   EndIf
   If lo >= #MON_FB_LO And hi <= #MON_FB_HI + 1
     ProcedureReturn
+  EndIf
+  ; A service walks these tables and shares these caches, so it stops first.
+  If CoreServiceCount() <> 0
+    If CacheSecondariesHome(1) = 0
+      PrintN("   The display has moved and its new memory could not be mapped, so the")
+      PrintN("   picture may be stale. Reset the board.")
+      ProcedureReturn
+    EndIf
   EndIf
   CacheDisable()
   CacheEnable()
@@ -543,7 +606,17 @@ Procedure RunAt(a.i)
   ; nothing, and a latched fault means a core that cannot be proven safe
   ; to talk to. Neither can be reclaimed and for both the answer is
   ; still a restart.
+  ;
+  ; A core that carries a service of the monitor is asked to stop first; the
+  ; reclaim refuses while one runs.
   If CoreAcceptOwnsSecondaries() <> 0
+    If CoreServiceQuiesce(#CORE_SVC_QUIESCE_S) = 0
+      CoreServiceSayWhy()
+      PrintN("   The monitor's service on that core was asked to stop before the payload,")
+      PrintN("   and no payload was entered. If the core did not answer, only a reset")
+      PrintN("   recovers it; coretest status has the error.")
+      ProcedureReturn 0
+    EndIf
     If CoreAcceptReclaim() = 0
       PrintN("!! resident secondary cores own this monitor until restart, so no")
       PrintN("   payload was entered. Restart Anvil before run, go or boot mem.")
@@ -743,6 +816,23 @@ Procedure RunAt(a.i)
   CallAddr()
   ; A payload may have asked for the caches (service slot 187). From here on the path is the one it always
   ; was: caches off, and at its end the monitor's tables built afresh.
+  ; A service the monitor started for that payload stops before its caches go. One that does not is
+  ; another core still at work in this monitor's memory: turning the caches off under it, or serving the
+  ; network from here as well, would have two cores in one structure. So nothing is recovered and
+  ; the board goes back to its firmware, as for a graphics owner or a controller that will not retire.
+  If gCacheOn <> 0 And CoreServiceCount() <> 0
+    If CacheSecondariesHome(0) = 0
+      RunRecordReturn(gGoRc)             ; the payload did come back: that is what `last run` says
+      UartMirror(0) : ConNoRenderer()
+      Print("!! the payload returned, but core ") : PrintDec(CacheCoreNotHome())
+      PrintN(", which has the monitor's network while")
+      PrintN("   a program runs, did not come back from it. Cache, network and display recovery")
+      PrintN("   were not attempted; Anvil is resetting to firmware.")
+      UartDrain()
+      SafetyToFirmware()
+      ProcedureReturn 0
+    EndIf
+  EndIf
   CacheDisable()
   RunRecordReturn(gGoRc)
   MonGuardPayloadEnd()
@@ -854,6 +944,7 @@ Procedure RunAt(a.i)
   ; between here and the prompt is the whole of the risk and it is
   ; closed first.
   If CoreAcceptOwnsSecondaries() <> 0
+    If CoreServiceQuiesce(#CORE_SVC_QUIESCE_S) = 0 : CoreServiceSayWhy() : EndIf
     If CoreAcceptReclaim() = 0
       PrintN("!! the payload returned, but the secondary cores it started would not")
       PrintN("   go back to the firmware spin state, so they are still running this")

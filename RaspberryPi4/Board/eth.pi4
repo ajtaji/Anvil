@@ -431,7 +431,13 @@ Procedure.i eth_GemUp()
 EndProcedure
 CompilerEndIf
 
+; Not on the console's own core beside a program: the port is stopped for as long as a
+; program runs, and its address comes from the firmware's mailbox, which is core 0's.
 Procedure.i eth_HwUp()
+  If UartOnConsoleCore() <> 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn eth_HwUpHere()
+EndProcedure
+Procedure.i eth_HwUpHere()
   Define startErr.i
   CompilerIf #PMF_CHIP = 2712
   ; BCM2712: RP1's Cadence GEM, through eth_GemUp above.

@@ -162,7 +162,13 @@ Procedure.i OutBreakByte()
   ; Native producers may enqueue named/text events instead of returning a
   ; transport byte. The command owner consumes them once; a resident payload
   ; keeps its separate input focus and must not have its events stolen here.
-  If InputFocus()<>#AIF_PAYLOAD
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  ; On the console's own core beside a program the keys and the queue are the program's.
+  If UartOnConsoleCore()<>0 : c=0 : Else : c=1 : EndIf
+  CompilerElse
+  c=1
+  CompilerEndIf
+  If c<>0 And InputFocus()<>#AIF_PAYLOAD
     c=AnvilPromptInput(#APS_KEYBOARD)
     If c>0 And c<>#APS_INPUT_QUEUED : AnvilPromptInput(#APS_CLAIM_LOCAL) : ProcedureReturn c : EndIf
     For n=1 To #AIE_QMAX

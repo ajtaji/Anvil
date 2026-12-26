@@ -201,8 +201,20 @@
 ; same rule, and the same reason, as memrange.pi4's gMonHitLo/gMonHitHi.
 ; They were three procedures returning 0 until 2026-09-17, when this
 ; board acquired something to refuse.
+; A set for each core where the monitor works on two.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim gPiAddrLos.i[#ANVIL_CORES]
+Macro gPiAddrLo
+gPiAddrLos[AnvilCore()]
+EndMacro
+Global Dim gPiAddrHis.i[#ANVIL_CORES]
+Macro gPiAddrHi
+gPiAddrHis[AnvilCore()]
+EndMacro
+CompilerElse
 Global gPiAddrLo.i
 Global gPiAddrHi.i
+CompilerEndIf
 Global *gPiAddrWhy
 
 Procedure.i HwAddrReason()

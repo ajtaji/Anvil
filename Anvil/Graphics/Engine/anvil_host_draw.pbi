@@ -74,7 +74,13 @@ Global nahMicros.nahClockCall = @nahNoClock, nahPet.nahClockCall = @nahNoClock, 
 ; (NeonApp_Network, which a program that draws no frames for a long time calls itself). NeonApp_NetMicros is what
 ; the last turn took: 106 microseconds on the Raspberry Pi 4 on average, 427 at most, and a frame takes what it
 ; took before. A monitor that has no network for programs is asked once and no more.
+; A monitor whose network and console live on a core of their own while a program runs (ABI 1.19) does all of that by
+; itself, and the call comes back at once.
 Global nahNet.nahSwitchCall, nahNetOn.b, NeonApp_NetMicros.i
+; ASKED TO END. Somebody types `stop` at Anvil's console, and Anvil keeps that for the program to look at (service
+; 188). The kit looks once a frame: NeonApp_FrameEnd then shows the frame it was given and answers #False, with
+; NeonApp_Error() 0 and this #True. A program whose loop ends when FrameEnd says #False has nothing to add.
+Global nahStop.nahClockCall = @nahNoClock, NeonApp_Stopped.b
 
 ; The first thing that went wrong, and where.
 Procedure.i nahFail(rc.i, step.s)
@@ -449,6 +455,10 @@ Procedure.b NeonApp_Open(Services.i, Scale.f = 1.0, DesignW.f = 0.0, DesignH.f =
   If (PeekL(Services + 8) & $FFFFFFFF) >= 18 And (PeekL(Services + 12) & $FFFFFFFF) > 187
     nahCaches = PeekI(Services + 16 + 187 * 8) : NeonApp_Cached = Bool(nahCaches(1) = 0)
   EndIf
+  nahStop = @nahNoClock : NeonApp_Stopped = #False
+  If (PeekL(Services + 8) & $FFFFFFFF) >= 19 And (PeekL(Services + 12) & $FFFFFFFF) > 188
+    nahStop = PeekI(Services + 16 + 188 * 8)
+  EndIf
   If nahFail(NeonServiceOpen(), "opening the screen") : ProcedureReturn #False : EndIf
   ; The kit draws frame after frame: where the board can, it builds the next one while the chip draws the last.
   If NeonServiceOffers(#NEON_SERVICE_LATER)
@@ -699,6 +709,7 @@ Procedure NeonApp_Network()
 EndProcedure
 
 ; Ends the frame: overlays on top, the letters that are new, and the picture onto the screen.
+; #False when something went wrong (NeonApp_Error) or when the program was asked to end (NeonApp_Stopped).
 Procedure.b NeonApp_FrameEnd()
   Protected k.i, key.s, begun.i = nahMicros(), built.i
   NeonF_OverlayEnd()
@@ -720,5 +731,6 @@ Procedure.b NeonApp_FrameEnd()
   If nahSend() : ProcedureReturn #False : EndIf
   If nahLost : nahFail(#NEON_SERVICE_ERR_CAPACITY, "more in one frame than there is room for") : EndIf
   NeonApp_Frames + 1 : NeonApp_ShapeCount = nahShapes : NeonApp_DrawMicros = nahMicros() - begun
+  If nahStop() > 0 : NeonApp_Stopped = #True : ProcedureReturn #False : EndIf
   ProcedureReturn #True
 EndProcedure

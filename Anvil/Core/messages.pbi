@@ -270,6 +270,9 @@ Procedure CmdMessages()
   EndIf
 
   lost = gMsgEvicted + UartMessageLost()
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  lost = lost + uart_crossLost         ; what found no room on its way over from the program's core
+  CompilerEndIf
   Print("messages ")
   PrintDec(gMsgNo)
   Print(" kept ")

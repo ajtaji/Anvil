@@ -3,7 +3,15 @@
 ; recursive callback entry. With no drain, brackets do not divert output.
 #ANVIL_CONSOLE_MESSAGE_BYTES = 8192
 Global Dim anvilConsoleMsg.a[#ANVIL_CONSOLE_MESSAGE_BYTES]
+; Each core has a bracket of its own where the monitor works on two.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim anvilConsoleMsgDepths.i[#ANVIL_CORES]
+Macro anvilConsoleMsgDepth
+anvilConsoleMsgDepths[AnvilCore()]
+EndMacro
+CompilerElse
 Global anvilConsoleMsgDepth.i
+CompilerEndIf
 Global anvilConsoleMsgHead.i
 Global anvilConsoleMsgTail.i
 Global anvilConsoleMsgLost.i
@@ -38,6 +46,10 @@ Procedure UartMessageEnd()
     ProcedureReturn
   EndIf
   anvilConsoleMsgDepth = anvilConsoleMsgDepth - 1
+  CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+  ; The log is another core's: what this one wrote is on its way there.
+  If UartTapElsewhere() <> 0 : ProcedureReturn : EndIf
+  CompilerEndIf
   If anvilConsoleMsgDepth = 0 And anvilConsoleMsgBound <> 0 And anvilConsoleMsgBusy = 0
     anvilConsoleMsgBusy = 1
     anvilConsoleMsgDrain()

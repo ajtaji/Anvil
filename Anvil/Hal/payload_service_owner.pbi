@@ -6,7 +6,7 @@ Procedure.i HwPayloadServicesOpen(mayReturn.i)
  If svcPayloadScope<>0 Or (mayReturn<>0 And mayReturn<>1) : ProcedureReturn 0 : EndIf
  If TextServiceEnter()<>0 : ProcedureReturn 0 : EndIf
  gSvcMayReturn=mayReturn
- BuildServiceTable() : SvcFileHReset()
+ BuildServiceTable() : SvcFileHReset() : SvcStopForget()
  CompilerIf #CAP_NET=1
   UdpServiceCloseAll()
  CompilerEndIf

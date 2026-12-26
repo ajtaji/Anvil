@@ -1,0 +1,464 @@
+; ======================================================================
+;  core_service.pi4 - ONE SECONDARY CORE, ONE LONG-LIVED PROCEDURE.
+;
+;  Include right after core_accept.pi4. That file owns cores 1..3 and the
+;  row protocol; this one adds the job that does not end by itself: a
+;  procedure of the monitor that runs on core 3 or core 2 until it is asked
+;  to stop, while the other cores stay usable for parallel runs.
+;
+;  TO THE WORKER IT IS THE GENERIC-ENTRY JOB. The entry word is
+;  CoreServiceEnter below and the argument word is this core's context
+;  block; the worker's own code is not changed. While the service runs the
+;  row's request and acknowledgement differ, and that is what "running"
+;  means here.
+;
+;  EVERY PROCEDURE IN THIS FILE EXCEPT CoreServiceEnter RUNS ON CORE 0.
+;
+;  WHAT A SERVICE PROCEDURE MAY NOT DO. Parameters and locals live in its
+;  own frame on its own stack. Globals are shared with the other cores and
+;  have no lock. The string routines share a global buffer, so a service
+;  uses none; the console, the watchdog and the drivers belong to core 0,
+;  except the one driver a service has been given whole. It has no exception
+;  vectors: a fault parks the core, and shows up as a service that does not
+;  stop. It takes one pointer, answers a number, and leaves FPCR alone.
+;  THE CONSOLE'S CORE (RaspberryPi4/Board/console_core.pi4) has been given the
+;  network and the console whole, and core 0 asks it for them. It brings its
+;  own exception vectors.
+;
+;  THE CONTRACT WITH THE PAYLOAD BOUNDARY. No secondary core crosses into a
+;  payload. RunAt and the payload's cache switch call CoreServiceQuiesce,
+;  which asks each service to stop through the procedure registered with
+;  CoreServiceOnStop and joins it. One that does not stop inside the bound
+;  latches the resident owner's fault, exactly as a partition that timed out.
+; ======================================================================
+
+; Services take core 3 first, then core 2, so that cores 1..n stay without a
+; gap for CoreParallelRun.
+#CORE_SVC_FIRST         = 2
+#CORE_SVC_LAST          = 3
+#CORE_SVC_MAX_SECONDS   = 15      ; the longest bound a caller may ask for
+; The bound at a payload boundary, both services together. The console's core may be
+; inside the radio's recovery when it is asked, and one step of that against a radio that
+; has stopped answering is 14 seconds (console_core.pi4, #MON_ROUND_SECONDS, adds it up);
+; a service that has nothing in hand returns within milliseconds.
+#CORE_SVC_QUIESCE_S     = 15
+
+; ----------------------------------------------------------------------
+;  THE STACKS. The worker's own page is 4 KiB, enough for a partition and
+;  not for a driver. Each service core has a stack in BSS; its lowest page
+;  is a guard, filled before the start and read back at the join. The
+;  compiler clears a procedure's whole frame on entry, so a frame that runs
+;  past the low end writes the guard on the way; it cannot step over it.
+; ----------------------------------------------------------------------
+CompilerIf #CAP_PARALLEL = 1
+#CORE_SVC_STACK_BYTES   = 262144
+CompilerElse
+; No resident job owner is offered on this part, so CoreServiceStart refuses
+; and the stacks take no room in its fixed data window.
+#CORE_SVC_STACK_BYTES   = 8192
+CompilerEndIf
+#CORE_SVC_GUARD_BYTES   = 4096
+#CORE_SVC_ALIGN         = 4096
+
+; The context block, one per service core on lines of its own. Written by
+; core 0 before the request is published, read by CoreServiceEnter after the
+; worker's acquire. The offsets are literal in the ASM below.
+#CORE_SVC_C_TOP         = 0
+#CORE_SVC_C_ENTRY       = 8
+#CORE_SVC_C_ARGS        = 16
+#CORE_SVC_C_STRIDE      = 64
+
+#CORE_SVC_ERR_NONE        = 0
+#CORE_SVC_ERR_CORE        = -1    ; not core 2 or core 3
+#CORE_SVC_ERR_ARG         = -2    ; entry, callback or bound out of range
+#CORE_SVC_ERR_CONTEXT     = -3    ; not core 0, EL3, interrupts masked, caches on
+#CORE_SVC_ERR_BOARD       = -4    ; this part offers no resident job owner
+#CORE_SVC_ERR_RUNNING     = -5    ; the core already carries a service
+#CORE_SVC_ERR_ORDER       = -6    ; core 2 asked for while core 3 is free
+#CORE_SVC_ERR_START       = -7    ; the workers would not start
+#CORE_SVC_ERR_STATE       = -8    ; a latched fault, a parked or an unready worker
+#CORE_SVC_ERR_OUTSTANDING = -9    ; the core has a job outstanding
+#CORE_SVC_ERR_IDLE        = -10   ; no service on that core
+#CORE_SVC_ERR_TIMEOUT     = -11   ; it did not return inside the bound
+#CORE_SVC_ERR_STATUS      = -12   ; it was acknowledged with another job's status
+#CORE_SVC_ERR_PAGE        = -13   ; the worker's 4 KiB page ran over its guard
+#CORE_SVC_ERR_STACK       = -14   ; the service's stack ran over its guard
+#CORE_SVC_ERR_FPCR        = -15   ; the core came back rounding differently
+#CORE_SVC_ERR_NOSTOP      = -16   ; no stop procedure is registered for it
+
+; What is latched in core_accept_fault, beside the parallel run's -20, -21.
+#CORE_SVC_FAULT_TIMEOUT   = -50
+#CORE_SVC_FAULT_PAGE      = -51
+#CORE_SVC_FAULT_STACK     = -52
+
+; Asks a service to stop: the core it runs on, and the seconds it has. Runs
+; on core 0, must return at once, and must not wait for the service.
+Prototype CoreServiceStop_Proc(core.i, seconds.i)
+
+Global Dim core_svc_stackmem.a[(#CORE_SVC_LAST - #CORE_SVC_FIRST + 1) * #CORE_SVC_STACK_BYTES + #CORE_SVC_ALIGN]
+Global Dim core_svc_ctxmem.a[4 * #CORE_SVC_C_STRIDE + #CORE_SVC_C_STRIDE]
+Global Dim core_svc_nonce.i[4]
+Global Dim core_svc_ret.i[4]
+; One variable per service core and not an array: the compiler follows what is
+; stored in a variable and knows what a call through it can reach. Of an array
+; element it knows nothing, and has to take the call for any procedure whose
+; address is taken anywhere, the payload's cache switch among them.
+Global core_svc_onstop2.CoreServiceStop_Proc = 0
+Global core_svc_onstop3.CoreServiceStop_Proc = 0
+Global core_svc_err.i
+Global core_svc_failed_core.i
+Global core_svc_runs.i
+
+Procedure.i coreServiceFail(code.i, core.i)
+  core_svc_err = code
+  core_svc_failed_core = core
+  ProcedureReturn 0
+EndProcedure
+
+; What the last call here refused for, and the core it was about.
+Procedure.i CoreServiceErr()
+  ProcedureReturn core_svc_err
+EndProcedure
+
+Procedure.i CoreServiceFailedCore()
+  ProcedureReturn core_svc_failed_core
+EndProcedure
+
+Procedure.i coreServiceCoreOk(core.i)
+  If core < #CORE_SVC_FIRST Or core > #CORE_SVC_LAST : ProcedureReturn 0 : EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; The low end of a service core's stack, its guard page included.
+Procedure.i CoreServiceStackBase(core.i)
+  Define base.i
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn 0 : EndIf
+  base = (@core_svc_stackmem[0] + #CORE_SVC_ALIGN - 1) & -#CORE_SVC_ALIGN
+  ProcedureReturn base + (core - #CORE_SVC_FIRST) * #CORE_SVC_STACK_BYTES
+EndProcedure
+
+Procedure.i coreServiceContextOf(core.i)
+  ProcedureReturn ((@core_svc_ctxmem[0] + #CORE_SVC_C_STRIDE - 1) & -#CORE_SVC_C_STRIDE) + core * #CORE_SVC_C_STRIDE
+EndProcedure
+
+Procedure coreServiceGuardArm(core.i)
+  Define base.i
+  Define i.i
+  base = CoreServiceStackBase(core)
+  For i = 0 To #CORE_SVC_GUARD_BYTES / 8 - 1
+    PokeI(base + i * 8, #CORE_PAR_GUARD_WORD)
+  Next
+EndProcedure
+
+;  HOW DEEP A SERVICE HAS BEEN IN ITS STACK. All of it is filled with the guard's word before
+;  the start; what is not that word any more has been used. The compiler clears a frame on
+;  entry, so nothing of a frame keeps the word. 0 before the core's first service. The scan
+;  is good while the service runs, from its own core too.
+Global Dim core_svc_filled.i[4]
+Procedure coreServiceStackFill(core.i)
+  Define at.i, top.i
+  at = CoreServiceStackBase(core) + #CORE_SVC_GUARD_BYTES
+  top = CoreServiceStackBase(core) + #CORE_SVC_STACK_BYTES
+  While at < top
+    PokeI(at, #CORE_PAR_GUARD_WORD)
+    at = at + 8
+  Wend
+  core_svc_filled[core] = 1
+EndProcedure
+Procedure.i CoreServiceStackSize()
+  ProcedureReturn #CORE_SVC_STACK_BYTES - #CORE_SVC_GUARD_BYTES
+EndProcedure
+Procedure.i CoreServiceStackUsed(core.i)
+  Define at.i, top.i
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn 0 : EndIf
+  If core_svc_filled[core] = 0 : ProcedureReturn 0 : EndIf
+  at = CoreServiceStackBase(core) + #CORE_SVC_GUARD_BYTES
+  top = CoreServiceStackBase(core) + #CORE_SVC_STACK_BYTES
+  While at < top
+    If PeekI(at) <> #CORE_PAR_GUARD_WORD : Break : EndIf
+    at = at + 8
+  Wend
+  ProcedureReturn top - at
+EndProcedure
+
+Procedure.i coreServiceGuardIntact(core.i)
+  Define base.i
+  Define i.i
+  base = CoreServiceStackBase(core)
+  For i = 0 To #CORE_SVC_GUARD_BYTES / 8 - 1
+    If PeekI(base + i * 8) <> #CORE_PAR_GUARD_WORD : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  CoreServiceEnter - the stack switch, on the secondary core.
+;
+;  Called by the worker's generic-entry job with x0 = this core's context
+;  block. It leaves x30 and x29 on the worker's page, puts the page's sp in
+;  the top 16 bytes of the service's stack, calls the service with its one
+;  pointer, and takes both back. The saved sp is kept in memory and not in a
+;  register: generated code answers for sp and x29 and for nothing else.
+;  x0 is the service's answer and passes through untouched. The top is
+;  16-byte aligned, so sp is at every call. It reads no global, so it is the
+;  same code on core 2 and core 3 at once.
+; ----------------------------------------------------------------------
+ProcedureNaked CoreServiceEnter()
+  ASM
+    sub  sp, sp, #16
+    str  x30, [sp, #0]
+    str  x29, [sp, #8]
+    ldr  x9, [x0, #0]
+    ldr  x10, [x0, #8]
+    ldr  x0, [x0, #16]
+    mov  x11, sp
+    sub  x9, x9, #16
+    str  x11, [x9, #0]
+    mov  sp, x9
+    blr  x10
+    ldr  x11, [sp, #0]
+    mov  sp, x11
+    ldr  x30, [sp, #0]
+    ldr  x29, [sp, #8]
+    add  sp, sp, #16
+    ret
+  EndASM
+EndProcedure
+
+; Has the worker acknowledged the service's own request?
+Procedure.i coreServiceReturned(core.i)
+  core_accept_addr = CoreAcceptRow(core) + 8
+  If coreAcceptAcquire() = core_svc_nonce[core] : ProcedureReturn 1 : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+; 1 from the start until the join has taken the core back, also while the
+; service has returned and nobody has joined it yet.
+Procedure.i CoreServiceActive(core.i)
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn core_svc_active[core]
+EndProcedure
+
+; 1 when the service's procedure has returned and the core waits to be joined.
+Procedure.i CoreServiceDone(core.i)
+  If CoreServiceActive(core) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn coreServiceReturned(core)
+EndProcedure
+
+; What the procedure of the last service joined on that core answered.
+Procedure.i CoreServiceResult(core.i)
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn core_svc_ret[core]
+EndProcedure
+
+Procedure.i coreServiceHasStop(core.i)
+  If core = 2 : ProcedureReturn Bool(core_svc_onstop2 <> 0) : EndIf
+  ProcedureReturn Bool(core_svc_onstop3 <> 0)
+EndProcedure
+
+Procedure coreServiceSetStop(core.i, *callback)
+  If core = 2
+    core_svc_onstop2 = *callback
+  Else
+    core_svc_onstop3 = *callback
+  EndIf
+EndProcedure
+
+; The procedure that asks the service on that core to stop; 0 takes it back.
+; It may be given before the start or after, and the join forgets it, so a
+; service that is started again registers again. It must not itself stop or
+; quiesce services: that is a loop, and the compiler refuses it by name.
+Procedure.i CoreServiceOnStop(core.i, *callback)
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CORE, core) : EndIf
+  If (*callback & 3) <> 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_ARG, core) : EndIf
+  coreServiceSetStop(core, *callback)
+  ProcedureReturn 1
+EndProcedure
+
+; Run entry(args) on that core until it returns by itself or is asked to.
+; Everything is checked before the first word is written.
+Procedure.i CoreServiceStart(core.i, entry.i, args.i)
+  Define row.i
+  Define ctx.i
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CORE, core) : EndIf
+  If entry = 0 Or (entry & 3) <> 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_ARG, core) : EndIf
+  CompilerIf #CAP_PARALLEL <> 1
+  ProcedureReturn coreServiceFail(#CORE_SVC_ERR_BOARD, core)
+  CompilerEndIf
+  If CoreAcceptContext() = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CONTEXT, core) : EndIf
+  If core_svc_active[core] <> 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_RUNNING, core) : EndIf
+  If core < #CORE_SVC_LAST And core_svc_active[#CORE_SVC_LAST] = 0
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_ORDER, core)
+  EndIf
+  If core_accept_stopped <> 0 Or core_accept_fault <> 0
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_STATE, core)
+  EndIf
+  If core_accept_started = 0
+    If CoreAcceptStart() = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_START, core_accept_failed_core) : EndIf
+  EndIf
+  row = CoreAcceptRow(core)
+  core_accept_addr = row + 8
+  If coreAcceptAcquire() <> PeekI(row) : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_OUTSTANDING, core) : EndIf
+  If CoreRawState(core) <> #CORE_RAW_STATE_READY Or core_accept_nonce >= $7FFFFFFF
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_STATE, core)
+  EndIf
+
+  coreParGuardArm(core)
+  coreServiceGuardArm(core)
+  coreServiceStackFill(core)
+  ctx = coreServiceContextOf(core)
+  PokeI(ctx + #CORE_SVC_C_TOP, CoreServiceStackBase(core) + #CORE_SVC_STACK_BYTES)
+  PokeI(ctx + #CORE_SVC_C_ENTRY, entry)
+  PokeI(ctx + #CORE_SVC_C_ARGS, args)
+  core_svc_ret[core] = 0
+
+  core_accept_nonce = core_accept_nonce + 1
+  core_svc_nonce[core] = core_accept_nonce
+  PokeI(row + 16, 0)
+  PokeI(row + #CORE_PAR_O_RELEASE, 0)
+  PokeI(row + #CORE_PAR_O_ENTRY, @CoreServiceEnter)
+  PokeI(row + #CORE_PAR_O_ARGS, ctx)
+  PokeI(row + #CORE_PAR_O_RET, 0)
+  PokeI(row + #CORE_PAR_O_FPCR, 0)
+  PokeI(row + 48, 0)
+  ; Marked before the release store: from there on the core is not free.
+  core_svc_active[core] = 1
+  core_svc_runs = core_svc_runs + 1
+  core_accept_addr = row
+  core_accept_value = core_accept_nonce
+  coreAcceptPublish()
+  ProcedureReturn 1
+EndProcedure
+
+; The bound is this wait's own, so the board's watchdog is petted here: it is there for a
+; program that hangs, and this is the monitor waiting for a core it has asked to stop.
+Procedure.i coreServiceAwait(core.i, start.i, limit.i)
+  While coreServiceReturned(core) = 0
+    CompilerIf Defined(SAFETY_WDOG_EXPIRE, #PB_Constant)
+    SafetyWatchdogPet()
+    CompilerEndIf
+    If coreAcceptTicks() - start >= limit : ProcedureReturn 0 : EndIf
+  Wend
+  ProcedureReturn 1
+EndProcedure
+
+; The first fault stays: a later one is usually its consequence.
+Procedure coreServiceLatch(code.i, core.i)
+  If core_accept_fault = 0
+    core_accept_fault = code
+    core_accept_failed_core = core
+  EndIf
+EndProcedure
+
+; The service has returned: the core is free again, and the three things that
+; decide whether its work can be believed are the ones a partition gets. The
+; acquire that saw the acknowledgement orders every load here after every
+; store the service made.
+Procedure.i coreServiceCollect(core.i)
+  Define row.i
+  row = CoreAcceptRow(core)
+  core_svc_ret[core] = PeekI(row + #CORE_PAR_O_RET)
+  core_svc_active[core] = 0
+  coreServiceSetStop(core, 0)
+  ; What the service owned is core 0's from here on, and this is the only place that says so:
+  ; the core has been seen to return. One that never does keeps what it owns.
+  CompilerIf Defined(ANVIL_CONSOLE_CORE, #PB_Constant)
+  MonConsoleJoined(core)
+  CompilerEndIf
+  If PeekI(row + 48) <> #CORE_PAR_STATUS_DONE
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_STATUS, core)
+  EndIf
+  If coreParGuardIntact(core) = 0
+    coreServiceLatch(#CORE_SVC_FAULT_PAGE, core)
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_PAGE, core)
+  EndIf
+  If coreServiceGuardIntact(core) = 0
+    coreServiceLatch(#CORE_SVC_FAULT_STACK, core)
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_STACK, core)
+  EndIf
+  If PeekI(row + #CORE_PAR_O_FPCR) <> coreParFpcr()
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_FPCR, core)
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; Wait for the service to return, `seconds` at most (0 asks once), and check
+; it. This asks nobody to stop, so running out of time is not a fault: the
+; service is still active and can be joined again. CoreServiceQuiesce is the
+; one that latches.
+Procedure.i CoreServiceJoin(core.i, seconds.i)
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CORE, core) : EndIf
+  If seconds < 0 Or seconds > #CORE_SVC_MAX_SECONDS : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_ARG, core) : EndIf
+  If core_svc_active[core] = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_IDLE, core) : EndIf
+  If CoreAcceptContext() = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CONTEXT, core) : EndIf
+  If coreServiceAwait(core, coreAcceptTicks(), coreAcceptHz() * seconds) = 0
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_TIMEOUT, core)
+  EndIf
+  ProcedureReturn coreServiceCollect(core)
+EndProcedure
+
+; Ask every running service to stop, through the procedure it registered. 0,
+; and nobody has been asked, when one that still runs has registered none.
+; This only asks; CoreServiceQuiesce asks and joins.
+Procedure.i CoreServiceStopAll(seconds.i)
+  Define core.i
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  For core = #CORE_SVC_FIRST To #CORE_SVC_LAST
+    If CoreServiceActive(core) <> 0 And coreServiceHasStop(core) = 0
+      If CoreServiceDone(core) = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_NOSTOP, core) : EndIf
+    EndIf
+  Next
+  If CoreServiceActive(2) <> 0 And coreServiceHasStop(2) <> 0 : core_svc_onstop2(2, seconds) : EndIf
+  If CoreServiceActive(3) <> 0 And coreServiceHasStop(3) <> 0 : core_svc_onstop3(3, seconds) : EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; Stop every service and take its core back: 1 when none is left and each one
+; passed its checks. `seconds` bounds all of them together. One that does not
+; stop latches the resident owner's fault: a core that stopped answering
+; cannot be proven safe to talk to, and the recovery is a reset.
+Procedure.i CoreServiceQuiesce(seconds.i)
+  Define core.i
+  Define start.i
+  Define limit.i
+  Define code.i
+  Define failed.i
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  If CoreServiceCount() = 0 : ProcedureReturn 1 : EndIf
+  If seconds < 1 Or seconds > #CORE_SVC_MAX_SECONDS : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_ARG, CoreServiceLowest()) : EndIf
+  If CoreAcceptContext() = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CONTEXT, CoreServiceLowest()) : EndIf
+  start = coreAcceptTicks()
+  limit = coreAcceptHz() * seconds
+  If CoreServiceStopAll(seconds) = 0 : ProcedureReturn 0 : EndIf
+  ; Both are joined even when the first fails; the first failure is the one
+  ; that is told.
+  code = #CORE_SVC_ERR_NONE
+  failed = 0
+  For core = #CORE_SVC_FIRST To #CORE_SVC_LAST
+    If core_svc_active[core] <> 0
+      If coreServiceAwait(core, start, limit) = 0
+        coreServiceLatch(#CORE_SVC_FAULT_TIMEOUT, core)
+        coreServiceFail(#CORE_SVC_ERR_TIMEOUT, core)
+      Else
+        core_svc_err = #CORE_SVC_ERR_NONE
+        coreServiceCollect(core)
+      EndIf
+      If code = #CORE_SVC_ERR_NONE And core_svc_err <> #CORE_SVC_ERR_NONE
+        code = core_svc_err
+        failed = core
+      EndIf
+    EndIf
+  Next
+  If code <> #CORE_SVC_ERR_NONE : ProcedureReturn coreServiceFail(code, failed) : EndIf
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  ProcedureReturn 1
+EndProcedure

@@ -98,18 +98,61 @@ Global wallclock_zone.i       = 0     ; local offset from UTC, in seconds
 Global wallclock_zoneSet.i    = 0     ; distinguishes default UTC from configured UTC
 Global wallclock_zoneMode.i   = #WALLCLOCK_ZONE_UTC
 Global wallclock_rtcAdmitted.i = 0   ; hardware provider policy, not a CPU/chip id
+; Why the last call failed: a word for each core where the monitor works on two.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim wallclock_errs.i[#ANVIL_CORES]
+Macro wallclock_err
+wallclock_errs[AnvilCore()]
+EndMacro
+CompilerElse
 Global wallclock_err.i        = 0     ; #WALLCLOCK_ERR_*
+CompilerEndIf
+
+; THE CLOCK ITSELF IS ONE WORD: the count of ticks at which the epoch began, by this
+; anchor. Whoever asks the time reads it once, so a core that sets the clock (the
+; network's, which has SNTP) and a core that reads it (the one that writes files) need
+; nothing between them. Until 2026-12-26 the reader put it together from the anchor's
+; second and its tick, and could take one from before a set and one from behind it.
+Global wallclock_zeroTick.i = 0
 
 ; The broken-down date, filled by WallClockToCivil() and read through the six
 ; accessors. Globals rather than six return values because this
 ; language returns one value, and an out parameter per field would make
 ; every call site six lines long.
+; Each core takes a date apart in fields of its own.
+CompilerIf Defined(ANVIL_CORES, #PB_Constant)
+Global Dim wallclock_ys.i[#ANVIL_CORES]
+Macro wallclock_y
+wallclock_ys[AnvilCore()]
+EndMacro
+Global Dim wallclock_mos.i[#ANVIL_CORES]
+Macro wallclock_mo
+wallclock_mos[AnvilCore()]
+EndMacro
+Global Dim wallclock_ds.i[#ANVIL_CORES]
+Macro wallclock_d
+wallclock_ds[AnvilCore()]
+EndMacro
+Global Dim wallclock_hs.i[#ANVIL_CORES]
+Macro wallclock_h
+wallclock_hs[AnvilCore()]
+EndMacro
+Global Dim wallclock_mis.i[#ANVIL_CORES]
+Macro wallclock_mi
+wallclock_mis[AnvilCore()]
+EndMacro
+Global Dim wallclock_ss.i[#ANVIL_CORES]
+Macro wallclock_s
+wallclock_ss[AnvilCore()]
+EndMacro
+CompilerElse
 Global wallclock_y.i  = 0
 Global wallclock_mo.i = 0
 Global wallclock_d.i  = 0
 Global wallclock_h.i  = 0
 Global wallclock_mi.i = 0
 Global wallclock_s.i  = 0
+CompilerEndIf
 
 ; THREE SEPARATE TEXT BUFFERS, ON PURPOSE. A single shared one turns
 ;
@@ -276,6 +319,11 @@ Procedure.i WallClockRtcAdmit(enabled.i)
 EndProcedure
 
 Procedure.i WallClockSet(epoch.i, source.i)
+  ProcedureReturn wallclock_Anchor(epoch, source, wallclock_Ticks())
+EndProcedure
+
+; The one place that moves the clock: second `epoch` began at `tick`.
+Procedure.i wallclock_Anchor(epoch.i, source.i, tick.i)
   Define before.i
 
   wallclock_err = #WALLCLOCK_ERR_NONE
@@ -311,8 +359,9 @@ Procedure.i WallClockSet(epoch.i, source.i)
     wallclock_lastStep = 0
   EndIf
 
-  wallclock_baseTick  = wallclock_Ticks()
+  wallclock_baseTick  = tick
   wallclock_baseEpoch = epoch
+  wallclock_zeroTick  = tick - epoch * wallclock_hz
   wallclock_src       = source
   wallclock_setCount  = wallclock_setCount + 1
   ProcedureReturn 1
@@ -329,12 +378,11 @@ Procedure.i WallClockSetNtpAt(epoch.i, fraction.i, anchorTick.i)
     wallclock_err = #WALLCLOCK_ERR_RANGE
     ProcedureReturn 0
   EndIf
-  If WallClockSet(epoch, #WALLCLOCK_SRC_SNTP) = 0
-    ProcedureReturn 0
+  If wallclock_hz = 0
+    wallclock_Scale()
   EndIf
   fracTicks = (fraction * wallclock_hz) / 4294967296
-  wallclock_baseTick = anchorTick - fracTicks
-  ProcedureReturn 1
+  ProcedureReturn wallclock_Anchor(epoch, #WALLCLOCK_SRC_SNTP, anchorTick - fracTicks)
 EndProcedure
 
 Procedure.i WallClockSetNtp(epoch.i, fraction.i)
@@ -558,12 +606,7 @@ EndProcedure
 ;  "close enough". See THE LIE FIRST in the header.
 ;
 ;  Monotonic between sets, because it is an anchor plus a counter
-;  delta and the counter cannot run backwards. If a delta ever DOES
-;  come out negative - which would mean the counter went backwards,
-;  something this file cannot cause and cannot fix - it is treated as
-;  zero rather than allowed to produce a time earlier than the anchor.
-;  A clock that goes backwards breaks every "is this newer" test in
-;  the program above it.
+;  delta and the counter cannot run backwards.
 ; ----------------------------------------------------------------------
 Procedure.i WallClockNow()
   Define d.i
@@ -575,11 +618,8 @@ Procedure.i WallClockNow()
     wallclock_err = #WALLCLOCK_ERR_NO_CLOCK
     ProcedureReturn #WALLCLOCK_UNKNOWN
   EndIf
-  d = wallclock_Ticks() - wallclock_baseTick
-  If d < 0
-    d = 0
-  EndIf
-  ProcedureReturn wallclock_baseEpoch + d / wallclock_hz
+  d = wallclock_zeroTick                 ; read once
+  ProcedureReturn (wallclock_Ticks() - d) / wallclock_hz
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -617,7 +657,8 @@ Procedure.i WallClockMicros()
   If wallclock_src = #WALLCLOCK_SRC_NONE Or wallclock_hz <= 0
     ProcedureReturn 0
   EndIf
-  d = wallclock_Ticks() - wallclock_baseTick
+  d = wallclock_zeroTick                 ; read once
+  d = wallclock_Ticks() - d
   If d < 0
     d = 0
   EndIf
