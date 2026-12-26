@@ -27,6 +27,9 @@ Procedure.i avsClose()
   Define rc.i
   avsReady = 0
   If avsContext = 0 : ProcedureReturn 0 : EndIf
+  ; A frame that is still on its way is waited for and not shown: the display goes back to its owner.
+  If avsPending <> 0 : avsPending = 0 : NeonVkChromeFinish() : EndIf
+  avsLater = 0
   ; Refuse before touching target allocations as well as Chrome resources.
   ; A foreign bus-master owner may still name any of their backing storage.
   If AvsSurfaceRetireReady()<>1
@@ -304,6 +307,20 @@ Procedure.i avsMappingRequest(op.i,request.i,bytes.i)
   ProcedureReturn rc
 EndProcedure
 
+CompilerIf Defined(NEON_VK_SHAPES, #PB_Constant)
+Procedure.i avsShapesRequest(request.i,bytes.i)
+  Protected *shapes.NeonServiceShapesRequest,needed.i
+  If avsFrame<>1 Or avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+  If avsRecord(request,bytes,SizeOf(NeonServiceShapesRequest))=0 Or avsFloats(request+24,2)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  *shapes=request : needed=*shapes\count*#NEON_SERVICE_SHAPE_BYTES
+  If *shapes\count<0 Or *shapes\count>#NEON_SERVICE_MAX_SHAPES Or *shapes\sourceBytes<needed Or *shapes\canvasW<1.0 Or *shapes\canvasH<1.0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If needed=0 : ProcedureReturn 0 : EndIf
+  If *shapes\data<1 Or (*shapes\data & 7)<>0 Or *shapes\data+needed-1<*shapes\data : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If InPayload(*shapes\data,*shapes\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  ProcedureReturn NeonVkShapesDraw(*shapes\data,*shapes\count,*shapes\canvasW,*shapes\canvasH)
+EndProcedure
+CompilerEndIf
+
 Procedure avsEndProfile(start.i,afterGpu.i,result.i)
   Define finish.i,total.i,gpu.i,other.i
   finish=Ticks() : total=finish-start : gpu=afterGpu-start
@@ -324,6 +341,35 @@ Procedure avsEndProfile(start.i,afterGpu.i,result.i)
   EndIf
 EndProcedure
 
+; A FRAME THAT IS SHOWN LATER (2026-12-25). Where the board's chrome hands a frame to the graphics chip without
+; waiting for it (NeonVkChromeFramePending says so after End) and the program has asked for it
+; (#NEON_SERVICE_LATER_SET: Anvil/Hal/neon_service_api.pbi says what it takes on with that), #NEON_SERVICE_END
+; returns as soon as the frame is submitted, and the program builds its next frame while the chip draws this
+; one. Until then a program stood still for as long as the chip drew, 6 to 9 milliseconds of a frame on the
+; Raspberry Pi 4.
+; The frame is finished and shown by the next request that needs the chip or the frame's memory, which is
+; every request but the measuring of text. When the finishing or the showing fails, that request answers with
+; the failure and the frame is in the state of a failed End; the End itself had answered 0.
+Procedure.i avsShowPending()
+  Define rc.i, start.i, after.i
+  If avsPending = 0 : ProcedureReturn 0 : EndIf
+  avsPending = 0
+  avsCopyDmaTicks=0 : avsCopyCleanTicks=0 : avsCopyPublishTicks=0
+  start = Ticks()
+  rc = NeonVkChromeFinish()
+  after = Ticks()
+  If rc = 0 : rc = AvsSurfacePresent() : EndIf
+  If rc <> 0 : avsFrame = 2 : EndIf
+  avsEndProfile(start - avsPendingTicks, after, rc)
+  avsError = rc
+  ProcedureReturn rc
+EndProcedure
+
+; For whoever is about to read the picture on the display: the newest frame a program has ended is on it.
+Procedure VulkanNeonServiceSettle()
+  If avsPending <> 0 And avsReady <> 0 : avsShowPending() : EndIf
+EndProcedure
+
 Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
   Define *api.NeonServiceApi, *surface.NeonServiceSurface
   Define *box.NeonServiceBoxRequest, *text.NeonServiceTextRequest
@@ -339,7 +385,7 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
   If op = #NEON_SERVICE_QUERY
     If context <> 0 Or avsRecord(request, bytes, SizeOf(NeonServiceApi)) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     *api = request
-    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_ROLE_CARETS_MINOR
+    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_LATER_MINOR
     *api\bytes = SizeOf(NeonServiceApi) : *api\flags = AvsSurfaceFlags()
     *api\maxFonts = 32 : *api\dispatch = @GraphicsServiceCall
     ProcedureReturn 0
@@ -349,7 +395,7 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
     If avsContext <> 0 : ProcedureReturn #NEON_SERVICE_ERR_BUSY : EndIf
     If avsEpoch >= $7FFFFFFF : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     avsEpoch = avsEpoch + 1 : avsContext = avsEpoch
-    avsReady = 0 : avsFrame = 0 : avsFontCount = 0
+    avsReady = 0 : avsFrame = 0 : avsFontCount = 0 : avsLater = 0 : avsPending = 0
     avsEndFrames=0 : avsEndFailed=0 : avsEndWorstFrame=0 : avsEndWorstRc=0
     For profileIndex=0 To 5 : avsEndTotal[profileIndex]=0 : avsEndWorst[profileIndex]=0 : Next
     avsParticleReady=0 : avsParticleCount=0
@@ -382,6 +428,24 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
     ProcedureReturn avsError
   EndIf
   If avsReady = 0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+  ; Measuring text is work of the processor alone. Everything else needs the frame that is on its way finished.
+  If avsPending <> 0
+    If op <> #NEON_SERVICE_WIDTH And op <> #NEON_SERVICE_HEIGHT And (op < #NEON_SERVICE_FONT_CARET_POINT Or op > #NEON_SERVICE_FONT_TEXT_COLUMN)
+      rc = avsShowPending() : If rc <> 0 : ProcedureReturn rc : EndIf
+    EndIf
+  EndIf
+  If op = #NEON_SERVICE_LATER_SET Or op = #NEON_SERVICE_SHOW
+    If (AvsSurfaceFlags() & #NEON_SERVICE_LATER) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ABI : EndIf
+    If avsFrame <> 0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+    If op = #NEON_SERVICE_SHOW                               ; the frame on its way was shown just above
+      If avsRecord(request, bytes, 0) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      ProcedureReturn 0
+    EndIf
+    If avsRecord(request, bytes, 8) = 0 Or InPayload(request, request + 7) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    If PeekI(request) <> 0 And PeekI(request) <> 1 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    avsLater = PeekI(request)
+    avsError = 0 : ProcedureReturn 0
+  EndIf
   If (op>=#NEON_SERVICE_TARGET_CREATE And op<=#NEON_SERVICE_TARGET_LIMITS) Or op=#NEON_SERVICE_TARGET_RETRO_PREPARE Or op=#NEON_SERVICE_TARGET_RETRO_DRAW
     If (op=#NEON_SERVICE_TARGET_BIND Or op=#NEON_SERVICE_TARGET_UNBIND) And avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     parentFrame=NeonVkTargetsParentFrame()
@@ -445,6 +509,14 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
     *spacing=request : index=avsFontIndex(*spacing\font)
     If index<1 Or *spacing\advanceQ16<0 Or *spacing\advanceQ16>536870912 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     rc=NeonVkPortFontSetFixedAdvanceQ16(@avsFont[index-1],*spacing\advanceQ16)
+    If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
+    avsError=rc : ProcedureReturn rc
+  EndIf
+  If op=#NEON_SERVICE_SHAPES_DRAW
+    rc=#NEON_SERVICE_ERR_PROVIDER
+    CompilerIf Defined(NEON_VK_SHAPES, #PB_Constant)
+    rc=avsShapesRequest(request,bytes)
+    CompilerEndIf
     If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
     avsError=rc : ProcedureReturn rc
   EndIf
@@ -547,6 +619,14 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
       avsCopyDmaTicks=0 : avsCopyCleanTicks=0 : avsCopyPublishTicks=0
       endStart=Ticks()
       rc = NeonVkChromeEnd()
+      If rc = 0 And NeonVkChromeFramePending() <> 0           ; the chip draws it
+        If avsLater <> 0                                      ; and the program goes on: shown by avsShowPending
+          avsPending = 1 : avsPendingTicks = Ticks() - endStart : avsLaterFrames = avsLaterFrames + 1
+          avsFrame = 0 : avsError = 0
+          ProcedureReturn 0
+        EndIf
+        rc = NeonVkChromeFinish()
+      EndIf
       endAfterGpu=Ticks()
       If rc = 0
         rc = AvsSurfacePresent()

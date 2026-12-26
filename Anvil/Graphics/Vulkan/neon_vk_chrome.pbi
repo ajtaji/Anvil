@@ -122,6 +122,7 @@ Global nvcParticleFloatPrepared.i
 Global nvcReady.i
 Global nvcInFrame.i
 Global nvcAsync.i, nvcSubmitNoWait.i, nvcFramePending.i     ; a frame finished later: see NeonVkChromeFinish
+Global nvcTTCacheEpoch.i               ; goes up whenever letters may lie elsewhere in the atlas than they did
 Global nvcMapped.i
 Global nvcTargetGeneration.i
 Global nvcNextTargetGeneration.i
@@ -210,6 +211,12 @@ Global nvcStateScissorValid.i,nvcStateSetValid.i,nvcStateTintValid.i
 Global nvcStateScissor.VkRect2D
 Global nvcStateSet.i,nvcStateSetLayout.i,nvcStateColour.i,nvcStateTintLayout.i
 Global nvcStateFaults.i
+; Which frame is being recorded, for those who keep a buffer of their own by frames, and what
+; frees it with the rest (neon_vk_shapes.pbi).
+Global nvcFrameNumber.i
+Procedure nvcNoShapes()
+EndProcedure
+Global nvcShapesGone.i = @nvcNoShapes
 Procedure nvcDrawStateInvalidate()
   nvcStateScissorValid=0 : nvcStateSetValid=0 : nvcStateTintValid=0
 EndProcedure
@@ -1327,6 +1334,7 @@ Procedure.i nvcAtlasCreateAndUpload()
     EndIf
   Next
   nvcTTNextX = 32 : nvcTTNextY = 1 : nvcTTRowH = 0 : nvcTTCount = 0 : nvcTTDirty = 0
+  nvcTTCacheEpoch = nvcTTCacheEpoch + 1
   nvcTTForceFull = 0 : nvcTTDirtyRectValid = 0
   For i = 0 To #NVC_TT_INDEX_SIZE - 1 : nvcTTIndex[i] = 0 : Next
   If Neon_AtlasRasterWhiteUV(@white) = 0 : ProcedureReturn #NEON_VK_CHROME_ERR_ATLAS : EndIf
@@ -2327,7 +2335,7 @@ Procedure.i nvcBeginPass(*clearValue,renderPass.i)
   vkCmdBindDescriptorSets(nvcCommand, #VK_PIPELINE_BIND_POINT_GRAPHICS, nvcPipelineLayout, 0, 1, @setHandle, 0, 0)
   nvcVertices = 0 : nvcExternalVertices = 0 : nvcDrawCount = 0
   nvcBudgetReset()
-  nvcInFrame = 1 : nvcFrameAbortable = 1 : nvcError = 0
+  nvcInFrame = 1 : nvcFrameAbortable = 1 : nvcError = 0 : nvcFrameNumber = nvcFrameNumber + 1
   nvcSubmitStage = 0 : nvcSubmitRc = #VK_SUCCESS
   nvcAtlasRasterCountAtFrame = AnvilTrueTypeRasterCount()
   nvcAtlasUploadAtFrame = nvcAtlasUploadCount
@@ -2521,6 +2529,44 @@ Procedure nvcSpriteVertexQ8(index.i, xQ8.i, yQ8.i, u.i, v.i)
   PokeL(p + 4, GraphicsF32RatioBits(tyQ8 * 2 - nvcPhysicalH * 256, nvcPhysicalH * 256))
   PokeL(p + 8, u) : PokeL(p + 12, v)
   PokeL(p + 16, #NEON_VK_CHROME_F_ONE) : PokeL(p + 20, #NEON_VK_CHROME_F_ONE)
+EndProcedure
+
+; The six corners of a quad that stands upright - a letter - as nvcSpriteVertexQ8 writes them one by one:
+; the same numbers out of the same arithmetic. But a quad has two places across and two down, and each of
+; the four is worked out once here, not three times: that was most of what a text cost on the Raspberry
+; Pi 4, 1.6 microseconds a letter (2026-12-25).
+Procedure nvcGlyphQuadQ8(index.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+  Define p.i = nvcMapped + index * #NEON_VK_CHROME_VERTEX_BYTES, wide.i = nvcPhysicalW * 256, high.i = nvcPhysicalH * 256
+  Define a0.i, a1.i, b0.i, b1.i, turned.i
+  ; a: what the place across decides, b: what the place down decides. Turned a quarter, across decides the clip's y.
+  Select nvcRotation
+    Case 90
+      turned = 1
+      a0 = GraphicsF32RatioBits(x0 * 2 - high, high) : a1 = GraphicsF32RatioBits(x1 * 2 - high, high)
+      b0 = GraphicsF32RatioBits((nvcLogicalH * 256 - y0) * 2 - wide, wide) : b1 = GraphicsF32RatioBits((nvcLogicalH * 256 - y1) * 2 - wide, wide)
+    Case 180
+      a0 = GraphicsF32RatioBits((nvcLogicalW * 256 - x0) * 2 - wide, wide) : a1 = GraphicsF32RatioBits((nvcLogicalW * 256 - x1) * 2 - wide, wide)
+      b0 = GraphicsF32RatioBits((nvcLogicalH * 256 - y0) * 2 - high, high) : b1 = GraphicsF32RatioBits((nvcLogicalH * 256 - y1) * 2 - high, high)
+    Case 270
+      turned = 1
+      a0 = GraphicsF32RatioBits((nvcLogicalW * 256 - x0) * 2 - high, high) : a1 = GraphicsF32RatioBits((nvcLogicalW * 256 - x1) * 2 - high, high)
+      b0 = GraphicsF32RatioBits(y0 * 2 - wide, wide) : b1 = GraphicsF32RatioBits(y1 * 2 - wide, wide)
+    Default
+      a0 = GraphicsF32RatioBits(x0 * 2 - wide, wide) : a1 = GraphicsF32RatioBits(x1 * 2 - wide, wide)
+      b0 = GraphicsF32RatioBits(y0 * 2 - high, high) : b1 = GraphicsF32RatioBits(y1 * 2 - high, high)
+  EndSelect
+  If turned
+    PokeL(p, b0) : PokeL(p + 4, a0) : PokeL(p + 24, b1) : PokeL(p + 28, a0) : PokeL(p + 48, b1) : PokeL(p + 52, a1)
+    PokeL(p + 72, b0) : PokeL(p + 76, a0) : PokeL(p + 96, b1) : PokeL(p + 100, a1) : PokeL(p + 120, b0) : PokeL(p + 124, a1)
+  Else
+    PokeL(p, a0) : PokeL(p + 4, b0) : PokeL(p + 24, a0) : PokeL(p + 28, b1) : PokeL(p + 48, a1) : PokeL(p + 52, b1)
+    PokeL(p + 72, a0) : PokeL(p + 76, b0) : PokeL(p + 96, a1) : PokeL(p + 100, b1) : PokeL(p + 120, a1) : PokeL(p + 124, b0)
+  EndIf
+  PokeL(p + 8, u0) : PokeL(p + 12, v0) : PokeL(p + 32, u0) : PokeL(p + 36, v1) : PokeL(p + 56, u1) : PokeL(p + 60, v1)
+  PokeL(p + 80, u0) : PokeL(p + 84, v0) : PokeL(p + 104, u1) : PokeL(p + 108, v1) : PokeL(p + 128, u1) : PokeL(p + 132, v0)
+  PokeL(p + 16, #NEON_VK_CHROME_F_ONE) : PokeL(p + 20, #NEON_VK_CHROME_F_ONE) : PokeL(p + 40, #NEON_VK_CHROME_F_ONE) : PokeL(p + 44, #NEON_VK_CHROME_F_ONE)
+  PokeL(p + 64, #NEON_VK_CHROME_F_ONE) : PokeL(p + 68, #NEON_VK_CHROME_F_ONE) : PokeL(p + 88, #NEON_VK_CHROME_F_ONE) : PokeL(p + 92, #NEON_VK_CHROME_F_ONE)
+  PokeL(p + 112, #NEON_VK_CHROME_F_ONE) : PokeL(p + 116, #NEON_VK_CHROME_F_ONE) : PokeL(p + 136, #NEON_VK_CHROME_F_ONE) : PokeL(p + 140, #NEON_VK_CHROME_F_ONE)
 EndProcedure
 
 ; Sixteen CORDIC steps resolve the radians argument to Q16 sine/cosine.
@@ -3182,6 +3228,7 @@ Procedure nvcTTUploadCommitted()
 EndProcedure
 
 Procedure.i nvcTTCacheClear()
+  nvcTTCacheEpoch = nvcTTCacheEpoch + 1
   Define x.i, y.i, p.i
   If nvcInFrame <> 0 Or nvcFrameAbortable <> 0 Or nvcFramePending <> 0 Or nvcAtlasUploadMapped = 0 : ProcedureReturn 0 : EndIf
   For y = 0 To nvcTTLimitY - 1
@@ -3752,8 +3799,15 @@ EndProcedure
 ;  function of the bytes, the face (slot and its generation) and the pixel
 ;  size, so those - the bytes compared in full, not only hashed - are the key.
 ;  Only short single-line runs are kept; anything longer is shaped as before.
+;
+;  ROOM FOR A SCREEN OF TEXTS, FOUND BY THEIR HASH. There were sixteen entries,
+;  looked through one after another and given up in turn. That holds a banner. A
+;  program's screen has fifty texts and more, so most of them were shaped again in
+;  every frame: 20 microseconds a text on the Raspberry Pi 4 (2026-12-25). Now a
+;  text has two places it may be in, by the hash of its bytes and its face, and
+;  takes the one of them that was not used last.
 ; ----------------------------------------------------------------------
-#NVC_TTLC_ENTRIES = 16
+#NVC_TTLC_ENTRIES = 256                ; a power of two
 #NVC_TTLC_BYTES   = 160
 #NVC_TTLC_GLYPHS  = 160
 Global Dim nvcTTLCBytes.a[#NVC_TTLC_ENTRIES * #NVC_TTLC_BYTES]
@@ -3768,10 +3822,26 @@ Global Dim nvcTTLCAdvance.i[#NVC_TTLC_ENTRIES * #NVC_TTLC_GLYPHS]
 Global nvcTTLCNext.i, nvcTTLCHits.i, nvcTTLCMisses.i
 
 ; The entry holding this exact text in this face and size, or -1.
+; The first of the two places a text may be kept in; the other is its neighbour (nvcTTLCOther).
+Procedure.i nvcTTLCPlace(*s, length.i, slot.i, pixels.i, advanceQ16.i, controlMode.i)
+  Define h.i = 1469598103934665603, i.i
+  For i = 0 To length - 1 : h = (h + PeekA(*s + i)) * 1099511628211 : Next
+  h = (h + slot) * 1099511628211 : h = (h + pixels) * 1099511628211 : h = (h + advanceQ16) * 1099511628211 : h = (h + controlMode) * 1099511628211
+  ProcedureReturn (h >> 24) & (#NVC_TTLC_ENTRIES - 1)
+EndProcedure
+Procedure.i nvcTTLCOther(e.i)
+  If e & 1 : ProcedureReturn e - 1 : EndIf
+  ProcedureReturn e + 1
+EndProcedure
+Global Dim nvcTTLCLast.a[#NVC_TTLC_ENTRIES]            ; of a pair of places: this one was used after the other
+Global Dim nvcTTLCStamp.i[#NVC_TTLC_ENTRIES], nvcTTLCStamps.i   ; which keeping this is: another text in the place has another number
+
 Procedure.i nvcTTLCFind(*s, length.i, slot.i, generation.i, pixels.i, advanceQ16.i,controlMode.i)
-  Define e.i, i.i, same.i
+  Define e.i, i.i, same.i, way.i
   If length < 1 Or length > #NVC_TTLC_BYTES : ProcedureReturn -1 : EndIf
-  For e = 0 To #NVC_TTLC_ENTRIES - 1
+  e = nvcTTLCPlace(*s, length, slot, pixels, advanceQ16, controlMode)
+  For way = 0 To 1
+    If way : e = nvcTTLCOther(e) : EndIf
     If nvcTTLCKey[e * 6 + 3] = length And nvcTTLCKey[e * 6] = slot And nvcTTLCKey[e * 6 + 1] = generation And nvcTTLCKey[e * 6 + 2] = pixels And nvcTTLCKey[e * 6 + 4] = advanceQ16 And nvcTTLCKey[e * 6 + 5] = controlMode
       same = 1
       For i = 0 To length - 1
@@ -3780,20 +3850,21 @@ Procedure.i nvcTTLCFind(*s, length.i, slot.i, generation.i, pixels.i, advanceQ16
           Break
         EndIf
       Next
-      If same <> 0 : ProcedureReturn e : EndIf
+      If same <> 0 : nvcTTLCLast[e] = 1 : nvcTTLCLast[nvcTTLCOther(e)] = 0 : ProcedureReturn e : EndIf
     EndIf
   Next
   ProcedureReturn -1
 EndProcedure
 
-; Keeps the layout now in nvcTTLayout* for this text, over the oldest entry.
+; Keeps the layout now in nvcTTLayout* for this text, in the one of its two places that was not used last.
 Procedure nvcTTLCStore(*s, length.i, slot.i, generation.i, pixels.i, count.i, lines.i, measured.i, advanceQ16.i,controlMode.i)
   Define e.i, i.i
   If length < 1 Or length > #NVC_TTLC_BYTES Or count < 0 Or count > #NVC_TTLC_GLYPHS
     ProcedureReturn
   EndIf
-  e = nvcTTLCNext
-  nvcTTLCNext = (nvcTTLCNext + 1) % #NVC_TTLC_ENTRIES
+  e = nvcTTLCPlace(*s, length, slot, pixels, advanceQ16, controlMode)
+  If nvcTTLCKey[e * 6 + 3] <> 0 And nvcTTLCLast[e] <> 0 : e = nvcTTLCOther(e) : EndIf      ; the first place is taken and was used last
+  nvcTTLCLast[e] = 1 : nvcTTLCLast[nvcTTLCOther(e)] = 0
   For i = 0 To length - 1
     nvcTTLCBytes[e * #NVC_TTLC_BYTES + i] = PeekA(*s + i)
   Next
@@ -3804,6 +3875,7 @@ Procedure nvcTTLCStore(*s, length.i, slot.i, generation.i, pixels.i, count.i, li
     nvcTTLCAdvance[e * #NVC_TTLC_GLYPHS + i] = nvcTTLayoutAdvance[i]
   Next
   nvcTTLCCount[e] = count : nvcTTLCLines[e] = lines : nvcTTLCMeasured[e] = measured
+  nvcTTLCStamps = nvcTTLCStamps + 1 : nvcTTLCStamp[e] = nvcTTLCStamps
   nvcTTLCKey[e * 6] = slot : nvcTTLCKey[e * 6 + 1] = generation : nvcTTLCKey[e * 6 + 2] = pixels
   nvcTTLCKey[e * 6 + 3] = length : nvcTTLCKey[e * 6 + 4] = advanceQ16 : nvcTTLCKey[e * 6 + 5] = controlMode
 EndProcedure
@@ -3817,6 +3889,111 @@ Procedure nvcTTLCLoad(e.i)
     nvcTTLayoutY[i] = nvcTTLCY[e * #NVC_TTLC_GLYPHS + i]
     nvcTTLayoutAdvance[i] = nvcTTLCAdvance[e * #NVC_TTLC_GLYPHS + i]
   Next
+EndProcedure
+
+; A TEXT'S CORNERS, KEPT (2026-12-25). A user interface draws the same texts in the same places frame after
+; frame. Working a text's letters out - where each lies in the atlas, where its four corners come to lie on
+; the target - cost 4 microseconds a letter on the Raspberry Pi 4, 2.8 milliseconds of a frame with 700
+; letters. The corners a text came to are kept here, 144 bytes a letter, under the layout it was drawn from
+; and the place it was drawn at; drawn so again, it is a copy.
+; What is kept belongs to one target, one turning of it and one filling of the atlas (nvcTKWorld): when any
+; of them is another, everything is dropped. A full store drops everything too.
+#NVC_TK_ENTRIES = 1024                 ; a power of two
+#NVC_TK_KEYS    = 12
+#NVC_TK_POOL    = 2097152              ; bytes: 14,500 letters
+#NVC_TK_MOST    = 1048576              ; a text with more than this is not kept
+Global Dim nvcTKKey.i[#NVC_TK_ENTRIES * #NVC_TK_KEYS]   ; layout + 1 (0: empty), its number, x, y, flags, space, target, camera, zoom
+Global Dim nvcTKAt.i[#NVC_TK_ENTRIES], Dim nvcTKVisible.i[#NVC_TK_ENTRIES], Dim nvcTKGlyphs.i[#NVC_TK_ENTRIES]
+Global Dim nvcTKBox.i[#NVC_TK_ENTRIES * 4]
+Global Dim nvcTKPool.a[#NVC_TK_POOL]
+Global Dim nvcTKSeen.i[8], Dim nvcTKWant.i[#NVC_TK_KEYS]
+Global nvcTKTop.i, nvcTKHits.i, nvcTKMisses.i, nvcTKDrops.i
+
+Procedure nvcTKDrop()
+  Define i.i
+  For i = 0 To #NVC_TK_ENTRIES - 1 : nvcTKKey[i * #NVC_TK_KEYS] = 0 : Next
+  nvcTKTop = 0 : nvcTKDrops = nvcTKDrops + 1
+EndProcedure
+
+; What the kept corners depend on besides the text and its place. Changed: nothing kept is true any more.
+Procedure nvcTKWorld()
+  If nvcTKSeen[0] = nvcTTCacheEpoch + 1 And nvcTKSeen[1] = nvcRotation And nvcTKSeen[2] = nvcLogicalW And nvcTKSeen[3] = nvcLogicalH And nvcTKSeen[4] = nvcPhysicalW And nvcTKSeen[5] = nvcPhysicalH And nvcTKSeen[6] = nvcAtlasW And nvcTKSeen[7] = nvcAtlasH
+    ProcedureReturn
+  EndIf
+  nvcTKSeen[0] = nvcTTCacheEpoch + 1 : nvcTKSeen[1] = nvcRotation : nvcTKSeen[2] = nvcLogicalW : nvcTKSeen[3] = nvcLogicalH
+  nvcTKSeen[4] = nvcPhysicalW : nvcTKSeen[5] = nvcPhysicalH : nvcTKSeen[6] = nvcAtlasW : nvcTKSeen[7] = nvcAtlasH
+  nvcTKDrop()
+EndProcedure
+
+Procedure.i nvcTKPlace(laid.i, xQ16.i, yQ16.i)
+  Define h.i = 1469598103934665603
+  h = (h + laid) * 1099511628211 : h = (h + xQ16) * 1099511628211 : h = (h + yQ16) * 1099511628211
+  ProcedureReturn (h >> 24) & (#NVC_TK_ENTRIES - 1)
+EndProcedure
+
+; The kept corners of the text of layout laid, drawn at this place this way, or -1. What is asked for stays
+; in nvcTKWant for nvcTKStore.
+Procedure.i nvcTKFind(laid.i, xQ16.i, yQ16.i, mapped.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i, snapToPixel.i)
+  Define e.i, way.i, i.i, same.i
+  nvcTKWorld()
+  nvcTKWant[0] = laid + 1 : nvcTKWant[1] = nvcTTLCStamp[laid] : nvcTKWant[2] = xQ16 : nvcTKWant[3] = yQ16
+  nvcTKWant[4] = Bool(mapped <> 0) + Bool(ignoreCamera <> 0) * 2 + Bool(snapToPixel <> 0) * 4
+  nvcTKWant[5] = spaceW : nvcTKWant[6] = spaceH : nvcTKWant[7] = targetW : nvcTKWant[8] = targetH
+  nvcTKWant[9] = cameraXQ16 : nvcTKWant[10] = cameraYQ16 : nvcTKWant[11] = zoomQ16
+  e = nvcTKPlace(laid, xQ16, yQ16)
+  For way = 0 To 3
+    If nvcTKKey[e * #NVC_TK_KEYS] = 0 : Break : EndIf
+    same = 1
+    For i = 0 To #NVC_TK_KEYS - 1
+      If nvcTKKey[e * #NVC_TK_KEYS + i] <> nvcTKWant[i] : same = 0 : Break : EndIf
+    Next
+    If same : nvcTKHits = nvcTKHits + 1 : ProcedureReturn e : EndIf
+    e = (e + 1) & (#NVC_TK_ENTRIES - 1)
+  Next
+  nvcTKMisses = nvcTKMisses + 1
+  ProcedureReturn -1
+EndProcedure
+
+; Keeps what the text asked for last (nvcTKFind) has just come to: visible letters from vertex first on, of
+; count letters in all, and the box nvcQuadLeft .. nvcQuadBottom as it stands before the draw.
+Procedure nvcTKStore(first.i, visible.i, count.i)
+  Define e.i, way.i, i.i, bytes.i = visible * 6 * #NEON_VK_CHROME_VERTEX_BYTES, p.i, q.i
+  If nvcTKWant[0] = 0 Or bytes > #NVC_TK_MOST : ProcedureReturn : EndIf
+  If nvcTKTop + bytes > #NVC_TK_POOL : nvcTKDrop() : EndIf
+  e = nvcTKPlace(nvcTKWant[0] - 1, nvcTKWant[2], nvcTKWant[3])
+  For way = 0 To 3
+    If nvcTKKey[e * #NVC_TK_KEYS] = 0 : Break : EndIf
+    e = (e + 1) & (#NVC_TK_ENTRIES - 1)
+  Next
+  If nvcTKKey[e * #NVC_TK_KEYS] <> 0 : e = nvcTKPlace(nvcTKWant[0] - 1, nvcTKWant[2], nvcTKWant[3]) : EndIf   ; all four taken: the first goes
+  For i = 0 To #NVC_TK_KEYS - 1 : nvcTKKey[e * #NVC_TK_KEYS + i] = nvcTKWant[i] : Next
+  nvcTKAt[e] = nvcTKTop : nvcTKVisible[e] = visible : nvcTKGlyphs[e] = count
+  nvcTKBox[e * 4] = nvcQuadLeft : nvcTKBox[e * 4 + 1] = nvcQuadTop : nvcTKBox[e * 4 + 2] = nvcQuadRight : nvcTKBox[e * 4 + 3] = nvcQuadBottom
+  p = nvcMapped + first * #NEON_VK_CHROME_VERTEX_BYTES : q = @nvcTKPool[nvcTKTop]
+  For i = 0 To bytes / 8 - 1 : PokeQ(q + i * 8, PeekQ(p + i * 8)) : Next
+  nvcTKTop = nvcTKTop + bytes
+  nvcTKWant[0] = 0
+EndProcedure
+
+; Draws kept corners as the text itself would have been drawn, with the same refusals.
+Procedure.i nvcTKDraw(e.i, colour.i)
+  Define visible.i = nvcTKVisible[e], count.i = nvcTKGlyphs[e], first.i, p.i, q.i, i.i, rc.i
+  nvcTKWant[0] = 0
+  If visible = 0 : nvcGlyphs = nvcGlyphs + count : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
+  If nvcDrawCount >= nvcMaxQuads Or nvcVertices + visible * 6 > nvcMaxVertexQuads * 6
+    nvcTTErrorStage = 6 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
+  EndIf
+  If nvcBudgetCan(0, 1, visible * 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
+  nvcGlyphs = nvcGlyphs + count : nvcRuns = nvcRuns + visible
+  nvcBudgetVertices(0, visible * 6)
+  first = nvcVertices
+  p = nvcMapped + first * #NEON_VK_CHROME_VERTEX_BYTES : q = @nvcTKPool[nvcTKAt[e]]
+  For i = 0 To visible * 18 - 1 : PokeQ(p + i * 8, PeekQ(q + i * 8)) : Next       ; 144 bytes a letter
+  nvcVertices = nvcVertices + visible * 6
+  nvcQuadLeft = nvcTKBox[e * 4] : nvcQuadTop = nvcTKBox[e * 4 + 1] : nvcQuadRight = nvcTKBox[e * 4 + 2] : nvcQuadBottom = nvcTKBox[e * 4 + 3]
+  rc = nvcDrawQuads(first, visible * 6, colour, 0, 0)
+  If rc <> #NEON_VK_CHROME_OK : nvcTTErrorStage = 8 : EndIf
+  ProcedureReturn rc
 EndProcedure
 
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_text_glyphs.pbi"
@@ -4623,6 +4800,7 @@ Procedure.i NeonVkChromeDestroyChecked()
     If nvcContinuationPass<>0 : vkDestroyRenderPass(nvcDevice,nvcContinuationPass,0) : EndIf
     nvcContinuationPass=0 : nvcSuspended=0
     nvcOutlineRelease()
+    nvcShapesGone()
     nvcLineStreamRelease()
     If nvcRetroPipeline <> 0 : vkDestroyPipeline(nvcDevice, nvcRetroPipeline, 0) : EndIf
     If nvcFanPipeline <> 0 : vkDestroyPipeline(nvcDevice, nvcFanPipeline, 0) : EndIf
@@ -4684,6 +4862,7 @@ Procedure.i NeonVkChromeDestroyChecked()
   nvcAtlasPartialUploadCount = 0 : nvcAtlasFullUploadCount = 0 : nvcAtlasLastUploadBytes = 0
   nvcAtlasGeneration = 0 : nvcAtlasFaulted = 0
   nvcTTCount = 0 : nvcTTDirty = 0 : nvcTTNextX = 32 : nvcTTNextY = 1 : nvcTTRowH = 0
+  nvcTTCacheEpoch = nvcTTCacheEpoch + 1
   nvcTTForceFull = 0 : nvcTTDirtyRectValid = 0
   nvcTTDirtyLeft = 0 : nvcTTDirtyTop = 0 : nvcTTDirtyRight = 0 : nvcTTDirtyBottom = 0
   For slot = 0 To #NVC_TT_INDEX_SIZE - 1 : nvcTTIndex[slot] = 0 : Next
@@ -4693,7 +4872,8 @@ Procedure.i NeonVkChromeDestroyChecked()
   nvcResourceOwners = 0
   ; A new renderer must not inherit a submitted-frame marker from this one.
   ; This runs only after successful idle and resource release.
-  nvcFramePending = 0 : nvcSubmitNoWait = 0
+  ; Nor does it inherit NeonVkChromeAsync: its owner may be one that publishes at End.
+  nvcFramePending = 0 : nvcSubmitNoWait = 0 : nvcAsync = 0
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

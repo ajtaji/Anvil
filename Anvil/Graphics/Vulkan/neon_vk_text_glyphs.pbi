@@ -8,7 +8,7 @@ Procedure.i nvcTTRoundDiv(numerator.i, denominator.i)
 EndProcedure
 
 Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i,advanceQ16.i,snapToPixel.i,controlMode.i)
-  Define length.i, i.i, slot.i, generation.i, entry.i, rc.i
+  Define length.i, i.i, slot.i, generation.i, entry.i, rc.i, laid.i = -1, kept.i
   Define count.i, lines.i, measured.i, visible.i, originX.i, baseline.i, anchorX.i, anchorY.i, lineAscent.i, units.i, first.i, uv0.i, uv1.i, vv0.i, vv1.i
   Define leftQ16.i, topQ16.i, rightQ16.i, bottomQ16.i, centerXQ16.i, centerYQ16.i
   If advanceQ16<0 Or advanceQ16>536870912 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
@@ -28,6 +28,10 @@ Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, sp
   generation = AnvilTrueTypeSlotGeneration(slot)
   entry = nvcTTLCFind(*s, length, slot, generation, nvcTTFontPixels,advanceQ16,controlMode)
   If entry >= 0
+    ; Drawn so before: its corners are kept, and nothing of it is worked out again.
+    laid = entry
+    kept = nvcTKFind(entry, xQ16, yQ16, mapped, spaceW, spaceH, targetW, targetH, cameraXQ16, cameraYQ16, zoomQ16, ignoreCamera, snapToPixel)
+    If kept >= 0 : nvcTTLCHits + 1 : nvcTTLayoutRc = 1 : ProcedureReturn nvcTKDraw(kept, colour) : EndIf
     nvcTTLCLoad(entry)
     count = nvcTTLCCount[entry] : lines = nvcTTLCLines[entry] : measured = nvcTTLCMeasured[entry]
     rc = 1 : nvcTTLCHits + 1
@@ -113,12 +117,7 @@ Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, sp
       vv1 = GraphicsF32RatioBits(nvcTTY[entry] + nvcTTH[entry], nvcAtlasH)
       If mapped <> 0
         nvcIncludeQuadBounds(nvcVertices, first, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], nvcTTMapX1Q8[i], nvcTTMapY1Q8[i])
-        nvcSpriteVertexQ8(nvcVertices + 0, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], uv0, vv0)
-        nvcSpriteVertexQ8(nvcVertices + 1, nvcTTMapX0Q8[i], nvcTTMapY1Q8[i], uv0, vv1)
-        nvcSpriteVertexQ8(nvcVertices + 2, nvcTTMapX1Q8[i], nvcTTMapY1Q8[i], uv1, vv1)
-        nvcSpriteVertexQ8(nvcVertices + 3, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], uv0, vv0)
-        nvcSpriteVertexQ8(nvcVertices + 4, nvcTTMapX1Q8[i], nvcTTMapY1Q8[i], uv1, vv1)
-        nvcSpriteVertexQ8(nvcVertices + 5, nvcTTMapX1Q8[i], nvcTTMapY0Q8[i], uv1, vv0)
+        nvcGlyphQuadQ8(nvcVertices, nvcTTMapX0Q8[i], nvcTTMapY0Q8[i], nvcTTMapX1Q8[i], nvcTTMapY1Q8[i], uv0, vv0, uv1, vv1)
       Else
         originX = anchorX + nvcTTFixed16Floor(nvcTTLayoutX[i])
         baseline = anchorY + lineAscent - nvcTTFixed16Floor(nvcTTLayoutY[i])
@@ -135,6 +134,7 @@ Procedure.i nvcTTTextMapped(xQ16.i, yQ16.i, *s, colour.i, mapped.i, spaceW.i, sp
     nvcQuadRight = -nvcTTFixed16Floor(-nvcQuadRight * 256)
     nvcQuadBottom = -nvcTTFixed16Floor(-nvcQuadBottom * 256)
   EndIf
+  If laid >= 0 : nvcTKStore(first, visible, count) : EndIf
   rc = nvcDrawQuads(first, visible * 6, colour, 0, 0)
   If rc <> #NEON_VK_CHROME_OK : nvcTTErrorStage = 8 : EndIf
   ProcedureReturn rc

@@ -5,7 +5,7 @@ from pmf_compiler import resolve_compiler
 from vulkan_state_proof_layouts import state_proof_layout,check_linked_layout
 ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--compiler',required=True);ap.add_argument('--out',type=Path,required=True);a=ap.parse_args()
 r=Path(__file__).resolve().parents[1];source=(r/'Anvil/Core/font_cmd.pbi').read_text(encoding='utf8')
-modules=['Anvil/Graphics/truetype.pbi','Anvil/Graphics/truetype_metrics.pbi','Anvil/Graphics/truetype_cmap.pbi','Anvil/Graphics/truetype_outlines.pbi','Anvil/Graphics/truetype_raster.pbi','Anvil/Graphics/truetype_kern.pbi','Anvil/Graphics/truetype_gpos.pbi','Anvil/Graphics/truetype_controls.pbi','Anvil/Graphics/truetype_layout.pbi','Anvil/Graphics/truetype_slots.pbi','RaspberryPi4/Monitor/anvil_boot_ttf.pi4']
+modules=['Anvil/Graphics/truetype.pbi','Anvil/Graphics/truetype_metrics.pbi','Anvil/Graphics/truetype_cmap.pbi','Anvil/Graphics/truetype_outlines.pbi','Anvil/Graphics/truetype_raster.pbi','Anvil/Graphics/truetype_kern.pbi','Anvil/Graphics/truetype_gpos.pbi','Anvil/Graphics/truetype_controls.pbi','Anvil/Graphics/truetype_layout.pbi','Anvil/Graphics/truetype_state.pbi', 'Anvil/Graphics/truetype_slots.pbi','RaspberryPi4/Monitor/anvil_boot_ttf.pi4']
 s=''.join('XIncludeFile "'+n+'"\n' for n in modules)
 s+=source[:source.index('; Begin an incremental file load')]
 for name in ['AnvilFontFileBegin','AnvilFontFileCancel','AnvilFontFileStep','anvil_font_SlotAddress','anvil_font_CopySlotPath']:

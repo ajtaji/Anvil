@@ -58,6 +58,17 @@ Global avcFramebuffer.i
 Global avcImageBase.i
 Global avcImagePitch.i
 Global avcImageBytes.i
+; A PROGRAM'S FRAME IS SHOWN WHERE IT WAS DRAWN (2026-12-25). avcShownImage is a second image like avcImage.
+; When a frame is finished the two trade their memory (AnvilVkImageExchangeMemory) and the HVS is pointed at
+; what avcShownImage now has (ScrFrameShow): the frame is on the panel at the next refresh and nothing was
+; copied. The next frame is drawn into the memory the panel has just left. Until then the frame went into
+; the display's buffer by DMA, 4 MB in 6 ms, a tenth of a second for every six frames. The prompt's own
+; pictures still go that way: they bring the banner and the keyboard along and repaint parts.
+Global avcShowWanted.i             ; 1 while the service starts the console for a program
+Global avcShown.i                  ; 1: frames are shown where they were drawn
+Global avcShownImage.i, avcShownMemory.i
+Global avcShownN.i                 ; frames shown so since the start
+Global avcAppDraws.i, avcAppFlat.i, avcAppTex.i, avcAppGlyphs.i   ; a program's last frame: the chrome's draws and letters
 Global avcWidth.i
 Global avcHeight.i
 Global avcLogicalW.i
@@ -239,6 +250,21 @@ Procedure.i avcCreateTarget()
   If rc <> #VK_SUCCESS Or mapped <> avcImageBase : ProcedureReturn #AVC_ERR_TARGET : EndIf
   vkUnmapMemory(avcDevice, avcMemory)
 
+  ; The image for what is shown: only for a program, on the panel, and where a row of the image is a row
+  ; of the panel. Anything else keeps the copy, which fits every pitch.
+  avcShown = 0
+  If avcShowWanted <> 0 And gScrSrc = #SCR_SRC_DSI And avcImagePitch = ScrGpuPitch() And avcImageBytes >= ScrGpuBytes()
+    rc = vkCreateImage(avcDevice, @imageInfo, 0, @avcShownImage)
+    If rc <> #VK_SUCCESS : ProcedureReturn #AVC_ERR_TARGET : EndIf
+    rc = vkAllocateMemory(avcDevice, @alloc, 0, @avcShownMemory)
+    If rc = #VK_SUCCESS : rc = vkBindImageMemory(avcDevice, avcShownImage, avcShownMemory, 0) : EndIf
+    If rc <> #VK_SUCCESS : ProcedureReturn #AVC_ERR_TARGET : EndIf
+    If AnvilVkImageAddress(avcShownImage) = 0 Or AnvilVkImageRowPitch(avcShownImage) <> avcImagePitch
+      ProcedureReturn #AVC_ERR_TARGET
+    EndIf
+    avcShown = 1
+  EndIf
+
   viewInfo\sType = #VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
   viewInfo\image = avcImage : viewInfo\viewType = #VK_IMAGE_VIEW_TYPE_2D
   viewInfo\format = #VK_FORMAT_B8G8R8A8_UNORM
@@ -325,7 +351,9 @@ Procedure.i VulkanConsoleDestroy()
     If avcRenderPass <> 0 : vkDestroyRenderPass(avcDevice, avcRenderPass, 0) : EndIf
     If avcView <> 0 : vkDestroyImageView(avcDevice, avcView, 0) : EndIf
     If avcImage <> 0 : vkDestroyImage(avcDevice, avcImage, 0) : EndIf
+    If avcShownImage <> 0 : vkDestroyImage(avcDevice, avcShownImage, 0) : EndIf
     If avcMemory <> 0 : vkFreeMemory(avcDevice, avcMemory, 0) : EndIf
+    If avcShownMemory <> 0 : vkFreeMemory(avcDevice, avcShownMemory, 0) : EndIf
     If avcPool <> 0 : vkDestroyCommandPool(avcDevice, avcPool, 0) : EndIf
     vkDestroyDevice(avcDevice, 0)
   EndIf
@@ -333,6 +361,7 @@ Procedure.i VulkanConsoleDestroy()
   avcInstance = 0 : avcPhysical = 0 : avcDevice = 0 : avcQueue = 0 : avcPool = 0
   avcImage = 0 : avcMemory = 0 : avcView = 0 : avcRenderPass = 0 : avcFramebuffer = 0
   avcImageBase = 0 : avcImagePitch = 0 : avcImageBytes = 0 : avcReady = 0
+  avcShownImage = 0 : avcShownMemory = 0 : avcShown = 0
   ProcedureReturn Bool(idleRc = #VK_SUCCESS)
 EndProcedure
 
@@ -1355,30 +1384,73 @@ XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_stats_report.pbi"
 ; Context and font IDs are epochs, never caller-provided kernel pointers.
 ; Hardware surface hooks for the shared resident Neon service.
 Procedure.i AvsSurfaceFlags()
-  ProcedureReturn #NEON_SERVICE_VULKAN | #NEON_SERVICE_FONT_REFS | #NEON_SERVICE_SPRITES | #NEON_SERVICE_FONT_BYTES | #NEON_SERVICE_PARTICLES | #NEON_SERVICE_MAPPING | #NEON_SERVICE_FONT_SPACING | #NEON_SERVICE_FONT_SNAP | #NEON_SERVICE_FONT_CONTROLS | #NEON_SERVICE_FONT_DERIVE | #NEON_SERVICE_TARGETS | #NEON_SERVICE_TARGET_CONTINUATION | #NEON_SERVICE_TARGET_LOAD | #NEON_SERVICE_TARGET_RETRO | #NEON_SERVICE_FONT_CARETS | #NEON_SERVICE_ROLE_CARETS
+  ProcedureReturn #NEON_SERVICE_LATER | #NEON_SERVICE_VULKAN | #NEON_SERVICE_FONT_REFS | #NEON_SERVICE_SPRITES | #NEON_SERVICE_FONT_BYTES | #NEON_SERVICE_PARTICLES | #NEON_SERVICE_MAPPING | #NEON_SERVICE_FONT_SPACING | #NEON_SERVICE_FONT_SNAP | #NEON_SERVICE_FONT_CONTROLS | #NEON_SERVICE_FONT_DERIVE | #NEON_SERVICE_TARGETS | #NEON_SERVICE_TARGET_CONTINUATION | #NEON_SERVICE_TARGET_LOAD | #NEON_SERVICE_TARGET_RETRO | #NEON_SERVICE_FONT_CARETS | #NEON_SERVICE_ROLE_CARETS | #NEON_SERVICE_SHAPES
 EndProcedure
 Procedure.i AvsSurfacePresentError() : ProcedureReturn #AVC_ERR_PRESENT : EndProcedure
 ; Preserve this board's existing checked target/Stop retirement sequence.
 Procedure.i AvsSurfaceRetireReady() : ProcedureReturn 1 : EndProcedure
+; The finished frame goes on the panel where it lies. The queue has finished it: the trade refuses an image
+; that submitted work still uses. 1 when the HVS has taken the frame.
+Procedure.i avcShowDrawn()
+  Define t0.i, drawn.i
+  If avcShown = 0 Or avcImage = 0 Or avcShownImage = 0 Or gScrSrc <> #SCR_SRC_DSI : ProcedureReturn 0 : EndIf
+  If AnvilVkImageExchangeMemory(avcDevice, avcImage, avcShownImage) <> #VK_SUCCESS : ProcedureReturn 0 : EndIf
+  avcImageBase = AnvilVkImageAddress(avcImage)
+  drawn = AnvilVkImageAddress(avcShownImage)
+  t0 = Ticks()
+  If ScrFrameShow(drawn, avcImageBytes) = 0
+    ; Nothing was asked of the HVS: the trade is taken back, and the next frame is drawn where this one was.
+    ; A request that is still open stays: the HVS may take the frame later, and it must lie where it lies.
+    If HvsFlipPending() = 0 And ScrFrameShown() <> drawn
+      If AnvilVkImageExchangeMemory(avcDevice, avcImage, avcShownImage) = #VK_SUCCESS
+        avcImageBase = AnvilVkImageAddress(avcImage)
+      EndIf
+    EndIf
+    ProcedureReturn 0
+  EndIf
+  avcCopyPublishTicks = Ticks() - t0
+  avcShownN = avcShownN + 1
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i AvsSurfaceStart()
   Protected rc.i
+  avcShowWanted = 1
   rc=VulkanConsoleStart()
+  avcShowWanted = 0
+  ; A program's frame goes to the chip and the program goes on (avsShowPending in the service): the chrome
+  ; submits without waiting, and the driver leaves a render pass to the chip instead of standing by it.
+  If rc = #AVC_OK
+    If NeonVkChromeAsync(1) = #VK_SUCCESS : avkV3dAsync = 1 : EndIf
+  EndIf
   ConNoRenderer() : *gBannerGpuInvalidate=0
   avsLogicalW=avcLogicalW : avsLogicalH=avcLogicalH
   ProcedureReturn rc
 EndProcedure
-Procedure.i AvsSurfaceStop() : ProcedureReturn VulkanConsoleStop() : EndProcedure
+Procedure.i AvsSurfaceStop()
+  avkV3dAsync = 0
+  ProcedureReturn VulkanConsoleStop()
+EndProcedure
 Procedure.i AvsSurfacePresent()
   Protected rc.i
   rc=#AVC_ERR_PRESENT
   avcCopyDmaTicks=0 : avcCopyCleanTicks=0 : avcCopyPublishTicks=0
+  avcAppDraws=nvcDrawCount : avcAppFlat=nvcFlatDraws : avcAppTex=nvcTexDraws : avcAppGlyphs=nvcGlyphs
   If NeonVkChromePresentValidate()=1
-    avcDisplayCopyPending=DmaReady()
-    If avcCopyFullToDisplay()<>0
-      avcDisplayCopyPending=0
-      If NeonVkChromePresentConsume()=1
-        rc=0
-        If gScrSrc=#SCR_SRC_DSI : avcWsiPresentN=avcWsiPresentN+1 : EndIf
+    If avcShown<>0
+      If avcShowDrawn()<>0
+        If NeonVkChromePresentConsume()=1
+          rc=0 : avcWsiPresentN=avcWsiPresentN+1
+        EndIf
+      EndIf
+    Else
+      avcDisplayCopyPending=DmaReady()
+      If avcCopyFullToDisplay()<>0
+        avcDisplayCopyPending=0
+        If NeonVkChromePresentConsume()=1
+          rc=0
+          If gScrSrc=#SCR_SRC_DSI : avcWsiPresentN=avcWsiPresentN+1 : EndIf
+        EndIf
       EndIf
     EndIf
   EndIf
@@ -1388,6 +1460,7 @@ EndProcedure
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_service.pbi"
 ; Registration acquires no hardware.
 GraphicsServiceBind(@VulkanNeonServiceDispatch,@VulkanNeonServiceReset)
+*gScrCaptureSettle = @VulkanNeonServiceSettle              ; a capture has the newest frame a program ended
 
 
 Procedure CmdVkStat()
@@ -1401,6 +1474,11 @@ Procedure CmdVkStat()
     Print(", timeouts ") : PrintDec(gScrFrameTimeoutN) : PrintNl()
   EndIf
   Print("  completed private WSI source transactions since boot ") : PrintDec(avcWsiPresentN) : PrintNl()
+  Print("  a program's last frame: ") : PrintDec(avcAppDraws) : Print(" draws of the chrome's own, ") : PrintDec(avcAppFlat) : Print(" of them plain and ") : PrintDec(avcAppTex) : Print(" with a texture; ") : PrintDec(avcAppGlyphs) : Print(" letters") : PrintNl()
+  Print("  frames shown where they were drawn, with no copy: ") : PrintDec(avcShownN)
+  Print("; frames a program went on from while the chip drew them: ") : PrintDec(avsLaterFrames)
+  If gScrFrameLostN <> 0 : Print("; pictures not brought back to the display's buffer: ") : PrintDec(gScrFrameLostN) : EndIf
+  PrintNl()
   Print("  public surface targets checked since boot ") : PrintDec(avcSurfaceQueryN) : PrintNl()
   hz = TickHz()
   AnvilVkResidentEndReport(hz)
@@ -1423,6 +1501,8 @@ Procedure CmdVkStat()
     PrintNl()
   EndIf
   Print("  text layouts reused ") : PrintDec(nvcTTLCHits) : Print(", shaped afresh ") : PrintDec(nvcTTLCMisses) : PrintNl()
+  Print("  texts drawn from their kept corners ") : PrintDec(nvcTKHits) : Print(", worked out ") : PrintDec(nvcTKMisses) : Print("; all dropped ") : PrintDec(nvcTKDrops) : Print(" times, ") : PrintDec(nvcTKTop / 1024) : Print(" KB kept now") : PrintNl()
+  Print("  faces since the start: parsed ") : PrintDec(AnvilTrueTypeSlotsParsed()) : Print(" times, put back from what was kept ") : PrintDec(AnvilTrueTypeSlotsPutBack()) : PrintNl()
   nvcTTLCHits = 0 : nvcTTLCMisses = 0
   avcStatBeginTicks = 0 : gVkBanTicksText = 0 : gVkBanTicksLogo = 0
   busy = avcStatBanner[0] + avcStatBanner[1] + avcStatBanner[2] + avcStatFull[0] + avcStatFull[1] + avcStatFull[2]

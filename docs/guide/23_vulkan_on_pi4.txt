@@ -2519,3 +2519,98 @@ Vulkan planner already accepted positive extents. Other hardware backends are
 not changed or execution-qualified. The installed 388 image still predates
 this candidate. This does not establish every format, extent, rotation or
 presentation path, or full engine/Vulkan conformance.
+
+
+@SECTION A program's frames at sixty a second (build 603)
+
+Until build 603 the first page of the UI kit's gallery (chapter 26) took
+49.95 ms a frame on the 1280 x 800 panel: 4.1 ms for the program's calls,
+1.2 ms for its shapes, 5.0 ms for its texts and 39.4 ms for the end, of which
+the graphics chip took 21.9 ms and the copy of the frame to the display
+6.1 ms. Pages in two fonts took 66.6 ms. Build 603 draws seven of the eight
+pages in 16.65 ms, one refresh of the panel, and the heaviest in 33.3 ms.
+What changed, each with what it saved on that first page:
+
+- A shape is cut into pieces. Its plain inside goes to a program that only
+  fills, 1.14 ns a pixel on this chip; only the rim, or the falloff of a
+  shadow, goes to the program that works a curve out, 5.7 to 6.3 ns a pixel.
+  What the next shape hides of a shadow's inside is left out. The chip's
+  time fell from 21.9 ms to 10.9 ms.
+- The driver knows a draw state it has seen. Equal states share one record,
+  and a record made ready for a render pass is kept for that pass. A draw in
+  a new state cost 25 microseconds and a page has 150 of them.
+- Pieces and texts of a kind are drawn together wherever none of them lies
+  on something drawn between them: 124 draws for 578 pieces.
+- A font that was selected comes back without being parsed again, which
+  was 18 ms each time. A letter's four places on the target are worked out
+  once and not three times each, and 256 laid-out texts are kept, not 16.
+- A program's frame is shown where it was drawn. The image that was drawn
+  and the image that is shown trade their memory, the display is pointed at
+  it, and no byte is copied. The copy was 4 MB and 6.1 ms a frame.
+- A frame can be shown later: see the next paragraphs. 6 to 9 ms a frame.
+- A text that is drawn again as it was is a copy of its corners: 144 bytes
+  a letter, not 4 microseconds a letter.
+
+A frame shown later is a request to the Neon service, new in its version
+1.16 and offered where `#NEON_SERVICE_LATER` is among the service's flags.
+`NeonServiceFramesLater(1)`, outside a frame, turns it on for the program.
+From then on `NeonServiceEnd()` answers as soon as the frame is handed to
+the graphics chip, and the program builds its next frame while the chip
+draws. The frame comes onto the display at the program's next request to
+the service, whichever it is, except the measuring of text, which leaves
+the frame on its way. `NeonServiceShow()` is a request that does nothing
+else. When the frame cannot be finished or shown, that next request answers
+with the reason; the End had answered 0.
+
+A program that turns this on must go on making requests. A frame it ends
+and then leaves alone is not on the display until it calls
+`NeonServiceShow()` or closes the service, or until someone takes a picture
+of the display: `shot` and a program's own capture show the frame first.
+Without the request, End shows the frame before it answers, as it always
+has. `NeonApp_Open` of the UI kit makes the request.
+
+`vkstat` has these lines for it:
+
+@FRAG
+frames shown where they were drawn, with no copy: N; frames a program
+    went on from while the chip drew them: N
+a program's last frame: N draws of the chrome's own, ...; N letters
+Draw states since the last look: N made ready, N found ready
+Shapes of the frame before the last: N in N pieces and N draws, ...
+texts drawn from their kept corners N, worked out N; ...
+faces since the start: parsed N times, put back from what was kept N
+@ENDFRAG
+
+Frames are shown where they were drawn only for a program, on the panel,
+and where a row of the image is a row of the panel. The prompt's own
+pictures are still copied: they bring the banner and the keyboard along.
+On HDMI every frame is copied as before.
+
+What was measured on build 603, in microseconds a frame over 18 frames:
+
+@FRAG
+page   frame    your calls  shapes  texts   end    before
+0      16,650   3,917       2,981   1,746   2,740  49,950
+1      16,648   2,995       2,049   2,781   3,186  33,300
+2      16,650   2,661       1,487   2,110   2,602  66,600
+3      16,650   2,877       1,945   1,473   1,993  33,300
+4      16,649   2,765       2,619     849   2,083  33,300
+5      33,300   6,781       3,903   2,436   3,354  49,950
+6      16,657   2,860       2,267   1,790   2,571  33,300
+7      16,649   2,044       1,751   1,600   2,019  66,600
+@ENDFRAG
+
+"before" is page 0 as it was first measured and the other pages as they
+were measured after the first three changes above. The rest of a frame is
+the wait for the chip and for the panel's refresh.
+
+The pictures of pages 1, 2, 3, 4 and 7 are the same pixel for pixel as
+before the later changes; pages 0, 5 and 6 differ where they move, as two
+runs of one build do. Cutting shapes into pieces changed 2,849 pixels of
+page 0 by one step of 255, along the seams. 5,492 cases of the Khronos
+tests were run on the changed driver: 4,409 pass, 1,082 are for what the
+chip does not have, none fails; one case went silent in the long run and
+passed three times on its own. Five other programs of the Neon service
+return 0 on build 603 as on 602. The scope is the Raspberry Pi 4 and its
+panel. Details: docs/evidence/pi4-build-603-20261225/README.md.
+

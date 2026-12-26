@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 602        ; pmf:build
+#ANVIL_BUILD = 603        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261225   ; pmf:builddate
-#ANVIL_BUILD_TIME = 202414     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 232646     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -2161,6 +2161,7 @@ XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_backend.pi4"
 XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_select.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_shapes.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_font_port.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_prepared_lifecycle.pbi"
@@ -2337,6 +2338,7 @@ CompilerIf #PMF_CHIP = 2712
 XIncludeFile "RaspberryPi4/Board/hw_clock.pi4"
 CompilerEndIf
 XIncludeFile "Anvil/Hal/abi.pbi"
+SvcCachesBind(@CachePayload)           ; slot 187: cache.pi4's switch, for a payload that asks
 ; The engine behind the service table's net group. After abi.pbi because it
 ; answers in the table's #SVC_* vocabulary and sets its detail fragment;
 ; abi.pbi's net slots call into it (a forward call, which this language
@@ -2445,6 +2447,7 @@ IncludeFile "Anvil/Graphics/truetype_raster.pbi"
 IncludeFile "Anvil/Graphics/truetype_kern.pbi"
 IncludeFile "Anvil/Graphics/truetype_gpos.pbi"
 IncludeFile "Anvil/Graphics/truetype_layout.pbi"
+IncludeFile "Anvil/Graphics/truetype_state.pbi"
 IncludeFile "Anvil/Graphics/truetype_slots.pbi"
 IncludeFile "Anvil/Graphics/truetype_renderer.pbi"
 CompilerEndIf

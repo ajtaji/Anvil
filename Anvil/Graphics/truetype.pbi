@@ -19,6 +19,9 @@ Global *anvil_tt_data.i
 Global anvil_tt_bytes.i
 Global anvil_tt_face.i
 Global anvil_tt_revision.i
+; The count of openings. A face whose state is put back (truetype_state.pbi) has its own number again;
+; the next opening still gets one that no face has had.
+Global anvil_tt_revisionTop.i
 Global anvil_tt_tables.i
 Global anvil_tt_error.i
 Global anvil_tt_errorTag.i
@@ -146,7 +149,7 @@ Procedure.i anvil_tt_TableChecksum(offset.i, length.i, head.i)
 EndProcedure
 
 Procedure.i AnvilTrueTypeClose()
-  anvil_tt_revision = anvil_tt_revision + 1
+  anvil_tt_revisionTop = anvil_tt_revisionTop + 1 : anvil_tt_revision = anvil_tt_revisionTop
   PokeA(@anvil_tt_errorBuffer[0], 0)
   *anvil_tt_data = 0
   anvil_tt_bytes = 0

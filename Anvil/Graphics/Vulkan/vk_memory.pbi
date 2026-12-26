@@ -652,6 +652,39 @@ Procedure.i AnvilVkImageBindMemory(device.i, image.i, memory.i, memoryOffset.i)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
+; TWO IMAGES OF THE SAME MAKE TRADE THEIR MEMORY. A display that scans an image's memory shows a finished frame
+; without a copy of it: the image that was drawn and the image that is shown trade what is behind them, and the
+; display is pointed at the one that was drawn. Views and framebuffers stay as they are, because they ask the
+; image where it is each time they are used. This is not a call of Vulkan's: a board's display code calls it.
+; Both images must belong to the device, be bound, be in no submitted work, and be alike in everything that
+; says how texels lie in memory. Anything else is refused, with the reason, and nothing is traded.
+Procedure.i AnvilVkImageExchangeMemory(device.i, first.i, second.i)
+  Define d.i, a.i, b.i, t.i
+  d = avkDevSlot(device) : a = avkImgSlot(first) : b = avkImgSlot(second)
+  If d = 0 Or a = 0 Or b = 0 Or a = b
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_HANDLE, "AnvilVkImageExchangeMemory was given a device or an image that is not live, or the same image twice (Anvil code -20002); nothing was traded.")
+  EndIf
+  If avkImgDev[a] <> d Or avkImgDev[b] <> d
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_OWNER, "AnvilVkImageExchangeMemory was given an image of another VkDevice (Anvil code -20003, wrong parent); nothing was traded.")
+  EndIf
+  If avkImgBound[a] = 0 Or avkImgBound[b] = 0 Or avkImgMemSlot[a] < 1 Or avkImgMemSlot[b] < 1
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "AnvilVkImageExchangeMemory was given an image with no memory bound (Anvil code -20004); nothing was traded.")
+  EndIf
+  If avkImgInFlight[a] <> 0 Or avkImgInFlight[b] <> 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_STATE, "AnvilVkImageExchangeMemory was called while submitted work still uses one of the images (Anvil code -20004, resource in use); nothing was traded. Wait for the queue first.")
+  EndIf
+  If avkImgFormat[a] <> avkImgFormat[b] Or avkImgType[a] <> avkImgType[b] Or avkImgW[a] <> avkImgW[b] Or avkImgH[a] <> avkImgH[b] Or avkImgD[a] <> avkImgD[b] Or avkImgSamples[a] <> avkImgSamples[b] Or avkImgTiling[a] <> avkImgTiling[b] Or avkImgFlags[a] <> avkImgFlags[b] Or avkImgUsage[a] <> avkImgUsage[b] Or avkImgLayers[a] <> avkImgLayers[b] Or avkImgLevels[a] <> avkImgLevels[b] Or avkImgPitch[a] <> avkImgPitch[b] Or avkImgSize[a] <> avkImgSize[b] Or avkImgAlign[a] <> avkImgAlign[b]
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "AnvilVkImageExchangeMemory was given two images that were not created alike (Anvil code -20001); nothing was traded. Format, extent, samples, tiling, flags, usage, layers and levels must all be the same.")
+  EndIf
+  If avkMemType[avkImgMemSlot[a]] <> avkMemType[avkImgMemSlot[b]] Or (avkImgMemOffset[a] % avkImgAlign[b]) <> 0 Or (avkImgMemOffset[b] % avkImgAlign[a]) <> 0
+    ProcedureReturn avkFault(#ANVIL_VK_ERR_ARGS, "AnvilVkImageExchangeMemory was given images whose memory is of two types (Anvil code -20001); nothing was traded.")
+  EndIf
+  t = avkImgMemory[a] : avkImgMemory[a] = avkImgMemory[b] : avkImgMemory[b] = t
+  t = avkImgMemSlot[a] : avkImgMemSlot[a] = avkImgMemSlot[b] : avkImgMemSlot[b] = t
+  t = avkImgMemOffset[a] : avkImgMemOffset[a] = avkImgMemOffset[b] : avkImgMemOffset[b] = t
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 ; vkDestroyImage returns void; a refusal is recorded and the image stays.
 Procedure.i avkImageSubresourceAddress(image.i,layer.i,level.i)
   Define base.i=AnvilVkImageAddress(image), img.i=avkImgSlot(image)

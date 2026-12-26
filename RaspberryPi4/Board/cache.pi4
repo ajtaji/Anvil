@@ -345,6 +345,13 @@ Procedure CacheDisable()
   CompilerEndIf
 EndProcedure
 
+; Service slot 187 (Anvil/Hal/abi.pbi): the same switch, for a payload that asks. 0 when it could not.
+Procedure.i CachePayload(want.i)
+  If want : ProcedureReturn CacheEnable() : EndIf
+  CacheDisable()
+  ProcedureReturn 1
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  CacheDisplayMoved - call after every DisplayInit that can run with the
 ;  cache on (`screen on` at the prompt, V3dConTryDouble).
@@ -731,6 +738,9 @@ Procedure RunAt(a.i)
   gWifiPayloadT0 = millis() : WifiRec(#WR_PAYLOAD_IN, a & $FFFFFFFF, 0)     ; the flight recorder: the radio is unserviced from here
 
   CallAddr()
+  ; A payload may have asked for the caches (service slot 187). From here on the path is the one it always
+  ; was: caches off, and at its end the monitor's tables built afresh.
+  CacheDisable()
   RunRecordReturn(gGoRc)
   MonGuardPayloadEnd()
 

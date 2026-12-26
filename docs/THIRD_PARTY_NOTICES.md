@@ -309,3 +309,15 @@ adaptations, not merely consulted facts or a relicensing under Anvil's MIT
 license. The notice update changes no assembly instruction or directive.
 The checker permits only the reviewed stub/source pairs and checks required
 copyright notices and the complete retained license text (LF/CRLF normalized).
+
+## Neon Arcade Display Engine
+
+`Anvil/Graphics/Engine/Gl*.pbi` and
+`RaspberryPi4/Examples/UiGallery/ui_gallery.pi4` are the UI files and the
+gallery of the Neon Arcade Display Engine
+(https://github.com/ajtaji/Neon-Arcade-Dispay-Engine), brought over by
+`tools/import_neon_engine.py`, which names the commit in every file's head.
+`Anvil/Graphics/Vulkan/Shaders/neon_shapes.frag` and `.vert` are translations
+of the shaders in its `GlUIFlutter.pbi`. MIT, copyright (c) 2026 Neon Arcade
+Display Engine contributors; the license text is
+`licenses/Neon-Arcade-MIT.txt`.

@@ -60,6 +60,10 @@ Global Dim nvcTTBearingX.i[4]
 Global Dim nvcTTBearingY.i[4]
 
 Procedure.i nvcFail(code.i) : ProcedureReturn code : EndProcedure
+; The chrome keeps the corners of a text it has drawn; here nothing is kept, and every text is worked out.
+Procedure.i nvcTKFind(laid.i, xQ16.i, yQ16.i, mapped.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i, snapToPixel.i) : ProcedureReturn -1 : EndProcedure
+Procedure nvcTKStore(first.i, visible.i, count.i) : EndProcedure
+Procedure.i nvcTKDraw(e.i, colour.i) : ProcedureReturn 0 : EndProcedure
 Procedure.i AnvilTrueTypeSlotSelected() : ProcedureReturn 0 : EndProcedure
 Procedure.i AnvilTrueTypeSlotParserBound() : ProcedureReturn 1 : EndProcedure
 Procedure.i AnvilTrueTypeSlotGeneration(slot.i) : ProcedureReturn 1 : EndProcedure
@@ -88,6 +92,11 @@ Procedure nvcTTLCLoad(e.i) : EndProcedure
 Procedure.i nvcBitmapTextMapped(font.i, xQ16.i, yQ16.i, *s, colour.i, spaceW.i, spaceH.i, targetW.i, targetH.i, cameraXQ16.i, cameraYQ16.i, zoomQ16.i, ignoreCamera.i) : ProcedureReturn -1 : EndProcedure
 Procedure nvcSpriteVertexQ8(index.i, xQ8.i, yQ8.i, u.i, v.i)
   nvcObservedX[index] = xQ8 : nvcObservedY[index] = yQ8
+EndProcedure
+; The chrome writes a letter's six corners in one go; they are these six, in this order.
+Procedure nvcGlyphQuadQ8(index.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
+  nvcSpriteVertexQ8(index + 0, x0, y0, u0, v0) : nvcSpriteVertexQ8(index + 1, x0, y1, u0, v1) : nvcSpriteVertexQ8(index + 2, x1, y1, u1, v1)
+  nvcSpriteVertexQ8(index + 3, x0, y0, u0, v0) : nvcSpriteVertexQ8(index + 4, x1, y1, u1, v1) : nvcSpriteVertexQ8(index + 5, x1, y0, u1, v0)
 EndProcedure
 Procedure.i nvcDrawQuads(first.i, count.i, colour.i, setHandle.i, textured.i)
   nvcDrawCount + 1 : nvcObservedCount = count : nvcObservedColour = colour

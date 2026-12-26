@@ -462,7 +462,9 @@ Procedure.i avkBackendPassState(*g.AnvilVkGraphics, *s.AnvilVkDrawState, *m.Anvi
       Next
     EndIf
   Next
-  V3dClGlShaderState(*m\record, avkV3dRecord(*g, *s, *m))
+  ; The record of a state the job has had before is there already (AnvilVkDrawMemory\made).
+  If *m\made = 0 : *m\made = avkV3dRecord(*g, *s, *m) : EndIf
+  V3dClGlShaderState(*m\record, *m\made)
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

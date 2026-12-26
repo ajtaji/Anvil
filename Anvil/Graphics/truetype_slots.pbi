@@ -24,6 +24,14 @@ Global anvil_tts_ready.i
 ; core Settings store; these values are the current in-memory selections.
 Global anvil_tts_pixelHeight.i = 16
 Global anvil_tts_defaultSlot.i = -1
+; A FACE THAT WAS SELECTED COMES BACK WITHOUT BEING PARSED AGAIN. The parser holds one face. When another is
+; selected, what it holds of the first is kept here (truetype_state.pbi), with the bytes and the generation
+; it is of; selecting the first again puts that back, a copy of a few kilobytes. Until 2026-12-25 it was
+; parsed anew, 18 milliseconds on the Raspberry Pi 4, and a screen in two faces did that twice a frame.
+; Other bytes in the slot, or another generation, and what is kept counts for nothing.
+Global Dim anvil_tts_kept.a[#ANVIL_TTS_MAX_SLOTS * #ANVIL_TT_STATE_BYTES]
+Global Dim anvil_tts_keptData.i[#ANVIL_TTS_MAX_SLOTS], Dim anvil_tts_keptBytes.i[#ANVIL_TTS_MAX_SLOTS], Dim anvil_tts_keptGeneration.i[#ANVIL_TTS_MAX_SLOTS]
+Global anvil_tts_putBack.i, anvil_tts_parsed.i                     ; how often a face came back from what was kept, and how often one was parsed
 
 Procedure.i AnvilTrueTypePixelHeight()
   AnvilTrueTypeSlotsInit()
@@ -205,6 +213,9 @@ Procedure.i AnvilTrueTypeSlotLoad(slot.i, data.i, bytes.i)
   ProcedureReturn 0
 EndProcedure
 
+Procedure.i AnvilTrueTypeSlotsPutBack() : ProcedureReturn anvil_tts_putBack : EndProcedure
+Procedure.i AnvilTrueTypeSlotsParsed() : ProcedureReturn anvil_tts_parsed : EndProcedure
+
 Procedure.i AnvilTrueTypeSlotSelect(slot.i)
   Protected previous.i
   AnvilTrueTypeSlotsInit()
@@ -221,6 +232,22 @@ Procedure.i AnvilTrueTypeSlotSelect(slot.i)
     ProcedureReturn 1
   EndIf
   previous = anvil_tts_selected
+  ; what the parser holds of the face that is selected now, for when it is selected again
+  If previous >= 0 And previous < #ANVIL_TTS_MAX_SLOTS And previous <> slot
+    If AnvilTrueTypeSlotParserBound() <> 0
+      AnvilTrueTypeStateSave(@anvil_tts_kept[previous * #ANVIL_TT_STATE_BYTES])
+      anvil_tts_keptData[previous] = anvil_tts_data[previous] : anvil_tts_keptBytes[previous] = anvil_tts_bytes[previous]
+      anvil_tts_keptGeneration[previous] = anvil_tts_generation[previous]
+    EndIf
+  EndIf
+  If anvil_tts_keptData[slot] <> 0 And anvil_tts_keptData[slot] = anvil_tts_data[slot] And anvil_tts_keptBytes[slot] = anvil_tts_bytes[slot] And anvil_tts_keptGeneration[slot] = anvil_tts_generation[slot]
+    AnvilTrueTypeStateLoad(@anvil_tts_kept[slot * #ANVIL_TT_STATE_BYTES])
+    anvil_tts_parserRevision = AnvilTrueTypeRevision()
+    anvil_tts_selected = slot
+    If AnvilTrueTypeSlotParserBound() <> 0 : anvil_tts_putBack = anvil_tts_putBack + 1 : ProcedureReturn 1 : EndIf
+    anvil_tts_keptData[slot] = 0                                 ; what was kept is not a bound parser: parse it
+  EndIf
+  anvil_tts_parsed = anvil_tts_parsed + 1
   If anvil_tts_OpenParser(anvil_tts_data[slot], anvil_tts_bytes[slot]) <> 0
     anvil_tts_selected = slot
     ProcedureReturn 1

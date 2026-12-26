@@ -382,7 +382,8 @@ XIncludeFile "Anvil/Hal/service_errors.pbi"
 ;    144   Vehicle link              12        11
 ;    156   GNSS                      12         7
 ;    168   Crypto and entropy        16         8
-;    184   Parallel execution         8         3   (new at 1.3)
+;    184   Parallel execution         8         3   (new at 1.3; 4 at 1.18:
+;                                                   slot 187 SvcCaches)
 ;    192   (next group starts here)
 ;
 ;  THE VEHICLE-LINK GROUP KEPT CAN'S BASE AND CAN'S BLOCK SIZE. The
@@ -822,6 +823,47 @@ Procedure.i SvcParallelStatus(index.i)
 EndProcedure
 
 CompilerEndIf
+
+; Slot 187. THE CACHES, FOR A PROGRAM THAT LIVES ON THE MONITOR'S SERVICES (ABI 1.18).
+; A payload is entered with the MMU and the caches off: the bare world a diagnostic
+; expects. A program that builds no tables of its own then runs some thirty times slower
+; than the same code at the prompt, and so does every service it calls. want 1 brings the
+; monitor's own tables and caches back while the payload runs, 0 turns them off again.
+; Whatever the payload leaves, the monitor starts from its own state when it is over.
+; A payload with tables of its own must not call this.
+;
+; #SVC_OK when they are as asked for, also when they were before; #SVC_ENOSYS where the board
+; cannot switch them under a payload; #SVC_EIO when it could not. SvcMmuState says what is so.
+; The board's switch is bound to a pointer that begins at a procedure of the same shape: Zentaji's
+; compiler takes the call's signature from that, and has no Prototype.
+Procedure.i SvcCachesNone(want.i)
+  ProcedureReturn 0
+EndProcedure
+Global *gSvcCachesHook = @SvcCachesNone
+Procedure SvcCachesBind(*switch)
+  *gSvcCachesHook = *switch
+EndProcedure
+Procedure.i SvcCaches(want.i)
+  Define now.i = HwMmuState() & 7
+  If want < 0 Or want > 1
+    gSvcDetail = "SvcCaches takes 1 for on and 0 for off"
+    ProcedureReturn #SVC_EARG
+  EndIf
+  If (want = 1 And now = 7) Or (want = 0 And (now & 3) = 0)
+    gSvcDetail = 0
+    ProcedureReturn #SVC_OK
+  EndIf
+  If *gSvcCachesHook = @SvcCachesNone
+    gSvcDetail = "this board does not switch the caches while a payload runs"
+    ProcedureReturn #SVC_ENOSYS
+  EndIf
+  If gSvcCachesHook(want) = 0
+    gSvcDetail = "the monitor could not build its tables, so the caches stay as they were"
+    ProcedureReturn #SVC_EIO
+  EndIf
+  gSvcDetail = 0
+  ProcedureReturn #SVC_OK
+EndProcedure
 
 ; Slot 8. Back to the prompt. DOES NOT RETURN - unless the container did
 ; not declare #PMF_FLAG_RETURNS, in which case it is a no-op that returns
@@ -3111,6 +3153,7 @@ Procedure BuildServiceTable()
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 0] = @SvcParallelCores
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 1] = @SvcParallelRun
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 2] = @SvcParallelStatus
+  gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 3] = @SvcCaches
 
   ; --- file handles, base 192 (new at 1.4) ----------------------------
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_FILEH + 0] = @SvcFileHOpen

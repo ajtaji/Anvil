@@ -726,8 +726,13 @@ EndProcedure
 ; raster beneath them. ScrCapturePixel applies the one common rotation map.
 XIncludeFile "RaspberryPi4/Board/screen_frame_present.pi4"
 
+; A program's frame may still be on its way to the display (the Neon service shows it later). Whoever owns
+; such frames puts a procedure here that shows the newest one, so that a capture has it.
+Global *gScrCaptureSettle = 0
+
 Procedure.i ScrCaptureSnapshot(*base, *w, *h, *pitch, *rot, *panelW, *panelH, *bpp)
   If DisplayMemorySafe() = 0 : ProcedureReturn 0 : EndIf
+  If *gScrCaptureSettle <> 0 : gScrCaptureSettle() : EndIf
   Define fb.i
   Define pw.i
   Define ph.i
@@ -740,7 +745,7 @@ Procedure.i ScrCaptureSnapshot(*base, *w, *h, *pitch, *rot, *panelW, *panelH, *b
       ProcedureReturn 0
     EndIf
     CompilerIf #PMF_CHIP = 2711
-      fb = ScrFrameFront()
+      fb = ScrFrameShown()                        ; also a program's frame that is shown where it was drawn
     CompilerElse
       ; Other controllers retain their existing capture source and format.
       fb = #MON_FB_SCAN

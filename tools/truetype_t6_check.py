@@ -120,7 +120,7 @@ def source_mutant(compiler: Path, temp: Path, font: bytes) -> bool:
         "Anvil/Graphics/truetype_cmap.pbi", "Anvil/Graphics/truetype_outlines.pbi",
         "Anvil/Graphics/truetype_raster.pbi", "Anvil/Graphics/truetype_kern.pbi",
         "Anvil/Graphics/truetype_gpos.pbi", "Anvil/Graphics/truetype_layout.pbi",
-        "Anvil/Graphics/truetype_slots.pbi", "Anvil/Graphics/truetype_renderer.pbi",
+        "Anvil/Graphics/truetype_state.pbi", "Anvil/Graphics/truetype_slots.pbi", "Anvil/Graphics/truetype_renderer.pbi",
         "RaspberryPi4/Tests/truetype_t6_gate.pi4",
         "RaspberryPi4/Intrinsics/bcm2711_hardware.def", "Boards/Raspberry_Pi_4.board",
     ]

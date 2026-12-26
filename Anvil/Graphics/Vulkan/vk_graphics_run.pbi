@@ -201,14 +201,42 @@ Procedure.i avkStateReady(d.i, gp.i, *s.AnvilVkDrawState)
     If *g\info[1]\attribute[k] : b = *g\attribute[k]\binding : avkRunSpan(avkReady\vertexBase[b], avkReady\vertexBytes[b]) : EndIf
   Next
   avkReady\record = avkTake(64 + (#ANVIL_VK_MAX_VERTEX_ATTRIBUTES + 1) * 16, 32)
+  avkReady\made = 0
   ProcedureReturn avkBackendPassState(*g, *s, @avkReady)
+EndProcedure
+
+; WHAT WAS MADE READY FOR A SNAPSHOT STAYS READY FOR THE JOB. Its uniform words and its shader record lie in
+; the job's memory until the job is over, and nothing in them depends on the draw - unless a program reads
+; the draw's own numbers (everyDraw), and then it is made ready for each draw as before. A draw that comes
+; back to a snapshot the job has seen names the same record again; only the state packets are written anew.
+Global Dim avkSnapJob.i[#ANVIL_VK_MAX_DRAW_STATES + 1], Dim avkSnapGp.i[#ANVIL_VK_MAX_DRAW_STATES + 1], Dim avkSnapLayer.i[#ANVIL_VK_MAX_DRAW_STATES + 1]
+Global Dim avkSnapWords.i[(#ANVIL_VK_MAX_DRAW_STATES + 1) * 5]             ; the three uniform streams, the record, its attributes
+Global avkStatesMade.i, avkStatesKept.i                                    ; how often a state was made ready, and how often one was at hand
+Procedure.i avkStateFor(d.i, g.i, n.i, *s.AnvilVkDrawState)
+  Define *gp_g.AvkGraphicsPipeline = avkGpAt[g], rc.i, k.i
+  If avkSnapJob[n] = avkPassJob And avkSnapGp[n] = g And avkSnapLayer[n] = avkPassLayerNow
+    For k = 0 To 2 : avkReady\uniforms[k] = avkSnapWords[n * 5 + k] : Next
+    avkReady\record = avkSnapWords[n * 5 + 3] : avkReady\made = avkSnapWords[n * 5 + 4]
+    avkStatesKept = avkStatesKept + 1
+    rc = avkBackendPassState(@*gp_g\g, *s, @avkReady)
+    avkSnapWords[n * 5 + 4] = avkReady\made
+    ProcedureReturn rc
+  EndIf
+  avkStatesMade = avkStatesMade + 1
+  rc = avkStateReady(d, g, *s)
+  If rc = #VK_SUCCESS
+    avkSnapJob[n] = avkPassJob : avkSnapGp[n] = g : avkSnapLayer[n] = avkPassLayerNow
+    For k = 0 To 2 : avkSnapWords[n * 5 + k] = avkReady\uniforms[k] : Next
+    avkSnapWords[n * 5 + 3] = avkReady\record : avkSnapWords[n * 5 + 4] = avkReady\made
+  EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure.i avkPassDraw(d.i, op.i, *last)
   Define *gp_g.AvkGraphicsPipeline
   Define n.i = avkDraw[op]\state, *s.AnvilVkDrawState = @avkSnap[n], rc.i, at.i, b.i, g.i, draw.AnvilVkBackendVertices, args.i, many.i = 1, k.i, each.i, list.i
   g = avkGpFor(avkGpOf(*s\bind\pipeline), *s) : *gp_g = avkGpAt[g] : each = *gp_g\program[0]\everyDraw | *gp_g\program[1]\everyDraw
-  If each = 0 And PeekI(*last) <> n : rc = avkStateReady(d, g, *s) : PokeI(*last, n) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf : EndIf
+  If each = 0 And PeekI(*last) <> n : rc = avkStateFor(d, g, n, *s) : PokeI(*last, n) : If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf : EndIf
   draw\count = avkDraw[op]\count : draw\instances = avkDraw[op]\instances : draw\first = avkDraw[op]\first : draw\vertexOffset = avkDraw[op]\vertexOffset : draw\firstInstance = avkDraw[op]\firstInstance
   If avkDraw[op]\list : list = avkDrawListAt(avkDraw[op]\list, 0) : many = avkDraw[op]\draws : EndIf
   If avkDraw[op]\buffer

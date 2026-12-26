@@ -19,7 +19,7 @@ GATE = ROOT / "RaspberryPi4/Tests/font_command_gate.pi4"
 def mutant_rejected(compiler: Path, temp: Path) -> bool:
     stage = temp / "mutant"
     for rel in ("Anvil/Core/font_cmd.pbi", "RaspberryPi4/Tests/font_command_gate.pi4",
-                "Anvil/Graphics/truetype_slots.pbi",
+                "Anvil/Graphics/truetype_state.pbi", "Anvil/Graphics/truetype_slots.pbi",
                 "RaspberryPi4/Intrinsics/bcm2711_hardware.def",
                 "Boards/Raspberry_Pi_4.board"):
         target = stage / rel

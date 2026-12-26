@@ -569,6 +569,25 @@ Global Dim avkGsSaved.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]                ; the 
 Global Dim avkSnap.AnvilVkDrawState[#ANVIL_VK_MAX_DRAW_STATES + 1]
 Global Dim avkSnapUses.i[#ANVIL_VK_MAX_DRAW_STATES + 1]
 Global avkSnapNext.i
+; AN EQUAL STATE IS THE SNAPSHOT IT ALREADY HAS. A program that draws with a few pipelines in turn - one
+; shape with this one, the next with that - changes its state for every draw and comes back to states it
+; had a moment before. Each used to be a snapshot of its own, and each snapshot is made ready for the
+; graphics unit by itself when the pass runs: 9.5 microseconds a draw on the Raspberry Pi 4, more than the
+; draw (2026-12-25). So the last four snapshots of a pipeline are kept at hand, and a new one that is the
+; same to the byte as one of them is that one. They are kept by pipeline, so that a pipeline whose every
+; draw has numbers of its own - a line of text and its color - does not push the others out. A snapshot is
+; what it holds and nothing else: whoever recorded it, an equal one may be shared while it is in use.
+#ANVIL_VK_RECENT_ROWS = 64
+#ANVIL_VK_RECENT_STATES = 4
+Global Dim avkSnapRecent.i[#ANVIL_VK_RECENT_ROWS * #ANVIL_VK_RECENT_STATES]
+Global Dim avkSnapRecentAt.i[#ANVIL_VK_RECENT_ROWS]
+Procedure.i avkSameState(*a, *b)
+  Define k.i
+  For k = 0 To SizeOf(AnvilVkDrawState) - 8 Step 8
+    If PeekQ(*a + k) <> PeekQ(*b + k) : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
+EndProcedure
 Global Dim avkDraw.AnvilVkGraphicsOp[#ANVIL_VK_MAX_OPS + 1]
 Global Dim avkCbSubNow.i[#ANVIL_VK_MAX_COMMAND_BUFFERS + 1]
 
@@ -804,6 +823,16 @@ Procedure.i avkSnapshot(c.i)
   For k = 0 To #ANVIL_VK_MAX_VERTEX_ATTRIBUTES - 1
     If *g\info[1]\attribute[k] And *s\vertexBuffer[*g\attribute[k]\binding] = 0 : avkCbFail(c, #ANVIL_VK_ERR_STATE, "A draw reads a vertex buffer binding that has no buffer.") : ProcedureReturn 0 : EndIf
   Next
+  i = (gp + (gp >> 6)) & (#ANVIL_VK_RECENT_ROWS - 1)
+  For k = 0 To #ANVIL_VK_RECENT_STATES - 1
+    n = avkSnapRecent[i * #ANVIL_VK_RECENT_STATES + k]
+    If n And n <> avkSnapNext
+      If avkSnapUses[n] > 0 And avkSnap[n]\bind\pipeline = *s\bind\pipeline
+        If avkSameState(@avkSnap[n], *s) : avkGsSaved[c] = n : ProcedureReturn n : EndIf
+      EndIf
+    EndIf
+  Next
+  avkSnapRecent[i * #ANVIL_VK_RECENT_STATES + avkSnapRecentAt[i]] = avkSnapNext : avkSnapRecentAt[i] = (avkSnapRecentAt[i] + 1) % #ANVIL_VK_RECENT_STATES
   avkGsSaved[c] = avkSnapNext
   ProcedureReturn avkSnapNext
 EndProcedure

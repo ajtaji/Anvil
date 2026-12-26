@@ -145,6 +145,28 @@ refused to run at all - correctly, having computed nothing - the day the
 monitor started booting at EL3 through the firmware stub. The refusal
 was right. The check was wrong. Ask.
 
+@SECTION Turn the caches on, if you build no tables yourself
+
+A payload starts in the bare world: MMU off, caches off. That is right for
+a diagnostic that programs the machine itself, and very slow for anything
+else: a plain loop ran at about 520 nanoseconds a round on the Raspberry
+Pi 4, where the same loop takes a few with the caches. It counts twice for
+a program that uses the graphics service, because the monitor's driver then
+runs uncached too.
+
+@FRAG
+slot 187  SvcCaches(want)              1 on, 0 off (ABI 1.18)
+@ENDFRAG
+
+It brings back the monitor's own tables and caches while your program runs.
+0 means they are as you asked. Call it first thing, once. When your program
+ends, whatever way, the monitor goes on from its own clean state. An older
+monitor, or a board that cannot switch them under a payload, answers
+#SVC_ENOSYS, and your program runs as slowly as before.
+
+@TRAP Do not call it if your program includes an MMU library and builds its
+own tables. Two owners of one translation table is one too many.
+
 @SECTION The service table
 
 `x0` points at a table. Sixteen bytes of header, then one 8-byte pointer

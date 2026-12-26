@@ -286,3 +286,31 @@ EndStructure
 ; exactly as role text drawing. No persistent font reference is allocated.
 #NEON_SERVICE_ROLE_CARETS = 32768
 #NEON_SERVICE_ROLE_CARETS_MINOR = 14
+; A list of curved shapes, drawn in its order: the picture of the engine's Flutter-style kit. A record is
+; 32 floats: left, top, width and height of the quad on the canvas; the shape's own coordinates at its left,
+; top, right and bottom; the corners' radii (top right, bottom right, top left, bottom left); two colors; four
+; numbers of the kind's own; left, top, width and height of a rounded clip; half the shape's width and height,
+; the clip's radius (below 0: none) and the kind (Anvil/Graphics/Vulkan/Shaders/neon_shapes.frag names them).
+#NEON_SERVICE_SHAPES = 65536
+#NEON_SERVICE_SHAPES_MINOR = 15
+#NEON_SERVICE_SHAPES_DRAW = 52
+; A FRAME THAT IS SHOWN LATER. A program that draws frame after frame asks for this once, outside a frame:
+; #NEON_SERVICE_LATER_SET with one word, 1 for on. From then on #NEON_SERVICE_END answers as soon as the
+; frame is handed to the graphics chip, and the program builds its next frame while the chip draws this one.
+; The frame comes onto the display at the program's next request to this service, whichever it is, except
+; the measuring of text (#NEON_SERVICE_WIDTH, #NEON_SERVICE_HEIGHT, the caret requests), which leaves it on
+; its way; #NEON_SERVICE_SHOW is a request that does nothing else. If the frame cannot be finished or shown,
+; that next request answers with the reason, and End had answered 0.
+; A program that asks for this must go on making requests: a frame it ends and then leaves alone is not
+; shown until it closes the service or the monitor takes a picture of the display. Without the request,
+; End shows the frame before it answers, as it always has.
+#NEON_SERVICE_LATER = 131072
+#NEON_SERVICE_LATER_MINOR = 16
+#NEON_SERVICE_LATER_SET = 53
+#NEON_SERVICE_SHOW = 54
+#NEON_SERVICE_SHAPE_BYTES = 128
+#NEON_SERVICE_MAX_SHAPES = 4096
+Structure NeonServiceShapesRequest Align #PB_Structure_AlignC
+  data.i : sourceBytes.i : count.i
+  canvasW.f : canvasH.f
+EndStructure

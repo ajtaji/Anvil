@@ -20,6 +20,9 @@ At payload entry:
   the payload window holding the payload's BSS; the payload's own image,
   BSS and stack may lie inside it. `x4` through `x7` are zero. Other
   volatile registers have no initial-value guarantee.
+- The MMU and the caches are off. Since ABI 1.18 a program that builds no
+  tables of its own can have the monitor's while it runs: service slot 187,
+  `SvcCaches(1)`.
 - The compiled payload startup selects the validated payload stack, including
   for a payload built with `--entry-returns`. The AArch64 placement contract
   requires 16-byte alignment and the backend's declared initial stack extent.

@@ -5,6 +5,14 @@ Global gScrFrameOwned.i
 ; Optional owner-supplied qualified wait; zero keeps the bounded polling path.
 Global *gScrFrameWaitIdle = 0
 Global gScrFramePresentN.i, gScrFrameRestoreN.i, gScrFrameTimeoutN.i
+; A FRAME SHOWN WHERE IT WAS DRAWN (2026-12-25). ScrFrameShow points the HVS at a finished frame that lies
+; outside the two fixed buffers: the memory of an image the graphics chip drew, in the low gigabyte, a panel
+; wide and four bytes a pixel. Nothing is copied; until then every frame of a program was, 4 MB in 6 ms.
+; While such a frame is on the panel, ScrFrameFront and ScrFrameBack say 0, so no one takes a fixed buffer
+; for the picture, and ScrFrameShown says where the picture is. ScrFrameRestore brings the picture into
+; #MON_FB_SCAN and the scan back to it; whoever owns the frame's memory calls it before giving that back.
+Global gScrFrameOutside.i, gScrFrameOutsideWas.i      ; the frame asked for last, and the one before it
+Global gScrFrameShowN.i, gScrFrameLostN.i             ; frames shown so; pictures that could not be brought back
 
 Procedure.i ScrFrameFront()
   Define front.i
@@ -20,6 +28,24 @@ Procedure.i ScrFrameFront()
   front = HvsFb()
   If front <> #MON_FB_SCAN And front <> #MON_FB_DRAW : ProcedureReturn 0 : EndIf
   ProcedureReturn front
+EndProcedure
+
+; What the panel shows: a fixed buffer, or a frame of ScrFrameShow. 0 while that is not known.
+Procedure.i ScrFrameShown()
+  Define front.i
+  If DisplayMemorySafe() = 0 Or gScrSrc <> #SCR_SRC_DSI Or gScrDsiUp = 0
+    ProcedureReturn 0
+  EndIf
+  If HvsIsUp() = 0 Or HvsFlipPending() <> 0
+    ProcedureReturn 0
+  EndIf
+  If HvsWidth() <> #MON_FB_PANEL_W Or HvsHeight() <> #MON_FB_PANEL_H
+    ProcedureReturn 0
+  EndIf
+  front = HvsFb()
+  If front = #MON_FB_SCAN Or front = #MON_FB_DRAW : ProcedureReturn front : EndIf
+  If front <> 0 And (front = gScrFrameOutside Or front = gScrFrameOutsideWas) : ProcedureReturn front : EndIf
+  ProcedureReturn 0
 EndProcedure
 
 Procedure.i ScrFrameBack()
@@ -70,23 +96,51 @@ Procedure.i ScrFramePublish(back.i)
   ProcedureReturn 1
 EndProcedure
 
+; Show a finished frame where it lies. frame is its first byte and bytes its size: a panel's rows, in the low
+; gigabyte, outside the fixed buffers, and not the frame that is on the panel now. 1 when the HVS has taken it.
+; 0 with nothing asked of the HVS, or with the request still open: HvsFlipPending tells the two apart, and an
+; open request may be taken at any later frame.
+Procedure.i ScrFrameShow(frame.i, bytes.i)
+  Define now.i
+  now = ScrFrameShown()
+  If now = 0 Or frame = 0 Or frame = now : ProcedureReturn 0 : EndIf
+  If bytes < ScrGpuBytes() Or frame < 0 Or frame + bytes > $40000000 : ProcedureReturn 0 : EndIf
+  If frame < #MON_FB_DRAW + #MON_FB_BYTES And frame + bytes > #MON_FB_SCAN : ProcedureReturn 0 : EndIf
+  gScrFrameOwned = 1
+  If HvsFlipBegin(frame, HvsHFlip(), HvsVFlip()) = 0 : ProcedureReturn 0 : EndIf
+  gScrFrameOutsideWas = gScrFrameOutside : gScrFrameOutside = frame
+  If ScrFrameWait() = 0 : ProcedureReturn 0 : EndIf
+  If HvsFb() <> frame Or HvsFlipPending() <> 0 : ProcedureReturn 0 : EndIf
+  gScrFrameShowN = gScrFrameShowN + 1
+  ProcedureReturn 1
+EndProcedure
+
 ; Return scanout to its ordinary fixed buffer before another renderer writes.
 ; A pending flip remains quarantined; it cannot be made safe by freeing Vulkan.
+; A frame of ScrFrameShow is somebody's memory, about to be given back: the scan leaves it also when its
+; picture cannot be brought along, and gScrFrameLostN counts that.
 Procedure.i ScrFrameRestore()
-  Define front.i, bytes.i
+  Define front.i, bytes.i, brought.i
   If gScrFrameOwned = 0 : ProcedureReturn 1 : EndIf
-  front = ScrFrameFront()
+  front = ScrFrameShown()
   If front = 0 : ProcedureReturn 0 : EndIf
   If front <> #MON_FB_SCAN
-    If gDma = 0 Or DmaReady() = 0 : ProcedureReturn 0 : EndIf
-    bytes = ScrGpuBytes()
-    DmaCacheRange(#MON_FB_SCAN, bytes)
-    If DmaCopy(#MON_FB_SCAN, front, bytes) = 0 : ProcedureReturn 0 : EndIf
-    DmaCacheRange(#MON_FB_SCAN, bytes)
+    brought = 0
+    If gDma <> 0 And DmaReady() <> 0
+      bytes = ScrGpuBytes()
+      DmaCacheRange(#MON_FB_SCAN, bytes)
+      brought = DmaCopy(#MON_FB_SCAN, front, bytes)
+      DmaCacheRange(#MON_FB_SCAN, bytes)
+    EndIf
+    If brought = 0
+      If front = #MON_FB_DRAW : ProcedureReturn 0 : EndIf
+      gScrFrameLostN = gScrFrameLostN + 1
+    EndIf
     If HvsFlipBegin(#MON_FB_SCAN, HvsHFlip(), HvsVFlip()) = 0 : ProcedureReturn 0 : EndIf
     If ScrFrameWait() = 0 : ProcedureReturn 0 : EndIf
     If HvsFb() <> #MON_FB_SCAN Or HvsFlipPending() <> 0 : ProcedureReturn 0 : EndIf
   EndIf
+  gScrFrameOutside = 0 : gScrFrameOutsideWas = 0
   gScrFrameOwned = 0
   gScrFrameRestoreN = gScrFrameRestoreN + 1
   ProcedureReturn 1

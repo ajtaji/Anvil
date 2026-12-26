@@ -1132,6 +1132,7 @@ Structure AnvilVkBackendPass Align #PB_Structure_AlignC
 EndStructure
 Structure AnvilVkDrawMemory Align #PB_Structure_AlignC
   uniforms.i[3] : record.i
+  made.i                               ; the record is written already and has so many attributes; 0: the backend writes it
   vertexBase.i[16] : vertexBytes.i[16]
 EndStructure
 Structure AnvilVkBackendVertices Align #PB_Structure_AlignC

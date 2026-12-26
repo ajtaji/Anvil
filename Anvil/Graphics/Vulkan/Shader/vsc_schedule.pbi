@@ -20,11 +20,15 @@ Global Dim vssRead.q[#VSS_MOST+1]                 ; registers, a bit each
 Global Dim vssWrite.q[#VSS_MOST+1]
 Global Dim vssIn.l[#VSS_MOST+1]                   ; accumulators and the rest
 Global Dim vssOut.l[#VSS_MOST+1]
-Global Dim vssAfter.q[(#VSS_MOST+1)*3]            ; those that have to be over before, a bit each
-Global Dim vssWith.q[(#VSS_MOST+1)*3]             ; those that may be in the same instruction, but not later
-Global Dim vssDone.q[3]
-Global Dim vssNow.q[3]
+Global Dim vssEdge.l[#VSS_MOST*#VSS_MOST/2]        ; who needs whom: those of instruction i from vssEdgeAt[i] on, twice their
+Global Dim vssEdgeAt.l[#VSS_MOST+1]               ; number, and one more when they may be in the same instruction, but not earlier
+Global Dim vssWait.l[#VSS_MOST+1]                 ; how many it still waits for
+Global Dim vssKind.l[#VSS_MOST+1]                 ; what it occupies: 1 the addition unit, 2 the multiplication, 4 another; its signal*8
 Global Dim vssHeight.l[#VSS_MOST+1]
+Global Dim vssNext.l[#VSS_MOST+1]                 ; those not placed yet, the most urgent first; the chain begins at #VSS_MOST
+Global Dim vssPrev.l[#VSS_MOST+1]
+Global Dim vssHead.l[2048]                        ; the first of a height
+Global Dim vssMine.l[4]                           ; those of the instruction being made
 Global vssCount.i
 
 ; How many operands an operation of the addition unit has; the other fields name it.
@@ -246,53 +250,67 @@ Procedure.q vssMerge(x.q,y.q)
 EndProcedure
 
 ; --- the order --------------------------------------------------------------------------
+Procedure.i vssKindOf(w.q) : ProcedureReturn vssHasAdd(w)|(vssHasMul(w)<<1)|(vssUnits(w)<<2)|(((w>>53)&31)<<8) : EndProcedure
+; Who has to be over before (or be with) whom, and what each occupies.
 Procedure vssLinks()
-  Protected i.i,j.i,after.i,with.i
-  For j=0 To vssCount*3-1 : vssAfter[j]=0 : vssWith[j]=0 : Next
-  For j=1 To vssCount-1
-    For i=0 To j-1
-      after=Bool((vssWrite[i]&(vssRead[j]|vssWrite[j]))<>0 Or (vssOut[i]&(vssIn[j]|vssOut[j]))<>0)
-      If after : vssAfter[j*3+(i>>6)]=vssAfter[j*3+(i>>6)]|(1<<(i&63))
-      ElseIf (vssRead[i]&vssWrite[j])<>0 Or (vssIn[i]&vssOut[j])<>0 : vssWith[j*3+(i>>6)]=vssWith[j*3+(i>>6)]|(1<<(i&63)) : EndIf
-    Next
-  Next
-EndProcedure
-; How long the longest way from each to the end is; the end of the piece counts most.
-Procedure vssHeights(last.i)
-  Protected i.i,j.i,k.i,h.i,op.i
-  For i=0 To vssCount-1 : vssHeight[i]=1 : Next
-  If last>=0 : vssHeight[last]=1000 : EndIf
-  For j=vssCount-1 To 1 Step -1
-    For i=0 To j-1
-      k=0
-      If vssAfter[j*3+(i>>6)]&(1<<(i&63))
-        ; Reciprocals and their kind take their time.
-        k=1 : op=(vssWord[i]>>24)&255 : If vssIsBranch(vssWord[i])=0 And ((op=186 And ((vssWord[i]>>15)&7)=5) Or (op=188 And ((vssWord[i]>>15)&7)>2)) : k=3 : EndIf
-      ElseIf (vssWith[j*3+(i>>6)]&(1<<(i&63)))=0 : Continue : EndIf
-      h=vssHeight[j]+k : If h>vssHeight[i] : vssHeight[i]=h : EndIf
-    Next
-  Next
-EndProcedure
-Procedure.i vssReady(i.i)
-  Protected k.i
-  For k=0 To 2
-    If vssAfter[i*3+k]&~vssDone[k] : ProcedureReturn 0 : EndIf
-    If vssWith[i*3+k]&~(vssDone[k]|vssNow[k]) : ProcedureReturn 0 : EndIf
-  Next
-  ProcedureReturn 1
-EndProcedure
-Procedure.i vssOpen(i.i) : ProcedureReturn Bool(((vssDone[i>>6]|vssNow[i>>6])&(1<<(i&63)))=0) : EndProcedure
-; The most urgent one that can go now, or -1; not below height, when there are equal ones not before from.
-Procedure.i vssBest(not_.i,word.q)
-  Protected i.i,best.i=-1
+  Protected i.i,j.i,n.i,wr.q,rd.q,out.i,in.i,*w,*r,*o,*u
+  For j=0 To vssCount-1 : vssWait[j]=0 : vssKind[j]=vssKindOf(vssWord[j]) : Next
   For i=0 To vssCount-1
-    If i=not_ Or vssOpen(i)=0 : Continue : EndIf
-    If best>=0 : If vssHeight[i]<=vssHeight[best] : Continue : EndIf : EndIf
-    If vssReady(i)=0 : Continue : EndIf
-    If word : If vssMerge(word,vssWord[i])=0 : Continue : EndIf : EndIf
-    best=i
+    vssEdgeAt[i]=n : wr=vssWrite[i] : rd=vssRead[i] : out=vssOut[i] : in=vssIn[i]
+    *w=@vssWrite[0]+i*8+8 : *r=@vssRead[0]+i*8+8 : *o=@vssOut[0]+i*4+4 : *u=@vssIn[0]+i*4+4
+    For j=i+1 To vssCount-1
+      If (wr&(PeekQ(*r)|PeekQ(*w)))|(out&(PeekL(*u)|PeekL(*o))) : vssEdge[n]=j<<1 : n=n+1 : vssWait[j]=vssWait[j]+1
+      ElseIf (rd&PeekQ(*w))|(in&PeekL(*o)) : vssEdge[n]=(j<<1)|1 : n=n+1 : vssWait[j]=vssWait[j]+1 : EndIf
+      *w=*w+8 : *r=*r+8 : *o=*o+4 : *u=*u+4
+    Next
   Next
-  ProcedureReturn best
+  vssEdgeAt[vssCount]=n
+EndProcedure
+; How long the longest way from each to the end is; the end of the piece counts most. Then the chain of all of them.
+Procedure vssHeights(last.i)
+  Protected i.i,k.i,h.i,most.i=1,slow.i,op.i,e.i,at.i
+  For i=vssCount-1 To 0 Step -1
+    h=1 : If i=last : h=1000 : EndIf
+    ; Reciprocals and their kind take their time.
+    slow=1 : op=(vssWord[i]>>24)&255 : If vssIsBranch(vssWord[i])=0 And ((op=186 And ((vssWord[i]>>15)&7)=5) Or (op=188 And ((vssWord[i]>>15)&7)>2)) : slow=3 : EndIf
+    For k=vssEdgeAt[i] To vssEdgeAt[i+1]-1
+      e=vssEdge[k] : op=vssHeight[e>>1] : If (e&1)=0 : op=op+slow : EndIf
+      If op>h : h=op : EndIf
+    Next
+    vssHeight[i]=h : If h>most : most=h : EndIf
+  Next
+  For h=1 To most : vssHead[h]=-1 : Next
+  For i=vssCount-1 To 0 Step -1 : vssNext[i]=vssHead[vssHeight[i]] : vssHead[vssHeight[i]]=i : Next
+  at=#VSS_MOST
+  For h=most To 1 Step -1
+    i=vssHead[h] : While i>=0 : k=vssNext[i] : vssNext[at]=i : vssPrev[i]=at : at=i : i=k : Wend
+  Next
+  vssNext[at]=#VSS_MOST : vssPrev[#VSS_MOST]=at
+EndProcedure
+; The most urgent one that can go now, or -1; of equal ones the first. With a word, one that fits beside it.
+Procedure.i vssBest(not_.i,word.q)
+  Protected i.i=vssNext[#VSS_MOST],have.i,kind.i,s.i
+  If word : have=vssKindOf(word) : s=have>>8 : EndIf
+  While i<>#VSS_MOST
+    If vssWait[i]=0 And i<>not_
+      If word=0 : ProcedureReturn i : EndIf
+      ; What can be told from the units and signals alone needs no attempt.
+      kind=vssKind[i]
+      If (have&kind&6)=0 And ((have&kind&1)=0 Or ((have|kind)&2)=0) And (s=0 Or kind<256 Or vssSignals(s,kind>>8)>=0)
+        If vssMerge(word,vssWord[i]) : ProcedureReturn i : EndIf
+      EndIf
+    EndIf
+    i=vssNext[i]
+  Wend
+  ProcedureReturn -1
+EndProcedure
+; i has its place: out of the chain, and those that may be beside it wait for it no more (with=1), or those behind it.
+Procedure vssPlaced(i.i,with.i)
+  Protected k.i
+  If with : vssNext[vssPrev[i]]=vssNext[i] : vssPrev[vssNext[i]]=vssPrev[i] : EndIf
+  For k=vssEdgeAt[i] To vssEdgeAt[i+1]-1
+    If (vssEdge[k]&1)=with : vssWait[vssEdge[k]>>1]=vssWait[vssEdge[k]>>1]-1 : EndIf
+  Next
 EndProcedure
 ; May it stand behind a thread switch (1) or a branch? Only what is about registers alone.
 Procedure.i vssBehind(i.i,thread.i)
@@ -308,24 +326,23 @@ EndProcedure
 ; One instruction from first and whatever fits beside it.
 Procedure.i vssPack(first.i,last.i)
   Protected w.q=vssWord[first],n.i=1,i.i
-  vssNow[first>>6]=vssNow[first>>6]|(1<<(first&63))
+  vssPlaced(first,1) : vssMine[0]=first
   While n<4
     i=vssBest(last,w) : If i<0 : Break : EndIf
-    w=vssMerge(w,vssWord[i]) : vssNow[i>>6]=vssNow[i>>6]|(1<<(i&63)) : n=n+1
+    w=vssMerge(w,vssWord[i]) : vssPlaced(i,1) : vssMine[n]=i : n=n+1
   Wend
   vssEmit(w)
-  For i=0 To 2 : vssDone[i]=vssDone[i]|vssNow[i] : vssNow[i]=0 : Next
+  For i=0 To n-1 : vssPlaced(vssMine[i],0) : Next
   ProcedureReturn n
 EndProcedure
 ; The piece in vssWord. last is a switch or branch with slots behind it, or -1.
 Procedure vssOrderAll(last.i,slots.i)
   Protected left.i=vssCount,i.i,k.i,ready.i
   vssLinks() : vssHeights(last)
-  For k=0 To 2 : vssDone[k]=0 : vssNow[k]=0 : Next
   While left>0
     If last>=0 And left-1<=slots
-      ready=vssReady(last)
-      For i=0 To vssCount-1 : If i<>last And vssOpen(i) : If vssBehind(i,Bool(slots=2))=0 : ready=0 : EndIf : EndIf : Next
+      ready=Bool(vssWait[last]=0)
+      i=vssNext[#VSS_MOST] : While i<>#VSS_MOST : If i<>last : If vssBehind(i,Bool(slots=2))=0 : ready=0 : EndIf : EndIf : i=vssNext[i] : Wend
       If ready
         left=left-vssPack(last,last)
         For k=1 To slots

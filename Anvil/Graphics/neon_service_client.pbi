@@ -286,6 +286,22 @@ Procedure.i NeonServiceRequestExtension(op.i,request.i,bytes.i,phase.i,requiredF
   nscFail(0) : ProcedureReturn rc
 EndProcedure
 
+; Whether the bound service offers all of these (the #NEON_SERVICE_ flags that name a part of it).
+Procedure.i NeonServiceOffers(flags.i)
+  ProcedureReturn Bool(nscBound <> 0 And (nscFlags & flags) = flags)
+EndProcedure
+
+; A frame shown later: Anvil/Hal/neon_service_api.pbi says what a program takes on with it. Outside a frame.
+Global nscLaterWord.i
+Procedure.i NeonServiceFramesLater(on.i)
+  nscLaterWord = Bool(on <> 0)
+  ProcedureReturn NeonServiceRequestExtension(#NEON_SERVICE_LATER_SET, @nscLaterWord, 8, 0, #NEON_SERVICE_LATER, #NEON_SERVICE_LATER_MINOR, 0)
+EndProcedure
+; The frame that is on its way comes onto the display now. 0, also when none was on its way.
+Procedure.i NeonServiceShow()
+  ProcedureReturn NeonServiceRequestExtension(#NEON_SERVICE_SHOW, 0, 0, 0, #NEON_SERVICE_LATER, #NEON_SERVICE_LATER_MINOR, 0)
+EndProcedure
+
 Procedure.i NeonServiceExtensionStatus(status.i)
   ProcedureReturn nscFail(status)
 EndProcedure

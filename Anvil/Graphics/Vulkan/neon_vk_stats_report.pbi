@@ -34,4 +34,7 @@ Procedure AnvilVkResidentEndReport(hz.i)
     Print(", result ") : PrintDec(avsEndWorstRc) : PrintNl()
     avsEndProfileLine(1,@avsEndWorst[0])
   EndIf
+  CompilerIf Defined(NEON_VK_SHAPES, #PB_Constant)
+  NeonVkShapesReport()
+  CompilerEndIf
 EndProcedure

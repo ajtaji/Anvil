@@ -41,6 +41,7 @@ Group 15 of the service table, new at ABI 1.3:
 SvcParallelCores()                                   slot 184
 SvcParallelRun(entry, argsBase, argsStride, count)   slot 185
 SvcParallelStatus(index)                             slot 186
+SvcCaches(want)                                      slot 187 (chapter 5)
 @ENDFRAG
 
 `SvcParallelCores()` tells you how many partitions this monitor will run

@@ -1,0 +1,122 @@
+@CHAPTER The UI kit: buttons, lists and charts for your program
+
+@INTRO Your program can have the same user interface as the Neon Arcade Display Engine on a PC: its Flutter-style kit, with cards, switches, sliders, text fields, tables, date pickers, charts, drawers and dialogs, and its plain square chrome. The engine draws with OpenGL there. Here the same files draw through the monitor's Vulkan service, and a finger, a mouse and a keyboard work them.
+
+@SECTION A first window
+
+@FRAG
+EnableExplicit
+EnableFloatingPoint
+XIncludeFile "Anvil/Graphics/Engine/anvil_ui.pbi"
+
+Global wifi.i = 1, level.f = 0.4
+
+Procedure.i Main(services.i)
+  Protected done.b
+  If NeonApp_Open(services) = #False : ProcedureReturn NeonApp_Error() : EndIf
+  Repeat
+    NeonApp_FrameBegin()
+    NeonF_Card(40.0, 40.0, 400.0, 260.0, "Settings")
+    NeonF_Switch(1, 64.0, 100.0, @wifi, "Wi-Fi")
+    NeonF_Slider(2, 64.0, 150.0, 350.0, 50.0, @level, 0.0, 1.0, "Brightness")
+    done = NeonF_Button(64.0, 230.0, 160.0, 44.0, "Close")
+  Until NeonApp_FrameEnd() = #False Or done
+  NeonApp_Close()
+  ProcedureReturn NeonApp_Error()
+EndProcedure
+@ENDFRAG
+
+Build it like any program that uses the service table:
+
+@FRAG
+PureMetalForge --compile settings.pi4 -t pi4 -o settings.img
+    --load-addr 0x00A00000 --stack-addr 0x05F00000
+    --entry-returns --wants-services
+@ENDFRAG
+
+There is no window to make and no picture to load. You call every widget
+again in every frame, with the variable it changes, and it tells you when it
+was used. The numbers in front, 1 and 2 above, tell widgets apart and have to
+be different.
+
+@SECTION What the program calls
+
+@FRAG
+NeonApp_Open(services, scale, designW, designH)
+    the screen, the fonts and the input. #False when something is missing.
+    scale 1.0 is the kit's own size. With scale 0 and a design size, what
+    you write in Neon_S(...) fills the screen, whatever its size is.
+NeonApp_FrameBegin()
+    begins a frame with everything pressed, typed and moved since the last.
+    The answer is the time since then, in seconds.
+NeonApp_FrameEnd()
+    draws what the frame's calls asked for. #False when it could not.
+NeonApp_Show()
+    the frame you ended last is on the display when this returns. Only
+    for a program that ends a frame and then waits without drawing
+    another: see Speed below.
+NeonApp_Close()       gives the screen back to the console.
+NeonApp_Error()       the first thing that went wrong, 0 for nothing
+NeonApp_ErrorText()   the same with the place it happened
+@ENDFRAG
+
+A frame may have 8,192 shapes, 8,192 runs of shapes, texts and clips, and
+256 KB of text. More than that is an error, not a frame with parts missing.
+
+@SECTION The gallery
+
+`RaspberryPi4/Examples/UiGallery/ui_gallery.pi4` is the engine's own gallery:
+every widget of the kit on eight pages. Its source is the quickest way to
+find out how a widget is called. The three dots at the top right have Quit.
+
+@SECTION What is different from the PC
+
+- The font is the board's Lato, and the small built-in font where the kit asks
+  for one with letters of equal width. There is no bold and no italic face yet.
+- Frosted glass shows its tint without the blur, an avatar shows its letters
+  instead of a picture, and the mirror is not there: these read a picture
+  back, which the service does not do yet.
+- Text is not cut at the round corners of a clip, only at its rectangle.
+- Letters come from the fonts on the board. Lato has the Latin letters with
+  their accents, and none for Arabic, Hebrew, Chinese, Japanese or Korean.
+- The clipboard is the program's own.
+
+@SECTION Speed
+
+On the Raspberry Pi 4's panel, 1280 x 800, seven of the gallery's eight pages
+are drawn sixty times a second and the one with the most on it thirty times.
+You get that without asking for it:
+
+- `NeonApp_Open` turns the processor's caches on for you (chapter 5). Without
+  them a page of the gallery took a quarter of a second.
+- `NeonApp_Open` asks Anvil to show a frame later, where the board can.
+  `NeonApp_FrameEnd` then comes back as soon as the frame is handed to the
+  graphics chip, and your next frame's calls run while the chip draws. The
+  frame comes onto the display when your next `NeonApp_FrameEnd` begins.
+- The kit puts a frame's shapes and texts together by kind wherever the
+  picture stays the same for it, and Anvil draws a shape's plain inside
+  with a plain program and only its rim or its shadow with the costly one.
+- A text that is drawn again as it was is a copy of what it came to the
+  first time. So is a font that is selected again.
+
+One thing follows from the second point. A program that ends a frame and then
+draws no other, because it waits for a key or a touch, calls `NeonApp_Show()`
+after `NeonApp_FrameEnd()`, or its last frame is not on the display. A
+program that draws frame after frame never needs it.
+
+Set `NeonApp_Timing = #True` and the kit times each frame in microseconds:
+`NeonApp_BuildMicros` for your calls, `NeonApp_PrepareMicros` for letters
+that are new, `NeonApp_BeginMicros` for the wait for the frame before and
+for the display, `NeonApp_ShapeMicros`, `NeonApp_TextMicros` and
+`NeonApp_EndMicros`. `NeonApp_ShapeCount`, `NeonApp_Runs`, `NeonApp_TextCount`
+and `NeonApp_TextRuns` say how much there was to draw and in how many runs.
+At the prompt, `vkstat` says what Anvil did with the last program's frames.
+Chapter 23 has what was measured, under "A program's frames at sixty a
+second".
+
+@SECTION Where the files come from
+
+`tools/import_neon_engine.py` brings the engine's files over and changes only
+what it lists at its top. A fix of a widget belongs in the engine; run the
+tool again afterwards. The engine is MIT licensed, and
+`licenses/Neon-Arcade-MIT.txt` goes with the files.

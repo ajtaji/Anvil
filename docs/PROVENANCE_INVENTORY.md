@@ -420,6 +420,7 @@ Every row is a reference that was read. None of them contributed code, so the
 | BCM2711 device tree | rpi-6.12.y | GPL-2.0 | yes | none needed | the citations, kept |
 | Mesa | `769e5146â€¦` (24.3.4) | MIT | yes | `licenses/Mesa-MIT.txt` | the citations, kept |
 | BearSSL | per-file acknowledgments | MIT | yes | `licenses/BearSSL-LICENSE.txt` | the citations, kept |
+| Neon Arcade Display Engine | named in every file | MIT | yes | `licenses/Neon-Arcade-MIT.txt` | the notice, kept with the files |
 | Raspberry Pi armstub8 | `439b6198â€¦` | BSD-3-Clause | yes | `licenses/RaspberryPi-armstub8-BSD-3-Clause.txt` | the citations, kept |
 | Broadcom brcmfmac | `adc21867â€¦` | ISC | yes | `licenses/Broadcom-brcmfmac-ISC.txt` | the citations, kept |
 | Khronos Vulkan Registry | `8864cdc8â€¦` (v1.4.350) | Apache-2.0 OR MIT | yes | `licenses/Khronos-Vulkan-Registry-MIT.txt` | the citations, kept |
@@ -1411,6 +1412,8 @@ The Pi 5 adapted boot stub remains pending its source and notice review.
 | `Anvil/Net/a2dp.pbi` | protocol-facts | ietf-rfc | IETF Trust legal provisions; protocol specifications | RFC 3550 RTP header and timestamp fields; retain existing citations/notices |
 | `Anvil/Core/tls_roots.pbi` | consulted | bearssl | MIT | Trust-anchor interface shape: subject DN and public key, compared with br_x509_trust_anchor; retain existing citations/notices |
 | `Anvil/Core/tls_roots.pbi` | reference-only | linux-v6.12 | GPL-2.0-only or GPL-2.0-or-later, per file | Generic comparison to systems carrying a PEM root bundle; no kernel implementation reference; retain existing citations/notices |
+| `Anvil/Graphics/Engine/GlUIChrome.pbi` | reference-only | linux-v6.12 | GPL-2.0-only or GPL-2.0-or-later, per file | The engine's own comments name Linux as a desktop system it is built and hosted on; no kernel source is cited or was read for this file |
+| `Anvil/Graphics/Engine/GlUIFlutterPro.pbi` | reference-only | linux-v6.12 | GPL-2.0-only or GPL-2.0-or-later, per file | The engine's own comments name Linux as a desktop system it is hosted on; no kernel source is cited or was read for this file |
 | `Anvil/Crypto/sha512.pbi` | protocol-facts | vendor-spec | vendor documentation; register and protocol facts are not copyrightable expression | FIPS 180-4 SHA-384/512 algorithm, constants and known-answer vectors; retain existing citations/notices |
 | `Anvil/Net/hci.pbi` | reference-only | cypress-fw | binary-redist-Cypress | External firmware asset license/path reference; HCI source does not embed that firmware; retain existing citations/notices |
 | `Anvil/Net/hci.pbi` | consulted | linux-v6.12 | GPL-2.0-only or GPL-2.0-or-later, per file | Pinned HCI transport, baud-change, pairing and controller command behavior; retain existing citations/notices |

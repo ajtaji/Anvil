@@ -7,6 +7,7 @@ XIncludeFile "Anvil/Graphics/truetype_outlines.pbi"
 XIncludeFile "Anvil/Graphics/truetype_kern.pbi"
 XIncludeFile "Anvil/Graphics/truetype_gpos.pbi"
 XIncludeFile "Anvil/Graphics/truetype_raster.pbi"
+XIncludeFile "Anvil/Graphics/truetype_state.pbi"
 XIncludeFile "Anvil/Graphics/truetype_slots.pbi"
 XIncludeFile "RaspberryPi4/Monitor/anvil_boot_ttf.pi4"      ; the font Anvil brings: DejaVu Sans Bold
 

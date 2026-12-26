@@ -5,6 +5,7 @@ XIncludeFile "Anvil/Graphics/truetype_cmap.pbi"
 XIncludeFile "Anvil/Graphics/truetype_outlines.pbi"
 XIncludeFile "Anvil/Graphics/truetype_kern.pbi"
 XIncludeFile "Anvil/Graphics/truetype_gpos.pbi"
+XIncludeFile "Anvil/Graphics/truetype_state.pbi"
 XIncludeFile "Anvil/Graphics/truetype_slots.pbi"
 
 Global tsdChecks.i, tsdFailures.i

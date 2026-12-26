@@ -186,7 +186,8 @@ ABI_MAJOR = 1
 # file-handle group's directory-by-path slots (196, 197): minor bumps, nothing moved.
 # 1.8/1.9 filled graphics/input38/39;1.10 fills entropy175/176.
 # 1.17 moved no slot either: x1..x3 at entry became the heap window.
-ABI_MINOR = 17
+# 1.18 filled parallel slot 187, the caches while a payload runs.
+ABI_MINOR = 18
 SLOT_COUNT = 216
 HDR_BYTES = 16
 MAGIC = 0x53564E41              # 'ANVS'
@@ -277,7 +278,7 @@ INSTALLED = {
     # define all three, so these are installed on every board - a board
     # without the capability answers one core and #SVC_ENOCAP rather than
     # leaving the slots pointing at SvcUnimplemented.
-    184: "SvcParallelCores", 185: "SvcParallelRun", 186: "SvcParallelStatus",
+    184: "SvcParallelCores", 185: "SvcParallelRun", 186: "SvcParallelStatus", 187: "SvcCaches",
 
     # ABI 1.4: several files open at once.
     192: "SvcFileHOpen", 193: "SvcFileHSize", 194: "SvcFileHReadAt",
