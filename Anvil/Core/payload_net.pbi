@@ -189,6 +189,15 @@ EnableExplicit
 #PAYNET_DNS_TCP = 5             ; truncated UDP answer, retrying over TCP
 #PAYNET_DNS_FAIL = 4             ; failed; the next ask for that name hears why
 
+; ---- how long the radio went unserved while a payload ran ---------------
+; The Wi-Fi record wrote, at a payload's return, the whole time it had run as the time the radio was not
+; serviced. That is true of a payload that never calls the service slot and false of one that calls it in
+; every frame, as a program of the UI kit does since 2026-12-26. What is recorded now is what happened: the
+; longest stretch between two calls (its entry and its return are the ends), and how many calls there were.
+Global paynet_servedCalls.i
+Global paynet_servedLast.i
+Global paynet_servedGapMs.i
+
 ; ---- DNS -------------------------------------------------------------
 Global paynet_dnsTcp.i
 Global paynet_dnsTcpTxLen.i
@@ -1214,6 +1223,7 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i PayNetService(sliceMs.i)
   Define profiling.i,profileStart.i,phaseStart.i
+  Define gap.i
   Define t0.i
   Define frames.i
   Define before.i
@@ -1228,6 +1238,12 @@ Procedure.i PayNetService(sliceMs.i)
   profiling=NetServiceProfileBegin()
   profileStart=HwMicros()
   t0 = millis()
+  gap = (t0 - paynet_servedLast) & $FFFFFFFF
+  If gap > paynet_servedGapMs
+    paynet_servedGapMs = gap
+  EndIf
+  paynet_servedLast = t0
+  paynet_servedCalls = paynet_servedCalls + 1
   frames = LinkRxFrames()
   phaseStart=HwMicros()
   UartMessageBegin()
@@ -1391,6 +1407,29 @@ EndProcedure
 ;     association poll's twenty-second cadence would otherwise put the
 ;     first question that long after the prompt is back.
 ; ----------------------------------------------------------------------
+; RunAt calls this immediately before the jump into a payload: the radio is unserved from here until the payload
+; calls the service slot.
+Procedure PayNetPayloadEntered()
+  paynet_servedCalls = 0
+  paynet_servedGapMs = 0
+  paynet_servedLast = millis()
+EndProcedure
+
+; The longest the radio went without the service slot since the payload was entered, in seconds; the stretch
+; that is still open counts. And how often the slot was called.
+Procedure.i PayNetUnservedSeconds()
+  Define gap.i
+  gap = (millis() - paynet_servedLast) & $FFFFFFFF
+  If gap < paynet_servedGapMs
+    gap = paynet_servedGapMs
+  EndIf
+  ProcedureReturn gap / 1000
+EndProcedure
+
+Procedure.i PayNetServedCalls()
+  ProcedureReturn paynet_servedCalls & $FFFFFFFF
+EndProcedure
+
 Procedure PayNetPayloadReturned()
   Define i.i
   Define keep.i

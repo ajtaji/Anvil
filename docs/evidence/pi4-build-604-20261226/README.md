@@ -64,3 +64,15 @@ Number 22 of an arc is how far it goes: the ring's length.
   longer changes it and the ring stands still. Nothing stops for it. The change belongs in the engine
   (`tools/import_neon_engine.py` brings its text over unchanged).
 - A second run of the gallery past 83 minutes on build 604 was begun after this was written.
+
+## The second run
+
+The gallery ran on build 604 for 22,590.7 seconds, 6 hours 16 minutes, and was then closed by hand: 1,332,407 frames,
+none failed, no timeout, no restart of the board. It handed back -21504. That is not from the run: the kit keeps it from
+the moment the page "Pro+Glass" is shown, whose mirror is not there on Anvil yet (`NeonApp_ErrorText()` says so), and a
+program goes on after it.
+
+The radio is not served while such a program runs. The monitor's own record shows the link gone when the program came
+back, a new association 4 seconds later and an address 5.7 seconds after the return - another address than before, so a
+desk tool that asks the old one hears nothing. `python tools/anvil_wifi.py --find` finds the board again. Since build 605 a
+program of the kit gives the network its turn in every frame: `docs/evidence/pi4-build-605-20261226/README.md`.

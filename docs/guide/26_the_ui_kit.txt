@@ -95,6 +95,68 @@ for an angle of any size, as they do on the PC
 (`Anvil/Math/float32.pbi`; `Anvil/Math/Tests/sin_large_gate.pbi` is the
 check that runs on the board).
 
+@SECTION The network while your program runs
+
+Anvil keeps its Wi-Fi up, renews its address and answers the network from
+its prompt. While a program runs it can do that only in time the program
+gives it. The kit gives it a turn in every frame, inside `NeonApp_FrameEnd`,
+where a frame otherwise only waits for the one before it. So while your
+program runs:
+
+- the board keeps its link and its address, and answers a ping;
+- `python tools/anvil_wifi.py --find` finds it and says `BUSY`;
+- the network console takes no command. Another computer is answered `BUSY`
+  at once, and what is typed on the connection that started your program is
+  not run afterwards either. Nothing is drawn over your picture.
+
+On the Raspberry Pi 4 a turn takes 106 microseconds on average and 427 at
+most, and a frame takes what it took without it (the gallery's first page:
+16,649 microseconds with the turn and without, over 1,494 frames).
+`NeonApp_NetMicros` is what the last turn took.
+
+A program that waits a long time without drawing a frame calls
+`NeonApp_Network()` meanwhile, a few times a second: it is the same turn.
+
+At the prompt, `wifi incidents` writes for every program how long the radio
+went unserved at the longest and how often it was served:
+
+@FRAG
+payload returned; longest s unserved / times served  0 / 1500
+@ENDFRAG
+
+Until 2026-12-26 a program of the kit left the radio alone. After six hours
+of the gallery the access point had let the board go; Anvil joined again by
+itself when the gallery ended, but under another address.
+
+@SECTION The mirror
+
+`NeonF_MirrorBegin(x, y, w, h, flipX, flipY)` and `NeonF_MirrorEnd()` show
+what was drawn in the rectangle the other way round: left to right, top to
+bottom, or both. `NeonF_MirrorRect` does that to what is there already, and
+`NeonF_TextMirrored` draws one text mirrored. A mirror may lie inside
+another.
+
+On the PC the engine copies that part of the screen and draws the copy
+flipped. Your program has no screen to copy from: its frame is a list that
+goes to Anvil when the frame ends. So the kit draws the part of the list
+that touches the rectangle once more, into a picture of its own, and Anvil
+draws that picture with its ends changed over. What comes out is the same
+picture, pixel for pixel: `Anvil/Graphics/Engine/Tests/ui_mirror_gate.pbi`
+draws every case plain and mirrored side by side, and
+`tools/ui_mirror_check.py` holds the two against each other.
+
+What it costs. Every mirror, and every mirrored text, is a small frame of
+its own that is drawn after the frame before is on the display: about 1.6
+milliseconds on the Raspberry Pi 4 for one as large as the gallery's HUD
+card (178 x 148). A page that has less than that to spare is drawn thirty
+times a second while its mirror is on; the gallery's first page with a
+mirror added to it was. A mirror with neither flip costs nothing. There may
+be twelve in a frame. `NeonApp_MirrorMicros` is what the last frame's
+mirrors took, the wait for the frame before included.
+
+It needs monitor build 605. On an older monitor nothing is mirrored and
+`NeonApp_ErrorText()` says that this Anvil's graphics service has no mirror.
+
 @SECTION The gallery
 
 `RaspberryPi4/Examples/UiGallery/ui_gallery.pi4` is the engine's own gallery:
@@ -105,9 +167,11 @@ find out how a widget is called. The three dots at the top right have Quit.
 
 - The font is the board's Lato, and the small built-in font where the kit asks
   for one with letters of equal width. There is no bold and no italic face yet.
-- Frosted glass shows its tint without the blur, an avatar shows its letters
-  instead of a picture, and the mirror is not there: these read a picture
-  back, which the service does not do yet.
+- Frosted glass shows its tint without the blur and an avatar shows its
+  letters instead of a picture: these read a picture back, which the service
+  does not do yet.
+- The mirror is made another way than on the PC and shows the same picture
+  (see "The mirror").
 - Text is not cut at the round corners of a clip, only at its rectangle.
 - Letters come from the fonts on the board. Lato has the Latin letters with
   their accents, and none for Arabic, Hebrew, Chinese, Japanese or Korean.
@@ -117,7 +181,13 @@ find out how a widget is called. The three dots at the top right have Quit.
 
 On the Raspberry Pi 4's panel, 1280 x 800, seven of the gallery's eight pages
 are drawn sixty times a second and the one with the most on it thirty times.
-You get that without asking for it:
+That one is "Pro+Glass", and its glass is not the reason: the glass card is
+four shapes, and the page takes the same time with it left out. The page has
+256 shapes and 58 texts, and one frame of it is 16.9 milliseconds of the
+processor's work (your calls 6.9, the shapes 4.1, the texts 2.5, ending the
+frame 3.4). A refresh is 16.65, so every frame waits for a second one.
+
+You get the speed without asking for it:
 
 - `NeonApp_Open` turns the processor's caches on for you (chapter 5). Without
   them a page of the gallery took a quarter of a second.
@@ -142,6 +212,8 @@ that are new, `NeonApp_BeginMicros` for the wait for the frame before and
 for the display, `NeonApp_ShapeMicros`, `NeonApp_TextMicros` and
 `NeonApp_EndMicros`. `NeonApp_ShapeCount`, `NeonApp_Runs`, `NeonApp_TextCount`
 and `NeonApp_TextRuns` say how much there was to draw and in how many runs.
+`NeonApp_NetMicros` (the network's turn) and `NeonApp_MirrorMicros` are taken
+always.
 At the prompt, `vkstat` says what Anvil did with the last program's frames.
 Chapter 23 has what was measured, under "A program's frames at sixty a
 second".

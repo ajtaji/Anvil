@@ -24,6 +24,7 @@
 #NAH_ITEMS = 8192
 #NAH_TEXT_BYTES = 262144
 #NAH_LINE = 0 : #NAH_SHAPE = 1 : #NAH_TEXT = 2 : #NAH_CLIP = 3 : #NAH_FREE = 4
+#NAH_MIRROR = 5 : #NAH_MIRROR_TEXT = 6                         ; a picture of the frame so far, or of one text, the other way round
 
 Structure nahItem Align #PB_Structure_AlignC
   kind.l : count.l                     ; shapes: how many, from first on
@@ -65,6 +66,15 @@ EndProcedure
 Prototype.i nahClockCall()
 Prototype.i nahSwitchCall(on.i)
 Global nahMicros.nahClockCall = @nahNoClock, nahPet.nahClockCall = @nahNoClock, nahCaches.nahSwitchCall, NeonApp_Cached.b
+; THE NETWORK WHILE A PROGRAM OF THE KIT RUNS. Anvil keeps its network up from its prompt, and while a program has the
+; processor it can do so only in time the program gives it (service 85: the radio's upkeep, the address's renewal, the
+; network console's input). A program that never gives it leaves the radio alone for as long as it runs: after six
+; hours of the gallery the access point had let the board go, and the board came back at another address. So the kit
+; gives it a turn in every frame, in NeonApp_FrameEnd, where a frame otherwise only waits for the one before it
+; (NeonApp_Network, which a program that draws no frames for a long time calls itself). NeonApp_NetMicros is what
+; the last turn took: 106 microseconds on the Raspberry Pi 4 on average, 427 at most, and a frame takes what it
+; took before. A monitor that has no network for programs is asked once and no more.
+Global nahNet.nahSwitchCall, nahNetOn.b, NeonApp_NetMicros.i
 
 ; The first thing that went wrong, and where.
 Procedure.i nahFail(rc.i, step.s)
@@ -257,16 +267,79 @@ Procedure.b NeonF_HostFit(Gadget.i, DesignW.f = 0.0, DesignH.f = 0.0)
 EndProcedure
 
 ; --- pictures: not here yet --------------------------------------------
-; An avatar's picture, glass that blurs what is behind it, and the mirror read a picture back. Until the service can,
-; an avatar shows its letters, glass its tint, and the mirror says that it is not there.
+; An avatar's picture and glass that blurs what is behind it read a picture back. Until the service can, an avatar
+; shows its letters and glass its tint.
 Procedure nfDrawTexturedCircle(CX.f, CY.f, Radius.f, TexID.l, R.f = 1.0, G.f = 1.0, B.f = 1.0, A.f = 1.0) : EndProcedure
 Procedure nfDrawGlassQuad(X.f, Y.f, W.f, H.f, Radius.f, BlurStrength.f, TintR.f, TintG.f, TintB.f, TintA.f)
   Protected rad.f = nfClamp(Radius, 0.0, nfMin(W, H) * 0.5)
   If W <= 0.0 Or H <= 0.0 : ProcedureReturn : EndIf
   nfDrawQuad(X - 1.0, Y - 1.0, W + 2.0, H + 2.0, X + W * 0.5, Y + H * 0.5, 0, W * 0.5, H * 0.5, rad, rad, rad, rad, TintR, TintG, TintB, TintA, TintR, TintG, TintB, TintA, 0.0, 0.0, 0.0, 0.0)
 EndProcedure
-Procedure nfDrawMirrorQuad(X.f, Y.f, W.f, H.f, FlipX.b, FlipY.b) : nahFail(#NEON_SERVICE_ERR_PROVIDER, "the mirror is not there yet") : EndProcedure
-Procedure NeonF_TextMirrored(*Font.GLFont, X.f, Y.f, Text.s, R.f = 1.0, G.f = 1.0, B.f = 1.0, A.f = 1.0, FlipX.b = #True, FlipY.b = #False) : nahFail(#NEON_SERVICE_ERR_PROVIDER, "the mirror is not there yet") : EndProcedure
+; THE MIRROR. On the PC the engine copies the part of the screen that is to be mirrored and draws the copy the
+; other way round. A program here has no screen to copy from: its frame is a list that goes to Anvil when the
+; frame ends. So the list is what is mirrored. A mirror is an entry in it; when the frame ends, everything
+; that came before the entry and touches its rectangle is drawn once more, into a picture of the rectangle's
+; size (a target of the graphics service, begun with the frame's own back), and at the entry's place in the
+; frame that picture is drawn with its ends changed over. What comes out is what the PC shows: the frame as
+; it stood when the mirror was asked for, flipped. A text alone is mirrored the same way, on a picture that
+; holds only the text. A mirror with neither flip is nothing, as on the PC. Twelve pictures a frame: the
+; service has sixteen, and a program may want some for itself.
+#NAH_MIRRORS = 12
+Global Dim nahPicture.i[#NAH_MIRRORS], Dim nahPictureW.i[#NAH_MIRRORS], Dim nahPictureH.i[#NAH_MIRRORS]   ; the targets, and how big they were made
+Global Dim nahPicItem.i[#NAH_MIRRORS], Dim nahPicFlip.i[#NAH_MIRRORS], nahPictures.i                     ; this frame's: the entry, 1 left to right + 2 top to bottom
+Global Dim nahPicX.i[#NAH_MIRRORS], Dim nahPicY.i[#NAH_MIRRORS], Dim nahPicW.i[#NAH_MIRRORS], Dim nahPicH.i[#NAH_MIRRORS]   ; and the rectangle in pixels
+Global nahMirrorAsked.b, nahMirrorThere.b
+; What is being sent: the frame, or a picture of a part of it. Where that part begins in the frame, in the
+; canvas's units and in pixels, and how big it is in units.
+Global nahPassOn.b, nahPassX.f, nahPassY.f, nahPassW.f, nahPassH.f, nahPassPX.i, nahPassPY.i
+Global NeonApp_MirrorMicros.i          ; what the frame's mirrors took, while NeonApp_Timing is set
+
+; A picture for a rectangle of the canvas, or -1: there is none to be had.
+Procedure.i nahPictureFor(X.f, Y.f, W.f, H.f, FlipX.b, FlipY.b)
+  Protected j.i = nahPictures, sx.f, sy.f
+  If nahMirrorAsked = #False
+    nahMirrorAsked = #True
+    nahMirrorThere = Bool(NeonServiceOffers(#NEON_SERVICE_TARGETS | #NEON_SERVICE_TARGET_FLIP))
+    If nahMirrorThere = #False : nahFail(#NEON_SERVICE_ERR_ABI, "this Anvil's graphics service has no mirror") : EndIf
+  EndIf
+  If nahMirrorThere = #False : ProcedureReturn -1 : EndIf
+  If j >= #NAH_MIRRORS : nahFail(#NEON_SERVICE_ERR_CAPACITY, "more mirrors in one frame than twelve") : ProcedureReturn -1 : EndIf
+  sx = Util_WinWidth / Util_BaseWidth : sy = Util_WinHeight / Util_BaseHeight
+  nahPicW[j] = Int(W * sx + 0.5) : nahPicH[j] = Int(H * sy + 0.5)
+  nahPicX[j] = Int(X * sx + 0.5) : nahPicY[j] = Int(Y * sy + 0.5)
+  If X < 0.0 : nahPicX[j] = 0 : EndIf
+  If Y < 0.0 : nahPicY[j] = 0 : EndIf
+  If nahPicW[j] < 1 Or nahPicH[j] < 1 : ProcedureReturn -1 : EndIf
+  If nahPicW[j] > #NEON_SERVICE_TARGET_DIMENSION Or nahPicH[j] > #NEON_SERVICE_TARGET_DIMENSION
+    nahFail(#NEON_SERVICE_ERR_CAPACITY, "a mirror larger than a picture can be") : ProcedureReturn -1
+  EndIf
+  nahPicFlip[j] = Bool(FlipX) | (Bool(FlipY) << 1)
+  ProcedureReturn j
+EndProcedure
+
+Procedure nfDrawMirrorQuad(X.f, Y.f, W.f, H.f, FlipX.b, FlipY.b)
+  Protected j.i, k.i
+  If (Not FlipX And Not FlipY) Or W <= 0.0 Or H <= 0.0 Or Util_BaseWidth <= 0.0 Or Util_BaseHeight <= 0.0 : ProcedureReturn : EndIf
+  j = nahPictureFor(nbX(X, W), Y, W, H, FlipX, FlipY) : If j < 0 : ProcedureReturn : EndIf
+  k = nahNew(#NAH_MIRROR) : If k < 0 : ProcedureReturn : EndIf
+  nahItem[k]\count = j : nahPicItem[j] = k : nahPictures + 1
+EndProcedure
+
+Procedure NeonF_TextMirrored(*Font.GLFont, X.f, Y.f, Text.s, R.f = 1.0, G.f = 1.0, B.f = 1.0, A.f = 1.0, FlipX.b = #True, FlipY.b = #False)
+  Protected j.i, k.i, n.i = Len(Text), w.f
+  If *Font = 0 Or n = 0 Or A <= 0.0 : ProcedureReturn : EndIf
+  If Not FlipX And Not FlipY : Neon_Text(*Font, X, Y, Text, R, G, B, A) : ProcedureReturn : EndIf
+  If Util_BaseWidth <= 0.0 Or Util_BaseHeight <= 0.0 : ProcedureReturn : EndIf
+  If nahTextAt + n + 1 > #NAH_TEXT_BYTES : nahLost + 1 : ProcedureReturn : EndIf
+  w = GetGLTextWidth(*Font, Text)
+  j = nahPictureFor(X, Y, w, *Font\LineHeight, FlipX, FlipY) : If j < 0 : ProcedureReturn : EndIf
+  k = nahNew(#NAH_MIRROR_TEXT) : If k < 0 : ProcedureReturn : EndIf
+  PokeS(@nahText[nahTextAt], Text, -1, #PB_UTF8)
+  nahItem[k]\count = j : nahItem[k]\first = nahTextAt : nahItem[k]\font = *Font\Handle
+  nahItem[k]\x = X : nahItem[k]\y = Y : nahItem[k]\w = w : nahItem[k]\h = *Font\LineHeight
+  nahItem[k]\r = R : nahItem[k]\g = G : nahItem[k]\b = B : nahItem[k]\a = A
+  nahTextAt + n + 1 : nahPicItem[j] = k : nahPictures + 1
+EndProcedure
 
 ; --- what the PC's host does and this one does not need ----------------
 Procedure nfHostHook(State.b) : EndProcedure
@@ -362,9 +435,16 @@ EndProcedure
 ; Opens the screen and the input. Services is what Anvil gives a program at its start. Scale enlarges the kit's sizes;
 ; 0 finds the one that makes DesignW x DesignH units (Neon_S) fill the screen.
 Procedure.b NeonApp_Open(Services.i, Scale.f = 1.0, DesignW.f = 0.0, DesignH.f = 0.0)
+  Protected k.i
   nahServices = Services
   If nahFail(NeonServiceBind(Services, #NEON_SERVICE_VULKAN | #NEON_SERVICE_FONT_REFS | #NEON_SERVICE_MAPPING | #NEON_SERVICE_SHAPES), "this Anvil has no graphics service with shapes") : ProcedureReturn #False : EndIf
   nahMicros = PeekI(Services + 16 + 11 * 8) : nahPet = PeekI(Services + 16 + 6 * 8)
+  For k = 0 To #NAH_MIRRORS - 1 : nahPicture[k] = 0 : Next
+  nahMirrorAsked = #False : nahPictures = 0
+  nahNetOn = #False
+  If (PeekL(Services + 8) & $FFFFFFFF) >= 5 And (PeekL(Services + 12) & $FFFFFFFF) > 85
+    nahNet = PeekI(Services + 16 + 85 * 8) : nahNetOn = #True
+  EndIf
   ; A program starts with the processor's caches off. Everything here, the monitor's drawing too, is some thirty times faster with them.
   If (PeekL(Services + 8) & $FFFFFFFF) >= 18 And (PeekL(Services + 12) & $FFFFFFFF) > 187
     nahCaches = PeekI(Services + 16 + 187 * 8) : NeonApp_Cached = Bool(nahCaches(1) = 0)
@@ -417,7 +497,7 @@ Procedure.f NeonApp_FrameBegin()
       nahFeed(@nahEvent)
     Next
   EndIf
-  nahShapes = 0 : nahItems = 0 : nahTextAt = 0
+  nahShapes = 0 : nahItems = 0 : nahTextAt = 0 : nahPictures = 0
   nahBackR = NeonF_Theme\SurfaceR : nahBackG = NeonF_Theme\SurfaceG : nahBackB = NeonF_Theme\SurfaceB
   NeonF_HostFrame(dt)
   ProcedureReturn dt
@@ -462,12 +542,16 @@ Procedure.i nahRunsOut()
       If nahRunKind[j] = 0
         For k = 0 To nahRunCount[j] - 1
           For n = 0 To 15 : PokeQ(@nahSorted[k * 32] + n * 8, PeekQ(@nahShape[nahOrder[at + k] * 32] + n * 8)) : Next
+          If nahPassOn                  ; in a picture of a part of the frame, the part's corner is the picture's: the quad and its clip move
+            nahSorted[k * 32] = nahSorted[k * 32] - nahPassX : nahSorted[k * 32 + 1] = nahSorted[k * 32 + 1] - nahPassY
+            nahSorted[k * 32 + 24] = nahSorted[k * 32 + 24] - nahPassX : nahSorted[k * 32 + 25] = nahSorted[k * 32 + 25] - nahPassY
+          EndIf
         Next
         sent = 0
         While sent < nahRunCount[j] And rc = 0
           many = nahRunCount[j] - sent : If many > #NEON_SERVICE_MAX_SHAPES : many = #NEON_SERVICE_MAX_SHAPES : EndIf
           request\data = @nahSorted[sent * 32] : request\count = many : request\sourceBytes = many * #NEON_SERVICE_SHAPE_BYTES
-          request\canvasW = Util_BaseWidth : request\canvasH = Util_BaseHeight
+          request\canvasW = nahPassW : request\canvasH = nahPassH
           rc = NeonServiceRequestExtension(#NEON_SERVICE_SHAPES_DRAW, @request, SizeOf(NeonServiceShapesRequest), 1, #NEON_SERVICE_SHAPES, #NEON_SERVICE_SHAPES_MINOR, 0)
           sent + many : NeonApp_Runs + 1
         Wend
@@ -476,7 +560,7 @@ Procedure.i nahRunsOut()
       Else
         For k = 0 To nahRunCount[j] - 1
           part = -1 - nahOrder[at + k]
-          rc = NeonServiceText(nahItem[part]\font, nahItem[part]\x, nahItem[part]\y, @nahText[nahItem[part]\first], nahItem[part]\r, nahItem[part]\g, nahItem[part]\b, nahItem[part]\a)
+          rc = NeonServiceText(nahItem[part]\font, nahItem[part]\x - nahPassX, nahItem[part]\y - nahPassY, @nahText[nahItem[part]\first], nahItem[part]\r, nahItem[part]\g, nahItem[part]\b, nahItem[part]\a)
           NeonApp_TextCount + 1
           If rc <> 0 : ProcedureReturn nahFail(rc, "drawing a text") : EndIf
         Next
@@ -491,46 +575,127 @@ Procedure.i nahRunsOut()
   ProcedureReturn 0
 EndProcedure
 
-Procedure.i nahSend()
-  Protected k.i, i.i, rc.i, t.i, was.i, cell.f, kind.i, *p
-  If NeonApp_Timing : was = nahMicros() : EndIf
-  rc = NeonServiceBegin(nahBackR, nahBackG, nahBackB, 1.0) : If rc <> 0 : ProcedureReturn nahFail(rc, "beginning the frame") : EndIf
-  NeonApp_Runs = 0 : NeonApp_TextRuns = 0 : NeonApp_TextCount = 0 : NeonApp_ShapeMicros = 0 : NeonApp_TextMicros = 0
-  If NeonApp_Timing : t = nahMicros() : NeonApp_BeginMicros = t - was : EndIf
+; The entries of the frame's list from first up to last, into what is being recorded: the frame, or the picture
+; of a part of it, which takes only what touches that part. 0, or what went wrong (it is kept).
+Procedure.i nahPass(first.i, last.i)
+  Protected k.i, i.i, j.i, rc.i, cell.f, kind.i, *p, x.f, y.f, w.f, h.f, right.f = nahPassX + nahPassW, bottom.f = nahPassY + nahPassH, in.b
   ; a cell of the grid: 32 of the canvas's units, more on a canvas that is too big for 64 of those
   cell = 32.0
-  If Util_BaseWidth > cell * #NAH_GRID : cell = Util_BaseWidth / #NAH_GRID + 1.0 : EndIf
-  If Util_BaseHeight > cell * #NAH_GRID : cell = Util_BaseHeight / #NAH_GRID + 1.0 : EndIf
+  If nahPassW > cell * #NAH_GRID : cell = nahPassW / #NAH_GRID + 1.0 : EndIf
+  If nahPassH > cell * #NAH_GRID : cell = nahPassH / #NAH_GRID + 1.0 : EndIf
   nahParts = 0 : nahRuns = 0
   For k = 0 To #NAH_GRID * #NAH_GRID - 1 : nahCell[k] = 0 : Next
-  For k = 0 To nahItems - 1
+  For k = first To last - 1
     Select nahItem[k]\kind
       Case #NAH_SHAPE
         For i = nahItem[k]\first To nahItem[k]\first + nahItem[k]\count - 1
-          *p = @nahShape[i * 32]
-          If nahJoin(i, 0, PeekF(*p), PeekF(*p + 4), PeekF(*p + 8), PeekF(*p + 12), cell) = #False
-            If nahRunsOut() : NeonServiceAbort() : ProcedureReturn nahError : EndIf
-            nahJoin(i, 0, PeekF(*p), PeekF(*p + 4), PeekF(*p + 8), PeekF(*p + 12), cell)
+          *p = @nahShape[i * 32] : x = PeekF(*p) : y = PeekF(*p + 4) : w = PeekF(*p + 8) : h = PeekF(*p + 12)
+          in = #True
+          If nahPassOn : in = Bool(x < right And y < bottom And x + w > nahPassX And y + h > nahPassY) : EndIf
+          If in
+            If nahJoin(i, 0, x - nahPassX, y - nahPassY, w, h, cell) = #False
+              If nahRunsOut() : ProcedureReturn nahError : EndIf
+              nahJoin(i, 0, x - nahPassX, y - nahPassY, w, h, cell)
+            EndIf
           EndIf
         Next
       Case #NAH_TEXT
-        ; texts of one font and one color are a kind: the monitor draws them in one state
-        kind = 1 + ((nahItem[k]\font & $FFFF) << 32) + (Int(nahItem[k]\r * 255.0) << 24) + (Int(nahItem[k]\g * 255.0) << 16) + (Int(nahItem[k]\b * 255.0) << 8) + Int(nahItem[k]\a * 255.0)
-        If nahJoin(-1 - k, kind, nahItem[k]\x, nahItem[k]\y, nahItem[k]\w, nahItem[k]\h, cell) = #False
-          If nahRunsOut() : NeonServiceAbort() : ProcedureReturn nahError : EndIf
-          nahJoin(-1 - k, kind, nahItem[k]\x, nahItem[k]\y, nahItem[k]\w, nahItem[k]\h, cell)
+        x = nahItem[k]\x : y = nahItem[k]\y : w = nahItem[k]\w : h = nahItem[k]\h
+        in = #True                      ; a letter may reach past its line: a line's height to spare on every side
+        If nahPassOn : in = Bool(x - h < right And y - h < bottom And x + w + h > nahPassX And y + h + h > nahPassY) : EndIf
+        If in
+          ; texts of one font and one color are a kind: the monitor draws them in one state
+          kind = 1 + ((nahItem[k]\font & $FFFF) << 32) + (Int(nahItem[k]\r * 255.0) << 24) + (Int(nahItem[k]\g * 255.0) << 16) + (Int(nahItem[k]\b * 255.0) << 8) + Int(nahItem[k]\a * 255.0)
+          If nahJoin(-1 - k, kind, x - nahPassX, y - nahPassY, w, h, cell) = #False
+            If nahRunsOut() : ProcedureReturn nahError : EndIf
+            nahJoin(-1 - k, kind, x - nahPassX, y - nahPassY, w, h, cell)
+          EndIf
         EndIf
       Case #NAH_CLIP, #NAH_FREE
-        If nahRunsOut() : NeonServiceAbort() : ProcedureReturn nahError : EndIf
-        If nahItem[k]\kind = #NAH_CLIP : rc = NeonServiceScissorSet(nahItem[k]\x, nahItem[k]\y, nahItem[k]\w, nahItem[k]\h) : Else : rc = NeonServiceScissorClear() : EndIf
-        If rc <> 0 : NeonServiceAbort() : ProcedureReturn nahFail(rc, "setting a clip") : EndIf
+        If nahRunsOut() : ProcedureReturn nahError : EndIf
+        If nahItem[k]\kind = #NAH_CLIP : rc = NeonServiceScissorSet(nahItem[k]\x - nahPassX, nahItem[k]\y - nahPassY, nahItem[k]\w, nahItem[k]\h) : Else : rc = NeonServiceScissorClear() : EndIf
+        If rc <> 0 : ProcedureReturn nahFail(rc, "setting a clip") : EndIf
+      Case #NAH_MIRROR, #NAH_MIRROR_TEXT
+        ; the picture that was made of it before the frame began, with its ends changed over
+        If nahRunsOut() : ProcedureReturn nahError : EndIf
+        j = nahItem[k]\count
+        rc = NeonServiceTargetDrawFlipped(nahPicture[j], nahPicX[j] - nahPassPX, nahPicY[j] - nahPassPY, nahPicW[j], nahPicH[j], nahPicFlip[j] & 1, (nahPicFlip[j] >> 1) & 1)
+        If rc <> 0 : ProcedureReturn nahFail(rc, "drawing a mirror's picture") : EndIf
     EndSelect
   Next
-  If nahRunsOut() : NeonServiceAbort() : ProcedureReturn nahError : EndIf
+  ProcedureReturn nahRunsOut()
+EndProcedure
+
+; The picture a mirror of this frame shows: for a mirror the frame as it stood before it, for a mirrored text
+; the text alone. 0, or what went wrong (it is kept).
+Procedure.i nahPictureMake(j.i)
+  Protected k.i = nahPicItem[j], rc.i, ended.i, sx.f = Util_WinWidth / Util_BaseWidth, sy.f = Util_WinHeight / Util_BaseHeight
+  If nahPicture[j] = 0
+    nahPicture[j] = NeonServiceTargetCreate(nahPicW[j], nahPicH[j], 0)
+    If nahPicture[j] = 0 : ProcedureReturn nahFail(NeonServiceError(), "making a mirror's picture") : EndIf
+    nahPictureW[j] = nahPicW[j] : nahPictureH[j] = nahPicH[j]
+  ElseIf nahPictureW[j] <> nahPicW[j] Or nahPictureH[j] <> nahPicH[j]
+    rc = NeonServiceTargetResize(nahPicture[j], nahPicW[j], nahPicH[j])
+    If rc <> 0 : nahPicture[j] = 0 : ProcedureReturn nahFail(rc, "making a mirror's picture another size") : EndIf
+    nahPictureW[j] = nahPicW[j] : nahPictureH[j] = nahPicH[j]
+  EndIf
+  rc = NeonServiceTargetBind(nahPicture[j]) : If rc <> 0 : ProcedureReturn nahFail(rc, "turning to a mirror's picture") : EndIf
+  nahPassOn = #True : nahPassPX = nahPicX[j] : nahPassPY = nahPicY[j]
+  nahPassX = nahPicX[j] / sx : nahPassY = nahPicY[j] / sy : nahPassW = nahPicW[j] / sx : nahPassH = nahPicH[j] / sy
+  If nahItem[k]\kind = #NAH_MIRROR
+    rc = NeonServiceBegin(nahBackR, nahBackG, nahBackB, 1.0)
+    If rc = 0 : rc = nahPass(0, k) : Else : nahFail(rc, "beginning a mirror's picture") : EndIf
+  Else
+    ; a text alone: its own color everywhere and nothing of it there yet, so that its edges keep that color
+    rc = NeonServiceBegin(nahItem[k]\r, nahItem[k]\g, nahItem[k]\b, 0.0)
+    If rc = 0
+      rc = NeonServiceText(nahItem[k]\font, nahItem[k]\x - nahPassX, nahItem[k]\y - nahPassY, @nahText[nahItem[k]\first], nahItem[k]\r, nahItem[k]\g, nahItem[k]\b, nahItem[k]\a)
+    EndIf
+    If rc <> 0 : nahFail(rc, "drawing a mirrored text") : EndIf
+  EndIf
+  If rc = 0
+    rc = NeonServiceEnd() : If rc <> 0 : nahFail(rc, "ending a mirror's picture") : EndIf
+  Else
+    NeonServiceAbort()
+  EndIf
+  ended = NeonServiceTargetUnbind(nahPicture[j])
+  nahPassOn = #False : nahPassX = 0.0 : nahPassY = 0.0 : nahPassPX = 0 : nahPassPY = 0 : nahPassW = Util_BaseWidth : nahPassH = Util_BaseHeight
+  If rc = 0 And ended <> 0 : rc = nahFail(ended, "turning back from a mirror's picture") : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i nahSend()
+  Protected j.i, rc.i, t.i, was.i
+  NeonApp_Runs = 0 : NeonApp_TextRuns = 0 : NeonApp_TextCount = 0 : NeonApp_ShapeMicros = 0 : NeonApp_TextMicros = 0 : NeonApp_MirrorMicros = 0
+  nahPassOn = #False : nahPassX = 0.0 : nahPassY = 0.0 : nahPassPX = 0 : nahPassPY = 0 : nahPassW = Util_BaseWidth : nahPassH = Util_BaseHeight
+  If nahPictures > 0
+    ; the mirrors' pictures first, each in a frame of its own, in the order the mirrors were asked for: one that
+    ; lies in another's rectangle is ready when that one is drawn
+    was = nahMicros()
+    For j = 0 To nahPictures - 1
+      If nahPictureMake(j) : ProcedureReturn nahError : EndIf
+    Next
+    NeonApp_MirrorMicros = nahMicros() - was
+  EndIf
+  If NeonApp_Timing : was = nahMicros() : EndIf
+  rc = NeonServiceBegin(nahBackR, nahBackG, nahBackB, 1.0) : If rc <> 0 : ProcedureReturn nahFail(rc, "beginning the frame") : EndIf
+  If NeonApp_Timing : t = nahMicros() : NeonApp_BeginMicros = t - was : EndIf
+  If nahPass(0, nahItems) : NeonServiceAbort() : ProcedureReturn nahError : EndIf
   If NeonApp_Timing : t = nahMicros() : EndIf
   rc = NeonServiceEnd()
   If NeonApp_Timing : NeonApp_EndMicros = nahMicros() - t : EndIf
   ProcedureReturn nahFail(rc, "ending the frame")
+EndProcedure
+
+; Gives Anvil's network its turn (THE NETWORK WHILE A PROGRAM OF THE KIT RUNS, above). NeonApp_FrameEnd does it in
+; every frame. A program that waits a long time without drawing a frame calls it meanwhile, a few times a second.
+Procedure NeonApp_Network()
+  Protected was.i
+  If nahNetOn
+    was = nahMicros()
+    If nahNet(0) < 0 : nahNetOn = #False : EndIf
+    NeonApp_NetMicros = nahMicros() - was
+  EndIf
 EndProcedure
 
 ; Ends the frame: overlays on top, the letters that are new, and the picture onto the screen.
@@ -541,7 +706,7 @@ Procedure.b NeonApp_FrameEnd()
   Neon_ChromeEndFrame()
   built = nahMicros() : NeonApp_BuildMicros = built - nahFrameAt
   For k = 0 To nahItems - 1
-    If nahItem[k]\kind = #NAH_TEXT
+    If nahItem[k]\kind = #NAH_TEXT Or nahItem[k]\kind = #NAH_MIRROR_TEXT
       key = Str(nahItem[k]\font) + ":" + PeekS(@nahText[nahItem[k]\first])
       If FindMapElement(nahWarm(), key) = 0
         If MapSize(nahWarm()) > 4000 : ClearMap(nahWarm()) : EndIf
@@ -551,6 +716,7 @@ Procedure.b NeonApp_FrameEnd()
     EndIf
   Next
   NeonApp_PrepareMicros = nahMicros() - built
+  NeonApp_Network()
   If nahSend() : ProcedureReturn #False : EndIf
   If nahLost : nahFail(#NEON_SERVICE_ERR_CAPACITY, "more in one frame than there is room for") : EndIf
   NeonApp_Frames + 1 : NeonApp_ShapeCount = nahShapes : NeonApp_DrawMicros = nahMicros() - begun

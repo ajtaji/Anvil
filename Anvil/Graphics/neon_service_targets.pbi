@@ -43,6 +43,14 @@ Procedure.i NeonServiceTargetDraw(handle.i,x.f,y.f,angle.f,scale.f,r.f,g.f,b.f,a
   request\srcX=srcX : request\srcY=srcY : request\srcW=srcW : request\srcH=srcH : request\ignoreCamera=ignoreCamera
   ProcedureReturn NeonServiceExtensionStatus(nstRequest(#NEON_SERVICE_TARGET_DRAW,@request,SizeOf(NeonServiceSpriteDrawRequest),1))
 EndProcedure
+; The target's whole picture into a rectangle of the frame's own pixels, its left and right changed over,
+; its top and bottom, or both.
+Procedure.i NeonServiceTargetDrawFlipped(handle.i,x.i,y.i,w.i,h.i,flipX.i,flipY.i)
+  Protected request.NeonServiceTargetFlipRequest
+  If handle<1 Or w<1 Or h<1 Or (flipX<>0 And flipX<>1) Or (flipY<>0 And flipY<>1) : ProcedureReturn NeonServiceExtensionStatus(#NEON_SERVICE_ERR_ARGS) : EndIf
+  request\handle=handle : request\x=x : request\y=y : request\w=w : request\h=h : request\flipX=flipX : request\flipY=flipY
+  ProcedureReturn NeonServiceExtensionStatus(NeonServiceRequestExtension(#NEON_SERVICE_TARGET_DRAW_FLIPPED,@request,SizeOf(NeonServiceTargetFlipRequest),1,#NEON_SERVICE_TARGETS | #NEON_SERVICE_TARGET_FLIP,#NEON_SERVICE_TARGET_FLIP_MINOR,0))
+EndProcedure
 
 Procedure.i NeonServiceTargetRetroPrepare(handle.i)
   Protected request.NeonServiceSpriteHandleRequest

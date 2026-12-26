@@ -13,7 +13,7 @@
 ;  (its type and 802.11 reason), the association poll's answer when it was not
 ;  "associated", every keepalive probe and the round trip that proves it, every
 ;  DHCP packet out and every answer in, each recovery phase and its result, a
-;  payload entered and returned (how long the radio went unserviced), and the
+;  payload entered and returned (the longest the radio went unserved meanwhile), and the
 ;  frames and SDIO credits the host saw. Cheap enough to record always.
 ;
 ;  WHEN IT IS SAVED. The moment a failure is DETECTED - before any recovery step
@@ -53,7 +53,7 @@
 #WR_DHCP_OUT = 14                       ; a = message type, b = attempt
 #WR_DHCP_IN = 15                        ; a = message type, b = 1 accepted / 0 dropped
 #WR_PAYLOAD_IN = 16                     ; a = run number
-#WR_PAYLOAD_OUT = 17                    ; a = seconds the radio was not serviced, b = x0 low bits
+#WR_PAYLOAD_OUT = 17                    ; a = the longest stretch, in seconds, the radio went unserved, b = how often the payload had it served
 #WR_RADIO_RESET = 18                    ; a = step, b = result
 #WR_COUNTS = 19                         ; a = frames in since the last mark, b = frames out
 #WR_CREDIT = 20                         ; a = the host's tx sequence, b = the dongle's max sequence
@@ -179,8 +179,8 @@ Procedure wrec_Name(c.i)
     Case #WR_REC_FAIL : wrec_Str("recovery FAILED")
     Case #WR_DHCP_OUT : wrec_Str("DHCP out")
     Case #WR_DHCP_IN : wrec_Str("DHCP in")
-    Case #WR_PAYLOAD_IN : wrec_Str("payload entered (radio unserviced)")
-    Case #WR_PAYLOAD_OUT : wrec_Str("payload returned")
+    Case #WR_PAYLOAD_IN : wrec_Str("payload entered (the radio is served when it asks)")
+    Case #WR_PAYLOAD_OUT : wrec_Str("payload returned; longest s unserved / times served")
     Case #WR_RADIO_RESET : wrec_Str("RADIO RESET")
     Case #WR_COUNTS : wrec_Str("frames in/out since last mark")
     Case #WR_CREDIT : wrec_Str("SDIO credit: host seq / dongle max")

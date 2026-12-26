@@ -308,6 +308,18 @@ EndStructure
 #NEON_SERVICE_LATER_MINOR = 16
 #NEON_SERVICE_LATER_SET = 53
 #NEON_SERVICE_SHOW = 54
+; A TARGET'S PICTURE THE OTHER WAY ROUND: a mirror. The target's whole picture into a rectangle of the frame
+; that is being recorded, with its left and right changed over (flipX 1), its top and bottom (flipY 1), or
+; both. The rectangle is in that frame's own pixels; over a rectangle as large as the target the picture
+; comes out pixel for pixel. Its colors are its own, and where it is not opaque the frame shows through.
+#NEON_SERVICE_TARGET_FLIP = 262144
+#NEON_SERVICE_TARGET_FLIP_MINOR = 17
+#NEON_SERVICE_TARGET_DRAW_FLIPPED = 55
+Structure NeonServiceTargetFlipRequest Align #PB_Structure_AlignC
+  handle.i
+  x.i : y.i : w.i : h.i
+  flipX.i : flipY.i
+EndStructure
 #NEON_SERVICE_SHAPE_BYTES = 128
 #NEON_SERVICE_MAX_SHAPES = 4096
 Structure NeonServiceShapesRequest Align #PB_Structure_AlignC

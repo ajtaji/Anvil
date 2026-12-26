@@ -2319,6 +2319,32 @@ Evidence: docs/evidence/neon-resident-continuation-20261028/manifest.json.
 
 
 
+@SECTION A target's picture the other way round
+
+NeonServiceTargetDrawFlipped(handle, x, y, w, h, flipX, flipY) draws a
+completed target's whole picture into a rectangle of the frame that is being
+recorded, with its left and right changed over, its top and bottom, or both.
+It requires capabilities 1024 and 262144 at minor 17. The rectangle is in the
+frame's own pixels; over a rectangle as large as the target the picture comes
+out pixel for pixel, and where the picture is not opaque the frame shows
+through. The service table remains ABI 1.8 at slot 38; opcode 55 is additive.
+The Raspberry Pi 4 offers it from monitor build 605 on; the other boards
+refuse the request by its capability.
+
+It is what the UI kit's mirror is made of (chapter 26, "The mirror"): the kit
+draws a part of its frame into a target between two frames and then draws the
+target flipped. Signed build 605 on a Raspberry Pi 4, 2026-12-26:
+Anvil/Graphics/Engine/Tests/ui_mirror_gate.pbi returned 0 and
+tools/ui_mirror_check.py found every mirrored part equal to its plain part
+flipped, 0 pixels apart, for a card left to right, top to bottom and both, a
+mirror inside a mirror, and three mirrored texts.
+
+One fault of the service was found by it and is repaired in the same build. A
+program that had frames shown later and owned a target could not close the
+screen while its last frame was on its way: the frame was finished and stood
+ready to be shown, and closing a target refuses while a frame of the window's
+stands so (-21342). Close takes that frame off now, since it is not shown.
+
 @SECTION Preserving a completed offscreen target
 
 NeonServiceTargetBeginLoad() begins another drawing section without clearing

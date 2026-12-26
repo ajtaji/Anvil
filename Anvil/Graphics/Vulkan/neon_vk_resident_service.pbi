@@ -28,7 +28,13 @@ Procedure.i avsClose()
   avsReady = 0
   If avsContext = 0 : ProcedureReturn 0 : EndIf
   ; A frame that is still on its way is waited for and not shown: the display goes back to its owner.
-  If avsPending <> 0 : avsPending = 0 : NeonVkChromeFinish() : EndIf
+  ; Finished, it stands ready to be shown, and a target that is closed below refuses while a frame of the
+  ; window's stands so (a program that had used a mirror could not close the screen with its last frame on its
+  ; way, 2026-12-26). It will not be shown, so it is taken off.
+  If avsPending <> 0
+    avsPending = 0 : NeonVkChromeFinish()
+    If NeonVkChromePresentPending() <> 0 : NeonVkChromePresentConsume() : EndIf
+  EndIf
   avsLater = 0
   ; Refuse before touching target allocations as well as Chrome resources.
   ; A foreign bus-master owner may still name any of their backing storage.
@@ -385,7 +391,7 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
   If op = #NEON_SERVICE_QUERY
     If context <> 0 Or avsRecord(request, bytes, SizeOf(NeonServiceApi)) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     *api = request
-    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_LATER_MINOR
+    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_TARGET_FLIP_MINOR
     *api\bytes = SizeOf(NeonServiceApi) : *api\flags = AvsSurfaceFlags()
     *api\maxFonts = 32 : *api\dispatch = @GraphicsServiceCall
     ProcedureReturn 0
@@ -446,7 +452,8 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     avsLater = PeekI(request)
     avsError = 0 : ProcedureReturn 0
   EndIf
-  If (op>=#NEON_SERVICE_TARGET_CREATE And op<=#NEON_SERVICE_TARGET_LIMITS) Or op=#NEON_SERVICE_TARGET_RETRO_PREPARE Or op=#NEON_SERVICE_TARGET_RETRO_DRAW
+  If op=#NEON_SERVICE_TARGET_DRAW_FLIPPED And (AvsSurfaceFlags() & #NEON_SERVICE_TARGET_FLIP)=0 : ProcedureReturn #NEON_SERVICE_ERR_ABI : EndIf
+  If (op>=#NEON_SERVICE_TARGET_CREATE And op<=#NEON_SERVICE_TARGET_LIMITS) Or op=#NEON_SERVICE_TARGET_RETRO_PREPARE Or op=#NEON_SERVICE_TARGET_RETRO_DRAW Or op=#NEON_SERVICE_TARGET_DRAW_FLIPPED
     If (op=#NEON_SERVICE_TARGET_BIND Or op=#NEON_SERVICE_TARGET_UNBIND) And avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     parentFrame=NeonVkTargetsParentFrame()
     rc=NeonVkTargetsDispatch(op,context,request,bytes,avsFrame)

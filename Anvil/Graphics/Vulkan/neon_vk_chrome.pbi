@@ -3090,6 +3090,38 @@ Procedure.i NeonVkChromeImageSpriteDraw(x.i, y.i, sourceX.i, sourceY.i, sourceW.
   ProcedureReturn NeonVkChromeImageSpriteDrawId(1, x, y, sourceX, sourceY, sourceW, sourceH, drawW, drawH, colour)
 EndProcedure
 
+; A whole picture across a rectangle of the frame with its left and right changed over, its top and bottom, or
+; both: a mirror. The ends of the texture are handed to the quad the other way round, and nothing else differs
+; from NeonVkChromeImageSpriteDrawId.
+Procedure.i NeonVkChromeImageSpriteDrawFlippedId(id.i, x.i, y.i, drawW.i, drawH.i, flipX.i, flipY.i, colour.i)
+  Define first.i, u0.i, u1.i, v0.i, v1.i, t.i, setHandle.i, imageW.i, imageH.i
+  If id < 1 Or id > #NVC_MULTI_SPRITE_MAX : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS) : EndIf
+  If id = 1
+    setHandle = nvcImageSpriteSet : imageW = nvcImageSpriteW : imageH = nvcImageSpriteH
+  Else
+    setHandle = nvcImageSpriteSets[id] : imageW = nvcImageSpriteWidths[id] : imageH = nvcImageSpriteHeights[id]
+  EndIf
+  If nvcInFrame = 0 Or setHandle = 0 Or imageW < 1 Or imageH < 1
+    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
+  EndIf
+  If drawW < 1 Or drawH < 1 Or (flipX <> 0 And flipX <> 1) Or (flipY <> 0 And flipY <> 1)
+    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_ARGS)
+  EndIf
+  If nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0 Or nvcDrawCount >= nvcMaxQuads Or nvcVertices + 6 > nvcMaxVertexQuads * 6
+    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY)
+  EndIf
+  u0 = GraphicsF32RatioBits(0, imageW) : u1 = GraphicsF32RatioBits(imageW, imageW)
+  v0 = GraphicsF32RatioBits(0, imageH) : v1 = GraphicsF32RatioBits(imageH, imageH)
+  If flipX : t = u0 : u0 = u1 : u1 = t : EndIf
+  If flipY : t = v0 : v0 = v1 : v1 = t : EndIf
+  If nvcBudgetCan(1, 1, 6) = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_CAPACITY) : EndIf
+  nvcBudgetVertices(1, 6)
+  first = nvcVertices
+  nvcBoundedQuad(first, first, x, y, x + drawW, y + drawH, u0, v0, u1, v1)
+  nvcVertices = nvcVertices + 6
+  ProcedureReturn nvcDrawQuads(first, 6, colour, setHandle, 1)
+EndProcedure
+
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_geometry.pbi"
 
 Procedure.i NeonVkChromeSpriteTransform(x.i, y.i, sourceX.i, sourceY.i, sourceW.i, sourceH.i, drawW.i, drawH.i, colour.i, angleQ16.i, cameraX.i, cameraY.i, zoomQ16.i, ignoreCamera.i)

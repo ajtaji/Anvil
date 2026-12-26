@@ -135,6 +135,7 @@ Procedure.i NeonVkTargetsDispatch(op.i,context.i,request.i,bytes.i,frame.i)
   Protected *bind.NeonServiceTargetBindRequest,*handle.NeonServiceSpriteHandleRequest
   Protected *limits.NeonServiceTargetLimits,*draw.NeonServiceSpriteDrawRequest
   Protected *retro.NeonServiceTargetRetroRequest
+  Protected *flip.NeonServiceTargetFlipRequest
   Protected sprite.NeonVkPortSpriteRef
   If context<1 Or context<>nvstContext Or nvstFailed<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
   If op=#NEON_SERVICE_TARGET_RETRO_PREPARE
@@ -198,6 +199,19 @@ Procedure.i NeonVkTargetsDispatch(op.i,context.i,request.i,bytes.i,frame.i)
     If nvstActive=i+1 Or nvstTarget[i]\hasFrame=0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     sprite\id=nvstTarget[i]\sprite : sprite\width=nvstTarget[i]\width : sprite\height=nvstTarget[i]\height : sprite\generation=nvstTarget[i]\textureGeneration
     ProcedureReturn NeonVkPortSprite(@sprite,*draw\x,*draw\y,*draw\angle,*draw\scale,*draw\r,*draw\g,*draw\b,*draw\a,*draw\scaled,*draw\srcX,*draw\srcY,*draw\srcW,*draw\srcH,*draw\ignoreCamera)
+  EndIf
+  ; A target's picture the other way round, into the frame's own pixels: a mirror.
+  If op=#NEON_SERVICE_TARGET_DRAW_FLIPPED
+    If frame<>1 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+    If nvstRecord(request,bytes,SizeOf(NeonServiceTargetFlipRequest))=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    *flip=request
+    If (*flip\flipX<>0 And *flip\flipX<>1) Or (*flip\flipY<>0 And *flip\flipY<>1) : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    If *flip\w<1 Or *flip\h<1 Or *flip\w>4096 Or *flip\h>4096 Or *flip\x < -32768 Or *flip\x>32767 Or *flip\y < -32768 Or *flip\y>32767 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    i=nvstIndex(*flip\handle)
+    If i<0 : ProcedureReturn #NEON_SERVICE_ERR_STALE : EndIf
+    If nvstActive=i+1 Or nvstTarget[i]\hasFrame=0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+    If NeonVkChromeImageSpriteGenerationId(nvstTarget[i]\sprite)<>nvstTarget[i]\textureGeneration : ProcedureReturn #NEON_SERVICE_ERR_STALE : EndIf
+    ProcedureReturn NeonVkChromeImageSpriteDrawFlippedId(nvstTarget[i]\sprite,*flip\x,*flip\y,*flip\w,*flip\h,*flip\flipX,*flip\flipY,NeonVkPortColour(1.0,1.0,1.0,1.0))
   EndIf
   If frame<>0 And (op<>#NEON_SERVICE_TARGET_BIND Or frame<>1) : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
   If op=#NEON_SERVICE_TARGET_BIND

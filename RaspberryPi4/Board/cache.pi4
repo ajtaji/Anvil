@@ -735,7 +735,10 @@ Procedure RunAt(a.i)
   ; leaves a record saying the payload came back. `last run` reads it, and a
   ; host whose return line was lost asks it. See RaspberryPi4/Board/runrecord.pi4.
   RunRecordEnter(a, dead)
-  gWifiPayloadT0 = millis() : WifiRec(#WR_PAYLOAD_IN, a & $FFFFFFFF, 0)     ; the flight recorder: the radio is unserviced from here
+  CompilerIf #ANVIL_PAYLOAD_NET = 1
+  PayNetPayloadEntered()
+  CompilerEndIf
+  gWifiPayloadT0 = millis() : WifiRec(#WR_PAYLOAD_IN, a & $FFFFFFFF, 0)     ; the flight recorder: the radio is served from here only when the payload asks
 
   CallAddr()
   ; A payload may have asked for the caches (service slot 187). From here on the path is the one it always
@@ -999,7 +1002,12 @@ Procedure RunAt(a.i)
   CompilerIf #ANVIL_PAYLOAD_NET = 1
   PayNetPayloadReturned()
   CompilerEndIf
-  WifiRec(#WR_PAYLOAD_OUT, (millis() - gWifiPayloadT0) / 1000, 0)     ; the flight recorder: how long the radio went unserviced
+  ; the flight recorder: the longest the radio went unserved while the payload ran, and how often it was served
+  CompilerIf #ANVIL_PAYLOAD_NET = 1
+  WifiRec(#WR_PAYLOAD_OUT, PayNetUnservedSeconds(), PayNetServedCalls())
+  CompilerElse
+  WifiRec(#WR_PAYLOAD_OUT, (millis() - gWifiPayloadT0) / 1000, 0)
+  CompilerEndIf
 
   ; Re-derive listening and exact peer ownership before the first final line.
   ; If wired recovery failed or its lease expired, the stale peer is forgotten
