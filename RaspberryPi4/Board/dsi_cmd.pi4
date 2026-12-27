@@ -52,7 +52,9 @@
 ; DRAM is the first gigabyte aliased at $C0000000 and there is no window
 ; above that. 800 x 1280 x 4 is 4,096,000 bytes, so this occupies
 ; $04000000..$043E7FFF.
-#DSI_FB_DEFAULT = $04000000
+; It was that until 2026-12-27: an address in the low payload window. The panel's own surface is a
+; region of the monitor's and as large.
+#DSI_FB_DEFAULT = #MON_FB_SCAN
 
 ; ----------------------------------------------------------------------
 ;  DsiUsage

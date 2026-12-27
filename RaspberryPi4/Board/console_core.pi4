@@ -455,6 +455,9 @@ Procedure.i monAskSha(p.i, n.i, out.i)
     NetMove(@gMonData[0], p + at, part)
     r = monAsk1(168, #MON_SHA_UPDATE, part, 0, 0)
     at = at + part
+    CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+    Level0Over()
+    CompilerEndIf
   Wend
   If gMonAskOk <> 0 : r = monAsk1(168, #MON_SHA_END, 0, 0, 0) : EndIf
   If gMonAskOk <> 0 : NetMove(out, @gMonRecord[0], 32) : EndIf
@@ -557,7 +560,7 @@ Procedure.i monAsk(slot.i, a.i, b.i, c.i, d.i)
   ; The rest has no address in it.
   r = monAsk1(slot, a, b, c, d)
   ; An address, and whether the table took an entry, have 0 for no.
-  If gMonAskOk = 0 And (slot = 74 Or slot = #SVC_ASK_FAILS_ZERO) : r = 0 : EndIf
+  If gMonAskOk = 0 And (slot = 74 Or slot = #SVC_ASK_FAILS_PUT) : r = 0 : EndIf
   ProcedureReturn r
 EndProcedure
 
@@ -565,7 +568,7 @@ EndProcedure
 ; addresses are the monitor's own, monAsk's.
 Procedure.i monAnswer(slot.i, a.i, b.i, c.i, d.i)
   Select slot
-    Case #SVC_ASK_FAILS_ZERO    : ProcedureReturn svcFailsZero()
+    Case #SVC_ASK_FAILS_PUT     : ProcedureReturn svcFailsPut(a)
     Case #SVC_ASK_SETTINGS_TEXT : ProcedureReturn SettingsSaveMakeAsked()
     Case 17 : ProcedureReturn SvcUtc(a)
     Case 18 : ProcedureReturn SvcClockProvenance()
@@ -721,7 +724,7 @@ Procedure monTable()
   monRow("reset reboot r", 0, #MCC_RUN)
   monRow("messages", 0, #MCC_RUN)
   monRow("map", 0, #MCC_RUN)
-  monRow("level", "", #MCC_RUN)
+  monRow("level", "errors", #MCC_RUN)
   monRow("last", "run stop start", #MCC_RUN)
   monRow("trail", 0, #MCC_RUN)
   monRow("vkstat", 0, #MCC_RUN)
@@ -1038,29 +1041,49 @@ Procedure monByte(c.i)
   EndIf
 EndProcedure
 
-; What core 0 has printed for the network or the log (uart.pi4).
-Procedure monText()
-  Define v.i
-  v = UartCrossGet()
-  While v >= 0
+; What core 0 has printed for the network or the log (uart.pi4). THE PROGRAM'S TEXT GOES TO WHOEVER STARTED IT. That
+; host is no longer the console's owner while the program runs (NetConsoleOwnerAside), so that anybody can type;
+; before 2026-12-27 its text went to the owner of the moment, which is nobody until somebody types, and was
+; thrown away. A program nobody on the network started prints to whoever is at the console, as before.
+;
+; `most` entries and no more: a program that prints without a pause must not keep this core from what is typed.
+#MON_TEXT_ROUND = 512
+Global Dim gMonSays.a[#NETCON_OUT_MAX]
+Global gMonSaysLen.i
+Procedure monSaysOut()
+  If gMonSaysLen > 0 : NetConsoleToStarter(@gMonSays[0], gMonSaysLen) : EndIf
+  gMonSaysLen = 0
+EndProcedure
+Procedure monText(most.i)
+  Define v.i, starter.i
+  starter = NetConsoleStarter()
+  While most > 0
+    v = UartCrossGet()
+    If v < 0 : Break : EndIf
+    most = most - 1
     If (v & #UART_CROSS_MESSAGE) <> 0
       UartMessagePut(v & $FF)
+    ElseIf starter <> 0
+      gMonSays[gMonSaysLen] = v : gMonSaysLen = gMonSaysLen + 1
+      If gMonSaysLen >= #NETCON_OUT_MAX : monSaysOut() : EndIf
     ElseIf UartAuxOn() <> 0
       uart_AuxPut(v & $FF)
     EndIf
-    v = UartCrossGet()
   Wend
+  monSaysOut()
 EndProcedure
 
 ; One round: what the prompt does for the network, then whatever has been typed.
 Procedure monRound()
   Define c.i
   gMonRounds = gMonRounds + 1
-  monText()
+  ErrorLook(#ERROR_TEXT, "its commands, its files and its wait")
+  monText(#MON_TEXT_ROUND)
   monKnockLeft()
   CompilerIf #ANVIL_PAYLOAD_NET = 1
   PayNetService(0)
   CompilerEndIf
+  ErrorLook(#ERROR_TEXT, "the program's text and the network's round")
   monServe()
   If AnvilDeployed() <> 0 : ProcedureReturn : EndIf        ; nobody is served but the program
   c = NetConsoleGetc()
@@ -1078,7 +1101,7 @@ Procedure monPause()
   Define ends.i, sleeps.i
   ends = Ticks() + TickHz() / 1000000 * #MON_CONSOLE_PAUSE_US
   sleeps = HwPromptIdleReady()
-  While AnvilLoad(@gMonEnd) = 0 And monAskedFor() = 0 And Ticks() < ends
+  While AnvilLoad(@gMonEnd) = 0 And monAskedFor() = 0 And UartCrossWaits() = 0 And Ticks() < ends
     If sleeps <> 0 : HwPromptIdleWait() : EndIf
   Wend
 EndProcedure
@@ -1130,12 +1153,13 @@ Procedure.i MonConsoleCore(*unused)
   events = AnvilSchedulerReadControl()
   If HwPromptIdleReady() <> 0 : AnvilSchedulerWriteControl(gMonEvents) : EndIf
   monAside()
+  ErrorLook(#ERROR_TEXT, "its way in: from its waiting loop to the console")
   While AnvilLoad(@gMonEnd) = 0
     monRound()
     monPause()
     monServe()
   Wend
-  monText()
+  monText(2 * #UART_CROSS_ENTRIES)      ; all of it: the program has ended and core 0 waits
   monBack()
   AnvilSchedulerWriteControl(events)
   MonCoreVectorsBack(vectors)
@@ -1254,15 +1278,45 @@ EndProcedure
 ;  THE TWO COMMANDS
 ; ----------------------------------------------------------------------
 Procedure CmdStop()
+  Define atOnce.i
   SkipSpace()
-  If gLine[gPos] <> 0
-    PrintN("? stop takes no argument, so nothing was done.")
+  gWordAt = gPos : SkipWord() : gWordLen = gPos - gWordAt
+  SkipSpace()
+  atOnce = 0
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  If gWordLen > 0
+    If WordIs("now") <> 0 And gLine[gPos] = 0 : atOnce = 1 : gWordLen = 0 : EndIf
+  EndIf
+  CompilerEndIf
+  If gWordLen > 0 Or gLine[gPos] <> 0
+    PrintN("? stop takes the word now or nothing at all, so nothing was done.")
     ProcedureReturn
   EndIf
   If UartOnConsoleCore() = 0
     PrintN("!! no program is running, so there is nothing to stop.")
     ProcedureReturn
   EndIf
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  If Level0Running() <> 0
+    If atOnce <> 0
+      If Level0CanBeStopped() = 0
+        PrintN("!! the timer that would end it does not run, so nothing was done. reset ends it.")
+        ProcedureReturn
+      EndIf
+      Level0StopNow()
+      PrintN("The program is ended, whatever it is doing. The board goes on.")
+      ProcedureReturn
+    EndIf
+    gSvcStopAsked = 1
+    PrintN("The program has been asked to end. It runs at exception level 0: if it does not,")
+    PrintN("  stop now ends it, and nothing else.")
+    ProcedureReturn
+  ElseIf atOnce <> 0
+    PrintN("!! the program that runs has the monitor's own rights and cannot be ended from outside, so nothing")
+    PrintN("   was done. stop asks it to end; reset ends it, and everything else, at once.")
+    ProcedureReturn
+  EndIf
+  CompilerEndIf
   gSvcStopAsked = 1
   PrintN("The program has been asked to end.")
   If gSvcStopLooks = 0

@@ -7532,6 +7532,14 @@ Global v3d_renCleanRc.i  = 0
 ;  settles the clock, disables it for reset deassert, then enables it and
 ;  reopens both bridges. Mailbox replies are checked at every clock step.
 ; ----------------------------------------------------------------------
+; Who wants to know how far a reset of the chip has come, or 0: a step that asks a device whose clock or bridge is off
+; gets an error back that the processor reports later and somewhere else. The board looks after each (memmap.pi4).
+Procedure v3dLookNobody(n.i)
+EndProcedure
+Global *gV3dLook = @v3dLookNobody
+Procedure v3dLook(n.i)
+  gV3dLook(n)
+EndProcedure
 Procedure.i V3dOwnershipHardwareReset()
   Protected g.i
   Protected clk.i
@@ -7545,13 +7553,16 @@ Procedure.i V3dOwnershipHardwareReset()
   v3d_err = #V3D_ERR_NOT_PORTED
   ProcedureReturn #V3D_ERR_NOT_PORTED
   CompilerEndIf
+  v3dLook(1)
   If V3dBridgeCheck() <> #V3D_OK
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
+  v3dLook(2)
   If v3d_AsbStop(#V3D_ASB_V3D_S_CTRL) = 0
     v3d_err = #V3D_ERR_ASB_SLAVE
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
+  v3dLook(3)
   If v3d_AsbStop(#V3D_ASB_V3D_M_CTRL) = 0
     v3d_err = #V3D_ERR_ASB_MASTER
     ProcedureReturn #V3D_ERR_OWNER_RESET
@@ -7560,12 +7571,14 @@ Procedure.i V3dOwnershipHardwareReset()
   ; bcm2835-power.c disables the V3D clock before asserting reset. The
   ; mailbox reply is the only clock authority available here; -1 or a
   ; reply different from the requested state is a hard refusal.
+  v3dLook(4)
   clk = v3d_MbxIdState(#V3D_TAG_SET_CLOCK_STATE, #V3D_CLOCK_ID, #V3D_MBX_STATE_OFF, 1)
   If clk <> #V3D_MBX_STATE_OFF
     v3d_err = #V3D_ERR_OWNER_RESET
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
 
+  v3dLook(5)
   g = V3dPmRead(#V3D_PM_GRAFX)
   If g = $FFFFFFFF
     v3d_err = #V3D_ERR_PM_DEAD
@@ -7585,6 +7598,7 @@ Procedure.i V3dOwnershipHardwareReset()
     V3dBarrier()
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
+  v3dLook(6)
   clk = v3d_MbxIdState(#V3D_TAG_SET_CLOCK_STATE, #V3D_CLOCK_ID, #V3D_MBX_STATE_ON, 1)
   If clk <> #V3D_MBX_STATE_ON
     v3d_err = #V3D_ERR_OWNER_RESET
@@ -7619,15 +7633,19 @@ Procedure.i V3dOwnershipHardwareReset()
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
 
+  v3dLook(7)
   If v3d_AsbEnable(#V3D_ASB_V3D_M_CTRL) = 0
     v3d_err = #V3D_ERR_ASB_MASTER
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
+  v3dLook(8)
   If v3d_AsbEnable(#V3D_ASB_V3D_S_CTRL) = 0
     v3d_err = #V3D_ERR_ASB_SLAVE
     ProcedureReturn #V3D_ERR_OWNER_RESET
   EndIf
+  v3dLook(9)
   V3dReadIdent()
+  v3dLook(10)
   r = V3dCheckIdent()
   If r <> #V3D_OK
     ; V3dCheckIdent leaves the exact identity error in v3d_err for the

@@ -188,7 +188,8 @@ ABI_MAJOR = 1
 # 1.17 moved no slot either: x1..x3 at entry became the heap window.
 # 1.18 filled parallel slot 187, the caches while a payload runs.
 # 1.19 filled parallel slot 188, whether the running program was asked to end.
-ABI_MINOR = 19
+# 1.20 filled parallel slot 189, a text onto the monitor's console.
+ABI_MINOR = 20
 SLOT_COUNT = 216
 HDR_BYTES = 16
 MAGIC = 0x53564E41              # 'ANVS'
@@ -281,6 +282,7 @@ INSTALLED = {
     # leaving the slots pointing at SvcUnimplemented.
     184: "SvcParallelCores", 185: "SvcParallelRun", 186: "SvcParallelStatus", 187: "SvcCaches",
     188: "SvcStopAsked",
+    189: "SvcPrint",
 
     # ABI 1.4: several files open at once.
     192: "SvcFileHOpen", 193: "SvcFileHSize", 194: "SvcFileHReadAt",

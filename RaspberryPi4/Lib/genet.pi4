@@ -1410,6 +1410,7 @@ CompilerEndIf
 ; ======================================================================
 Global genet_err.i               ; last refusal, one of the above
 Global genet_probed.i            ; GenetProbe() has succeeded
+Global genet_umacUp.i            ; GenetUmacReset() has succeeded and nobody has stopped it: the MAC block answers
 Global genet_started.i           ; GenetStart() has succeeded
 Global genet_rev.i               ; raw SYS_REV_CTRL, as read
 
@@ -3281,6 +3282,7 @@ Procedure.i GenetStart(linkMs.i)
   If GenetUmacReset() = 0
     ProcedureReturn 0
   EndIf
+  genet_umacUp = 1
   If GenetWriteHwAddr() = 0
     ProcedureReturn 0
   EndIf
@@ -3357,10 +3359,47 @@ EndProcedure
 ;
 ;  IN THAT ORDER. Stopping the DMA first would leave a MAC still
 ;  accepting frames with nowhere to put them.
+;
+;  THE MAC BLOCK DOES NOT ANSWER UNTIL IT HAS BEEN BROUGHT UP (measured
+;  2026-12-27, no cable, nothing started): a read or a write of UMAC_CMD or
+;  UMAC_TX_FLUSH gets a bus error, which the processor reports later as an
+;  SError. The SYS block, the DMA registers and MDIO_CMD answer. Naming the
+;  PHY in SYS_PORT_CTRL alone does not change that. The start does one thing
+;  more before it touches the MAC: SYS_RBUF_FLUSH_CTRL, which it leaves at 0.
+;  So the MAC is asked nothing unless GenetUmacAnswers() says it may be.
 ; ----------------------------------------------------------------------
+
+; May the UniMAC block ($0800 to $0BFF and the counters behind it) be touched?
+; Yes when this driver has brought it up. A payload may have done it with a driver of
+; its own, and that is read where it can be: whoever did it left SYS_PORT_CTRL naming
+; the PHY and SYS_RBUF_FLUSH_CTRL at 0, and both are in the block that always answers.
+; No register is documented as saying that the MAC has its clock, so this is the
+; condition for having done it and not a proof that it worked.
+Procedure.i GenetUmacAnswers()
+  If genet_umacUp <> 0 : ProcedureReturn 1 : EndIf
+  If genet_Peek(#GENET_SYS_PORT_CTRL) <> #GENET_PORT_MODE_EXT_GPHY : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(genet_Peek(#GENET_SYS_RBUF_FLUSH_CTRL) = 0)
+EndProcedure
+; Is one of the two DMA engines on? They answer always.
+Procedure.i GenetDmaRuns()
+  ProcedureReturn Bool(((genet_Peek(#GENET_TDMA_CTRL) | genet_Peek(#GENET_RDMA_CTRL)) & #GENET_DMA_EN) <> 0)
+EndProcedure
+
 Procedure.i GenetStop()
+  Protected umac.i
   genet_started = 0
   genet_linkUp = 0
+  umac = GenetUmacAnswers()
+  genet_umacUp = 0
+  If umac = 0
+    ; Nobody has brought the MAC up, so it takes and sends nothing. The DMA engines alone are looked at.
+    If GenetDmaRuns() <> 0
+      If genet_Modify(#GENET_TDMA_CTRL, #GENET_DMA_EN, 0) = 0 : ProcedureReturn 0 : EndIf
+      If genet_Modify(#GENET_RDMA_CTRL, #GENET_DMA_EN, 0) = 0 : ProcedureReturn 0 : EndIf
+    EndIf
+    genet_txPending = 0
+    ProcedureReturn 1
+  EndIf
   If genet_Modify(#GENET_UMAC_CMD, #GENET_CMD_TX_EN | #GENET_CMD_RX_EN, 0) = 0
     ProcedureReturn 0
   EndIf

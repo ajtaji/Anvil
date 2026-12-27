@@ -80,6 +80,7 @@ XIncludeFile "Anvil/Core/run_report.pbi"
 #RUNREC_ENTERED   = 1
 #RUNREC_RETURNED  = 2
 #RUNREC_EXCEPTION = 3
+#RUNREC_ENDED     = 4                  ; a program at level 0, ended by the monitor (level0.pi4); why is in +32
 
 Global runrec_flush.i = 0
 
@@ -170,6 +171,18 @@ Procedure RunRecordException(esr.i, pc.i, far.i)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_FAR,   far)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_T1,    Ticks())
   PokeI(#RUNREC_BASE + #RUNREC_OFF_STATE, #RUNREC_EXCEPTION)
+  RunRecordFlush()
+EndProcedure
+
+; The monitor ended a level-0 program, or did not enter it. It and the board go on.
+Procedure RunRecordEnded(why.i, esr.i, pc.i, far.i)
+  If RunRecordState() <> #RUNREC_ENTERED : ProcedureReturn : EndIf
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_X0,    why)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_ESR,   esr)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_PC,    pc)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_FAR,   far)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_T1,    Ticks())
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_STATE, #RUNREC_ENDED)
   RunRecordFlush()
 EndProcedure
 
@@ -268,6 +281,21 @@ Procedure CmdLastRun()
     PrintN(".")
     PrintN("  A host that did not see the return line lost it on the way; the")
     PrintN("  payload itself came back.")
+  ElseIf state = #RUNREC_ENDED
+    Print("It ran at exception level 0, and THE MONITOR ENDED IT: ")
+    Select PeekI(#RUNREC_BASE + #RUNREC_OFF_X0)
+      Case 2 : PrintN("it did what a program there may not.")
+      Case 3 : PrintN("it gave a service memory that is not its own.")
+      Case 4 : PrintN("it asked for a service there is none of.")
+      Case 5 : PrintN("the console said `stop now`.")
+      Case 6 : PrintN("the processor reported one device error after another.")
+      Case 7 : PrintN("it was not entered at all.")
+      Case 8 : PrintN("a fast interrupt came, which is no fault of the program's.")
+      Default : PrintN("for a reason this build does not know.")
+    EndSelect
+    Print("  ESR=") : PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_ESR))
+    Print(" PC=") : PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_PC))
+    Print(" FAR=") : PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_FAR)) : PrintNl()
   ElseIf state = #RUNREC_EXCEPTION
     Print("It STOPPED AT A PROCESSOR EXCEPTION: ESR=")
     PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_ESR))

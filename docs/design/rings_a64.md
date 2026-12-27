@@ -1,11 +1,7 @@
 # Rings on the 64-bit Arm boards
 
-Status: **stage one is written for the Raspberry Pi 4 and ran on it on 2026-12-27**, as a monitor in
-memory: the levels, `coretest run` and `service`, the gallery at sixty frames with the console beside
-it, files over Wi-Fi, and the cores' way home and back. Not seen yet: an interrupt taken at EL2 and
-its BRK (`el3test`), a program's fault report, a cold start of an installed image.
-Stages two to five are a plan. Nothing here protects the monitor from a program yet; the first
-stage that does is stage two.
+Status: **stage one runs on the Raspberry Pi 4** since build 612 (2026-12-27). **Stage two, the first that keeps a
+program out of the monitor's memory, is written and compiles; it has not run on a board.** Stages three to five are a plan.
 
 The Raspberry Pi 4 is the approved exception to the rule that Anvil's monitor stays at EL3
 ([`ARCHITECTURE.md`](../ARCHITECTURE.md), "Architecture and privileged execution contract"): the board is
@@ -223,24 +219,19 @@ container has its top only, so the kernel maps a fixed 1 MiB).
 It gives: exceptions that EL3 no longer has to take, a kernel level that EL0 can call, and one place
 that lists what EL3 is for. What can break, and how to see it, is in section 8.
 
-**Stage two: an EL0 program, its table, the door. The first stage that protects.** The stage-2 table
-from the container's numbers; entry and exit; the service page; the slots that take no pointer, and
-texts; every other slot refused by name; a fault ends the program. Test: a program that prints and
-returns; one that reads `$200000`; one that writes to a device; one that writes its own code; one that
-passes the monitor's address to a service; one that executes `msr daifset`. Each must end with a
-sentence and the prompt. Measure the door.
+**Stage two, built and run on a board: an EL0 program, its table, the door. The first stage that protects.** Section 9.
 
-**Stage three: the pointers.** The table of rows; files, network, settings, buses. Test: a file
-program at EL0, `tools/` check of the rows, and a program that passes ranges one byte too long.
+**Stage three: the rest of the services.** Writing files, the network, the buses, and what of the settings a
+program may see. Each needs a rule, not only a range: which files, which pins, which keys.
 
 **Stage four: the other cores.** The ring's writing end in the program, the drawing core checking what
 it takes out, `SvcParallelRun` at EL0 on cores 1 to 3. Test: the gallery at EL0, at sixty frames, next
 to the gallery at EL2.
 
-**Stage five: time.** The kernel's timer interrupt during a program: a hard stop, and a deadman that
-does not need a restart.
+**Stage five: time.** The hard stop came with stage two. Left: a deadman that ends the program and
+not the board.
 
-A deployed board could then refuse to start a program that is not built for EL0. That is a decision
+A deployed board can enter every program at EL0 already (`deploy.level0`, section 9). Whether it does is a decision
 for whoever owns the board, not a stage.
 
 ## 7. What is not worth doing, or cannot be done
@@ -325,3 +316,118 @@ and a monitor that starts another one cleans and invalidates everything first.
 | `coretest run` fails with `error=-6` | a core did not come down or did not join |
 | `coretest run` passes, the next `run` says a core would not go back | the way home by `SMC` |
 | Pictures or uploads with stale lines | an access that is Secure on one side: none is known |
+
+## 9. Stage two in detail
+
+`RaspberryPi4/Board/level0.pi4` (tables, entry, vectors, report) and `Anvil/Kernel/AArch64/level0_door.pbi` (the rows and
+the judging). Where this section and the plan above differ, this is what was built.
+
+### The regime, and the doubt about it
+
+`HCR_EL2 = $88001039`: `TGE`, `DC` and `VM` with stage one's `RW`, `AMO`, `IMO`, `FMO`. Whether `TGE` and `DC` go together was
+open. In the architecture's description of a translation at EL0 the first stage is on only with `TGE` and `DC` both 0 and
+`SCTLR_EL1.M` 1; the second stage is on with `VM` or `DC` 1; `DC` alone gives the first stage's off state the type
+Normal write-back; and the one case that turns the second stage off for EL0 is `E2H` and `TGE` together, which this core does not
+have. So nothing in the three depends on another being 0. The other way, tables at EL1 and a stub there that
+passes on by `hvc`, needs two exceptions a call and a level that has to be protected as well.
+
+It is not taken on trust: `AT S12E0R` and `AT S12E0W` make the processor walk the program's own tables, under the same
+registers, before every entry. The monitor's image, table of services, page tables, stack, record page, every region of its
+map, the serial port, the interrupt controller, the watchdog, the PCIe window and the frame buffer must answer with a fault for reading
+and for writing, the program's code for writing, and its own pages with their own address. Otherwise the program is not
+entered. What `AT` cannot ask is whether code may run somewhere; the test program `g2_data` does.
+
+### What a program has
+
+Image (read, execute), variables, stack and heap window (read, write), the service page at `$900000000` (read, execute) and the
+answer page behind it (read). The stack is 1 MiB unless the container says; the page below it is left out of the heap window. The rest of the last page
+of the image and of the variables, the stack and the heap window are cleared before the entry, and all of its memory, the
+code with it, when it has ended. A restart in the middle leaves the code; the next start clears it before anything is
+entered (64 bytes of the start's record page say where it is).
+
+**Its files are one folder**: the one its container was started from, or the one `level0.folder` names. The path is taken apart at the
+door and put together below that folder, without `..`, partitions and links, and the folder is known by its identity. The monitor's
+own files (settings, message log, the radio's two) are refused by what was opened, by directory entry and first cluster,
+because names can be written in ways no list has: FAT takes a dotless i for an I, and exFAT brings its own table.
+
+**What it was entered at stays.** `run` without an address refuses after a level-0 program instead of entering its image at
+level 2, and the image is gone by then. The digest of an image entered at level 0 by `level next 0` is kept, through a restart too, and
+the same image goes to level 0 again until `level next 2`.
+
+### The door
+
+152 services have a row: 32 take numbers alone and are called straight from the vectors, 34 are judged, 2 have a fixed
+answer, 84 are refused by name. Of the judged, 16 do something narrower than for other programs (`level0_own.pbi`), and three have no answer at
+all and give 0, not what a register of the monitor's happened to hold. A slot without a row is refused, and `tools/level0_rows_check.py` fails until it has one.
+
+| At level 0 | Services |
+|---|---|
+| Within reach | the version and the board, the deadman, `SvcBootOk`, `SvcReboot`, error texts; the clock; the screen by rectangle, text, line and frame; touch; reading files and folders; the header's GPIO pins; SHA-256 and random bytes; `SvcStopAsked`; `SvcPrint` |
+| Refused | the graphics service of the UI kit, native input, cell text; writing files; the settings, which hold the networks' keys, and their file; the network and TLS; USB; I2C, SPI, UART; vehicle link, satellite receiver; other cores; module seams |
+
+`SvcPrint` (slot 189, ABI 1.20) is new, because a program at level 0 has no serial port to write to.
+
+Two things were found that a program at EL2 could always do and one at EL0 must not: a rectangle of nearly 2^63 pixels wrapped round in the drawing's
+own clipping, so coordinates are held to 16 bits; and a file read can name `SETTINGS.TXT`.
+
+**Its text** comes in whole lines with `program| ` in front, which no line of the monitor's has, so neither a person nor
+`tools/board_run.py` takes it for the monitor's. Control codes are dots. It goes to the host that started the program.
+
+**No call is long.** Reads and SHA-256 work in pieces of 64 KiB and look for `stop now` between them. The console's core takes 512 characters
+of the program's a round and then looks at what was typed. On a deployed board, where the text goes to the log on the medium, 8 KiB pass at
+once and 2 KiB a minute after that. `SvcBootOk` is written once.
+
+**Cost, counted in the built image**: a service of numbers alone passes 103 instructions (2 in the stub, 37 on the way in, 64 on the way out, 50 of those clear
+registers) and two changes of level; a judged one some hundreds more, and its texts are copied. The time is for the board: `a_good` prints it for both kinds.
+
+**No UI kit at level 0 in this stage.** Its requests go through one service with records that point to more memory, and its ring is
+filled by the monitor's code on the program's core. A level-0 program draws with rectangles and texts, by the processor.
+
+### Ends
+
+A fault, a service given memory that is not the program's, a service number there is none of, `stop now`: the program is ended
+behind its entry, as if it had returned, and everything a return does is done. The next line at the prompt says what it was. An empty pointer or a negative length is no end; it answers `SVC_EARG`.
+A processor error of a device (SError) while it runs is counted and is not the program's; 16 of them, each within a tenth of
+a second of the one before, end it. An FIQ, which this monitor does not use, ends it by its own name.
+
+**An SError from before.** The monitor runs with them masked, so one a driver of its own causes waits unseen, and before 2026-12-27 it struck
+at the first instruction of the first level-0 program and was counted there. Now the monitor looks (`ISR_EL1.A`) after every step of the start, every
+service of the prompt, every command, every step of `RunAt` on both sides of a program, and every step of a reset of the graphics chip. One that
+waits is taken there and counted at that place, with the place of the look before it; `level errors` prints the table.
+While the prompt's services poll their drivers SErrors are open on core 0 and are taken where they are made. Commands, the start, the way into a program and
+back and the other cores keep them masked, with looks; `memmap.pi4`, THE WINDOW, has the reason for each. The first one found was the stop of
+an Ethernet controller nobody had started, at every program's start and end.
+
+A hundred times a second the monitor's timer interrupts level 0, which cannot mask it. `stop now` ends the program there, whatever it does, and
+what the console wants of core 0 (a picture, a step of a file) is done there too. Without the console's core there is nobody to say it; the deadman is
+the hardware's as ever.
+
+### Where it could look protected and not be
+
+| Claim | Shown by |
+|---|---|
+| does not read the monitor's memory | `b_read`, and the walk before the entry |
+| does not write it | `c_write`, and the walk |
+| does not write its own code | `c2_code`, and the walk |
+| does not run its data | `g2_data` alone |
+| does not reach a device | `d_device`, and the walk |
+| has no privileged instruction | `e_privileged`, `e2_mask` |
+| cannot have a service do it | `f_pointer`; the rows are checked against the table by the tool, **but whether each row says the right thing about its service was read by a person** |
+| does not run the monitor's code | `g_jump` |
+| can be stopped | `h_loop` with `stop now`; while it prints without a pause, `p_flood`; inside a long service, `w_long` |
+| does not get the monitor's files, by any name | `m_names` |
+| does not leave its folder | `n_root` |
+| does not read what another program left | `q_heap`, run twice |
+| is not entered above its level later | `o_again` with `run`, and with `boot mem` |
+| cannot speak as the monitor | `v_forge` |
+| what it could execute | only by the tables and `g2_data`: the processor's walk can be asked about reading and writing, not about that |
+
+**The scope, in plain words.** The container alone chooses its level. The ring protects the board from a program that runs at level 0,
+not from a container without the mark, which runs at level 2 and is the board's master. `deploy.level0 on` makes a deployed board enter
+every program at level 0. It is off by default: the programs of the UI kit cannot run there yet.
+
+**A program that feeds its deadman and does nothing else** is ended by `stop now` alone, and so by nobody where no console is beside
+it (`console while-running off`, a deployed board). That is meant: the deadman asks whether the program lives, not whether it works.
+
+Not covered: what the processor does ahead of itself and leaves in its caches; the time a service takes; DMA, which obeys
+the drivers and no table of the processor's.

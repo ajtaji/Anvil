@@ -125,7 +125,9 @@ Procedure.i EthPayloadStopChecked()
   ; no cited GENETv5 "DMA idle" acknowledgement in this driver, so do not turn
   ; these clear bits into a stronger claim than they make.
   a64_barrier()
-  cmd  = PeekL(#GENET_BASE + #GENET_UMAC_CMD) & $FFFFFFFF
+  ; The MAC block is read only when it answers (genet.pi4, GenetStop); one that nobody has brought up has no enables.
+  cmd = 0
+  If GenetUmacAnswers() <> 0 : cmd = PeekL(#GENET_BASE + #GENET_UMAC_CMD) & $FFFFFFFF : EndIf
   tdma = PeekL(#GENET_BASE + #GENET_TDMA_CTRL) & $FFFFFFFF
   rdma = PeekL(#GENET_BASE + #GENET_RDMA_CTRL) & $FFFFFFFF
   a64_barrier()

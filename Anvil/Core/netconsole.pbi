@@ -1869,6 +1869,20 @@ Procedure NetConsoleOwnerBack()
   For i = 0 To 5 : gConPeerMac[i] = gConAsideMac[i] : Next
 EndProcedure
 
+; THE HOST THAT STARTED THE PROGRAM, while the console is anybody's: is there one, and some of the program's
+; text for it. One send and no second try: the text is on the serial line and the screen as well, and the console's core
+; has others to serve.
+Procedure.i NetConsoleStarter()
+  ProcedureReturn Bool(gConOn <> 0 And gConAside <> 0 And gConAsideOk <> 0)
+EndProcedure
+Procedure NetConsoleToStarter(*text, n.i)
+  Define fn.i
+  If NetConsoleStarter() = 0 : ProcedureReturn : EndIf
+  fn = netcon_BuildUdpTo(*text, n, gConAsideKind, gConAsideDst, gConAsideIp, gConAsidePort, @gConAsideMac[0])
+  If fn <= 0 : gConOutFail = gConOutFail + 1 : ProcedureReturn : EndIf
+  If HwLinkSend(gConAsideKind, @gConTx[0], fn, 100) <> 1 : gConOutFail = gConOutFail + 1 : EndIf
+EndProcedure
+
 ; The next byte the peer sent, or -1. The prompt reads it like a
 ; keystroke.
 Procedure.i NetConsoleGetc()

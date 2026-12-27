@@ -806,7 +806,9 @@ CompilerEndIf
 ;  #MON_LOWDMA_MBX - tools/a64/a64_anvil_check.py checks it). A buffer in
 ;  BSS is reachable only while BSS is below $40000000; this one always is.
 ;
-;  The rest of the area is reserved and unassigned. It is a monitor region
+;  Since 2026-12-27 the radio's firmware and its two small files are here too. They
+;  were in the low payload window, where a program could change what the radio is given
+;  at its next start. The rest of the area is reserved and unassigned. It is a monitor region
 ;  (#MON_REGION_LOWDMA), so `w`, `fill`, `copy` and every load refuse it.
 ; ----------------------------------------------------------------------
 CompilerIf #PMF_CHIP = 2712
@@ -814,6 +816,7 @@ CompilerElse
 #MON_LOWDMA_LO  = $0C000000
 #MON_LOWDMA_HI  = $0CFFFFFF
 #MON_LOWDMA_MBX = $0C000000
+#MON_LOWDMA_WIFI = $0C100000           ; to $0C230FFF: the radio's files (wifi.pi4 #WIFI_FW_ADDR, which must equal it)
 CompilerEndIf
 
 ; The header's words. LOGICAL width and height are what the picture is
@@ -1177,7 +1180,143 @@ Procedure MonPhaseSetWatch(*fn)
   *monphase_watch = *fn
 EndProcedure
 
+; AN ERROR OF A DEVICE THAT IS WAITING (SError). The monitor keeps them masked, so one that a driver causes stands there
+; unseen until a program at exception level 0 runs, which cannot mask it. So the monitor LOOKS, after each thing it
+; does: every step of the start, every service of the prompt, every command, every step of RunAt on both sides of a program.
+; ISR_EL1.A says that one waits; the DSB in front of it has everything this core has asked of a device answered first. One
+; that waits is taken there and then, so that the next look tells of a new one, and counted at the place: what was
+; done between the look before and this one. `level errors` prints the table.
+;
+; A place is a kind and a word: a text, a step of the start, a service of the prompt, the first eight letters of a command.
+; Core 0 has the table. Another core has one row of its own, because its errors are its own.
+#ERROR_TEXT    = 0
+#ERROR_STEP    = 1
+#ERROR_PROMPT  = 2
+#ERROR_COMMAND = 3
+#ERROR_ROWS    = 32
+Global gErrorLooks.i                   ; Main turns it on; what includes this file alone does not ask the processor
+; level0Waiting (level0.pi4) reads the first and writes the others. 1: take the one that waits, and mask them again. 2: they are open,
+; core 0 goes on where it was, and 64 in one window close it, so that a device that never stops does not stop the board.
+Global gErrorTaking.i, gErrorEsr.i, gErrorPc.i, gErrorTaken.i, gErrorWindow.i
+Global gErrorSeen.i, gErrorTold.i
+Global gErrorAsked.i, gErrorRows.i, gErrorLast.i, gErrorOver.i
+Global gErrorWasKind.i, gErrorWas.i    ; the look before
+Global Dim gErrorKind.i[#ERROR_ROWS]
+Global Dim gErrorWhere.i[#ERROR_ROWS]
+Global Dim gErrorSinceKind.i[#ERROR_ROWS]
+Global Dim gErrorSince.i[#ERROR_ROWS]
+Global Dim gErrorCount.i[#ERROR_ROWS]
+Global Dim gErrorRowEsr.i[#ERROR_ROWS]
+Global Dim gErrorRowPc.i[#ERROR_ROWS]        ; where core 0 was when it came, with them open; 0 when it had been waiting
+Global Dim gErrorCore.i[16]            ; for each core but 0: how many, the first place, the last place, the last syndrome
+Procedure.i ErrorWaits()
+  ASM
+    dsb sy
+    isb
+    .word 0xD538C100                 ; mrs x0, isr_el1
+    lsr x0, x0, #8
+    movz x9, #1
+    and x0, x0, x9
+  EndASM
+EndProcedure
+Procedure ErrorLetIn()
+  gErrorTaking = 1
+  ASM
+    dsb  sy
+    isb
+    msr  daifclr, #4
+    isb
+    nop
+    nop
+    msr  daifset, #4
+    isb
+  EndASM
+  gErrorTaking = 0
+EndProcedure
+Procedure.i errorCoreNow()
+  ASM
+    mrs x0, mpidr_el1
+    movz x9, #3
+    and x0, x0, x9
+  EndASM
+EndProcedure
+; THE WINDOW. While the prompt's services poll their drivers SErrors are open on core 0, so that a bad access
+; is reported where it is made, with the address core 0 was at. Everywhere else they stay masked and the looks find them:
+;   a command               the leases and the start of the other cores refuse a core whose masks are open (acceptance_lease.pi4)
+;   the way into a program and back   caches and tables are off in the middle of it, and what the handler wrote would be lost
+;   a program at the monitor's level  it is entered with all four masked, by contract, and has its own vectors
+;   the steps of the start  the vectors, the stack and the tables are put up there one after another
+;   the other cores         they serve with the same handler and one set of words here; core 3 looks once a round
+Procedure ErrorOpen()
+  If gErrorLooks = 0 Or gErrorTaking <> 0 : ProcedureReturn : EndIf
+  If errorCoreNow() <> 0 : ProcedureReturn : EndIf
+  gErrorWindow = 64
+  gErrorTaking = 2
+  ASM
+    dsb  sy
+    isb
+    msr  daifclr, #4
+    isb
+  EndASM
+EndProcedure
+Procedure ErrorShut()
+  If gErrorTaking <> 2 : ProcedureReturn : EndIf
+  If errorCoreNow() <> 0 : ProcedureReturn : EndIf
+  ASM
+    dsb  sy
+    isb
+    msr  daifset, #4
+    isb
+  EndASM
+  gErrorTaking = 0
+EndProcedure
+; One more at a place, on core 0.
+Procedure ErrorAt(kind.i, where.i, esr.i)
+  Define i.i
+  While i < gErrorRows
+    If gErrorKind[i] = kind And gErrorWhere[i] = where : Break : EndIf
+    i = i + 1
+  Wend
+  If i >= #ERROR_ROWS : gErrorOver = gErrorOver + 1 : ProcedureReturn : EndIf
+  If i = gErrorRows : gErrorRows = i + 1 : gErrorKind[i] = kind : gErrorWhere[i] = where : gErrorCount[i] = 0 : EndIf
+  gErrorCount[i] = gErrorCount[i] + 1
+  gErrorRowEsr[i] = esr : gErrorRowPc[i] = gErrorPc
+  gErrorSinceKind[i] = gErrorWasKind : gErrorSince[i] = gErrorWas
+  gErrorLast = i
+EndProcedure
+Procedure ErrorLook(kind.i, where.i)
+  Define core.i
+  If gErrorLooks = 0 : ProcedureReturn : EndIf
+  core = errorCoreNow()
+  If core = 0 : gErrorAsked = gErrorAsked + 1 : EndIf
+  If ErrorWaits() <> 0
+    gErrorEsr = 0
+    ErrorLetIn()
+    gErrorPc = 0                       ; that was this procedure's own
+    If core = 0 : gErrorSeen = gErrorTaken : EndIf
+    If core = 0
+      ErrorAt(kind, where, gErrorEsr)
+    Else
+      core = core * 4
+      If gErrorCore[core] = 0 : gErrorCore[core + 1] = where : EndIf
+      gErrorCore[core + 2] = where : gErrorCore[core + 3] = gErrorEsr
+      gErrorCore[core] = gErrorCore[core] + 1
+      core = 1
+    EndIf
+  EndIf
+  ; What came while they were open has been taken already.
+  If core = 0
+    While gErrorSeen < gErrorTaken
+      gErrorSeen = gErrorSeen + 1
+      ErrorAt(kind, where, gErrorEsr)
+    Wend
+  EndIf
+  If core = 0 : gErrorWasKind = kind : gErrorWas = where : EndIf
+EndProcedure
+
 Procedure MonPhaseMark(p.i)
+  ; What the step before this one left.
+  If gErrorLooks <> 0 : ErrorLook(#ERROR_STEP, PeekI(#MON_PHASE_LO + #MON_PHASE_OFF_NOW)) : EndIf
   PokeI(#MON_PHASE_LO + #MON_PHASE_OFF_NOW, p)
   monphase_flush = #MON_PHASE_LO
   MonPhaseFlush()

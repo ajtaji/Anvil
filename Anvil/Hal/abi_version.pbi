@@ -139,7 +139,7 @@
 ; Existing 200-entry shape and every prior signature remain unchanged.
 ; 1.15 - appended slots200..207: cooperative IPv4/IPv6 datagram sockets.
 ; Every previous slot and signature is unchanged.
-#SVC_ABI_MINOR   = 19
+#SVC_ABI_MINOR   = 20
 ; 1.16 - appended cell-text group208..215, NativeText dispatcher at208.
 ; Every previous slot/signature remains unchanged; unbound returns ENOSYS.
 ; 1.17 - 2026-11-26. THE HEAP WINDOW AT ENTRY. x1..x3 were promised zero;
@@ -156,5 +156,8 @@
 ; console has asked the running program to end (the command `stop`). The core group, where
 ; it belongs by its subject, has been full since 1.1; the parallel group has the next free
 ; slot, beside the caches. The slot existed as SvcUnimplemented; every other is unchanged.
+; 1.20 - 2026-12-27. reserved parallel slot 189: SvcPrint(*text), a text onto the monitor's
+; console: the serial port, the network console and the screen's own console. A program at exception
+; level 0 has no serial port to write to. The slot existed as SvcUnimplemented; every other is unchanged.
 #SVC_SLOT_COUNT  = 216         ; Native text group appended at 1.16.
                                ; The boot code sizes its check by it.

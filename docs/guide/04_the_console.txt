@@ -1482,6 +1482,7 @@ settings save  saveenv       write SETTINGS.TXT
 console while-running on|off for the next program, and saved
 pr  screenshot  shot  sr     the program's screen
 stop                         ask the program to end: the clean way
+stop now                     end a program at exception level 0, whatever it does
 reset                        end everything: the hard way
 @ENDFRAG
 
@@ -1494,6 +1495,7 @@ fonts, and `info`, `gpio`, `i2c` and `screen` a device, that are the program's n
 `put` and the checksums would keep the program's own network calls waiting for too long. The name of a program typed on
 its own is refused as well. `console` on its own prints the list.
 
+What the program prints through `SvcPrint` goes to the host that started it, whoever types here meanwhile.
 What a command prints goes to the host that typed it. It is not drawn on the
 program's screen and does not go to the serial line. The keyboard, the mouse and
 the touch panel are the program's too: this console is the network's.
@@ -1717,8 +1719,8 @@ names no program that is there, when the settings cannot be saved, and when
 there is an SD card in the slot beside the USB stick. With a card in, the board could start
 from the card while its settings are on a stick that somebody has pulled, and
 would come up as a board nobody has closed. `settings set`, `setenv`, `setexpr` and a
-program's settings service refuse the name `deploy`, so that no slip sets it. The one other setting,
-`deploy.deadman`, is set like any other, at the prompt.
+program's settings service refuse the name `deploy`, so that no slip sets it. The two others,
+`deploy.deadman` and `deploy.level0`, are set like any other, at the prompt, and not by a program.
 
 What is closed, from the moment the settings are read, before the network is
 started, while the program runs, after it, and while the board waits:
@@ -1771,7 +1773,8 @@ Anvil build 608: this board is deployed and its program has ended; it restarts.
 
 It waits 10 seconds before that, then 20, 40, 80 and 160, and then 5 minutes each time, so that
 a program that is broken does not spin. A program that ran for ten minutes
-begins the count again, and so does one that says it is up (service slot 7, `SvcBootOk`). For a program that
+begins the count again, and so does one that says it is up (service slot 7, `SvcBootOk`); from a program at exception
+level 0 that word counts from the tenth minute on, so that one which says it and restarts the board is still held back. For a program that
 hangs, the ten minutes are the time it had fed its deadman.
 `boot.delay`, `boot.fails` and `boot.maxfails` are for a board with a prompt and
 do nothing here.
@@ -1791,6 +1794,20 @@ setenv deploy.deadman 0  no deadman
 and `deploy on` and `deploy status` say so. A program built without the monitor's services has no slot 6
 and needs the 0; `deploy on` tells you when that is so. Try the program with `deadman 15` at the prompt first: what it
 does without feeding the deadman, loading a large file for instance, has to be shorter than that.
+
+WHOSE RIGHTS THE PROGRAM HAS. Its container says at which exception level it runs (chapter 5, "A program that is kept
+to its own memory"), and one without the mark has the whole board: its memory, its devices, the network's
+keys. Who can write to the medium decides that. With `deploy.level0 on` whatever `boot.file` names is entered at
+level 0, and one that cannot be is not entered.
+
+@FRAG
+deploy.level0 not set    as the container says. A program of the UI kit needs this:
+                         its graphics are no service of level 0 yet
+setenv deploy.level0 on  every program at exception level 0; then saveenv
+@ENDFRAG
+
+It is off unless you set it, because most programs written so far could not run with it. `deploy on` and
+`deploy status` say which it is.
 
 A program that stops at a processor exception is ended by the same deadman, or after a minute when there is none. One
 whose network core or drawing core has failed is restarted at once.
@@ -1901,13 +1918,21 @@ monitor's own code. That page starts cores 1 to 3 at level 2 and takes them back
 into their waiting loop, reads the few registers only level 3 can read, and hands a fault
 of its own down to be reported like any other.
 
+A program whose container is marked for level 0 is kept to its own memory (chapter 5, "A program
+that is kept to its own memory"). Every other runs at the monitor's level. `boot` says which it is. `level next 0`
+has the next container entered at level 0 without the mark; it is there until the compiler writes it. What was
+entered at level 0 once goes there again without the word; `level next 2` has the next one entered at the monitor's
+level all the same.
+
 `level` prints it for this moment, at the prompt and beside a running program:
-one line a core, one for the program, and what is above. A core that nobody needs
+one line a core, one for the program, and what is above. A line `errors` is there when devices have reported errors
+to the processor (SError). `level errors` says how often and where: found after this step, nothing yet after that one. `messages`
+has each place once. The
+monitor looks after every step of the start, of the prompt, of a command and of a program's start and end. A core that nobody needs
 stands at level 3 in the loop it was started in.
 
-@NOTE This is a border of duties and protects nothing yet: a program has every right the
-monitor has. `docs/design/rings_a64.md` has the stages that change that, and which is
-the first one to keep a program out of the monitor's memory.
+@NOTE Level 3 is a border of duties and protects nothing. The wall is between level 0 and level 2:
+`docs/design/rings_a64.md` has what stands in it and what does not yet.
 
 The step from level 3 to level 2 is the first thing a start does. The watchdog stands behind
 it. When the board stops there twice in a row, the third start stays at level 3 and says so in its text,

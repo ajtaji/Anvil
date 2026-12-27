@@ -391,7 +391,8 @@ XIncludeFile "Anvil/Hal/service_errors.pbi"
 ;    168   Crypto and entropy        16         8
 ;    184   Parallel execution         8         3   (new at 1.3; 4 at 1.18:
 ;                                                   slot 187 SvcCaches; 5 at
-;                                                   1.19: 188 SvcStopAsked)
+;                                                   1.19: 188 SvcStopAsked;
+;                                                   1.20: 189 SvcPrint)
 ;    192   (next group starts here)
 ;
 ;  THE VEHICLE-LINK GROUP KEPT CAN'S BASE AND CAN'S BLOCK SIZE. The
@@ -737,17 +738,23 @@ Procedure.i SvcKeyIsGuarded(*key)
   If SettingsKeySame(*key, "deploy") <> 0 Or SettingsKeySame(*key, "deploy.deadman") <> 0
     ProcedureReturn 1
   EndIf
+  ; What a program kept to its own memory gets, on a deployed board and of the files.
+  If SettingsKeySame(*key, "deploy.level0") <> 0 Or SettingsKeySame(*key, "level0.folder") <> 0
+    ProcedureReturn 1
+  EndIf
   ProcedureReturn 0
 EndProcedure
 
 ; THE SETTINGS TABLE AND THE BOOT MEDIUM MAY HAVE TWO OWNERS (SvcAway). Then the
 ; table's owner writes the entry and the text of the file, and the file itself is
 ; written here.
-#SVC_ASK_FAILS_ZERO = -1               ; not slots: what these two ask the owner for
+#SVC_ASK_FAILS_PUT  = -1               ; not slots: what these two ask the owner for
 #SVC_ASK_SETTINGS_TEXT = -2
-Procedure.i svcFailsZero()
-  If SvcAway() <> 0 : ProcedureReturn SvcAsk(#SVC_ASK_FAILS_ZERO, 0, 0, 0, 0) : EndIf
-  ProcedureReturn SettingsSet(SvcKeyFails(), "0")
+Global Dim svc_failsText.a[32]
+Procedure.i svcFailsPut(n.i)
+  If SvcAway() <> 0 : ProcedureReturn SvcAsk(#SVC_ASK_FAILS_PUT, n, 0, 0, 0) : EndIf
+  PmfPutDec(n, @svc_failsText[0])
+  ProcedureReturn SettingsSet(SvcKeyFails(), @svc_failsText[0])
 EndProcedure
 Procedure.i svcSettingsWrite()
   If SvcAway() <> 0 : ProcedureReturn SettingsSaveAsked(SvcAsk(#SVC_ASK_SETTINGS_TEXT, 0, 0, 0, 0)) : EndIf
@@ -772,7 +779,7 @@ Procedure.i SvcBootOk()
     gSvcDetail = 0
     ProcedureReturn #SVC_OK
   EndIf
-  If svcFailsZero() = 0
+  If svcFailsPut(0) = 0
     gSvcDetail = "the settings store would not accept the write"
     ProcedureReturn #SVC_EIO
   EndIf
@@ -998,6 +1005,25 @@ Procedure.i SvcStopAsked()
   SvcDoor("SvcStopAsked")
   ProcedureReturn gSvcStopAsked
 EndProcedure
+; A text for whoever sits at the console: 4096 bytes at most, and no line end is added. The one
+; place where this table prints, and it prints the program's words, not Anvil's.
+Procedure.i SvcPrint(*text)
+  Define i.i, c.i
+  If *text = 0
+    gSvcDetail = "the text pointer was zero"
+    ProcedureReturn #SVC_EARG
+  EndIf
+  SvcDoor("SvcPrint")
+  i = 0
+  While i < 4096
+    c = PeekA(*text + i)
+    If c = 0 : Break : EndIf
+    UartWrite(c) : i = i + 1
+  Wend
+  gSvcDetail = 0
+  ProcedureReturn #SVC_OK
+EndProcedure
+
 ; A program is about to be entered: nobody has asked it anything yet, and the board
 ; may have something of the last one's to forget as well.
 Procedure SvcEnterNothing()
@@ -3385,6 +3411,7 @@ Procedure BuildServiceTable()
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 2] = @SvcParallelStatus
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 3] = @SvcCaches
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 4] = @SvcStopAsked
+  gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_PAR + 5] = @SvcPrint
 
   ; --- file handles, base 192 (new at 1.4) ----------------------------
   gSvcTab[#SVC_HDR_WORDS + #SVC_BASE_FILEH + 0] = @SvcFileHOpen

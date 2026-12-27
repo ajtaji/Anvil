@@ -181,7 +181,7 @@ Procedure DeployedRun()
   deprec_Put(#DEPREC_WHY, #DEPWHY_RUNNING)
   deprec_longAt = Ticks() + TickHz() / 1000 * #DEPLOYED_LONG_MS
   gDead = DeployDeadman()              ; RunAt arms it immediately before the jump, once
-  entered = PmfBootFile(@gPmfName[0])
+  entered = PmfRunFile(@gPmfName[0])   ; and its folder is known, for one that is kept to it
   If entered = 0
     deployed_End("this board is deployed and its program could not be started; it restarts.", 0)
   EndIf

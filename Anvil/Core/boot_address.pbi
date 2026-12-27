@@ -39,6 +39,11 @@ Procedure.i BootDefaultAddr()
     EndIf
     If gHaveEntry <> 0
       a = gEntry
+    ElseIf gEntryLevel0 <> 0
+      PrintN("!! the last program was one for exception level 0 and is not kept once it has ended. Give the")
+      PrintN("   address. Nothing was booted.")
+      gBootAddrOk = 0
+      ProcedureReturn 0
     Else
       ; THE BOARD'S STAGING ADDRESS, NOT #PAY0_LO - 2026-09-08. It is the
       ; same address on this board today; what changed is that it FOLLOWS

@@ -1924,6 +1924,17 @@ Procedure.i SettingsDeadmanBad(*key, *value)
   If SettingsKeySame(*key, SettingsDeadmanKey()) = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn Bool(SettingsDeadmanOf(*value) < 0)
 EndProcedure
+; DOES A DEPLOYED BOARD HOLD ITS PROGRAM AT EXCEPTION LEVEL 0, whatever the container says? No line, or off: no. Any other
+; value is somebody who tried to say yes.
+Procedure.i SettingsLevel0Key()
+  ProcedureReturn "deploy.level0"
+EndProcedure
+Procedure.i SettingsLevel0On()
+  Define *v
+  *v = SettingsGet(SettingsLevel0Key())
+  If *v = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(SettingsKeySame(*v, "off") = 0)
+EndProcedure
 Procedure.i SettingsDeadmanText()
   ProcedureReturn "!! deploy.deadman takes whole seconds from 5 to 15, which is all the chip's watchdog can count, or 0 for no deadman. Nothing was changed."
 EndProcedure

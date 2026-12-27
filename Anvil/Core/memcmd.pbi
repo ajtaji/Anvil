@@ -31,6 +31,10 @@ Procedure CmdGo()
     ; the low payload window and moves with the monitor's size.
     If gHaveEntry <> 0
       a = gEntry
+    ElseIf gEntryLevel0 <> 0
+      PrintN("!! the last program was one for exception level 0. It is not kept once it has ended, and `run` would")
+      PrintN("   enter what is there at the monitor's own level. boot it again, or give run an address.")
+      ProcedureReturn
     Else
       a = HwStageAddr()
     EndIf

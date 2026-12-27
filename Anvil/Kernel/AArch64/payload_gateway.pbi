@@ -12,5 +12,6 @@ Procedure.i HwPayloadRun(entry.i, argument.i, stack.i, stackBytes.i)
   ; RunAt can refuse before reaching its ordinary cleanup. Never let a table
   ; pointer survive that refusal and become the next plain run's argument.
   gGoX0 = 0
+  gGoLevel0 = 0
   ProcedureReturn gPayloadDidEnter
 EndProcedure

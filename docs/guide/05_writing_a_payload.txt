@@ -158,8 +158,87 @@ Two kinds of program do notice. One that names a register of level 3 (`sctlr_el3
 stops there with an exception. And one that brings Anvil's own `core_accept.pi4` with it, to
 start the other cores by itself, has to be built again; `SvcParallelRun` does not.
 
-@NOTE A program built with `EnableUnprivilegedMode` is for level 0. This monitor
-cannot start one there yet: it would run it at level 2 like any other.
+@SECTION A program that is kept to its own memory
+
+On the Raspberry Pi 4 a program can run at exception level 0. It reaches its image,
+its variables, its stack, its heap window and Anvil's services. Everything else is not there for it:
+the monitor, the devices, the rest of the memory. When it goes where it may not, the monitor
+ends it and is back at its prompt, and the board goes on.
+
+@FRAG
+EnableUnprivilegedMode
+#MEMORY_HEAP_HANDED = 1          ; only if it uses the heap; or #MEMORY_HEAP_BYTES
+LoadAddress  $00A00000           ; these three are multiples of $1000
+BssAddress   $00B00000
+StackAddress $00D00000           ; 1 MiB below it is its stack
+@ENDFRAG
+
+Compile it with `--entry-returns --wants-services` like any other. Two lines say it at the
+start: "Starting the payload at 00A00000 at exception level 0."
+
+@TRAP The compiler does not mark the container yet, so the loader cannot know. Until it does, type
+`level next 0` before `boot`: the next container is entered at level 0. Without it such a program
+runs at level 2 with every right, and nothing tells the program. The board keeps the digest of what it has entered at
+level 0: the same program is entered there again without the word, also after a restart, until `level next 2` says
+otherwise for one start. A deployed board goes by the container, or by `deploy.level0` (chapter 4).
+
+@TRAP THE CONTAINER CHOOSES ITS LEVEL. This protects the board from a program that runs at level 0. It does not
+protect it from a container somebody hands you without the mark: that one runs at level 2 and can do
+anything. A deployed board can be told to run nothing above level 0: `deploy.level0 on`.
+
+What is different for you:
+
+@FRAG
+print         SvcPrint(text), slot 189 (ABI 1.20). There is no serial port to write to.
+              It goes to the serial line, the screen and the host that started you.
+              A line is shown when it is whole, as "program| your line"; 240 bytes are
+              a line in any case, and what is left is shown when the program ends
+files         one folder, to read. See below
+memory        its heap window and its stack begin as zeros, and all of its memory
+              is cleared when it has ended: a container you sent into that
+              memory is gone as well, and has to be sent again
+pins          one it changes is what it was when the program has ended
+services      called as ever, through the table in x0. A part of them answers -106,
+              and SvcErrDetail names the service: the UI kit's graphics, writing files,
+              settings, network, USB, I2C, SPI, UART, other cores
+SvcCapGet     says 0 for what level 0 does not get
+caches        on from the first instruction
+pointers      to your own memory. A service given any other ends the program
+0, or a       negative length: -102, as ever
+interrupts    not masked, and yours to ignore: the monitor's timer comes and goes
+.f and .d     work
+delay_ms      works: the counters are open
+@ENDFRAG
+
+ITS FILES. A program that was started from a file sees the folder that file is in, and what is below it.
+One that came over the network into memory sees the folder the setting `level0.folder` names (`setenv
+level0.folder MYAPP`), and without that setting no files at all. Every path begins there, with a `/` in front
+or without. A path with `..`, or with a partition in front (`2:`), answers -106. `SvcDirOpen` lists that folder and not the
+medium's root. On a Linux volume no symbolic link is followed. A program in the medium's root sees
+the whole of that partition but for four files, which nothing opens for it whatever name it uses: the settings, the
+message log, and the radio's two. So give a program a folder of its own.
+
+THREE SERVICES are slower to believe it:
+
+@FRAG
+SvcBootOk     takes effect when the program has run for a minute, on a deployed
+              board ten. Said earlier it is kept, answers 0, and counts then
+SvcReboot     before ten minutes have passed it takes that back: the start
+              counts as one that failed
+SvcStorageUp  with no medium there, one real try in half a minute; 0 in between
+@ENDFRAG
+
+A library that drives a device itself (`uart.pi4`, `gpio.pi4`, `mmu.pi4`) does not work there. The compiler
+refuses privileged instructions; an access to a device's address compiles and ends the program.
+
+`stop` asks such a program to end like any other. `stop now` ends it, even in a loop that asks for
+nothing, and in the middle of a long read or SHA-256.
+
+@NOTE `stop now` is typed at the console beside the program. Where there is none, with `console while-running
+off` and on every deployed board, a program that loops for ever is ended by the deadman and by nothing else. The deadman asks for
+`SvcPet` and not for sense: a loop that feeds it goes on until somebody switches the board off.
+
+`docs/design/rings_a64.md`, section 9, has the whole list of services and what each claim was tested with.
 
 @SECTION Turn the caches on, if you build no tables yourself
 
@@ -327,7 +406,8 @@ base  group                  reserved   state today
  156  GNSS                      12      7, all ENOCAP today
  168  Crypto and entropy        16      ONE live: SvcSha256
  184  Parallel execution         8      5 live - three new at 1.3, the
-                                        caches at 1.18, stop at 1.19
+                                        caches at 1.18, stop at 1.19,
+                                        print at 1.20
 @ENDFRAG
 
 @NOTE The net group being empty is deliberate and documented as such in

@@ -23,7 +23,7 @@
 ;     answer, this says `screen off` rather than guessing a base clock -
 ;     sdio.pi4 refuses to guess and so does this.
 ;
-;  2. THE BLOBS ARE READ ONCE. gWifiLoaded and gWifiUp gate the two
+;  2. THE BLOBS ARE READ ONCE and checked before every use. gWifiLoaded and gWifiUp gate the two
 ;     expensive stages so a second `wifi scan` does not re-upload 600 KB
 ;     of firmware into a radio that is already running.
 ;
@@ -32,27 +32,33 @@
 ;  same numbers and they are meant to stay the same numbers.
 ; ======================================================================
 
-; Where each file is read to. The low payload window (0x00400000 up) is
-; free at boot - the monitor is at 0x00200000 and its data at
-; 0x0D000000 - so these do not collide with anything the monitor holds.
-#WIFI_FW_ADDR   = $01000000
+; Where each file is read to. ON THE BCM2711 A REGION OF THE MONITOR'S, the
+; low DMA area (Board/memmap.pi4 #MON_LOWDMA_WIFI). Until 2026-12-27 they were
+; in the low payload window, and kept there: a program loaded over them, or one
+; that meant it, chose what the radio was given at its next restart.
+; The BCM2712 has its Vulkan heap at that address, so there they are where
+; they were, and what keeps them right is the CRC of every byte before every upload.
+CompilerIf #PMF_CHIP = 2712
+#WIFI_FILES = $01000000
+CompilerElse
+#WIFI_FILES = $0C100000
+CompilerEndIf
+#WIFI_FW_ADDR   = #WIFI_FILES
 #WIFI_FW_LEN    = 609309
-#WIFI_FW_WINDOW = 4096
-#WIFI_FW_CRC_HEAD = $A61DFDB1
-#WIFI_FW_CRC_TAIL = $9E75B809
+#WIFI_FW_CRC    = $B8B12CED
 
-#WIFI_NV_ADDR = $01200000
+#WIFI_NV_ADDR = #WIFI_FILES + $100000
 #WIFI_NV_LEN  = 2074
 #WIFI_NV_CRC  = $2BDBDDF6
 
-#WIFI_CLM_ADDR = $01300000
+#WIFI_CLM_ADDR = #WIFI_FILES + $130000
 #WIFI_CLM_LEN  = 2676
 #WIFI_CLM_CRC  = $346D4B26
 
 ; Work buffers for the uploads. pi4WifiKey.pi4's, unchanged.
-#WIFI_NV_WORK     = $01210000
+#WIFI_NV_WORK     = #WIFI_FILES + $110000
 #WIFI_NV_WORK_MAX = 4096
-#WIFI_SCRATCH     = $01220000
+#WIFI_SCRATCH     = #WIFI_FILES + $120000
 #WIFI_SCRATCH_LEN = 2048
 
 ; Mailbox clock id 1 is EMMC. NOT 12, which is EMMC2's. Eight tries with
@@ -182,29 +188,36 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  WifiLoadBlobs - the three firmware files, read once and checked.
 ;
-;  The firmware is 609 KB and CRCing all of it a byte at a time with the
-;  MMU off is 5.8 s that buys nothing - Cyw43UploadFirmware reads every
-;  byte back out of the radio and compares it anyway. So the head and
-;  tail 4 KB are checked here (a missing, wrong or short file) and the
-;  middle is left to the upload's own read-back. The two small blobs are
-;  checked whole; they are 45 ms.
+;  Every byte is checked, and AGAIN BEFORE EVERY UPLOAD: the upload's read-back
+;  proves that the radio got what is in memory, and not that what is in memory is
+;  the file. Files that are no longer right are read again. With the MMU off, which
+;  is no start of today's, the CRC takes 5.8 s; with it on, a small part of a second.
 ; ----------------------------------------------------------------------
+Procedure.i wifi_BlobsRight()
+  If Crc32(#WIFI_FW_ADDR, #WIFI_FW_LEN) <> #WIFI_FW_CRC : ProcedureReturn 0 : EndIf
+  If Crc32(#WIFI_NV_ADDR, #WIFI_NV_LEN) <> #WIFI_NV_CRC : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(Crc32(#WIFI_CLM_ADDR, #WIFI_CLM_LEN) = #WIFI_CLM_CRC)
+EndProcedure
+
 Procedure.i WifiLoadBlobs()
   If gWifiLoaded <> 0
-    ProcedureReturn 1
+    If wifi_BlobsRight() <> 0 : ProcedureReturn 1 : EndIf
+    gWifiLoaded = 0
+    PrintN("!! the radio's files in memory are no longer what was read from the medium: a program has")
+    PrintN("   written over them. They are read again.")
+  EndIf
+  If UartOnConsoleCore() <> 0
+    ; The medium is the program's core's, and this is not it.
+    PrintN("!! the radio's files cannot be read while a program runs. Wi-Fi starts at the prompt.")
+    ProcedureReturn 0
   EndIf
 
   If wifi_LoadBlob("BRCMFW.BIN", #WIFI_FW_ADDR, #WIFI_FW_LEN) = 0
     ProcedureReturn 0
   EndIf
-  If Crc32(#WIFI_FW_ADDR, #WIFI_FW_WINDOW) <> #WIFI_FW_CRC_HEAD
-    PrintN("!! BRCMFW.BIN is on the stick but its first bytes are wrong - the")
+  If Crc32(#WIFI_FW_ADDR, #WIFI_FW_LEN) <> #WIFI_FW_CRC
+    PrintN("!! BRCMFW.BIN is on the stick but its contents are wrong - the")
     PrintN("   wrong file, or corrupt. Nothing was brought up.")
-    ProcedureReturn 0
-  EndIf
-  If Crc32(#WIFI_FW_ADDR + #WIFI_FW_LEN - #WIFI_FW_WINDOW, #WIFI_FW_WINDOW) <> #WIFI_FW_CRC_TAIL
-    PrintN("!! BRCMFW.BIN is on the stick but its last bytes are wrong - it is")
-    PrintN("   truncated or corrupt. Nothing was brought up.")
     ProcedureReturn 0
   EndIf
 

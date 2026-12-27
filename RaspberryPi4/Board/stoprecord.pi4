@@ -201,8 +201,12 @@ Procedure.i MonGuardEnter(what.i)
 EndProcedure
 
 ; Which of the prompt's services this is, for the record.
+Global stoprec_service.i
 Procedure MonMark(service.i)
   If UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
+  ; And whether the one before it left a device's error behind (memmap.pi4).
+  If gErrorLooks <> 0 : ErrorLook(#ERROR_PROMPT, stoprec_service) : EndIf
+  stoprec_service = service
   If stoprec_ready <> 0
     PokeI(#STOPREC_LIVE + 56, service)
     MonTrailFlushAt(#STOPREC_LIVE)
@@ -345,7 +349,20 @@ EndProcedure
 ; than the slot when it begins, 0 when it is over. None of them may take seconds,
 ; so each has the watchdog; a save of the log that is cut off by it leaves the old
 ; file in place, as a power cut does.
+CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+Declare ErrorTell()
+CompilerEndIf
 Procedure MonGuardPrompt(round.i)
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  If UartOnConsoleCore() = 0
+    If round = 0
+      ErrorShut()
+    Else
+      If gErrorTold < gErrorRows : ErrorTell() : EndIf
+      ErrorOpen()                      ; until the round is over (memmap.pi4, THE WINDOW)
+    EndIf
+  EndIf
+  CompilerEndIf
   MonMark(0)
   If round = 0
     MonGuardLeave(stoprec_round)

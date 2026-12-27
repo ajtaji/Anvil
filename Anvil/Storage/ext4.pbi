@@ -127,6 +127,7 @@ Global Dim ext_small.a[256]
 Global Dim ext_dirName.a[256]
 Global Dim ext_path.a[#EXT_PATH_BYTES]
 Global Dim ext_link.a[#EXT_PATH_BYTES]
+Global ext_linksClosed.i              ; 1: a symbolic link is not followed (a program that has one folder)
 Global Dim ext_logKey.i[#EXT_LOG_SLOTS]   ; block + 1
 Global Dim ext_logAt.i[#EXT_LOG_SLOTS]    ; where in the volume its newer copy is, times two, plus 1 when its first word was masked
 Global Dim ext_revKey.i[#EXT_REVOKES]     ; block + 1
@@ -1042,6 +1043,7 @@ Procedure.i ext_Walk(*path, follow.i)
       last = last + 1
     Wend
     If (PeekI(*n + #EXT_NODE_MODE) & $F000) = $A000 And (follow <> 0 Or ext_path[last] <> 0)
+      If ext_linksClosed <> 0 : ProcedureReturn ext_Fail(#EXT_E_LINKS) : EndIf
       links = links + 1
       size = PeekI(*n + #EXT_NODE_SIZE)
       i = 0

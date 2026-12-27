@@ -188,6 +188,22 @@ Procedure deploy_SayDeadman()
   PrintN("the board starts again. The UI kit does it in every frame. deploy.deadman is that number.")
 EndProcedure
 
+; WHETHER ITS PROGRAM IS KEPT TO ITS OWN MEMORY. The container alone says at which level a program runs, so a container
+; somebody has put on the medium without the mark has the whole board. deploy.level0 on ends that: whatever boot.file
+; names is entered at level 0, or not at all. It is off without a line, because most programs, every one of the UI
+; kit's among them, need services level 0 does not have, and a board that goes out would not start them.
+Procedure deploy_SayLevel0()
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  If SettingsLevel0On() <> 0
+    PrintN("deploy.level0 is on: the program is entered at exception level 0 whatever its container says. It")
+    PrintN("reaches its own memory and the services a level-0 program has, and nothing else.")
+    ProcedureReturn
+  EndIf
+  PrintN("deploy.level0 is not on: a program whose container is not marked for exception level 0 runs with the")
+  PrintN("monitor's own rights. setenv deploy.level0 on, then saveenv, holds every program at level 0.")
+  CompilerEndIf
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  THE COMMAND
 ; ----------------------------------------------------------------------
@@ -253,6 +269,7 @@ Procedure deploy_SayWhat()
   PrintN("  the prompt on the screen, its keyboard and its touch keys")
   PrintN("The program keeps its own network, its files, its screen, its touch, keyboard and mouse.")
   deploy_SayDeadman()
+  deploy_SayLevel0()
   If DeployDeadman() <> 0 And (gPmfFlags & #PMF_FLAG_WANTS_SERVICES) = 0
     PrintN("!! this program does not ask for the monitor's services, so it has no slot 6 to feed the")
     PrintN("   deadman with, and would be restarted again and again. setenv deploy.deadman 0 goes without.")
@@ -332,6 +349,7 @@ Procedure deploy_Status()
     PrintN("  deploy off takes it back until then.")
   EndIf
   deploy_SayDeadman()
+  deploy_SayLevel0()
   PrintN("  deploy on says what closes. console while-running is something else: it closes the")
   PrintN("  console of a board in development while a program runs, and every host still hears BUSY.")
 EndProcedure

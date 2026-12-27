@@ -579,6 +579,10 @@ CompilerEndIf
 XIncludeFile "Anvil/Hal/neon_service_api.pbi"
 XIncludeFile "Anvil/Hal/graphics_service.pbi"
 
+CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+Declare Level0Run()
+Declare.i Level0Say()
+CompilerEndIf
 Procedure RunAt(a.i)
   Define wasCached.i
   Define wasEth.i
@@ -634,6 +638,7 @@ Procedure RunAt(a.i)
   ; w commands - and refusing it would make the monitor less useful than
   ; the loader it replaces. The one address it will not jump to is its
   ; own.
+  ErrorLook(#ERROR_TEXT, "run 1: loading it, up to sending the other cores home")
   If HitsMonitor(a, a) <> 0
     Print("!! ")
     PutAddr(a)
@@ -675,8 +680,16 @@ Procedure RunAt(a.i)
   ; bought nothing a full sentence does not buy, so they are sentences.
   Print("Starting the payload at ")
   PutAddr(a)
+  If gGoLevel0 <> 0
+    PrintN(" at exception level 0. It reaches its own")
+    PrintN("memory and Anvil's services, and nothing else of this board.")
+  Else
   PrintN(". Control leaves the monitor now, and")
   PrintN("anything printed below this line came from the payload, not from Anvil.")
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  PrintN("It runs at the monitor's own exception level and can reach everything.")
+  CompilerEndIf
+  EndIf
 
   ; A command launched over Ethernet must receive the entering notice before
   ; the controller carrying it is stopped. The aux tap flushes on newlines,
@@ -695,6 +708,7 @@ Procedure RunAt(a.i)
   ; cancellation is about contacts and modifiers, and text belongs to
   ; whoever typed it.
   TouchKeyboardPayloadSuspend()
+  ErrorLook(#ERROR_TEXT, "run 2: the last lines to the console and the keyboard put away")
 
   ; STOP THE ETHERNET BEFORE THE MACHINE CHANGES HANDS. The receive DMA
   ; engine is a bus master writing into #ETH_RX_BASE on its own schedule.
@@ -702,6 +716,7 @@ Procedure RunAt(a.i)
   ; hardware even if its software flags disagree, and fails closed if the
   ; bus master cannot be proved stopped. There is no safe jump in that state.
   wasEth = EthPayloadQuiesce()
+  ErrorLook(#ERROR_TEXT, "run 3: Ethernet stopped")
   If wasEth < 0
     gGoX0 = 0
     NetConsoleFlush()
@@ -718,6 +733,7 @@ Procedure RunAt(a.i)
   vkState = 0
   CompilerIf #ANVIL_VULKAN_CONSOLE = 1
   vkState = VulkanConsolePayloadSuspend()
+  ErrorLook(#ERROR_TEXT, "run 4: the Vulkan console put away, with a reset of the graphics chip")
   If vkState < 0
     resumeEth = EthPayloadResume(wasEth)
     TouchKeyboardPayloadResume()
@@ -729,6 +745,7 @@ Procedure RunAt(a.i)
   CompilerEndIf
   CompilerIf #ANVIL_V3D_CONSOLE = 1
   v3dState = V3dConPayloadSuspend()
+  ErrorLook(#ERROR_TEXT, "run 5: the V3D console put away")
   If v3dState < 0
     CompilerIf #ANVIL_VULKAN_CONSOLE = 1
     ; Vulkan was retired before the native owner reported its failed release.
@@ -796,6 +813,7 @@ Procedure RunAt(a.i)
   ; order (MmuDisableCachedFlushed: clear C|M, then set/way clean). This is
   ; done INSIDE the deadman window armed just above, so a hang in the flush
   ; or the re-enable is caught by the watchdog rather than wedging the board.
+  ErrorLook(#ERROR_TEXT, "run 6: the guard and the deadman")
   wasCached = gCacheOn
   If wasCached <> 0
     CacheDisable()
@@ -807,13 +825,20 @@ Procedure RunAt(a.i)
   ; taken or any device is touched, so a return path that wedges below still
   ; leaves a record saying the payload came back. `last run` reads it, and a
   ; host whose return line was lost asks it. See RaspberryPi4/Board/runrecord.pi4.
+  ErrorLook(#ERROR_TEXT, "run 7: caches off")
   RunRecordEnter(a, dead)
   CompilerIf #ANVIL_PAYLOAD_NET = 1
   PayNetPayloadEntered()
   CompilerEndIf
+  ErrorLook(#ERROR_TEXT, "run 8: the run record and the network's note")
   gWifiPayloadT0 = millis() : WifiRec(#WR_PAYLOAD_IN, a & $FFFFFFFF, 0)     ; the flight recorder: the radio is served from here only when the payload asks
 
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  If gGoLevel0 <> 0 : Level0Run() : Else : CallAddr() : EndIf
+  CompilerElse
   CallAddr()
+  CompilerEndIf
+  ErrorLook(#ERROR_TEXT, "return 1: the program itself, and a level-0 program's end")
   ; A payload may have asked for the caches (service slot 187). From here on the path is the one it always
   ; was: caches off, and at its end the monitor's tables built afresh.
   ; A service the monitor started for that payload stops before its caches go. One that does not is
@@ -836,6 +861,7 @@ Procedure RunAt(a.i)
   CacheDisable()
   RunRecordReturn(gGoRc)
   MonGuardPayloadEnd()
+  ErrorLook(#ERROR_TEXT, "return 2: caches off again and the record")
 
   ; ------------------------------------------------------------------
   ;  THE PICTURE, BEFORE ANYTHING ELSE HAPPENS.
@@ -907,6 +933,7 @@ Procedure RunAt(a.i)
   ; or a prompt would pretend RAM and the interface were safe while an
   ; untrusted bus master may still be live. Drain the only reliable local
   ; diagnostic and take the existing PM-watchdog route back to firmware.
+  ErrorLook(#ERROR_TEXT, "return 3: the picture, the input and the graphics service")
   If EthPayloadReclaim() = 0
     PrintN("!! the payload returned, but the GENET stop command or an enable-field")
     PrintN("   readback failed, so a stopped controller was not established.")
@@ -926,6 +953,7 @@ Procedure RunAt(a.i)
   ; did not request will either ignore it (harmless) or treat it as its
   ; own argument (not harmless), and which of the two happens is decided
   ; by code this monitor has never seen.
+  ErrorLook(#ERROR_TEXT, "return 4: Ethernet stopped again")
   gGoX0 = 0
 
   ; The payload has returned. Bring the monitor's own caches back exactly
@@ -971,6 +999,7 @@ Procedure RunAt(a.i)
   ;
   ;  If reset cannot establish quiescence, suspend screen memory access.
   ;  Switching to CPU drawing cannot stop outstanding DMA writes.
+  ErrorLook(#ERROR_TEXT, "return 5: caches on, the other cores home")
   If gDma = 1
     If DmaChannelReset() = 0
       gDma = 0
@@ -987,6 +1016,7 @@ Procedure RunAt(a.i)
   ; known idle. Only now may the monitor rebuild the V3D console it suspended
   ; before entry. If recovery fails, its helper binds the safe DMA tier (or no
   ; screen renderer when DMA itself is unavailable) before this code prints.
+  ErrorLook(#ERROR_TEXT, "return 6: the DMA channel reset")
   CompilerIf #ANVIL_V3D_CONSOLE = 1
   If V3dConPayloadResume(v3dState) = 0 And v3dState = 2
     PrintN("!! the payload returned, but the resident V3D console did not recover.")
@@ -998,6 +1028,7 @@ Procedure RunAt(a.i)
   ; has restored its engine state. Its screen callback and all Vulkan objects
   ; were retired before the jump, so no stale queue, page table or target can
   ; survive a returning payload.
+  ErrorLook(#ERROR_TEXT, "return 7: the V3D console back")
   CompilerIf #ANVIL_VULKAN_CONSOLE = 1
   If VulkanConsolePayloadResume(vkState) = 0 And vkState <> 0
     PrintN("!! the payload returned, but the resident Vulkan console could not be restored.")
@@ -1011,6 +1042,7 @@ Procedure RunAt(a.i)
   ; the surface every key rectangle was derived from was in the payload's
   ; hands, so the layout is invalidated and re-derived rather than
   ; trusted. Nothing is shown; the operator asks for it again.
+  ErrorLook(#ERROR_TEXT, "return 8: the Vulkan console back")
   TouchKeyboardPayloadResume()
 
   ; A returning payload may have overwritten the banner band even when the
@@ -1053,6 +1085,7 @@ Procedure RunAt(a.i)
   ; arbitrary code. eth_HwUp deliberately keeps the wired software row: its
   ; primary address and provenance, link-local/served alias, DHCP machines
   ; and UDP listeners have lifetimes independent of a MAC reset.
+  ErrorLook(#ERROR_TEXT, "return 9: the screen painted again")
   resumeEth = EthPayloadResume(wasEth)
   If resumeEth < 0
     PrintN("!! the payload returned, but the wired-controller restart then failed")
@@ -1080,6 +1113,7 @@ Procedure RunAt(a.i)
   ; and not part of the payload's result. It goes to the message log (see
   ; THE MESSAGE CONTEXT in RaspberryPi4/Lib/uart.pi4), so the lines below
   ; are the next thing the host reads after the jump.
+  ErrorLook(#ERROR_TEXT, "return 10: Ethernet back")
   UartMessageBegin()
   NetDhcpTick()
 
@@ -1107,6 +1141,7 @@ Procedure RunAt(a.i)
   NetConsoleRearm()
   UartMessageEnd()
 
+  ErrorLook(#ERROR_TEXT, "return 11: the network and the radio asked, the console listening again")
   If dead > 0
     SafetyWatchdogStop()
     MonGuardAgain()                    ; the command that started it has its own again
@@ -1126,6 +1161,14 @@ Procedure RunAt(a.i)
   ; ones that were dropped. The resident 1.x build printed eight and the
   ; top half of a proof value was invisible until the payload printed it
   ; itself.
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  If gGoLevel0 <> 0
+    If Level0Say() = 0
+      NetConsoleFlush()
+      ProcedureReturn 1
+    EndIf
+  EndIf
+  CompilerEndIf
   Print("The payload returned to the monitor. Its x0 register held ")
   PutHex16(gGoRc)
   PrintN(",")

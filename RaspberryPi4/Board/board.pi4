@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 612        ; pmf:build
+#ANVIL_BUILD = 613        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261227   ; pmf:builddate
-#ANVIL_BUILD_TIME = 090327     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 110915     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1863,6 +1863,7 @@ CompilerEndIf
 ; CAN THIS BOARD CLOSE EVERY WAY IN (Anvil/Core/deploy_cmd.pbi)? The Raspberry Pi 4 can. The Pi 5
 ; shares the code of every door and still refuses: see HwDeploySayOpen, below the includes.
 CompilerIf #PMF_CHIP = 2711
+  #ANVIL_LEVEL0 = 1                    ; programs at exception level 0 (Board/level0.pi4)
   #ANVIL_DEPLOY = 1
 CompilerElse
   #ANVIL_DEPLOY = 0
@@ -2494,8 +2495,13 @@ XIncludeFile "RaspberryPi4/Lib/interrupts.pi4"
 ; runs during boot.  `el3test` below is the sole production entry point.
 XIncludeFile "Anvil/Kernel/Scheduler/timer_el3.pbi"
 XIncludeFile "RaspberryPi4/Board/el3_acceptance.pi4"
-XIncludeFile "RaspberryPi4/Board/level_cmd.pi4"
 XIncludeFile "RaspberryPi4/Board/exception_support.pi4"
+CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+XIncludeFile "Anvil/Kernel/AArch64/level0_door.pbi"
+XIncludeFile "Anvil/Kernel/AArch64/level0_own.pbi"
+XIncludeFile "RaspberryPi4/Board/level0.pi4"
+CompilerEndIf
+XIncludeFile "RaspberryPi4/Board/level_cmd.pi4"
 
 CompilerIf #PMF_CHIP = 2712
   ; ----------------------------------------------------------------------
@@ -2677,6 +2683,15 @@ XIncludeFile "RaspberryPi4/Board/deployed_run.pi4"
 CompilerEndIf
 
 Global hwCommandGuard.i
+Procedure.i errorCommand()
+ Define i.i, c.i, v.i
+ For i = 0 To 7
+  c = gLine[i] & 255
+  If c < 33 Or c > 126 : Break : EndIf
+  v = v | (c << (i * 8))
+ Next
+ ProcedureReturn v
+EndProcedure
 Procedure.i HwCommandLoopHook(phase.i)
  Define guard.i
  Select phase
@@ -2694,8 +2709,10 @@ Procedure.i HwCommandLoopHook(phase.i)
   Case #ACMD_AFTER_INPUT
    NetConsoleCommandBegin()
    StopRecordCommand(@gLine[0])
+   ErrorLook(#ERROR_TEXT, "the prompt, waiting for a line")
    hwCommandGuard=MonGuardEnter(#GUARD_COMMAND)
   Case #ACMD_AFTER_COMMAND
+   ErrorLook(#ERROR_COMMAND, errorCommand())
    MonGuardLeave(hwCommandGuard)
  EndSelect
  ProcedureReturn 1
@@ -3219,11 +3236,21 @@ Procedure.i HwCommandDispatch(c.i)
       PrintN("                       its calls. A file the program has open is not changed")
       PrintN("  stop                 ask the program that runs to end: the clean way. It puts its")
       PrintN("                       work away and returns, when it looks for being asked")
+      PrintN("  stop now             end a program at exception level 0, whatever it is doing. The board")
+      PrintN("                       goes on")
       PrintN("  reset                the hard way: it ends the program at once, as a power cut")
       PrintN("                       does, and says so when that cuts off a file being written")
       PrintNl()
       PrintN("EXCEPTION LEVELS AND THE OTHER CORES")
       PrintN("  level                which exception level each core runs at, and what is above it")
+      PrintN("  level next 0         the next container is entered at exception level 0. For a program built")
+      PrintN("                       with EnableUnprivilegedMode, until the compiler marks its container")
+      PrintN("  level errors         where devices reported an error to the processor (SError), and how often:")
+      PrintN("                       after which step of the start, of the prompt, of a command or of run")
+      PrintN("  level errors ethernet  each access of the Ethernet controller's old stop alone, before and")
+      PrintN("                       after it is brought up, and what the monitor does now. After net down")
+      PrintN("  level next 2         the next container is entered at the monitor's level, also when it was at")
+      PrintN("                       level 0 before. Without the word it stays at 0")
       PrintN("  el3test              one IRQ of the monitor's own level's timer, then one controlled BRK")
       PrintN("  coretest status      resident secondary-core ownership and last result")
       PrintN("  coretest run         16 coherent job rounds on cores 1, 2 and 3")
@@ -3324,6 +3351,14 @@ Procedure Main()
   ; Capture synchronous failures from the earliest driver initialization.
   ; This installs only the current EL's vectors; it never unmasks IRQs.
   HwExceptionPrepare()
+  CompilerIf #PMF_CHIP = 2711
+    ; DOES A DEVICE'S ERROR WAIT (memmap.pi4)? The first look is here, before this start has touched a device: only the
+    ; step down is behind it, with the watchdog's registers. What it finds came with the processor, from the firmware or from the
+    ; monitor that started this one. At level 3 there is no taking one.
+    If MmuEl() = 2 And gExceptionReady <> 0 : gErrorLooks = 1 : EndIf
+    *gV3dLook = @errorV3d
+    ErrorLook(#ERROR_TEXT, "the step down, before any device: it came from the firmware or the monitor that started this one")
+  CompilerEndIf
   ; Registration only; hardware entropy is gathered lazily on first request.
   RandomServiceBind(@RandomDrbgReady,@RandomDrbgGenerate)
   HttpServerInit()
@@ -3337,6 +3372,7 @@ Procedure Main()
   ; them stayed a dark screen with nothing to tell what it was.
   CompilerIf #PMF_CHIP = 2711
     MonPhaseBegin()
+    ErrorLook(#ERROR_TEXT, "the serial port adopted and the LED lit, this start's first two devices")
     StopRecordBegin()
   CompilerEndIf
   CompilerIf #PMF_CHIP = 2712
@@ -3678,6 +3714,9 @@ Procedure Main()
   ; fails its magic so the persisted target is what acts.
   ; The console beside a program first: the program a board starts by itself has it too.
   MonConsoleInstall()
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  Level0Left()                                     ; what a restart left of a level-0 program, before anything can enter it
+  CompilerEndIf
   ; NOT AT A DEPLOYED BOARD: both can be stopped with a key, and both end at the prompt. Its
   ; program is started below, in the prompt's place.
   If AnvilDeployed() = 0

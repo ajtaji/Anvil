@@ -8,6 +8,8 @@
 ; TPIDR_EL2/EL3 and TPIDRRO_EL0 are reserved as vector-entry scratch while installed.
 ; No interrupt is enabled/unmasked here. No SMC or lower-EL payload ABI.
 ; Only slot 5 (current EL SPx IRQ) may return, and only when callback returns 1.
+; A board that enters programs at level 0 (ANVIL_LEVEL0) takes slots 8 to 11 of the level-2 table, everything that comes
+; from below, to handlers of its own (RaspberryPi4/Board/level0.pi4).
 ; All other exceptions and unhandled IRQs report once and park.
 ; Nested exceptions park before overwriting the first saved frame.
 ; Callbacks have no arguments. IRQ callback must acknowledge the controller.
@@ -281,6 +283,13 @@ exception_vectors_2:
     str x10, [x9, #256]
     b exception_capture_2
     .align 128
+  EndASM
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  ASM
+    b level0Waiting                  ; an SError the monitor lets in by itself, and any other (level0.pi4)
+  EndASM
+  CompilerElse
+  ASM
     msr tpidr_el2, x9
     msr tpidrro_el0, x10
     mrs x9, mpidr_el1
@@ -307,7 +316,17 @@ exception_vectors_2:
     movz x10, #7
     str x10, [x9, #256]
     b exception_capture_2
+  EndASM
+  CompilerEndIf
+  ASM
     .align 128
+  EndASM
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  ASM
+    b level0Sync
+  EndASM
+  CompilerElse
+  ASM
     msr tpidr_el2, x9
     msr tpidrro_el0, x10
     mrs x9, mpidr_el1
@@ -334,7 +353,17 @@ exception_vectors_2:
     movz x10, #8
     str x10, [x9, #256]
     b exception_capture_2
+  EndASM
+  CompilerEndIf
+  ASM
     .align 128
+  EndASM
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  ASM
+    b level0Irq
+  EndASM
+  CompilerElse
+  ASM
     msr tpidr_el2, x9
     msr tpidrro_el0, x10
     mrs x9, mpidr_el1
@@ -361,7 +390,17 @@ exception_vectors_2:
     movz x10, #9
     str x10, [x9, #256]
     b exception_capture_2
+  EndASM
+  CompilerEndIf
+  ASM
     .align 128
+  EndASM
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  ASM
+    b level0Fiq
+  EndASM
+  CompilerElse
+  ASM
     msr tpidr_el2, x9
     msr tpidrro_el0, x10
     mrs x9, mpidr_el1
@@ -388,7 +427,17 @@ exception_vectors_2:
     movz x10, #10
     str x10, [x9, #256]
     b exception_capture_2
+  EndASM
+  CompilerEndIf
+  ASM
     .align 128
+  EndASM
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  ASM
+    b level0Serror
+  EndASM
+  CompilerElse
+  ASM
     msr tpidr_el2, x9
     msr tpidrro_el0, x10
     mrs x9, mpidr_el1
@@ -415,6 +464,9 @@ exception_vectors_2:
     movz x10, #11
     str x10, [x9, #256]
     b exception_capture_2
+  EndASM
+  CompilerEndIf
+  ASM
     .align 128
     msr tpidr_el2, x9
     msr tpidrro_el0, x10

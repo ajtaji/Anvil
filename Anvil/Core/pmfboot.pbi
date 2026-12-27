@@ -246,6 +246,9 @@ XIncludeFile "Anvil/Core/payload_identity.pbi"
 #PMF_FLAG_RETURNS  = 1         ; the payload returns to the monitor
 #PMF_FLAG_WANTS_DTB = 2        ; the payload expects a device tree in x0
 #PMF_FLAG_WANTS_SERVICES = 4   ; the payload expects the SERVICE TABLE in x0
+#PMF_FLAG_LEVEL0   = 8         ; built for exception level 0 (EnableUnprivilegedMode)
+#PMF_FLAG_HEAP     = 16        ; with it: the program takes the heap window the loader hands over
+#PMF_OFF_STACKBYTES = 112      ; with it: the bytes of its stack below the top, 8 bytes. 0: the loader's own choice
                                ; (Anvil/Hal/abi.pbi). Bit 2. MUTUALLY
                                ; EXCLUSIVE WITH BIT 1 - see PmfCheckFlags.
 #PMF_STACK_ABI_BYTES = 16      ; legacy AArch64 alias; admission uses the backend contract
@@ -299,6 +302,37 @@ Global gPmfTarget.i
 Global gPmfStack.i
 Global gPmfReserved.i
 Global gPmfExtReservedOk.i
+Global gPmfStackBytes.i
+Global gPmfHeapWanted.i
+; THE STAND-IN. A compiler that does not write #PMF_FLAG_LEVEL0 yet builds such programs all the same, and
+; `level next 0` says of the next container what its header does not. It goes when the compiler writes the mark.
+Global gPmfNextLevel0.i                ; 1: at level 0. 2: at the monitor's, for one that was at level 0 before
+Procedure.i PmfAtLevel0()
+  ProcedureReturn Bool((gPmfFlags & #PMF_FLAG_LEVEL0) <> 0)
+EndProcedure
+; WHAT WAS ENTERED AT LEVEL 0 ONCE IS NOT ENTERED ABOVE IT LATER by leaving the word out: the digest of its image is
+; kept, for this start here and the last one through a restart by the board (level0.pi4). A container with the mark needs none of it.
+#PMF_L0_KEPT = 64
+Global Dim gPmfL0Seen.i[#PMF_L0_KEPT * 4]
+Global gPmfL0SeenN.i
+Procedure.i PmfSeenAt0(*digest)
+  Define i.i, k.i, n.i
+  n = gPmfL0SeenN : If n > #PMF_L0_KEPT : n = #PMF_L0_KEPT : EndIf
+  For i = 0 To n - 1
+    For k = 0 To 3
+      If gPmfL0Seen[i * 4 + k] <> PeekI(*digest + k * 8) : Break : EndIf
+    Next
+    If k = 4 : ProcedureReturn 1 : EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+Procedure PmfSeenAt0Add(*digest)
+  Define k.i, at.i
+  If PmfSeenAt0(*digest) <> 0 : ProcedureReturn : EndIf
+  at = (gPmfL0SeenN % #PMF_L0_KEPT) * 4
+  For k = 0 To 3 : gPmfL0Seen[at + k] = PeekI(*digest + k * 8) : Next
+  gPmfL0SeenN = gPmfL0SeenN + 1
+EndProcedure
 
 ; ======================================================================
 ;  Small readers. Byte at a time with PeekA, never a wide Peek.
@@ -357,6 +391,8 @@ Procedure PmfParseAt(h.i)
   gPmfTarget = 0
   gPmfStack = 0
   gPmfExtReservedOk = 1
+  gPmfStackBytes = 0
+  gPmfHeapWanted = Bool((gPmfFlags & #PMF_FLAG_HEAP) <> 0)
   i = 0
   While i < #PMF_DIGEST
     gPmfWant[i] = PeekA(h + #PMF_OFF_SHA + i)
@@ -371,6 +407,12 @@ Procedure PmfParseAt(h.i)
     gPmfTarget = PmfRd32(h + #PMF_OFF_TARGET)
     gPmfStack = PmfRd64(h + #PMF_OFF_STACK)
     i = 0
+    ; A program for level 0 says in the first eight of these how much stack it has. In any other they are zero,
+    ; and so a monitor that does not know the mark refuses such a container instead of giving it the whole board.
+    If (gPmfFlags & #PMF_FLAG_LEVEL0) <> 0
+      gPmfStackBytes = PmfRd64(h + #PMF_OFF_STACKBYTES)
+      i = 8
+    EndIf
     While i < #PMF_EXTRES_LEN
       If PeekA(h + #PMF_OFF_EXTRES + i) <> 0
         gPmfExtReservedOk = 0
@@ -465,6 +507,19 @@ Procedure.i PmfCheckFlags()
     PrintN("   whatever the other structure happens to hold, with the machine")
     PrintN("   already handed over and no prompt to say so at.")
     PrintN("   Rebuild the payload with one flag.")
+    ProcedureReturn 0
+  EndIf
+
+  CompilerIf Not Defined(ANVIL_LEVEL0, #PB_Constant)
+  If (gPmfFlags & #PMF_FLAG_LEVEL0) <> 0
+    PrintN("!! this container's program is built for exception level 0, and this board's monitor")
+    PrintN("   does not enter programs there. Nothing was loaded.")
+    ProcedureReturn 0
+  EndIf
+  CompilerEndIf
+  If (gPmfFlags & #PMF_FLAG_LEVEL0) <> 0 And gPmfVersion <> #PMF_VERSION_V2
+    PrintN("!! this container's program is built for exception level 0, but its header is the old one that")
+    PrintN("   names no stack. Nothing was loaded.")
     ProcedureReturn 0
   EndIf
 
@@ -967,8 +1022,36 @@ XIncludeFile "Anvil/Hal/text_service.pbi"
 Procedure.i PmfEnter()
   Define graphicsRc.i,inputRc.i,textRc.i,entered.i,stack.i,stackBytes.i
   Define entryArgument.i = 0
+  Define level0.i
+  level0 = PmfAtLevel0()
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  Define word.i, *why
+  word = gPmfNextLevel0 : gPmfNextLevel0 = 0        ; for this one container
+  If level0 = 0
+    If AnvilDeployed() <> 0
+      If SettingsLevel0On() <> 0 : *why = "deploy.level0" : EndIf
+    ElseIf word = 1
+      *why = "`level next 0`"
+    ElseIf word = 0 And PmfSeenAt0(@gPmfWant[0]) <> 0
+      PrintN("This program was entered at exception level 0 before, so it is again. `level next 2` in front of")
+      PrintN("the boot command enters it once at the monitor's own level.")
+      *why = "its last start"
+    EndIf
+    If *why <> 0
+      If gPmfVersion <> #PMF_VERSION_V2
+        Print("!! ") : UartWriteStr(*why) : PrintN(" asks for exception level 0, and that needs a container that names its")
+        PrintN("   stack. This one is of the old kind. Nothing was entered.")
+        ProcedureReturn 0
+      EndIf
+      Print("Its container does not say so, but ") : UartWriteStr(*why) : PrintN(" does: the program is entered at exception level 0.")
+      level0 = 1 : gPmfHeapWanted = 1 : gPmfStackBytes = 0
+    EndIf
+  EndIf
+  CompilerEndIf
+  ; What is placed for level 0 is never an entry for `run`, which enters at the monitor's own level.
   gEntry = gPmfEntry
-  gHaveEntry = 1
+  gHaveEntry = 1 - level0
+  gEntryLevel0 = level0
   If (gPmfFlags & #PMF_FLAG_WANTS_DTB) <> 0
     PrintN("Note: this payload's header says it expects a device tree pointer. This")
     PrintN("  command enters a payload the way run does and passes it nothing, so")
@@ -1022,7 +1105,8 @@ Procedure.i PmfEnter()
       ProcedureReturn 0
     EndIf
     Print("This payload asked for the service table, so it is entered with entry argument = ")
-    PutAddr(entryArgument)
+    ; At level 0 it gets a table of its own at an address only it has, and the monitor's is not its to know.
+    If level0 <> 0 : PutAddr(#PAY_LEVEL0_TABLE) : Else : PutAddr(entryArgument) : EndIf
     PrintNl()
     Print("  (ABI ")
     PrintDec(PmfRd32(entryArgument+4))
@@ -1045,6 +1129,7 @@ Procedure.i PmfEnter()
   ; The heap window is chosen by where the payload's variables are
   ; (ABI 1.17; RunAt hands it over in x1..x3).
   If gPmfBssLen > 0 : gGoHeapAt = gPmfBssBase : Else : gGoHeapAt = gPmfLoad : EndIf
+  gGoLevel0 = level0
   entered=HwPayloadRun(gPmfEntry, entryArgument, stack, stackBytes)
   If (gPmfFlags & #PMF_FLAG_WANTS_SERVICES) <> 0
     ; GPU targets retire this scope before their platform bus-master recovery.

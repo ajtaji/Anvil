@@ -114,6 +114,16 @@ Procedure UartCrossPut(v.i)
   uart_cross[at] = v
   AnvilStore(@uart_crossAt[0], nxt)
 EndProcedure
+; On core 0: how many entries have room. And on the reader: is one waiting?
+Procedure.i UartCrossRoom()
+  Define n.i
+  n = AnvilLoad(@uart_crossAt[16]) - uart_crossAt[0] - 1
+  If n < 0 : n = n + #UART_CROSS_ENTRIES : EndIf
+  ProcedureReturn n
+EndProcedure
+Procedure.i UartCrossWaits()
+  ProcedureReturn Bool(uart_crossAt[16] <> AnvilLoad(@uart_crossAt[0]))
+EndProcedure
 ; On the reader: the next entry, or -1.
 Procedure.i UartCrossGet()
   Define at.i, v.i

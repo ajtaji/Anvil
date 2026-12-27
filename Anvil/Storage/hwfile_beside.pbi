@@ -995,7 +995,7 @@ EndProcedure
 ; ONE STEP. Between two calls of whoever uses the files on this core, whose file, listing and last error are as
 ; they were when it comes back. With gHwbHalf set behind it the answer is not there yet: HwFileBesideMore until it is 0.
 Procedure HwFileBesideStep(op.i, a.i, b.i, beside.i)
-  Define open.i, cont.i, err.i, text.i, t0.i, more.i
+  Define open.i, cont.i, err.i, text.i, t0.i, more.i, links.i
   t0 = Ticks()
   If gHwbHalf <> 0
     StorageLookAll()                    ; somebody has gone away in the middle of one
@@ -1023,7 +1023,13 @@ Procedure HwFileBesideStep(op.i, a.i, b.i, beside.i)
   If op = #HWB_READ : hwb_kindNow = #HWK_READ : EndIf
   If op = #HWB_NEXT : hwb_kindNow = #HWK_LIST : EndIf
 
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  links = ext_linksClosed : ext_linksClosed = 0           ; that is the program's limit and not the console's
+  CompilerEndIf
   gHwbAns[0] = hwb_Do(op, a, b)
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  ext_linksClosed = links
+  CompilerEndIf
 
   gStorageBehind = 0
   gHwbAns[1] = gHwFileErr

@@ -305,7 +305,12 @@ WHO_NAMES = {0: "the payload asked for it", 1: "the monitor took it on return"}
 # The line RunAt prints on the way back. Sixteen digits, because x0 is a
 # 64-bit register and the interesting half of a returned pointer is the one
 # eight digits would drop.
+#
+# A PROGRAM AT EXCEPTION LEVEL 0 CANNOT SAY IT. The monitor puts "program| " in front of
+# every line such a program prints (Anvil/Kernel/AArch64/level0_own.pbi) and never in front of one
+# of its own, so a line with that mark is not a verdict, whatever stands in it.
 RETURN_RE = re.compile(
+    r"(?m:^(?!program\| )[^\n]*?)"
     r"(?:The payload returned to the monitor\. Its x0 register held |"
     r"(?m:^The payload returned, r1 = \$))([0-9A-F]{16})")
 FATAL_MARKER = "!! Anvil stopped after a processor exception. Record these values;"
@@ -2107,7 +2112,7 @@ def run(args: argparse.Namespace) -> int:
             record["x0"] = None
         else:
             body, why = console.read_until_or_prompt(
-                line, [RETURN_RE, FATAL_MARKER], args.timeout)
+                line, [RETURN_RE, FATAL_MARKER_RE], args.timeout)
             record["boot_seconds"] = time.monotonic() - started
             x0 = parse_return_x0(body)
             record["x0"] = None if x0 is None else f"{x0:016X}"

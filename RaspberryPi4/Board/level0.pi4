@@ -1,0 +1,1301 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  level0.pi4 - A PROGRAM AT EXCEPTION LEVEL 0 ON THE RASPBERRY PI 4
+;
+;  docs/design/rings_a64.md, stage two. The monitor is at level 2. A program that is
+;  built for level 0 and marked so is entered with an ERET, reaches its own memory
+;  and nothing else, asks for the rest with an SVC, and is ended by the monitor when it
+;  does what it may not. Every other program is entered as ever, at level 2.
+;
+;  ITS TRANSLATION. HCR_EL2.TGE sends every exception of level 0 to level 2, so there is
+;  no level 1 anywhere in this. HCR_EL2.DC and VM: the first stage is off, its memory is
+;  write-back, and the second stage's table, which is this file's, says what exists. The
+;  architecture's own description of a walk has the three together: with TGE or DC set the first
+;  stage is off, with DC or VM set the second is on, and neither asks for the other. The
+;  monitor's own tables (TTBR0_EL2) are another regime, and level 0 never uses them.
+;
+;  WHAT THE TABLE HAS (Level0Open). Addresses are the same on both sides, but for the last two:
+;    the image                       read, execute
+;    the variables                   read, write
+;    the stack, its bytes below top  read, write
+;    the heap window                 read, write
+;    #L0_PAGE       the service page read, execute: a table like the real one, and its stubs
+;    #L0_PAGE_TEXT  the answer page  read
+;  Nothing writable is executable, and no page is both in it and the monitor's to work with.
+;
+;  IT IS NOT TAKEN ON TRUST. Before every entry the processor is asked, with the very registers
+;  the program will run under (AT S12E0R and S12E0W), what level 0 would get at the
+;  monitor's image, variables and stack, every region of the board's map, the devices, and
+;  the program's own code for writing. One answer that is not a fault, and the program is not entered.
+;
+;  THE PROGRAM IS ON CORE 0 ALONE. The other cores run the monitor's services at level 2 and
+;  have none of these bits set.
+;
+;  WHILE IT RUNS the monitor's timer comes a hundred times a second. Level 0 cannot mask it, so
+;  `stop now` ends a program that asks for nothing, and a console that wants something of
+;  core 0 gets it beside a program that comes to no door.
+;
+;  BEFORE IT AND AFTER IT. Its heap window, the rest of its last pages and its stack are cleared before it is entered, and
+;  all of its memory when it has ended, its code as well: the next program does not read what this one left, and
+;  nothing that was placed for level 0 stands there to be entered above it. A board that restarted in the
+;  middle clears the code at its next start (Level0Left).
+;
+;  Include after abi.pbi, pmfboot.pbi, interrupts.pi4, timer_el3.pbi, exceptions.pbi, level0_door.pbi and level0_own.pbi.
+; ======================================================================
+#L0_PAGE       = #PAY_LEVEL0_TABLE     ; $900000000: behind all memory and every device: 36 bits reach to $FFFFFFFFF
+#L0_PAGE_TEXT  = $900001000
+#L0_EXIT       = 4095                  ; the number of the svc a program returns through
+#L0_STACK      = $100000               ; when the container does not say
+#L0_TABLES     = 48                    ; pages of tables. One is the root, a gigabyte takes one, and a part of 2 MiB one
+#L0_HCR        = $88001039             ; the monitor's $80000038, and TGE, DC, VM
+#L0_HCR_OFF    = $80000038
+#L0_VTCR       = $8001355C             ; 36 bits, 4 KiB pages, from level 1, walks write-back and shared
+#L0_RX         = $77C                  ; access flag, inner shareable, write-back, readable
+#L0_RW         = $400000000007FC       ; and writable, never executable
+#L0_RO         = $4000000000077C
+
+#L0_ENDED_RETURN  = 1
+#L0_ENDED_FAULT   = 2
+#L0_ENDED_POINTER = 3
+#L0_ENDED_SLOT    = 4
+#L0_ENDED_STOP    = 5
+#L0_ENDED_ERRORS  = 6                  ; one SError after another: 16, each within a tenth of a second of the one before
+#L0_NOT_ENTERED   = 7
+#L0_ENDED_FIQ     = 8
+
+; WHAT LASTS THROUGH A RESTART: 64 bytes of the start record's page that nothing else has (memmap.pi4). The image a level-0
+; program was placed at, for as long as it is there, and the digest of the last one.
+#L0_REC       = #MON_PHASE_LO + 2624
+#L0_REC_MAGIC = $414E564C30524543      ; "ANVL0REC"
+
+CompilerIf #SVC_SLOT_COUNT <> 216
+  CompilerError "level0Sync below holds a service's number to 216 slots"
+CompilerEndIf
+
+Global Dim l0_pool.a[(#L0_TABLES + 1) * 4096]
+Global Dim l0_pageMem.a[3 * 4096]
+Global l0_used.i, l0_full.i
+Global l0_on.i                         ; a level-0 program has core 0
+Global l0_endAsked.i                   ; the console's core: end it now
+Global l0_ticks.i                      ; the timer runs
+Global l0_errors.i, l0_errorRow.i, l0_errorAt.i, l0_errorEsr.i, l0_errorSlot.i
+Global l0_began.i
+Global l0_sp.i, l0_entryAt.i, l0_stackTop.i, l0_x0.i
+Global l0_oldEvents.i
+Global l0_why.i, l0_rc.i
+Global l0_pc.i, l0_esr.i, l0_far.i, l0_lr.i, l0_badSlot.i, l0_badArg.i, l0_badPtr.i, l0_badBytes.i, l0_badWrites.i
+Global *l0_notWhy
+Global l0_imgLo.i, l0_imgHi.i
+
+; ----------------------------------------------------------------------
+;  THE WAY IN AND OUT
+; ----------------------------------------------------------------------
+ProcedureNaked level0Code()
+  ASM
+    b level0CodeOver
+
+    ; From exceptions.pbi's table, "from a lower level": the stack is the monitor's, as it was at the ERET.
+level0Sync:
+    sub  sp, sp, #832
+    stp  x0, x1, [sp]
+    stp  x2, x3, [sp, #16]
+    stp  x4, x5, [sp, #32]
+    stp  x6, x7, [sp, #48]
+    stp  x8, x9, [sp, #64]
+    stp  x10, x11, [sp, #80]
+    mrs  x9, esr_el2
+    lsr  x10, x9, #26
+    cmp  x10, #21
+    b.ne level0Fault
+
+    ; A SERVICE. Registers 19 to 30 are the program's again afterwards; the rest it has given up, as for any call.
+    stp  x19, x20, [sp, #152]
+    stp  x21, x22, [sp, #168]
+    stp  x23, x24, [sp, #184]
+    stp  x25, x26, [sp, #200]
+    stp  x27, x28, [sp, #216]
+    stp  x29, x30, [sp, #232]
+    ; And the lower halves of v8 to v15, as for any call: the compiler keeps values there over one.
+    stp  d8, d9, [sp, #448]
+    stp  d10, d11, [sp, #464]
+    stp  d12, d13, [sp, #480]
+    stp  d14, d15, [sp, #496]
+    mrs  x10, elr_el2
+    mrs  x11, spsr_el2
+    stp  x10, x11, [sp, #256]
+    str  x9, [sp, #272]
+    mrs  x10, fpcr
+    str  x10, [sp, #304]
+    cbz  x10, level0Rounding
+    msr  fpcr, xzr
+level0Rounding:
+    and  x9, x9, #65535
+    adrp x10, global_l0_calls
+    add  x10, x10, #:lo12:global_l0_calls
+    ldr  x11, [x10]
+    add  x11, x11, #1
+    str  x11, [x10]
+    adrp x10, global_l0_last
+    add  x10, x10, #:lo12:global_l0_last
+    str  x9, [x10]
+    cmp  x9, #216
+    b.hs level0NoSlot
+    adrp x10, global_l0_direct
+    add  x10, x10, #:lo12:global_l0_direct
+    ldr  x10, [x10, x9, lsl #3]
+    cbz  x10, level0Judged
+    blr  x10
+    b    level0Back
+level0Judged:
+    mov  x0, sp
+    mov  x1, x9
+    bl   level0Serve
+level0Back:
+    ldp  x10, x11, [sp, #256]
+    msr  elr_el2, x10
+    msr  spsr_el2, x11
+    ldr  x10, [sp, #304]
+    cbz  x10, level0Rounded
+    msr  fpcr, x10
+level0Rounded:
+    ldp  x19, x20, [sp, #152]
+    ldp  x21, x22, [sp, #168]
+    ldp  x23, x24, [sp, #184]
+    ldp  x25, x26, [sp, #200]
+    ldp  x27, x28, [sp, #216]
+    ldp  x29, x30, [sp, #232]
+    ldp  d8, d9, [sp, #448]           ; the upper halves become 0
+    ldp  d10, d11, [sp, #464]
+    ldp  d12, d13, [sp, #480]
+    ldp  d14, d15, [sp, #496]
+    add  sp, sp, #832
+    ; What the monitor worked with stays here: no address and no key goes out in a register.
+    movz x1, #0
+    movz x2, #0
+    movz x3, #0
+    movz x4, #0
+    movz x5, #0
+    movz x6, #0
+    movz x7, #0
+    movz x8, #0
+    movz x9, #0
+    movz x10, #0
+    movz x11, #0
+    movz x12, #0
+    movz x13, #0
+    movz x14, #0
+    movz x15, #0
+    movz x16, #0
+    movz x17, #0
+    movz x18, #0
+    movi v0.2d, #0
+    movi v1.2d, #0
+    movi v2.2d, #0
+    movi v3.2d, #0
+    movi v4.2d, #0
+    movi v5.2d, #0
+    movi v6.2d, #0
+    movi v7.2d, #0
+    movi v16.2d, #0
+    movi v17.2d, #0
+    movi v18.2d, #0
+    movi v19.2d, #0
+    movi v20.2d, #0
+    movi v21.2d, #0
+    movi v22.2d, #0
+    movi v23.2d, #0
+    movi v24.2d, #0
+    movi v25.2d, #0
+    movi v26.2d, #0
+    movi v27.2d, #0
+    movi v28.2d, #0
+    movi v29.2d, #0
+    movi v30.2d, #0
+    movi v31.2d, #0
+    eret
+level0NoSlot:
+    mov  x0, sp
+    mov  x1, x9
+    bl   level0Leave
+    b    level0NoSlot
+
+level0Irq:
+    sub  sp, sp, #832
+    stp  x8, x9, [sp, #64]
+    movz x9, #1
+    b    level0All
+level0Fiq:
+    sub  sp, sp, #832
+    stp  x8, x9, [sp, #64]
+    movz x9, #2
+    b    level0All
+level0Serror:
+    sub  sp, sp, #832
+    stp  x8, x9, [sp, #64]
+    movz x9, #3
+level0All:
+    stp  x0, x1, [sp]
+    stp  x2, x3, [sp, #16]
+    stp  x4, x5, [sp, #32]
+    stp  x6, x7, [sp, #48]
+    stp  x10, x11, [sp, #80]
+    b    level0Whole
+level0Fault:
+    movz x9, #0
+level0Whole:
+    str  x9, [sp, #296]
+    stp  x12, x13, [sp, #96]
+    stp  x14, x15, [sp, #112]
+    stp  x16, x17, [sp, #128]
+    str  x18, [sp, #144]
+    stp  x19, x20, [sp, #152]
+    stp  x21, x22, [sp, #168]
+    stp  x23, x24, [sp, #184]
+    stp  x25, x26, [sp, #200]
+    stp  x27, x28, [sp, #216]
+    stp  x29, x30, [sp, #232]
+    mrs  x10, sp_el0
+    str  x10, [sp, #248]
+    mrs  x10, elr_el2
+    mrs  x11, spsr_el2
+    stp  x10, x11, [sp, #256]
+    mrs  x10, esr_el2
+    mrs  x11, far_el2
+    stp  x10, x11, [sp, #272]
+    mrs  x10, fpcr
+    mrs  x11, fpsr
+    stp  x10, x11, [sp, #304]
+    stp  q0, q1, [sp, #320]
+    stp  q2, q3, [sp, #352]
+    stp  q4, q5, [sp, #384]
+    stp  q6, q7, [sp, #416]
+    stp  q8, q9, [sp, #448]
+    stp  q10, q11, [sp, #480]
+    stp  q12, q13, [sp, #512]
+    stp  q14, q15, [sp, #544]
+    stp  q16, q17, [sp, #576]
+    stp  q18, q19, [sp, #608]
+    stp  q20, q21, [sp, #640]
+    stp  q22, q23, [sp, #672]
+    stp  q24, q25, [sp, #704]
+    stp  q26, q27, [sp, #736]
+    stp  q28, q29, [sp, #768]
+    stp  q30, q31, [sp, #800]
+    msr  fpcr, xzr
+    mov  x0, sp
+    mov  x1, x9
+    bl   level0Event
+    ldp  q0, q1, [sp, #320]
+    ldp  q2, q3, [sp, #352]
+    ldp  q4, q5, [sp, #384]
+    ldp  q6, q7, [sp, #416]
+    ldp  q8, q9, [sp, #448]
+    ldp  q10, q11, [sp, #480]
+    ldp  q12, q13, [sp, #512]
+    ldp  q14, q15, [sp, #544]
+    ldp  q16, q17, [sp, #576]
+    ldp  q18, q19, [sp, #608]
+    ldp  q20, q21, [sp, #640]
+    ldp  q22, q23, [sp, #672]
+    ldp  q24, q25, [sp, #704]
+    ldp  q26, q27, [sp, #736]
+    ldp  q28, q29, [sp, #768]
+    ldp  q30, q31, [sp, #800]
+    ldp  x10, x11, [sp, #304]
+    msr  fpcr, x10
+    msr  fpsr, x11
+    ldp  x10, x11, [sp, #256]
+    msr  elr_el2, x10
+    msr  spsr_el2, x11
+    ldp  x12, x13, [sp, #96]
+    ldp  x14, x15, [sp, #112]
+    ldp  x16, x17, [sp, #128]
+    ldr  x18, [sp, #144]
+    ldp  x19, x20, [sp, #152]
+    ldp  x21, x22, [sp, #168]
+    ldp  x23, x24, [sp, #184]
+    ldp  x25, x26, [sp, #200]
+    ldp  x27, x28, [sp, #216]
+    ldp  x29, x30, [sp, #232]
+    ldp  x0, x1, [sp]
+    ldp  x2, x3, [sp, #16]
+    ldp  x4, x5, [sp, #32]
+    ldp  x6, x7, [sp, #48]
+    ldp  x8, x9, [sp, #64]
+    ldp  x10, x11, [sp, #80]
+    add  sp, sp, #832
+    eret
+
+    ; Called with BL. It comes back when the program has ended, whichever way: level0Out.
+level0Go:
+    sub  sp, sp, #96
+    stp  x19, x20, [sp]
+    stp  x21, x22, [sp, #16]
+    stp  x23, x24, [sp, #32]
+    stp  x25, x26, [sp, #48]
+    stp  x27, x28, [sp, #64]
+    stp  x29, x30, [sp, #80]
+    mov  x9, sp
+    adrp x10, global_l0_sp
+    add  x10, x10, #:lo12:global_l0_sp
+    str  x9, [x10]
+    dsb  sy
+    ic   ialluis                      ; the image was placed as data
+    dsb  sy
+    isb
+    adrp x9, global_l0_entryat
+    add  x9, x9, #:lo12:global_l0_entryat
+    ldr  x9, [x9]
+    msr  elr_el2, x9
+    msr  spsr_el2, xzr                ; EL0, nothing masked
+    adrp x9, global_l0_stacktop
+    add  x9, x9, #:lo12:global_l0_stacktop
+    ldr  x9, [x9]
+    msr  sp_el0, x9
+    msr  tpidr_el0, xzr
+    msr  tpidrro_el0, xzr
+    msr  fpcr, xzr
+    msr  fpsr, xzr
+    adrp x9, global_ggoheaplo
+    add  x9, x9, #:lo12:global_ggoheaplo
+    ldr  x1, [x9]
+    adrp x9, global_ggoheaphi
+    add  x9, x9, #:lo12:global_ggoheaphi
+    ldr  x2, [x9]
+    adrp x9, global_ggoheapkey
+    add  x9, x9, #:lo12:global_ggoheapkey
+    ldr  x3, [x9]
+    adrp x9, global_l0_x0
+    add  x9, x9, #:lo12:global_l0_x0
+    ldr  x0, [x9]
+    adrp x9, global_l0_exitat         ; the stub a program returns through
+    add  x9, x9, #:lo12:global_l0_exitat
+    ldr  x30, [x9]
+    movz x4, #0
+    movz x5, #0
+    movz x6, #0
+    movz x7, #0
+    movz x8, #0
+    movz x9, #0
+    movz x10, #0
+    movz x11, #0
+    movz x12, #0
+    movz x13, #0
+    movz x14, #0
+    movz x15, #0
+    movz x16, #0
+    movz x17, #0
+    movz x18, #0
+    movz x19, #0
+    movz x20, #0
+    movz x21, #0
+    movz x22, #0
+    movz x23, #0
+    movz x24, #0
+    movz x25, #0
+    movz x26, #0
+    movz x27, #0
+    movz x28, #0
+    movz x29, #0
+    movi v0.2d, #0
+    movi v1.2d, #0
+    movi v2.2d, #0
+    movi v3.2d, #0
+    movi v4.2d, #0
+    movi v5.2d, #0
+    movi v6.2d, #0
+    movi v7.2d, #0
+    movi v8.2d, #0
+    movi v9.2d, #0
+    movi v10.2d, #0
+    movi v11.2d, #0
+    movi v12.2d, #0
+    movi v13.2d, #0
+    movi v14.2d, #0
+    movi v15.2d, #0
+    movi v16.2d, #0
+    movi v17.2d, #0
+    movi v18.2d, #0
+    movi v19.2d, #0
+    movi v20.2d, #0
+    movi v21.2d, #0
+    movi v22.2d, #0
+    movi v23.2d, #0
+    movi v24.2d, #0
+    movi v25.2d, #0
+    movi v26.2d, #0
+    movi v27.2d, #0
+    movi v28.2d, #0
+    movi v29.2d, #0
+    movi v30.2d, #0
+    movi v31.2d, #0
+    eret
+level0Out:
+    adrp x9, global_l0_sp
+    add  x9, x9, #:lo12:global_l0_sp
+    ldr  x9, [x9]
+    mov  sp, x9
+    msr  fpcr, xzr
+    ldp  x19, x20, [sp]
+    ldp  x21, x22, [sp, #16]
+    ldp  x23, x24, [sp, #32]
+    ldp  x25, x26, [sp, #48]
+    ldp  x27, x28, [sp, #64]
+    ldp  x29, x30, [sp, #80]
+    add  sp, sp, #96
+    ret
+
+    ; From the monitor's own table: an SError at its own level. One it has let in on purpose (ErrorLetIn, memmap.pi4) is written down
+    ; and the processor goes on, with them masked again. Any other is what it always was: the report, and the end.
+level0Waiting:
+    sub  sp, sp, #16
+    stp  x9, x10, [sp]
+    adrp x9, global_gerrortaking
+    add  x9, x9, #:lo12:global_gerrortaking
+    ldr  x10, [x9]
+    cbz  x10, level0NotMine
+    adrp x9, global_gerroresr
+    add  x9, x9, #:lo12:global_gerroresr
+    mrs  x10, esr_el2
+    str  x10, [x9]
+    adrp x9, global_gerrorpc
+    add  x9, x9, #:lo12:global_gerrorpc
+    mrs  x10, elr_el2
+    str  x10, [x9]
+    adrp x9, global_gerrortaken
+    add  x9, x9, #:lo12:global_gerrortaken
+    ldr  x10, [x9]
+    add  x10, x10, #1
+    str  x10, [x9]
+    adrp x9, global_gerrortaking
+    add  x9, x9, #:lo12:global_gerrortaking
+    ldr  x10, [x9]
+    sub  x10, x10, #2
+    cbnz x10, level0Masked
+    adrp x9, global_gerrorwindow
+    add  x9, x9, #:lo12:global_gerrorwindow
+    ldr  x10, [x9]
+    sub  x10, x10, #1
+    str  x10, [x9]
+    cbnz x10, level0Taken
+level0Masked:
+    mrs  x9, spsr_el2
+    movz x10, #256
+    orr  x9, x9, x10
+    msr  spsr_el2, x9
+level0Taken:
+    ldp  x9, x10, [sp]
+    add  sp, sp, #16
+    eret
+level0NotMine:
+    ldp  x9, x10, [sp]
+    add  sp, sp, #16
+    msr tpidr_el2, x9
+    msr tpidrro_el0, x10
+    mrs x9, mpidr_el1
+    lsl x9, x9, #62
+    lsr x9, x9, #59
+    adrp x10, global_exception_active
+    add x10, x10, #:lo12:global_exception_active
+    add x10, x10, x9
+    ldr x9, [x10]
+    cbnz x9, exception_park_2
+    movz x9, #1
+    str x9, [x10]
+    adrp x9, global_exception_frame
+    add x9, x9, #:lo12:global_exception_frame
+    add x9, x9, #15
+    lsr x9, x9, #4
+    lsl x9, x9, #4
+    mrs x10, mpidr_el1
+    lsl x10, x10, #62
+    lsr x10, x10, #52
+    add x9, x9, x10
+    mrs x10, tpidrro_el0
+    str x10, [x9, #80]
+    movz x10, #7
+    str x10, [x9, #256]
+    b exception_capture_2
+level0CodeOver:
+    ret
+  EndASM
+EndProcedure
+Global l0_exitAt.i
+
+Procedure level0Enter()
+  ASM
+    bl   level0Go
+  EndASM
+EndProcedure
+Procedure level0End(why.i)
+  l0_why = why
+  ASM
+    b    level0Out
+  EndASM
+EndProcedure
+
+; An svc with a number no slot has: the way out, or a mistake.
+Procedure level0Leave(*f, number.i)
+  l0_pc = PeekI(*f + 256) : l0_esr = PeekI(*f + 272) : l0_far = 0 : l0_lr = PeekI(*f + 240)
+  If number = #L0_EXIT
+    l0_rc = PeekI(*f)
+    level0End(#L0_ENDED_RETURN)
+  EndIf
+  l0_badSlot = number
+  level0End(#L0_ENDED_SLOT)
+EndProcedure
+
+Global *l0_frame
+Procedure Level0BadPointer(slot.i, argument.i, p.i, bytes.i, writes.i)
+  ; The frame of the call is where the stack was at the entry of the service: under what level0Go put away.
+  *l0_frame = l0_sp - 832
+  l0_pc = PeekI(*l0_frame + 256) : l0_esr = PeekI(*l0_frame + 272) : l0_far = p : l0_lr = PeekI(*l0_frame + 240)
+  l0_badSlot = slot : l0_badArg = argument : l0_badPtr = p : l0_badBytes = bytes : l0_badWrites = writes
+  level0End(#L0_ENDED_POINTER)
+EndProcedure
+
+; The service this program is in: what its frame says goes into the report, and the program is ended.
+Procedure l0Here()
+  *l0_frame = l0_sp - 832
+  l0_pc = PeekI(*l0_frame + 256) : l0_esr = 0 : l0_far = 0 : l0_lr = PeekI(*l0_frame + 240)
+EndProcedure
+; Between two pieces of long work for the program (level0_own.pbi, console_core.pi4), on its core.
+Procedure Level0Over()
+  If AnvilLoad(@l0_on) = 0 : ProcedureReturn : EndIf
+  If AnvilLoad(@l0_endAsked) = 0 : ProcedureReturn : EndIf
+  l0Here()
+  level0End(#L0_ENDED_STOP)
+EndProcedure
+Procedure.i Level0Ms()
+  ProcedureReturn (Ticks() - l0_began) / (TickHz() / 1000)
+EndProcedure
+
+; Everything of level 0 that is no service: 0 a fault, 1 the timer, 2 an FIQ, 3 an SError.
+Procedure level0Event(*f, kind.i)
+  l0_pc = PeekI(*f + 256) : l0_esr = PeekI(*f + 272) : l0_far = PeekI(*f + 280) : l0_lr = PeekI(*f + 240)
+  If kind = 1
+    If l0_ticks <> 0
+      If AtAcknowledge() = 0 : AtDisableTimer() : l0_ticks = 0 : EndIf
+    Else
+      InterruptDispatch()
+    EndIf
+    If AnvilLoad(@l0_endAsked) <> 0 : l0_esr = 0 : l0_far = 0 : level0End(#L0_ENDED_STOP) : EndIf
+    ; Nothing of the monitor's was in the middle of anything on this core: what a service call would
+    ; do for the console on its way in can be done here as well.
+    SvcDoor("a program that runs without asking for anything")
+    Level0OkLook()
+    ProcedureReturn
+  EndIf
+  If kind = 3
+    ; An error of a device, and this program has none: it goes on. One after another is something else.
+    l0_errors = l0_errors + 1
+    l0_errorEsr = l0_esr : l0_errorSlot = l0_last
+    ErrorAt(#ERROR_TEXT, "level 0: while the program ran", l0_esr)
+    If Ticks() - l0_errorAt > TickHz() / 10 : l0_errorRow = 0 : EndIf
+    l0_errorAt = Ticks() : l0_errorRow = l0_errorRow + 1
+    If l0_errorRow < 16 : ProcedureReturn : EndIf
+    level0End(#L0_ENDED_ERRORS)
+  EndIf
+  If kind = 2
+    ; The syndrome and the fault address are of whatever came before: an FIQ writes neither.
+    l0_esr = 0 : l0_far = 0
+    level0End(#L0_ENDED_FIQ)
+  EndIf
+  level0End(#L0_ENDED_FAULT)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE TABLES
+; ----------------------------------------------------------------------
+Procedure.i l0Table(n.i)
+  ProcedureReturn ((@l0_pool[0] + 4095) & -4096) + n * 4096
+EndProcedure
+Procedure.i l0NewTable()
+  Define t.i, k.i
+  If l0_used >= #L0_TABLES : l0_full = 1 : ProcedureReturn 0 : EndIf
+  t = l0Table(l0_used) : l0_used = l0_used + 1
+  For k = 0 To 511 : PokeI(t + k * 8, 0) : Next
+  ProcedureReturn t
+EndProcedure
+; The pages from `at` on, as the program sees them, are the memory from `is` on. Nothing is ever put over something else: 0 then.
+Procedure.i l0Map(at.i, is.i, bytes.i, right.i)
+  Define e.i, l2.i, l3.i, step2.i
+  While bytes > 0
+    e = l0Table(0) + (at >> 30) * 8
+    If PeekI(e) = 0
+      l2 = l0NewTable() : If l2 = 0 : ProcedureReturn 0 : EndIf
+      PokeI(e, l2 | 3)
+    EndIf
+    e = (PeekI(e) & -4096) + ((at >> 21) & 511) * 8
+    If ((at | is) & $1FFFFF) = 0 And bytes >= $200000
+      If PeekI(e) <> 0 : ProcedureReturn 0 : EndIf
+      PokeI(e, is | right | 1)
+      step2 = $200000
+    Else
+      If PeekI(e) = 0
+        l3 = l0NewTable() : If l3 = 0 : ProcedureReturn 0 : EndIf
+        PokeI(e, l3 | 3)
+      ElseIf (PeekI(e) & 3) <> 3
+        ProcedureReturn 0
+      EndIf
+      e = (PeekI(e) & $FFFFFF000) + ((at >> 12) & 511) * 8
+      If PeekI(e) <> 0 : ProcedureReturn 0 : EndIf
+      PokeI(e, is | right | 3)
+      step2 = 4096
+    EndIf
+    at = at + step2 : is = is + step2 : bytes = bytes - step2
+  Wend
+  ProcedureReturn 1
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE REGISTERS
+; ----------------------------------------------------------------------
+Procedure l0RegsOn(root.i)
+  ASM
+    ; VMID 1. Its old entries go once the register names it.
+    movz x9, #1, lsl #48
+    orr  x9, x9, x0
+    msr  vttbr_el2, x9
+    movz x9, #0x355C
+    movk x9, #0x8001, lsl #16
+    msr  vtcr_el2, x9
+    ; SCTLR_EL1 as it applies to level 0: cache maintenance by address, the cache's type, DC ZVA, WFE and WFI are
+    ; open, the stack pointer is checked, the interrupt masks are closed. No first stage.
+    movz x9, #0xD814
+    movk x9, #0x34D5, lsl #16
+    msr  sctlr_el1, x9
+    movz x9, #0x1030, lsl #16         ; CPACR_EL1: floating point open, trace registers closed
+    .word 0xD5181049                 ; msr cpacr_el1, x9
+    msr  pmuserenr_el0, xzr           ; no event counters
+    mrs  x9, cntkctl_el1              ; the two counters open, the timers closed, the event stream as it is
+    movz x10, #0x303
+    bic  x9, x9, x10
+    orr  x9, x9, #3
+    msr  cntkctl_el1, x9
+    dsb  ishst
+    movz x9, #0x1039
+    movk x9, #0x8800, lsl #16
+    msr  hcr_el2, x9
+    isb
+    tlbi vmalls12e1
+    dsb  sy
+    isb
+  EndASM
+EndProcedure
+Procedure l0RegsOff()
+  ASM
+    dsb  sy
+    tlbi vmalls12e1
+    dsb  sy
+    movz x9, #0x0038
+    movk x9, #0x8000, lsl #16
+    msr  hcr_el2, x9
+    msr  vttbr_el2, xzr
+    movz x9, #0x8000, lsl #16
+    msr  vtcr_el2, x9
+    movz x9, #0x0800
+    movk x9, #0x30D0, lsl #16
+    msr  sctlr_el1, x9
+    isb
+  EndASM
+EndProcedure
+
+; What level 0 gets at `at`: the physical address, or -1 for a fault. The walk is the processor's own.
+Procedure.i l0Probe(at.i, writes.i)
+  ASM
+    cbnz x1, l0_probe_write
+    at   s12e0r, x0
+    b    l0_probe_done
+l0_probe_write:
+    at   s12e0w, x0
+l0_probe_done:
+    isb
+    mrs  x0, par_el1
+    tbz  x0, #0, l0_probe_reaches
+    movn x0, #0
+    b    l0_probe_over
+l0_probe_reaches:
+    ubfx x9, x0, #12, #36
+    lsl  x0, x9, #12
+l0_probe_over:
+  EndASM
+EndProcedure
+Procedure.i l0StackNow()
+  ASM
+    mov  x0, sp
+  EndASM
+EndProcedure
+
+Procedure.i l0Closed(at.i)
+  If l0Probe(at & -4096, 0) <> -1 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(l0Probe(at & -4096, 1) = -1)
+EndProcedure
+Procedure.i l0Is(at.i, is.i, writes.i)
+  If l0Probe(at & -4096, 0) <> (is & -4096) : ProcedureReturn 0 : EndIf
+  If writes <> 0 : ProcedureReturn Bool(l0Probe(at & -4096, 1) = (is & -4096)) : EndIf
+  ProcedureReturn Bool(l0Probe(at & -4096, 1) = -1)
+EndProcedure
+; A place of the table (memmap.pi4), and the table.
+Procedure errorPlace(kind.i, where.i)
+  Define i.i
+  Select kind
+    Case #ERROR_TEXT
+      If where = 0 : Print("nothing: there was no look before it") : Else : UartWriteStr(where) : EndIf
+    Case #ERROR_STEP : Print("the start: ") : MonPhaseSay(where)
+    Case #ERROR_COMMAND
+      Print("the command ")
+      For i = 0 To 7
+        If ((where >> (i * 8)) & 255) <> 0 : UartWrite((where >> (i * 8)) & 255) : EndIf
+      Next
+    Case #ERROR_PROMPT
+      Print("the prompt: ")
+      Select where
+        Case 0 : Print("waiting, and what has no service of its own")
+        Case #APS_POINTER : Print("the mouse")
+        Case #APS_SCREEN : Print("the screen")
+        Case #APS_DHCP : Print("the address")
+        Case #APS_NTP : Print("the time")
+        Case #APS_FAN : Print("the fan")
+        Case #APS_TEMPERATURE : Print("the temperature")
+        Case #APS_NET_REARM : Print("the console listening again")
+        Case #APS_NET_PUMP : Print("the network's round")
+        Case #APS_NET_LINKLOCAL : Print("the address without a server")
+        Case #APS_HTTP : Print("the web pages")
+        Case #APS_SCREEN_READY : Print("asking whether the screen has something to draw")
+        Default : Print("service ") : PrintDec(where)
+      EndSelect
+  EndSelect
+EndProcedure
+Procedure Level0ErrorTable()
+  Define i.i
+  PrintN("ERRORS OF DEVICES, reported to the processor (SError)")
+  If gErrorLooks = 0
+    PrintN("  not looked for: this start of the monitor is at exception level 3.")
+    ProcedureReturn
+  EndIf
+  Print("  looks so far: ") : PrintDec(gErrorAsked) : PrintNl()
+  If gErrorRows = 0 : PrintN("  none seen on core 0.") : EndIf
+  For i = 0 To gErrorRows - 1
+    Print("  ") : PrintDec(gErrorCount[i]) : Print(" times, ESR=") : PutHex16(gErrorRowEsr[i])
+    If i = 0 : Print(", THE FIRST PLACE") : EndIf
+    If i = gErrorLast : Print(", THE LAST PLACE") : EndIf
+    PrintNl()
+    If gErrorRowPc[i] <> 0 : Print("      core 0 was at about ") : PutAddr(gErrorRowPc[i]) : PrintNl() : EndIf
+    Print("      found after ") : errorPlace(gErrorKind[i], gErrorWhere[i]) : PrintNl()
+    Print("      nothing yet after ") : errorPlace(gErrorSinceKind[i], gErrorSince[i]) : PrintNl()
+  Next
+  If gErrorOver > 0 : Print("  and ") : PrintDec(gErrorOver) : PrintN(" at places the table had no room for.") : EndIf
+  For i = 1 To 3
+    If gErrorCore[i * 4] > 0
+      Print("  core ") : PrintDec(i) : Print(": ") : PrintDec(gErrorCore[i * 4]) : Print(" times, ESR=") : PutHex16(gErrorCore[i * 4 + 3])
+      Print(", first after ") : UartWriteStr(gErrorCore[i * 4 + 1]) : Print(", last after ") : UartWriteStr(gErrorCore[i * 4 + 2]) : PrintNl()
+    EndIf
+  Next
+EndProcedure
+; From the prompt's round, into the messages: each place once, when it is new.
+Procedure ErrorTell()
+  Define i.i
+  If gErrorTold >= gErrorRows : ProcedureReturn : EndIf
+  UartMessageBegin()
+  While gErrorTold < gErrorRows
+    i = gErrorTold : gErrorTold = i + 1
+    Print("!! a device reported an error to the processor (SError), ESR=") : PutHex16(gErrorRowEsr[i])
+    Print(", found after ") : errorPlace(gErrorKind[i], gErrorWhere[i]) : PrintN(". level errors has all of them.")
+  Wend
+  UartMessageEnd()
+EndProcedure
+
+; `level errors ethernet`: WHICH ACCESSES OF THE ETHERNET CONTROLLER ARE BAD, AND UNTIL WHEN. Each of the old stop's, and three of
+; blocks beside, alone and with a look behind it: with the controller as it is, then with its port named, then let out of the
+; reset of SYS_RBUF_FLUSH_CTRL, which are the two things its start does first. Then what the monitor does today. At the prompt, with Ethernet down.
+Global errorBad.i
+Procedure errorStep(*what)
+  Define was.i
+  was = gErrorTaken
+  ErrorLook(#ERROR_TEXT, *what)
+  Print("  ") : UartWriteStr(*what) : Print(": ")
+  If gErrorTaken = was : PrintN("good") : ProcedureReturn : EndIf
+  errorBad = errorBad + 1
+  Print("AN ERROR, ESR=") : PutHex16(gErrorEsr) : PrintNl()
+EndProcedure
+Procedure.i errorEthRead(off.i)
+  ProcedureReturn PeekN(#GENET_BASE + off)
+EndProcedure
+Procedure errorEthWrite(off.i, v.i)
+  PokeL(#GENET_BASE + off, v)
+EndProcedure
+; How many of the MAC block's four were bad.
+Procedure.i errorEthPass()
+  Define v.i, before.i, mac.i
+  errorEthRead(#GENET_MDIO_CMD)                  : errorStep("read MDIO_CMD, +0E14")
+  errorEthRead(#GENET_RBUF_CTRL)                 : errorStep("read RBUF_CTRL, +0300")
+  errorEthRead(#GENET_EXT_RGMII_OOB_CTRL)        : errorStep("read EXT_RGMII_OOB_CTRL, +008C")
+  v = errorEthRead(#GENET_TDMA_CTRL)             : errorStep("read TDMA_CTRL, +5044")
+  errorEthWrite(#GENET_TDMA_CTRL, v & ~#GENET_DMA_EN) : errorStep("write TDMA_CTRL, +5044")
+  v = errorEthRead(#GENET_RDMA_CTRL)             : errorStep("read RDMA_CTRL, +3044")
+  errorEthWrite(#GENET_RDMA_CTRL, v & ~#GENET_DMA_EN) : errorStep("write RDMA_CTRL, +3044")
+  before = errorBad
+  errorEthRead(#GENET_UMAC_CMD)                  : errorStep("read UMAC_CMD, +0808")
+  errorEthWrite(#GENET_UMAC_CMD, 0)              : errorStep("write UMAC_CMD, +0808")
+  errorEthWrite(#GENET_UMAC_TX_FLUSH, 1)         : errorStep("write 1 to UMAC_TX_FLUSH, +0B34")
+  delayMicroseconds(10)
+  errorEthWrite(#GENET_UMAC_TX_FLUSH, 0)         : errorStep("write 0 to UMAC_TX_FLUSH, +0B34")
+  mac = errorBad - before
+  ProcedureReturn mac
+EndProcedure
+Procedure Level0ErrorEthernet()
+  Define port.i, flush.i, a.i, b.i, c.i, now.i
+  If UartOnConsoleCore() <> 0 : PrintN("!! at the prompt only, with no program running.") : ProcedureReturn : EndIf
+  If gErrorLooks = 0 : PrintN("!! this start of the monitor is at exception level 3, and takes no such error.") : ProcedureReturn : EndIf
+  If gEthUp <> 0 Or GenetStarted() <> 0 Or GenetDmaRuns() <> 0
+    PrintN("!! the Ethernet controller is running. net down first.")
+    ProcedureReturn
+  EndIf
+  ErrorLook(#ERROR_COMMAND, errorCommand())
+  errorBad = 0
+  port = errorEthRead(#GENET_SYS_PORT_CTRL) : flush = errorEthRead(#GENET_SYS_RBUF_FLUSH_CTRL)
+  Print("1. As it is: SYS_PORT_CTRL ") : PrintDec(port) : Print(", SYS_RBUF_FLUSH_CTRL $") : PutHex8(flush)
+  If GenetUmacAnswers() <> 0 : PrintN(". By these the MAC has been brought up.") : Else : PrintN(". By these nobody has brought the MAC up.") : EndIf
+  a = errorEthPass()
+  PrintN("2. SYS_PORT_CTRL at 3, the PHY of this board:")
+  errorEthWrite(#GENET_SYS_PORT_CTRL, #GENET_PORT_MODE_EXT_GPHY) : errorStep("write SYS_PORT_CTRL, +0004")
+  delayMicroseconds(10)
+  b = errorEthPass()
+  PrintN("3. And SYS_RBUF_FLUSH_CTRL as the start does it: 2, then 0:")
+  errorEthWrite(#GENET_SYS_RBUF_FLUSH_CTRL, errorEthRead(#GENET_SYS_RBUF_FLUSH_CTRL) | 2) : delayMicroseconds(10)
+  errorEthWrite(#GENET_SYS_RBUF_FLUSH_CTRL, errorEthRead(#GENET_SYS_RBUF_FLUSH_CTRL) & ~2) : delayMicroseconds(10)
+  errorEthWrite(#GENET_SYS_RBUF_FLUSH_CTRL, 0) : errorStep("write SYS_RBUF_FLUSH_CTRL, +0008")
+  delayMicroseconds(10)
+  c = errorEthPass()
+  errorEthWrite(#GENET_SYS_RBUF_FLUSH_CTRL, flush) : errorEthWrite(#GENET_SYS_PORT_CTRL, port)
+  PrintN("4. Both as they were, and what the monitor does today:")
+  errorStep("the two put back")
+  now = errorBad
+  EthPayloadStopChecked() : errorStep("the stop, as at every program's start and end")
+  EthCableIn()            : errorStep("the question whether a cable is in, by MDIO")
+  now = errorBad - now
+  Print("FOUND: ")
+  If a = 0
+    Print("the MAC block answers as it is")
+  ElseIf b = 0
+    Print("the MAC block answers once SYS_PORT_CTRL names the PHY, and not before")
+  ElseIf c = 0
+    Print("the MAC block answers once SYS_RBUF_FLUSH_CTRL has been written to 0, and not before")
+  Else
+    Print("the MAC block answers after neither of the start's first two steps")
+  EndIf
+  If now = 0 : PrintN("; the monitor's own stop and link question make no error.") : Else : PrintN("; AND THE MONITOR'S OWN STOP OR LINK QUESTION STILL MAKES ONE.") : EndIf
+EndProcedure
+
+Procedure Level0ErrorSay()
+  Define i.i, n.i
+  For i = 0 To gErrorRows - 1 : n = n + gErrorCount[i] : Next
+  For i = 1 To 3 : n = n + gErrorCore[i * 4] : Next
+  If n = 0 : ProcedureReturn : EndIf
+  Print("  errors    devices of this board reported ") : PrintDec(n) : PrintN(" errors to the processor (SError). level errors says where.")
+EndProcedure
+
+Procedure errorV3d(n.i)
+  Select n
+    Case 1  : ErrorLook(#ERROR_TEXT, "graphics chip 1: its two command threads reset and its MMU off")
+    Case 2  : ErrorLook(#ERROR_TEXT, "graphics chip 2: its bridge's identity read")
+    Case 3  : ErrorLook(#ERROR_TEXT, "graphics chip 3: its slave bridge stopped")
+    Case 4  : ErrorLook(#ERROR_TEXT, "graphics chip 4: its master bridge stopped")
+    Case 5  : ErrorLook(#ERROR_TEXT, "graphics chip 5: its clock off, by the firmware")
+    Case 6  : ErrorLook(#ERROR_TEXT, "graphics chip 6: put into reset")
+    Case 7  : ErrorLook(#ERROR_TEXT, "graphics chip 7: out of reset, its clock on")
+    Case 8  : ErrorLook(#ERROR_TEXT, "graphics chip 8: its master bridge open")
+    Case 9  : ErrorLook(#ERROR_TEXT, "graphics chip 9: its slave bridge open")
+    Case 10 : ErrorLook(#ERROR_TEXT, "graphics chip 10: its own identity read")
+  EndSelect
+EndProcedure
+
+; 1 when the walls stand and the rooms open.
+Procedure.i l0Proof(bss.i, page.i)
+  Define i.i, n.i
+  If l0Closed(0) = 0 Or l0Closed(HwMonLo()) = 0 Or l0Closed(HwMonHi()) = 0 : ProcedureReturn 0 : EndIf
+  If l0Closed(@gSvcTab[0]) = 0 Or l0Closed(l0Table(0)) = 0 Or l0Closed(l0StackNow()) = 0 : ProcedureReturn 0 : EndIf
+  If l0Closed(CacheTablesBase()) = 0 Or l0Closed(#MON_PHASE_LO) = 0 Or l0Closed(#MON_STACK - 8) = 0 : ProcedureReturn 0 : EndIf
+  If l0Closed(#UART_BASE) = 0 Or l0Closed(#IG_D) = 0 Or l0Closed(#SAFETY_PM_BASE) = 0 Or l0Closed($600000000) = 0 : ProcedureReturn 0 : EndIf
+  If DisplayReady() <> 0
+    If l0Closed(DisplayBase()) = 0 : ProcedureReturn 0 : EndIf
+  EndIf
+  n = HwMonRegions()
+  For i = 0 To n - 1
+    If HwMonRegionLo(i) <= HwMonRegionHi(i)
+      If l0Closed(HwMonRegionLo(i)) = 0 Or l0Closed(HwMonRegionHi(i)) = 0 : ProcedureReturn 0 : EndIf
+      If l0Closed(HwMonRegionLo(i) + (HwMonRegionHi(i) - HwMonRegionLo(i)) / 2) = 0 : ProcedureReturn 0 : EndIf
+    EndIf
+  Next
+  If l0Is(l0_imgLo, l0_imgLo, 0) = 0 Or l0Is(l0_imgHi, l0_imgHi, 0) = 0 : ProcedureReturn 0 : EndIf
+  If bss <> 0
+    If l0Is(bss, bss, 1) = 0 : ProcedureReturn 0 : EndIf
+  EndIf
+  If l0Is(l0_stackTop - 8, l0_stackTop - 8, 1) = 0 : ProcedureReturn 0 : EndIf
+  ; Every part of its own, in its middle as well as at its ends; and what lies just outside each.
+  For i = 0 To l0_regions - 1
+    If l0_lo[i] < #L0_PAGE
+      n = l0_lo[i] + (l0_hi[i] - l0_lo[i]) / 2
+      If l0Is(l0_lo[i], l0_lo[i], l0_mayWrite[i]) = 0 Or l0Is(n, n, l0_mayWrite[i]) = 0 Or l0Is(l0_hi[i], l0_hi[i], l0_mayWrite[i]) = 0 : ProcedureReturn 0 : EndIf
+      If Level0Where(l0_lo[i] - 1, 1, 0) = 0 : If l0Closed(l0_lo[i] - 1) = 0 : ProcedureReturn 0 : EndIf : EndIf
+      If Level0Where(l0_hi[i] + 1, 1, 0) = 0 : If l0Closed(l0_hi[i] + 1) = 0 : ProcedureReturn 0 : EndIf : EndIf
+    EndIf
+  Next
+  If l0Is(#L0_PAGE, page, 0) = 0 Or l0Is(#L0_PAGE_TEXT, page + 4096, 0) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  A START
+; ----------------------------------------------------------------------
+Procedure.i l0No(*words)
+  *l0_notWhy = *words
+  ProcedureReturn 0
+EndProcedure
+; Whole pages of the program's, by the processor's own instruction for a line of the cache: a heap window can have 3 GB. Its memory
+; is write-back in the monitor's tables, and the caches are on. The deadman does not run out over it.
+Procedure l0Lines(lo.i, hi.i)
+  ASM
+l0_lines_next:
+    .word 0xD50B7420                 ; dc zva, x0
+    add  x0, x0, #64
+    cmp  x0, x1
+    b.lo l0_lines_next
+    dsb  sy
+  EndASM
+EndProcedure
+Procedure l0Wipe(lo.i, hi.i)
+  Define part.i
+  While lo < hi
+    part = hi - lo : If part > $10000000 : part = $10000000 : EndIf
+    l0Lines(lo, lo + part)
+    SafetyWatchdogPet()
+    lo = lo + part
+  Wend
+EndProcedure
+Procedure l0Zero(lo.i, hi.i)           ; bytes, hi not included
+  While lo < hi And (lo & 7) <> 0 : PokeA(lo, 0) : lo = lo + 1 : Wend
+  While lo + 8 <= hi : PokeI(lo, 0) : lo = lo + 8 : Wend
+  While lo < hi : PokeA(lo, 0) : lo = lo + 1 : Wend
+EndProcedure
+
+; The largest piece of the heap window beside the image, the variables and the stack, each with a page left free
+; below it, so that what runs down out of the stack meets nothing.
+Global Dim l0_cutLo.i[4]
+Global Dim l0_cutHi.i[4]
+Procedure l0HeapWindow()
+  Define i.i, k.i, t.i, at.i, bestLo.i, bestHi.i, lo.i, hi.i
+  lo = (gGoHeapLo + 4095) & -4096 : hi = gGoHeapHi & -4096
+  gGoHeapLo = 0 : gGoHeapHi = 0
+  For i = 0 To 1
+    For k = 0 To 1
+      If l0_cutLo[k] > l0_cutLo[k + 1]
+        t = l0_cutLo[k] : l0_cutLo[k] = l0_cutLo[k + 1] : l0_cutLo[k + 1] = t
+        t = l0_cutHi[k] : l0_cutHi[k] = l0_cutHi[k + 1] : l0_cutHi[k + 1] = t
+      EndIf
+    Next
+  Next
+  at = lo
+  For k = 0 To 3
+    t = hi
+    If k < 3
+      If l0_cutHi[k] = 0 : Continue : EndIf
+      t = l0_cutLo[k] - 4096
+      If t > hi : t = hi : EndIf
+    EndIf
+    If t - at > bestHi - bestLo : bestLo = at : bestHi = t : EndIf
+    If k < 3
+      If l0_cutHi[k] > at : at = l0_cutHi[k] : EndIf
+    EndIf
+  Next
+  If bestHi > bestLo : gGoHeapLo = bestLo : gGoHeapHi = bestHi : gGoHeapKey = #PAY_HEAP_KEY : Else : gGoHeapKey = 0 : EndIf
+EndProcedure
+
+Procedure l0Page(page.i)
+  Define i.i
+  For i = 0 To 1023 : PokeI(page + i * 8, 0) : Next              ; both: the answers of the last program as well
+  PokeI(page, gSvcTab[0]) : PokeI(page + 8, gSvcTab[1])
+  For i = 0 To #SVC_SLOT_COUNT - 1
+    PokeI(page + 16 + i * 8, #L0_PAGE + 16 + #SVC_SLOT_COUNT * 8 + i * 8)
+    PokeL(page + 16 + #SVC_SLOT_COUNT * 8 + i * 8, $D4000001 | (i << 5))
+    PokeL(page + 20 + #SVC_SLOT_COUNT * 8 + i * 8, $D65F03C0)
+  Next
+  l0_exitAt = #L0_PAGE + 16 + #SVC_SLOT_COUNT * 16
+  PokeL(page + 16 + #SVC_SLOT_COUNT * 16, $D4000001 | (#L0_EXIT << 5))
+  PokeL(page + 20 + #SVC_SLOT_COUNT * 16, $14000000)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE PINS. What a program changes is as it was when it has ended. The level a pin would have driven, had it been an
+;  output, cannot be read back from the chip, so an input is an input again and no more is promised.
+; ----------------------------------------------------------------------
+Global Dim l0_pin.i[64]                ; 0, or 1 + the mode, the alternate function and the level it had
+Procedure l0PinKeep(pin.i)
+  If pin < 0 Or pin > 63 : ProcedureReturn : EndIf
+  If l0_pin[pin] <> 0 : ProcedureReturn : EndIf
+  l0_pin[pin] = 1 + ((HwGpioModeGet(pin) & 255) | ((HwGpioAltGet(pin) & 255) << 8) | ((HwGpioLevelGet(pin) & 1) << 16))
+EndProcedure
+Procedure l0PinsBack()
+  Define i.i, v.i
+  For i = 0 To 63
+    If l0_pin[i] <> 0
+      v = l0_pin[i] - 1 : l0_pin[i] = 0
+      If (v & 255) = #HW_GPIO_ALT
+        PinAlt(i, (v >> 8) & 255)
+      ElseIf (v & 255) = #HW_GPIO_OUT
+        HwGpioWrite(i, (v >> 16) & 1) : HwGpioMode(i, #HW_GPIO_OUT)
+      Else
+        HwGpioMode(i, #HW_GPIO_IN)
+      EndIf
+    EndIf
+  Next
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  WHAT STAYS OF ONE THROUGH A RESTART
+; ----------------------------------------------------------------------
+Procedure l0Record(lo.i, bytes.i)
+  Define k.i, sum.i
+  PokeI(#L0_REC + 8, lo) : PokeI(#L0_REC + 16, bytes)
+  For k = 0 To 3 : PokeI(#L0_REC + 24 + k * 8, PeekI(@gPmfWant[0] + k * 8)) : Next
+  sum = #L0_REC_MAGIC
+  For k = 1 To 6 : sum = sum + PeekI(#L0_REC + k * 8) : Next
+  PokeI(#L0_REC + 56, sum) : PokeI(#L0_REC, #L0_REC_MAGIC)
+  MonTrailFlushAt(#L0_REC)
+EndProcedure
+; Once in a start, before anything is entered. The program this board restarted in the middle of is still in its
+; memory, and an autoboot record or a typed address may lead to it.
+Procedure Level0Left()
+  Define k.i, sum.i, lo.i, bytes.i
+  If PeekI(#L0_REC) <> #L0_REC_MAGIC : ProcedureReturn : EndIf
+  sum = #L0_REC_MAGIC
+  For k = 1 To 6 : sum = sum + PeekI(#L0_REC + k * 8) : Next
+  If PeekI(#L0_REC + 56) <> sum : ProcedureReturn : EndIf
+  PmfSeenAt0Add(#L0_REC + 24)
+  lo = PeekI(#L0_REC + 8) : bytes = PeekI(#L0_REC + 16)
+  If lo < 1 Or bytes < 1 : ProcedureReturn : EndIf
+  If InPayload(lo, lo + bytes - 1) <> 0 : l0Zero(lo, lo + bytes) : EndIf
+  gEntryLevel0 = 1
+  PokeI(#L0_REC + 56, sum - lo - bytes) : PokeI(#L0_REC + 8, 0) : PokeI(#L0_REC + 16, 0)
+  MonTrailFlushAt(#L0_REC)
+EndProcedure
+
+Procedure.i Level0Open()
+  Define imgEnd.i, bss.i, bssEnd.i, stackLo.i, page.i, ok.i, size.i
+  l0_regions = 0
+  If MmuEl() <> 2 : ProcedureReturn l0No("this start of the monitor is at level 3, and only a monitor at level 2 can hold a program at level 0") : EndIf
+  If gCacheOn = 0 : ProcedureReturn l0No("the monitor's caches could not be turned on, and a program at level 0 works through them") : EndIf
+  l0_imgLo = gPmfLoad : l0_imgHi = gPmfLoad + gPmfImgLen - 1
+  If (gPmfLoad & 4095) <> 0 : ProcedureReturn l0No("its image does not begin on a page of 4096 bytes") : EndIf
+  imgEnd = (gPmfLoad + gPmfImgLen + 4095) & -4096
+  bss = 0 : bssEnd = 0
+  If gPmfBssLen > 0
+    bss = gPmfBssBase : bssEnd = (gPmfBssBase + gPmfBssLen + 4095) & -4096
+    If (bss & 4095) <> 0 : ProcedureReturn l0No("its variables do not begin on a page of 4096 bytes") : EndIf
+    If bss < imgEnd And bssEnd > gPmfLoad : ProcedureReturn l0No("its variables share a page with its code") : EndIf
+  EndIf
+  size = gPmfStackBytes : If size = 0 : size = #L0_STACK : EndIf
+  If (size & 4095) <> 0 Or size < $10000 Or size > $10000000 : ProcedureReturn l0No("its container asks for a stack that is no number of pages between 64 KiB and 256 MiB") : EndIf
+  If (gPmfStack & 4095) <> 0 : ProcedureReturn l0No("the top of its stack is not the end of a page of 4096 bytes") : EndIf
+  l0_stackTop = gPmfStack : stackLo = gPmfStack - size
+  If InPayload(stackLo, gPmfStack - 1) = 0 : ProcedureReturn l0No("its stack is not inside a payload window") : EndIf
+  If stackLo < imgEnd And gPmfStack > gPmfLoad : ProcedureReturn l0No("its stack lies over its code") : EndIf
+  If bss <> 0 And stackLo < bssEnd And gPmfStack > bss : ProcedureReturn l0No("its stack lies over its variables") : EndIf
+  If InPayload(gPmfLoad, imgEnd - 1) = 0 : ProcedureReturn l0No("the last page of its image is not all in a payload window") : EndIf
+  If bss <> 0
+    If InPayload(bss, bssEnd - 1) = 0 : ProcedureReturn l0No("the last page of its variables is not all in a payload window") : EndIf
+  EndIf
+  l0_entryAt = gPmfEntry
+
+  ; What shares the last pages with it, and what an earlier program left on the stack, is not its to read.
+  l0Zero(gPmfLoad + gPmfImgLen, imgEnd)
+  If bss <> 0 : l0Zero(gPmfBssBase + gPmfBssLen, bssEnd) : EndIf
+  l0Wipe(stackLo, gPmfStack)
+
+  l0_cutLo[0] = gPmfLoad : l0_cutHi[0] = imgEnd
+  l0_cutLo[1] = bss : l0_cutHi[1] = bssEnd
+  l0_cutLo[2] = stackLo : l0_cutHi[2] = gPmfStack
+  If gGoHeapKey <> 0 And gPmfHeapWanted <> 0 : l0HeapWindow() : Else : gGoHeapLo = 0 : gGoHeapHi = 0 : gGoHeapKey = 0 : EndIf
+
+  If gGoHeapKey <> 0 : l0Wipe(gGoHeapLo, gGoHeapHi) : EndIf
+
+  page = (@l0_pageMem[0] + 4095) & -4096
+  If gSvcBuilt = 0 : BuildServiceTable() : EndIf
+  l0Page(page)
+  l0_answers = page + 4096 : l0_answersAt = #L0_PAGE_TEXT
+  l0_x0 = 0 : If gGoX0 <> 0 : l0_x0 = #L0_PAGE : EndIf
+
+  l0_used = 0 : l0_full = 0 : l0NewTable()
+  ok = l0Map(gPmfLoad, gPmfLoad, imgEnd - gPmfLoad, #L0_RX)
+  If ok <> 0 And bss <> 0 : ok = l0Map(bss, bss, bssEnd - bss, #L0_RW) : EndIf
+  If ok <> 0 : ok = l0Map(stackLo, stackLo, size, #L0_RW) : EndIf
+  If ok <> 0 And gGoHeapKey <> 0 : ok = l0Map(gGoHeapLo, gGoHeapLo, gGoHeapHi - gGoHeapLo, #L0_RW) : EndIf
+  If ok <> 0 : ok = l0Map(#L0_PAGE, page, 4096, #L0_RX) : EndIf
+  If ok <> 0 : ok = l0Map(#L0_PAGE_TEXT, page + 4096, 4096, #L0_RO) : EndIf
+  If ok = 0 : ProcedureReturn l0No("its memory could not be laid out: two of its parts overlap, or it is in too many pieces") : EndIf
+
+  Level0Region(gPmfLoad, imgEnd - gPmfLoad, 0, 0)
+  If bss <> 0 : Level0Region(bss, bssEnd - bss, 1, 0) : EndIf
+  Level0Region(stackLo, size, 1, 0)
+  If gGoHeapKey <> 0 : Level0Region(gGoHeapLo, gGoHeapHi - gGoHeapLo, 1, 0) : EndIf
+  Level0Region(#L0_PAGE, 4096, 0, page - #L0_PAGE)
+  Level0Region(#L0_PAGE_TEXT, 4096, 0, page + 4096 - #L0_PAGE_TEXT)
+
+  Level0Rows()
+  ErrorLook(#ERROR_TEXT, "level 0, before: the caches on, the other cores started, its memory cleared, its tables built")
+  l0_oldEvents = AnvilSchedulerReadControl()
+  MmuBarrier()
+  l0RegsOn(l0Table(0))
+  If l0Proof(bss, page) = 0
+    l0RegsOff() : AnvilSchedulerWriteControl(l0_oldEvents)
+    ProcedureReturn l0No("the processor would not keep it out of the monitor's memory, or not let it into its own. What was asked is reading and writing; what it could execute cannot be asked. This is a defect of the monitor")
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; What cache.pi4's RunAt calls in the place of CallAddr, with everything else as for any program.
+Procedure Level0Run()
+  Define i.i
+  l0_why = #L0_NOT_ENTERED : l0_rc = 0 : *l0_notWhy = 0
+  l0_errors = 0 : l0_errorRow = 0 : l0_errorAt = 0 : l0_ticks = 0
+  ; Nothing of the last program's or the prompt's is there for this one to ask about: no sentence, no open
+  ; file, no listing somebody left in the middle, no error of theirs.
+  gSvcDetail = 0
+  SvcFileHReset() : FsCursorNone()
+  gHwFileErr = #HW_FILE_OK : gHwFileFsText = 0
+  Level0OwnForget()
+  l0_failsWas = PmfDecOf(SettingsGet(SvcKeyFails()), 0)
+  If gPmfAutoRuns = 0 : l0_failsWas = 0 : EndIf
+  If gPmfAutoRuns <> 0 : Level0Root(@gPmfName[0]) : Else : Level0Root(@gPmfRunFile[0]) : EndIf
+  If l0_rootState = 1 And gHwFileMounted <> 0
+    If l0RootHolds(#SVC_BASE_FILE + 1) = 0 : l0_rootState = 0 : EndIf
+  EndIf
+  PmfSeenAt0Add(@gPmfWant[0])
+  l0Record(gPmfLoad, gPmfImgLen)
+  AnvilStore(@l0_endAsked, 0)
+  CachePayload(1)                      ; the caches, and with them the console's core
+  If Level0Open() <> 0
+    If gInterruptReady <> 0
+      If AtPrepare(TickHz() / 100) <> 0
+        If AtArm() <> 0 : l0_ticks = 1 : Else : AtRelease() : EndIf
+      EndIf
+    EndIf
+    gPayloadDidEnter = 1
+    ErrorLook(#ERROR_TEXT, "level 0: the processor asked about its walls, and the timer set")
+    l0_began = Ticks()
+    AnvilStore(@l0_on, 1)
+    level0Enter()
+    AnvilStore(@l0_on, 0)
+    ErrorLook(#ERROR_TEXT, "level 0: the last service, or the program's own end")
+    If at_ready <> 0 : AtRelease() : EndIf
+    l0RegsOff()
+    AnvilSchedulerWriteControl(l0_oldEvents)
+    gSvcFrameOpen = 0 : gSvcClipW = 0 : gSvcClipH = 0
+    CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+    ext_linksClosed = 0
+    CompilerEndIf
+    Level0PrintEnd()
+    l0PinsBack()
+  EndIf
+  ; All of its memory, its code first of all; of one that was not entered, its code.
+  If gCacheOn <> 0
+    For i = 0 To l0_regions - 1
+      If l0_lo[i] < #L0_PAGE : l0Wipe(l0_lo[i], l0_hi[i] + 1) : EndIf
+    Next
+  EndIf
+  If l0_regions = 0 Or gCacheOn = 0 : l0Zero(gPmfLoad, gPmfLoad + gPmfImgLen) : EndIf
+  l0Record(0, 0)
+  gGoRc = l0_rc
+  If l0_why <> #L0_ENDED_RETURN
+    gGoRc = $4C30000000000000 | l0_why
+    RunRecordEnded(l0_why, l0_esr, l0_pc, l0_far)
+  EndIf
+EndProcedure
+Procedure.i Level0Running() : ProcedureReturn AnvilLoad(@l0_on) : EndProcedure
+Procedure.i Level0CanBeStopped() : ProcedureReturn l0_ticks : EndProcedure
+Procedure Level0StopNow()
+  AnvilStore(@l0_endAsked, 1)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  WHAT BECAME OF IT, in the place of the line about its x0
+; ----------------------------------------------------------------------
+Procedure l0Where(at.i)
+  PutAddr(at)
+  If at >= l0_imgLo And at <= l0_imgHi
+    Print(" (its image + $") : PutAddr(at - l0_imgLo) : Print(")")
+  ElseIf at >= #L0_PAGE And at < #L0_PAGE_TEXT
+    Print(" (the stub of a service)")
+  EndIf
+EndProcedure
+Procedure l0Cause(esr.i)
+  Define ec.i, st.i
+  ec = (esr >> 26) & 63 : st = esr & 63
+  Select ec
+    Case $24
+      If (esr & 64) <> 0 : Print("it wrote to ") : Else : Print("it read from ") : EndIf
+      PutAddr(l0_far)
+      If (st & $3C) = $0C : Print(", which it may only read") : ElseIf st = $21 : Print(", which is not aligned for that access") : Else : Print(", which is not its memory") : EndIf
+    Case $20
+      Print("it jumped to ") : PutAddr(l0_far)
+      If (st & $3C) = $0C : Print(", where it may not run code") : Else : Print(", which is not its memory") : EndIf
+    Case $00 : Print("it executed an instruction that does not exist at level 0")
+    Case $18 : Print("it used a system register that is not open to level 0")
+    Case $22 : Print("it jumped to an address that is no multiple of 4")
+    Case $26 : Print("its stack pointer was no multiple of 16")
+    Case $2C : Print("a floating-point exception was enabled and taken")
+    Case $3C : Print("it executed a BRK")
+    Default  : Print("a processor exception of class $") : PutHex8(ec)
+  EndSelect
+EndProcedure
+; 1 when the ordinary line about a return is the right one.
+Procedure.i Level0Say()
+  If l0_why = #L0_NOT_ENTERED
+    PrintN("!! The program was not entered at exception level 0:")
+    Print("   ") : UartWriteStr(*l0_notWhy) : PrintN(".")
+    ProcedureReturn 0
+  EndIf
+  If l0_refused > 0
+    Print("The program asked ") : PrintDec(l0_refused) : Print(" times for a service a level-0 program does not get, the last time for ")
+    If l0_name[l0_refusedLast] <> 0 : UartWriteStr(l0_name[l0_refusedLast]) : Else : Print("slot ") : PrintDec(l0_refusedLast) : EndIf
+    PrintN(".")
+  EndIf
+  If l0_errors > 0
+    Print("While it ran, devices of the monitor's reported ") : PrintDec(l0_errors) : PrintN(" errors to the processor (SError), which are not the")
+    Print("  program's. The last: ESR=") : PutHex16(l0_errorEsr) : Print(", after ")
+    If l0_errorSlot >= 0 And l0_errorSlot < #SVC_SLOT_COUNT
+      If l0_name[l0_errorSlot] <> 0 : UartWriteStr(l0_name[l0_errorSlot]) : Else : Print("service ") : PrintDec(l0_errorSlot) : EndIf
+    Else
+      Print("no service yet")
+    EndIf
+    PrintN(".")
+  EndIf
+  If l0_linesLost > 0
+    PrintDec(l0_linesLost) : PrintN(" lines of its text were left out: they came faster than they could be shown or kept.")
+  EndIf
+  If l0_why = #L0_ENDED_RETURN : ProcedureReturn 1 : EndIf
+  Print("!! The monitor ended the program, which ran at exception level 0: ")
+  Select l0_why
+    Case #L0_ENDED_FAULT
+      l0Cause(l0_esr) : PrintN(".")
+    Case #L0_ENDED_POINTER
+      UartWriteStr(l0_name[l0_badSlot]) : PrintN(" was given memory")
+      Print("   that is not the program's")
+      If l0_badWrites <> 0 : Print(" to write") : EndIf
+      Print(": argument ") : PrintDec(l0_badArg + 1) : Print(", ") : PutAddr(l0_badPtr) : Print(", ") : PrintDec(l0_badBytes) : PrintN(" bytes.")
+    Case #L0_ENDED_SLOT
+      Print("it asked for service ") : PrintDec(l0_badSlot) : PrintN(", and there is none.")
+    Case #L0_ENDED_STOP
+      PrintN("the console said `stop now`.")
+    Case #L0_ENDED_ERRORS
+      PrintN("the processor reported one device error after another, 16 of them.")
+    Case #L0_ENDED_FIQ
+      PrintN("a fast interrupt (FIQ) came, and this monitor")
+      PrintN("   uses none. That is no fault of the program's.")
+  EndSelect
+  Print("   PC=") : l0Where(l0_pc) : Print(" LR=") : l0Where(l0_lr) : PrintNl()
+  Print("   ESR=") : PutHex16(l0_esr) : Print(" FAR=") : PutHex16(l0_far) : PrintNl()
+  PrintN("   The monitor and the board go on. `last run` keeps this.")
+  ProcedureReturn 0
+EndProcedure

@@ -149,6 +149,7 @@ Global gLoLo.i                 ;            lowest address written
 Global gHiHi.i                 ;            highest address written
 Global gEntry.i                ;            entry point
 Global gHaveEntry.i
+Global gEntryLevel0.i          ; 1: what was placed last was for exception level 0. It is no entry for `run`
 
 Procedure RememberContiguousLoad(address.i,bytes.i)
   gLoLo=address : gHiHi=address+bytes-1
@@ -167,6 +168,8 @@ Global gGoHeapLo.i
 Global gGoHeapHi.i
 Global gGoHeapKey.i
 Global gGoHeapAt.i
+#PAY_LEVEL0_TABLE = $900000000   ; where a program at level 0 finds its service table: an address only it has
+Global gGoLevel0.i              ; 1: enter it at exception level 0, where the board can (the container's mark)
 #PAY_HEAP_KEY = $3150414548464D50   ; the bytes "PMFHEAP1" in memory order
 
 ; Saved machine context and entry-register staging belong to the selected
