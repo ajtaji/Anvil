@@ -314,6 +314,12 @@ XIncludeFile "Anvil/Core/mod_manifest.pbi"
 XIncludeFile "Anvil/Core/mod_cmd.pbi"
 XIncludeFile "Anvil/Core/shotarm.pbi"
 XIncludeFile "Anvil/Core/bootfile_cmd.pbi"
+#ANVIL_DEPLOY = 0                      ; it cannot close every way in: HwDeploySayOpen says which
+XIncludeFile "Anvil/Core/deploy_cmd.pbi"
+Procedure HwDeploySayOpen()
+  PrintN("   The serial console, and the network console over Wi-Fi with its loader. And this board")
+  PrintN("   starts no program by itself: it always comes up at its prompt.")
+EndProcedure
 XIncludeFile "Anvil/Core/fan.pbi"
 XIncludeFile "Anvil/Core/fan_cmd.pbi"
 ; The same renderer-neutral TrueType parser, resident slots, and font
@@ -1393,6 +1399,8 @@ Procedure.i HwCommandDispatch(c.i)
       CmdVersion()
     ElseIf WordIs("setexpr") <> 0
       CmdSetexpr()
+    ElseIf WordIs("deploy") <> 0
+      CmdDeploy()
     ElseIf WordIs("gpio") <> 0
       CmdGpio()
     ElseIf WordIs("i2c") <> 0

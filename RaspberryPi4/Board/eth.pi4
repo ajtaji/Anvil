@@ -827,6 +827,7 @@ EndProcedure
 ;  is entitled to an explanation somewhere.
 ; ----------------------------------------------------------------------
 Procedure EthServeDhcp()
+  If AnvilDeployed() <> 0 : ProcedureReturn : EndIf
   If (gEthIp & DhcpdMask()) = (DhcpdSelf() & DhcpdMask())
     PrintN("wired: this board is NOT handing out addresses on this cable - the")
     PrintN("   address it holds is already inside the block the pool comes out of,")

@@ -495,6 +495,13 @@ XIncludeFile "Anvil/Core/mod_cmd.pbi"
 ; arm state lives in shotarm.pbi, which has no screen of its own to need.
 XIncludeFile "Anvil/Core/shotarm.pbi"
 XIncludeFile "Anvil/Core/bootfile_cmd.pbi"
+#ANVIL_DEPLOY = 0                      ; it cannot close every way in: HwDeploySayOpen says which
+XIncludeFile "Anvil/Core/deploy_cmd.pbi"
+Procedure HwDeploySayOpen()
+  PrintN("   The console of the firmware Anvil runs under, with its keyboard, and the file of commands")
+  PrintN("   that can be left for this prompt. The firmware and the Linux beside it are not Anvil's to")
+  PrintN("   close.")
+EndProcedure
 ; The fan curve and the `fan` command. Both Core and both compiled here
 ; even though #CAP_PWM is 0: one command for every board, degrading
 ; through RequireCap, is the model - there is no second copy and no
@@ -824,6 +831,8 @@ Procedure.i HwCommandDispatch(c.i)
       CmdVersion()
     ElseIf WordIs("setexpr") <> 0
       CmdSetexpr()
+    ElseIf WordIs("deploy") <> 0
+      CmdDeploy()
     ElseIf WordIs("gpio") <> 0
       CmdGpio()
     ElseIf WordIs("i2c") <> 0

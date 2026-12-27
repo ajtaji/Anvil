@@ -14,6 +14,7 @@
 #GUARD_PAYLOAD   = 9                   ; a payload has the processor: its watchdog is the deadman, or none
 #GUARD_AT_PROMPT = 10 | #GUARD_DOG     ; at the prompt, between two rounds
 #GUARD_QUIET     = 11                  ; a silent wait that was asked for (wifi test)
+#GUARD_DEPLOYED  = 12 | #GUARD_DOG     ; a deployed board loads its program, or waits to start again
 #GUARD_SECONDS   = 15
 ; A step of the start: 32 and its number. The watchdog stands behind each, for as long as the step may take.
 #GUARD_BOOT       = 32

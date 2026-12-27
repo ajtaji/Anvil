@@ -122,6 +122,17 @@ Procedure.i RockRecoveryLineIsFontAtlas()
   ProcedureReturn Bool((PeekA(@rock_recovery_line[0]) & 255)=102 And (PeekA(@rock_recovery_line[1]) & 255)=111 And (PeekA(@rock_recovery_line[2]) & 255)=110 And (PeekA(@rock_recovery_line[3]) & 255)=116 And (PeekA(@rock_recovery_line[4]) & 255)=97 And (PeekA(@rock_recovery_line[5]) & 255)=116 And (PeekA(@rock_recovery_line[6]) & 255)=108 And (PeekA(@rock_recovery_line[7]) & 255)=97 And (PeekA(@rock_recovery_line[8]) & 255)=115)
 EndProcedure
 
+; deploy, and anything behind it (Anvil/Core/deployed.pbi).
+Procedure.i RockRecoveryLineIsDeploy()
+  Protected i.i, *word="deploy"
+  If rock_recovery_length<6 : ProcedureReturn 0 : EndIf
+  For i=0 To 5
+    If (PeekA(@rock_recovery_line[0]+i) & 255)<>PeekA(*word+i) : ProcedureReturn 0 : EndIf
+  Next
+  If rock_recovery_length=6 : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool((PeekA(@rock_recovery_line[0]+6) & 255)=32)
+EndProcedure
+
 Procedure.i RockRecoveryLineIsPayload()
   If rock_recovery_length<7 : ProcedureReturn 0 : EndIf
   If (PeekA(@rock_recovery_line[0]) & 255)<>112 Or (PeekA(@rock_recovery_line[0]+1) & 255)<>97 Or (PeekA(@rock_recovery_line[0]+2) & 255)<>121 Or (PeekA(@rock_recovery_line[0]+3) & 255)<>108 Or (PeekA(@rock_recovery_line[0]+4) & 255)<>111 Or (PeekA(@rock_recovery_line[0]+5) & 255)<>97 Or (PeekA(@rock_recovery_line[0]+6) & 255)<>100
@@ -399,6 +410,8 @@ Procedure RockRecoveryFinishLine()
     RockUartLine("COMMANDS: help hdmi minidp payload gpuinfo fontatlas reboot storage sdmeta map read get write put writeproof trustupdate")
     RockUartLine("FILES: sd emmc fs ls [path] stat <path> cat <path> load <path> receive <len> <crc> save <path>")
     RockUartLine("       mkdir <path> rm <path> rmdir <path> mv <old> <new>; quoted paths work")
+  ElseIf RockRecoveryLineIsDeploy()<>0
+    RockUartLine("DEPLOY REFUSED: THIS SERIAL CONSOLE WOULD STAY OPEN; THE BOARD KEEPS NO SETTINGS AND STARTS NO PROGRAM BY ITSELF")
   ElseIf RockRecoveryLineIsPayload()<>0
     If rock_recovery_fatal_mode<>0
       RockUartLine("ERR PAYLOAD DISABLED IN FATAL RECOVERY")

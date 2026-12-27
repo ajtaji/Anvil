@@ -133,6 +133,8 @@
 ; it is worth keeping: every wire access below is HwLink*(kind, ...).
 ; ======================================================================
 
+XIncludeFile "Anvil/Core/deployed.pbi"
+
 ; Most one datagram carries. 1024 leaves room for the 42 bytes of
 ; Ethernet, IPv4 and UDP header inside every link's frame ceiling this
 ; project has met; netcon_BuildUdp asks the link anyway rather than
@@ -772,7 +774,7 @@ Procedure.i NetConsoleTakeUdp(*frame, kind.i)
   Define i.i
   Define plen.i
   Define pd.i
-  If gConOn = 0
+  If gConOn = 0 Or AnvilDeployed() <> 0
     ProcedureReturn 0
   EndIf
   If NetUdpRxDstPort() <> #NETCON_PORT
@@ -1619,7 +1621,9 @@ Procedure NetConsolePump()
     ; which interfaces the console is on.
     If (gConMemberMask & (1 << k)) = 0
       HwLinkConsoleArmed(k, 1)
-      NetUdpListen(k, #NETCON_PORT, 1)
+      ; The pump is the network's as well as the console's, so a deployed board runs it. The
+      ; port it never listens to: the IP layer drops what comes for it.
+      If AnvilDeployed() = 0 : NetUdpListen(k, #NETCON_PORT, 1) : EndIf
     EndIf
     netcon_PumpOne(k)
     k = NetIfNext(k)
@@ -1674,7 +1678,7 @@ Procedure.i NetConsolePollUdp(ms.i)
   Define t0.i
   Define p.i
   Define k.i
-  If gConOn = 0
+  If gConOn = 0 Or AnvilDeployed() <> 0
     ProcedureReturn -1
   EndIf
   t0 = millis()
@@ -1798,6 +1802,7 @@ Procedure.i NetConsoleGetc()
 EndProcedure
 
 Procedure.i NetConsoleOn()
+  If AnvilDeployed() <> 0 : ProcedureReturn 0 : EndIf      ; the pump may run; there is no console
   ProcedureReturn gConOn
 EndProcedure
 
@@ -1887,6 +1892,13 @@ Procedure netcon_PublishDisarmed()
   gConMemberMask = 0
 EndProcedure
 
+; A DEPLOYED BOARD HAS NO NETWORK CONSOLE (Anvil/Core/deployed.pbi), from before its network is
+; started. Its one movable reply filter must stand somewhere all the same, because 0 there means
+; every port: it stands on the DHCP client's, which is listened to anyway.
+Procedure NetConsoleShut()
+  NetUdpBind(#HW_LINK_NONE, #DHCP_PORT_CLIENT)
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  NetConsoleStart - listen, on this kind, at the address the IP layer
 ;  holds. Idempotent: it prints its announcement exactly once per arming.
@@ -1911,6 +1923,11 @@ Procedure NetConsoleStart(kind.i)
   EndIf
   gConKind = kind
   gConIp = NetIPv4(kind)
+  If AnvilDeployed() <> 0
+    NetConsoleShut()                   ; no port, no tap, no word of it: only the pump
+    gConOn = 1
+    ProcedureReturn
+  EndIf
   ; UDP checksum off - legal over IPv4 and one less thing to get wrong.
   NetUdpChecksumTx(0)
   NetUdpBind(#HW_LINK_NONE, #NETCON_PORT)
@@ -1985,6 +2002,10 @@ Procedure NetConsoleRearm()
     EndIf
   EndIf
   k = NetIfPreferred()
+  If gConOn <> 0 And AnvilDeployed() <> 0
+    NetConsoleShut()
+    ProcedureReturn
+  EndIf
   If gConOn <> 0
     If k = #HW_LINK_NONE
       ; No interface holds a usable address at this instant - a lease

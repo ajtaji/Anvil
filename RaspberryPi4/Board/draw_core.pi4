@@ -329,6 +329,7 @@ Procedure.i drawWaitOn()
     drawBeatSeen = beat : drawBeatAt = Ticks()
   ElseIf Ticks() - drawBeatAt > TickHz() * #DRAW_SILENT_SECONDS
     drawSilent = 1
+    DeployedServiceFailed()            ; a deployed board starts again; any other goes on
     ProcedureReturn 0
   EndIf
   ProcedureReturn 1

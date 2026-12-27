@@ -530,8 +530,10 @@ EndProcedure
 ;  and console exchange the board does in between (net.pi4,
 ;  NetUdpListen).
 ; ----------------------------------------------------------------------
+XIncludeFile "Anvil/Core/deployed.pbi"
 Procedure.i DhcpdStart(kind.i)
   Define s.i
+  If AnvilDeployed() <> 0 : ProcedureReturn 0 : EndIf      ; a deployed board serves nobody
   If kind <> #HW_LINK_WIRED
     ProcedureReturn 0
   EndIf

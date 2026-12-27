@@ -1,0 +1,189 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  deployed_run.pi4 - THE RASPBERRY PI 4, DEPLOYED: its program, and nothing else.
+; ======================================================================
+;  Main comes here in the place of the prompt, with everything started that a program
+;  finds when it is started by hand, and never gets back. The program that boot.file names
+;  is loaded, checked and entered. Whatever ends it, a return, a refusal, a fault, a hang
+;  the deadman ends, a core that failed, the board starts again:
+;
+;    WHO WAITS   the start that sees the end, when there is one: a return, a refusal. After
+;                the others there was nobody left, so the next start waits before it enters
+;                the program
+;    HOW LONG    10 seconds, and twice that for each further end in a row, 5 minutes at
+;                most. A program that ran for ten minutes, feeding its deadman if it hung in the
+;                end, or that called the boot-ok service (slot 7), ends the row
+;    THE DEADMAN is armed for the program as `deadman N` does it at the prompt, with
+;                deploy.deadman for the N: 15 seconds unless the settings say otherwise
+;    MEANWHILE   one plain line on the screen and on the serial line, with the watchdog
+;                behind it. Nothing is read from anywhere, and no key shortens it
+;
+;  boot.delay, boot.fails and boot.maxfails are for a board with a prompt to fall back to and
+;  are not used here: the count is in DRAM (deployed.pi4), so a deployed board does not rewrite
+;  its settings at every start, and cannot damage them by losing its power while it does.
+;
+;  WHAT IS PRINTED. Until the settings are read, the start prints what it always does, about the
+;  hardware. Then one line, that the board is deployed. Everything after it that the monitor
+;  has to say goes to the message log, and with it to MSGLOG.TXT on the medium: names of networks and
+;  addresses among it. On the serial line and the screen come only the line when the program has
+;  ended, and the report of a processor exception. DeploySay is the one place that prints here.
+;
+;  Include after bootfile_cmd.pbi, msglog.pbi, command_loop.pbi's hook and deploy_cmd.pbi.
+; ======================================================================
+#DEPLOYED_WAIT_S     = 10
+#DEPLOYED_WAIT_MAX_S = 300
+
+; HwDeployClose left one message bracket open for as long as this start lasts: that is what sends
+; everything to the log. It is left for a line and taken again.
+Procedure DeploySay(*text)
+  UartMessageEnd()
+  PrintNl()
+  Print("Anvil build ") : PrintDec(#ANVIL_BUILD) : Print(": ")
+  UartWriteStr(*text)
+  PrintNl()
+  UartDrain()
+  ScreenServiceTick()
+  UartMessageBegin()
+EndProcedure
+
+; From deploy_cmd.pbi, once, when this start is known to be a deployed one.
+Procedure HwDeployClose(*line)
+  DeployRecordBegin()
+  DeployedWellBind(@DeployedWentWell)
+  MessagesStart()
+  MsgLogStart()
+  NetConsoleShut()
+  UartMessageBegin()
+  DeploySay(*line)
+EndProcedure
+
+; May this board be deployed as it stands? 1, or 0 and the reason printed.
+Procedure.i HwDeployMediumOk()
+  If gMedium <> 1
+    PrintN("!! the settings are not on a USB stick, and this board can write to nothing else.")
+    ProcedureReturn 0
+  EndIf
+  ; With a card in the slot the firmware may start Anvil from the card, and the stick with the
+  ; settings can be pulled: the board would come up as one that nobody has deployed. So there is one
+  ; medium, and without it the board does not start at all.
+  gSdUp = 0                            ; asked afresh: a card may have come or gone
+  If HwMmcUp() <> 0
+    PrintN("!! there is an SD card in the slot. This board could then start without the stick its")
+    PrintN("   settings are on, and would not know that it is deployed. Start it from the stick")
+    PrintN("   alone: take the card out, and type this again.")
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i deployed_Delay(count.i)
+  If count < 1 : ProcedureReturn 0 : EndIf
+  If count > 5 : ProcedureReturn #DEPLOYED_WAIT_MAX_S : EndIf
+  ProcedureReturn #DEPLOYED_WAIT_S << (count - 1)
+EndProcedure
+
+; Alive under the watchdog, with the line on the screen. The network that was started is kept up for the
+; program that comes: the radio's keys and the address, as they are at a prompt. Its doors are shut.
+Procedure deployed_Wait(seconds.i)
+  Define ends.i
+  ends = Ticks() + TickHz() * seconds
+  While Ticks() < ends
+    MonGuardAlive()
+    ScreenServiceTick()
+    HwTempSampleTick()
+    FanTick()
+    CompilerIf #ANVIL_PAYLOAD_NET = 1
+    If DeployUnread() = 0 : PayNetService(0) : EndIf
+    CompilerEndIf
+    If HwPromptIdleReady() <> 0 : HwPromptIdleWait() : EndIf
+  Wend
+EndProcedure
+
+Procedure deployed_KeepLog()
+  If gFatUp <> 0 : MsgLogFlush(1) : EndIf
+EndProcedure
+
+; One more end that came too soon, unless it ran for long: `ran` in milliseconds.
+Procedure.i deployed_CountEnd(ran.i)
+  Define n.i
+  n = PeekI(#DEPREC_BASE + #DEPREC_COUNT)
+  If n < 0 Or ran >= #DEPLOYED_LONG_MS : n = 0 : EndIf
+  If n < 1000 : n = n + 1 : EndIf
+  deprec_Put(#DEPREC_COUNT, n)
+  Print("Ended too soon ") : PrintDec(n) : Print(" times in a row; the wait is ")
+  PrintDec(deployed_Delay(n)) : PrintN(" seconds.")
+  ProcedureReturn deployed_Delay(n)
+EndProcedure
+
+; The end this start has seen: the line, the log, the wait and the restart. Does not return.
+Procedure deployed_End(*text, ran.i)
+  Define seconds.i
+  seconds = deployed_CountEnd(ran)
+  deprec_Put(#DEPREC_WHY, #DEPWHY_NOTHING)       ; it has been counted, and is waited for here
+  DeploySay(*text)
+  deployed_KeepLog()
+  deployed_Wait(seconds)
+  deployed_KeepLog()
+  UartDrain()
+  SafetyToFirmware()
+EndProcedure
+
+; What the start before this one left without waiting for it.
+Procedure deployed_Before()
+  Define why.i, ran.i
+  why = PeekI(#DEPREC_BASE + #DEPREC_WHY)
+  If why <> #DEPWHY_RUNNING And why <> #DEPWHY_CORE : ProcedureReturn : EndIf
+  ran = 0
+  If why = #DEPWHY_CORE
+    PrintN("The start before this one was ended because a core of the monitor beside the program had failed.")
+  Else
+    PrintN("The start before this one ended while its program had the board.")
+    If RunRecordState() = #RUNREC_ENTERED And PeekI(#RUNREC_BASE + #RUNREC_OFF_BOOTS) = PeekI(#DEPREC_BASE + #DEPREC_BOOT)
+      If PeekI(#RUNREC_BASE + #RUNREC_OFF_DEADMAN) > 0
+        Print("  It did not feed its deadman for ") : PrintDec(PeekI(#RUNREC_BASE + #RUNREC_OFF_DEADMAN))
+        PrintN(" seconds, or restarted the board itself.")
+      EndIf
+    EndIf
+  EndIf
+  ; How long it ran is known when it stopped at a fault.
+  If PeekI(#STOPREC_BASE) = #STOPREC_MAGIC And PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_FAULT
+    If PeekI(#STOPREC_BASE + #STOPREC_BOOT) = PeekI(#DEPREC_BASE + #DEPREC_BOOT)
+      ran = PeekI(#STOPREC_BASE + #STOPREC_MS) - PeekI(#DEPREC_BASE + #DEPREC_MS)
+    EndIf
+  EndIf
+  ran = deployed_CountEnd(ran)
+  deprec_Put(#DEPREC_WHY, #DEPWHY_NOTHING)
+  DeploySay("this board is deployed and its program has ended; it starts it again.")
+  deployed_KeepLog()
+  deployed_Wait(ran)
+EndProcedure
+
+Procedure DeployedRun()
+  Define name.i, entered.i
+  ; The start is over, as it is at a first prompt: its record is closed, and the guard's
+  ; watchdog stands behind what follows.
+  HwCommandLoopHook(#ACMD_BEFORE_PROMPT)
+  MonGuardEnter(#GUARD_DEPLOYED)
+  If DeployUnread() <> 0
+    deployed_End("this board stays closed because its settings cannot be read; it restarts.", 0)
+  EndIf
+  deployed_Before()
+  name = SettingsGet(PmfKeyFile())
+  If name = 0
+    PrintN("!! no boot.file is set, so there is no program to start.")
+    deployed_End("this board is deployed and has no program to start; it restarts.", 0)
+  EndIf
+  PmfKeepBootName(name, StrLenZ(name))
+  Print("Starting ") : UartWriteStr(@gPmfName[0]) : PrintNl()
+  deployed_KeepLog()
+  PokeI(#DEPREC_BASE + #DEPREC_BOOT, MonPhaseBoots())
+  PokeI(#DEPREC_BASE + #DEPREC_MS, millis())
+  deprec_Put(#DEPREC_WHY, #DEPWHY_RUNNING)
+  deprec_longAt = Ticks() + TickHz() / 1000 * #DEPLOYED_LONG_MS
+  gDead = DeployDeadman()              ; RunAt arms it immediately before the jump, once
+  entered = PmfBootFile(@gPmfName[0])
+  If entered = 0
+    deployed_End("this board is deployed and its program could not be started; it restarts.", 0)
+  EndIf
+  deployed_End("this board is deployed and its program has ended; it restarts.", millis() - PeekI(#DEPREC_BASE + #DEPREC_MS))
+EndProcedure

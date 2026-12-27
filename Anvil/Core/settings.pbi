@@ -1888,6 +1888,45 @@ Procedure set_EmitByte(*buf, max.i, v.i)
   set_emitPos = set_emitPos + 1
 EndProcedure
 
+; THE SETTING THAT CLOSES THE BOARD (Anvil/Core/deploy_cmd.pbi). It is named here because the
+; store writes it before every other: a file that was cut short still has it.
+Procedure.i SettingsDeployKey()
+  ProcedureReturn "deploy"
+EndProcedure
+; Is this name that setting's? Only the deploy command may write it.
+Procedure.i SettingsKeyIsDeploy(*key)
+  ProcedureReturn SettingsKeySame(*key, SettingsDeployKey())
+EndProcedure
+Procedure.i SettingsDeployText()
+  ProcedureReturn "!! deploy closes this board and is set by its own command only: deploy on says what it does. Nothing was changed."
+EndProcedure
+
+; HOW LONG A DEPLOYED PROGRAM MAY BE SILENT, in whole seconds, 0 for as long as it likes. Any command may
+; set it, and a value that could not be kept is refused there. The chip's watchdog counts to a little
+; under 16 seconds, so a larger number would be a promise nobody keeps; under 5 a program could not even
+; load its fonts.
+#SET_DEADMAN_LEAST = 5
+#SET_DEADMAN_MOST  = 15
+Procedure.i SettingsDeadmanKey()
+  ProcedureReturn "deploy.deadman"
+EndProcedure
+; The number a value says, or -1.
+Procedure.i SettingsDeadmanOf(*value)
+  Define n.i
+  n = PmfDecOf(*value, -1)
+  If n = 0 : ProcedureReturn 0 : EndIf
+  If n < #SET_DEADMAN_LEAST Or n > #SET_DEADMAN_MOST : ProcedureReturn -1 : EndIf
+  ProcedureReturn n
+EndProcedure
+; 1 when *key is that setting and *value is nothing it takes.
+Procedure.i SettingsDeadmanBad(*key, *value)
+  If SettingsKeySame(*key, SettingsDeadmanKey()) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(SettingsDeadmanOf(*value) < 0)
+EndProcedure
+Procedure.i SettingsDeadmanText()
+  ProcedureReturn "!! deploy.deadman takes whole seconds from 5 to 15, which is all the chip's watchdog can count, or 0 for no deadman. Nothing was changed."
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  SettingsSerialise - the table as text. Returns the number of bytes
 ;  written, or -1 with an error code set.
@@ -1904,6 +1943,7 @@ EndProcedure
 ; ----------------------------------------------------------------------
 Procedure.i SettingsSerialise(*buf, max.i)
   Define i.i
+  Define pass.i
 
   set_err = #SET_ERR_NONE
 
@@ -1927,14 +1967,19 @@ Procedure.i SettingsSerialise(*buf, max.i)
   Wend
   set_EmitByte(*buf, max, #SET_CH_LF)
 
-  i = 0
-  While i < set_count
-    set_Emit(*buf, max, @set_keys[0] + (i * #SET_KEY_STRIDE))
-    set_EmitByte(*buf, max, #SET_CH_EQUALS)
-    set_Emit(*buf, max, @set_vals[0] + (i * #SET_VAL_STRIDE))
-    set_EmitByte(*buf, max, #SET_CH_LF)
-    i = i + 1
-  Wend
+  ; `deploy` first, then the rest in the table's order.
+  For pass = 0 To 1
+    i = 0
+    While i < set_count
+      If SettingsKeyIsDeploy(@set_keys[0] + (i * #SET_KEY_STRIDE)) <> pass
+        set_Emit(*buf, max, @set_keys[0] + (i * #SET_KEY_STRIDE))
+        set_EmitByte(*buf, max, #SET_CH_EQUALS)
+        set_Emit(*buf, max, @set_vals[0] + (i * #SET_VAL_STRIDE))
+        set_EmitByte(*buf, max, #SET_CH_LF)
+      EndIf
+      i = i + 1
+    Wend
+  Next
 
   If set_emitFit = 0
     set_err = #SET_ERR_TEXT_LONG
@@ -1945,6 +1990,12 @@ EndProcedure
 
 Procedure.i SettingsTextBuffer()
   ProcedureReturn @set_text[0]
+EndProcedure
+
+; How many bytes of it the last load read from the file.
+Global set_textBytes.i
+Procedure.i SettingsTextBytes()
+  ProcedureReturn set_textBytes
 EndProcedure
 
 Procedure.i SettingsTextMax()
@@ -2053,6 +2104,7 @@ Procedure.i SettingsLoad()
     ProcedureReturn set_Fail(#SET_ERR_READ_SHORT)
   EndIf
 
+  set_textBytes = got
   ProcedureReturn SettingsParse(@set_text[0], got)
 EndProcedure
 

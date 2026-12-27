@@ -1,5 +1,6 @@
 XIncludeFile "Anvil/Core/prompt_services.pbi"
 XIncludeFile "Anvil/Core/input_events.pbi"
+XIncludeFile "Anvil/Core/deployed.pbi"
 
 ; ======================================================================
 ;  Receive with a deadline.
@@ -154,6 +155,18 @@ Procedure.i OutBreakByte()
   Define n.i
   Dim event.q[4]
   gAnvilAlive()
+  ; A deployed board has no break key, on no source. What waits here waits for the network, so its
+  ; frames are still taken in; none of them is a key (Anvil/Core/deployed.pbi).
+  If AnvilDeployed() <> 0
+    If gBreakNetPump = 0
+      gBreakNetPump = 1
+      UartMessageBegin()
+      AnvilPromptPump()
+      UartMessageEnd()
+      gBreakNetPump = 0
+    EndIf
+    ProcedureReturn -1
+  EndIf
   If UartReadReady() <> 0
     c = UartRead()
     AnvilPromptInput(#APS_CLAIM_LOCAL)

@@ -665,6 +665,24 @@ SETTINGS THAT SURVIVE A POWER CYCLE
     setenv boot.file APP.PMF
     saveenv
   is the whole of arming it.
+
+  CLOSING A BOARD THAT GOES OUT. A deployed board starts its program by
+  itself, starts it again when it ends, and lets nobody in: no prompt,
+  no network console, no push, on no wire and over no radio.
+  deploy on       say what closes and how to get back. Changes nothing.
+  deploy on yes   do it: saved, and in force from the next start on.
+                  THE ONLY WAY BACK is the boot medium in another
+                  computer: deploy=off in SETTINGS.TXT.
+  deploy off      take it back, until the board has been restarted
+  deploy status   what this board is, and what its next start will be
+    deploy.deadman  the seconds the program may go without feeding the
+                    deadman (service slot 6) before the board starts
+                    again: 5 to 15, 15 when it is not set, 0 for no
+                    deadman. setenv deploy.deadman 10, then saveenv.
+                  A board that cannot close every way in refuses, and
+                  says what would stay open. Today the Raspberry Pi 4
+                  can and the others cannot.
+
   A password is still masked by printenv, the same as settings show,
   because this output reaches the HDMI console and the next screenshot;
   settings reveal prints one in full. Up to

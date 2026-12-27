@@ -52,6 +52,10 @@
 ;  OPEN OR CLOSED. `console while-running off` puts all of it out of the way, for a
 ;  board that is installed somewhere. It is a setting, console.running.
 ;
+;  A DEPLOYED BOARD (Anvil/Core/deployed.pbi) has no console here at all. This core still runs for
+;  the program, whose connections, radio and addresses live on it, when console.running lets it:
+;  a program finds the same machine as in development. If the core fails, the board starts again.
+;
 ;  Include after command_loop.pbi and exception_support.pi4, before the board's
 ;  HwCommandDispatch. MonConsoleInstall is called once, before the boot wait may
 ;  enter a program.
@@ -208,6 +212,7 @@ Global Dim gMonShaKept.i[16]
 Procedure.i monAsk1(slot.i, a.i, b.i, c.i, d.i)
   Define t0.i, seconds.i
   gMonAskOk = 0
+  If uart_consoleDead <> 0 : DeployedServiceFailed() : EndIf
   If uart_consoleDead <> 0 Or AnvilLoad(@gMonEnd) <> 0
     gSvcDetail = "the core that has the monitor's network has stopped, so nothing of it can be reached until the board restarts"
     ProcedureReturn #SVC_EIO
@@ -222,6 +227,7 @@ Procedure.i monAsk1(slot.i, a.i, b.i, c.i, d.i)
     monDoor()                          ; it may be waiting for this core
     SafetyWatchdogPet()                ; the wait is the monitor's and has its own end
     If uart_consoleDead <> 0
+      DeployedServiceFailed()
       gSvcDetail = "the core that has the monitor's network has stopped, so nothing of it can be reached until the board restarts"
       ProcedureReturn #SVC_EIO
     EndIf
@@ -232,6 +238,7 @@ Procedure.i monAsk1(slot.i, a.i, b.i, c.i, d.i)
       EndIf
       If seconds > #MON_ASK_SECONDS And AnvilLoad(@gMonAsk[0]) = #MON_TAKEN
         uart_consoleDead = #UART_CONSOLE_SILENT
+        DeployedServiceFailed()
         gSvcDetail = "the core that has the monitor's network took the request and did not answer it, so nothing of it can be reached until the board restarts"
         ProcedureReturn #SVC_ETIMEOUT
       EndIf
@@ -600,7 +607,7 @@ Procedure monTable()
   monRow("mount load fatload f save mkdir rmdir rm del rename mv fatls ls dir cat put mmc usb mod font", 0, #MCC_MEDIUM)
   monRow("info board i baud clock c screen s dsi touch mouse bt gnss i2c spi gpio fan mmio el3test", 0, #MCC_DEVICE)
   monRow("ping dns dhcp http https tls crypto crc32 checksum sha1sum sha256sum compare cmp readback sleep", 0, #MCC_LONG)
-  monRow("setenv saveenv env printenv setexpr", 0, #MCC_CHANGE)
+  monRow("setenv saveenv env printenv setexpr deploy", 0, #MCC_CHANGE)
 EndProcedure
 
 ; Is the word of `n` letters at `at` in the line one of those in *list? They are
@@ -867,6 +874,7 @@ Procedure monRound()
   PayNetService(0)
   CompilerEndIf
   monServe()
+  If AnvilDeployed() <> 0 : ProcedureReturn : EndIf        ; nobody is served but the program
   c = NetConsoleGetc()
   While c >= 0 And AnvilLoad(@gMonEnd) = 0
     monByte(c)
@@ -1118,6 +1126,8 @@ Procedure CmdConsole()
       EndIf
     EndIf
     PrintN("  console while-running on|off changes it, for the next program, and saves it.")
+    PrintN("  It is for a board you work on. A board that goes out is closed with deploy on: that")
+    PrintN("  closes the prompt and every push as well, and answers nobody, not even with BUSY.")
     If UartOnConsoleCore() <> 0
       Print("  A program is running. This console is on core ") : PrintDec(uart_consoleCore)
       Print("; ") : monSayCounts()
@@ -1164,6 +1174,7 @@ Procedure CmdConsole()
   Else
     PrintN("From the next program on, the console is closed while it runs: every host is")
     PrintN("answered BUSY, and nothing can be typed, photographed or stopped from outside.")
+    PrintN("At the prompt it is open as before. deploy on closes a board altogether.")
   EndIf
   If SettingsSave() = 0
     PrintN("!! it could not be saved to the boot medium and lasts until the next reset. Type")

@@ -87,6 +87,7 @@ Procedure HwExceptionReport()
     HwExceptionText(" FAR=") : HwExceptionHex(ExceptionFar())
     HwExceptionByte(13)
     HwExceptionByte(10)
+    DeployedServiceFailed()              ; at a deployed board that is the end of this start
     ProcedureReturn                      ; its frame, stack and guard are its own (Anvil/Kernel/exceptions.pbi)
   EndIf
   ; The drawing core's fault (draw_core.pi4) is not the program's code either, but it may be a request of the program's
@@ -109,6 +110,7 @@ Procedure HwExceptionReport()
     HwExceptionText(" FAR=") : HwExceptionHex(ExceptionFar())
     HwExceptionByte(13)
     HwExceptionByte(10)
+    DeployedServiceFailed()
     ProcedureReturn
   EndIf
   CompilerEndIf

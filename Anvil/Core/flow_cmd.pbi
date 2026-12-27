@@ -682,6 +682,16 @@ Procedure CmdSetexpr()
 
   FmtHexZ(r, @gNumBuf[0])
 
+  If SettingsKeyIsDeploy(name) <> 0
+    UartWriteStr(SettingsDeployText()) : PrintNl()
+    ProcedureReturn
+  EndIf
+  ; setexpr writes hexadecimal digits, and that setting is read as decimal.
+  If SettingsKeySame(name, SettingsDeadmanKey()) <> 0
+    PrintN("!! setexpr writes hexadecimal and deploy.deadman is decimal seconds. Use setenv.")
+    PrintN("   Nothing was changed.")
+    ProcedureReturn
+  EndIf
   If SettingsSet(name, @gNumBuf[0]) = 0
     SettingsSayWhyNot()
     PrintN("   Nothing was changed.")

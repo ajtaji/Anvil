@@ -331,6 +331,14 @@ Procedure CmdSettings()
       PrintN("   To take a setting away entirely, type settings remove <name>.")
       ProcedureReturn
     EndIf
+    If SettingsKeyIsDeploy(k) <> 0
+      UartWriteStr(SettingsDeployText()) : PrintNl()
+      ProcedureReturn
+    EndIf
+    If SettingsDeadmanBad(k, v) <> 0
+      UartWriteStr(SettingsDeadmanText()) : PrintNl()
+      ProcedureReturn
+    EndIf
     If SettingsSet(k, v) = 0
       SettingsSayWhyNot()
       PrintN("   Nothing was changed.")
@@ -361,6 +369,10 @@ Procedure CmdSettings()
       PrintN("   was given, so nothing was changed and nothing was removed.")
       PrintN("   settings remove <name>")
       PrintN("   Type settings on its own to see what names there are.")
+      ProcedureReturn
+    EndIf
+    If SettingsKeyIsDeploy(k) <> 0
+      UartWriteStr(SettingsDeployText()) : PrintNl()
       ProcedureReturn
     EndIf
     If SettingsRemove(k) = 0
@@ -555,6 +567,14 @@ Procedure CmdEnvSet()
     PrintN("   To set it to an empty value, that is not something the store keeps.")
     ProcedureReturn
   EndIf
+  If SettingsKeyIsDeploy(k) <> 0
+    UartWriteStr(SettingsDeployText()) : PrintNl()
+    ProcedureReturn
+  EndIf
+  If SettingsDeadmanBad(k, v) <> 0
+    UartWriteStr(SettingsDeadmanText()) : PrintNl()
+    ProcedureReturn
+  EndIf
   If SettingsSet(k, v) = 0
     SettingsSayWhyNot()
     PrintN("   Nothing was changed.")
@@ -609,6 +629,10 @@ Procedure CmdEnv()
       PrintN("!! env delete needs the name of the setting to take out, and none was")
       PrintN("   given, so nothing was changed.")
       PrintN("   env delete <name>")
+      ProcedureReturn
+    EndIf
+    If SettingsKeyIsDeploy(k) <> 0
+      UartWriteStr(SettingsDeployText()) : PrintNl()
       ProcedureReturn
     EndIf
     If SettingsRemove(k) = 0

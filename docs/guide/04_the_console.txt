@@ -1573,7 +1573,156 @@ Closed is what every board did before: while a program runs every host is
 answered `BUSY`, and nothing can be typed, photographed or stopped from
 outside. It is the setting `console.running`. A value that is neither `on` nor
 `off` counts as off, and `console` says so. It is changed at the prompt, not
-beside a program.
+beside a program. It is no lock for a board that goes out: that is `deploy`, next.
+
+@SECTION Deploying a board
+
+A board you work on is open: anybody on its network can type at it, push a
+program into it and restart it. That is what it is for. A board that goes out
+to do a job is closed with `deploy`. It then runs its program and lets nobody in.
+
+@FRAG
+pmf> deploy on           says what closes and how to get back; changes nothing
+pmf> deploy on yes       does it: saved, and in force from the next start on
+pmf> deploy off          takes it back, until the board has been restarted
+pmf> deploy status       what this board is, and what its next start will be
+@ENDFRAG
+
+The command refuses when the board could not do its job closed: when `boot.file`
+names no program that is there, when the settings cannot be saved, and when
+there is an SD card in the slot beside the USB stick. With a card in, the board could start
+from the card while its settings are on a stick that somebody has pulled, and
+would come up as a board nobody has closed. `settings set`, `setenv`, `setexpr` and a
+program's settings service refuse the name `deploy`, so that no slip sets it. The one other setting,
+`deploy.deadman`, is set like any other, at the prompt.
+
+What is closed, from the moment the settings are read, before the network is
+started, while the program runs, after it, and while the board waits:
+
+@FRAG
+the network console     UDP port 5555: commands, the search for boards, BUSY,
+                        stop, reset, pr, sr, screenshot, wb, net recv
+the address server      UDP port 67, which a board on a bare cable opens
+TCP                     http serve, net recv, tcp listen. No port is open,
+                        and who tries one gets no answer
+get, put                there is no prompt to type them at
+the serial line         nothing is read from it, the break key included
+the prompt              on the screen, with its keyboard and its touch keys
+the start               autoboot's record is not looked at, and there is no
+                        countdown that a key could stop
+@ENDFRAG
+
+A datagram for a closed port is dropped by the IP layer before anything reads
+what is in it. This holds on the cable and over the radio alike.
+
+What stays is what the program stands on:
+
+@FRAG
+the program's network   its connections, its datagram sockets, names, TLS. If
+                        it opens a datagram port, that port is open, and what
+                        comes in there is the program's to judge
+under it                ARP, the DHCP client, the time from the network, IPv6
+                        neighbours, the Wi-Fi link and its keys
+ping                    is answered: it says that the board is there, and
+                        takes no command
+input                   touch, keyboard and mouse go to the program
+the watchdog            and the records of stops and starts, as always
+@ENDFRAG
+
+The program finds the same machine it had when you started it by hand, with one difference: nobody
+can ask it to end. `console while-running` still decides whether the network lives on a core of its own while the
+program runs, so leave it as it was when you tried the program. It is otherwise a
+different thing: it closes the console of a board you work on for as long as a
+program runs, every host is answered `BUSY`, and at the prompt the board is open.
+
+@SECTION What a deployed board does
+
+It starts its program by itself, without a countdown. When the program ends, whatever
+the reason, one line comes on the screen and on the serial line, and the board
+starts again:
+
+@FRAG
+Anvil build 608: this board is deployed and its program has ended; it restarts.
+@ENDFRAG
+
+It waits 10 seconds before that, then 20, 40, 80 and 160, and then 5 minutes each time, so that
+a program that is broken does not spin. A program that ran for ten minutes
+begins the count again, and so does one that says it is up (service slot 7, `SvcBootOk`). For a program that
+hangs, the ten minutes are the time it had fed its deadman.
+`boot.delay`, `boot.fails` and `boot.maxfails` are for a board with a prompt and
+do nothing here.
+
+The program is started with the deadman armed, because nobody is there to restart a board that hangs. It has to feed
+it, through service slot 6 (`SvcPet`), and a program of the UI kit does so in every frame. If it does
+not for as long as `deploy.deadman` says, the chip restarts the board, and the next start counts it as an end like
+any other.
+
+@FRAG
+deploy.deadman not set   15 seconds, the longest the chip can count
+setenv deploy.deadman 10 5 to 15 seconds; then saveenv
+setenv deploy.deadman 0  no deadman
+@ENDFRAG
+
+@TRAP With 0 a program that hangs stays hung until somebody switches the board off and on. That is your choice to make,
+and `deploy on` and `deploy status` say so. A program built without the monitor's services has no slot 6
+and needs the 0; `deploy on` tells you when that is so. Try the program with `deadman 15` at the prompt first: what it
+does without feeding the deadman, loading a large file for instance, has to be shorter than that.
+
+A program that stops at a processor exception is ended by the same deadman, or after a minute when there is none. One
+whose network core or drawing core has failed is restarted at once.
+
+What is printed on the serial line: what every start prints about the hardware until the settings
+are read, then one line that the board is deployed, the line above when the program has ended,
+and the report of a processor exception. Nothing else: no address and no name of a network. All
+of that goes to `MSGLOG.TXT` on the boot medium, together with the start's record and what `last stop`
+would say. To find out what happened to a board that is out there, read that file. What a
+program prints itself is the program's affair.
+
+@SECTION The way back
+
+The boot medium, in another computer. There is no other: no packet, no key, no combination of
+keys and no right moment during the start opens a deployed board.
+
+@FRAG
+1  switch the board off, and take the medium out
+2  open SETTINGS.TXT, in the root of the medium, in any text editor
+3  change the line   deploy=on   to   deploy=off   , or delete it
+4  put the medium back, and switch the board on: it comes to its prompt
+@ENDFRAG
+
+Switch it off first. A restart keeps a word in memory that says the board was deployed, for the case
+below, and only a missing or damaged file is judged by it; a file that says `deploy=off` always counts. Any value but
+`off` counts as deployed.
+
+When the settings cannot be read, the board must not open: a stick that is pulled would
+be a key. So a board whose medium does not come up, or whose file cannot be read or is damaged, goes
+by what it knew at its last start, and if the power was off since then and it knows nothing, it
+stays closed. It says that its settings cannot be read, waits as above, and tries again.
+
+@FRAG
+a line of the file is mistyped     the other lines are looked through, and what
+                                   they say about deploy counts; nothing about
+                                   it means development
+no SETTINGS.TXT, or an empty one   development, unless the board remembers that
+                                   it was deployed
+@ENDFRAG
+
+@TRAP This is true of a board you work on as well: if its medium cannot be read at the first start after
+the power was off, it stays closed until it can, because it cannot know. Before this it came up with its
+Ethernet console all the same.
+
+@NOTE What this is not. It is not secure boot, and it hides nothing. Whoever holds the medium can read
+everything on it, the Wi-Fi password included, and change it: the settings, the program and the monitor. Whoever can reach its ports
+can put in a medium of their own, and a second stick is enough for that. The program runs with every right the monitor has, so a program that can
+be talked into something over its own network is a way in that no setting closes. What `deploy` does is this: nobody gets
+into the monitor from outside, over a wire or over the air.
+
+A monitor cannot be updated over the network at a deployed board. Put the new one on the
+medium (chapter 8), or open the board first.
+
+Only the Raspberry Pi 4 can be deployed today. On every other board the command refuses and names what would stay
+open. `python tools/deployed_check.py` reads the source and fails when a new way in has been added that does not
+ask whether the board is deployed.
 
 @SECTION reset
 

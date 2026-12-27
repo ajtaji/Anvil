@@ -699,6 +699,7 @@ Procedure stoprec_SayWhat(what.i)
     Case 9 : Print("a payload")
     Case 10 : Print("at the prompt, between two rounds of its background work")
     Case 11 : Print("a silent wait that was asked for")
+    Case 12 : Print("loading the program of a deployed board, or waiting to start it again")
     Case 16 : Print("taking a frame from the radio")
     Case 17 : Print("giving a frame to the radio")
     Default : Print("step ") : PrintDec(what & 255)
@@ -879,7 +880,11 @@ Procedure StopRecordTell()
     ms = (Ticks() - stoprec_zero) / (stoprec_Hz() / 1000)
     UartMessageBegin()
     Print("Start ") : PrintDec(MonPhaseBoots()) : Print(" since the power came on, build ") : PrintDec(#ANVIL_BUILD)
-    Print(": at the prompt after ") : PrintDec(ms) : PrintN(" ms. last start has its steps.")
+    If AnvilDeployed() <> 0
+      Print(": deployed, ready for its program after ") : PrintDec(ms) : PrintN(" ms.")
+    Else
+      Print(": at the prompt after ") : PrintDec(ms) : PrintN(" ms. last start has its steps.")
+    EndIf
     For n = 1 To #BOOTSTEP_LAST
       If ((stoprec_left >> n) & 1) <> 0
         Print("!! Left out in this start: ") : stoprec_StepName(n) : PrintN(". Twice in a row the start did not")

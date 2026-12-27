@@ -149,8 +149,9 @@ Procedure.i BannerCaption()
   ; shows that one has spoken, and `messages` is where it is read in full.
   ; Last, so a narrow surface loses the message before the clock, and it
   ; goes as soon as `messages` has been run.
+  ; Not at a deployed board: the log has the names of networks and addresses.
   n = MessagesUnread()
-  If n > 0
+  If n > 0 And AnvilDeployed() = 0
     p = BannerStatusPutDec(BannerStatusPut(p, "    "), n)
     If n = 1
       p = BannerStatusPut(p, " new message: ")

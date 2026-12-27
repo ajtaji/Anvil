@@ -716,6 +716,11 @@ Procedure.i SvcKeyIsGuarded(*key)
   If SettingsKeySame(*key, SvcKeyMaxFails()) <> 0
     ProcedureReturn 1
   EndIf
+  ; And the setting that closes the board (Anvil/Core/deployed.pbi): nobody closes it by a slip, and a
+  ; program does not open it.
+  If SettingsKeySame(*key, "deploy") <> 0 Or SettingsKeySame(*key, "deploy.deadman") <> 0
+    ProcedureReturn 1
+  EndIf
   ProcedureReturn 0
 EndProcedure
 
@@ -743,7 +748,14 @@ EndProcedure
 ;
 ; IT IS THE ONLY SANCTIONED WAY TO CLEAR THE COUNTER. SvcSettingSet
 ; refuses the key outright - see slot 65.
+XIncludeFile "Anvil/Core/deployed.pbi"
 Procedure.i SvcBootOk()
+  ; A deployed board counts for itself and leaves the settings file alone.
+  If AnvilDeployed() <> 0
+    gDeployedWell()
+    gSvcDetail = 0
+    ProcedureReturn #SVC_OK
+  EndIf
   If svcFailsZero() = 0
     gSvcDetail = "the settings store would not accept the write"
     ProcedureReturn #SVC_EIO
@@ -2087,7 +2099,7 @@ Procedure.i SvcSettingSet(*key, *val)
     ProcedureReturn #SVC_EARG
   EndIf
   If SvcKeyIsGuarded(*key) <> 0
-    gSvcDetail = "boot.fails and boot.maxfails are the reboot-loop guard, and a payload that could set them could defeat it; call the boot-ok service at steady state instead"
+    gSvcDetail = "boot.fails and boot.maxfails are the reboot-loop guard, and a payload that could set them could defeat it; call the boot-ok service at steady state instead. deploy and deploy.deadman are set at the prompt only"
     ProcedureReturn #SVC_EPERM
   EndIf
   If SettingsSet(*key, *val) = 0
@@ -2114,7 +2126,7 @@ Procedure.i SvcSettingDel(*key)
     ProcedureReturn #SVC_EARG
   EndIf
   If SvcKeyIsGuarded(*key) <> 0
-    gSvcDetail = "boot.fails and boot.maxfails are the reboot-loop guard, and deleting one is the same defeat as setting it"
+    gSvcDetail = "boot.fails and boot.maxfails are the reboot-loop guard, and deleting one is the same defeat as setting it. deploy and deploy.deadman are set at the prompt only"
     ProcedureReturn #SVC_EPERM
   EndIf
   If SettingsRemove(*key) = 0

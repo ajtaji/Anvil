@@ -176,6 +176,12 @@ EndProcedure
 XIncludeFile "Anvil/Core/memcmd.pbi"
 XIncludeFile "Anvil/Core/pmfboot.pbi"
 XIncludeFile "Anvil/Core/bootfile_cmd.pbi"
+#ANVIL_DEPLOY=0
+XIncludeFile "Anvil/Core/deploy_cmd.pbi"
+Procedure HwDeploySayOpen()
+ PrintN("   The serial console, the prompt's keyboard and touch keys, and the network console. The")
+ PrintN("   computer Zentaji runs on can stop it and change it at any time.")
+EndProcedure
 XIncludeFile "Anvil/Core/file_autoboot.pbi"
 XIncludeFile "Anvil/Core/programs_cmd.pbi"
 XIncludeFile "Anvil/Core/readback.pbi"
@@ -234,6 +240,7 @@ Procedure ZentajiShellHelp()
  PrintN("  programs, readback <hex address> <hex length>, screenshot/p, pr, shot [arm|disarm|now|status], sr")
  PrintN("  autoboot file <name>, autoboot status, autoboot clear or a 0")
  PrintN("  boot <file> / mem <address>, boot status/ok/clear")
+ PrintN("  deploy               says why this board cannot be closed for good")
  PrintN("  mod [list|devices|seams|info|load|unload|detach]  native drivers")
  PrintN("  deadman/d [seconds|off]  guard the next PMF invocation with a watchdog")
  PrintN("  booti [addr]         validated native kernel ZEX in staging RAM")
@@ -374,6 +381,8 @@ Procedure.i HwCommandDispatch(c.i)
   CmdEnv()
  ElseIf WordIs("setexpr")<>0
   CmdSetexpr()
+ ElseIf WordIs("deploy")<>0
+  CmdDeploy()
  ElseIf WordIs("time")<>0
   CmdTime()
  ElseIf WordIs("wifi")<>0 Or WordIs("bt")<>0

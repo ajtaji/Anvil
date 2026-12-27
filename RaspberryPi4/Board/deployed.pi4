@@ -1,0 +1,94 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  deployed.pi4 - WHAT THE RASPBERRY PI 4 REMEMBERS OF BEING DEPLOYED, and the
+;                 end of a deployed program whose monitor has lost a core.
+; ======================================================================
+;  Anvil/Core/deployed.pbi holds the answer for this start. This holds what the last
+;  start knew, for a start that cannot read its settings, and how often the program has
+;  ended too soon, so that one that is broken is not started in a tight loop.
+;
+;  WHERE. The last 64 bytes but 64 of the boot phase record's page (memmap.pi4), behind the start's
+;  steps (stoprecord.pi4). DRAM keeps it through a restart and NOT through a power cut.
+;  The board has nothing else to keep a word in that costs no new risk: its fuses can be
+;  written once, and its boot EEPROM is what starts the board. So a start after a power
+;  cut whose settings cannot be read knows nothing, and stays closed (deploy_cmd.pbi).
+;
+;  The words are core 0's. The one a failing core writes (DeployedServiceFailed) it
+;  writes on its way into the restart.
+; ======================================================================
+#DEPREC_BASE  = #MON_PHASE_LO + 3968
+#DEPREC_MAGIC = $414E564445504C59      ; "ANVDEPLY"
+#DEPREC_STATE = 8                      ; 1 development, 2 deployed: what the settings said last
+#DEPREC_CHECK = 16                     ; the state and the magic in one, against chance
+#DEPREC_COUNT = 24                     ; ends in a row that came too soon
+#DEPREC_WHY   = 32                     ; what the start before this one left, below
+#DEPREC_MS    = 40                     ; the board's age when the program was entered
+#DEPREC_BOOT  = 48                     ; and the start it was entered in
+#DEPWHY_NOTHING = 0                    ; it had waited its time, or there was no program
+#DEPWHY_RUNNING = 1                    ; the program had the board: it hung, stopped at a fault, or restarted it
+#DEPWHY_CORE    = 2                    ; a core of the monitor beside it failed
+#DEPLOYED_LONG_MS = 600000             ; ten minutes: a program that ran that long was no quick failure
+
+Procedure.i deprec_Valid()
+  If PeekI(#DEPREC_BASE) <> #DEPREC_MAGIC : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(PeekI(#DEPREC_BASE + #DEPREC_CHECK) = #DEPREC_MAGIC + PeekI(#DEPREC_BASE + #DEPREC_STATE))
+EndProcedure
+Procedure deprec_Put(at.i, v.i)
+  PokeI(#DEPREC_BASE + at, v)
+  MonTrailFlushAt(#DEPREC_BASE)
+EndProcedure
+
+; What the settings said when they were last read: 1 development, 2 deployed, 0 not known.
+Procedure.i HwDeployKnown()
+  Define s.i
+  If deprec_Valid() = 0 : ProcedureReturn 0 : EndIf
+  s = PeekI(#DEPREC_BASE + #DEPREC_STATE)
+  If s <> 1 And s <> 2 : ProcedureReturn 0 : EndIf
+  ProcedureReturn s
+EndProcedure
+Procedure HwDeployRemember(state.i)
+  If HwDeployKnown() <> state
+    PokeI(#DEPREC_BASE + #DEPREC_COUNT, 0)
+    PokeI(#DEPREC_BASE + #DEPREC_WHY, #DEPWHY_NOTHING)
+  EndIf
+  PokeI(#DEPREC_BASE + #DEPREC_STATE, state)
+  PokeI(#DEPREC_BASE + #DEPREC_CHECK, #DEPREC_MAGIC + state)
+  deprec_Put(0, #DEPREC_MAGIC)
+EndProcedure
+; A start that knows nothing still counts, or it would try again in a tight loop.
+Procedure DeployRecordBegin()
+  If deprec_Valid() <> 0 : ProcedureReturn : EndIf
+  PokeI(#DEPREC_BASE + #DEPREC_STATE, 0)
+  PokeI(#DEPREC_BASE + #DEPREC_COUNT, 0)
+  PokeI(#DEPREC_BASE + #DEPREC_WHY, #DEPWHY_NOTHING)
+  PokeI(#DEPREC_BASE + #DEPREC_CHECK, #DEPREC_MAGIC)
+  deprec_Put(0, #DEPREC_MAGIC)
+EndProcedure
+
+; The program has said that it has come up (service slot 7).
+Procedure DeployedWentWell()
+  deprec_Put(#DEPREC_COUNT, 0)
+EndProcedure
+; It feeds the deadman (HwPet), on core 0. Once it has done so for ten minutes the row of quick ends is over,
+; so that a hang after days is not counted with them. 0 when there is nothing to look for.
+Global deprec_longAt.i
+Procedure DeployedFed()
+  If deprec_longAt = 0 : ProcedureReturn : EndIf
+  If Ticks() < deprec_longAt : ProcedureReturn : EndIf
+  deprec_longAt = 0
+  deprec_Put(#DEPREC_COUNT, 0)
+EndProcedure
+
+; A CORE OF THE MONITOR'S HAS FAILED BESIDE THE PROGRAM. At a board in development the program goes on
+; without what that core had, and somebody looks at it. Here nobody does, and a program without
+; its network or its screen would stand there for good: the board starts again. From whichever core
+; finds out. A file that is being written is let finish, for five seconds at most.
+Procedure DeployedServiceFailed()
+  Define t0.i
+  If AnvilDeployed() = 0 : ProcedureReturn : EndIf
+  deprec_Put(#DEPREC_WHY, #DEPWHY_CORE)
+  t0 = Ticks()
+  While StorageWriting() <> 0 And Ticks() - t0 < TickHz() * 5
+  Wend
+  SafetyToFirmware()                   ; does not return
+EndProcedure

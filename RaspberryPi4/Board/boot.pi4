@@ -74,6 +74,9 @@ Procedure BootConfigUp()
     BootStep("settings")
     SettingsLoad()
     BootOk("read from SETTINGS.TXT")
+    CompilerIf #ANVIL_DEPLOY = 1
+    DeployDecide(1)                    ; deployed or not: nothing of the network has been started yet
+    CompilerEndIf
     BootTimingMark(#BTM_SETTINGS_END, 0, 0)
     ; Restore the configured font path once. A missing font reports a bitmap
     ; fallback and is not retried by the renderer or every text call.
@@ -82,6 +85,10 @@ Procedure BootConfigUp()
       ScreenRebuildAtGeometry(1)
     EndIf
     BootTimingMark(#BTM_FONT_END, 0, 0)
+  Else
+    CompilerIf #ANVIL_DEPLOY = 1
+    DeployDecide(0)
+    CompilerEndIf
   EndIf
   ; Networking is not a property of the boot medium. The socket table and
   ; HTTP client have non-zero defaults even though their BSS storage is a

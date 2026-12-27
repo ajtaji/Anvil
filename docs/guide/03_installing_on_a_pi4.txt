@@ -428,6 +428,16 @@ If the board fails before the prompt, restore the complete known-good image,
 stub, and configuration from the host. Removing `armstub=` is not a usable
 Anvil fallback because the monitor deliberately refuses EL2.
 
+@SECTION When the board goes out
+
+Everything above leaves a board that anybody on its network can type at. Before it goes
+out to do its job, give it the program it starts by itself (`boot.file`) and close it with `deploy on`: chapter 4,
+"Deploying a board". Keep one medium in it, the USB stick it starts from, and no SD card.
+
+@TRAP A board whose `SETTINGS.TXT` cannot be read at the first start after the power was off stays closed, because it
+cannot know whether it is deployed. A volume with no `SETTINGS.TXT` on it is a new one, and opens. So a fresh
+installation needs no settings file, and a board with no readable medium has no prompt.
+
 @SECTION Keep a way back
 
 Before you install anything, put a known-good image on the medium under

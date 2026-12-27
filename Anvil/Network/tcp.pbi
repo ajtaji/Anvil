@@ -1,4 +1,5 @@
 XIncludeFile "Anvil/Network/tcp_service.pbi"
+XIncludeFile "Anvil/Core/deployed.pbi"
 ; ======================================================================
 ; tcp.pbi - TCP over whichever link is up, IPv4 and IPv6, for every board.
 ;
@@ -2675,7 +2676,12 @@ Procedure.i tcp_InputCore()
     ; RFC 9293 3.10.7.1: a segment for a connection that does not exist
     ; gets a RST, so a closed port answers instead of black-holing. That
     ; is what makes "connection refused" instant on the far end.
+    ; A deployed board does not answer somebody who tries its ports. A segment of a connection that
+    ; it had itself and has dropped still gets its reset, or the peer would wait for nothing.
     tcp_norst = tcp_norst + 1
+    If AnvilDeployed() <> 0 And (tcp_seg_flags & (#TCP_SYN | #TCP_ACK)) = #TCP_SYN
+      ProcedureReturn 0
+    EndIf
     If (tcp_seg_flags & #TCP_RST) = 0
       seglen = tcp_seg_dlen
       If (tcp_seg_flags & #TCP_SYN) <> 0
@@ -3758,9 +3764,12 @@ EndProcedure
 ; TcpListen - RFC 9293 3.10.1, a passive OPEN, on the CURRENT socket.
 ; A SYN for a port nobody is listening on gets a RST from TcpInput's
 ; table walk, which is a refusal rather than a silence.
+; A deployed board opens none. Every listener there is belongs to a command of the monitor's: the
+; service slots let a program connect, and not listen.
 Procedure.i TcpListen(port.i)
   Define i.i
   Define keep.i
+  If AnvilDeployed() <> 0 : ProcedureReturn #NET_TCP_E_STATE : EndIf
   ; A queued reservation can own pending children. Explicitly unlisten it
   ; before opening another lease, otherwise those children lose their owner.
   If tcp_queued_listener[tcp_s] <> 0

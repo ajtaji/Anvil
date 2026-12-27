@@ -124,5 +124,6 @@ EndProcedure
 ;  Safe when nothing is armed: SafetyWatchdogPet returns immediately.
 ; ----------------------------------------------------------------------
 Procedure HwPet()
+  DeployedFed()
   SafetyWatchdogPet()
 EndProcedure

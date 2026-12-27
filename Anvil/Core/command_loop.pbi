@@ -1,6 +1,7 @@
 ; Shared interactive command lifecycle. Include after parse, rxbreak and
 ; addrsafe. A board supplies HwCommandDispatch and HwCommandLoopHook; the core
 ; owns prompt bytes, line preparation, timing and the unknown-word reply.
+XIncludeFile "Anvil/Core/deployed.pbi"
 #ACMD_BEFORE_PROMPT=1
 #ACMD_AFTER_PROMPT=2
 #ACMD_BEFORE_INPUT=3
@@ -49,6 +50,8 @@ EndProcedure
 ; 1 completes one command line; 0 is an explicit board/session stop.
 Procedure.i AnvilCommandStep()
  Protected c.i
+ ; There is no prompt at a deployed board, from wherever this is reached.
+ If AnvilDeployed()<>0 : ProcedureReturn 0 : EndIf
  If HwCommandLoopHook(#ACMD_BEFORE_PROMPT)=0 : ProcedureReturn 0 : EndIf
  ; Protocol bytes: exact lower-case spelling, trailing space, no newline.
  Print("pmf> ")

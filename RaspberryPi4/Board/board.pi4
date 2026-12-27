@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 608        ; pmf:build
+#ANVIL_BUILD = 609        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261226   ; pmf:builddate
-#ANVIL_BUILD_TIME = 184128     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 194347     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1860,6 +1860,13 @@ CompilerEndIf
 ;  hardware is genuinely not wired to this board - and from the payload's
 ;  seat those are the same fact and the same honest refusal.
 ; ----------------------------------------------------------------------
+; CAN THIS BOARD CLOSE EVERY WAY IN (Anvil/Core/deploy_cmd.pbi)? The Raspberry Pi 4 can. The Pi 5
+; shares the code of every door and still refuses: see HwDeploySayOpen, below the includes.
+CompilerIf #PMF_CHIP = 2711
+  #ANVIL_DEPLOY = 1
+CompilerElse
+  #ANVIL_DEPLOY = 0
+CompilerEndIf
 CompilerIf #PMF_CHIP = 2712
   #CAP_CONSOLE  = 1   ; The Pi 5 firmware grants a 16 bpp surface (silicon
                     ; 2026-09-26); hw_con.pi4 HwConRect and display.pi4
@@ -2063,6 +2070,7 @@ XIncludeFile "Anvil/Core/addrsafe.pbi"
 XIncludeFile "Anvil/Core/shotarm.pbi"
 XIncludeFile "RaspberryPi4/Board/runrecord.pi4"
 XIncludeFile "RaspberryPi4/Board/stoprecord.pi4"
+XIncludeFile "RaspberryPi4/Board/deployed.pi4"            ; what a restart keeps of being deployed
 XIncludeFile "RaspberryPi4/Board/cache.pi4"
 ; The retained boot-timing record. After cache.pi4 because it cleans its
 ; own page to the point of coherency through CacheCleanRangePoc, and
@@ -2397,6 +2405,15 @@ XIncludeFile "Anvil/Core/mod_cmd.pbi"
 ; settings, and BootFileWait(). Separate from the engine above so the
 ; engine can be built - and gated - without a line editor.
 XIncludeFile "Anvil/Core/bootfile_cmd.pbi"
+XIncludeFile "Anvil/Core/deploy_cmd.pbi"
+CompilerIf #ANVIL_DEPLOY = 0
+Procedure HwDeploySayOpen()
+  PrintN("   The serial line on the header and the one on the debug connector, the network console")
+  PrintN("   and the prompt. A Raspberry Pi 5 may start from a card, a USB stick or an NVMe drive,")
+  PrintN("   and nothing here can tell that its settings are on the one it starts from; and whether")
+  PrintN("   it remembers its last start through a restart has not been measured.")
+EndProcedure
+CompilerEndIf
 ; programs - the containers on the medium, and running one by typing its name.
 XIncludeFile "Anvil/Core/programs_cmd.pbi"
 ; Text/reporting half of the explicit multicore acceptance command. Its
@@ -2649,6 +2666,10 @@ EndProcedure
 XIncludeFile "Anvil/Core/command_loop.pbi"
 ; The console on a core of its own while a program runs, and `console` and `stop`.
 XIncludeFile "RaspberryPi4/Board/console_core.pi4"
+Declare.i HwCommandLoopHook(phase.i)
+CompilerIf #ANVIL_DEPLOY = 1
+XIncludeFile "RaspberryPi4/Board/deployed_run.pi4"
+CompilerEndIf
 
 Global hwCommandGuard.i
 Procedure.i HwCommandLoopHook(phase.i)
@@ -2924,6 +2945,10 @@ Procedure.i HwCommandDispatch(c.i)
 
     ElseIf WordIs("stop") <> 0
       CmdStop()
+
+    ; Close the board for good (Anvil/Core/deployed.pbi).
+    ElseIf WordIs("deploy") <> 0
+      CmdDeploy()
 
     ; THE PORTABLE CONSOLE/FLOW COMMANDS, from U-Boot. Hardware-agnostic,
     ; so they live in Anvil/Core/flow_cmd.pbi and every board that builds
@@ -3559,8 +3584,16 @@ Procedure Main()
   ; network bring-up behind it - until the first prompt.
   ScreenServiceTick()
   BootTimingMark(#BTM_NET_BEGIN, 0, 0)
-  If MonBootStep(#BOOTSTEP_NET) <> 0
-    BootNetUp()
+  ; A board that stays closed because its settings cannot be read has no program and no network to
+  ; look for: it says so and starts again (DeployedRun).
+  c = 1
+  CompilerIf #ANVIL_DEPLOY = 1
+  If DeployUnread() <> 0 : c = 0 : EndIf
+  CompilerEndIf
+  If c <> 0
+    If MonBootStep(#BOOTSTEP_NET) <> 0
+      BootNetUp()
+    EndIf
   EndIf
   BootTimingMark(#BTM_NET_END, 0, 0)
 
@@ -3603,9 +3636,13 @@ Procedure Main()
   ; fails its magic so the persisted target is what acts.
   ; The console beside a program first: the program a board starts by itself has it too.
   MonConsoleInstall()
-  If MonBootStep(#BOOTSTEP_WAIT) <> 0
-    BootWait()
-    BootFileWait()
+  ; NOT AT A DEPLOYED BOARD: both can be stopped with a key, and both end at the prompt. Its
+  ; program is started below, in the prompt's place.
+  If AnvilDeployed() = 0
+    If MonBootStep(#BOOTSTEP_WAIT) <> 0
+      BootWait()
+      BootFileWait()
+    EndIf
   EndIf
 
   ; THE FAN, LAST, AND AFTER THE SETTINGS ARE IN. FanBoot() resets the
@@ -3657,6 +3694,11 @@ Procedure Main()
   BootNetTell()                                    ; and why the Wi-Fi join of this start did not get through, if it did not
   CompilerEndIf
 
+  CompilerIf #ANVIL_DEPLOY = 1
+  If AnvilDeployed() <> 0
+    DeployedRun()                                  ; does not return: there is no prompt behind it
+  EndIf
+  CompilerEndIf
   AnvilCommandLoop()
 EndProcedure
 
