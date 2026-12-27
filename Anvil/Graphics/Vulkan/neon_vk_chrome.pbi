@@ -489,7 +489,36 @@ Procedure nvcBudgetVertices(textured.i, vertices.i)
   Else : nvcTexVertices = nvcTexVertices + vertices : EndIf
 EndProcedure
 
+;
+; HOW MUCH A FRAME FILLS. The graphics unit draws a frame to its end, however long that is, and nothing else until then: 850 shapes
+; as large as the screen are five seconds. Whoever draws for a program that is not trusted sets a limit, in pixels of one plain
+; color, and what is drawn is counted, as far as the clip lets it through and by what a pixel of it costs (1.1 ns for a plain one and
+; 5.7 to 6.3 for one of a shape's own program, neon_vk_shapes.pbi). No limit, nothing counted. It is looked at between the draws, by the
+; owner of the frame: one that is over is not submitted.
+#NVC_FILL_QUAD  = 2                    ; a letter, a box, a picture: a texel a pixel
+#NVC_FILL_SHAPE = 6
+#NVC_FILL_BLUR  = 16                   ; a pixel of a blur is nine texels
+Global nvcFillMost.i, nvcFillUsed.i
+Procedure NeonVkChromeFillLimit(pixels.i)
+  nvcFillMost = pixels : nvcFillUsed = 0
+EndProcedure
+Procedure.i NeonVkChromeFillOver()
+  ProcedureReturn Bool(nvcFillMost > 0 And nvcFillUsed > nvcFillMost)
+EndProcedure
+Declare nvcLogicalClip(*rect.VkRect2D)
+Procedure nvcFill(x0.i, y0.i, x1.i, y1.i, cost.i)
+  Define clip.VkRect2D, r.i, b.i
+  nvcLogicalClip(@clip)
+  r = clip\offset\x + clip\extent\width : b = clip\offset\y + clip\extent\height
+  If x0 < clip\offset\x : x0 = clip\offset\x : EndIf
+  If y0 < clip\offset\y : y0 = clip\offset\y : EndIf
+  If x1 > r : x1 = r : EndIf
+  If y1 > b : y1 = b : EndIf
+  If x1 > x0 And y1 > y0 : nvcFillUsed = nvcFillUsed + (x1 - x0) * (y1 - y0) * cost : EndIf
+EndProcedure
+
 Procedure nvcBudgetReset()
+  nvcFillUsed = 0
   nvcFlatDraws = 0 : nvcFlatVertices = 0 : nvcTexDraws = 0 : nvcTexVertices = 0
   nvcBoxes = 0 : nvcGlyphs = 0 : nvcRuns = 0 : nvcTexGlyphs = 0 : nvcClipped = 0 : nvcClipOn = 0
 EndProcedure
@@ -2642,6 +2671,7 @@ EndProcedure
 Global nvcQuadLeft.i, nvcQuadTop.i, nvcQuadRight.i, nvcQuadBottom.i
 
 Procedure nvcIncludeQuadBounds(first.i, groupFirst.i, x0.i, y0.i, x1.i, y1.i)
+  If nvcFillMost : nvcFill(x0, y0, x1, y1, #NVC_FILL_QUAD) : EndIf
   ; Record ink geometry while emitting the draw's vertices, including font bearings.
   If first = groupFirst
     nvcQuadLeft = x0 : nvcQuadRight = x1
@@ -2687,6 +2717,7 @@ EndProcedure
 Procedure nvcGlyphQuadQ8(index.i, x0.i, y0.i, x1.i, y1.i, u0.i, v0.i, u1.i, v1.i)
   Define p.i = nvcMapped + index * #NEON_VK_CHROME_VERTEX_BYTES, wide.i = nvcPhysicalW * 256, high.i = nvcPhysicalH * 256
   Define a0.i, a1.i, b0.i, b1.i, turned.i
+  If nvcFillMost : nvcFill(x0 / 256 - 1, y0 / 256 - 1, x1 / 256 + 1, y1 / 256 + 1, #NVC_FILL_QUAD) : EndIf
   ; a: what the place across decides, b: what the place down decides. Turned a quarter, across decides the clip's y.
   Select nvcRotation
     Case 90
@@ -4533,10 +4564,34 @@ Procedure NeonVkChromeFanPoint(x.i, y.i)
   nvcPathCount = nvcPathCount + 1
 EndProcedure
 
+; What a path fills: a polygon no more than the rectangle around it, a line a pixel for each step.
+Procedure nvcFillPath(lines.i)
+  Define i.i, x0.i, y0.i, x1.i, y1.i, n.i, d.i
+  If nvcFillMost = 0 Or nvcPathCount < 2 : ProcedureReturn : EndIf
+  If lines = 0
+    x0 = nvcPathX[0] : x1 = x0 : y0 = nvcPathY[0] : y1 = y0
+    For i = 1 To nvcPathCount - 1
+      If nvcPathX[i] < x0 : x0 = nvcPathX[i] : EndIf
+      If nvcPathX[i] > x1 : x1 = nvcPathX[i] : EndIf
+      If nvcPathY[i] < y0 : y0 = nvcPathY[i] : EndIf
+      If nvcPathY[i] > y1 : y1 = nvcPathY[i] : EndIf
+    Next
+    nvcFill(x0, y0, x1 + 1, y1 + 1, #NVC_FILL_QUAD)
+    ProcedureReturn
+  EndIf
+  For i = 1 To nvcPathCount - 1 Step lines                      ; 2: pairs of points; 1: from point to point
+    n = Abs(nvcPathX[i] - nvcPathX[i - 1]) : d = Abs(nvcPathY[i] - nvcPathY[i - 1])
+    If d > n : n = d : EndIf
+    If n > nvcLogicalW + nvcLogicalH : n = nvcLogicalW + nvcLogicalH : EndIf
+    nvcFillUsed = nvcFillUsed + (n + 1) * #NVC_FILL_QUAD
+  Next
+EndProcedure
+
 Procedure.i NeonVkChromeFanOutline(colour.i)
   If nvcPathKind <> #NVC_PATH_FAN : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
   If nvcPathError <> 0 : ProcedureReturn nvcPathError : EndIf
   If nvcPathCount < 2 : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
+  nvcFillPath(1)
   ProcedureReturn nvcOutlineDraw(colour, 0)
 EndProcedure
 
@@ -4546,6 +4601,7 @@ Procedure.i NeonVkChromeFanEnd(colour.i)
   Define i.i
   Define rc.i
   If nvcPathKind <> #NVC_PATH_FAN : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
+  nvcFillPath(0)
   If nvcPathError <> 0
     rc = nvcPathError
   ElseIf nvcPathCount < 3
@@ -4607,6 +4663,7 @@ Procedure.i NeonVkChromeLinesEnd(colour.i)
   Define i.i
   Define rc.i, p.i
   If nvcPathKind <> #NVC_PATH_LINES : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
+  nvcFillPath(2)
   If nvcPathError <> 0
     rc = nvcPathError
   ElseIf nvcPathCount < 2
@@ -4821,6 +4878,7 @@ Procedure.i NeonVkChromeResume()
   If rc<>0 : nvcReady=0 : ProcedureReturn rc : EndIf
   nvcVertices=nvcSavedVertices
   nvcExternalVertices=nvcSavedExternalVertices
+  nvcFillUsed=0                                    ; what the frame had before is submitted and done
   nvcDrawCount=nvcSavedDrawCount
   nvcFlatDraws=nvcSavedFlatDraws
   nvcFlatVertices=nvcSavedFlatVertices
@@ -4893,6 +4951,22 @@ EndProcedure
 
 Procedure.i NeonVkChromeFramePending()
   ProcedureReturn nvcFramePending
+EndProcedure
+
+Procedure.i NeonVkChromeOtherPending()
+  ProcedureReturn nvcOtherPending
+EndProcedure
+
+; The graphics unit has been stopped and the device is lost (AnvilVkDeviceAbandon): no frame is on its way any more, none can
+; be recorded, and nobody's claim on the device stands. What is left is to take the renderer down (NeonVkChromeDestroyChecked).
+Procedure NeonVkChromeLost()
+  If nvcLent <> 0 Or nvcPrelude <> 0 : nvcGlassLeft() : EndIf
+  ; What is recorded holds on to the framebuffers and pictures it names.
+  If nvcCommand <> 0 : vkResetCommandBuffer(nvcCommand, 0) : EndIf
+  If nvcOtherCommand <> 0 : vkResetCommandBuffer(nvcOtherCommand, 0) : EndIf
+  nvcReady = 0 : nvcInFrame = 0 : nvcFrameAbortable = 0 : nvcPrelude = 0
+  nvcFramePending = 0 : nvcOtherPending = 0
+  nvcResourceOwners = 0 : nvcExternalProducerAttached = 0 : nvcExternalProducerQuarantined = 0
 EndProcedure
 
 ; Waits for the frame End submitted and publishes it. Nothing pending: at once.

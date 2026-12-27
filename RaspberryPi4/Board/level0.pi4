@@ -62,9 +62,10 @@
 #L0_ENDED_ERRORS  = 6                  ; one SError after another: 16, each within a tenth of a second of the one before
 #L0_NOT_ENTERED   = 7
 #L0_ENDED_FIQ     = 8
+#L0_ENDED_REQUEST = 9                  ; a drawing or an input request that is none
 
 ; WHAT LASTS THROUGH A RESTART: 64 bytes of the start record's page that nothing else has (memmap.pi4). The image a level-0
-; program was placed at, for as long as it is there, and the digest of the last one.
+; program was placed at, for as long as it is there.
 #L0_REC       = #MON_PHASE_LO + 2624
 #L0_REC_MAGIC = $414E564C30524543      ; "ANVL0REC"
 
@@ -77,6 +78,7 @@ Global Dim l0_pageMem.a[3 * 4096]
 Global l0_used.i, l0_full.i
 Global l0_on.i                         ; a level-0 program has core 0
 Global l0_endAsked.i                   ; the console's core: end it now
+Global l0_endKeys.i                    ; it was Ctrl+Alt+Del
 Global l0_ticks.i                      ; the timer runs
 Global l0_errors.i, l0_errorRow.i, l0_errorAt.i, l0_errorEsr.i, l0_errorSlot.i
 Global l0_began.i
@@ -216,8 +218,8 @@ level0Rounded:
 level0NoSlot:
     mov  x0, sp
     mov  x1, x9
-    bl   level0Leave
-    b    level0NoSlot
+    bl   level0More                   ; one of the two further doors (level0_kit.pbi); every other number ends the program
+    b    level0Back
 
 level0Irq:
     sub  sp, sp, #832
@@ -534,6 +536,20 @@ Procedure level0End(why.i)
   EndASM
 EndProcedure
 
+Declare level0Leave(*f, number.i)
+; A number no slot has: the graphics or the input service by their own calls, or what level0Leave does with it.
+Procedure.i level0More(*f, number.i)
+  If number = #L0_KIT_GRAPHICS
+    l0_last = #NEON_SERVICE_SLOT
+    ProcedureReturn l0KitGraphics(PeekI(*f), PeekI(*f + 8), PeekI(*f + 16), PeekI(*f + 24))
+  EndIf
+  If number = #L0_KIT_INPUT
+    l0_last = #NUI_SERVICE_SLOT
+    ProcedureReturn l0KitInput(PeekI(*f), PeekI(*f + 8), PeekI(*f + 16), PeekI(*f + 24))
+  EndIf
+  level0Leave(*f, number)
+  ProcedureReturn 0
+EndProcedure
 ; An svc with a number no slot has: the way out, or a mistake.
 Procedure level0Leave(*f, number.i)
   l0_pc = PeekI(*f + 256) : l0_esr = PeekI(*f + 272) : l0_far = 0 : l0_lr = PeekI(*f + 240)
@@ -568,6 +584,14 @@ Procedure Level0Over()
 EndProcedure
 Procedure.i Level0Ms()
   ProcedureReturn (Ticks() - l0_began) / (TickHz() / 1000)
+EndProcedure
+
+; A request no library writes: its shape is wrong, not one of its numbers.
+Global *l0_reqWords, l0_reqOp.i, l0_reqGot.i, l0_reqMost.i
+Procedure Level0BadRequest(slot.i, op.i, *words, got.i, most.i)
+  l0Here()
+  l0_badSlot = slot : l0_reqOp = op : *l0_reqWords = *words : l0_reqGot = got : l0_reqMost = most
+  level0End(#L0_ENDED_REQUEST)
 EndProcedure
 
 ; Everything of level 0 that is no service: 0 a fault, 1 the timer, 2 an FIQ, 3 an SError.
@@ -1024,6 +1048,10 @@ Procedure l0Page(page.i)
   l0_exitAt = #L0_PAGE + 16 + #SVC_SLOT_COUNT * 16
   PokeL(page + 16 + #SVC_SLOT_COUNT * 16, $D4000001 | (#L0_EXIT << 5))
   PokeL(page + 20 + #SVC_SLOT_COUNT * 16, $14000000)
+  ; And the two calls the graphics and the input service name in their answer to QUERY.
+  PokeL(page + 24 + #SVC_SLOT_COUNT * 16, $D4000001 | (#L0_KIT_GRAPHICS << 5)) : PokeL(page + 28 + #SVC_SLOT_COUNT * 16, $D65F03C0)
+  PokeL(page + 32 + #SVC_SLOT_COUNT * 16, $D4000001 | (#L0_KIT_INPUT << 5)) : PokeL(page + 36 + #SVC_SLOT_COUNT * 16, $D65F03C0)
+  l0_kitCall = #L0_PAGE + 24 + #SVC_SLOT_COUNT * 16
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -1058,7 +1086,7 @@ EndProcedure
 Procedure l0Record(lo.i, bytes.i)
   Define k.i, sum.i
   PokeI(#L0_REC + 8, lo) : PokeI(#L0_REC + 16, bytes)
-  For k = 0 To 3 : PokeI(#L0_REC + 24 + k * 8, PeekI(@gPmfWant[0] + k * 8)) : Next
+  For k = 0 To 3 : PokeI(#L0_REC + 24 + k * 8, 0) : Next
   sum = #L0_REC_MAGIC
   For k = 1 To 6 : sum = sum + PeekI(#L0_REC + k * 8) : Next
   PokeI(#L0_REC + 56, sum) : PokeI(#L0_REC, #L0_REC_MAGIC)
@@ -1072,7 +1100,6 @@ Procedure Level0Left()
   sum = #L0_REC_MAGIC
   For k = 1 To 6 : sum = sum + PeekI(#L0_REC + k * 8) : Next
   If PeekI(#L0_REC + 56) <> sum : ProcedureReturn : EndIf
-  PmfSeenAt0Add(#L0_REC + 24)
   lo = PeekI(#L0_REC + 8) : bytes = PeekI(#L0_REC + 16)
   If lo < 1 Or bytes < 1 : ProcedureReturn : EndIf
   If InPayload(lo, lo + bytes - 1) <> 0 : l0Zero(lo, lo + bytes) : EndIf
@@ -1161,7 +1188,7 @@ Procedure Level0Run()
   l0_errors = 0 : l0_errorRow = 0 : l0_errorAt = 0 : l0_ticks = 0
   ; Nothing of the last program's or the prompt's is there for this one to ask about: no sentence, no open
   ; file, no listing somebody left in the middle, no error of theirs.
-  gSvcDetail = 0
+  gSvcDetail = 0 : SvcJudgedNone() : l0_endKeys = 0 : l0_unseen = 0
   SvcFileHReset() : FsCursorNone()
   gHwFileErr = #HW_FILE_OK : gHwFileFsText = 0
   Level0OwnForget()
@@ -1171,7 +1198,6 @@ Procedure Level0Run()
   If l0_rootState = 1 And gHwFileMounted <> 0
     If l0RootHolds(#SVC_BASE_FILE + 1) = 0 : l0_rootState = 0 : EndIf
   EndIf
-  PmfSeenAt0Add(@gPmfWant[0])
   l0Record(gPmfLoad, gPmfImgLen)
   AnvilStore(@l0_endAsked, 0)
   CachePayload(1)                      ; the caches, and with them the console's core
@@ -1187,6 +1213,7 @@ Procedure Level0Run()
     AnvilStore(@l0_on, 1)
     level0Enter()
     AnvilStore(@l0_on, 0)
+    SvcJudgedNone()                    ; it may have been ended in the middle of a request
     ErrorLook(#ERROR_TEXT, "level 0: the last service, or the program's own end")
     If at_ready <> 0 : AtRelease() : EndIf
     l0RegsOff()
@@ -1206,6 +1233,7 @@ Procedure Level0Run()
   EndIf
   If l0_regions = 0 Or gCacheOn = 0 : l0Zero(gPmfLoad, gPmfLoad + gPmfImgLen) : EndIf
   l0Record(0, 0)
+  If l0_kitFrames > 0 : RunRecordDrawing(l0_kitFrames, l0_kitN, l0_kitTicks / (TickHz() / 1000000) / l0_kitFrames, l0_kitFull) : EndIf
   gGoRc = l0_rc
   If l0_why <> #L0_ENDED_RETURN
     gGoRc = $4C30000000000000 | l0_why
@@ -1216,6 +1244,16 @@ Procedure.i Level0Running() : ProcedureReturn AnvilLoad(@l0_on) : EndProcedure
 Procedure.i Level0CanBeStopped() : ProcedureReturn l0_ticks : EndProcedure
 Procedure Level0StopNow()
   AnvilStore(@l0_endAsked, 1)
+EndProcedure
+; CTRL+ALT+DEL ON THE BOARD'S OWN KEYBOARD ENDS THE PROGRAM. A program that has the screen gets the keys, and can draw the
+; monitor's prompt and wait for what is typed at it. It cannot keep this from the monitor: the keys come to it through the
+; monitor or not at all, and here is where they come. Whatever is on the screen after it is the monitor's. Not on a deployed board,
+; which has no prompt. raw: the modifiers as the keyboard sends them, left and right.
+Procedure.i Level0EndKeys(raw.i, del.i)
+  If del = 0 Or (raw & $11) = 0 Or (raw & $44) = 0 Or AnvilDeployed() <> 0 : ProcedureReturn 0 : EndIf
+  l0_endKeys = 1
+  Level0StopNow()
+  ProcedureReturn 1
 EndProcedure
 
 ; ----------------------------------------------------------------------
@@ -1274,6 +1312,11 @@ Procedure.i Level0Say()
   If l0_linesLost > 0
     PrintDec(l0_linesLost) : PrintN(" lines of its text were left out: they came faster than they could be shown or kept.")
   EndIf
+  If l0_kitFrames > 0
+    Print("Its drawing: ") : PrintDec(l0_kitFrames) : Print(" frames in ") : PrintDec(l0_kitN) : Print(" requests. Judging them took core 0 ")
+    PrintDec(l0_kitTicks / (TickHz() / 1000000) / l0_kitFrames) : PrintN(" microseconds a frame.")
+  EndIf
+  If l0_kitFull > 0 : Print("It asked for frames that fill more than 64 times the screen with shapes, which were refused: ") : PrintDec(l0_kitFull) : PrintN(".") : EndIf
   If l0_why = #L0_ENDED_RETURN : ProcedureReturn 1 : EndIf
   Print("!! The monitor ended the program, which ran at exception level 0: ")
   Select l0_why
@@ -1284,10 +1327,14 @@ Procedure.i Level0Say()
       Print("   that is not the program's")
       If l0_badWrites <> 0 : Print(" to write") : EndIf
       Print(": argument ") : PrintDec(l0_badArg + 1) : Print(", ") : PutAddr(l0_badPtr) : Print(", ") : PrintDec(l0_badBytes) : PrintN(" bytes.")
+      If l0_unseen > 0 : PrintN("   It may be the program's, but the monitor has no way to it. That is a defect of the monitor.") : EndIf
+    Case #L0_ENDED_REQUEST
+      UartWriteStr(l0_name[l0_badSlot]) : Print(" was given request ") : PrintDec(l0_reqOp) : PrintNl()
+      Print("   ") : UartWriteStr(*l0_reqWords) : Print(": ") : PrintDec(l0_reqGot) : Print(", and it takes ") : PrintDec(l0_reqMost) : PrintN(".")
     Case #L0_ENDED_SLOT
       Print("it asked for service ") : PrintDec(l0_badSlot) : PrintN(", and there is none.")
     Case #L0_ENDED_STOP
-      PrintN("the console said `stop now`.")
+      If l0_endKeys <> 0 : PrintN("Ctrl+Alt+Del was pressed on the board's keyboard.") : Else : PrintN("the console said `stop now`.") : EndIf
     Case #L0_ENDED_ERRORS
       PrintN("the processor reported one device error after another, 16 of them.")
     Case #L0_ENDED_FIQ

@@ -419,6 +419,22 @@ Procedure.i ncvClose(*c.NeonVkCanvas,discardParent.i)
   *c\magic=#NEON_VK_CANVAS_MAGIC : ProcedureReturn 0
 EndProcedure
 
+; The device is lost and stopped (AnvilVkDeviceAbandon): no rule of the renderer's holds any more, whatever the canvas was in the
+; middle of. Its own four things are given back, its texture goes with the renderer.
+Procedure NeonVkCanvasForget(*c.NeonVkCanvas)
+  Protected i.i,slot.i
+  If ncvValid(*c)=0 : ProcedureReturn : EndIf
+  slot=ncvSlot(*c)
+  If *c\framebuffer<>0 : vkDestroyFramebuffer(*c\target\device,*c\framebuffer,0) : EndIf
+  If *c\view<>0 : vkDestroyImageView(*c\target\device,*c\view,0) : EndIf
+  If *c\image<>0 : vkDestroyImage(*c\target\device,*c\image,0) : EndIf
+  If *c\memory<>0 : vkFreeMemory(*c\target\device,*c\memory,0) : EndIf
+  If ncvSelectedOwner=*c : ncvSelectedOwner=0 : EndIf
+  If slot>0 : ncvOwners[slot-1]=0 : EndIf
+  For i=0 To SizeOf(NeonVkCanvas)-8 Step 8 : PokeI(*c+i,0) : Next
+  *c\magic=#NEON_VK_CANVAS_MAGIC
+EndProcedure
+
 Procedure.i NeonVkCanvasClose(*c.NeonVkCanvas)
   ProcedureReturn ncvClose(*c,0)
 EndProcedure

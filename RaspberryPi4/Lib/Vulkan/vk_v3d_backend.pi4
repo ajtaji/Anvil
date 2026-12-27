@@ -437,17 +437,31 @@ Global avkV3dDraws.i = 0
 ; waiting and finishes the pass once it is rendered. Off by default.
 Global avkV3dAsync.i, avkV3dAsyncJobs.i
 Global avkV3dPassBusy.i                  ; a pass of vk_v3d_graphics.pi4 renders
+Global avkV3dPassUntil.i                 ; and is given up at this time, as one that is waited for
 Declare.i avkV3dPassDone()
 Declare.i avkV3dPassFinish()
 
 Procedure.i avkBackendPoll()
   Define r.i
   If avkV3dPassBusy = 0 : ProcedureReturn 1 : EndIf
-  r = avkV3dPassDone() : If r = 0 : ProcedureReturn 0 : EndIf
+  r = avkV3dPassDone()
+  If r = 0
+    If avkBackendTicksUs() < avkV3dPassUntil : ProcedureReturn 0 : EndIf
+    avkV3dPassBusy = 0 : avkV3dNative = #V3D_ERR_RENDER_TIMEOUT : ProcedureReturn -1
+  EndIf
   avkV3dAsyncJobs = avkV3dAsyncJobs + 1
   If r < 0 : avkV3dPassBusy = 0 : avkV3dNative = #V3D_ERR_MMU_FAULT : ProcedureReturn -1 : EndIf
   If avkV3dPassFinish() = #ANVIL_VK_JOB_DONE : ProcedureReturn 1 : EndIf
   ProcedureReturn -1
+EndProcedure
+
+; Stops the graphics unit whatever it is doing: its way to the memory is closed, and it is reset. 1 when that is certain. What
+; was submitted is then the driver's to give up (AnvilVkDeviceAbandon), and its lease with it.
+Procedure.i avkV3dHalt()
+  If V3dOwnershipReset() <> #V3D_OK : ProcedureReturn 0 : EndIf
+  avkV3dPassBusy = 0 : avkV3dAsync = 0 : avkV3dCsdConfigured = 0
+  If Abs(avkV3dGpuLease) = #ANVIL_VK_GPU_LEASE_QUEUE : avkV3dGpuLease = #ANVIL_VK_GPU_LEASE_QUEUE : Else : avkV3dGpuLease = 0 : EndIf
+  ProcedureReturn 1
 EndProcedure
 
 XIncludeFile "RaspberryPi4/Lib/Vulkan/vk_v3d_compute.pi4"

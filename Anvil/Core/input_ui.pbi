@@ -4,6 +4,7 @@
 ; typed-event drain. Include input_events.pbi first.
 XIncludeFile "Anvil/Hal/input_service_api.pbi"
 #NUI_QUEUE=64
+#NUI_GENERATIONS=1000000               ; from here on the numbers begin again when a program gives its input back
 Global Dim nuiPointerQueue.q[384]
 Global nuiHead.i,nuiTail.i,nuiCount.i,nuiActive.i,nuiGeneration.i,nuiPreferPointer.i
 Global nuiDiscarded.i,nuiOverflows.i
@@ -28,6 +29,7 @@ Procedure.i InputUiEnd()
   If nuiActive=0 : ProcedureReturn 0 : EndIf
   nuiDiscarded=nuiDiscarded+nuiCount : nuiHead=0 : nuiTail=0 : nuiCount=0 : nuiActive=0
   If InputFocus()=#AIF_PAYLOAD : InputFocusSet(#AIF_NONE) : EndIf
+  If InputFocusGeneration()>#NUI_GENERATIONS : InputGenerationAfresh(#AIC_FOCUS_CHANGE) : EndIf
   ProcedureReturn 0
 EndProcedure
 Procedure.i InputUiFlush(reason.i)

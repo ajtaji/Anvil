@@ -189,18 +189,18 @@ Procedure deploy_SayDeadman()
 EndProcedure
 
 ; WHETHER ITS PROGRAM IS KEPT TO ITS OWN MEMORY. The container alone says at which level a program runs, so a container
-; somebody has put on the medium without the mark has the whole board. deploy.level0 on ends that: whatever boot.file
-; names is entered at level 0, or not at all. It is off without a line, because most programs, every one of the UI
-; kit's among them, need services level 0 does not have, and a board that goes out would not start them.
+; somebody has put on the medium without the mark has the whole board. deploy.level0 on ends that: what boot.file
+; names is marked for level 0, or it is not entered. It is off without a line, because the programs that are out there were built
+; without the mark, and a board that goes out would not start them.
 Procedure deploy_SayLevel0()
   CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
   If SettingsLevel0On() <> 0
-    PrintN("deploy.level0 is on: the program is entered at exception level 0 whatever its container says. It")
+    PrintN("deploy.level0 is on: a program whose container is not marked for exception level 0 is not entered. One that is")
     PrintN("reaches its own memory and the services a level-0 program has, and nothing else.")
     ProcedureReturn
   EndIf
   PrintN("deploy.level0 is not on: a program whose container is not marked for exception level 0 runs with the")
-  PrintN("monitor's own rights. setenv deploy.level0 on, then saveenv, holds every program at level 0.")
+  PrintN("monitor's own rights. setenv deploy.level0 on, then saveenv, refuses such a program.")
   CompilerEndIf
 EndProcedure
 

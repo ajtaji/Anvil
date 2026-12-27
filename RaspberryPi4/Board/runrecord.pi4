@@ -42,6 +42,8 @@ XIncludeFile "Anvil/Core/run_report.pbi"
 ;    +112  counter at entry          +120  counter at return or exception
 ;    +128  deadman seconds armed     +136  ESR at an exception
 ;    +144  PC at an exception        +152  FAR at an exception
+;    +160  frames a level-0 program drew   +168  its requests
+;    +176  microseconds of judging a frame +184  frames refused
 ;
 ;  STATES: 0 nothing recorded, 1 entered and not yet back, 2 returned,
 ;  3 stopped at a processor exception.
@@ -75,6 +77,10 @@ XIncludeFile "Anvil/Core/run_report.pbi"
 #RUNREC_OFF_ESR     = 72
 #RUNREC_OFF_PC      = 80
 #RUNREC_OFF_FAR     = 88
+#RUNREC_OFF_FRAMES  = 96               ; what a program at level 0 drew: frames, requests, microseconds of judging a frame,
+#RUNREC_OFF_ASKS    = 104              ; and frames refused for what they fill. The record's line ends behind them
+#RUNREC_OFF_JUDGING = 112
+#RUNREC_OFF_FULL    = 120
 
 #RUNREC_NONE      = 0
 #RUNREC_ENTERED   = 1
@@ -138,6 +144,8 @@ Procedure RunRecordEnter(addr.i, deadman.i)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_ESR,     0)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_PC,      0)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_FAR,     0)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_FRAMES,  0) : PokeI(#RUNREC_BASE + #RUNREC_OFF_ASKS, 0)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_JUDGING, 0) : PokeI(#RUNREC_BASE + #RUNREC_OFF_FULL, 0)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_MAGIC,   #RUNREC_MAGIC)
   RunRecordFlush()
 EndProcedure
@@ -183,6 +191,14 @@ Procedure RunRecordEnded(why.i, esr.i, pc.i, far.i)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_FAR,   far)
   PokeI(#RUNREC_BASE + #RUNREC_OFF_T1,    Ticks())
   PokeI(#RUNREC_BASE + #RUNREC_OFF_STATE, #RUNREC_ENDED)
+  RunRecordFlush()
+EndProcedure
+
+; Before either of the two that end the record: what a program at level 0 drew.
+Procedure RunRecordDrawing(frames.i, asks.i, judging.i, full.i)
+  If RunRecordState() <> #RUNREC_ENTERED : ProcedureReturn : EndIf
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_FRAMES,  frames) : PokeI(#RUNREC_BASE + #RUNREC_OFF_ASKS, asks)
+  PokeI(#RUNREC_BASE + #RUNREC_OFF_JUDGING, judging) : PokeI(#RUNREC_BASE + #RUNREC_OFF_FULL, full)
   RunRecordFlush()
 EndProcedure
 
@@ -287,10 +303,11 @@ Procedure CmdLastRun()
       Case 2 : PrintN("it did what a program there may not.")
       Case 3 : PrintN("it gave a service memory that is not its own.")
       Case 4 : PrintN("it asked for a service there is none of.")
-      Case 5 : PrintN("the console said `stop now`.")
+      Case 5 : PrintN("the console said `stop now`, or Ctrl+Alt+Del was pressed on the board's keyboard.")
       Case 6 : PrintN("the processor reported one device error after another.")
       Case 7 : PrintN("it was not entered at all.")
       Case 8 : PrintN("a fast interrupt came, which is no fault of the program's.")
+      Case 9 : PrintN("it gave the graphics or the input service a request that is none.")
       Default : PrintN("for a reason this build does not know.")
     EndSelect
     Print("  ESR=") : PutHex16(PeekI(#RUNREC_BASE + #RUNREC_OFF_ESR))
@@ -331,6 +348,15 @@ Procedure CmdLastRun()
       ; secondary path at the prompt while the record says entered. Say it.
       PrintN("It is recorded as entered and not yet back, and this board has not")
       PrintN("  restarted since - which the payload itself could not be asking.")
+    EndIf
+  EndIf
+  If state = #RUNREC_RETURNED Or state = #RUNREC_ENDED
+    If PeekI(#RUNREC_BASE + #RUNREC_OFF_FRAMES) > 0
+      Print("  Its drawing: ") : PrintDec(PeekI(#RUNREC_BASE + #RUNREC_OFF_FRAMES)) : Print(" frames in ") : PrintDec(PeekI(#RUNREC_BASE + #RUNREC_OFF_ASKS))
+      Print(" requests. Judging them took core 0 ") : PrintDec(PeekI(#RUNREC_BASE + #RUNREC_OFF_JUDGING)) : PrintN(" microseconds a frame.")
+      If PeekI(#RUNREC_BASE + #RUNREC_OFF_FULL) > 0
+        Print("  Refused, because they fill more than 64 times the screen: ") : PrintDec(PeekI(#RUNREC_BASE + #RUNREC_OFF_FULL)) : PrintN(".")
+      EndIf
     EndIf
   EndIf
 EndProcedure

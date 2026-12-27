@@ -51,6 +51,7 @@
 #L0A_PIN    = 7                        ; a pin of the header the board does not use itself
 #L0A_CAP    = 8                        ; a capability: only those with services at level 0 are there
 #L0A_ONE    = 9                        ; 1 alone
+#L0A_REQUEST = 10                      ; a record level0_kit.pbi judges
 
 #L0_ARGS    = 6
 #L0_TEXTMAX = 1024
@@ -93,7 +94,37 @@ EndProcedure
 
 ; Where the monitor finds [p, p + bytes) when all of it is in one region of the program's with the right asked for; 0
 ; when it is not. `room` in l0_room: what is left of that region from p on.
-Global l0_room.i
+;
+; AND CAN THE MONITOR ITSELF GO THERE? What is found here is read or written at exception level 2, and an address its own
+; tables do not have would stop the board, not the program. So the processor is asked before anything is touched, page by page:
+; `at` walks the tables as the access would and answers without a fault. (at s1e2r or s1e2w; isb; mrs x0, par_el1. Bit 0: it would fault.)
+Global l0_room.i, l0_unseen.i          ; how often that was so: a mistake of the monitor's, and still only the program ends
+ProcedureNaked.i l0AskRead(at.i)
+  ASM
+    .word 0xD50C7800
+    isb
+    .word 0xD5387400
+    ret
+  EndASM
+EndProcedure
+ProcedureNaked.i l0AskWrite(at.i)
+  ASM
+    .word 0xD50C7820
+    isb
+    .word 0xD5387400
+    ret
+  EndASM
+EndProcedure
+Procedure.i l0Seen(at.i, bytes.i, writes.i)
+  Define q.i, no.i
+  q = at & -4096
+  While q < at + bytes And no = 0
+    If writes <> 0 : no = l0AskWrite(q) & 1 : Else : no = l0AskRead(q) & 1 : EndIf
+    q = q + 4096
+  Wend
+  l0_unseen = l0_unseen + no
+  ProcedureReturn 1 - no
+EndProcedure
 Procedure.i Level0Where(p.i, bytes.i, writes.i)
   Define k.i
   l0_room = 0
@@ -103,6 +134,7 @@ Procedure.i Level0Where(p.i, bytes.i, writes.i)
       l0_room = l0_hi[k] - p + 1
       If bytes > l0_room : ProcedureReturn 0 : EndIf
       If writes <> 0 And l0_mayWrite[k] = 0 : ProcedureReturn 0 : EndIf
+      If l0Seen(p + l0_add[k], bytes, writes) = 0 : ProcedureReturn 0 : EndIf
       ProcedureReturn p + l0_add[k]
     EndIf
   Next
@@ -183,8 +215,8 @@ Procedure Level0Rows()
   l0Plain(#SVC_BASE_CONSOLE + 11, "SvcBacklight")
   l0Plain(#SVC_BASE_CONSOLE + 12, "SvcTextHeight")
   l0Plain(#SVC_BASE_CONSOLE + 13, "SvcScreenCapture")
-  l0Refuse(#NEON_SERVICE_SLOT, "SvcNeonGraphics")
-  l0Refuse(#NUI_SERVICE_SLOT, "SvcNativeInput")
+  l0Own(#NEON_SERVICE_SLOT, "SvcNeonGraphics", #L0A_REQUEST << 8, 0)
+  l0Own(#NUI_SERVICE_SLOT, "SvcNativeInput", #L0A_REQUEST << 8, 0)
   l0Refuse(#NTX_SERVICE_SLOT, "SvcNativeText")
 
   l0Checked(#SVC_BASE_TOUCH + 0, "SvcTouchPoll", #L0A_WRITE, 32)
@@ -231,7 +263,7 @@ Procedure Level0Rows()
   l0Refuse(#SVC_BASE_NET + 9, "SvcTlsSend")
   l0Refuse(#SVC_BASE_NET + 10, "SvcTlsRecv")
   l0Refuse(#SVC_BASE_NET + 11, "SvcTlsClose")
-  l0Refuse(#SVC_BASE_NET + 13, "SvcNetService")
+  l0Plain(#SVC_BASE_NET + 13, "SvcNetService")
   l0Refuse(#SVC_BASE_NET + 14, "SvcTcpState")
   l0Refuse(#SVC_BASE_NET + 15, "SvcTlsState")
   l0Refuse(#SVC_BASE_NET + 16, "SvcTcpOpen6")
@@ -393,7 +425,7 @@ Procedure.i Level0Serve(*f, slot.i)
     kind = (l0_kinds[slot] >> (k * 4)) & 15
     v = l0_arg[k]
     Select kind
-      Case #L0A_ANY
+      Case #L0A_ANY, #L0A_REQUEST
       Case #L0A_SMALL
         If v < -32768 Or v > 32767
           gSvcDetail = "a coordinate or a size outside -32768 to 32767"

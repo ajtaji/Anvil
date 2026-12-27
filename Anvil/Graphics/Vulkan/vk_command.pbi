@@ -319,6 +319,7 @@ Global avkFlightSemaphoreReservation.i = 0
 Global avkFlightGpuLeaseHeld.i = 0
 Global avkFlightBackendAttempted.i = 0
 Global avkFlightQuarantined.i = 0
+Global avkDeviceStopped.i = 0          ; a lost device whose graphics unit has been stopped for good (AnvilVkDeviceAbandon)
 Global avkBatchCount.i, avkBatchNext.i, avkBatchCurrent.i, avkBatchQueue.i
 Global avkBatchFence.i, avkBatchSemaphores.i, avkBatchChecking.i, avkBatchCheckIndex.i
 Global avkBatchScratchBytes.i, avkBatchScratch.i
@@ -1555,12 +1556,29 @@ Procedure.i AnvilVkWaitForFences(device.i, count.i, *handles, waitAll.i, timeout
   ProcedureReturn avkWaitForFences(device, count, *handles, waitAll, timeoutNs, 0)
 EndProcedure
 
+; THE GRAPHICS UNIT HAS BEEN STOPPED UNDER THIS DEVICE, and nothing it was given goes on: the caller has seen to that, by a reset
+; that cuts it off from the memory. What was on its way is over, not done: its command buffers are invalid and its fences signalled,
+; and nothing holds on to the resources any more. The device stays lost, takes no more work, and can be taken down like one that is idle.
+Procedure.i AnvilVkDeviceAbandon(device.i)
+  Define d.i = avkDevSlot(device)
+  If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  avkFlightQuarantined = 0 : avkFlightBackendAttempted = 0
+  avkFlightNextOp = 0
+  avkFlightComplete(0)
+  If avkFlightActive <> 0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
+  If avkBatchCount : avkBatchAbort(#VK_ERROR_DEVICE_LOST) : EndIf
+  avkQueueDiscard()
+  avkBatchLostDevice[d] = device : avkDeviceStopped = device
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
 Procedure.i AnvilVkDeviceWaitIdle(device.i)
   Define d.i
   Define polls.i
   Define pollResult.i
   d = avkDevSlot(device)
   If d = 0 : ProcedureReturn #ANVIL_VK_ERR_HANDLE : EndIf
+  If device = avkDeviceStopped : ProcedureReturn #VK_SUCCESS : EndIf
   If device=avkBatchLostDevice[d] : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   If avkFlightActive = 0 And avkFlightPoll() < 0 : ProcedureReturn #VK_ERROR_DEVICE_LOST : EndIf
   polls = 0

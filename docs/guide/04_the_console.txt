@@ -1797,16 +1797,15 @@ does without feeding the deadman, loading a large file for instance, has to be s
 
 WHOSE RIGHTS THE PROGRAM HAS. Its container says at which exception level it runs (chapter 5, "A program that is kept
 to its own memory"), and one without the mark has the whole board: its memory, its devices, the network's
-keys. Who can write to the medium decides that. With `deploy.level0 on` whatever `boot.file` names is entered at
-level 0, and one that cannot be is not entered.
+keys. Who can write to the medium decides that. With `deploy.level0 on` a program without the mark is not
+started, and the board says so and tries again.
 
 @FRAG
-deploy.level0 not set    as the container says. A program of the UI kit needs this:
-                         its graphics are no service of level 0 yet
-setenv deploy.level0 on  every program at exception level 0; then saveenv
+deploy.level0 not set    as the container says
+setenv deploy.level0 on  only programs built for exception level 0; then saveenv
 @ENDFRAG
 
-It is off unless you set it, because most programs written so far could not run with it. `deploy on` and
+It is off unless you set it, because programs built without `EnableUnprivilegedMode` do not start with it. `deploy on` and
 `deploy status` say which it is.
 
 A program that stops at a processor exception is ended by the same deadman, or after a minute when there is none. One
@@ -1919,10 +1918,8 @@ into their waiting loop, reads the few registers only level 3 can read, and hand
 of its own down to be reported like any other.
 
 A program whose container is marked for level 0 is kept to its own memory (chapter 5, "A program
-that is kept to its own memory"). Every other runs at the monitor's level. `boot` says which it is. `level next 0`
-has the next container entered at level 0 without the mark; it is there until the compiler writes it. What was
-entered at level 0 once goes there again without the word; `level next 2` has the next one entered at the monitor's
-level all the same.
+that is kept to its own memory"). Every other runs at the monitor's level. `boot` says which it is. The compiler
+writes the mark, and nothing at the console changes it.
 
 `level` prints it for this moment, at the prompt and beside a running program:
 one line a core, one for the program, and what is above. A line `errors` is there when devices have reported errors

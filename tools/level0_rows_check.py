@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POINTERS = {"dst", "src", "request", "data", "peer", "info", "status", "name", "host", "destination", "protocols",
             "argsBase", "entry", "fn"}
 KINDS = {"#L0A_ANY": 0, "#L0A_SMALL": 1, "#L0A_TEXT": 2, "#L0A_PATH": 3, "#L0A_READS": 4, "#L0A_WRITES": 5,
-         "#L0A_WRITE": 6, "#L0A_PIN": 7, "#L0A_CAP": 8, "#L0A_ONE": 9}
-JUDGES = {2, 3, 4, 5, 6}
+         "#L0A_WRITE": 6, "#L0A_PIN": 7, "#L0A_CAP": 8, "#L0A_ONE": 9, "#L0A_REQUEST": 10}
+JUDGES = {2, 3, 4, 5, 6, 10}
 
 
 def read(path):

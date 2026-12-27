@@ -1,0 +1,10 @@
+; SPDX-License-Identifier: MIT
+; The gallery, kept to its own memory: exception level 0 on the Raspberry Pi 4. The program is ui_gallery.pi4 as it is; what is
+; here is the word that asks for it and where its parts lie, each on a page of 4096 bytes.
+; Build: PureMetalForge --compile ui_gallery_level0.pi4 -t pi4 --entry-returns --wants-services
+EnableUnprivilegedMode
+#MEMORY_HEAP_HANDED = 1                ; its texts and lists are in the free memory the monitor hands over
+LoadAddress  $00A00000
+BssAddress   $00C00000
+StackAddress $07E00000
+XIncludeFile "RaspberryPi4/Examples/UiGallery/ui_gallery.pi4"

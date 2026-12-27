@@ -176,15 +176,12 @@ StackAddress $00D00000           ; 1 MiB below it is its stack
 Compile it with `--entry-returns --wants-services` like any other. Two lines say it at the
 start: "Starting the payload at 00A00000 at exception level 0."
 
-@TRAP The compiler does not mark the container yet, so the loader cannot know. Until it does, type
-`level next 0` before `boot`: the next container is entered at level 0. Without it such a program
-runs at level 2 with every right, and nothing tells the program. The board keeps the digest of what it has entered at
-level 0: the same program is entered there again without the word, also after a restart, until `level next 2` says
-otherwise for one start. A deployed board goes by the container, or by `deploy.level0` (chapter 4).
+The compiler writes that into the container, with the size of the stack, and the loader goes by it.
+Nothing you type changes it.
 
 @TRAP THE CONTAINER CHOOSES ITS LEVEL. This protects the board from a program that runs at level 0. It does not
 protect it from a container somebody hands you without the mark: that one runs at level 2 and can do
-anything. A deployed board can be told to run nothing above level 0: `deploy.level0 on`.
+anything. A deployed board can be told to start no such container: `deploy.level0 on`.
 
 What is different for you:
 
@@ -199,8 +196,12 @@ memory        its heap window and its stack begin as zeros, and all of its memor
               memory is gone as well, and has to be sent again
 pins          one it changes is what it was when the program has ended
 services      called as ever, through the table in x0. A part of them answers -106,
-              and SvcErrDetail names the service: the UI kit's graphics, writing files,
+              and SvcErrDetail names the service: writing files,
               settings, network, USB, I2C, SPI, UART, other cores
+the UI kit    works, with nothing changed in your source. Its glass, mirrors and
+              pictures too. Sprites, particles, your own font files and the CRT do not.
+              A frame may fill 64 times the screen with shapes. One that would fill
+              more answers -21509 until you abort it
 SvcCapGet     says 0 for what level 0 does not get
 caches        on from the first instruction
 pointers      to your own memory. A service given any other ends the program
@@ -230,6 +231,9 @@ SvcStorageUp  with no medium there, one real try in half a minute; 0 in between
 
 A library that drives a device itself (`uart.pi4`, `gpio.pi4`, `mmu.pi4`) does not work there. The compiler
 refuses privileged instructions; an access to a device's address compiles and ends the program.
+
+Ctrl+Alt+Del on the board's own keyboard ends such a program while it reads the keyboard. It never reaches the
+program, so what you see after it is Anvil's. A deployed board does not listen for it.
 
 `stop` asks such a program to end like any other. `stop now` ends it, even in a loop that asks for
 nothing, and in the middle of a long read or SHA-256.

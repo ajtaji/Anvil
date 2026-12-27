@@ -371,7 +371,11 @@ Procedure drawFindBlock(request.i, field.i, bytes.i, mask.i, whole.i)
   Define p.i
   p = PeekI(request + field)
   If p < 1 Or (p & mask) <> 0 Or p + bytes - 1 < p : ProcedureReturn : EndIf
-  If InPayload(p, p + bytes - 1) = 0 : ProcedureReturn : EndIf
+  If gSvcJudged <> 0                     ; a program at level 0: the one block its door has judged, and nothing else
+    If SvcJudgedMay(p, p + bytes - 1) = 0 : ProcedureReturn : EndIf
+  ElseIf InPayload(p, p + bytes - 1) = 0
+    ProcedureReturn
+  EndIf
   If whole <> 0 Or bytes > #DRAW_RING_BYTES / 2 - #DRQ_HEAD - #DRAW_REQUEST_BYTES - 32
     drawDirectLo = p : drawDirectHi = p + bytes - 1
     ProcedureReturn
@@ -442,6 +446,7 @@ Procedure drawPlace(at.i, request.i, bytes.i)
 EndProcedure
 ; These two requests ask that the record itself is the program's.
 Procedure.i drawRecordMay(op.i, request.i, bytes.i)
+  If gSvcJudged <> 0 : ProcedureReturn SvcJudgedMay(request, request + bytes - 1) : EndIf      ; its record is the door's copy
   If op = #NEON_SERVICE_LATER_SET Or (op >= #NEON_SERVICE_FONT_CARET_POINT And op <= #NEON_SERVICE_FONT_TEXT_COLUMN)
     If drawCopied <> 0 : ProcedureReturn InPayload(request, request + bytes - 1) : EndIf
   EndIf
@@ -851,6 +856,7 @@ Procedure DrawReport()
   Print("; failures told to the program later ") : PrintDec(drawRefusedLate) : PrintNl()
   Print("    the deepest that core's stack has been since the board started: ") : PrintDec(drawStackLook()) : Print(" of ") : PrintDec(CoreServiceStackSize()) : PrintN(" bytes")
   If uart_drawLost > 0 : Print("    characters it tried to print, which it may not: ") : PrintDec(uart_drawLost) : PrintNl() : EndIf
+  If avcHalts > 0 : Print("    screens that could not be closed, so that the graphics chip was reset: ") : PrintDec(avcHalts) : PrintNl() : EndIf
   If drawSilent <> 0 : PrintN("!! it does not answer any more; the board starts again when the program returns") : EndIf
   If drawFault <> 0 : PrintN("!! it has stopped at a processor exception; the board starts again when the program returns. last stop has it") : EndIf
 EndProcedure

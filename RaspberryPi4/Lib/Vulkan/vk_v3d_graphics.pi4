@@ -667,7 +667,7 @@ Procedure.i avkBackendPassClose(*ranges, count.i, stores.i)
   If rc <> #V3D_OK : ProcedureReturn avkV3dPassLost(rc) : EndIf
   V3dInvalidateCaches() : V3dCoreWrite(#V3D_CTL_INT_CLR, #V3D_CTL_INT_FRDONE) : V3dBarrier()
   V3dCoreWrite(#V3D_CLE_CT1QBA, avkV3dPassRcl) : V3dCoreWrite(#V3D_CLE_CT1QEA, rclEnd) : V3dBarrier()
-  avkV3dPassBusy = 1
+  avkV3dPassBusy = 1 : avkV3dPassUntil = avkBackendTicksUs() + #AVK_V3D_PASS_TIMEOUT_US
   If avkV3dAsync And avkV3dPass\wait = 0 : ProcedureReturn #ANVIL_VK_JOB_PENDING : EndIf
   deadline = avkBackendTicksUs() + #AVK_V3D_PASS_TIMEOUT_US
   Repeat

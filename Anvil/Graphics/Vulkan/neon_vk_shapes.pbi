@@ -266,6 +266,17 @@ Procedure.f nvsSoft(*rec.nvsShape)
   ProcedureReturn nvsMore(2.0 * nvsMore(du, dv), 0.5) + 0.25
 EndProcedure
 
+; Is it a number, and one that sums and products of a few of its like stay numbers? Not: none, endless, or beyond 2^30.
+Procedure.i nvsSane(v.f)
+  ProcedureReturn Bool((MathBitsOf(v) & $7F800000) <= $4E000000)
+EndProcedure
+; How many of the canvas's units one of the shape's own is, for a shape that can be cut: from a millionth to a million.
+Procedure.i nvsSaneScale(v.f)
+  If v < 0.0 : v = 0.0 - v : EndIf
+  If nvsSane(v) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(v >= 0.000001 And v <= 1000000.0)
+EndProcedure
+
 ; The cuts of the shape at *rec, in its own coordinates: it is plain from `inner` inside its edge on, and
 ; nothing of it shows further than `outer` outside (less than nothing: as far as its quad goes).
 ; 0: it cannot be cut - its corners reach into each other, or its numbers are not a box's.
@@ -275,6 +286,10 @@ Procedure.i nvsCut(*rec.nvsShape, inner.f, outer.f)
   l = *rec\l : t = *rec\t : r = *rec\r : b = *rec\b
   If w <= 0.0 Or h <= 0.0 Or l = r Or t = b : ProcedureReturn 0 : EndIf
   nvsL = l : nvsT = t : nvsKX = w / (r - l) : nvsKY = h / (b - t)
+  ; Every corner of a piece is a product with these two. A shape whose own coordinates are next to nothing across, or beyond
+  ; all measure, would give corners that are no numbers: it is drawn whole, with the numbers it came with.
+  If nvsSaneScale(nvsKX) = 0 Or nvsSaneScale(nvsKY) = 0 Or nvsSane(inner) = 0 Or nvsSane(outer) = 0 : ProcedureReturn 0 : EndIf
+  If nvsSane(nvsX) = 0 Or nvsSane(nvsY) = 0 Or nvsSane(w) = 0 Or nvsSane(h) = 0 Or nvsSane(l) = 0 Or nvsSane(r) = 0 Or nvsSane(t) = 0 Or nvsSane(b) = 0 : ProcedureReturn 0 : EndIf
   hx = *rec\hx : hy = *rec\hy
   rTR = *rec\rTR : rBR = *rec\rBR : rTL = *rec\rTL : rBL = *rec\rBL
   If hx <= 0.0 Or hy <= 0.0 Or rTR < 0.0 Or rBR < 0.0 Or rTL < 0.0 Or rBL < 0.0 Or inner < 0.0 : ProcedureReturn 0 : EndIf
@@ -381,6 +396,11 @@ Procedure nvsCoverOf(*rec.nvsShape)
   EndIf
 EndProcedure
 
+; A place in pixels as a whole number, whatever it was: far outside is far outside.
+Procedure.i nvsPixel(v.f)
+  ProcedureReturn Int(nvsWithin(v, -1000000.0, 1000000.0))
+EndProcedure
+
 ; The staged pieces into draws, into the frame's buffer, and drawn. The state for them is bound already.
 ; A lot is as many pieces as #NVS_DRAWS draws take; what is left begins the next lot, behind it.
 Procedure.i nvsFlush()
@@ -393,8 +413,12 @@ Procedure.i nvsFlush()
     For k = start To nvsOut - 1
       *at = @nvsStage[k * #NEON_SERVICE_SHAPE_BYTES] : what = nvsPiece[k]
       ; the cells it paints in: its quad in pixels, a pixel wider all round for the soft edge of a neighbour
-      x0 = Int(*at\x * nvsPxX) - 1 : y0 = Int(*at\y * nvsPxY) - 1
-      x1 = Int((*at\x + *at\w) * nvsPxX) + 1 : y1 = Int((*at\y + *at\h) * nvsPxY) + 1
+      x0 = nvsPixel(*at\x * nvsPxX) - 1 : y0 = nvsPixel(*at\y * nvsPxY) - 1
+      x1 = nvsPixel((*at\x + *at\w) * nvsPxX) + 1 : y1 = nvsPixel((*at\y + *at\h) * nvsPxY) + 1
+      If nvcFillMost
+        q = #NVC_FILL_SHAPE : If what = #NVS_BOX Or what = #NVS_OPAQUE : q = 1 : EndIf
+        nvcFill(x0, y0, x1, y1, q)
+      EndIf
       If x0 < 0 : x0 = 0 : EndIf : If y0 < 0 : y0 = 0 : EndIf
       x0 = x0 / #NVS_CELL : y0 = y0 / #NVS_CELL : x1 = x1 / #NVS_CELL : y1 = y1 / #NVS_CELL
       If x1 >= nvsCellsX : x1 = nvsCellsX - 1 : EndIf : If y1 >= nvsCellsY : y1 = nvsCellsY - 1 : EndIf
@@ -429,7 +453,7 @@ Procedure.i nvsFlush()
     q = nvsUsed
     For j = 0 To nvsDraws - 1
       what = nvsDrawWhat[j]
-      If nvsPipelines[what] = 0 : rc = nvsMakePipeline(what) : If rc <> 0 : nvsOut = 0 : ProcedureReturn rc : EndIf : EndIf
+      If nvsPipelines[what] = 0 : rc = nvsMakePipeline(what) : If rc <> 0 : nvsUsed = nvsUsed + stop - start : nvsOut = 0 : ProcedureReturn rc : EndIf : EndIf      ; the draws before it keep their pieces
       vkCmdBindPipeline(nvcCommand, #VK_PIPELINE_BIND_POINT_GRAPHICS, nvsPipelines[what])
       vkCmdDraw(nvcCommand, 4, nvsDrawCount[j], 0, q)
       nvcDrawCount = nvcDrawCount + 1 : nvsNowDraws = nvsNowDraws + 1 : q = q + nvsDrawCount[j]
@@ -505,7 +529,7 @@ Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
   For k = 0 To count - 1
     *rec = *data + k * #NEON_SERVICE_SHAPE_BYTES
     what = nvsWhat(*rec) : base = what % #NVS_KINDS : flat = #NVS_BOX + what - base : cut = 0 : nvsCovers = 0
-    If nvsOut + #NVS_MOST > #NVS_STAGE : rc = nvsFlush() : If rc <> 0 : ProcedureReturn rc : EndIf : EndIf
+    If nvsOut + #NVS_MOST > #NVS_STAGE : rc = nvsFlush() : If rc <> 0 : Break : EndIf : EndIf
     If nvsUsed + nvsOut + #NVS_MOST + count - k <= #NVS_MAX
       Select base
         Case 0
@@ -528,7 +552,7 @@ Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
       EndIf
     EndIf
     If cut = 0
-      If nvsUsed + nvsOut >= #NVS_MAX : ProcedureReturn #NEON_VK_CHROME_ERR_CAPACITY : EndIf
+      If nvsUsed + nvsOut >= #NVS_MAX : rc = #NEON_VK_CHROME_ERR_CAPACITY : Break : EndIf
       nvsWholeOut(*rec, what)
     Else
       If base <> 1                                              ; the plain inside; a border has none
@@ -546,7 +570,8 @@ Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
       nvsPieceOut(*rec, what, nvsU[4], nvsV[6], nvsU[5], nvsV[7])
     EndIf
   Next
-  rc = nvsFlush() : If rc <> 0 : ProcedureReturn rc : EndIf
-  nvsStateBack()
-  ProcedureReturn 0
+  If rc = 0 : rc = nvsFlush() : EndIf
+  nvsOut = 0
+  nvsStateBack()                                                ; also when it failed: the frame goes on with the chrome's state
+  ProcedureReturn rc
 EndProcedure

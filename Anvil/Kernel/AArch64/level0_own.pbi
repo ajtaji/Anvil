@@ -28,6 +28,8 @@
 Declare Level0Over()                   ; ends the program here when the console has said so
 Declare.i Level0Ms()                   ; how long it has run
 Declare l0PinKeep(pin.i)
+Declare.i l0KitGraphics(op.i, context.i, request.i, bytes.i)       ; level0_kit.pbi
+Declare.i l0KitInput(op.i, context.i, request.i, bytes.i)
 
 ; ----------------------------------------------------------------------
 ;  FILES
@@ -408,6 +410,7 @@ EndProcedure
 ; And a restart the program asks for before it has run ten minutes puts the count back that it found.
 #L0_OK_MS   = 60000
 #L0_LONG_MS = 600000
+Global l0_kitN.i, l0_kitFrames.i, l0_kitTicks.i, l0_kitFull.i, l0_kitFullNow.i           ; level0_kit.pbi counts
 Global l0_okAsked.i, l0_okDone.i, l0_failsWas.i
 Procedure Level0OkLook()
   Define least.i
@@ -440,6 +443,7 @@ Procedure Level0OwnForget()
   l0_lineLen = 0 : l0_utfLeft = 0 : l0_linesLost = 0 : l0_logUsed = 0 : l0_logAt = 0
   l0_okAsked = 0 : l0_okDone = 0
   l0_storageAt = 0 : l0_storageTried = 0
+  l0_kitN = 0 : l0_kitFrames = 0 : l0_kitTicks = 0 : l0_kitFull = 0 : l0_kitFullNow = 0
 EndProcedure
 
 ; The rows of level0_door.pbi that are l0Own. The arguments have been judged and are the monitor's addresses.
@@ -450,6 +454,8 @@ Procedure.i l0OwnDoes(slot.i)
       ProcedureReturn 0
     Case #SVC_BASE_CORE + 7   : ProcedureReturn l0BootOk()
     Case #SVC_BASE_CORE + 9   : ProcedureReturn l0Reboot()
+    Case #NEON_SERVICE_SLOT   : ProcedureReturn l0KitGraphics(l0_arg[0], l0_arg[1], l0_arg[2], l0_arg[3])
+    Case #NUI_SERVICE_SLOT    : ProcedureReturn l0KitInput(l0_arg[0], l0_arg[1], l0_arg[2], l0_arg[3])
     Case #SVC_BASE_FILE + 0   : ProcedureReturn l0StorageUp()
     Case #SVC_BASE_FILE + 1   : ProcedureReturn l0FileOpen(l0_arg[0])
     Case #SVC_BASE_FILE + 3   : ProcedureReturn l0ReadIn(0, l0_arg[0], l0_arg[1], l0_arg[2])

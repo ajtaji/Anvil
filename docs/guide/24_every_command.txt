@@ -679,9 +679,9 @@ SETTINGS THAT SURVIVE A POWER CYCLE
                     deadman (service slot 6) before the board starts
                     again: 5 to 15, 15 when it is not set, 0 for no
                     deadman. setenv deploy.deadman 10, then saveenv.
-    deploy.level0   on: its program is entered at exception level 0,
-                    kept to its own memory, whatever its container
-                    says. Not set: as the container says.
+    deploy.level0   on: a program whose container is not marked for
+                    exception level 0 is not started. Not set: it is,
+                    with the monitor's own rights.
     level0.folder   the folder a level-0 program sees that did not
                     come from a file. Not set: it has no files.
                   A board that cannot close every way in refuses, and
@@ -1042,19 +1042,17 @@ WHILE A PROGRAM RUNS
                        work away and returns, when it looks for being asked
   stop now             end a program at exception level 0, whatever it is doing. The board
                        goes on
+  Ctrl+Alt+Del         on the board's own keyboard: ends a program at exception level 0
+                       that reads the keyboard. It never sees these keys
   reset                the hard way: it ends the program at once, as a power cut
                        does, and says so when that cuts off a file being written
 
 EXCEPTION LEVELS AND THE OTHER CORES
   level                which exception level each core runs at, and what is above it
-  level next 0         the next container is entered at exception level 0. For a program built
-                       with EnableUnprivilegedMode, until the compiler marks its container
   level errors         where devices reported an error to the processor (SError), and how often:
                        after which step of the start, of the prompt, of a command or of run
   level errors ethernet  each access of the Ethernet controller's old stop alone, before and
                        after it is brought up, and what the monitor does now. After net down
-  level next 2         the next container is entered at the monitor's level, also when it was at
-                       level 0 before. Without the word it stays at 0
   el3test              one IRQ of the monitor's own level's timer, then one controlled BRK
   coretest status      resident secondary-core ownership and last result
   coretest run         16 coherent job rounds on cores 1, 2 and 3

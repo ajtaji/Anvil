@@ -474,6 +474,13 @@ Procedure InputCancelAll(reason.l)
   gInCount = gInCount + 1
 EndProcedure
 
+; The generations begin again. Only when nobody holds one, with everything that carries one thrown away: what is announced
+; behind this is of generation 1. A program can cancel as often as it likes, and the numbers are used up for the next one otherwise.
+Procedure InputGenerationAfresh(reason.l)
+  gInGen = 0
+  InputCancelAll(reason)
+EndProcedure
+
 ; ----------------------------------------------------------------------
 ;  InputPayloadSuspend - the machine is about to change hands.
 ;

@@ -304,34 +304,8 @@ Global gPmfReserved.i
 Global gPmfExtReservedOk.i
 Global gPmfStackBytes.i
 Global gPmfHeapWanted.i
-; THE STAND-IN. A compiler that does not write #PMF_FLAG_LEVEL0 yet builds such programs all the same, and
-; `level next 0` says of the next container what its header does not. It goes when the compiler writes the mark.
-Global gPmfNextLevel0.i                ; 1: at level 0. 2: at the monitor's, for one that was at level 0 before
 Procedure.i PmfAtLevel0()
   ProcedureReturn Bool((gPmfFlags & #PMF_FLAG_LEVEL0) <> 0)
-EndProcedure
-; WHAT WAS ENTERED AT LEVEL 0 ONCE IS NOT ENTERED ABOVE IT LATER by leaving the word out: the digest of its image is
-; kept, for this start here and the last one through a restart by the board (level0.pi4). A container with the mark needs none of it.
-#PMF_L0_KEPT = 64
-Global Dim gPmfL0Seen.i[#PMF_L0_KEPT * 4]
-Global gPmfL0SeenN.i
-Procedure.i PmfSeenAt0(*digest)
-  Define i.i, k.i, n.i
-  n = gPmfL0SeenN : If n > #PMF_L0_KEPT : n = #PMF_L0_KEPT : EndIf
-  For i = 0 To n - 1
-    For k = 0 To 3
-      If gPmfL0Seen[i * 4 + k] <> PeekI(*digest + k * 8) : Break : EndIf
-    Next
-    If k = 4 : ProcedureReturn 1 : EndIf
-  Next
-  ProcedureReturn 0
-EndProcedure
-Procedure PmfSeenAt0Add(*digest)
-  Define k.i, at.i
-  If PmfSeenAt0(*digest) <> 0 : ProcedureReturn : EndIf
-  at = (gPmfL0SeenN % #PMF_L0_KEPT) * 4
-  For k = 0 To 3 : gPmfL0Seen[at + k] = PeekI(*digest + k * 8) : Next
-  gPmfL0SeenN = gPmfL0SeenN + 1
 EndProcedure
 
 ; ======================================================================
@@ -520,6 +494,17 @@ Procedure.i PmfCheckFlags()
   If (gPmfFlags & #PMF_FLAG_LEVEL0) <> 0 And gPmfVersion <> #PMF_VERSION_V2
     PrintN("!! this container's program is built for exception level 0, but its header is the old one that")
     PrintN("   names no stack. Nothing was loaded.")
+    ProcedureReturn 0
+  EndIf
+  If (gPmfFlags & #PMF_FLAG_LEVEL0) <> 0
+    If (gPmfStackBytes & 4095) <> 0 Or gPmfStackBytes < $10000 Or gPmfStackBytes > $10000000
+      Print("!! this container's program is built for exception level 0 and says it has $") : PutAddr(gPmfStackBytes) : PrintN(" bytes")
+      PrintN("   of stack. It has to be a multiple of 4096 from 64 KiB to 256 MiB. Nothing was loaded.")
+      ProcedureReturn 0
+    EndIf
+  ElseIf (gPmfFlags & #PMF_FLAG_HEAP) <> 0
+    PrintN("!! this container's header asks for the heap window of a program at exception level 0 (flag 16)")
+    PrintN("   and does not say that it is one (flag 8). Nothing was loaded.")
     ProcedureReturn 0
   EndIf
 
@@ -1025,27 +1010,12 @@ Procedure.i PmfEnter()
   Define level0.i
   level0 = PmfAtLevel0()
   CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
-  Define word.i, *why
-  word = gPmfNextLevel0 : gPmfNextLevel0 = 0        ; for this one container
-  If level0 = 0
-    If AnvilDeployed() <> 0
-      If SettingsLevel0On() <> 0 : *why = "deploy.level0" : EndIf
-    ElseIf word = 1
-      *why = "`level next 0`"
-    ElseIf word = 0 And PmfSeenAt0(@gPmfWant[0]) <> 0
-      PrintN("This program was entered at exception level 0 before, so it is again. `level next 2` in front of")
-      PrintN("the boot command enters it once at the monitor's own level.")
-      *why = "its last start"
-    EndIf
-    If *why <> 0
-      If gPmfVersion <> #PMF_VERSION_V2
-        Print("!! ") : UartWriteStr(*why) : PrintN(" asks for exception level 0, and that needs a container that names its")
-        PrintN("   stack. This one is of the old kind. Nothing was entered.")
-        ProcedureReturn 0
-      EndIf
-      Print("Its container does not say so, but ") : UartWriteStr(*why) : PrintN(" does: the program is entered at exception level 0.")
-      level0 = 1 : gPmfHeapWanted = 1 : gPmfStackBytes = 0
-    EndIf
+  ; THE CONTAINER DECIDES, and no word at the console changes it in either direction: a program that is built for level 0 is
+  ; never entered above it, and one that is not would not run there. A deployed board can refuse the second kind.
+  If level0 = 0 And AnvilDeployed() <> 0 And SettingsLevel0On() <> 0
+    PrintN("!! deploy.level0 is on, and this program's container is not marked for exception level 0. Nothing")
+    PrintN("   was entered. Build it with EnableUnprivilegedMode, or take the setting out.")
+    ProcedureReturn 0
   EndIf
   CompilerEndIf
   ; What is placed for level 0 is never an entry for `run`, which enters at the monitor's own level.

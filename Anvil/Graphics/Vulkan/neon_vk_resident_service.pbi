@@ -13,7 +13,12 @@ XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_state.pbi"
 ; May this request read from `lo` to `hi`? The memory has to be the program's. Where the program's core has asked that
 ; itself, before it handed the request over, the answer came with it: the monitor's map is that core's to ask.
 Procedure.i avsMay(lo.i, hi.i)
-  If avsLent = 0 : ProcedureReturn InPayload(lo, hi) : EndIf
+  If avsLent = 0
+    CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+    If gSvcJudged <> 0 : ProcedureReturn SvcJudgedMay(lo, hi) : EndIf
+    CompilerEndIf
+    ProcedureReturn InPayload(lo, hi)
+  EndIf
   ProcedureReturn Bool(lo >= avsLentLo And hi <= avsLentHi And lo <= hi)
 EndProcedure
 
@@ -29,7 +34,7 @@ Procedure.i avsRestoreFont()
   ProcedureReturn 0
 EndProcedure
 
-Procedure.i avsClose()
+Procedure.i avsCloseNow()
   Define i.i
   Define rc.i
   avsReady = 0
@@ -46,7 +51,20 @@ Procedure.i avsClose()
     avsPending = 0 : NeonVkChromeFinish()
     If NeonVkChromePresentPending() <> 0 : NeonVkChromePresentConsume() : EndIf
   EndIf
+  ; Nor may one be on its way that was given up after two seconds (avsStep): it has as long again.
+  If NeonVkChromeFramePending() <> 0
+    NeonVkChromeFinish()
+    If NeonVkChromePresentPending() <> 0 : NeonVkChromePresentConsume() : EndIf
+  EndIf
+  If NeonVkChromeFramePending() <> 0 Or NeonVkChromeOtherPending() <> 0
+    avsError = #NEON_SERVICE_ERR_PROVIDER : ProcedureReturn avsError
+  EndIf
   avsLater = 0
+  CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+  ; A program that ended between the first request for a glass and the frame's Begin left a recording open that no
+  ; target knows of, with the chrome's size lent to the glass. It is given up here, or the targets below would not close.
+  If NeonVkChromePrelude()<>0 : NeonVkChromeAbort() : avsBatch=0 : EndIf
+  CompilerEndIf
   ; Refuse before touching target allocations as well as Chrome resources.
   ; A foreign bus-master owner may still name any of their backing storage.
   If AvsSurfaceRetireReady()<>1
@@ -74,6 +92,27 @@ Procedure.i avsClose()
   For i=0 To #NEON_SERVICE_MAX_PICTURES-1 : avsPicture[i]=0 : Next      ; they have gone with the chrome
   avsContext = 0 : avsFrame = 0 : avsFontCount = 0 : avsError = 0
   ProcedureReturn 0
+EndProcedure
+
+; WHAT CANNOT BE CLOSED IS STOPPED. A frame that does not end, a device that is lost, a change of targets that failed half way with
+; the memory full: none of them can be taken down in order, because each step asks for one before it that never comes. Where the
+; board can stop its graphics unit for certain (#AVS_HALT, AvsSurfaceHalt), it does that first; then nothing reads or writes the
+; memory any more, everything the program had is given back without asking, and the monitor's own renderer is built anew,
+; as after every program. Without that the board had to start again. For every program, at any level.
+Procedure.i avsClose()
+  Define rc.i
+  rc = avsCloseNow()
+  CompilerIf Defined(AVS_HALT, #PB_Constant)
+  If rc <> 0 And avsContext <> 0
+    If AvsSurfaceHalt() <> 0
+      avsPending = 0 : avsAsked = 0
+      NeonVkTargetsForget()
+      rc = avsCloseNow()
+    EndIf
+  EndIf
+  CompilerEndIf
+  If rc = 0 : NeonVkChromeFillLimit(0) : EndIf
+  ProcedureReturn rc
 EndProcedure
 
 Procedure.i VulkanNeonServiceReset()
@@ -316,7 +355,7 @@ Procedure.i avsMappingRequest(op.i,request.i,bytes.i)
       If needed>0
         If *lines\data<1 Or (*lines\data & 3)<>0 Or *lines\data+needed-1<*lines\data : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
         If avsMay(*lines\data,*lines\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-        If avsFloats(*lines\data,*lines\vertexCount*2)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+        If NeonServiceFloatListValid(*lines\data,*lines\vertexCount*2)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       EndIf
       rc=NeonVkPortStaticLines(*lines\data,*lines\vertexCount,*lines\r,*lines\g,*lines\b,*lines\a,*lines\limitVertices)
     Default
@@ -645,7 +684,9 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
   If op = #NEON_SERVICE_OPEN
     If context <> 0 Or avsRecord(request, bytes, SizeOf(NeonServiceSurface)) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     If avsContext <> 0 : ProcedureReturn #NEON_SERVICE_ERR_BUSY : EndIf
-    If avsEpoch >= $7FFFFFFF : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+    ; Nobody has the screen: nothing of an earlier number is left, so both counts may begin again.
+    If avsEpoch >= $7FFFFFFF : avsEpoch = 0 : EndIf
+    If avsPictureClock >= $3FFFFFFF : avsPictureClock = 0 : EndIf
     avsEpoch = avsEpoch + 1 : avsContext = avsEpoch
     avsReady = 0 : avsFrame = 0 : avsFontCount = 0 : avsLater = 0 : avsPending = 0
     avsEndFrames=0 : avsEndFailed=0 : avsEndWorstFrame=0 : avsEndWorstRc=0
@@ -665,6 +706,12 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     CompilerEndIf
     If rc = 0
       avsReady = 1 : avsError = 0
+      ; A program at level 0 may not hold the graphics unit for long: a frame is 0.4 s of its work at the most.
+      needed = 0
+      CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+      If gSvcJudged <> 0 : needed = avsLogicalW * avsLogicalH * #NVC_FILL_SHAPE * #NEON_SERVICE_FILL_SCREENS : EndIf
+      CompilerEndIf
+      NeonVkChromeFillLimit(needed)
       *surface\logicalW = avsLogicalW : *surface\logicalH = avsLogicalH
       *surface\flags = AvsSurfaceFlags() : *surface\maxFonts = 32
     Else
@@ -983,7 +1030,7 @@ EndProcedure
 ; program opened the screen is kept for vkstat (AnvilVkResidentEndReport). The UI kit's gallery stopped after
 ; 83 minutes with -21201 and nothing said that it was a run of shapes, on which frame (2026-12-26).
 Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
-  Define rc.i
+  Define rc.i, over.i
   If op = #NEON_SERVICE_OPEN : avsRefused = 0 : avsRefusedOp = 0 : avsRefusedRc = 0 : avsRefusedFrame = 0 : EndIf
   CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
   If op = #NEON_SERVICE_GLASS_INFO : ProcedureReturn avsGlassInfo(context, request, bytes) : EndIf
@@ -992,7 +1039,16 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
   If (op >= #NEON_SERVICE_GLASS_BEGIN And op <= #NEON_SERVICE_GLASS_DRAW) Or NeonVkGlassCapturing() <> 0 : t0 = Ticks() : waited = avsWaitTicks : EndIf
   If op = #NEON_SERVICE_END : passes = avkEarlierUs : EndIf
   CompilerEndIf
-  rc = avsDispatch(op, context, request, bytes)
+  ; A frame that fills too much: the request that went over says so, and so does every one after it until the frame is
+  ; aborted, its end too. It never comes to the graphics unit.
+  over = Bool(op <> #NEON_SERVICE_QUERY And op <> #NEON_SERVICE_OPEN And op <> #NEON_SERVICE_CLOSE And op <> #NEON_SERVICE_ERROR And op <> #NEON_SERVICE_ABORT And avsMeasures(op) = 0)
+  If over <> 0 And NeonVkChromeFillOver() <> 0
+    rc = #NEON_SERVICE_ERR_FILL
+  Else
+    rc = avsDispatch(op, context, request, bytes)
+    If rc = 0 And over <> 0 And NeonVkChromeFillOver() <> 0 : rc = #NEON_SERVICE_ERR_FILL : EndIf
+  EndIf
+  If rc = #NEON_SERVICE_ERR_FILL : avsError = rc : EndIf
   CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
   If t0 <> 0 : avsGlassTicks = avsGlassTicks + Ticks() - t0 - (avsWaitTicks - waited) : EndIf
   If op = #NEON_SERVICE_END

@@ -1480,8 +1480,29 @@ Procedure.i AvsSurfaceStart()
   avsLogicalW=avcLogicalW : avsLogicalH=avcLogicalH
   ProcedureReturn rc
 EndProcedure
+; Stops the graphics chip whatever it is doing (avsClose). 1: nothing of what a program gave it goes on.
+Global avcHalts.i                      ; how often, for vkstat
+Procedure.i AvsSurfaceHalt()
+  SafetyWatchdogPet()
+  avcHalts = avcHalts + 1
+  UartMessageBegin()
+  PrintN("The program's last frame did not end, or its screen could not be closed: the graphics chip is reset, and the board goes on.")
+  UartMessageEnd()
+  If avkV3dHalt() = 0 : ProcedureReturn 0 : EndIf
+  If avcDevice <> 0
+    If AnvilVkDeviceAbandon(avcDevice) <> #VK_SUCCESS : ProcedureReturn 0 : EndIf
+  EndIf
+  NeonVkChromeLost()
+  SafetyWatchdogPet()
+  ProcedureReturn 1
+EndProcedure
 Procedure.i AvsSurfaceStop()
   avkV3dAsync = 0
+  If avcQuarantined <> 0 And avcDeviceUnsafe <> 0 And avcDevice <> 0 And avcDevice = avkDeviceStopped
+    ; It could not be taken down while it worked. It is stopped now.
+    avcDeviceUnsafe = 0
+    If VulkanConsoleDestroy() = 0 : ProcedureReturn 0 : EndIf
+  EndIf
   ProcedureReturn VulkanConsoleStop()
 EndProcedure
 Procedure.i AvsSurfacePresent()

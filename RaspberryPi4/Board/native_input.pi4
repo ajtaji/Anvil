@@ -12,6 +12,7 @@ Procedure.i niRequestValid(request.i,bytes.i,want.i)
   If bytes<>want : ProcedureReturn 0 : EndIf
   If want=0 : ProcedureReturn Bool(request=0) : EndIf
   If request<=0 Or (request & 7)<>0 Or request+want<=request : ProcedureReturn 0 : EndIf
+  If gSvcJudged<>0 : ProcedureReturn SvcJudgedMay(request,request+want-1) : EndIf
   ProcedureReturn InPayload(request,request+want-1)
 EndProcedure
 
@@ -82,6 +83,9 @@ Procedure niKeyboardRepeat()
   EndIf
 EndProcedure
 
+CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+Declare.i Level0EndKeys(raw.i,del.i)      ; level0.pi4
+CompilerEndIf
 Procedure niKeyboardPump()
   Protected n.i,i.i,usage.i,down.i,raw.i,bit.i,mods.i,named.i,ch.i
   If (niCaps & #NUI_KEYBOARD)=0 : ProcedureReturn : EndIf
@@ -92,6 +96,12 @@ Procedure niKeyboardPump()
     If niKeyMiss>=3 : niDeviceLost(#NUI_KEYBOARD) : EndIf
     ProcedureReturn
   EndIf
+  CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
+  ; The one combination that is never the program's.
+  If gSvcJudged<>0
+    If Level0EndKeys(HidModifiers(niKeyboard),HidKeyIsHeld(niKeyboard,$4C) | HidKeyIsHeld(niKeyboard,$63))<>0 : ProcedureReturn : EndIf
+  EndIf
+  CompilerEndIf
   niKeyMiss=0 : raw=HidModifiers(niKeyboard) : mods=niModifiers(raw & (255-niBlockedMods))
   ; Modifier-only changes are absent from the driver's ordinary key lane.
   For down=0 To 1
@@ -210,7 +220,7 @@ Procedure.i NativeInputDispatch(op.i,context.i,request.i,bytes.i)
       If niOwned<>0 : ProcedureReturn #NUI_ERR_BUSY : EndIf
       *open=request : required=*open\required
       If required<0 Or required>7 : ProcedureReturn #NUI_ERR_ARGS : EndIf
-      If niEpoch>=2147483647 : ProcedureReturn #NUI_ERR_STATE : EndIf
+      If niEpoch>=2147483647 : niEpoch=0 : EndIf      ; nobody has it open: the numbers begin again
       keyboard=HidFind(#HID_PROTO_KEYBOARD) : mouse=HidFind(#HID_PROTO_MOUSE)
       caps=0
       If keyboard>0 : caps=caps | #NUI_KEYBOARD : EndIf

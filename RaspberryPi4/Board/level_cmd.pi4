@@ -62,31 +62,7 @@ Procedure CmdLevel()
       SkipSpace()
       If WordIs("ethernet") <> 0 And gLine[gPos] = 0 : Level0ErrorEthernet() : ProcedureReturn : EndIf
     EndIf
-    If WordIs("next") <> 0
-      SkipSpace()
-      If gLine[gPos] = 50 And gLine[gPos + 1] = 0
-        gPmfNextLevel0 = 2
-        PrintN("The next container is entered at the monitor's own level, also when it was at exception level 0")
-        PrintN("  before. One whose container is marked for level 0 is not: that mark holds.")
-        ProcedureReturn
-      EndIf
-      If gLine[gPos] = 48 And gLine[gPos + 1] = 0
-        If AnvilDeployed() <> 0
-          PrintN("!! this board is deployed, and a program runs at the level its container says.")
-          ProcedureReturn
-        EndIf
-        If MmuEl() <> 2
-          PrintN("!! this start of the monitor is at level 3, and only one at level 2 can hold a program at level 0.")
-          ProcedureReturn
-        EndIf
-        gPmfNextLevel0 = 1
-        PrintN("The next container that is booted is entered at exception level 0, whatever it says itself.")
-        PrintN("  It has to be built with EnableUnprivilegedMode. This is for a compiler that does not write the")
-        PrintN("  mark into the container yet, and it holds for one start.")
-        ProcedureReturn
-      EndIf
-    EndIf
-    PrintN("? level takes next 0, next 2, errors, errors ethernet, or nothing at all.")
+    PrintN("? level takes errors, errors ethernet, or nothing at all.")
     ProcedureReturn
   EndIf
   CompilerEndIf
@@ -105,7 +81,6 @@ Procedure CmdLevel()
   Else
     PrintN("  program   none runs. One whose container is marked for level 0 is kept to its own memory;")
     Print("            every other runs at level ") : PrintDec(ExceptionEl()) : PrintN(", the monitor's own, and can reach everything.")
-    If gPmfNextLevel0 = 1 : PrintN("            The next container goes to level 0, by `level next 0`.") : EndIf
   EndIf
   PrintN("            Before a start at level 0 the processor's own walk is asked what the program could read and")
   PrintN("            write. It cannot be asked what it could execute: that nothing writable is, stands in the tables.")

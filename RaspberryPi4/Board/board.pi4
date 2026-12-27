@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 613        ; pmf:build
+#ANVIL_BUILD = 614        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261227   ; pmf:builddate
-#ANVIL_BUILD_TIME = 110915     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 154626     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1700,6 +1700,7 @@ XIncludeFile "RaspberryPi4/Lib/core_accept.pi4"
 #ANVIL_CONSOLE_CORE = 1                ; core_service.pi4 tells Board/console_core.pi4 when its core is back
 CompilerIf #CAP_PARALLEL = 1 And #ANVIL_VULKAN_CONSOLE = 1
 #ANVIL_DRAW_CORE = 1                   ; and Board/draw_core.pi4; a program's frames are drawn on a core of their own
+#AVS_HALT = 1                          ; the graphics unit can be stopped under a program (AvsSurfaceHalt)
 #AVS_OVERLAP = 1                       ; the graphics service can record a frame while the one before is drawn
 CompilerEndIf
 XIncludeFile "RaspberryPi4/Lib/core_service.pi4"
@@ -2499,6 +2500,7 @@ XIncludeFile "RaspberryPi4/Board/exception_support.pi4"
 CompilerIf Defined(ANVIL_LEVEL0, #PB_Constant)
 XIncludeFile "Anvil/Kernel/AArch64/level0_door.pbi"
 XIncludeFile "Anvil/Kernel/AArch64/level0_own.pbi"
+XIncludeFile "Anvil/Kernel/AArch64/level0_kit.pbi"
 XIncludeFile "RaspberryPi4/Board/level0.pi4"
 CompilerEndIf
 XIncludeFile "RaspberryPi4/Board/level_cmd.pi4"
@@ -3238,19 +3240,17 @@ Procedure.i HwCommandDispatch(c.i)
       PrintN("                       work away and returns, when it looks for being asked")
       PrintN("  stop now             end a program at exception level 0, whatever it is doing. The board")
       PrintN("                       goes on")
+      PrintN("  Ctrl+Alt+Del         on the board's own keyboard: ends a program at exception level 0")
+      PrintN("                       that reads the keyboard. It never sees these keys")
       PrintN("  reset                the hard way: it ends the program at once, as a power cut")
       PrintN("                       does, and says so when that cuts off a file being written")
       PrintNl()
       PrintN("EXCEPTION LEVELS AND THE OTHER CORES")
       PrintN("  level                which exception level each core runs at, and what is above it")
-      PrintN("  level next 0         the next container is entered at exception level 0. For a program built")
-      PrintN("                       with EnableUnprivilegedMode, until the compiler marks its container")
       PrintN("  level errors         where devices reported an error to the processor (SError), and how often:")
       PrintN("                       after which step of the start, of the prompt, of a command or of run")
       PrintN("  level errors ethernet  each access of the Ethernet controller's old stop alone, before and")
       PrintN("                       after it is brought up, and what the monitor does now. After net down")
-      PrintN("  level next 2         the next container is entered at the monitor's level, also when it was at")
-      PrintN("                       level 0 before. Without the word it stays at 0")
       PrintN("  el3test              one IRQ of the monitor's own level's timer, then one controlled BRK")
       PrintN("  coretest status      resident secondary-core ownership and last result")
       PrintN("  coretest run         16 coherent job rounds on cores 1, 2 and 3")

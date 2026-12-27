@@ -224,14 +224,12 @@ that lists what EL3 is for. What can break, and how to see it, is in section 8.
 **Stage three: the rest of the services.** Writing files, the network, the buses, and what of the settings a
 program may see. Each needs a rule, not only a range: which files, which pins, which keys.
 
-**Stage four: the other cores.** The ring's writing end in the program, the drawing core checking what
-it takes out, `SvcParallelRun` at EL0 on cores 1 to 3. Test: the gallery at EL0, at sixty frames, next
-to the gallery at EL2.
+**Stage four, the drawing core: built, see "The UI kit" in section 9.** Left of it: `SvcParallelRun` at EL0 on cores 1 to 3.
 
 **Stage five: time.** The hard stop came with stage two. Left: a deadman that ends the program and
 not the board.
 
-A deployed board can enter every program at EL0 already (`deploy.level0`, section 9). Whether it does is a decision
+A deployed board can refuse every program that is not built for EL0 (`deploy.level0`, section 9). Whether it does is a decision
 for whoever owns the board, not a stage.
 
 ## 7. What is not worth doing, or cannot be done
@@ -350,20 +348,20 @@ door and put together below that folder, without `..`, partitions and links, and
 own files (settings, message log, the radio's two) are refused by what was opened, by directory entry and first cluster,
 because names can be written in ways no list has: FAT takes a dotless i for an I, and exFAT brings its own table.
 
-**What it was entered at stays.** `run` without an address refuses after a level-0 program instead of entering its image at
-level 2, and the image is gone by then. The digest of an image entered at level 0 by `level next 0` is kept, through a restart too, and
-the same image goes to level 0 again until `level next 2`.
+**What it was entered at stays.** The compiler writes into the container that a program is built for level 0 and how much stack it has, and
+nothing at the console changes that. `run` without an address refuses after such a program instead of entering its image at
+level 2, and the image is gone by then.
 
 ### The door
 
-152 services have a row: 32 take numbers alone and are called straight from the vectors, 34 are judged, 2 have a fixed
-answer, 84 are refused by name. Of the judged, 16 do something narrower than for other programs (`level0_own.pbi`), and three have no answer at
+152 services have a row: 33 take numbers alone and are called straight from the vectors, 36 are judged, 2 have a fixed
+answer, 81 are refused by name. Of the judged, 18 do something narrower than for other programs (`level0_own.pbi`), and three have no answer at
 all and give 0, not what a register of the monitor's happened to hold. A slot without a row is refused, and `tools/level0_rows_check.py` fails until it has one.
 
 | At level 0 | Services |
 |---|---|
-| Within reach | the version and the board, the deadman, `SvcBootOk`, `SvcReboot`, error texts; the clock; the screen by rectangle, text, line and frame; touch; reading files and folders; the header's GPIO pins; SHA-256 and random bytes; `SvcStopAsked`; `SvcPrint` |
-| Refused | the graphics service of the UI kit, native input, cell text; writing files; the settings, which hold the networks' keys, and their file; the network and TLS; USB; I2C, SPI, UART; vehicle link, satellite receiver; other cores; module seams |
+| Within reach | the version and the board, the deadman, `SvcBootOk`, `SvcReboot`, error texts; the clock; the screen by rectangle, text, line and frame; the UI kit's graphics and input; touch; reading files and folders; the header's GPIO pins; SHA-256 and random bytes; `SvcStopAsked`; `SvcPrint` |
+| Refused | cell text; writing files; the settings, which hold the networks' keys, and their file; the network and TLS; USB; I2C, SPI, UART; vehicle link, satellite receiver; other cores; module seams |
 
 `SvcPrint` (slot 189, ABI 1.20) is new, because a program at level 0 has no serial port to write to.
 
@@ -380,8 +378,69 @@ once and 2 KiB a minute after that. `SvcBootOk` is written once.
 **Cost, counted in the built image**: a service of numbers alone passes 103 instructions (2 in the stub, 37 on the way in, 64 on the way out, 50 of those clear
 registers) and two changes of level; a judged one some hundreds more, and its texts are copied. The time is for the board: `a_good` prints it for both kinds.
 
-**No UI kit at level 0 in this stage.** Its requests go through one service with records that point to more memory, and its ring is
-filled by the monitor's code on the program's core. A level-0 program draws with rectangles and texts, by the processor.
+### The UI kit
+
+A program of the kit runs at level 0 as it is (`Anvil/Kernel/AArch64/level0_kit.pbi`; the gallery is `ui_gallery_level0.pi4`, three addresses and
+two words in front of the unchanged source). `QUERY` of the graphics and of the input service answers with a stub of the service page
+in the place of the monitor's own procedure, and from there each request is one `svc`.
+
+**The ring stays the monitor's.** The plan was to give the program the writing end of the drawing core's ring and to save the `svc`. It was not built, for
+three reasons. A frame of the kit has one request a text and one a run of shapes, some hundreds, and an `svc` is about 130 instructions of a frame's
+25 million cycles. The bytes have to be judged and copied in any case; from a shared ring the drawing core would do it, whose time is the scarce one. And
+every word of such a ring would be hostile while it is read: the counts, the sizes, the request changed between the look and the use. As
+it is, the request is judged on the program's own core while the program stands still, and the drawing core never sees memory a program can
+change, but for pixels and long lists that are lent while core 0 waits. If a program ever needs thousands of requests a
+frame, a list of them in the program's own memory and one `svc` for the list keeps all of that.
+
+| Judged at the door | Judged by the service, for every program |
+|---|---|
+| the request's number, the record's size, the record read once | that a font, target, picture, glass is one the program has |
+| a text: copied, 4095 bytes, its end inside the program | widths, heights, scales, slots, rectangles |
+| shapes, lines, pixels: the count, the whole range the program's, the address turned into the one the monitor finds it at | the order of requests |
+| a shape's numbers: finite, below 2^30 | floats of all other records: finite, 1,000,000 at most |
+| answers: into memory the program may write; no address of the monitor's in one | |
+
+**Three walls behind each other for memory.** The door finds the range in one of the program's regions. Then it asks the processor, page by page,
+whether level 2 itself can go there (`at s1e2r`, `at s1e2w`): a page the monitor has no way to would stop the board at the first read, and so
+ends the program instead. No access is made to find out, so no fault has to be told apart from the monitor's own. And what is called behind the
+door gets that one block and the copy of the record as the only memory the request may name (`SvcJudgedMay`), on core 0 as the drawing core gets
+its two limits. There is no switch that says "judged" and lets everything through.
+
+**A frame has a budget.** The chip draws a frame to its end and nothing else until then; 850 shapes as large as the screen are five seconds.
+What a program at level 0 draws is counted in pixels, as far as the clip lets them through, a shape's own program (5.7 to 6.3 ns a pixel) six times a plain color
+(1.1), a letter or a box twice, a pass of a blur sixteen times. At 64 times the screen in shapes, some 0.4 s, the request
+that goes over answers `#NEON_SERVICE_ERR_FILL` (-21509), and so does each one after it, the frame's end too, until the program aborts the frame.
+It never reaches the chip. A heavy page of the gallery is below three. Programs at level 2 have no budget.
+
+**A screen that cannot be closed is taken away.** A frame that is given up on after 2 seconds has as long again when the screen is closed. If it is
+still not done, or the device is lost, or a change of targets failed half way with the memory full, the monitor closes the chip's way to the memory
+and resets it (`AvsSurfaceHalt`), takes everything of the program's down without asking the renderer, and builds its own renderer anew as after every program.
+That is for programs at both levels. Before, the board started again. It still does when the drawing core itself does not come home, or
+the chip's reset is refused.
+
+**Numbers that are used up.** Each flush of the input takes a number out of 2^31. They begin again when a program gives its input back, and
+the handles of pictures and of the screen when it is opened.
+
+**A shape that is next to nothing across** is drawn whole. Cutting one divides by its width in its own coordinates; a scale outside a millionth to a
+million, or a number beyond 2^30, is not cut.
+
+**What the program's keyboard cannot take: Ctrl+Alt+Del.** A program that has the screen gets the keys of the board's own keyboard, and could draw a
+prompt and read what is typed at it. The keys come to it through the monitor alone, one `svc` a look, and there this one is kept back: it ends
+the program, and what is on the screen then is the monitor's. A mark on the screen was the other way. It would be in every picture of every program
+and says nothing to somebody who does not know it. A deployed board has no prompt to imitate and does not listen for it.
+
+What no library writes ends the program with a sentence: memory that is not its own, a request there is none of, a record of the
+wrong size, a count beyond the service's. Everything else is answered with the service's number.
+
+**Not at level 0**: sprites and their camera, particles, a target drawn as a sprite or through the CRT, fonts from the program's own bytes, the caret's
+places. `QUERY` does not offer them, but for the first use of a target. The kit's fonts are the monitor's, made into letters on the drawing core;
+the program names a face and a size and never sees a file of them.
+
+One place was found that trusted its caller: a program that ended between the first request for a glass and the frame's `Begin` left a recording
+open that closing the screen did not give up with a target bound. `avsClose` does it now.
+
+**What it costs** is printed when the program ends: "Its drawing: N frames in M requests. Judging them took core 0 K microseconds a frame."
+It goes where the line about the program's return goes, and `last run` has it afterwards. It is no message, so `messages` does not.
 
 ### Ends
 
@@ -420,11 +479,20 @@ the hardware's as ever.
 | does not read what another program left | `q_heap`, run twice |
 | is not entered above its level later | `o_again` with `run`, and with `boot mem` |
 | cannot speak as the monitor | `v_forge` |
+| cannot have the drawing core read or write what is not its own | `a_outside`, `f_text`, `g_answer`, `h_picture`, `j_input` |
+| cannot drive a count or a size out of bounds there | `b_count`, `c_minus`, `d_number`, `e_size`, `l_ids` |
+| does not reach the drawing core's ring | `i_ring` |
+| cannot name a page the monitor has elsewhere, or not at all | `n_page` |
+| cannot hold the graphics chip | `o_fill`; at level 2 `t_long2` and `u_hang2`, each followed by the gallery |
+| cannot use up what later programs need | `p_flush` |
+| cannot send a corner that is no number | `q_none` |
+| cannot keep the board's keyboard | Ctrl+Alt+Del while the gallery runs |
+| leaves the graphics whole for the next program | `k_glass`, `m_fuzz`, each followed by the gallery |
 | what it could execute | only by the tables and `g2_data`: the processor's walk can be asked about reading and writing, not about that |
 
 **The scope, in plain words.** The container alone chooses its level. The ring protects the board from a program that runs at level 0,
-not from a container without the mark, which runs at level 2 and is the board's master. `deploy.level0 on` makes a deployed board enter
-every program at level 0. It is off by default: the programs of the UI kit cannot run there yet.
+not from a container without the mark, which runs at level 2 and is the board's master. `deploy.level0 on` makes a deployed board refuse
+every program without the mark. It is off by default: programs built without the mark would not start.
 
 **A program that feeds its deadman and does nothing else** is ended by `stop now` alone, and so by nobody where no console is beside
 it (`console while-running off`, a deployed board). That is meant: the deadman asks whether the program lives, not whether it works.

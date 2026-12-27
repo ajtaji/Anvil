@@ -337,6 +337,7 @@ Procedure.i nvgStep(what.i, *from.nvgPicture, *to.nvgPicture, ox.i, oy.i, w.i, h
     If down : v = 1.0 / fh : *rec\extra[2] = v : Else : v = 1.0 / fw : *rec\extra[1] = v : EndIf
     For k = 0 To 3 : *rec\colorA[k] = nvgFar[k] : *rec\colorB[k] = nvgWeight[k + 1] : Next
   EndIf
+  If nvcFillMost : nvcFillUsed = nvcFillUsed + w * h * #NVC_FILL_BLUR : EndIf
   nvgPassBegin(*to, w, h)
   view\width = *to\w : view\height = *to\h : view\maxDepth = 1.0
   vkCmdSetViewport(nvcCommand, 0, 1, @view)
@@ -385,6 +386,9 @@ Procedure.i NeonVkGlassBlur(slot.i, x.i, y.i, w.i, h.i, work.i, sigma.f)
 EndProcedure
 
 ; --- in a frame --------------------------------------------------------
+Procedure nvgFill(*rec.nvsShape)
+  If nvcFillMost : nvcFill(nvsPixel(*rec\x * nvsPxX) - 1, nvsPixel(*rec\y * nvsPxY) - 1, nvsPixel((*rec\x + *rec\w) * nvsPxX) + 1, nvsPixel((*rec\y + *rec\h) * nvsPxY) + 1, #NVC_FILL_SHAPE) : EndIf
+EndProcedure
 ; The glass at *rec, a shape as the service takes it (its colors: the tint, whose alpha says how much of it), with
 ; the blur of `slot`, which was made from the part x, y, w, h of this canvas.
 Procedure.i NeonVkGlassDraw(*rec.nvsShape, slot.i, x.f, y.f, w.f, h.f, canvasW.f, canvasH.f)
@@ -392,7 +396,7 @@ Procedure.i NeonVkGlassDraw(*rec.nvsShape, slot.i, x.f, y.f, w.f, h.f, canvasW.f
   If nvcInFrame = 0 Or slot < 0 Or slot >= #NEON_SERVICE_MAX_GLASS : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
   *p = @nvgImage[#NVG_SCRATCH + slot]
   If *p\rw < 1 Or nvgDevice <> nvcDevice : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
-  If w <= 0.0 Or h <= 0.0 Or canvasW <= 0.0 Or canvasH <= 0.0 : ProcedureReturn #NEON_VK_CHROME_ERR_ARGS : EndIf
+  If w < 0.01 Or h < 0.01 Or canvasW <= 0.0 Or canvasH <= 0.0 : ProcedureReturn #NEON_VK_CHROME_ERR_ARGS : EndIf      ; divided by below; a blur is of whole units
   rc = nvsReady() : If rc <> 0 : ProcedureReturn rc : EndIf
   nvsFrameNew()
   If *rec\clipRadius >= 0.0 : clipped = #NVG_CLIPPED : EndIf
@@ -404,7 +408,8 @@ Procedure.i NeonVkGlassDraw(*rec.nvsShape, slot.i, x.f, y.f, w.f, h.f, canvasW.f
   one\extra[0] = sx : one\extra[1] = sy : one\extra[2] = 0.0 - x * sx : one\extra[3] = 0.0 - y * sy
   one\colorB[0] = 0.5 / pw : one\colorB[1] = 0.5 / ph : one\colorB[2] = (*p\rw - 0.5) / pw : one\colorB[3] = (*p\rh - 0.5) / ph
   rc = nvsStateFor(canvasW, canvasH, nvgLayout) : If rc <> 0 : ProcedureReturn rc : EndIf
-  If nvsUsed + 11 > #NVS_MAX : ProcedureReturn #NEON_VK_CHROME_ERR_CAPACITY : EndIf
+  If nvsUsed + 11 > #NVS_MAX : nvsStateBack() : ProcedureReturn #NEON_VK_CHROME_ERR_CAPACITY : EndIf
+  nvgFill(*rec)
   rim = nvsUsed
   If nvsCut(@one, nvsSoft(@one), -1.0)
     cut[0] = nvsU[2] : cut[1] = nvsV[1] : cut[2] = nvsU[3] : cut[3] = nvsV[2]            ; the inside, in three
@@ -550,6 +555,7 @@ Procedure.i NeonVkPictureDraw(*rec.nvsShape, slot.i, canvasW.f, canvasH.f)
   If rc <> 0 : ProcedureReturn rc : EndIf
   *into = nvgRecord(@n) : If *into = 0 : nvsStateBack() : ProcedureReturn #NEON_VK_CHROME_ERR_CAPACITY : EndIf
   For k = 0 To 15 : PokeQ(*into + k * 8, PeekQ(*rec + k * 8)) : Next
+  nvgFill(*rec)
   nvgDraws(what, *p, n, 1)
   nvsStateBack()
   ProcedureReturn 0

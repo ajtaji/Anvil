@@ -79,6 +79,17 @@ Procedure.i NeonVkTargetsClose(context.i)
   nvstContext=0 : nvstFailed=0
   ProcedureReturn 0
 EndProcedure
+; As NeonVkCanvasForget: after a change of targets that failed half way, or a frame that never ended, on a device that is stopped.
+Procedure NeonVkTargetsForget()
+  Protected i.i
+  If nvstContext=0 : ProcedureReturn : EndIf
+  If nvstActive>0 : nvstRestoreMapping() : EndIf
+  For i=0 To #NEON_SERVICE_MAX_TARGETS-1
+    If nvstTarget[i]\phase<>#NEON_VK_CANVAS_CLOSED : NeonVkCanvasForget(@nvstTarget[i]) : EndIf
+    nvstToken[i]=0 : nvstLinear[i]=0
+  Next
+  nvstActive=0 : nvstParentFrame=0 : nvstContext=0 : nvstFailed=0
+EndProcedure
 Procedure.i NeonVkTargetsParentFrame()
   ProcedureReturn nvstParentFrame
 EndProcedure
