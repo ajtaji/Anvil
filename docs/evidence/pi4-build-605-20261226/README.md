@@ -86,6 +86,7 @@ the chip has finished the one before.
 
 ## What else ran on build 605
 
+- `Anvil/Graphics/Engine/Tests/ui_clock_gate.pbi` returned 0.
 - The service's own programs returned 0: the resident program, the loop (scripted), the fonts, and the three for targets
   (targets, continuation in the middle of a frame, a kept target drawn on).
 - The other boards' monitors compile from the same sources: Raspberry Pi 3 and 5, Zentaji, UNO Q, ROCK Pi 4C.

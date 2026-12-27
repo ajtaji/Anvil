@@ -62,7 +62,8 @@ Number 22 of an arc is how far it goes: the ring's length.
   keeps the gallery's animations right for hours, not for days. Past 73 hours (262,144 seconds) its smallest step is
   nearly twice a frame's time and the ring turns nearly twice as fast; past six days (524,288 seconds) a frame's time no
   longer changes it and the ring stands still. Nothing stops for it. The change belongs in the engine
-  (`tools/import_neon_engine.py` brings its text over unchanged).
+  (`tools/import_neon_engine.py` brings its text over unchanged). Changed later the same day, and then watched:
+  `docs/evidence/pi4-ui-clock-20261226/README.md`.
 - A second run of the gallery past 83 minutes on build 604 was begun after this was written.
 
 ## The second run

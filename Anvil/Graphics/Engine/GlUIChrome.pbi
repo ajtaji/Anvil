@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: MIT
-; GlUIChrome.pbi of the Neon Arcade Display Engine, commit c7fc953b2c, brought over by
+; GlUIChrome.pbi of the Neon Arcade Display Engine, commit 7426949201, brought over by
 ; tools/import_neon_engine.py. Copyright (c) 2026 Neon Arcade Display Engine contributors;
 ; its license is licenses/Neon-Arcade-MIT.txt. Do not change it here.
 ; ======================================================================

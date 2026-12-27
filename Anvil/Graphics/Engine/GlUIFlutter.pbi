@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: MIT
-; GlUIFlutter.pbi of the Neon Arcade Display Engine, commit c7fc953b2c, brought over by
+; GlUIFlutter.pbi of the Neon Arcade Display Engine, commit 7426949201, brought over by
 ; tools/import_neon_engine.py. Copyright (c) 2026 Neon Arcade Display Engine contributors;
 ; its license is licenses/Neon-Arcade-MIT.txt. Do not change it here.
 ; ============================================================================
@@ -284,7 +284,7 @@ Declare nfShutdownPro()
 Declare nfFrameEndExtra()
 
 Global Dim nfRipples.nfRipple(15)
-Global nfClock.f = 0.0
+Global nfClock.d = 0.0                  ; a double, and read through nfClockCycle and nfClockAngle only: see THE ANIMATION CLOCK
 Global nfClockTicked.b = #False
 Global nfDragSliderID.i = 0
 Global nfDragScrollID.i = 0
@@ -995,14 +995,46 @@ Procedure NeonF_Icon(Icon.i, CX.f, CY.f, Size.f, R.f, G.f, B.f, A.f = 1.0)
 EndProcedure
 
 ; ----------------------------------------------------------------------------
-; RIPPLE / INK-WELL SYSTEM (Frame-rate independent)
+; THE ANIMATION CLOCK (the waiting bar, the waiting ring, the shimmer)
 ; ----------------------------------------------------------------------------
+; nfClock is the seconds those widgets have been drawn for. It is a double, and no widget takes it as it is:
+; each asks where the clock stands within its own cycle (nfClockCycle, nfClockAngle), which is worked out in
+; double and narrowed only then.
+;
+; It was a single, multiplied by a speed where it was used, and a single has 24 bits. At sixty frames a
+; second a frame's time was added some percent too long or too short from the fifth hour on; past 262144
+; seconds (73 hours) it was added as 0.03125, and everything ran at nearly twice its speed; past 524288
+; seconds (6 days) adding it changed nothing, and the animations stood still. The ring's angle, the clock
+; times 3.8, kept growing as well, and moved in steps of a sixteenth of a radian by the third day. A double
+; has 53 bits: the same loss is thousands of years away, and what a widget is handed is never more than one
+; cycle.
 Procedure nfTickClock()
   If Not nfClockTicked
     nfClock + nfClamp(Neon_DeltaTime, 0.0, 0.05)
     nfClockTicked = #True
   EndIf
 EndProcedure
+
+; Where the clock stands within one cycle of an animation that repeats PerSecond times a second: 0 up to 1.
+Procedure.f nfClockCycle(PerSecond.d)
+  Protected turns.d = nfClock * PerSecond
+  Protected whole.q = turns          ; the nearest whole number with one compiler, cut off with another: within one either way
+  Protected part.f
+  turns - whole
+  If turns < 0.0 : turns + 1.0 : EndIf
+  part = turns
+  If part >= 1.0 : part = 0.0 : EndIf   ; the single nearest to a fraction just under one is one: the cycle begins again there
+  ProcedureReturn part
+EndProcedure
+
+; The angle an animation that turns RadiansPerSecond has reached: 0 up to 2 pi.
+Procedure.f nfClockAngle(RadiansPerSecond.d)
+  ProcedureReturn nfClockCycle(RadiansPerSecond / 6.283185307179586) * 6.2831853
+EndProcedure
+
+; ----------------------------------------------------------------------------
+; RIPPLE / INK-WELL SYSTEM (Frame-rate independent)
+; ----------------------------------------------------------------------------
 
 Procedure NeonF_RippleTrigger(Key.s, OriginX.f, OriginY.f, MaxRadius.f)
   Protected i.i, slot.i = -1, oldest.f = -1.0
@@ -1921,8 +1953,7 @@ Procedure NeonF_LinearProgress(X.f, Y.f, W.f, H.f, Value.f = -1.0)
   Else
     nfTickClock()
     Neon_AnimationActive = #True
-    Protected cyc.f = nfClock * 0.72
-    cyc = cyc - Int(cyc)
+    Protected cyc.f = nfClockCycle(0.72)
     Protected head.f = nfClamp(cyc * 1.45, 0.0, 1.0)
     Protected tail.f = nfClamp((cyc - 0.30) * 1.45, 0.0, 1.0)
     head = head * head * (3.0 - 2.0 * head)
@@ -1950,8 +1981,8 @@ Procedure NeonF_CircularProgress(CX.f, CY.f, Radius.f, Value.f = -1.0, Thickness
   Else
     nfTickClock()
     Neon_AnimationActive = #True
-    Protected spin.f = nfClock * 3.8
-    Protected breath.f = 0.5 + 0.5 * Sin(nfClock * 2.6)
+    Protected spin.f = nfClockAngle(3.8)
+    Protected breath.f = 0.5 + 0.5 * Sin(nfClockAngle(2.6))
     Protected sweep.f = 0.65 + breath * 3.6
     NeonF_Arc(CX, CY, Radius, Thickness, spin, sweep, *T\PrimaryR, *T\PrimaryG, *T\PrimaryB, 1.0)
   EndIf

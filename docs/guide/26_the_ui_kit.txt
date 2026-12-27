@@ -127,6 +127,32 @@ So a loop that ends when `NeonApp_FrameEnd` says so ends here too, and
 calculation of your own between two frames is as long as `stop` has to wait. On a
 board whose console does not run beside a program it is always `#False`.
 
+@SECTION A program that runs for days
+
+The waiting bar, the waiting ring and the shimmer go by a clock of the
+kit's own: the seconds they have been drawn for. It is a `.d`, and each of
+them is handed only its place within its own cycle, so they move in a
+second a week on as they do in the first second
+(`Anvil/Graphics/Engine/Tests/ui_clock_gate.pbi` is the check that runs on
+the board). Until 2026-12-26 that clock was a `.f`: after 73 hours they ran
+at nearly twice their speed, and after six days they stood still.
+
+Move things of your own the same way. A `.f` that only grows has 24 bits:
+at sixty frames a second, a frame's time is added some percent wrong from
+the fifth hour on. Keep the time in a `.d`, or as a whole number of
+microseconds, and bring it into one cycle before it becomes a `.f`:
+
+@FRAG
+Global seconds.d                       ; added to every frame
+
+Procedure.f Cycle(perSecond.d)         ; where the time stands in one cycle, 0 to 1
+  Protected turns.d = seconds * perSecond
+  Protected whole.q = turns
+  turns = turns - whole
+  ProcedureReturn turns
+EndProcedure
+@ENDFRAG
+
 @SECTION The network while your program runs
 
 Anvil keeps its Wi-Fi up, renews its address and answers the network from
