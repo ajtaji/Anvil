@@ -302,6 +302,19 @@ Procedure.i NeonServiceShow()
   ProcedureReturn NeonServiceRequestExtension(#NEON_SERVICE_SHOW, 0, 0, 0, #NEON_SERVICE_LATER, #NEON_SERVICE_LATER_MINOR, 0)
 EndProcedure
 
+; What drawing on a core of its own came to (Anvil/Hal/neon_service_api.pbi). 0, or why not; an older Anvil has none.
+Procedure.i NeonServiceDrawing(*info.NeonServiceDrawingInfo)
+  ProcedureReturn NeonServiceRequestExtension(#NEON_SERVICE_DRAWING_INFO, *info, SizeOf(NeonServiceDrawingInfo), -1, #NEON_SERVICE_DRAWING, #NEON_SERVICE_DRAWING_MINOR, 0)
+EndProcedure
+; The step from the last frame to the next in microseconds, 0 when Anvil cannot say.
+Procedure.i NeonServiceFrameStep()
+  Protected step_.i
+  If NeonServiceOffers(#NEON_SERVICE_DRAWING) = 0 : ProcedureReturn 0 : EndIf
+  step_ = NeonServiceRequestExtension(#NEON_SERVICE_FRAME_STEP, 0, 0, -1, #NEON_SERVICE_DRAWING, #NEON_SERVICE_DRAWING_MINOR, 0)
+  If step_ < 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn step_
+EndProcedure
+
 Procedure.i NeonServiceExtensionStatus(status.i)
   ProcedureReturn nscFail(status)
 EndProcedure

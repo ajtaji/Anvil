@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 607        ; pmf:build
+#ANVIL_BUILD = 608        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261226   ; pmf:builddate
-#ANVIL_BUILD_TIME = 115129     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 184128     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -1698,6 +1698,10 @@ XIncludeFile "RaspberryPi4/Lib/core_accept.pi4"
 ; One secondary core for one long-lived procedure of the monitor. Before
 ; cache.pi4 as well: a payload is entered only when no service is left.
 #ANVIL_CONSOLE_CORE = 1                ; core_service.pi4 tells Board/console_core.pi4 when its core is back
+CompilerIf #CAP_PARALLEL = 1 And #ANVIL_VULKAN_CONSOLE = 1
+#ANVIL_DRAW_CORE = 1                   ; and Board/draw_core.pi4; a program's frames are drawn on a core of their own
+#AVS_OVERLAP = 1                       ; the graphics service can record a frame while the one before is drawn
+CompilerEndIf
 XIncludeFile "RaspberryPi4/Lib/core_service.pi4"
 ; The console's core is asked to end (Board/console_core.pi4).
 Global gMonEnd.i

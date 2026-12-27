@@ -843,7 +843,7 @@ Procedure.i SvcParallelAnswer(r.i)
       gSvcDetail = "a parallel run may only be started from the core the payload was entered on, at EL3, with interrupts masked"
       ProcedureReturn #SVC_EPERM
     Case #CORE_PAR_ERR_BUSY
-      gSvcDetail = "fewer cores are free than partitions were asked for: the monitor's network and console may live on one while a program runs, so ask slot 184 for the number first"
+      gSvcDetail = "fewer cores are free than partitions were asked for: the monitor's console may live on one while a program runs and the drawing of its frames on another, so ask slot 184 for the number first"
       ProcedureReturn #SVC_EBUSY
     Case #CORE_PAR_ERR_STATE
       gSvcDetail = "a secondary core has an unfinished job outstanding or was permanently parked, and neither is recoverable without a reset"

@@ -54,7 +54,7 @@
 ; ======================================================================
 #STOPREC_BASE  = #MON_PHASE_LO + 2688
 #STOPREC_MAGIC = $414E5653544F5031     ; "ANVSTOP1"
-#STOPREC_BYTES = 640
+#STOPREC_BYTES = 704
 #STOPREC_KIND  = 8                     ; 0 nothing, or one of the two below
 #STOPREC_BOOT  = 16                    ; the boot it happened in
 #STOPREC_MS    = 24                    ; that boot's age
@@ -72,6 +72,16 @@
 #STOPREC_SERVE = 120                   ; the prompt's service (#APS_...), 0 for none
 #STOPREC_X     = 128                   ; x0 to x30
 #STOPREC_STACK = 384                   ; 32 words from SP up
+; WHICH CORE. Until 2026-12-26 the record had no place for it, and said of every fault what core 0 was at just then:
+; a fault of the drawing core was put down to the payload. The word has a mark and the boot's number beside it, so
+; that a record written by an older build, which leaves these alone, is not read as if it had them.
+#STOPREC_CORE  = 640                   ; the mark, whose it was (below) and the core
+#STOPREC_AT    = 648                   ; what that core was carrying out: a graphics request, a service slot, 0 for nothing
+#STOPREC_CBOOT = 656                   ; #STOPREC_BOOT once more
+#STOPREC_CORE_MARK = $434F5245         ; "CORE", in the upper half
+#STOPREC_OF_MONITOR = 0                ; core 0: the monitor's prompt, or a payload
+#STOPREC_OF_CONSOLE = 1                ; Board/console_core.pi4
+#STOPREC_OF_DRAWING = 2                ; Board/draw_core.pi4
 #STOPREC_IS_FAULT = 1
 #STOPREC_IS_HANG  = 2
 
@@ -313,18 +323,19 @@ Procedure StopRecordLeaving()
   EndIf
 EndProcedure
 
-; `reset`, when it cuts off a file that is being written (Board/power.pi4).
+; `reset`, when it cuts off a file that is being written (Board/power.pi4). It is said by the start that follows and by no
+; later one: in its messages, which go to the file on the medium too, and by its last stop.
 Procedure StopRecordCut()
   PokeI(#STOPREC_CUT + 8, MonPhaseBoots())
   PokeI(#STOPREC_CUT, #STOPREC_CUT_MAGIC)
   MonTrailFlushAt(#STOPREC_CUT)
 EndProcedure
-; 1 when there was such a reset and it has been told: the last one, or only the one that began this start.
-Procedure.i StopRecordSayCut(ofThisStart.i)
+; 1 when such a reset began this start, and it has been told.
+Procedure.i StopRecordSayCut()
   Define n.i
   If PeekI(#STOPREC_CUT) <> #STOPREC_CUT_MAGIC : ProcedureReturn 0 : EndIf
   n = PeekI(#STOPREC_CUT + 8)
-  If ofThisStart <> 0 And n + 1 <> MonPhaseBoots() : ProcedureReturn 0 : EndIf
+  If n + 1 <> MonPhaseBoots() : ProcedureReturn 0 : EndIf
   Print("The reset that ended start ") : PrintDec(n)
   PrintN(" cut off a file that was being written.")
   ProcedureReturn 1
@@ -359,6 +370,12 @@ Procedure stoprec_Head(kind.i)
   PokeI(#STOPREC_BASE + #STOPREC_TOLD, 0)
 EndProcedure
 
+; Whose fault it is, before StopRecordException: said by the reporter for a core that works beside a program.
+Global stoprec_of.i, stoprec_at.i
+Procedure StopRecordOf(whose.i, at.i)
+  stoprec_of = whose : stoprec_at = at
+EndProcedure
+
 ; From the exception reporter, before it prints. Plain stores and nothing that
 ; could fault again: the stack is only read where the board has memory.
 Procedure StopRecordException()
@@ -377,6 +394,9 @@ Procedure StopRecordException()
   PokeI(#STOPREC_BASE + #STOPREC_FAR, ExceptionFar())
   PokeI(#STOPREC_BASE + #STOPREC_SP, sp)
   PokeI(#STOPREC_BASE + #STOPREC_RUN, stoprec_Inside())
+  PokeI(#STOPREC_BASE + #STOPREC_CORE, (#STOPREC_CORE_MARK << 32) | (stoprec_of << 8) | ExceptionCore())
+  PokeI(#STOPREC_BASE + #STOPREC_AT, stoprec_at)
+  PokeI(#STOPREC_BASE + #STOPREC_CBOOT, MonPhaseBoots())
   For k = 0 To #STOPREC_CMD_BYTES - 8 Step 8
     PokeI(#STOPREC_CMD_KEPT + k, PeekI(#STOPREC_CMD + k))
   Next
@@ -685,30 +705,75 @@ Procedure stoprec_SayWhat(what.i)
   EndSelect
 EndProcedure
 
+; Which core a fault was on, and whose: the lower half of the record's word, or -1 for a record without one.
+Procedure.i stoprec_Core()
+  If PeekI(#STOPREC_BASE + #STOPREC_KIND) <> #STOPREC_IS_FAULT : ProcedureReturn -1 : EndIf
+  If ((PeekI(#STOPREC_BASE + #STOPREC_CORE) >> 32) & $FFFFFFFF) <> #STOPREC_CORE_MARK : ProcedureReturn -1 : EndIf
+  If PeekI(#STOPREC_BASE + #STOPREC_CBOOT) <> PeekI(#STOPREC_BASE + #STOPREC_BOOT) : ProcedureReturn -1 : EndIf
+  ProcedureReturn PeekI(#STOPREC_BASE + #STOPREC_CORE) & $FFFF
+EndProcedure
+; A core that works beside a program: what it is for, and what it was at.
+Procedure stoprec_SayBeside(core.i)
+  Define at.i
+  at = PeekI(#STOPREC_BASE + #STOPREC_AT)
+  Print("!! One of the monitor's cores stopped at a processor exception: core ") : PrintDec(core & 255)
+  If (core >> 8) = #STOPREC_OF_DRAWING
+    PrintN(", the drawing core.")
+    Print("   It draws for a program while it runs, and was ")
+    If at = 0
+      Print("between two graphics requests")
+    Else
+      Print("carrying out graphics request ") : PrintDec(at)
+      CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
+      avsRequestName(at)
+      CompilerEndIf
+    EndIf
+  Else
+    PrintN(", the console's core.")
+    Print("   It has the network and the console while a program runs, and was ")
+    If at = 0
+      Print("at its own work")
+    Else
+      Print("answering the program's service slot ") : PrintDec(at)
+    EndIf
+  EndIf
+EndProcedure
+
 ; What stopped the monitor, in full or in short. 0 if there is nothing to say.
 Procedure.i StopRecordSay(full.i)
-  Define k.i
+  Define k.i, core.i
   If PeekI(#STOPREC_BASE) <> #STOPREC_MAGIC Or PeekI(#STOPREC_BASE + #STOPREC_KIND) = 0
     ProcedureReturn 0
   EndIf
+  core = stoprec_Core()
   If PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_HANG And (PeekI(#STOPREC_BASE + #STOPREC_WHAT) & #STOPREC_WHAT_LATE) <> 0
     PrintN("!! The monitor stopped: a step of its start did not end in the time a start gives it,")
     Print("   and the watchdog restarted the board. It was ")
   ElseIf PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_HANG
     PrintN("!! The monitor stopped: what it was doing did not end, and the watchdog")
     Print("   restarted the board after ") : PrintDec(#GUARD_SECONDS) : Print(" seconds without a sign of life. It was ")
+  ElseIf core >= 256
+    stoprec_SayBeside(core)
   Else
-    PrintN("!! The monitor stopped at a processor exception.")
+    Print("!! The monitor stopped at a processor exception")
+    If core >= 0 : Print(" on core ") : PrintDec(core) : EndIf
+    PrintN(".")
     Print("   It was in ")
   EndIf
-  stoprec_SayWhat(PeekI(#STOPREC_BASE + #STOPREC_WHAT)) : PrintN(".")
+  ; The step is core 0's, and so are the service and the bus phase below: nothing of a core beside it.
+  If core < 256 : stoprec_SayWhat(PeekI(#STOPREC_BASE + #STOPREC_WHAT)) : EndIf
+  PrintN(".")
   Print("   Build ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BUILD))
   Print(", boot ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BOOT))
   Print(", ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_MS) / 1000) : Print(" s after its start")
   If PeekI(#STOPREC_BASE + #STOPREC_RUN) <> 0 : Print(", with a payload inside") : EndIf
   If ((PeekI(#STOPREC_BASE + #STOPREC_WHAT) >> 16) & 255) <> 0 : Print(", before it had a prompt") : EndIf
-  Print("; service ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_SERVE))
-  Print(", radio bus phase ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BUS))
+  If core < 256
+    Print("; service ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_SERVE))
+  EndIf
+  If core < 256 Or (core >> 8) = #STOPREC_OF_CONSOLE      ; the radio is that core's then
+    Print(", radio bus phase ") : PrintDec(PeekI(#STOPREC_BASE + #STOPREC_BUS))
+  EndIf
   PrintN(".")
   If PeekI(#STOPREC_BASE + #STOPREC_KIND) = #STOPREC_IS_FAULT
     Print("   PC=") : PutHex16(PeekI(#STOPREC_BASE + #STOPREC_PC))
@@ -824,7 +889,7 @@ Procedure StopRecordTell()
     If stoprec_row >= #BOOT_ROW_MAX
       Print("!! This start ran without the watchdog: the chip had ended ") : PrintDec(stoprec_row) : PrintN(" starts in a row.")
     EndIf
-    StopRecordSayCut(1)
+    StopRecordSayCut()
     UartMessageEnd()
   EndIf
   CompilerEndIf
@@ -844,5 +909,5 @@ Procedure CmdLastStop()
   If StopRecordSay(1) = 0
     PrintN("Nothing is recorded: the monitor has not stopped since the power came on.")
   EndIf
-  StopRecordSayCut(0)
+  StopRecordSayCut()
 EndProcedure

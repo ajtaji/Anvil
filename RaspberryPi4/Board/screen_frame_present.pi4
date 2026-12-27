@@ -100,7 +100,10 @@ EndProcedure
 ; gigabyte, outside the fixed buffers, and not the frame that is on the panel now. 1 when the HVS has taken it.
 ; 0 with nothing asked of the HVS, or with the request still open: HvsFlipPending tells the two apart, and an
 ; open request may be taken at any later frame.
-Procedure.i ScrFrameShow(frame.i, bytes.i)
+; IT COMES IN TWO HALVES, so that whoever has other work until the panel's next refresh can do it:
+; ScrFrameShowAsk asks the HVS, 1 when it did, and ScrFrameShowDone looks once: 1 the panel has the frame, 0 not
+; yet, -1 it has something else. ScrFrameShow is both with the wait between them.
+Procedure.i ScrFrameShowAsk(frame.i, bytes.i)
   Define now.i
   now = ScrFrameShown()
   If now = 0 Or frame = 0 Or frame = now : ProcedureReturn 0 : EndIf
@@ -109,10 +112,18 @@ Procedure.i ScrFrameShow(frame.i, bytes.i)
   gScrFrameOwned = 1
   If HvsFlipBegin(frame, HvsHFlip(), HvsVFlip()) = 0 : ProcedureReturn 0 : EndIf
   gScrFrameOutsideWas = gScrFrameOutside : gScrFrameOutside = frame
-  If ScrFrameWait() = 0 : ProcedureReturn 0 : EndIf
-  If HvsFb() <> frame Or HvsFlipPending() <> 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i ScrFrameShowDone()
+  If HvsFlipResolve() = 0 : ProcedureReturn 0 : EndIf
+  If HvsFb() <> gScrFrameOutside Or HvsFlipPending() <> 0 : ProcedureReturn -1 : EndIf
   gScrFrameShowN = gScrFrameShowN + 1
   ProcedureReturn 1
+EndProcedure
+Procedure.i ScrFrameShow(frame.i, bytes.i)
+  If ScrFrameShowAsk(frame, bytes) = 0 : ProcedureReturn 0 : EndIf
+  If ScrFrameWait() = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(ScrFrameShowDone() = 1)
 EndProcedure
 
 ; Return scanout to its ordinary fixed buffer before another renderer writes.

@@ -29,7 +29,7 @@ GLOBALS = (
     "nvcPhysicalW nvcPhysicalH nvcClipTabW nvcClipTabH nvcClipTabBaseX nvcClipTabBaseY").split()
 PROCEDURES = (
     "nvcFail", "nvcBudgetReset", "nvcBudgetCan", "nvcBudgetVertices", "nvcVertex", "nvcLinePos", "nvcLineRecordAt", "nvcLineStreamDraw",
-    "nvcFanListRelease", "nvcFanListDraw", "nvcOutlinePathReset", "nvcOutlineResetFrame", "nvcOutlineRelease", "nvcOutlinePointLimit",
+    "nvcOutlineSwap", "nvcFanListRelease", "nvcFanListDraw", "nvcOutlinePathReset", "nvcOutlineResetFrame", "nvcOutlineBufferRelease", "nvcOutlineRelease", "nvcOutlinePointLimit",
     "nvcOutlineEnsure", "nvcOutlineEdgeAt", "nvcOutlinePrepare", "nvcOutlineDrawRange", "nvcOutlineDraw",
     "NeonVkChromeFanBegin", "NeonVkChromeFanPoint", "NeonVkChromeFanOutline", "NeonVkChromeFanEnd",
     "NeonVkChromeLinesBegin", "NeonVkChromeLine", "NeonVkChromeLinesEnd",
@@ -422,7 +422,7 @@ def compose(source: str, adapter: str, procedure_body) -> tuple[str, list[int]]:
     text, calls = text.rsplit("; calls: ", 1)
     declared = [f"#{name} = {value}" for table in (FRONTEND, ADAPTER, VULKAN) for name, value in table.items()]
     declared += ["Global " + ", ".join(f"{name}.i" for name in GLOBALS[i:i + 8]) for i in range(0, len(GLOBALS), 8)]
-    declared += re.findall(r"(?m)^Global (?:nvcOutline|nvcFanIndexed|nvcFanList)[^\r\n]*", adapter)
+    declared += re.findall(r"(?m)^Global (?:nvcOutline|nvcFanIndexed|nvcFanList|nvcOtherOutline|nvcOtherFanList)[^\r\n]*", adapter)
     declared += [f"Global Dim {name}.i[#NEON_VK_CHROME_MAX_PATH_POINTS]" for name in ("nvcPathX", "nvcPathY")]
     declared += [f"Global Dim {name}.i[#NVC_CLIP_TAB_HALF * 4]" for name in ("nvcClipTabX", "nvcClipTabY")]
     for marker, new in (("; @GEOMETRY_DECLARATIONS@", "\n".join(declared)),

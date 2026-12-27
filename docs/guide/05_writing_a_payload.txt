@@ -181,8 +181,9 @@ others work on your core as before. Five consequences are yours to know:
   stopped answering, the call answers `SVC_ETIMEOUT`, nothing of it was done, and
   you may make it again. If core 3 has stopped it answers `SVC_EIO`, from then on
   every time. The deadman does not count the time you wait there.
-- `SvcParallelCores()` answers 3 and not 4, and a run of four partitions is
-  refused as busy. Ask after the caches are on, as chapter 7 says anyway.
+- `SvcParallelCores()` answers 3 and not 4, and 2 while your program has the
+  graphics service open, whose drawing has a core of its own as well. A run of
+  more is refused as busy. Ask after the caches are on, as chapter 7 says anyway.
 - `SvcNetService` answers 0 at once: the network, and your connections, are moved
   on without it. Call it all the same, for the boards and the settings where they
   are not.

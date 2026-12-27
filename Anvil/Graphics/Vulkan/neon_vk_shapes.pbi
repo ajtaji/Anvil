@@ -36,6 +36,7 @@
 #NVS_MAX = 32768                       ; pieces a frame
 #NVS_MOST = 20                         ; of one shape: eight for its rim, and three of plain inside, each around what is hidden
 Global nvsLayout.i, nvsBuffer.i, nvsMemory.i, nvsMapped.i, nvsDevice.i, nvsPass.i
+Global nvsOtherBuffer.i, nvsOtherMemory.i, nvsOtherMapped.i    ; the buffer of the frame before, while the graphics unit draws it (nvcSetsSwap)
 Global nvsUsed.i, nvsFrame.i           ; shapes in the buffer, of the frame with this number
 
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_shapes_spirv.pbi"
@@ -66,17 +67,28 @@ Global nvsX.f, nvsY.f, nvsKX.f, nvsKY.f, nvsL.f, nvsT.f, nvsPxX.f, nvsPxY.f
 Global Dim nvsU.f[6], Dim nvsV.f[8]
 Global Dim nvsCover.f[12], nvsCovers.i                         ; what the next shape hides for certain: rectangles on the canvas
 
+Procedure NeonVkShapesSwap()
+  Swap nvsBuffer, nvsOtherBuffer
+  Swap nvsMemory, nvsOtherMemory
+  Swap nvsMapped, nvsOtherMapped
+EndProcedure
+Procedure nvsBufferRelease()
+  If nvsMapped : vkUnmapMemory(nvsDevice, nvsMemory) : EndIf
+  If nvsBuffer : vkDestroyBuffer(nvsDevice, nvsBuffer, 0) : EndIf
+  If nvsMemory : vkFreeMemory(nvsDevice, nvsMemory, 0) : EndIf
+  nvsBuffer = 0 : nvsMemory = 0 : nvsMapped = 0
+EndProcedure
 Procedure NeonVkShapesRelease()
   Define k.i
   If nvsDevice <> 0 And nvsDevice = nvcDevice
     For k = 0 To #NVS_PROGRAMS - 1 : If nvsPipelines[k] : vkDestroyPipeline(nvsDevice, nvsPipelines[k], 0) : EndIf : Next
     If nvsLayout : vkDestroyPipelineLayout(nvsDevice, nvsLayout, 0) : EndIf
-    If nvsMapped : vkUnmapMemory(nvsDevice, nvsMemory) : EndIf
-    If nvsBuffer : vkDestroyBuffer(nvsDevice, nvsBuffer, 0) : EndIf
-    If nvsMemory : vkFreeMemory(nvsDevice, nvsMemory, 0) : EndIf
+    nvsBufferRelease()
+    NeonVkShapesSwap() : nvsBufferRelease()
   EndIf
   For k = 0 To #NVS_PROGRAMS - 1 : nvsPipelines[k] = 0 : Next
   nvsLayout = 0 : nvsBuffer = 0 : nvsMemory = 0 : nvsMapped = 0 : nvsDevice = 0 : nvsPass = 0 : nvsUsed = 0
+  nvsOtherBuffer = 0 : nvsOtherMemory = 0 : nvsOtherMapped = 0
 EndProcedure
 
 ; The kind of the shape at *at, as WHAT in the shader has them; the clipped ones follow.
@@ -183,14 +195,33 @@ Procedure.i nvsMakePipeline(what.i)
   ProcedureReturn rc
 EndProcedure
 
+Procedure.i nvsBufferMake()
+  Define rc.i
+  rc = nvcBufferCreate(#NVS_MAX * #NEON_SERVICE_SHAPE_BYTES, #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, @nvsBuffer, @nvsMemory)
+  If rc = 0 : rc = vkMapMemory(nvsDevice, nvsMemory, 0, #VK_WHOLE_SIZE, 0, @nvsMapped) : EndIf
+  ProcedureReturn rc
+EndProcedure
+; The set in hand gets a buffer when the other set has one (TWO FRAMES IN HAND, neon_vk_chrome.pbi). The pipelines are
+; the same for both.
+Procedure.i NeonVkShapesSecond()
+  Define rc.i
+  If nvsOtherMapped = 0 Or nvsMapped <> 0 : ProcedureReturn 0 : EndIf
+  rc = nvsBufferMake()
+  If rc <> 0 : nvsBufferRelease() : EndIf
+  ProcedureReturn rc
+EndProcedure
 ; Made at the first list, for the device and the pass of that moment.
 Procedure.i nvsReady()
   Define rc.i, pcr.VkPushConstantRange, plci.VkPipelineLayoutCreateInfo
-  If nvsMapped <> 0 And nvsDevice = nvcDevice And nvsPass = nvcRenderPass : ProcedureReturn 0 : EndIf
-  nvcShapesGone = @NeonVkShapesRelease
+  If nvsDevice = nvcDevice And nvsPass = nvcRenderPass And nvsLayout <> 0
+    If nvsMapped <> 0 : ProcedureReturn 0 : EndIf
+    rc = nvsBufferMake()
+    If rc <> 0 : nvsBufferRelease() : EndIf
+    ProcedureReturn rc
+  EndIf
+  nvcShapesGone = @NeonVkShapesRelease : nvcShapesSwap = @NeonVkShapesSwap : nvcShapesSecond = @NeonVkShapesSecond
   NeonVkShapesRelease() : nvsDevice = nvcDevice : nvsPass = nvcRenderPass
-  rc = nvcBufferCreate(#NVS_MAX * #NEON_SERVICE_SHAPE_BYTES, #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, @nvsBuffer, @nvsMemory)
-  If rc = 0 : rc = vkMapMemory(nvsDevice, nvsMemory, 0, #VK_WHOLE_SIZE, 0, @nvsMapped) : EndIf
+  rc = nvsBufferMake()
   If rc = 0
     pcr\stageFlags = #VK_SHADER_STAGE_VERTEX_BIT : pcr\size = 32
     plci\sType = #VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO : plci\pushConstantRangeCount = 1 : plci\pPushConstantRanges = @pcr

@@ -729,6 +729,15 @@ XIncludeFile "RaspberryPi4/Board/screen_frame_present.pi4"
 ; A program's frame may still be on its way to the display (the Neon service shows it later). Whoever owns
 ; such frames puts a procedure here that shows the newest one, so that a capture has it.
 Global *gScrCaptureSettle = 0
+; Frames may be shown from another core (Board/draw_core.pi4). Whoever is about to use the display's hardware or the
+; DMA engine on core 0 while a program has the screen calls ScrStill first: when it is back, the drawing core has
+; nothing left to do and does nothing before core 0 asks it for something again.
+Procedure ScrMovesNothing()
+EndProcedure
+Global *gScrStill = @ScrMovesNothing
+Procedure ScrStill()
+  gScrStill()
+EndProcedure
 
 Procedure.i ScrCaptureSnapshot(*base, *w, *h, *pitch, *rot, *panelW, *panelH, *bpp)
   If DisplayMemorySafe() = 0 : ProcedureReturn 0 : EndIf

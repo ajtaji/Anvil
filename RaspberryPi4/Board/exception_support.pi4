@@ -69,6 +69,7 @@ Procedure HwExceptionReport()
   ; print were this core's own or are the program's. Then the core stands still.
   If UartOnConsoleCore() <> 0
     uart_consoleDead = #UART_CONSOLE_FAULT
+    If gMonServing <> 0 : StopRecordOf(1, gMonServedSlot) : Else : StopRecordOf(1, 0) : EndIf      ; #STOPREC_OF_CONSOLE
     StopRecordException()
     HwExceptionText("ANVIL: THE CONSOLE'S CORE HAS FAILED, NOT THE PROGRAM'S.")
     HwExceptionByte(13)
@@ -88,6 +89,29 @@ Procedure HwExceptionReport()
     HwExceptionByte(10)
     ProcedureReturn                      ; its frame, stack and guard are its own (Anvil/Kernel/exceptions.pbi)
   EndIf
+  ; The drawing core's fault (draw_core.pi4) is not the program's code either, but it may be a request of the program's
+  ; that brought it about: the request is named. The program goes on and is refused every further request; when it
+  ; returns, the board starts again, because the graphics chip is still that core's.
+  CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
+  If UartOnDrawCore() <> 0
+    StopRecordOf(#STOPREC_OF_DRAWING, DrawCoreRequest())
+    StopRecordException()
+    DrawCoreFault()                      ; and only now is core 0 told: the program may be gone, and the board with it, soon after
+    HwExceptionText("ANVIL: THE DRAWING CORE HAS FAILED, NOT THE PROGRAM'S.")
+    HwExceptionByte(13)
+    HwExceptionByte(10)
+    HwExceptionText("IT WAS CARRYING OUT GRAPHICS REQUEST=") : HwExceptionHex(DrawCoreRequest())
+    HwExceptionByte(13)
+    HwExceptionByte(10)
+    HwExceptionText("EL=") : HwExceptionHex(ExceptionEl())
+    HwExceptionText(" ESR=") : HwExceptionHex(ExceptionEsr())
+    HwExceptionText(" PC=") : HwExceptionHex(ExceptionPc())
+    HwExceptionText(" FAR=") : HwExceptionHex(ExceptionFar())
+    HwExceptionByte(13)
+    HwExceptionByte(10)
+    ProcedureReturn
+  EndIf
+  CompilerEndIf
   RunRecordException(ExceptionEsr(), ExceptionPc(), ExceptionFar())
   StopRecordException()
   HwExceptionText("ANVIL FATAL EL=")

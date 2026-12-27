@@ -16,12 +16,26 @@ Global nvcFanIndexedCloseCount.i
 Global nvcFanListBuffer.i, nvcFanListMemory.i, nvcFanListMapped.i
 Global nvcFanListIndexCapacity.i, nvcFanListIndicesUsed.i
 
+; The indices of the frame before, while the graphics unit draws it (nvcSetsSwap in neon_vk_chrome.pbi). The
+; pipelines and the sizes are the same for both.
+Global nvcOtherOutlineBuffer.i, nvcOtherOutlineMemory.i, nvcOtherOutlineMapped.i
+Global nvcOtherFanListBuffer.i, nvcOtherFanListMemory.i, nvcOtherFanListMapped.i
+Procedure nvcOutlineSwap()
+  Swap nvcOutlineBuffer, nvcOtherOutlineBuffer
+  Swap nvcOutlineMemory, nvcOtherOutlineMemory
+  Swap nvcOutlineMapped, nvcOtherOutlineMapped
+  Swap nvcFanListBuffer, nvcOtherFanListBuffer
+  Swap nvcFanListMemory, nvcOtherFanListMemory
+  Swap nvcFanListMapped, nvcOtherFanListMapped
+EndProcedure
+
 Procedure nvcFanListRelease()
   If nvcFanListMapped <> 0 : vkUnmapMemory(nvcDevice, nvcFanListMemory) : EndIf
   If nvcFanListBuffer <> 0 : vkDestroyBuffer(nvcDevice, nvcFanListBuffer, 0) : EndIf
   If nvcFanListMemory <> 0 : vkFreeMemory(nvcDevice, nvcFanListMemory, 0) : EndIf
   nvcFanListBuffer = 0 : nvcFanListMemory = 0 : nvcFanListMapped = 0
-  nvcFanListIndexCapacity = 0 : nvcFanListIndicesUsed = 0
+  nvcFanListIndicesUsed = 0
+  If nvcOtherFanListBuffer = 0 : nvcFanListIndexCapacity = 0 : EndIf
 EndProcedure
 
 Procedure.i nvcFanListDraw(colour.i)
@@ -75,8 +89,22 @@ Procedure nvcOutlineResetFrame()
   nvcOutlinePathReset()
 EndProcedure
 
+; The buffer of the set in hand. The pipelines stay: the frame before may be drawn with them.
+Procedure nvcOutlineBufferRelease()
+  If nvcOutlineMapped <> 0 : vkUnmapMemory(nvcDevice, nvcOutlineMemory) : EndIf
+  If nvcOutlineBuffer <> 0 : vkDestroyBuffer(nvcDevice, nvcOutlineBuffer, 0) : EndIf
+  If nvcOutlineMemory <> 0 : vkFreeMemory(nvcDevice, nvcOutlineMemory, 0) : EndIf
+  nvcOutlineBuffer = 0 : nvcOutlineMemory = 0 : nvcOutlineMapped = 0
+EndProcedure
+
 Procedure nvcOutlineRelease()
   nvcFanListRelease()
+  If nvcOtherOutlineBuffer <> 0 Or nvcOtherFanListBuffer <> 0
+    nvcOutlineSwap()
+    nvcFanListRelease() : nvcOutlineBufferRelease()
+    nvcOutlineSwap()
+    nvcFanListIndexCapacity = 0
+  EndIf
   If nvcOutlineListPipeline <> 0 : vkDestroyPipeline(nvcDevice, nvcOutlineListPipeline, 0) : EndIf
   If nvcOutlineFanPipeline <> 0 : vkDestroyPipeline(nvcDevice, nvcOutlineFanPipeline, 0) : EndIf
   If nvcOutlineMapped <> 0 : vkUnmapMemory(nvcDevice, nvcOutlineMemory) : EndIf
@@ -207,13 +235,26 @@ Procedure.i nvcOutlineEnsure()
   bytes = closingBase + #NEON_MAX_DRAWS * 24
   rc = nvcBufferCreate(bytes, #VK_BUFFER_USAGE_INDEX_BUFFER_BIT, @nvcOutlineBuffer, @nvcOutlineMemory)
   If rc = #VK_SUCCESS : rc = vkMapMemory(nvcDevice, nvcOutlineMemory, 0, bytes, 0, @nvcOutlineMapped) : EndIf
-  If rc = #VK_SUCCESS : rc = nvcOutlinePipelinesCreate() : EndIf
+  If rc = #VK_SUCCESS And nvcOutlineListPipeline = 0 : rc = nvcOutlinePipelinesCreate() : EndIf
   If rc <> #VK_SUCCESS
-    nvcOutlineRelease()
+    If nvcOtherOutlineBuffer <> 0 : nvcOutlineBufferRelease() : Else : nvcOutlineRelease() : EndIf
     ProcedureReturn rc
   EndIf
   nvcOutlinePointCapacity = points : nvcOutlinePointBase = pointBase
   nvcOutlineTriangleBase = triangleBase : nvcOutlineClosingBase = closingBase
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; The set in hand gets the index buffers the other set has. 0, or why there is no memory for them.
+Procedure.i nvcOutlineSecond()
+  Define rc.i, points.i
+  If nvcOtherFanListBuffer <> 0 And nvcFanListBuffer = 0
+    points = nvcFanListIndexCapacity / 3
+    rc = nvcBufferCreate(points * 12, #VK_BUFFER_USAGE_INDEX_BUFFER_BIT, @nvcFanListBuffer, @nvcFanListMemory)
+    If rc = #VK_SUCCESS : rc = vkMapMemory(nvcDevice, nvcFanListMemory, 0, points * 12, 0, @nvcFanListMapped) : EndIf
+    If rc <> #VK_SUCCESS : nvcFanListRelease() : ProcedureReturn rc : EndIf
+  EndIf
+  If nvcOtherOutlineBuffer <> 0 : ProcedureReturn nvcOutlineEnsure() : EndIf
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

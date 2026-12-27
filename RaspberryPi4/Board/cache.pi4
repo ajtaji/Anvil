@@ -825,9 +825,9 @@ Procedure RunAt(a.i)
       RunRecordReturn(gGoRc)             ; the payload did come back: that is what `last run` says
       UartMirror(0) : ConNoRenderer()
       Print("!! the payload returned, but core ") : PrintDec(CacheCoreNotHome())
-      PrintN(", which has the monitor's network while")
-      PrintN("   a program runs, did not come back from it. Cache, network and display recovery")
-      PrintN("   were not attempted; Anvil is resetting to firmware.")
+      Print(", which ") : UartWriteStr(CoreServiceWords(CacheCoreNotHome())) : PrintN(",")
+      PrintN("   did not come back from it. Cache, network and display recovery were not")
+      PrintN("   attempted; Anvil is resetting to firmware.")
       UartDrain()
       SafetyToFirmware()
       ProcedureReturn 0

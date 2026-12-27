@@ -1460,7 +1460,10 @@ answers `BUSY` until it returns. Two cores see the same memory only while both
 have the caches on over the same tables, so there is no console to be had
 beside such a program.
 
-Every part of the monitor belongs to one of the two cores then. Core 3 has the
+A program that draws has its frames drawn on one more core, core 2 (chapter 26).
+`console` and `vkstat` say how that goes.
+
+Every other part of the monitor belongs to one of two cores then. Core 3 has the
 network, the console, the message log, the clock and the settings. The
 program's core keeps what a program uses: the screen, the fonts, the touch
 panel, mouse and keyboard, USB, the files, the serial port and the pins. A
@@ -1523,7 +1526,19 @@ answered `BUSY`, and `messages` says so afterwards.
 If the console's core fails, the program goes on, without a network: its network
 calls say that the core has stopped. The fault is written to the serial line, with
 the service slot it was answering for the program if it was at one, and `last stop`
-has it afterwards. When such a program ends, the board restarts by itself: a core that
+has it afterwards, and so have the messages of the next start. The core that draws a
+program's frames (chapter 26) is recorded the same way:
+
+@FRAG
+!! One of the monitor's cores stopped at a processor exception: core 2, the drawing core.
+   It draws for a program while it runs, and was carrying out graphics request 52 (a run of shapes).
+!! One of the monitor's cores stopped at a processor exception: core 3, the console's core.
+   It has the network and the console while a program runs, and was answering the program's service slot 77.
+!! The monitor stopped at a processor exception on core 0.
+   It was in a payload.
+@ENDFRAG
+
+The numbers follow, as for any stop. When such a program ends, the board restarts by itself: a core that
 did not come back cannot be given its work again, and the monitor does not go on beside
 it. The serial line names the core, and `last run` says that the program returned.
 
@@ -1541,8 +1556,8 @@ says so when it cuts off a file:
 !! A file was being written just now, and this reset cuts it off, as a power cut would.
 @ENDFRAG
 
-After the restart `messages` and `last stop` say it too, with the number of the start it
-ended. Ask with `stop` first, and keep `reset` for a program that does not end.
+The start that follows says it too, in `messages`, which go to the log on the medium, and
+in `last stop`, with the number of the start it ended. Later starts do not repeat it. Ask with `stop` first, and keep `reset` for a program that does not end.
 
 `console` also says how deep the console core's stack has been since the board started, out
 of its size. It is measured: the stack is filled with a pattern before the console starts.

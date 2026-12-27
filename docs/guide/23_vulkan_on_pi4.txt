@@ -2595,9 +2595,37 @@ of the display: `shot` and a program's own capture show the frame first.
 Without the request, End shows the frame before it answers, as it always
 has. `NeonApp_Open` of the UI kit makes the request.
 
+On the Raspberry Pi 4 a program that has the monitor's caches and makes that
+request has its frames drawn on a core of their own. The service copies a
+request, with the shapes and texts it points at, and carries it out there. Then
+a request of a frame answers 0 before it has been carried out, and what cannot
+be carried out is told by a later request, the End of the next frame but one at
+the latest. That request answers with the reason and is not carried out itself,
+and nothing the program sent in between is. Abort or Close is what follows, as
+after any refusal. Requests with an answer - making a target, a font, a
+sprite - wait for it in their turn; the width of a text and the place of a caret
+are answered in between. `NeonServiceEnd()` waits while two ended frames are not
+on the display, and a frame that is ended is shown without a further request.
+A program that does not make the request has each of its requests carried out
+before it answers, as ever.
+
+`NeonServiceDrawing(@info)` (capability 524288, minor 18, opcode 56) says which
+core draws, how many frames it was given, how long the program waited and how
+long that core worked. `NeonServiceFrameStep()` (opcode 57) says in microseconds how
+much later the next frame will be seen than the one before, in whole refreshes
+of the panel while the display is keeping pace; 0 means go by your clock.
+
 `vkstat` has these lines for it:
 
 @FRAG
+a program's frames drawn on core N: N handed over, at most N not on the
+    display yet
+microseconds a frame: the program waited for room N (the last one N),
+    core N worked N (N)
+microseconds from one return of the program's End to the next: shortest N,
+    longest N; more than 1000 off the panel's N: N of N
+frames recorded while the chip drew the one before N; failures told to
+    the program later N
 frames shown where they were drawn, with no copy: N; frames a program
     went on from while the chip drew them: N
 a program's last frame: N draws of the chrome's own, ...; N letters

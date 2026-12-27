@@ -22,8 +22,9 @@
 ;  vectors: a fault parks the core, and shows up as a service that does not
 ;  stop. It takes one pointer, answers a number, and leaves FPCR alone.
 ;  THE CONSOLE'S CORE (RaspberryPi4/Board/console_core.pi4) has been given the
-;  network and the console whole, and core 0 asks it for them. It brings its
-;  own exception vectors.
+;  network and the console whole, and core 0 asks it for them. THE DRAWING
+;  CORE (RaspberryPi4/Board/draw_core.pi4) has been given the graphics driver
+;  the same way. Each brings its own exception vectors.
 ;
 ;  THE CONTRACT WITH THE PAYLOAD BOUNDARY. No secondary core crosses into a
 ;  payload. RunAt and the payload's cache switch call CoreServiceQuiesce,
@@ -108,6 +109,17 @@ Global core_svc_onstop3.CoreServiceStop_Proc = 0
 Global core_svc_err.i
 Global core_svc_failed_core.i
 Global core_svc_runs.i
+; What the service on a core is for, in words that go behind "core 2, which ". 0 for one that has not said.
+Global Dim core_svc_does.i[4]
+Procedure CoreServiceDoes(core.i, *words)
+  If core >= #CORE_SVC_FIRST And core <= #CORE_SVC_LAST : core_svc_does[core] = *words : EndIf
+EndProcedure
+Procedure.i CoreServiceWords(core.i)
+  If core >= #CORE_SVC_FIRST And core <= #CORE_SVC_LAST
+    If core_svc_does[core] <> 0 : ProcedureReturn core_svc_does[core] : EndIf
+  EndIf
+  ProcedureReturn "does something for the monitor"
+EndProcedure
 
 Procedure.i coreServiceFail(code.i, core.i)
   core_svc_err = code
@@ -369,6 +381,9 @@ Procedure.i coreServiceCollect(core.i)
   CompilerIf Defined(ANVIL_CONSOLE_CORE, #PB_Constant)
   MonConsoleJoined(core)
   CompilerEndIf
+  CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
+  DrawCoreJoined(core)
+  CompilerEndIf
   If PeekI(row + 48) <> #CORE_PAR_STATUS_DONE
     ProcedureReturn coreServiceFail(#CORE_SVC_ERR_STATUS, core)
   EndIf
@@ -398,6 +413,27 @@ Procedure.i CoreServiceJoin(core.i, seconds.i)
   If core_svc_active[core] = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_IDLE, core) : EndIf
   If CoreAcceptContext() = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CONTEXT, core) : EndIf
   If coreServiceAwait(core, coreAcceptTicks(), coreAcceptHz() * seconds) = 0
+    ProcedureReturn coreServiceFail(#CORE_SVC_ERR_TIMEOUT, core)
+  EndIf
+  ProcedureReturn coreServiceCollect(core)
+EndProcedure
+
+; Stop the service on one core and take that core back, the others go on: 1 when it is home and passed its
+; checks. One that does not stop inside the bound latches the resident owner's fault, as in CoreServiceQuiesce.
+; Whoever calls this for core 3 has core 2's service stopped as well, or a parallel run finds a gap.
+Procedure.i CoreServiceBringHome(core.i, seconds.i)
+  core_svc_err = #CORE_SVC_ERR_NONE
+  core_svc_failed_core = 0
+  If coreServiceCoreOk(core) = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CORE, core) : EndIf
+  If core_svc_active[core] = 0 : ProcedureReturn 1 : EndIf
+  If seconds < 1 Or seconds > #CORE_SVC_MAX_SECONDS : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_ARG, core) : EndIf
+  If CoreAcceptContext() = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_CONTEXT, core) : EndIf
+  If CoreServiceDone(core) = 0
+    If coreServiceHasStop(core) = 0 : ProcedureReturn coreServiceFail(#CORE_SVC_ERR_NOSTOP, core) : EndIf
+    If core = 2 : core_svc_onstop2(2, seconds) : Else : core_svc_onstop3(3, seconds) : EndIf
+  EndIf
+  If coreServiceAwait(core, coreAcceptTicks(), coreAcceptHz() * seconds) = 0
+    coreServiceLatch(#CORE_SVC_FAULT_TIMEOUT, core)
     ProcedureReturn coreServiceFail(#CORE_SVC_ERR_TIMEOUT, core)
   EndIf
   ProcedureReturn coreServiceCollect(core)

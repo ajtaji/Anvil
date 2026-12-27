@@ -55,6 +55,8 @@ Global NeonApp_Frames.i, NeonApp_ShapeCount.i, NeonApp_TextCount.i, NeonApp_Runs
 ; NeonApp_FrameBegin to NeonApp_FrameEnd, making letters that are new, and then the monitor's - beginning the
 ; frame, the shapes, the texts, and the end, which draws it and waits for the screen. The last four are only
 ; taken while NeonApp_Timing is set: they cost a look at the clock for every run of shapes and every text.
+; WHERE ANVIL DRAWS ON A CORE OF ITS OWN (NeonApp_Drawing says so) the shapes, the texts and the beginning are what
+; handing them over took, and the end is the wait until the frame before is on the display.
 Global NeonApp_BuildMicros.i, NeonApp_PrepareMicros.i, NeonApp_BeginMicros.i, NeonApp_ShapeMicros.i, NeonApp_TextMicros.i, NeonApp_EndMicros.i
 Global NeonApp_Timing.b, nahFrameAt.i, NeonApp_TextRuns.i
 Global nahEvent.NativeInputEvent, nahInput.i, nahMouseX.i = -1, nahMouseY.i = -1, nahMods.i, nahContact.i = -1
@@ -489,6 +491,13 @@ Procedure.b NeonApp_Show()
   ProcedureReturn #True
 EndProcedure
 
+; Which core draws this program's frames, and what that came to: Anvil/Hal/neon_service_api.pbi has the numbers of
+; NeonServiceDrawingInfo. info\core is 0 while the program's own core draws. #False on an Anvil that does not say.
+Procedure.b NeonApp_Drawing(*info.NeonServiceDrawingInfo)
+  If NeonServiceOffers(#NEON_SERVICE_DRAWING) = 0 : ProcedureReturn #False : EndIf
+  ProcedureReturn Bool(NeonServiceDrawing(*info) = 0)
+EndProcedure
+
 Procedure NeonApp_Close()
   If nahInput : AnvilInputClose() : nahInput = 0 : EndIf
   nahFail(NeonServiceClose(), "closing the screen")
@@ -496,10 +505,17 @@ EndProcedure
 
 ; Begins a frame with everything that was pressed, typed and moved since the last. The back is the theme's surface.
 Procedure.f NeonApp_FrameBegin()
-  Protected now.i = nahMicros(), dt.f, k.i
+  Protected now.i = nahMicros(), dt.f, k.i, shown.i
   nahFrameAt = now
   nahPet()                                                              ; a deadman, when one is armed, sees that the program lives
-  dt = (now - nahLast) / 1000000.0 : nahLast = now
+  ; HOW FAR THE PICTURE MOVES ON is how much later it will be seen, not how long this loop took: the panel takes frames
+  ; at even steps, and a frame that was drawn for 13 and then for 20 milliseconds would be seen to stumble. Anvil
+  ; knows the step where it draws on a core of its own. When the two are far apart the program has waited somewhere
+  ; outside NeonApp_FrameEnd, which Anvil sees a frame later: then it is the clock's.
+  k = now - nahLast : nahLast = now
+  shown = NeonServiceFrameStep()
+  If shown > 0 And Abs(k - shown) * 2 < shown : k = shown : EndIf
+  dt = k / 1000000.0
   If dt < 0.0 Or dt > 0.25 : dt = 0.016 : EndIf
   If nahInput
     For k = 1 To 64

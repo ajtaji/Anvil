@@ -10,6 +10,13 @@ XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_service_targets.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_service_caret.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_state.pbi"
 
+; May this request read from `lo` to `hi`? The memory has to be the program's. Where the program's core has asked that
+; itself, before it handed the request over, the answer came with it: the monitor's map is that core's to ask.
+Procedure.i avsMay(lo.i, hi.i)
+  If avsLent = 0 : ProcedureReturn InPayload(lo, hi) : EndIf
+  ProcedureReturn Bool(lo >= avsLentLo And hi <= avsLentHi And lo <= hi)
+EndProcedure
+
 Procedure.i avsRestoreFont()
   If avsPreviousFont<0
     If AnvilTrueTypeSlotDeselect()=0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
@@ -31,6 +38,10 @@ Procedure.i avsClose()
   ; Finished, it stands ready to be shown, and a target that is closed below refuses while a frame of the
   ; window's stands so (a program that had used a mirror could not close the screen with its last frame on its
   ; way, 2026-12-26). It will not be shown, so it is taken off.
+  CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
+  If avsAsked <> 0 : avsAllShown() : EndIf       ; the display has been asked to show it: until it has, its memory is in use
+  NeonVkChromeFinishOther()                      ; and the frame before one that is still being recorded
+  CompilerEndIf
   If avsPending <> 0
     avsPending = 0 : NeonVkChromeFinish()
     If NeonVkChromePresentPending() <> 0 : NeonVkChromePresentConsume() : EndIf
@@ -99,7 +110,7 @@ Procedure.i avsFontBytesRequest(op.i,request.i,bytes.i)
       ProcedureReturn #NEON_SERVICE_ERR_ARGS
     EndIf
     If *load\data+*load\bytes-1<*load\data : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-    If InPayload(*load\data,*load\data+*load\bytes-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    If avsMay(*load\data,*load\data+*load\bytes-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     If avsFontCount>=32 : ProcedureReturn #NEON_SERVICE_ERR_CAPACITY : EndIf
     slot=0
     While slot<#NEON_SERVICE_MAX_FONT_ASSETS
@@ -189,7 +200,7 @@ Procedure.i avsSpriteRequest(op.i,request.i,bytes.i)
       If NeonVkTargetsOwnsSprite(*upload\slot)<>0 : ProcedureReturn #NEON_SERVICE_ERR_BUSY : EndIf
       needed=*upload\width * *upload\height * 4
       If *upload\sourceBytes<needed Or *upload\pixels+needed-1<*upload\pixels : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-      If InPayload(*upload\pixels,*upload\pixels+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If avsMay(*upload\pixels,*upload\pixels+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       If avsSpriteClock=$7FFFFFFFFFFFFFFF : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
       rc=NeonVkPortSpriteUpload(@candidate,*upload\slot,*upload\pixels,*upload\width,*upload\height,*upload\bgra)
       If rc<>0 : ProcedureReturn rc : EndIf
@@ -303,7 +314,7 @@ Procedure.i avsMappingRequest(op.i,request.i,bytes.i)
       If *lines\sourceBytes<needed : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       If needed>0
         If *lines\data<1 Or (*lines\data & 3)<>0 Or *lines\data+needed-1<*lines\data : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-        If InPayload(*lines\data,*lines\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+        If avsMay(*lines\data,*lines\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
         If avsFloats(*lines\data,*lines\vertexCount*2)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       EndIf
       rc=NeonVkPortStaticLines(*lines\data,*lines\vertexCount,*lines\r,*lines\g,*lines\b,*lines\a,*lines\limitVertices)
@@ -322,7 +333,7 @@ Procedure.i avsShapesRequest(request.i,bytes.i)
   If *shapes\count<0 Or *shapes\count>#NEON_SERVICE_MAX_SHAPES Or *shapes\sourceBytes<needed Or *shapes\canvasW<1.0 Or *shapes\canvasH<1.0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
   If needed=0 : ProcedureReturn 0 : EndIf
   If *shapes\data<1 Or (*shapes\data & 7)<>0 Or *shapes\data+needed-1<*shapes\data : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-  If InPayload(*shapes\data,*shapes\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If avsMay(*shapes\data,*shapes\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
   ProcedureReturn NeonVkShapesDraw(*shapes\data,*shapes\count,*shapes\canvasW,*shapes\canvasH)
 EndProcedure
 CompilerEndIf
@@ -371,6 +382,130 @@ Procedure.i avsShowPending()
   ProcedureReturn rc
 EndProcedure
 
+CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
+; THE SAME WITHOUT STANDING STILL, for the drawing core. The frame on its way goes through two waits, for the graphics
+; chip and then for the panel, and between two looks at them this core records the next frame.
+;   avsStep       one look. 1 nothing is on its way, 0 still, less than 0 it failed: then it is as in avsShowPending
+;   avsChipFree   waits until the chip has done it. The panel may still have to take it
+;   avsAllShown   waits until the panel has it. Before anything is drawn into the window again: until then the
+;                 memory the next frame is drawn into is on the panel
+; The waits answer the program's questions about texts meanwhile (drawMeasureServe): they may be asked at any time.
+Procedure.i avsStepFailed(rc.i)
+  avsPending = 0 : avsAsked = 0
+  avsFrame = 2
+  avsEndProfile(avsPendingAt - avsPendingTicks, Ticks(), rc)
+  If rc > 0 : rc = #NEON_SERVICE_ERR_PROVIDER : EndIf
+  avsError = rc
+  ProcedureReturn rc
+EndProcedure
+Procedure.i avsStep()
+  Define rc.i
+  If avsPending = 0 : ProcedureReturn 1 : EndIf
+  If avsAsked = 0
+    rc = NeonVkChromeFramePoll()
+    If rc = 0
+      If Ticks() - avsPendingAt < TickHz() * 2 : ProcedureReturn 0 : EndIf      ; as long as #NEON_VK_CHROME_WAIT_NS
+      ProcedureReturn avsStepFailed(#NEON_SERVICE_ERR_PROVIDER)
+    EndIf
+    If rc < 0 : ProcedureReturn avsStepFailed(rc) : EndIf
+    avsFenceAt = Ticks()
+    avsCopyDmaTicks=0 : avsCopyCleanTicks=0 : avsCopyPublishTicks=0
+    rc = NeonVkChromeFramePublish()
+    If rc = 0 : rc = AvsSurfaceShowAsk() : EndIf
+    If rc <> 0 : ProcedureReturn avsStepFailed(rc) : EndIf
+    avsAsked = 1
+  EndIf
+  rc = AvsSurfaceShowDone()
+  If rc = 0 : ProcedureReturn 0 : EndIf
+  If rc < 0 : ProcedureReturn avsStepFailed(rc) : EndIf
+  avsPending = 0 : avsAsked = 0
+  avsEndProfile(avsPendingAt - avsPendingTicks, avsFenceAt, 0)
+  ; Told from here and not after the request that waited for it: behind this wait an End still has the next frame to hand
+  ; to the chip, 3.4 ms of a heavy one. A program that was let go then in one frame and at the refresh in the next had
+  ; loops of 13.3 and 20.0 ms in turn (2026-12-26).
+  If avsOverlap <> 0 : drawPanelTook() : EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i avsWaitFor(panel.i)
+  Define rc.i, t0.i
+  If avsPending = 0 : ProcedureReturn 0 : EndIf
+  t0 = Ticks()
+  While avsPending <> 0 And (panel <> 0 Or avsAsked = 0)
+    rc = avsStep()
+    If rc < 0 : Break : EndIf
+    rc = 0
+    drawMeasureServe()
+  Wend
+  avsWaitTicks = avsWaitTicks + Ticks() - t0
+  ProcedureReturn rc
+EndProcedure
+Procedure.i avsChipFree()
+  ProcedureReturn avsWaitFor(0)
+EndProcedure
+Procedure.i avsAllShown()
+  ProcedureReturn avsWaitFor(1)
+EndProcedure
+
+; Has the text of this #NEON_SERVICE_PREPARE all its letters already?
+Procedure.i avsWarm(request.i, bytes.i)
+  Define *measure.NeonServiceMeasureRequest, index.i
+  If avsFrame <> 0 Or avsRecord(request, bytes, SizeOf(NeonServiceMeasureRequest)) = 0 : ProcedureReturn 0 : EndIf
+  *measure = request : index = avsFontIndex(*measure\font)
+  If index < 1 Or *measure\text = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn NeonVkPortFontIsWarm(@avsFont[index - 1], *measure\text)
+EndProcedure
+
+; How far the frame on its way has to be before this request: 0, or why it failed.
+Procedure.i avsMakeWay(op.i)
+  Select op
+    Case #NEON_SERVICE_SHOW, #NEON_SERVICE_LATER_SET : ProcedureReturn avsAllShown()
+    Case #NEON_SERVICE_END
+      If NeonVkTargetsBound() = 0 : ProcedureReturn avsAllShown() : EndIf
+      ProcedureReturn avsChipFree()
+    Case #NEON_SERVICE_TARGET_BIND
+      If avsFrame <> 0 : ProcedureReturn avsAllShown() : EndIf              ; it hands over what the window has so far
+      ProcedureReturn avsChipFree()
+    Case #NEON_SERVICE_BEGIN
+      If avsFrame = 0 And NeonVkTargetsBound() = 0 And NeonVkChromeOverlapReady() <> 0 : ProcedureReturn 0 : EndIf
+      ProcedureReturn avsChipFree()
+    Case #NEON_SERVICE_ABORT, #NEON_SERVICE_CAMERA : ProcedureReturn 0
+  EndSelect
+  ; A request inside a frame goes into the frame's own memory. A frame of very many draws takes the tables of both.
+  If avsFrame = 1 And NeonVkChromeDrawCount() <= #NVC_OVERLAP_DRAWS : ProcedureReturn 0 : EndIf
+  ProcedureReturn avsChipFree()
+EndProcedure
+CompilerEndIf
+
+; WORK OF THE PROCESSOR ALONE: how wide and how high a text is, and where its caret stands. Nothing of it needs the
+; graphics chip or a frame's memory, so it is answered with a frame on its way.
+Procedure.i avsMeasures(op.i)
+  If op = #NEON_SERVICE_WIDTH Or op = #NEON_SERVICE_HEIGHT : ProcedureReturn 1 : EndIf
+  ProcedureReturn Bool(op >= #NEON_SERVICE_FONT_CARET_POINT And op <= #NEON_SERVICE_FONT_TEXT_COLUMN)
+EndProcedure
+Procedure.i avsMeasureRequest(op.i, request.i, bytes.i)
+  Define *measure.NeonServiceMeasureRequest, *caret.NeonServiceFontCaretRequest, index.i, rc.i
+  If avsFrame=2 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+  If op = #NEON_SERVICE_WIDTH Or op = #NEON_SERVICE_HEIGHT
+    If avsRecord(request, bytes, 16) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    *measure = request
+    If avsFontIndex(*measure\font) < 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    ProcedureReturn avsMeasure(*measure\font, *measure\text, Bool(op = #NEON_SERVICE_HEIGHT))
+  EndIf
+  If avsRecord(request,bytes,SizeOf(NeonServiceFontCaretRequest))=0 Or NeonByteSpan(request,bytes)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If avsMay(request,request+bytes-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  *caret=request : index=avsFontIndex(*caret\font)
+  If index<0 : ProcedureReturn #NEON_SERVICE_ERR_STALE : EndIf
+  If *caret\textBytes<1 Or *caret\textBytes>4096 Or NeonByteSpan(*caret\text,*caret\textBytes)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If avsMay(*caret\text,*caret\text+*caret\textBytes-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If index=0
+    rc=NeonVkServiceCaret(op,0,*caret,bytes)
+  Else
+    rc=NeonVkServiceCaret(op,@avsFont[index-1],*caret,bytes)
+  EndIf
+  If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
+  avsError=rc : ProcedureReturn rc
+EndProcedure
+
 ; For whoever is about to read the picture on the display: the newest frame a program has ended is on it.
 Procedure VulkanNeonServiceSettle()
   If avsPending <> 0 And avsReady <> 0 : avsShowPending() : EndIf
@@ -385,13 +520,12 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
   Define *snap.NeonServiceFontSnapRequest
   Define *controls.NeonServiceFontControlsRequest
   Define *derive.NeonServiceFontDeriveRequest
-  Define *caret.NeonServiceFontCaretRequest
   Define endStart.i,endAfterGpu.i,profileIndex.i,parentFrame.i
   Define *particleLimits.NeonServiceParticleLimits,*particlePrepare.NeonServiceParticlePrepareRequest,needed.i
   If op = #NEON_SERVICE_QUERY
     If context <> 0 Or avsRecord(request, bytes, SizeOf(NeonServiceApi)) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     *api = request
-    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_TARGET_FLIP_MINOR
+    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_DRAWING_MINOR
     *api\bytes = SizeOf(NeonServiceApi) : *api\flags = AvsSurfaceFlags()
     *api\maxFonts = 32 : *api\dispatch = @GraphicsServiceCall
     ProcedureReturn 0
@@ -434,11 +568,24 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     ProcedureReturn avsError
   EndIf
   If avsReady = 0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
-  ; Measuring text is work of the processor alone. Everything else needs the frame that is on its way finished.
+  ; Measuring text is work of the processor alone. Everything else needs the frame that is on its way finished, or on
+  ; the drawing core as far as avsMakeWay says.
+  If avsMeasures(op) <> 0 : ProcedureReturn avsMeasureRequest(op, request, bytes) : EndIf
   If avsPending <> 0
-    If op <> #NEON_SERVICE_WIDTH And op <> #NEON_SERVICE_HEIGHT And (op < #NEON_SERVICE_FONT_CARET_POINT Or op > #NEON_SERVICE_FONT_TEXT_COLUMN)
-      rc = avsShowPending() : If rc <> 0 : ProcedureReturn rc : EndIf
+    rc = 0
+    CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
+    If avsOverlap <> 0
+      If op = #NEON_SERVICE_PREPARE
+        If avsWarm(request, bytes) <> 0 : avsError = 0 : ProcedureReturn 0 : EndIf
+      EndIf
+      rc = avsMakeWay(op)
+    Else
+      rc = avsShowPending()
     EndIf
+    CompilerElse
+    rc = avsShowPending()
+    CompilerEndIf
+    If rc <> 0 : ProcedureReturn rc : EndIf
   EndIf
   If op = #NEON_SERVICE_LATER_SET Or op = #NEON_SERVICE_SHOW
     If (AvsSurfaceFlags() & #NEON_SERVICE_LATER) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ABI : EndIf
@@ -447,7 +594,7 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
       If avsRecord(request, bytes, 0) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       ProcedureReturn 0
     EndIf
-    If avsRecord(request, bytes, 8) = 0 Or InPayload(request, request + 7) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    If avsRecord(request, bytes, 8) = 0 Or avsMay(request, request + 7) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     If PeekI(request) <> 0 And PeekI(request) <> 1 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     avsLater = PeekI(request)
     avsError = 0 : ProcedureReturn 0
@@ -462,22 +609,6 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     If op=#NEON_SERVICE_TARGET_BIND Or op=#NEON_SERVICE_TARGET_UNBIND : avsParticleReady=0 : EndIf
     If rc<0 And NeonVkTargetsFailed()<>0 : avsReady=0 : EndIf
     If op=#NEON_SERVICE_TARGET_CREATE And rc>0 : avsError=0 : ProcedureReturn rc : EndIf
-    If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
-    avsError=rc : ProcedureReturn rc
-  EndIf
-  If op>=#NEON_SERVICE_FONT_CARET_POINT And op<=#NEON_SERVICE_FONT_TEXT_COLUMN
-    If avsFrame=2 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
-    If avsRecord(request,bytes,SizeOf(NeonServiceFontCaretRequest))=0 Or NeonByteSpan(request,bytes)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-    If InPayload(request,request+bytes-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-    *caret=request : index=avsFontIndex(*caret\font)
-    If index<0 : ProcedureReturn #NEON_SERVICE_ERR_STALE : EndIf
-    If *caret\textBytes<1 Or *caret\textBytes>4096 Or NeonByteSpan(*caret\text,*caret\textBytes)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-    If InPayload(*caret\text,*caret\text+*caret\textBytes-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-    If index=0
-      rc=NeonVkServiceCaret(op,0,*caret,bytes)
-    Else
-      rc=NeonVkServiceCaret(op,@avsFont[index-1],*caret,bytes)
-    EndIf
     If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
     avsError=rc : ProcedureReturn rc
   EndIf
@@ -551,7 +682,7 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     If *particlePrepare\sourceBytes<needed : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     If needed>0
       If *particlePrepare\data<1 Or (*particlePrepare\data & 3)<>0 Or *particlePrepare\data+needed-1<*particlePrepare\data : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-      If InPayload(*particlePrepare\data,*particlePrepare\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If avsMay(*particlePrepare\data,*particlePrepare\data+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     EndIf
     avsParticleCameraX=NeonVkPortCameraX() : avsParticleCameraY=NeonVkPortCameraY() : avsParticleCameraZoom=NeonVkPortCameraZoom()
     rc=NeonVkChromeParticlesPrepareFloat32(*particlePrepare\data,*particlePrepare\count,avsParticleCameraX,avsParticleCameraY,avsParticleCameraZoom)
@@ -578,13 +709,12 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
     avsError=rc : ProcedureReturn rc
   EndIf
-  If op = #NEON_SERVICE_WIDTH Or op = #NEON_SERVICE_HEIGHT Or op = #NEON_SERVICE_PREPARE
+  If op = #NEON_SERVICE_PREPARE
     If avsFrame = 2 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     If avsRecord(request, bytes, 16) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     *measure = request
     index = avsFontIndex(*measure\font)
     If index < 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
-    If op <> #NEON_SERVICE_PREPARE : ProcedureReturn avsMeasure(*measure\font, *measure\text, Bool(op = #NEON_SERVICE_HEIGHT)) : EndIf
     If avsFrame <> 0 Or *measure\text = 0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     If index = 0
       ; Raster cache keys use the face's pixel size, not its line-box spacing.
@@ -608,7 +738,21 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
       If avsFrame <> 0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
       If avsRecord(request, bytes, 16) = 0 Or avsFloats(request, 4) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       If NeonVkTargetsBound()<>0 : rc=NeonVkTargetsFrameBegin(request)
-      Else : rc=NeonVkChromeBegin(request) : EndIf
+      Else
+        CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
+        If avsPending <> 0 And avsAsked = 0      ; the chip draws the frame before: avsMakeWay has let this one begin
+          rc = NeonVkChromeBeginOver(request)
+          If rc <> 0                             ; no memory for a second one: one after the other, then
+            rc = avsChipFree() : If rc <> 0 : ProcedureReturn rc : EndIf
+            rc = NeonVkChromeBegin(request)
+          EndIf
+        Else
+          rc = NeonVkChromeBegin(request)
+        EndIf
+        CompilerElse
+        rc=NeonVkChromeBegin(request)
+        CompilerEndIf
+      EndIf
       If rc = 0 : avsFrame = 1 : EndIf
     Case #NEON_SERVICE_END
       If avsFrame <> 1 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
@@ -629,6 +773,10 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
       If rc = 0 And NeonVkChromeFramePending() <> 0           ; the chip draws it
         If avsLater <> 0                                      ; and the program goes on: shown by avsShowPending
           avsPending = 1 : avsPendingTicks = Ticks() - endStart : avsLaterFrames = avsLaterFrames + 1
+          avsAsked = 0 : avsPendingAt = endStart + avsPendingTicks
+          CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
+          AvsSurfaceHanded()
+          CompilerEndIf
           avsFrame = 0 : avsError = 0
           ProcedureReturn 0
         EndIf
@@ -688,6 +836,10 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
   ProcedureReturn rc
 EndProcedure
 
+Procedure avsNoteRefused(op.i, rc.i)
+  If avsRefused = 0 : avsRefusedOp = op : avsRefusedRc = rc : avsRefusedFrame = avsEndFrames + 1 : EndIf
+  avsRefused = avsRefused + 1
+EndProcedure
 ; Every request of a program comes through here. One that is refused is counted, and the first since the
 ; program opened the screen is kept for vkstat (AnvilVkResidentEndReport). The UI kit's gallery stopped after
 ; 83 minutes with -21201 and nothing said that it was a run of shapes, on which frame (2026-12-26).
@@ -695,10 +847,7 @@ Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
   Define rc.i
   If op = #NEON_SERVICE_OPEN : avsRefused = 0 : avsRefusedOp = 0 : avsRefusedRc = 0 : avsRefusedFrame = 0 : EndIf
   rc = avsDispatch(op, context, request, bytes)
-  If rc < 0 And op <> #NEON_SERVICE_QUERY And op <> #NEON_SERVICE_ERROR
-    If avsRefused = 0 : avsRefusedOp = op : avsRefusedRc = rc : avsRefusedFrame = avsEndFrames + 1 : EndIf
-    avsRefused = avsRefused + 1
-  EndIf
+  If rc < 0 And op <> #NEON_SERVICE_QUERY And op <> #NEON_SERVICE_ERROR : avsNoteRefused(op, rc) : EndIf
   ProcedureReturn rc
 EndProcedure
 

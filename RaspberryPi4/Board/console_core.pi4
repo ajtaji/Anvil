@@ -17,7 +17,9 @@
 ;                  sockets, the program's too; the HTTP server; the network console,
 ;                  its line and the parser; the message log; the wall clock; the
 ;                  settings table; the random numbers and SHA-256
-;    CORE 0 OWNS   the screen, the graphics driver, the fonts and the DMA engine;
+;    CORE 0 OWNS   the screen, the graphics driver, the fonts and the DMA engine, but
+;                  while a program draws those four are the drawing core's, core 2, and
+;                  core 0 asks it (draw_core.pi4);
 ;                  touch, mouse and keyboard; USB, the boot medium and the files;
 ;                  the serial port and the screen mirror; the firmware's mailbox;
 ;                  GPIO, I2C, SPI, UART; the watchdog; the other cores
@@ -897,13 +899,23 @@ Procedure monSetVectors(base.i)
   EndASM
 EndProcedure
 
+; The monitor's vectors for a core that carries a service, and what it had before.
+Procedure.i MonCoreVectors()
+  Define was.i
+  was = monVectors()
+  If gExceptionReady <> 0 : monSetVectors(ExceptionVbar()) : EndIf
+  ProcedureReturn was
+EndProcedure
+Procedure MonCoreVectorsBack(was.i)
+  If gExceptionReady <> 0 : monSetVectors(was) : EndIf
+EndProcedure
+
 ; THE SERVICE ON CORE 3 (core_service.pi4). With the monitor's exception vectors, so that a
 ; fault here is written down (exception_support.pi4) and the program goes on without a
 ; network, instead of a core that is silently gone.
 Procedure.i MonConsoleCore(*unused)
   Define vectors.i, events.i
-  vectors = monVectors()
-  If gExceptionReady <> 0 : monSetVectors(ExceptionVbar()) : EndIf
+  vectors = MonCoreVectors()
   events = AnvilSchedulerReadControl()
   If HwPromptIdleReady() <> 0 : AnvilSchedulerWriteControl(gMonEvents) : EndIf
   monAside()
@@ -915,7 +927,7 @@ Procedure.i MonConsoleCore(*unused)
   monText()
   monBack()
   AnvilSchedulerWriteControl(events)
-  If gExceptionReady <> 0 : monSetVectors(vectors) : EndIf
+  MonCoreVectorsBack(vectors)
   ; Who owns what is not this core's to change: core 0 may have given up waiting and must not
   ; find the network its own while this one is still on its way out. The worker's store-release
   ; behind this procedure's return is what core 0 waits for, and then it says so (MonConsoleJoined).
@@ -963,7 +975,10 @@ EndProcedure
 ; On core 0 (abi.pbi, SvcHome): the network comes back for as long as this program runs.
 Procedure.i monHome(*why)
   gMonHome = 1
+  ; The drawing core comes home with it: core 3 is free then, and a service on core 2 alone would leave a gap for the
+  ; parallel runs. It goes on on core 3 at once, where it had stopped.
   If CoreServiceQuiesce(#CORE_SVC_QUIESCE_S) = 0 : ProcedureReturn 0 : EndIf
+  MonDrawAgain()
   UartMessageBegin()
   Print("The console beside the running program has closed: ") : UartWriteStr(*why)
   PrintN(" needs the network on the program's core.")
@@ -977,7 +992,18 @@ Procedure MonConsoleForget()
   If uart_consoleCore = 0 : monKnockForget() : EndIf
 EndProcedure
 
-; On core 0, from CachePayload, with the caches just on.
+; The core that draws, when there is a program's screen to draw on and no such core yet.
+Procedure MonDrawAgain()
+  CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
+  DrawCoreStart()
+  CompilerEndIf
+EndProcedure
+
+; On core 0, from CachePayload, with the caches just on. The console's core first: services take core 3 before core 2.
+Procedure MonCoresStart()
+  MonConsoleStart()
+  MonDrawAgain()
+EndProcedure
 Procedure MonConsoleStart()
   Define i.i
   If gMonHome <> 0 Or gSvcOwner <> 0 Or MonConsoleOpen() = 0 : ProcedureReturn : EndIf
@@ -996,6 +1022,7 @@ Procedure MonConsoleStart()
   gMonEnd = 0 : uart_consoleDead = 0
   uart_consoleCore = #MON_CONSOLE_CORE
   gSvcOwner = 1
+  CoreServiceDoes(#MON_CONSOLE_CORE, "has the monitor's network while a program runs")
   If CoreServiceOnStop(#MON_CONSOLE_CORE, @MonConsoleEnd) <> 0
     If CoreServiceStart(#MON_CONSOLE_CORE, @MonConsoleEnter, 0) <> 0 : ProcedureReturn : EndIf
   EndIf
@@ -1059,6 +1086,9 @@ Procedure monSayCounts()
   PrintN(".")
   Print("  The deepest its stack has been since the board started: ") : PrintDec(gMonStackUsed)
   Print(" of ") : PrintDec(CoreServiceStackSize()) : PrintN(" bytes.")
+  CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
+  DrawReport()
+  CompilerEndIf
 EndProcedure
 
 Procedure CmdConsole()
@@ -1150,7 +1180,7 @@ Procedure MonConsoleInstall()
   SvcEnterBind(@MonConsoleForget)
   StorageOwnerBind(@UartOnConsoleCore)
   gsrDoor = @monDoor
-  gCachePayloadUp = @MonConsoleStart
+  gCachePayloadUp = @MonCoresStart
   NetConsoleSetWaitHook(@MonConsoleWait)
   CompilerEndIf
 EndProcedure

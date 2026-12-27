@@ -1384,7 +1384,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_stats_report.pbi"
 ; Context and font IDs are epochs, never caller-provided kernel pointers.
 ; Hardware surface hooks for the shared resident Neon service.
 Procedure.i AvsSurfaceFlags()
-  ProcedureReturn #NEON_SERVICE_LATER | #NEON_SERVICE_VULKAN | #NEON_SERVICE_FONT_REFS | #NEON_SERVICE_SPRITES | #NEON_SERVICE_FONT_BYTES | #NEON_SERVICE_PARTICLES | #NEON_SERVICE_MAPPING | #NEON_SERVICE_FONT_SPACING | #NEON_SERVICE_FONT_SNAP | #NEON_SERVICE_FONT_CONTROLS | #NEON_SERVICE_FONT_DERIVE | #NEON_SERVICE_TARGETS | #NEON_SERVICE_TARGET_FLIP | #NEON_SERVICE_TARGET_CONTINUATION | #NEON_SERVICE_TARGET_LOAD | #NEON_SERVICE_TARGET_RETRO | #NEON_SERVICE_FONT_CARETS | #NEON_SERVICE_ROLE_CARETS | #NEON_SERVICE_SHAPES
+  ProcedureReturn #NEON_SERVICE_DRAWING | #NEON_SERVICE_LATER | #NEON_SERVICE_VULKAN | #NEON_SERVICE_FONT_REFS | #NEON_SERVICE_SPRITES | #NEON_SERVICE_FONT_BYTES | #NEON_SERVICE_PARTICLES | #NEON_SERVICE_MAPPING | #NEON_SERVICE_FONT_SPACING | #NEON_SERVICE_FONT_SNAP | #NEON_SERVICE_FONT_CONTROLS | #NEON_SERVICE_FONT_DERIVE | #NEON_SERVICE_TARGETS | #NEON_SERVICE_TARGET_FLIP | #NEON_SERVICE_TARGET_CONTINUATION | #NEON_SERVICE_TARGET_LOAD | #NEON_SERVICE_TARGET_RETRO | #NEON_SERVICE_FONT_CARETS | #NEON_SERVICE_ROLE_CARETS | #NEON_SERVICE_SHAPES
 EndProcedure
 Procedure.i AvsSurfacePresentError() : ProcedureReturn #AVC_ERR_PRESENT : EndProcedure
 ; Preserve this board's existing checked target/Stop retirement sequence.
@@ -1410,6 +1410,59 @@ Procedure.i avcShowDrawn()
   EndIf
   avcCopyPublishTicks = Ticks() - t0
   avcShownN = avcShownN + 1
+  ProcedureReturn 1
+EndProcedure
+
+; The same in two halves, for the drawing core: it asks for the frame to be shown and records the next one until the
+; panel has it. The trade is made when it asks: what the panel leaves is where the next frame will be drawn, so
+; nothing is submitted before AvsSurfaceShowDone has said 1. Where frames are copied to the display the first half does
+; it all. 0 asked, or done; otherwise what went wrong.
+Global avcShowOpen.i, avcShowAskedAt.i
+; A frame has been handed to the chip: its numbers for vkstat, before the next frame counts its own.
+Procedure AvsSurfaceHanded()
+  avcAppDraws = nvcDrawCount : avcAppFlat = nvcFlatDraws : avcAppTex = nvcTexDraws : avcAppGlyphs = nvcGlyphs
+EndProcedure
+Procedure.i AvsSurfaceShowAsk()
+  Define drawn.i
+  avcShowOpen = 0
+  If avcShown = 0 : ProcedureReturn AvsSurfacePresent() : EndIf
+  avcCopyDmaTicks = 0 : avcCopyCleanTicks = 0 : avcCopyPublishTicks = 0
+  avsCopyDmaTicks = 0 : avsCopyCleanTicks = 0 : avsCopyPublishTicks = 0
+  If NeonVkChromePresentValidate() <> 1 Or avcImage = 0 Or avcShownImage = 0 Or gScrSrc <> #SCR_SRC_DSI : ProcedureReturn #AVC_ERR_PRESENT : EndIf
+  If AnvilVkImageExchangeMemory(avcDevice, avcImage, avcShownImage) <> #VK_SUCCESS : ProcedureReturn #AVC_ERR_PRESENT : EndIf
+  avcImageBase = AnvilVkImageAddress(avcImage)
+  drawn = AnvilVkImageAddress(avcShownImage)
+  avcShowAskedAt = Ticks()
+  If ScrFrameShowAsk(drawn, avcImageBytes) = 0
+    ; Nothing was asked of the HVS: the trade is taken back.
+    If AnvilVkImageExchangeMemory(avcDevice, avcImage, avcShownImage) = #VK_SUCCESS
+      avcImageBase = AnvilVkImageAddress(avcImage)
+    EndIf
+    ProcedureReturn #AVC_ERR_PRESENT
+  EndIf
+  avcShowOpen = 1
+  If NeonVkChromePresentConsume() <> 1 : ProcedureReturn #AVC_ERR_PRESENT : EndIf
+  ProcedureReturn 0
+EndProcedure
+; One refresh of the panel in ticks of the counter, 0 when it is not known. Both run from the board's one crystal.
+Procedure.i AvsSurfaceRefresh()
+  If gScrSrc <> #SCR_SRC_DSI Or DsiPixelHz() < 1 : ProcedureReturn 0 : EndIf
+  ProcedureReturn DsiHtotal() * #DSI_PANEL_VTOTAL * TickHz() / DsiPixelHz()
+EndProcedure
+; One look: 1 the panel has the frame, 0 not yet, less than 0 it will not have it.
+Procedure.i AvsSurfaceShowDone()
+  Define r.i
+  If avcShowOpen = 0 : ProcedureReturn 1 : EndIf
+  r = ScrFrameShowDone()
+  If r = 0
+    If Ticks() - avcShowAskedAt <= TickHz() / 2 : ProcedureReturn 0 : EndIf
+    gScrFrameTimeoutN = gScrFrameTimeoutN + 1            ; the request stays open, as it does in ScrFrameWait
+    r = -1
+  EndIf
+  avcShowOpen = 0
+  avcCopyPublishTicks = Ticks() - avcShowAskedAt : avsCopyPublishTicks = avcCopyPublishTicks
+  If r < 0 : ProcedureReturn #AVC_ERR_PRESENT : EndIf
+  avcShownN = avcShownN + 1 : avcWsiPresentN = avcWsiPresentN + 1
   ProcedureReturn 1
 EndProcedure
 
@@ -1458,9 +1511,12 @@ Procedure.i AvsSurfacePresent()
   ProcedureReturn rc
 EndProcedure
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_resident_service.pbi"
-; Registration acquires no hardware.
-GraphicsServiceBind(@VulkanNeonServiceDispatch,@VulkanNeonServiceReset)
-*gScrCaptureSettle = @VulkanNeonServiceSettle              ; a capture has the newest frame a program ended
+; The service on a core of its own while a program draws. It is what is registered: every request of a program goes
+; through it, also when no such core runs. Registration acquires no hardware.
+XIncludeFile "RaspberryPi4/Board/draw_core.pi4"
+GraphicsServiceBind(@DrawDispatch,@DrawReset)
+*gScrCaptureSettle = @DrawSettle                           ; a capture has the newest frame a program ended
+*gScrStill = @DrawStill
 
 
 Procedure CmdVkStat()
@@ -1501,6 +1557,7 @@ Procedure CmdVkStat()
     PrintNl()
   EndIf
   Print("  text layouts reused ") : PrintDec(nvcTTLCHits) : Print(", shaped afresh ") : PrintDec(nvcTTLCMisses) : PrintNl()
+  DrawReport()
   Print("  texts drawn from their kept corners ") : PrintDec(nvcTKHits) : Print(", worked out ") : PrintDec(nvcTKMisses) : Print("; all dropped ") : PrintDec(nvcTKDrops) : Print(" times, ") : PrintDec(nvcTKTop / 1024) : Print(" KB kept now") : PrintNl()
   Print("  faces since the start: parsed ") : PrintDec(AnvilTrueTypeSlotsParsed()) : Print(" times, put back from what was kept ") : PrintDec(AnvilTrueTypeSlotsPutBack()) : PrintNl()
   busy = avcStatBanner[0] + avcStatBanner[1] + avcStatBanner[2] + avcStatFull[0] + avcStatFull[1] + avcStatFull[2]

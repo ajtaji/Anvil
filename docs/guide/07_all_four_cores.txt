@@ -46,9 +46,9 @@ SvcStopAsked()                                       slot 188 (chapter 5)
 @ENDFRAG
 
 `SvcParallelCores()` tells you how many partitions this monitor will run
-at once. It returns 4 or 1, and **it is never an error**. It returns 3 while
-the monitor's console lives on core 3 beside your program (chapter 4); turn
-that off, `console while-running off`, for a program that needs all four. One is a real
+at once. It is a number from 1 to 4, and **it is never an error**. It is
+smaller while the monitor uses cores itself beside your program (the next
+section). One is a real
 answer, not a failure: it means "this Anvil will run your work on the
 core you are already on". A monitor older than ABI 1.3 gives you the
 same answer by not having the slot at all. So your payload has exactly
@@ -71,6 +71,38 @@ slice it owns, put that in the block - which is what every real user of
 this service does. A four-field block of
 `{ shared args pointer, first, last, status }` at a stride of 32 bytes
 is the shape the desk gate and the first real user both settled on.
+
+@SECTION The cores Anvil uses beside your program
+
+On the Raspberry Pi 4 a program that has the monitor's caches (slot 187,
+chapter 5) shares the board with two services of the monitor, each on a core
+of its own:
+
+@FRAG
+core 0     your program, and partition 0 of a parallel run
+core 1     partition 1
+core 2     draws your program's frames, from the moment it opens the graphics
+           service until it closes it
+core 3     the network and the console (chapter 4)
+@ENDFRAG
+
+So `SvcParallelCores()` is 4 without either of them, 3 beside the console and 2
+while a program has its frames drawn as well. A run of more partitions than
+that is refused as busy and nothing is run. The number changes when your
+program opens or closes its screen, so ask before every run and not once.
+
+`console while-running off` leaves core 3 out. The drawing then takes core 3
+and two cores more are yours: 3 with a screen and 4 without.
+
+There is no lock in this and nothing you have to call. Each part of the monitor
+belongs to one core; when another one needs something of it, it asks, through a
+queue. Your program's requests to the graphics service are such a queue:
+chapter 26 has what that means for a program that draws.
+
+If one of these two cores stops, at a processor exception or by hanging, your
+program goes on and its requests to that core are refused. When it returns, the
+board starts again, because what that core owned cannot be proved safe, and
+`last stop` has what happened.
 
 @SECTION Ask for the count at the right moment
 
@@ -231,7 +263,8 @@ SVC_EPERM    (-106)  a parallel run may only be started from the core
                      the payload was entered on, at EL3, with interrupts
                      masked
 SVC_EBUSY    (-103)  the secondary cores could not be started because
-                     something else already holds them
+                     something else already holds them, or fewer cores
+                     are free than partitions were asked for
 SVC_ESTATE   (-108)  a secondary core has an unfinished job outstanding
                      or was permanently parked, and neither is
                      recoverable without a reset

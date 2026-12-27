@@ -131,6 +131,13 @@ Procedure.i NeonVkPortFontWarm(*font.NeonVkPortFontRef, *s)
   ProcedureReturn #NEON_OK
 EndProcedure
 
+; 1 when Warm would have nothing to do, asked without doing anything (NeonVkChromeTextIsWarm).
+Procedure.i NeonVkPortFontIsWarm(*font.NeonVkPortFontRef, *s)
+  If nvcInFrame <> 0 Or *s = 0 : ProcedureReturn 0 : EndIf
+  If nvpFontActivate(*font) <> #NEON_OK : ProcedureReturn 0 : EndIf
+  ProcedureReturn NeonVkChromeTextIsWarm(*font\pixelHeight, *s, *font\controlMode)
+EndProcedure
+
 ; Width and line height are the active Anvil TrueType layout metrics. They
 ; explicit fixed advance is Q16 source pixels, not desktop point/DPI sizing.
 Procedure.f NeonVkPortFontTextWidth(*font.NeonVkPortFontRef, *s, scaled.i)

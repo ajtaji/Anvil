@@ -87,6 +87,12 @@ numbers that belong to its kind (20 to 23; for an arc how thick it is,
 where it starts and how far it goes), the clip (24 to 27), half its size
 (28 and 29), the clip's radius and the kind.
 
+Where Anvil draws on a core of its own (see Speed), your program is up to two
+frames further when a request is refused, and the answer comes with one of the
+next frames. The number, the place in `vkstat` and what you do are the same.
+`NeonApp_ErrorText()` then names what the kit was doing when it was told, which
+need not be what was refused; `vkstat` has that.
+
 Those two lines are from the gallery up to build 603. Its waiting ring
 breathes by `Sin(seconds * 2.6)`, and `Sin` gave a number that is none for
 an angle beyond 12,867 radians. After 83 minutes the ring had no length
@@ -180,6 +186,12 @@ mirror added to it was. A mirror with neither flip costs nothing. There may
 be twelve in a frame. `NeonApp_MirrorMicros` is what the last frame's
 mirrors took, the wait for the frame before included.
 
+Those are the numbers of builds 605 to 607. Where Anvil draws on a core of its
+own (see Speed), that core draws the mirrors too. It begins as soon as the
+graphics chip has done the frame before, not when that is on the display, and
+your program does not wait for it: `NeonApp_MirrorMicros` is then what handing
+the mirrors over took.
+
 It needs monitor build 605. On an older monitor nothing is mirrored and
 `NeonApp_ErrorText()` says that this Anvil's graphics service has no mirror.
 
@@ -205,13 +217,41 @@ find out how a widget is called. The three dots at the top right have Quit.
 
 @SECTION Speed
 
-On the Raspberry Pi 4's panel, 1280 x 800, seven of the gallery's eight pages
-are drawn sixty times a second and the one with the most on it thirty times.
+On the Raspberry Pi 4 your frames are drawn on a core of their own, core 2.
+Your calls run on core 0. `NeonApp_FrameEnd` hands the frame over, a copy of
+its shapes and texts, and core 2 does the rest: it places the letters, cuts the
+shapes, writes the graphics chip's lists and waits for the chip and for the
+display. It records the next frame while the chip draws the one before. You
+change nothing in your program for it, and there is nothing to turn on:
+
+- `NeonApp_FrameEnd` waits while two frames you have ended are not on the
+  display. So your frames start as the display takes them, evenly, and a page
+  has a whole refresh for your calls and another for the drawing.
+- `NeonApp_FrameBegin()` answers with the time from one frame to the next as the
+  display shows them, whole refreshes of the panel, and not with how long your
+  loop happened to take. Move your picture by that. When you waited somewhere
+  yourself, it is the clock's time. `vkstat` shows how even your loop is, from
+  the thirty-first frame on.
+- A frame you have ended comes onto the display by itself. `NeonApp_Show()`
+  waits until it is there.
+- `NeonApp_Drawing(@info)` fills in a `NeonServiceDrawingInfo`: `info\core` is
+  the core that draws, 0 for your own; how many frames were handed over, how
+  many were not on the display yet at the most, how long your program waited in
+  `NeonApp_FrameEnd` and how long that core worked, for the last frame and for
+  all, and how deep its stack has been. Do not ask in every frame.
+- For a calculation on several cores there are two left while your screen is
+  open (chapter 7).
+
+Your own core draws, as described in the rest of this section, on the other
+boards, on an older monitor, and when no core is free for it.
+
+Before that, up to build 607, seven of the gallery's eight pages
+were drawn sixty times a second on the 1280 x 800 panel and the one with the most on it thirty times.
 That one is "Pro+Glass", and its glass is not the reason: the glass card is
-four shapes, and the page takes the same time with it left out. The page has
+four shapes, and the page took the same time with it left out. The page has
 256 shapes and 58 texts, and one frame of it is 16.9 milliseconds of the
 processor's work (your calls 6.9, the shapes 4.1, the texts 2.5, ending the
-frame 3.4). A refresh is 16.65, so every frame waits for a second one.
+frame 3.4). A refresh is 16.65, so every frame waited for a second one.
 
 You get the speed without asking for it:
 
@@ -227,7 +267,7 @@ You get the speed without asking for it:
 - A text that is drawn again as it was is a copy of what it came to the
   first time. So is a font that is selected again.
 
-One thing follows from the second point. A program that ends a frame and then
+One thing follows from the second point where your own core draws. A program that ends a frame and then
 draws no other, because it waits for a key or a touch, calls `NeonApp_Show()`
 after `NeonApp_FrameEnd()`, or its last frame is not on the display. A
 program that draws frame after frame never needs it.
@@ -236,7 +276,9 @@ Set `NeonApp_Timing = #True` and the kit times each frame in microseconds:
 `NeonApp_BuildMicros` for your calls, `NeonApp_PrepareMicros` for letters
 that are new, `NeonApp_BeginMicros` for the wait for the frame before and
 for the display, `NeonApp_ShapeMicros`, `NeonApp_TextMicros` and
-`NeonApp_EndMicros`. `NeonApp_ShapeCount`, `NeonApp_Runs`, `NeonApp_TextCount`
+`NeonApp_EndMicros`. Where a core of its own draws, the shapes' and the
+texts' are what handing them over took, and `NeonApp_EndMicros` is the wait for
+the display. `NeonApp_ShapeCount`, `NeonApp_Runs`, `NeonApp_TextCount`
 and `NeonApp_TextRuns` say how much there was to draw and in how many runs.
 `NeonApp_NetMicros` (the network's turn) and `NeonApp_MirrorMicros` are taken
 always.

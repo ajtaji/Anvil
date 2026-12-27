@@ -226,6 +226,7 @@ Procedure.i HwConFrameEnd()
     ProcedureReturn 1
   EndIf
   h = hwConDmgY1 - hwConDmgY0 + 1
+  ScrStill()                           ; the DMA engine may be the drawing core's just now
   DisplayFlushRect(0, hwConDmgY0, DisplayWidth(), h)
   ScrPresent(hwConDmgY0, hwConDmgY1)
   ProcedureReturn 1

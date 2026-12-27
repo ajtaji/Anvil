@@ -1440,6 +1440,14 @@
 ;                                        retires targets first, calls Stop,
 ;                                        then releases font bytes. Failure
 ;                                        preserves context/resource tokens.
+;    A board that defines #AVS_OVERLAP runs the service on a core of its own
+;    (RaspberryPi4/Board/draw_core.pi4) and supplies the presentation in halves:
+;                 AvsSurfaceHanded()     a frame has been given to the chip.
+;                 AvsSurfaceShowAsk()    0 when the display was asked for the
+;                                        finished frame, without waiting.
+;                 AvsSurfaceShowDone()   1 it has it, 0 not yet, negative on
+;                                        failure. Nothing is submitted before 1.
+;                 drawMeasureServe()     looked at in every wait.
 ;
 ;    HwCon*    (#CAP_CONSOLE)  A PIXEL SURFACE ANVIL CAN HAND TO A
 ;              PAYLOAD. Not the monitor's own console - that is a terminal

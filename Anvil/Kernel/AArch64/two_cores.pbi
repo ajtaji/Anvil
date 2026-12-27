@@ -10,6 +10,7 @@
 ;    the serial port, the screen mirror     core 0, the program's
 ;    the network tap, the message log       the console's core
 ;    the message bracket's depth            each core its own
+;    the core that draws                    prints nothing (uart_drawCore, below)
 ;
 ;  So a byte the console's core prints goes to the tap and nowhere else, and it
 ;  takes none from the port. A byte core 0 prints goes to the port and the mirror
@@ -81,6 +82,17 @@ Procedure.i UartTapElsewhere()
     ProcedureReturn 0
   EndIf
   ProcedureReturn Bool(AnvilCore() <> uart_consoleCore)
+EndProcedure
+
+; THE CORE THAT DRAWS for a program (RaspberryPi4/Board/draw_core.pi4) has no way to print: the port and the ring
+; below are core 0's, and each has one writer. What it prints all the same goes nowhere and is counted, so that a
+; line somebody adds to the driver is missed and not written into the middle of another core's.
+Global uart_drawCore.i, uart_drawLost.i
+Procedure.i UartOnDrawCore()
+  If uart_drawCore = 0
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn Bool(AnvilCore() = uart_drawCore)
 EndProcedure
 
 #UART_CROSS_ENTRIES = 4096

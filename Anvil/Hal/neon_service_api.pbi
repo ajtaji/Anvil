@@ -304,6 +304,13 @@ EndStructure
 ; A program that asks for this must go on making requests: a frame it ends and then leaves alone is not
 ; shown until it closes the service or the monitor takes a picture of the display. Without the request,
 ; End shows the frame before it answers, as it always has.
+; WHERE ANVIL DRAWS ON A CORE OF ITS OWN (#NEON_SERVICE_DRAWING_INFO says whether it does), a program that has asked for
+; this hands its frames over and goes on. A request of a frame, #NEON_SERVICE_PREPARE and the binding of a target then
+; answer 0 before they have been carried out; everything a request points at has been copied by then. What cannot be
+; carried out is told by a later request, #NEON_SERVICE_END at the latest two frames on: that request answers with the
+; reason and is itself not carried out, and nothing the program asked for in between is. What follows is the same as
+; after any refusal: Abort, or Close. #NEON_SERVICE_END waits while two frames it has ended are not on the display yet.
+; Without this request every request is carried out before it answers, on whichever core.
 #NEON_SERVICE_LATER = 131072
 #NEON_SERVICE_LATER_MINOR = 16
 #NEON_SERVICE_LATER_SET = 53
@@ -320,6 +327,25 @@ Structure NeonServiceTargetFlipRequest Align #PB_Structure_AlignC
   x.i : y.i : w.i : h.i
   flipX.i : flipY.i
 EndStructure
+; WHAT DRAWING ON A CORE OF ITS OWN CAME TO (minor 18), since the program opened the service. It may be asked at any
+; time, inside a frame too. core is 0 while the program's core draws, and then nothing is counted. outstanding is how
+; many ended frames are not on the display yet, most the most there have been; the waits are the program's core's, in
+; #NEON_SERVICE_END, and the work is the drawing core's without its waits for the graphics chip and the display.
+#NEON_SERVICE_DRAWING = 524288
+#NEON_SERVICE_DRAWING_MINOR = 18
+#NEON_SERVICE_DRAWING_INFO = 56
+Structure NeonServiceDrawingInfo Align #PB_Structure_AlignC
+  core.i : frames.i : outstanding.i : most.i
+  waitMicros.i : waitMicrosAll.i       ; for the last frame, for all
+  workMicros.i : workMicrosAll.i
+  stackUsed.i : stackBytes.i           ; the deepest the drawing core's stack has been, and what there is. Looking
+                                       ; for it takes a good part of a millisecond: ask now and then, not in every frame
+EndStructure
+; HOW MUCH LATER THE NEXT FRAME WILL BE SEEN THAN THE ONE BEFORE IT, in microseconds: what a program moves its picture
+; on by. It is the time between the last two returns of #NEON_SERVICE_END, and when End waited for the display that is
+; whole refreshes of the panel, whatever the program's own clock says of the moment it was let go. 0: not known (another
+; core does not draw, the panel's refresh is not known, or there have been no two frames yet), so go by a clock. No record.
+#NEON_SERVICE_FRAME_STEP = 57
 #NEON_SERVICE_SHAPE_BYTES = 128
 #NEON_SERVICE_MAX_SHAPES = 4096
 Structure NeonServiceShapesRequest Align #PB_Structure_AlignC

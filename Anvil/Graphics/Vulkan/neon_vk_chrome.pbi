@@ -217,10 +217,25 @@ Global nvcFrameNumber.i
 Procedure nvcNoShapes()
 EndProcedure
 Global nvcShapesGone.i = @nvcNoShapes
+Procedure.i nvcNoShapesToMake()
+  ProcedureReturn 0
+EndProcedure
+Global nvcShapesSwap.i = @nvcNoShapes  ; and what changes their buffer when the frames change places: nvcSetsSwap
+Global nvcShapesSecond.i = @nvcNoShapesToMake      ; and gives the second set one, if the first has one
 Procedure nvcDrawStateInvalidate()
   nvcStateScissorValid=0 : nvcStateSetValid=0 : nvcStateTintValid=0
 EndProcedure
 Global nvcFence.i
+; TWO FRAMES IN HAND (2026-12-26). What the graphics unit reads of a frame - its command buffer, its vertices, its
+; indices and its shapes - is the unit's until the frame is done, and there was one set of it, so the next frame could
+; be recorded only then. With NeonVkChromeOverlap(1) there are two. NeonVkChromeBeginOver records a frame into the
+; other set while the unit still draws the one before. The two sets trade places in the variables: nvcCommand,
+; nvcVertexBuffer and the rest are always the set of the frame in hand, nvcOther... the set of the frame before.
+; ONE SUBMISSION AT A TIME STAYS THE RULE: nvcSubmitAndWait refuses while the other set's frame is on the unit, so
+; its owner has it finished first (NeonVkChromeFramePoll, NeonVkChromeFinish). All of it is one core's.
+Global nvcOverlap.i, nvcOverlapN.i     ; allowed; and frames begun while the one before was being drawn
+Global nvcOtherPending.i               ; the other set's frame is on the graphics unit
+Global nvcOtherCommand.i, nvcOtherFence.i, nvcOtherVertexBuffer.i, nvcOtherVertexMemory.i
 ; One suspended window frame; independent render-target scopes do not nest.
 ; The parent has finished on the GPU but has not been published for display.
 Global nvcSuspended.i,nvcContinuationPass.i
@@ -425,6 +440,8 @@ Declare.i nvcParticlePaletteCreate()
 Declare nvcParticlePaletteRelease()
 Declare nvcOutlineResetFrame()
 Declare nvcOutlineRelease()
+Declare nvcOutlineSwap()
+Declare.i nvcOutlineSecond()
 Declare.i NeonVkChromeRebind(framebuffer.i, logicalW.i, logicalH.i, physicalW.i, physicalH.i, pitch.i, rotation.i)
 Declare.i NeonVkChromeBox(x.i, y.i, w.i, h.i, colour.i)
 Declare.i NeonVkChromeBoxBatchBegin()
@@ -877,6 +894,7 @@ Procedure.i nvcSubmitAndWait()
   Define fenceHandle.i
   Define rc.i
   Define abortable.i = nvcFrameAbortable
+  If nvcOtherPending <> 0 : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf      ; the frame before is finished first
   nvcSubmitStage = 2 : nvcSubmitRc = #VK_SUCCESS
   fenceHandle = nvcFence
   rc = vkResetFences(nvcDevice, 1, @fenceHandle)
@@ -1056,6 +1074,7 @@ Procedure.i nvcAtlasRefresh()
   If rc <> #NEON_OK Or Neon_AtlasRasterReady() = 0 : ProcedureReturn #NEON_VK_CHROME_ERR_ATLAS : EndIf
   generation = Neon_AtlasRasterGeneration()
   If generation = nvcAtlasGeneration : ProcedureReturn #NEON_VK_CHROME_OK : EndIf
+  If nvcOtherPending <> 0 : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf      ; the graphics unit reads the atlas
   width = Neon_AtlasRasterWidth() : height = Neon_AtlasRasterHeight()
   bytes = Neon_AtlasRasterBytes() : source = Neon_AtlasRasterBase()
   If source = 0 Or width < 1 Or width > 16 Or height < 1 Or height > nvcAtlasH Or bytes <> width * height * 4
@@ -2293,8 +2312,12 @@ Procedure.i nvcBeginPass(*clearValue,renderPass.i)
   If nvcSuspended<>0 And nvcFramebuffer=nvcSuspendedTarget\framebuffer And renderPass<>nvcContinuationPass
     ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
   EndIf
-  rc=AnvilVkFramebufferTargetCheck(nvcDevice,renderPass,nvcFramebuffer,nvcPhysicalW,nvcPhysicalH,nvcPitch)
-  If rc<>0 : ProcedureReturn nvcFail(rc) : EndIf
+  ; The check wants a target that is at rest. While the frame before is drawn it is not, and nothing the check asks
+  ; about can have changed since that frame began: what a submission uses is neither destroyed nor bound anew.
+  If nvcOtherPending = 0
+    rc=AnvilVkFramebufferTargetCheck(nvcDevice,renderPass,nvcFramebuffer,nvcPhysicalW,nvcPhysicalH,nvcPitch)
+    If rc<>0 : ProcedureReturn nvcFail(rc) : EndIf
+  EndIf
   rc = nvcAtlasRefresh()
   If rc <> #NEON_VK_CHROME_OK : ProcedureReturn nvcFail(rc) : EndIf
   clear[0] = 0 : clear[1] = 0 : clear[2] = 0 : clear[3] = 0
@@ -2359,6 +2382,85 @@ Procedure.i NeonVkChromeBeginLoad()
 EndProcedure
 Procedure.i NeonVkChromeBegin(*clearValue)
   ProcedureReturn nvcBeginPass(*clearValue,nvcRenderPass)
+EndProcedure
+
+; The other set of what a frame needs (TWO FRAMES IN HAND, above).
+Procedure nvcOtherRelease()
+  Define cmd.i
+  If nvcDevice <> 0
+    If nvcOtherVertexBuffer <> 0 : vkDestroyBuffer(nvcDevice, nvcOtherVertexBuffer, 0) : EndIf
+    If nvcOtherVertexMemory <> 0 : vkFreeMemory(nvcDevice, nvcOtherVertexMemory, 0) : EndIf
+    If nvcOtherFence <> 0 : vkDestroyFence(nvcDevice, nvcOtherFence, 0) : EndIf
+    If nvcOtherCommand <> 0 And nvcCommandPool <> 0
+      cmd = nvcOtherCommand
+      vkFreeCommandBuffers(nvcDevice, nvcCommandPool, 1, @cmd)
+    EndIf
+  EndIf
+  nvcOtherVertexBuffer = 0 : nvcOtherVertexMemory = 0 : nvcOtherFence = 0 : nvcOtherCommand = 0
+  nvcOtherPending = 0 : nvcOverlap = 0
+EndProcedure
+Procedure nvcSetsSwap()
+  Swap nvcCommand, nvcOtherCommand
+  Swap nvcFence, nvcOtherFence
+  Swap nvcVertexBuffer, nvcOtherVertexBuffer
+  Swap nvcVertexMemory, nvcOtherVertexMemory
+  nvcOutlineSwap()
+  nvcShapesSwap()
+EndProcedure
+; 1 allows a frame to be recorded while the one before it is drawn, 0 ends that. The memory is taken the first time,
+; with no frame open, and kept until the chrome goes. Where there is none, frames follow one another as they always have.
+Procedure.i NeonVkChromeOverlap(on.i)
+  Define cbai.VkCommandBufferAllocateInfo, fci.VkFenceCreateInfo, rc.i
+  nvcOverlap = 0
+  If on = 0 : ProcedureReturn #VK_SUCCESS : EndIf
+  If nvcReady = 0 Or nvcOtherPending <> 0 : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
+  If nvcOtherCommand = 0
+    If nvcInFrame <> 0 Or nvcFramePending <> 0 Or nvcSuspended <> 0 : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
+    cbai\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+    cbai\commandPool = nvcCommandPool : cbai\level = #VK_COMMAND_BUFFER_LEVEL_PRIMARY : cbai\commandBufferCount = 1
+    rc = vkAllocateCommandBuffers(nvcDevice, @cbai, @nvcOtherCommand)
+    If rc = #VK_SUCCESS
+      fci\sType = #VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+      rc = vkCreateFence(nvcDevice, @fci, 0, @nvcOtherFence)
+    EndIf
+    If rc = #VK_SUCCESS
+      rc = nvcBufferCreate(nvcMaxVertexQuads * 6 * #NEON_VK_CHROME_VERTEX_BYTES, #VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, @nvcOtherVertexBuffer, @nvcOtherVertexMemory)
+    EndIf
+    If rc <> #VK_SUCCESS
+      nvcOtherRelease()
+      ProcedureReturn rc
+    EndIf
+  EndIf
+  nvcOverlap = 1
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+; Can the next frame begin while this one is drawn? Not when letters wait for the atlas, which the unit is reading, and
+; not when the recorded draws of both might not fit into the driver's tables.
+#NVC_OVERLAP_DRAWS = 4096
+Procedure.i NeonVkChromeOverlapReady()
+  If nvcOverlap = 0 Or nvcReady = 0 Or nvcFramePending = 0 Or nvcOtherPending <> 0 Or nvcInFrame <> 0 : ProcedureReturn 0 : EndIf
+  If nvcSuspended <> 0 Or nvcTTDirty <> 0 Or nvdWsiEnabled() <> 0 Or nvdPresentPending() <> 0 : ProcedureReturn 0 : EndIf
+  If Neon_AtlasRasterGeneration() <> nvcAtlasGeneration : ProcedureReturn 0 : EndIf
+  If nvcDrawCount > #NVC_OVERLAP_DRAWS Or AnvilVkDrawRoom() < nvcMaxQuads : ProcedureReturn 0 : EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i NeonVkChromeBeginOver(*clearValue)
+  Define rc.i
+  If NeonVkChromeOverlapReady() = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
+  nvcSetsSwap()
+  nvcFramePending = 0 : nvcOtherPending = 1
+  ; What the first set has, the second gets before the frame begins: in the middle of one there is no way back.
+  ; When the memory is not there, there is no second frame in hand from now on.
+  rc = nvcOutlineSecond()
+  If rc = #VK_SUCCESS : rc = nvcShapesSecond() : EndIf
+  If rc <> #VK_SUCCESS : nvcOverlap = 0 : Else : rc = nvcBeginPass(*clearValue, nvcRenderPass) : EndIf
+  If rc <> #VK_SUCCESS                   ; nothing was begun: the frame that is drawn is the one in hand again
+    nvcSetsSwap()
+    nvcFramePending = 1 : nvcOtherPending = 0
+    ProcedureReturn rc
+  EndIf
+  nvcOverlapN = nvcOverlapN + 1
+  ProcedureReturn #VK_SUCCESS
 EndProcedure
 
 ; Place the current frame's normalized drawing coordinates in one physical
@@ -3419,6 +3521,24 @@ Procedure.i NeonVkChromeWarmTrueTypeTextControls(pixelHeight.i, *s,controlMode.i
     nvcTTUploadCommitted()
   EndIf
   ProcedureReturn decoded
+EndProcedure
+
+; Are all the letters of this text in the atlas already, with nothing waiting to go there? It makes none and uploads
+; none, so it may be asked while the graphics unit reads the atlas. The face is the one that is selected.
+Procedure.i NeonVkChromeTextIsWarm(pixelHeight.i, *s, controlMode.i)
+  Define length.i, decoded.i, i.i, slot.i, generation.i
+  If nvcReady = 0 Or nvcInFrame <> 0 Or nvcTTDirty <> 0 Or *s = 0 Or controlMode < 0 Or controlMode > 2 : ProcedureReturn 0 : EndIf
+  slot = AnvilTrueTypeSlotSelected()
+  If slot < 0 Or AnvilTrueTypeSlotParserBound() = 0 Or pixelHeight < 1 Or pixelHeight > 512 : ProcedureReturn 0 : EndIf
+  While length < 4096 And PeekA(*s + length) <> 0 : length + 1 : Wend
+  If length < 1 Or length >= 4096 : ProcedureReturn 0 : EndIf
+  decoded = AnvilTrueTypeDecodeUtf8Controls(*s, length, @nvcTTDecoded[0], #NEON_VK_CHROME_TT_CACHE_MAX * 8, controlMode)
+  If decoded < 1 Or decoded > #NEON_VK_CHROME_TT_CACHE_MAX * 8 : ProcedureReturn 0 : EndIf
+  generation = AnvilTrueTypeSlotGeneration(slot)
+  For i = 0 To decoded - 1
+    If nvcTTCacheFind(slot, generation, pixelHeight, nvcTTDecoded[i]) < 0 : ProcedureReturn 0 : EndIf
+  Next
+  ProcedureReturn 1
 EndProcedure
 
 Procedure.i NeonVkChromeWarmTrueTypeText(pixelHeight.i, *s)
@@ -4747,6 +4867,40 @@ Procedure.i NeonVkChromeFinish()
   ProcedureReturn NeonVkChromeFinishWithin(#NEON_VK_CHROME_WAIT_NS)
 EndProcedure
 
+; For the end: waits for the frame before the one that is being recorded, when there is one. It is not published.
+Procedure.i NeonVkChromeFinishOther()
+  Define rc.i, fenceHandle.i
+  If nvcOtherPending = 0 : ProcedureReturn #VK_SUCCESS : EndIf
+  fenceHandle = nvcOtherFence
+  rc = vkWaitForFences(nvcDevice, 1, @fenceHandle, 1, #NEON_VK_CHROME_WAIT_NS)
+  If rc <> #VK_SUCCESS : ProcedureReturn nvcFail(rc) : EndIf
+  nvcOtherPending = 0
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
+
+; One look at the frame the graphics unit has, without waiting: 1 it is done, or there is none; 0 not yet; otherwise
+; what went wrong, and the frame stays the unit's. NeonVkChromeFramePublish then does what Finish does behind its wait.
+Procedure.i NeonVkChromeFramePoll()
+  Define rc.i, fenceHandle.i
+  If nvcFramePending = 0 And nvcOtherPending = 0 : ProcedureReturn 1 : EndIf
+  fenceHandle = nvcFence
+  If nvcOtherPending <> 0 : fenceHandle = nvcOtherFence : EndIf
+  rc = vkGetFenceStatus(nvcDevice, fenceHandle)
+  If rc = #VK_NOT_READY : ProcedureReturn 0 : EndIf
+  If rc <> #VK_SUCCESS
+    nvcSubmitStage = 4 : nvcSubmitRc = rc
+    nvcFail(rc)
+    If rc > 0 : rc = #NEON_VK_CHROME_ERR_VULKAN : EndIf
+    ProcedureReturn rc
+  EndIf
+  If nvcOtherPending <> 0
+    nvcOtherPending = 0
+    vkResetCommandBuffer(nvcOtherCommand, 0)      ; its draws go back to the driver's tables now, not at its next frame
+  EndIf
+  nvcFramePending = 0
+  ProcedureReturn 1
+EndProcedure
+
 Procedure.i nvcFramePublish()
   nvcNextFrameSequence = nvcNextFrameSequence + 1
   If nvdWsiEnabled() <> 0
@@ -4759,6 +4913,9 @@ Procedure.i nvcFramePublish()
     ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
   EndIf
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+Procedure.i NeonVkChromeFramePublish()
+  ProcedureReturn nvcFramePublish()
 EndProcedure
 
 ; Discard only an unsubmitted frame, including a failed End before QueueSubmit.
@@ -4833,6 +4990,7 @@ Procedure.i NeonVkChromeDestroyChecked()
     nvcContinuationPass=0 : nvcSuspended=0
     nvcOutlineRelease()
     nvcShapesGone()
+    nvcOtherRelease()
     nvcLineStreamRelease()
     If nvcRetroPipeline <> 0 : vkDestroyPipeline(nvcDevice, nvcRetroPipeline, 0) : EndIf
     If nvcFanPipeline <> 0 : vkDestroyPipeline(nvcDevice, nvcFanPipeline, 0) : EndIf
@@ -4906,6 +5064,7 @@ Procedure.i NeonVkChromeDestroyChecked()
   ; This runs only after successful idle and resource release.
   ; Nor does it inherit NeonVkChromeAsync: its owner may be one that publishes at End.
   nvcFramePending = 0 : nvcSubmitNoWait = 0 : nvcAsync = 0
+  nvcOtherPending = 0 : nvcOverlap = 0
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

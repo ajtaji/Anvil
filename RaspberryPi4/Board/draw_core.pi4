@@ -1,0 +1,863 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  draw_core.pi4 - A PROGRAM'S FRAMES ARE DRAWN ON A CORE OF THEIR OWN.
+;
+;  Until 2026-12-26 the program's core did both halves of a frame: the program's own
+;  calls, and then the driver's part - cutting shapes, placing letters, writing the
+;  graphics chip's lists, waiting for the chip and the panel. The gallery's heaviest page
+;  came to 16.9 ms of that, a refresh is 16.65, and so it was drawn thirty times a second.
+;
+;  THE CUT IS THE GRAPHICS SERVICE'S OWN BORDER (Anvil/Hal/neon_service_api.pbi). What a
+;  program hands Anvil there is numbers, texts and lists and no pointer into the driver, so
+;  the request is what goes over: core 0 copies it, with everything it points at, into a
+;  ring, and the drawing core takes it out and calls the same service it always was. The
+;  driver below that line was not changed for two cores, and need not be: it has one.
+;
+;    WHO OWNS WHAT, from the start of the drawing core until core 0 has seen it return:
+;
+;    THE DRAWING CORE   the graphics chip, its lists and memory; the Vulkan driver, the
+;                       chrome, the shapes, targets and sprites; the service's own state
+;                       (avs...); the fonts and the letters' atlas; the frame flip of the
+;                       display; the DMA engine
+;    THE PROGRAM'S CORE the program; which requests may be made and what they point at
+;                       (InPayload); the ring's writing end; opening and closing the
+;                       screen, for which the drawing core is not there yet or is home
+;                       again; everything of the monitor's that draws a prompt
+;    THE CONSOLE'S CORE nothing of it. It reads the counters below for vkstat and console,
+;                       each a whole word
+;    EACH WORD below    has one core that writes it: drawWord says which
+;
+;  WHAT HAS BEEN ANSWERED STANDS STILL. Only core 0 asks, so when the ring is empty and the
+;  last request is answered the drawing core has nothing to do, except to see a frame onto
+;  the panel, and after DrawSettle not even that. That is how a picture of the screen is
+;  taken: core 0 asks for it to be settled, and copies it itself.
+;
+;  THREE WAYS OVER
+;    SENT     goes into the ring and the program goes on. Only for a program that has asked
+;             for frames that are shown later (#NEON_SERVICE_LATER_SET), and only what has no
+;             answer but "done"
+;    ASKED    goes into the ring too, so in its turn, and the program waits for the answer.
+;             Everything else, and everything for a program that has not asked for that: to
+;             such a program each request answers when it has been carried out, as ever
+;    MEASURED the width of a text and the place of a caret, by a slot of its own that is
+;             looked at between two requests and in every wait. A kit asks for them while it
+;             builds a frame, and behind two frames in the ring it would wait for both
+;
+;  WHAT WAS SENT AND COULD NOT BE DONE. The first failure is kept, and what was sent behind
+;  it is not carried out: it was sent without knowing. The program's next call, which may be
+;  the end of the same frame, answers with the failure and is itself not carried out; from
+;  there on requests are carried out again. Abort and Close are carried out always.
+;
+;  HOW FAR AHEAD. #NEON_SERVICE_END comes back while one ended frame is not on the panel yet,
+;  and waits while two are not. So one is drawn by the chip while the next is recorded, and
+;  the program builds the one after that from the moment the panel has taken a frame: that
+;  is what keeps its frames evenly apart, and what it draws as fresh as it was before.
+;
+;  WHERE IT LIVES. Core 2, beside the console on core 3; core 3 when the console is not
+;  there (console while-running off, a program with TLS). It starts when a program with the
+;  monitor's caches opens the screen, and comes home when the program closes it, returns,
+;  or gives the caches back. Without it - other boards, caches off, no core free - every
+;  request goes straight to the service, on the program's core, as before.
+;
+;  A DRAWING CORE THAT STOPS IS NOT REPLACED. The chip, the panel and the memory they read
+;  are in its hands. The program is refused every further request, and when it returns the
+;  board starts again (cache.pi4, RunAt), as for the console's core.
+;
+;  Include after neon_vk_resident_service.pbi. console_core.pi4 has the vectors' helpers.
+; ======================================================================
+Global drawCore.i                      ; which core draws, 0 none. Core 0's word
+
+CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
+#DRAW_FRAMES         = 2               ; ended and not on the panel: with so many the program waits
+#DRAW_HOME_SECONDS   = 15              ; to come home: two frames, each with the chip's 2 seconds and the panel's half, and a job's 5
+#DRAW_SILENT_SECONDS = 15              ; without one request done while core 0 waits for one
+#DRAW_RING_BYTES     = 1048576         ; a power of two
+#DRAW_REQUEST_BYTES  = 256             ; more than any request record has
+#DRAW_TEXT_BYTES     = 8192            ; the driver takes 4095; a longer text arrives cut, and longer than that
+
+; A request in the ring. The record a program gave follows, then what that points at.
+#DRQ_SIZE    = 0                       ; with everything behind it, a multiple of 32
+#DRQ_KIND    = 8
+#DRQ_OP      = 16
+#DRQ_CONTEXT = 24
+#DRQ_REQUEST = 32
+#DRQ_BYTES   = 40
+#DRQ_LO      = 48                      ; what it may point at (avsMay)
+#DRQ_HI      = 56
+#DRQ_ANSWER  = 64                      ; written by the drawing core
+#DRQ_NUMBER  = 72                      ; of those that are answered
+#DRQ_HEAD    = 96
+#DRK_SKIP    = 0                       ; nothing: the ring goes on at its beginning
+#DRK_SENT    = 1
+#DRK_END     = 2                       ; sent, and it ends a frame of the window
+#DRK_ASKED   = 3
+#DRK_HEARD   = 4                       ; asked: what went wrong with what was sent
+#DRK_SETTLE  = 5                       ; asked: every ended frame is on the panel
+
+; THE WORDS BOTH CORES LOOK AT, in lines of the cache by who writes them.
+#DRW_PUT     = 0                       ; CORE 0: bytes put into the ring since the start
+#DRW_STOP    = 1                       ;   come home when the ring is empty
+#DRW_TOOK    = 32                      ; THE DRAWING CORE: bytes taken out of it
+#DRW_DONE    = 33                      ;   the number of the last request that was answered
+#DRW_SHOWN   = 34                      ;   ended frames that are on the panel, or never will be
+#DRW_LATE    = 35                      ;   the first failure of what was sent, until the program has heard it
+#DRW_BEAT    = 36                      ;   goes up with everything it has done
+#DRW_GRID    = 37                      ;   the refresh at which the last of them came onto the panel, in ticks
+#DRW_M_ASKED = 64                      ; CORE 0: the measuring slot, its number last
+#DRW_M_OP    = 65
+#DRW_M_CTX   = 66
+#DRW_M_REQ   = 67
+#DRW_M_BYTES = 68
+#DRW_M_LO    = 69
+#DRW_M_HI    = 70
+#DRW_M_DONE  = 96                      ; THE DRAWING CORE: the number answered, and the answer
+#DRW_M_RC    = 97
+Global Dim drawWord.i[128]
+Global Dim drawRing.i[#DRAW_RING_BYTES / 8 + 8]
+Global Dim drawMeasure.i[(#DRAW_REQUEST_BYTES + #DRAW_TEXT_BYTES) / 8 + 8]
+
+; Core 0's own.
+Global drawRingAt.i                    ; the ring's first byte, on a line of the cache
+Global drawNumber.i, drawEnded.i       ; requests numbered, window frames ended since the core started
+Global drawLater.i, drawBound.i, drawRoles.i   ; frames are shown later; a target is bound; a text went over in a role font
+Global drawSilent.i, drawKept.i        ; it does not answer; a failure nobody has heard before the core went home
+Global drawBeatSeen.i, drawBeatAt.i
+Global drawEvents.i
+Global drawCopied.i, drawFrom.i, drawFromBytes.i, drawFromField.i, drawFromText.i, drawDirectLo.i, drawDirectHi.i
+Global Dim drawToken.i[#NEON_SERVICE_MAX_TARGETS], Dim drawTokenW.i[#NEON_SERVICE_MAX_TARGETS], Dim drawTokenH.i[#NEON_SERVICE_MAX_TARGETS]
+; What it came to since the screen was opened: core 0's, then the drawing core's.
+Global drawFrames.i, drawMost.i, drawWaitNow.i, drawWaitLast.i, drawWaitAll.i, drawRefusedLate.i, drawStarts.i, drawLastCore.i
+Global drawWorkNow.i, drawWorkLast.i, drawWorkAll.i
+; Core 0's: when #NEON_SERVICE_END let the program go, and how far apart. The first frames of a program make its letters
+; and are left out of the shortest and the longest.
+#DRAW_SETTLES = 30
+Global drawPeriod.i                    ; one refresh of the panel in 256ths of a tick, 0 not known: worked out from the panel's
+                                       ; timing once, by core 0, and from then on held to what is seen, by the drawing core
+Global drawLetGo.i, drawLetGos.i, drawApartLeast.i, drawApartMost.i, drawApartOff.i
+Global drawPlanned.i                   ; the refresh by the panel's timing, in ticks
+Global drawTime.i, drawStep.i          ; the last frame's place in time, and how far it is from the one before
+Global drawStackMost.i                 ; since the board started
+; The drawing core's own.
+Global drawRun.i, drawOpen.i, drawSkip.i, drawOp.i, drawFault.i
+
+; ----------------------------------------------------------------------
+;  ON THE DRAWING CORE
+; ----------------------------------------------------------------------
+Procedure drawBeat()
+  AnvilStore(@drawWord[#DRW_BEAT], drawWord[#DRW_BEAT] + 1)
+EndProcedure
+; The first failure of something that was sent.
+Procedure drawFailed(rc.i)
+  If drawSkip <> 0 Or rc = 0 : ProcedureReturn : EndIf
+  drawSkip = 1
+  AnvilStore(@drawWord[#DRW_LATE], rc)
+EndProcedure
+; A frame counts as shown when nothing of it is on its way any more, also when it failed: core 0 waits for the number.
+Procedure drawSayShown()
+  Define n.i
+  If avsPending = 0 : drawOpen = 0 : EndIf
+  n = drawRun - drawOpen
+  If n = drawWord[#DRW_SHOWN] : ProcedureReturn : EndIf
+  AnvilStore(@drawWord[#DRW_SHOWN], n)
+  drawBeat()
+  AnvilWakeCores()
+EndProcedure
+; From avsStep, the moment the panel is seen to have the frame. THE REFRESH IT WAS: this core may have looked some way
+; into it, at the end of a request, so the time goes back to the refresh it belongs to. The refreshes are a grid. Its
+; lines and its period follow what is seen, a sixteenth and a 1024th of the difference at a time, and the period is
+; the panel's to a microsecond after some three seconds. What the DSI timing says is 16,634 microseconds and the panel
+; takes frames 16,650 apart, one pixel clock more a line (2026-12-26): right enough to count refreshes by, and no more.
+Procedure drawPanelTook()
+  Define seen.i, grid.i, off.i, n.i
+  seen = Ticks() : grid = drawWord[#DRW_GRID]
+  If drawPeriod > 0 And grid <> 0 : n = (seen - grid + drawPeriod / 512) / (drawPeriod / 256) : EndIf
+  If n < 1 Or n > 60                     ; the first, or after a pause
+    grid = seen
+  Else
+    grid = grid + n * drawPeriod / 256
+    off = seen - grid
+    grid = grid + off / 16
+    drawPeriod = drawPeriod + off / 4 / n
+  EndIf
+  drawWord[#DRW_GRID] = grid
+  drawSayShown()
+EndProcedure
+; One look at the frame that is on its way.
+Procedure drawLook()
+  Define rc.i
+  If avsPending = 0 : ProcedureReturn : EndIf
+  rc = avsStep()
+  If rc < 0
+    avsNoteRefused(#NEON_SERVICE_END, rc)
+    drawFailed(rc)
+  EndIf
+  drawSayShown()
+EndProcedure
+
+; The measuring slot. Also from the waits inside the service (avsWaitFor), so it goes to the measuring alone and not
+; through the service's front door. On core 0 there is never anything in it.
+Procedure drawMeasureServe()
+  Define n.i, op.i, rc.i, lo.i, hi.i
+  n = AnvilLoad(@drawWord[#DRW_M_ASKED])
+  If n = drawWord[#DRW_M_DONE] : ProcedureReturn : EndIf
+  op = drawWord[#DRW_M_OP]
+  lo = avsLentLo : hi = avsLentHi                      ; the request that is being carried out keeps its own
+  avsLentLo = drawWord[#DRW_M_LO] : avsLentHi = drawWord[#DRW_M_HI]
+  If drawWord[#DRW_M_CTX] <> avsContext Or avsReady = 0
+    rc = #NEON_SERVICE_ERR_STATE
+  Else
+    rc = avsMeasureRequest(op, drawWord[#DRW_M_REQ], drawWord[#DRW_M_BYTES])
+  EndIf
+  avsLentLo = lo : avsLentHi = hi
+  If rc < 0 : avsNoteRefused(op, rc) : EndIf
+  drawWord[#DRW_M_RC] = rc
+  AnvilStore(@drawWord[#DRW_M_DONE], n)
+  drawBeat()
+  AnvilWakeCores()
+EndProcedure
+
+; The request at `at` through the service.
+Procedure.i drawCarryOut(at.i)
+  Define rc.i, t0.i
+  avsLentLo = PeekI(at + #DRQ_LO) : avsLentHi = PeekI(at + #DRQ_HI)
+  drawOp = PeekI(at + #DRQ_OP)
+  avsWaitTicks = 0 : t0 = Ticks()
+  rc = VulkanNeonServiceDispatch(drawOp, PeekI(at + #DRQ_CONTEXT), PeekI(at + #DRQ_REQUEST), PeekI(at + #DRQ_BYTES))
+  drawWorkNow = drawWorkNow + Ticks() - t0 - avsWaitTicks
+  drawOp = 0
+  ProcedureReturn rc
+EndProcedure
+
+; The next request of the ring. 0 when there is none.
+Procedure.i drawTake()
+  Define took.i, at.i, size.i, kind.i, rc.i
+  took = drawWord[#DRW_TOOK]
+  If took = AnvilLoad(@drawWord[#DRW_PUT]) : ProcedureReturn 0 : EndIf
+  at = drawRingAt + (took & (#DRAW_RING_BYTES - 1))
+  size = PeekI(at + #DRQ_SIZE) : kind = PeekI(at + #DRQ_KIND)
+  Select kind
+    Case #DRK_SENT, #DRK_END
+      If drawSkip = 0
+        rc = drawCarryOut(at)
+        If rc < 0 : drawFailed(rc) : EndIf
+      EndIf
+      If kind = #DRK_END
+        ; Counted also when it was not carried out: the program waits for the number, not for the frame.
+        drawRun = drawRun + 1
+        If drawSkip = 0 : drawOpen = Bool(avsPending <> 0) : EndIf
+        drawWorkLast = drawWorkNow : drawWorkAll = drawWorkAll + drawWorkNow : drawWorkNow = 0
+      EndIf
+    Case #DRK_ASKED, #DRK_HEARD, #DRK_SETTLE
+      rc = 0
+      If kind = #DRK_SETTLE
+        rc = avsAllShown()
+        If rc < 0 : drawFailed(rc) : EndIf
+      ElseIf drawSkip <> 0 And PeekI(at + #DRQ_OP) <> #NEON_SERVICE_ABORT
+        rc = drawWord[#DRW_LATE]                       ; this answer is where the program hears of it
+        drawSkip = 0 : AnvilStore(@drawWord[#DRW_LATE], 0)
+      ElseIf kind = #DRK_ASKED
+        drawSkip = 0 : AnvilStore(@drawWord[#DRW_LATE], 0)
+        rc = drawCarryOut(at)
+      EndIf
+      PokeI(at + #DRQ_ANSWER, rc)
+  EndSelect
+  drawSayShown()
+  AnvilStore(@drawWord[#DRW_TOOK], took + size)
+  If kind >= #DRK_ASKED : AnvilStore(@drawWord[#DRW_DONE], PeekI(at + #DRQ_NUMBER)) : EndIf
+  drawBeat()
+  AnvilWakeCores()
+  ProcedureReturn 1
+EndProcedure
+
+; THE SERVICE (core_service.pi4). Asked to come home it still does what is in the ring, two frames at the most, and sees
+; the last one onto the panel: the service's state is then the one the program believes in, whoever goes on with it.
+Procedure.i DrawCoreMain(*unused)
+  Define vectors.i, events.i, sleeps.i, more.i
+  vectors = MonCoreVectors()             ; a fault here is written down, and is this core's
+  events = AnvilSchedulerReadControl()
+  sleeps = HwPromptIdleReady()
+  If sleeps <> 0 : AnvilSchedulerWriteControl(drawEvents) : EndIf
+  Repeat
+    drawMeasureServe()
+    drawLook()
+    more = drawTake()
+    If more = 0 And avsPending = 0
+      ; Core 0 puts nothing in behind the word to stop, but what it put in just before may have come after the look above:
+      ; once the word is seen, everything in front of it is, so the ring is looked at again.
+      If AnvilLoad(@drawWord[#DRW_STOP]) <> 0
+        If AnvilLoad(@drawWord[#DRW_PUT]) = drawWord[#DRW_TOOK] : Break : EndIf
+      ElseIf sleeps <> 0
+        HwPromptIdleWait()               ; whoever puts something in sends an event; one that came before ends the wait at once
+      EndIf
+    EndIf
+  ForEver
+  AnvilSchedulerWriteControl(events)
+  MonCoreVectorsBack(vectors)
+  ProcedureReturn 0                      ; who owns what is core 0's to say, once it has seen this core return
+EndProcedure
+; As MonConsoleEnter in console_core.pi4: entered by the worker alone, once, on a stack of its own.
+ProcedureNaked DrawCoreEnter()
+  ASM
+    b    drawcoremain
+  EndASM
+EndProcedure
+
+; From the exception's report, on this core.
+Procedure DrawCoreFault()
+  AnvilStore(@drawFault, 1)
+  AnvilWakeCores()
+EndProcedure
+Procedure.i DrawCoreRequest()
+  ProcedureReturn drawOp
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  ON CORE 0: WAITING
+; ----------------------------------------------------------------------
+Procedure drawWaitBegin()
+  drawBeatSeen = AnvilLoad(@drawWord[#DRW_BEAT])
+  drawBeatAt = Ticks()
+EndProcedure
+; Once a round of every wait for the drawing core: 0 when it is no use any more. The wait is the monitor's and has its
+; own end, so a deadman that is armed for the program is petted.
+Procedure.i drawWaitOn()
+  Define beat.i
+  If drawSilent <> 0 Or AnvilLoad(@drawFault) <> 0 : ProcedureReturn 0 : EndIf
+  SafetyWatchdogPet()
+  beat = AnvilLoad(@drawWord[#DRW_BEAT])
+  If beat <> drawBeatSeen
+    drawBeatSeen = beat : drawBeatAt = Ticks()
+  ElseIf Ticks() - drawBeatAt > TickHz() * #DRAW_SILENT_SECONDS
+    drawSilent = 1
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  ON CORE 0: WHAT A REQUEST POINTS AT
+;
+;  Core 0 reads every byte of the program's that goes over, so a pointer that is wrong stops the program's core, inside
+;  the program's call. Memory that has to be the program's by the service's rules is asked about here, once, and the
+;  answer goes with the request. What will be refused goes over as it is, and is refused there, with the same number.
+; ----------------------------------------------------------------------
+Procedure drawCopy(into.i, from.i, bytes.i)
+  Define i.i
+  If ((into | from) & 7) = 0
+    While i + 32 <= bytes
+      PokeI(into + i, PeekI(from + i)) : PokeI(into + i + 8, PeekI(from + i + 8))
+      PokeI(into + i + 16, PeekI(from + i + 16)) : PokeI(into + i + 24, PeekI(from + i + 24))
+      i = i + 32
+    Wend
+    While i + 8 <= bytes : PokeI(into + i, PeekI(from + i)) : i = i + 8 : Wend
+  ElseIf ((into | from) & 3) = 0
+    While i + 4 <= bytes : PokeL(into + i, PeekL(from + i)) : i = i + 4 : Wend
+  EndIf
+  While i < bytes : PokeA(into + i, PeekA(from + i)) : i = i + 1 : Wend
+EndProcedure
+; How many bytes of a text go over, its end included.
+Procedure.i drawTextBytes(p.i)
+  Define n.i
+  While n < #DRAW_TEXT_BYTES - 1 And PeekA(p + n) <> 0 : n = n + 1 : Wend
+  ProcedureReturn n + 1
+EndProcedure
+Procedure drawFindText(request.i, field.i)
+  drawFrom = PeekI(request + field)
+  If drawFrom <> 0 : drawFromBytes = drawTextBytes(drawFrom) : drawFromField = field : drawFromText = 1 : EndIf
+EndProcedure
+; A block of the program's: copied, or, when it is too big for the ring or `whole` says so, lent for the call.
+Procedure drawFindBlock(request.i, field.i, bytes.i, mask.i, whole.i)
+  Define p.i
+  p = PeekI(request + field)
+  If p < 1 Or (p & mask) <> 0 Or p + bytes - 1 < p : ProcedureReturn : EndIf
+  If InPayload(p, p + bytes - 1) = 0 : ProcedureReturn : EndIf
+  If whole <> 0 Or bytes > #DRAW_RING_BYTES / 2 - #DRQ_HEAD - #DRAW_REQUEST_BYTES - 32
+    drawDirectLo = p : drawDirectHi = p + bytes - 1
+    ProcedureReturn
+  EndIf
+  drawFrom = p : drawFromBytes = bytes : drawFromField = field
+EndProcedure
+; What this request points at, into the words above.
+Procedure drawFind(op.i, request.i, bytes.i)
+  Define n.i
+  drawFrom = 0 : drawFromBytes = 0 : drawFromField = 0 : drawFromText = 0 : drawDirectLo = 0 : drawDirectHi = 0
+  drawCopied = Bool(request <> 0 And (request & 7) = 0 And bytes > 0 And bytes <= #DRAW_REQUEST_BYTES)
+  If drawCopied = 0 : ProcedureReturn : EndIf
+  Select op
+    Case #NEON_SERVICE_TEXT
+      If bytes = SizeOf(NeonServiceTextRequest) : drawFindText(request, 16) : EndIf
+    Case #NEON_SERVICE_TEXT_MAPPED
+      If bytes = SizeOf(NeonServiceMappedTextRequest) : drawFindText(request, 16) : EndIf
+    Case #NEON_SERVICE_PREPARE, #NEON_SERVICE_WIDTH
+      If bytes = SizeOf(NeonServiceMeasureRequest) : drawFindText(request, 8) : EndIf
+    Case #NEON_SERVICE_SHAPES_DRAW
+      If bytes = SizeOf(NeonServiceShapesRequest)
+        n = PeekI(request + 16)
+        If n > 0 And n <= #NEON_SERVICE_MAX_SHAPES : drawFindBlock(request, 0, n * #NEON_SERVICE_SHAPE_BYTES, 7, 0) : EndIf
+      EndIf
+    Case #NEON_SERVICE_STATIC_LINES
+      If bytes = SizeOf(NeonServiceStaticLinesRequest)
+        n = PeekI(request + 16)
+        If n > 0 And n <= #NEON_SERVICE_MAX_STATIC_LINE_VERTICES : drawFindBlock(request, 0, n * 8, 3, 0) : EndIf
+      EndIf
+    Case #NEON_SERVICE_PARTICLE_PREPARE
+      If bytes = SizeOf(NeonServiceParticlePrepareRequest)
+        n = PeekI(request + 16)
+        If n > 0 And n <= #NEON_SERVICE_MAX_PARTICLES : drawFindBlock(request, 0, n * #NEON_SERVICE_PARTICLE_RECORD_BYTES, 3, 0) : EndIf
+      EndIf
+    Case #NEON_SERVICE_FONT_LOAD
+      If bytes = SizeOf(NeonServiceFontLoadRequest)
+        n = PeekI(request + 8)
+        If n > 0 And n <= #NEON_SERVICE_MAX_FONT_BYTES : drawFindBlock(request, 0, n, 0, 1) : EndIf
+      EndIf
+    Case #NEON_SERVICE_SPRITE_UPLOAD
+      If bytes = SizeOf(NeonServiceSpriteUploadRequest)
+        If PeekI(request + 24) > 0 And PeekI(request + 24) <= #NEON_SERVICE_MAX_SPRITE_DIM And PeekI(request + 32) > 0 And PeekI(request + 32) <= #NEON_SERVICE_MAX_SPRITE_DIM
+          drawFindBlock(request, 8, PeekI(request + 24) * PeekI(request + 32) * 4, 0, 1)
+        EndIf
+      EndIf
+    Case #NEON_SERVICE_FONT_CARET_POINT, #NEON_SERVICE_FONT_CARET_HIT, #NEON_SERVICE_FONT_TEXT_X, #NEON_SERVICE_FONT_TEXT_COLUMN
+      If bytes = SizeOf(NeonServiceFontCaretRequest)
+        n = PeekI(request + 16)
+        If n > 0 And n <= 4096 : drawFindBlock(request, 8, n, 0, 0) : EndIf
+      EndIf
+  EndSelect
+EndProcedure
+; The record and what it points at to `at`, with the pointer turned to the copy.
+Procedure drawPlace(at.i, request.i, bytes.i)
+  Define into.i
+  drawCopy(at, request, bytes)
+  If drawFromBytes = 0 : ProcedureReturn : EndIf
+  into = at + ((bytes + 7) & ~7)
+  drawCopy(into, drawFrom, drawFromBytes)
+  If drawFromText <> 0 : PokeA(into + drawFromBytes - 1, 0) : EndIf      ; also one that was cut has its end
+  PokeI(at + drawFromField, into)
+EndProcedure
+; These two requests ask that the record itself is the program's.
+Procedure.i drawRecordMay(op.i, request.i, bytes.i)
+  If op = #NEON_SERVICE_LATER_SET Or (op >= #NEON_SERVICE_FONT_CARET_POINT And op <= #NEON_SERVICE_FONT_TEXT_COLUMN)
+    If drawCopied <> 0 : ProcedureReturn InPayload(request, request + bytes - 1) : EndIf
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  ON CORE 0: INTO THE RING
+; ----------------------------------------------------------------------
+; Room for so many bytes in one piece, 0 when the drawing core is gone.
+Procedure.i drawRoom(size.i)
+  Define put.i, at.i, whole.i, t0.i
+  put = drawWord[#DRW_PUT] : at = put & (#DRAW_RING_BYTES - 1)
+  whole = size
+  If at + size > #DRAW_RING_BYTES : whole = whole + #DRAW_RING_BYTES - at : EndIf
+  If put + whole - AnvilLoad(@drawWord[#DRW_TOOK]) > #DRAW_RING_BYTES
+    t0 = Ticks() : drawWaitBegin()
+    While put + whole - AnvilLoad(@drawWord[#DRW_TOOK]) > #DRAW_RING_BYTES
+      If drawWaitOn() = 0 : ProcedureReturn 0 : EndIf
+    Wend
+    drawWaitNow = drawWaitNow + Ticks() - t0
+  EndIf
+  If whole <> size
+    PokeI(drawRingAt + at + #DRQ_SIZE, #DRAW_RING_BYTES - at)
+    PokeI(drawRingAt + at + #DRQ_KIND, #DRK_SKIP)
+    AnvilStore(@drawWord[#DRW_PUT], put + #DRAW_RING_BYTES - at)
+    at = 0
+  EndIf
+  ProcedureReturn drawRingAt + at
+EndProcedure
+; A request into the ring, after drawFind. Its place there, or 0.
+Procedure.i drawPut(kind.i, op.i, context.i, request.i, bytes.i)
+  Define at.i, size.i
+  size = #DRQ_HEAD
+  If drawCopied <> 0 : size = size + ((bytes + 7) & ~7) + drawFromBytes : EndIf
+  size = (size + 31) & ~31
+  at = drawRoom(size) : If at = 0 : ProcedureReturn 0 : EndIf
+  PokeI(at + #DRQ_SIZE, size) : PokeI(at + #DRQ_KIND, kind)
+  PokeI(at + #DRQ_OP, op) : PokeI(at + #DRQ_CONTEXT, context)
+  PokeI(at + #DRQ_REQUEST, request) : PokeI(at + #DRQ_BYTES, bytes)
+  PokeI(at + #DRQ_LO, 1) : PokeI(at + #DRQ_HI, 0)      ; nothing
+  If drawCopied <> 0
+    drawPlace(at + #DRQ_HEAD, request, bytes)
+    PokeI(at + #DRQ_REQUEST, at + #DRQ_HEAD)
+    If drawDirectLo <> 0
+      PokeI(at + #DRQ_LO, drawDirectLo) : PokeI(at + #DRQ_HI, drawDirectHi)
+    ElseIf drawRecordMay(op, request, bytes) <> 0
+      PokeI(at + #DRQ_LO, at) : PokeI(at + #DRQ_HI, at + size - 1)
+    EndIf
+  EndIf
+  PokeI(at + #DRQ_ANSWER, 0)
+  If kind >= #DRK_ASKED : drawNumber = drawNumber + 1 : EndIf
+  PokeI(at + #DRQ_NUMBER, drawNumber)
+  AnvilStore(@drawWord[#DRW_PUT], drawWord[#DRW_PUT] + size)
+  AnvilWakeCores()
+  ProcedureReturn at
+EndProcedure
+
+; Requests whose record comes back with something in it.
+Procedure.i drawGivesBack(op.i)
+  Select op
+    Case #NEON_SERVICE_OPEN, #NEON_SERVICE_SPRITE_LIMITS, #NEON_SERVICE_TARGET_LIMITS, #NEON_SERVICE_PARTICLE_LIMITS, #NEON_SERVICE_TARGET_BIND : ProcedureReturn 1
+  EndSelect
+  ProcedureReturn avsMeasures(op)
+EndProcedure
+; Asked, after drawFind: it waits for the answer.
+Procedure.i drawAsk(kind.i, op.i, context.i, request.i, bytes.i)
+  Define at.i, n.i
+  at = drawPut(kind, op, context, request, bytes)
+  If at = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  n = drawNumber
+  drawWaitBegin()
+  While AnvilLoad(@drawWord[#DRW_DONE]) <> n
+    If drawWaitOn() = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  Wend
+  ; The place in the ring is free again, and only this core fills it.
+  If drawCopied <> 0 And drawGivesBack(op) <> 0
+    If drawFromBytes <> 0 : PokeI(at + #DRQ_HEAD + drawFromField, drawFrom) : EndIf      ; the program's own pointer
+    drawCopy(request, at + #DRQ_HEAD, bytes)
+  EndIf
+  ProcedureReturn PeekI(at + #DRQ_ANSWER)
+EndProcedure
+; The same without a record.
+Procedure.i drawAskPlain(kind.i, op.i, context.i)
+  drawFind(op, 0, 0)
+  ProcedureReturn drawAsk(kind, op, context, 0, 0)
+EndProcedure
+
+; What the service says after an answer about the things core 0 goes by. It stands still then.
+Procedure drawAsItStands()
+  Define i.i
+  drawLater = avsLater
+  drawBound = NeonVkTargetsBound()
+  For i = 0 To #NEON_SERVICE_MAX_TARGETS - 1
+    drawToken[i] = nvstToken[i] : drawTokenW[i] = nvstTarget[i]\width : drawTokenH[i] = nvstTarget[i]\height
+  Next
+EndProcedure
+; Has something that was sent gone wrong? The program hears it now, and this call is where: 0 when there is nothing.
+Procedure.i drawHear()
+  Define rc.i
+  If AnvilLoad(@drawWord[#DRW_LATE]) = 0 : ProcedureReturn 0 : EndIf
+  rc = drawAskPlain(#DRK_HEARD, 0, 0)
+  drawRefusedLate = drawRefusedLate + 1
+  drawAsItStands()
+  ProcedureReturn rc
+EndProcedure
+
+; The measuring slot. Only for a font of the program's own, and as long as no text has gone over in one of the roles 0
+; to 3: what a role is depends on the font that was used last, so those are measured in their turn.
+Procedure.i drawMeasureAsk(op.i, context.i, request.i, bytes.i)
+  Define at.i, n.i
+  at = (@drawMeasure[0] + 31) & ~31
+  drawWord[#DRW_M_OP] = op : drawWord[#DRW_M_CTX] = context
+  drawWord[#DRW_M_REQ] = request : drawWord[#DRW_M_BYTES] = bytes
+  drawWord[#DRW_M_LO] = 1 : drawWord[#DRW_M_HI] = 0
+  If drawCopied <> 0
+    drawPlace(at, request, bytes)
+    drawWord[#DRW_M_REQ] = at
+    If drawRecordMay(op, request, bytes) <> 0
+      drawWord[#DRW_M_LO] = at : drawWord[#DRW_M_HI] = at + #DRAW_REQUEST_BYTES + #DRAW_TEXT_BYTES - 1
+    EndIf
+  EndIf
+  n = drawWord[#DRW_M_ASKED] + 1
+  AnvilStore(@drawWord[#DRW_M_ASKED], n)
+  AnvilWakeCores()
+  drawWaitBegin()
+  While AnvilLoad(@drawWord[#DRW_M_DONE]) <> n
+    If drawWaitOn() = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  Wend
+  If drawCopied <> 0 And op <> #NEON_SERVICE_WIDTH And op <> #NEON_SERVICE_HEIGHT
+    If drawFromBytes <> 0 : PokeI(at + drawFromField, drawFrom) : EndIf
+    drawCopy(request, at, bytes)
+  EndIf
+  ProcedureReturn drawWord[#DRW_M_RC]
+EndProcedure
+
+; Requests that answer nothing but "done".
+Procedure.i drawMaySend(op.i)
+  Select op
+    Case #NEON_SERVICE_BEGIN, #NEON_SERVICE_END, #NEON_SERVICE_BOX, #NEON_SERVICE_TEXT, #NEON_SERVICE_POLYGON, #NEON_SERVICE_PREPARE : ProcedureReturn 1
+    Case #NEON_SERVICE_SPRITE_DRAW, #NEON_SERVICE_CAMERA, #NEON_SERVICE_SPRITE_BATCH_BEGIN, #NEON_SERVICE_SPRITE_BATCH_ADD, #NEON_SERVICE_SPRITE_BATCH_END : ProcedureReturn 1
+    Case #NEON_SERVICE_PARTICLE_PREPARE, #NEON_SERVICE_PARTICLE_DRAW, #NEON_SERVICE_SCISSOR_SET, #NEON_SERVICE_SCISSOR_CLEAR : ProcedureReturn 1
+    Case #NEON_SERVICE_BOX_MAPPED, #NEON_SERVICE_POLYGON_MAPPED, #NEON_SERVICE_TEXT_MAPPED, #NEON_SERVICE_STATIC_LINES, #NEON_SERVICE_SHAPES_DRAW : ProcedureReturn 1
+    Case #NEON_SERVICE_TARGET_BIND, #NEON_SERVICE_TARGET_UNBIND, #NEON_SERVICE_TARGET_BEGIN_LOAD, #NEON_SERVICE_TARGET_DRAW, #NEON_SERVICE_TARGET_DRAW_FLIPPED : ProcedureReturn 1
+    Case #NEON_SERVICE_TARGET_RETRO_PREPARE, #NEON_SERVICE_TARGET_RETRO_DRAW : ProcedureReturn 1
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+; The size a program is told when it binds a target. 0 when the target is not one it has.
+Procedure.i drawBindSize(request.i)
+  Define i.i
+  For i = 0 To #NEON_SERVICE_MAX_TARGETS - 1
+    If drawToken[i] <> 0 And drawToken[i] = PeekI(request)
+      PokeI(request + 8, drawTokenW[i]) : PokeI(request + 16, drawTokenH[i])
+      ProcedureReturn 1
+    EndIf
+  Next
+  ProcedureReturn 0
+EndProcedure
+
+; The end of a window frame. The program goes on with the next one unless two are on their way.
+Procedure.i drawFrameEnd(context.i)
+  Define t0.i, out.i, waited.i, now.i, apart.i
+  drawFind(#NEON_SERVICE_END, 0, 0)
+  If drawPut(#DRK_END, #NEON_SERVICE_END, context, 0, 0) = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  drawEnded = drawEnded + 1 : drawFrames = drawFrames + 1
+  t0 = Ticks()
+  out = drawEnded - AnvilLoad(@drawWord[#DRW_SHOWN])
+  If out > drawMost : drawMost = out : EndIf
+  drawWaitBegin()
+  While drawEnded - AnvilLoad(@drawWord[#DRW_SHOWN]) >= #DRAW_FRAMES
+    waited = 1
+    If drawWaitOn() = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  Wend
+  ; Let go. A program that was waited for keeps the panel's time, any other its own.
+  now = Ticks()
+  apart = now
+  If waited <> 0 And drawPeriod > 0 : apart = drawWord[#DRW_GRID] : EndIf
+  drawStep = 0
+  If drawTime <> 0 And apart > drawTime : drawStep = apart - drawTime : EndIf
+  drawTime = apart
+  drawLetGos = drawLetGos + 1
+  If drawLetGos > #DRAW_SETTLES
+    apart = now - drawLetGo
+    If drawApartLeast = 0 Or apart < drawApartLeast : drawApartLeast = apart : EndIf
+    If apart > drawApartMost : drawApartMost = apart : EndIf
+    If drawPeriod > 0
+      If Abs(apart - drawPeriod / 256) > TickHz() / 1000 : drawApartOff = drawApartOff + 1 : EndIf
+    EndIf
+  EndIf
+  drawLetGo = now
+  drawWaitLast = drawWaitNow + Ticks() - t0 : drawWaitAll = drawWaitAll + drawWaitLast : drawWaitNow = 0
+  ProcedureReturn drawHear()             ; this frame's, when it has come to that already
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  ON CORE 0: THE CORE COMES AND GOES
+; ----------------------------------------------------------------------
+Procedure DrawCoreEnd(core.i, seconds.i)
+  AnvilStore(@drawWord[#DRW_STOP], 1)
+  AnvilWakeCores()
+EndProcedure
+
+; The deepest so far. Core 0 keeps it; the console's core only looks.
+Procedure.i drawStackLook()
+  Define n.i
+  If drawCore <> 0 : n = CoreServiceStackUsed(drawCore) : EndIf
+  If n < drawStackMost : n = drawStackMost : EndIf
+  If AnvilCore() = 0 : drawStackMost = n : EndIf
+  ProcedureReturn n
+EndProcedure
+
+; A program has the screen, and it and the monitor's caches are on: from the opening of the service (DrawDispatch), from
+; the caches (console_core.pi4, MonCoresStart), and when the network has come home (monHome). When it cannot be, the
+; program's core draws, as it did before this file.
+Procedure DrawCoreStart()
+  Define core.i, i.i
+  If drawCore <> 0 Or drawSilent <> 0 Or drawFault <> 0 Or avsContext = 0 Or avsReady = 0 : ProcedureReturn : EndIf
+  If gCacheOn = 0 Or CoreAcceptContext() = 0 : ProcedureReturn : EndIf
+  core = #CORE_SVC_LAST
+  If CoreServiceActive(core) <> 0 : core = #CORE_SVC_FIRST : EndIf
+  If CoreServiceActive(core) <> 0 : ProcedureReturn : EndIf
+  For i = 0 To 127 : drawWord[i] = 0 : Next
+  drawRingAt = (@drawRing[0] + 63) & ~63
+  drawNumber = 0 : drawEnded = 0 : drawRoles = 0 : drawWaitNow = 0
+  drawRun = 0 : drawOpen = 0 : drawSkip = 0 : drawOp = 0 : drawWorkNow = 0
+  If drawKept <> 0                       ; still to be heard, from the time before the core went home
+    drawWord[#DRW_LATE] = drawKept : drawSkip = 1 : drawKept = 0
+  EndIf
+  ; What was learned of this panel stays, unless the timing is another one now.
+  If AvsSurfaceRefresh() <> drawPlanned : drawPlanned = AvsSurfaceRefresh() : drawPeriod = drawPlanned * 256 : EndIf
+  drawTime = 0 : drawStep = 0
+  drawEvents = AnvilSchedulerReadControl()
+  drawAsItStands()
+  NeonVkChromeOverlap(1)                 ; where there is no memory for two frames in hand, one follows the other
+  avsOverlap = 1 : avsLent = 1 : avsLentLo = 1 : avsLentHi = 0
+  uart_drawCore = core
+  drawCore = core : drawLastCore = core
+  CoreServiceDoes(core, "draws for a program while it runs")
+  If CoreServiceOnStop(core, @DrawCoreEnd) <> 0
+    If CoreServiceStart(core, @DrawCoreEnter, 0) <> 0
+      drawStarts = drawStarts + 1
+      ProcedureReturn
+    EndIf
+  EndIf
+  drawCore = 0 : drawLastCore = 0 : uart_drawCore = 0
+  avsOverlap = 0 : avsLent = 0
+  NeonVkChromeOverlap(0)
+  UartMessageBegin()
+  PrintN("No core of its own for a program's drawing, so the program's core draws:")
+  CoreServiceSayWhy()
+  UartMessageEnd()
+EndProcedure
+
+; From the join (core_service.pi4), with the core's return just seen: what it owned is core 0's from here on.
+Procedure DrawCoreJoined(core.i)
+  If drawCore = 0 Or core <> drawCore : ProcedureReturn : EndIf
+  drawStackLook()
+  drawKept = drawWord[#DRW_LATE]         ; what went wrong and nobody has heard; the program's next call says it
+  drawCore = 0 : uart_drawCore = 0
+  avsOverlap = 0 : avsLent = 0
+  NeonVkChromeOverlap(0)
+EndProcedure
+
+; The core comes home and the console's goes on. 0 when it does not: nothing of the screen may be touched then.
+Procedure.i drawHome()
+  If drawCore = 0 : ProcedureReturn 1 : EndIf
+  If drawSilent <> 0 Or drawFault <> 0 : ProcedureReturn 0 : EndIf
+  If CoreServiceBringHome(drawCore, #DRAW_HOME_SECONDS) <> 0 : ProcedureReturn 1 : EndIf
+  If drawCore <> 0 : drawSilent = 1 : ProcedureReturn 0 : EndIf
+  ; It is home, but a check of the join did not pass. One that casts doubt on its work has latched a fault.
+  ProcedureReturn Bool(core_accept_fault = 0)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  ON CORE 0: WHAT THE GRAPHICS SERVICE CALLS (vulkan_console.pi4 registers it)
+; ----------------------------------------------------------------------
+Procedure.i drawMicros(ticks.i)
+  Define n.i
+  n = TickHz() / 1000000
+  If n < 1 : ProcedureReturn 0 : EndIf
+  ProcedureReturn ticks / n
+EndProcedure
+Procedure.i drawInfo(context.i, *info.NeonServiceDrawingInfo, bytes.i)
+  If context = 0 Or context <> avsContext : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+  If avsRecord(*info, bytes, SizeOf(NeonServiceDrawingInfo)) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  *info\stackUsed = drawStackLook() : *info\stackBytes = CoreServiceStackSize()
+  *info\core = drawCore : *info\frames = drawFrames : *info\most = drawMost : *info\outstanding = 0
+  If drawCore <> 0 : *info\outstanding = drawEnded - AnvilLoad(@drawWord[#DRW_SHOWN]) : EndIf
+  *info\waitMicros = drawMicros(drawWaitLast) : *info\waitMicrosAll = drawMicros(drawWaitAll)
+  *info\workMicros = drawMicros(drawWorkLast) : *info\workMicrosAll = drawMicros(drawWorkAll)
+  ProcedureReturn 0
+EndProcedure
+
+; While the program's core draws.
+Procedure.i drawHere(op.i, context.i, request.i, bytes.i)
+  Define rc.i
+  If op = #NEON_SERVICE_OPEN
+    drawKept = 0 : drawFrames = 0 : drawMost = 0 : drawWaitLast = 0 : drawWaitAll = 0 : drawRefusedLate = 0 : drawStarts = 0 : drawLastCore = 0
+    drawWorkLast = 0 : drawWorkAll = 0 : nvcOverlapN = 0
+    drawLetGo = 0 : drawLetGos = 0 : drawApartLeast = 0 : drawApartMost = 0 : drawApartOff = 0 : drawTime = 0 : drawStep = 0
+  ElseIf drawKept <> 0 And op <> #NEON_SERVICE_QUERY
+    rc = drawKept : drawKept = 0
+    If op <> #NEON_SERVICE_ABORT And op <> #NEON_SERVICE_CLOSE : ProcedureReturn rc : EndIf
+  EndIf
+  rc = VulkanNeonServiceDispatch(op, context, request, bytes)
+  If op = #NEON_SERVICE_OPEN And rc > 0 : DrawCoreStart() : EndIf
+  ProcedureReturn rc
+EndProcedure
+
+Procedure.i DrawDispatch(op.i, context.i, request.i, bytes.i)
+  Define rc.i, font.i
+  If op = #NEON_SERVICE_DRAWING_INFO : ProcedureReturn drawInfo(context, request, bytes) : EndIf
+  If op = #NEON_SERVICE_FRAME_STEP
+    If context = 0 Or context <> avsContext : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+    If request <> 0 Or bytes <> 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    If drawCore = 0 Or drawPeriod < 1 : ProcedureReturn 0 : EndIf
+    ProcedureReturn drawMicros(drawStep)
+  EndIf
+  If op = #NEON_SERVICE_QUERY Or drawCore = 0 : ProcedureReturn drawHere(op, context, request, bytes) : EndIf
+  If drawSilent <> 0 Or drawFault <> 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  If op = #NEON_SERVICE_CLOSE And context = avsContext And request = 0 And bytes = 0
+    If drawHome() = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+    ProcedureReturn drawHere(op, context, request, bytes)
+  EndIf
+  drawFind(op, request, bytes)
+  If op = #NEON_SERVICE_ABORT
+    rc = drawAsk(#DRK_ASKED, op, context, request, bytes)
+    drawAsItStands()
+    ProcedureReturn rc
+  EndIf
+  rc = drawHear() : If rc <> 0 : ProcedureReturn rc : EndIf
+  font = -1
+  If drawCopied <> 0
+    If avsMeasures(op) <> 0 Or op = #NEON_SERVICE_TEXT Or op = #NEON_SERVICE_TEXT_MAPPED Or op = #NEON_SERVICE_PREPARE : font = PeekI(request) : EndIf
+  EndIf
+  If avsMeasures(op) <> 0 And drawRoles = 0 And (font < 0 Or font > 3) : ProcedureReturn drawMeasureAsk(op, context, request, bytes) : EndIf
+  If font >= 0 And font <= 3 : drawRoles = 1 : EndIf
+  If drawLater = 0 Or drawMaySend(op) = 0 Or drawDirectLo <> 0
+    rc = drawAsk(#DRK_ASKED, op, context, request, bytes)
+    drawAsItStands()
+    ProcedureReturn rc
+  EndIf
+  Select op
+    Case #NEON_SERVICE_END
+      If drawBound = 0 And request = 0 And bytes = 0 : ProcedureReturn drawFrameEnd(context) : EndIf
+    Case #NEON_SERVICE_TARGET_BIND
+      rc = 0
+      If drawCopied <> 0 And drawBound = 0 And bytes = SizeOf(NeonServiceTargetBindRequest) : rc = drawBindSize(request) : EndIf
+      If rc = 0
+        rc = drawAsk(#DRK_ASKED, op, context, request, bytes)
+        drawAsItStands()
+        ProcedureReturn rc
+      EndIf
+      drawBound = 1
+    Case #NEON_SERVICE_TARGET_UNBIND
+      drawBound = 0
+  EndSelect
+  If drawPut(#DRK_SENT, op, context, request, bytes) = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+; The program has ended without closing the screen (GraphicsServiceLeave).
+Procedure.i DrawReset()
+  If drawHome() = 0 : ProcedureReturn #NEON_SERVICE_ERR_PROVIDER : EndIf
+  drawKept = 0
+  ProcedureReturn VulkanNeonServiceReset()
+EndProcedure
+
+; Every frame the program has ended is on the panel when this is back, and the drawing core does nothing until core 0 asks
+; it for something. On core 0.
+Procedure DrawSettle()
+  If drawCore = 0 : VulkanNeonServiceSettle() : ProcedureReturn : EndIf
+  If drawSilent <> 0 Or drawFault <> 0 : ProcedureReturn : EndIf
+  drawAskPlain(#DRK_SETTLE, 0, 0)
+EndProcedure
+; The same for whoever wants the DMA engine; where core 0 draws itself it is core 0's anyway.
+Procedure DrawStill()
+  If drawCore <> 0 : DrawSettle() : EndIf
+EndProcedure
+
+; For vkstat and console, on whichever core they run.
+Procedure DrawReport()
+  If drawLastCore = 0
+    PrintN("  a program's frames: drawn on the program's own core, or none since the start")
+    ProcedureReturn
+  EndIf
+  Print("  a program's frames drawn on core ") : PrintDec(drawLastCore) : Print(": ") : PrintDec(drawFrames)
+  If drawCore <> 0 : Print(" handed over so far") : Else : Print(" handed over") : EndIf
+  Print(", at most ") : PrintDec(drawMost) : PrintN(" not on the display yet")
+  If drawFrames > 0
+    Print("    microseconds a frame: the program waited for room ") : PrintDec(drawMicros(drawWaitAll / drawFrames)) : Print(" (the last one ") : PrintDec(drawMicros(drawWaitLast))
+    Print("), core ") : PrintDec(drawLastCore) : Print(" worked ") : PrintDec(drawMicros(drawWorkAll / drawFrames)) : Print(" (") : PrintDec(drawMicros(drawWorkLast)) : PrintN(")")
+  EndIf
+  If drawLetGos > #DRAW_SETTLES
+    Print("    microseconds from one return of the program's End to the next: shortest ") : PrintDec(drawMicros(drawApartLeast))
+    Print(", longest ") : PrintDec(drawMicros(drawApartMost))
+    If drawPeriod > 0
+      Print("; more than 1000 off the panel's ") : PrintDec(drawMicros(drawPeriod / 256)) : Print(": ") : PrintDec(drawApartOff)
+      Print(" of ") : PrintDec(drawLetGos - #DRAW_SETTLES)
+    EndIf
+    PrintNl()
+  EndIf
+  Print("    frames recorded while the chip drew the one before ") : PrintDec(nvcOverlapN)
+  Print("; failures told to the program later ") : PrintDec(drawRefusedLate) : PrintNl()
+  Print("    the deepest that core's stack has been since the board started: ") : PrintDec(drawStackLook()) : Print(" of ") : PrintDec(CoreServiceStackSize()) : PrintN(" bytes")
+  If uart_drawLost > 0 : Print("    characters it tried to print, which it may not: ") : PrintDec(uart_drawLost) : PrintNl() : EndIf
+  If drawSilent <> 0 : PrintN("!! it does not answer any more; the board starts again when the program returns") : EndIf
+  If drawFault <> 0 : PrintN("!! it has stopped at a processor exception; the board starts again when the program returns. last stop has it") : EndIf
+EndProcedure
+CompilerElse
+; No such core on this board: the service on the program's core, as registered before.
+Procedure.i DrawDispatch(op.i, context.i, request.i, bytes.i)
+  ProcedureReturn VulkanNeonServiceDispatch(op, context, request, bytes)
+EndProcedure
+Procedure.i DrawReset()
+  ProcedureReturn VulkanNeonServiceReset()
+EndProcedure
+Procedure DrawSettle()
+  VulkanNeonServiceSettle()
+EndProcedure
+Procedure DrawStill()
+EndProcedure
+Procedure DrawReport()
+EndProcedure
+CompilerEndIf

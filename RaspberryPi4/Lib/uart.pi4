@@ -862,6 +862,12 @@ EndProcedure
 Procedure UartWrite(c.i)
   Define f.i
   Define n.i
+  If uart_drawCore <> 0
+    If UartOnDrawCore() <> 0
+      uart_drawLost = uart_drawLost + 1
+      ProcedureReturn 0
+    EndIf
+  EndIf
   ; A MESSAGE NEVER TOUCHES THE WIRE, THE SCREEN OR THE NETWORK TAP. See
   ; THE MESSAGE CONTEXT above. One compare when no bracket is open.
   If UartMessageActive()<>0

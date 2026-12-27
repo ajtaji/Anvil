@@ -66,6 +66,7 @@ Procedure nvcImageSpriteRelease(set.i,view.i,image.i,memory.i)
 EndProcedure
 Procedure nvcParticlePaletteRelease() : EndProcedure
 Procedure nvcOutlineRelease() : EndProcedure
+Procedure nvcOtherRelease() : EndProcedure
 Procedure nvcLineStreamRelease() : EndProcedure
 Procedure nvcBudgetReset() : EndProcedure
 Procedure vkFreeCommandBuffers(device.i,pool.i,count.i,*cmd)
