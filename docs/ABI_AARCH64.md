@@ -10,6 +10,10 @@ firmware entering a lower level is an open bring-up gap, not another supported
 execution mode. In particular, the experimental UNO Q UEFI route has not yet
 met the EL3 entry requirement. There is no approved privilege downshift here.
 
+The Raspberry Pi 4's monitor steps down to EL2 by itself after its EL3 entry
+([`design/rings_a64.md`](design/rings_a64.md)); its payloads are entered at EL2 with it.
+A payload reads `CurrentEL` if it has to know, and asks for nothing below or above.
+
 At payload entry:
 
 - `x0` holds the service-table address when the validated container requested

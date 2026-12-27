@@ -146,7 +146,7 @@ dtdebug=on
 
 The first two comments in the historical config referred to U-Boot. The
 current package boots Anvil directly from firmware; it does not load U-Boot.
-The active directives above select the required custom stub so Anvil enters
+The active directives above select the required custom stub so Anvil is entered
 at EL3.
 
 Line by line, the ones that matter:
@@ -276,9 +276,10 @@ A boot that stops at `USB host (xHCI)` and a boot that stops at
 
 **The exception level is read from the processor, not printed as prose.**
 The line above says "exception level 2" because that session was an EL2
-boot, before the firmware stub existed. With the stub installed it reads
-"exception level 3", because the code decodes the current level register
-and prints the digit it finds.
+boot, before the firmware stub existed. With the stub and builds 98 to 611 it read
+"exception level 3". It reads 2 again now, for another reason: the monitor comes in at
+level 3 and steps down by itself. The code decodes the current level register
+and prints the digit it finds; `level` says which of the two cases it is.
 
 @NOTE This transcript is historical and predates the EL3 stub. Hardware
 acceptance for the Pi 4 EL3 path is recorded in
@@ -397,11 +398,12 @@ from an example, from a previous build, or from this book.
 
 @SECTION The EL3 stub, and the reason to be careful
 
-Anvil's supported runtime is EL3 - the highest privilege level on this
-processor. `armstub8.bin` is required. The firmware loads it at address zero
+Anvil is entered at EL3 - the highest privilege level on this
+processor - and `armstub8.bin` is required for that. The firmware loads it at address zero
 and enters it at EL3; it does the machine setup the stock stub does, then
 branches straight into `KERNEL8.IMG` without returning to EL2. The monitor
-checks its current exception level and refuses a lower-level entry.
+steps down to EL2 itself and keeps a page of its own code at EL3. Without the
+stub that page does not exist, and the other three cores cannot be used.
 
 It is 512 bytes. It is a source translation of Raspberry Pi's own stub,
 pinned to a named upstream commit, and it keeps its upstream
@@ -410,8 +412,7 @@ BSD-3-Clause notice.
 @TRAP **A monitor watchdog cannot repair a bad firmware-stage stub.** If
 the board fails before Anvil starts, nothing on the board can help you and you
 must restore files from a host. Keep physical access to the medium and a known
-good copy of both the image and stub before changing the package. Do not test
-the new monitor at EL2 first: Anvil refuses that entry level.
+good copy of both the image and stub before changing the package.
 
 @FRAG
 1. Back up the existing boot files and `CONFIG.TXT` to a host and verify the
@@ -420,13 +421,13 @@ the new monitor at EL2 first: Anvil refuses that entry level.
    package. Keep the firmware files already supplied for the board.
 3. Verify `kernel8.img` and `armstub8.bin` against that package's
    `SHA256SUMS`; ensure `config.txt` contains `armstub=armstub8.bin`.
-4. Connect serial, power the board, and confirm `info` reports EL3 before
-   using other commands.
+4. Connect serial, power the board, and type `level`: core 0 at level 2, and
+   Anvil's own page above it at level 3.
 @ENDFRAG
 
 If the board fails before the prompt, restore the complete known-good image,
-stub, and configuration from the host. Removing `armstub=` is not a usable
-Anvil fallback because the monitor deliberately refuses EL2.
+stub, and configuration from the host. Removing `armstub=` is no
+fallback: programs then have no console beside them and no core to draw on.
 
 @SECTION When the board goes out
 

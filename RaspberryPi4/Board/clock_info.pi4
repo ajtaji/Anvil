@@ -160,6 +160,12 @@ Procedure CmdInfo()
     PrintN("            Remove the armstub line from CONFIG.TXT and reset to go back")
     PrintN("            to level 2.")
     Print("            SCTLR_EL3 = $")
+  ElseIf El3RestThere() <> 0
+    PrintN(", the kernel's. Our own arm stub started")
+    PrintN("            this monitor at level 3 and it stepped down by itself. What stays")
+    PrintN("            above it is a page of its own code that starts and takes back the")
+    PrintN("            other cores: `level` has the details.")
+    Print("            SCTLR_EL2 = $")
   Else
     PrintN(", where the firmware's own arm stub hands")
     PrintN("            over. That stub sets the machine up at level 3 and drops to")

@@ -1038,8 +1038,9 @@ WHILE A PROGRAM RUNS
   reset                the hard way: it ends the program at once, as a power cut
                        does, and says so when that cuts off a file being written
 
-PI 4 EL3 ACCEPTANCE
-  el3test              one bounded secure-timer IRQ, then one controlled BRK
+EXCEPTION LEVELS AND THE OTHER CORES
+  level                which exception level each core runs at, and what is above it
+  el3test              one IRQ of the monitor's own level's timer, then one controlled BRK
   coretest status      resident secondary-core ownership and last result
   coretest run         16 coherent job rounds on cores 1, 2 and 3
   coretest service     a long job on core 3 beside a parallel run, then stopped

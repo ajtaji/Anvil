@@ -4,6 +4,18 @@
 briefly enables the secure physical timer IRQ and then executes one tightly
 qualified BRK to prove exception entry and return.
 
+**On the Raspberry Pi 4 the monitor runs at level 2 since the change described in
+[`design/rings_a64.md`](design/rings_a64.md), and the command tests that level**: its
+own timer (`CNTHP`, INTID 26, the non-secure GIC view) and a BRK taken through
+`VBAR_EL2`. It asks the processor for the level and prints it. What follows, and every
+result quoted, is the level-3 form, which the same code still is on a board that
+stays there. The level-2 form's timer interrupt and BRK have not been seen on a board yet.
+
+Code -2 is a refusal before anything was touched, and the command says which: a deadman
+counting, the controller and the watchdog held, or a foreign interrupt line enabled or in
+service. After `coretest` the resident cores hold both; the command sends the cores
+home first, as `run` does, and goes on. An interrupt that does not arrive is -4.
+
 ## Requirements and ownership
 
 The command requires core 0, measured EL3, all DAIF bits masked, the installed

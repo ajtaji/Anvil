@@ -39,7 +39,16 @@ memory map and devices. A payload's architecture must be validated before
 loading or execution. Adding a machine never makes incompatible payload code
 executable on it.
 
-**For the existing AArch64 targets, EL3 remains mandatory.** This covers the
+**Every AArch64 target must be entered at EL3.** On the Raspberry Pi 4 the monitor
+then steps down to EL2 by itself, on every core it uses, and EL3 keeps
+Anvil's own remainder (`RaspberryPi4/Lib/el3_rest.pi4`) and nothing else. `Main`
+after its first lines, the monitor's services and its payloads run at EL2 there.
+This is the one approved lower-level runtime; the reasons, the duties left at EL3
+and the way to unprivileged programs are in
+[`design/rings_a64.md`](design/rings_a64.md). Everything below about a monitor that
+stays at EL3 holds for the other boards.
+
+**For the other existing AArch64 targets, EL3 remains mandatory.** This covers the
 firmware-to-compiled-entry handoff, `Main`, the monitor's ordinary services,
 and return from a payload. An EL3 stub that executes `ERET` to EL2 or EL1 before
 entering Anvil is not compliant. Every board entry must preserve and verify
@@ -50,10 +59,10 @@ An existing lower-level firmware or bootloader path is not an exception. Do
 not select EL2/EL1 for convenience or because a current stub, UEFI application,
 test, or driver already uses it. If a board truly cannot provide EL3 entry,
 document the hardware/firmware contract and evidence that rules it out, then
-bring the proposed exception to the user before changing the design. There is
-no approved lower-level exception by default. A non-Anvil payload may have a
-separate deliberate handoff contract, but Anvil itself must remain at EL3 and
-resume there.
+bring the proposed exception to the user before changing the design. The
+Raspberry Pi 4 above is the only approved one. A non-Anvil payload may have a
+separate deliberate handoff contract, but Anvil itself must remain at its own
+level (EL3, and EL2 on the Raspberry Pi 4) and resume there.
 
 EL3 entry checks must cover the compiled `_start` and `Main`, an aligned
 EL3-selected stack, firmware arguments, DAIF, CPTR_EL3/FP access, VBAR_EL3,
@@ -73,7 +82,7 @@ entry gaps. A lower-level path remains a gap, not an approved exception:
 | Board | Observed source entry path | Status under this rule |
 |---|---|---|
 | Raspberry Pi 3 | The custom Pi 3 stub remains at EL3; the direct monitor captures `x0`, installs EL3 vectors, and refuses a non-EL3 handoff. | Hardware verified on a Pi 3 Model B v1.2 through Build 35: EL3 boot, automatic Wi-Fi/DHCP, TrueType before banner, CRC-checked wireless transfer, and a VideoCore IV offscreen clear. The clear does not establish a Vulkan or scanout backend. |
-| Raspberry Pi 4 | `RaspberryPi4/Board/armstub8.asm` retains EL3 and the monitor verifies EL3 at runtime. The supported card configuration must select the custom `armstub8.bin`; stock-stub EL2 is refused. | EL3 hardware acceptance exists from Build 99 onward. Live build 242 also booted with the resident Vulkan/Neon console, Wi-Fi and saved TrueType settings; the packaged image remains older than this live build. |
+| Raspberry Pi 4 | `RaspberryPi4/Board/armstub8.asm` enters the monitor at EL3; the monitor steps down to EL2 and leaves `RaspberryPi4/Lib/el3_rest.pi4` at EL3. The supported card configuration must select the custom `armstub8.bin`: under the stock stub there is no such remainder and cores 1 to 3 cannot be used. | The approved exception above. EL3 hardware acceptance exists for Builds 99 to 611; the EL2 monitor first ran on the board on 2026-12-27, from memory. Live build 242 also booted with the resident Vulkan/Neon console, Wi-Fi and saved TrueType settings; the packaged image remains older than this live build. |
 | Rock Pi 4C | The direct-SD BL3X trust image enters Anvil at EL3. `RockPi4C/Board/board.rockpi4c` captures EL3 state, checks the entry contract and initializes timer/UART before display and storage. | Build 147 boots Anvil at EL3 on the original 4C v1.2. HDMI, SD/exFAT and eMMC file operations are documented in `RockPi4C/README.md`; production Vulkan/Mali rendering remains open. The older U-Boot EL2 route is not the current direct-SD path. |
 | Arduino UNO Q | Current board composition is a UEFI application entered at EL1. | Experimental port; EL3 entry is pending. Preserve the existing port while replacing the entry contract; UEFI's current launch level is not evidence that EL3 is impossible. |
 | Raspberry Pi 5 | `RaspberryPi5/Board/armstub8-2712.asm` retains EL3. The shared `RaspberryPi4/Board/board.pi4` composition has BCM2712 branches, links at `$80000` and validates the Pi 5 boot placement. `RaspberryPi5/Boot/board.pi4` is an older serial-only probe. | Hardware boot from commit `f385c7b` reached Anvil's `pmf>` at EL3 with HDMI console, caches and board services. PCIe/RP1 inbound-window adoption blocked USB, storage and Ethernet on that boot; later fixes and GPU work require separate validation. |

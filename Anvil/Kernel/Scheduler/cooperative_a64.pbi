@@ -39,8 +39,14 @@ ProcedureNaked ScReadEnvironment()
     str x9, [x10]
     movz x11, #0
     cmp x9, #12
+    b.eq sc_fp_level3
+    cmp x9, #8
     b.ne sc_fp_done
+    mrs x10, cptr_el2
+    b sc_fp_level
+sc_fp_level3:
     mrs x10, cptr_el3
+sc_fp_level:
     movz x12, #1024
     and x10, x10, x12
     cbnz x10, sc_fp_done
@@ -197,9 +203,11 @@ Procedure.i ScValidEnvironment()
   ScReadEnvironment()
   If sc_fpready = 0 : ProcedureReturn 0 : EndIf
   If sc_level = 0
-    ; Initial backend requires EL3; lower-EL trap permissions need a trusted
-    ; handoff contract. This is never callable from unprivileged EL0.
-    If sc_environment <> 12 : ProcedureReturn 0 : EndIf
+    ; The monitor's own level: 2 or 3. A switch touches no register of either;
+    ; what differs is which one says that floating point is not trapped, and that
+    ; is read above. Level 1 has traps above it that it cannot see, and this is
+    ; never callable from unprivileged EL0.
+    If sc_environment <> 12 And sc_environment <> 8 : ProcedureReturn 0 : EndIf
     sc_level = sc_environment
     sc_core = sc_observed_core
   ElseIf sc_environment <> sc_level Or sc_observed_core <> sc_core

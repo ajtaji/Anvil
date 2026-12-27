@@ -56,6 +56,14 @@ Procedure HwExceptionDraw()
   ScreenServiceTick()
 EndProcedure
 
+; The core, the level the fault was taken at and the one it came from: SPSR's mode has that in bits 3 and 2. A fault
+; "from level 3" was handed down by the part that stays there (RaspberryPi4/Lib/el3_rest.pi4).
+Procedure HwExceptionSayWhere()
+  Print("   On core ") : PrintDec(ExceptionCore())
+  Print(", taken at exception level ") : PrintDec(ExceptionEl())
+  Print(" from level ") : PrintDec((ExceptionSpsr() >> 2) & 3) : PrintN(".")
+EndProcedure
+
 Procedure HwExceptionReport()
   ; A payload that stops here never returns, and the deadman then resets the
   ; board and takes this report with the UART. Recording it first, in the
@@ -147,6 +155,7 @@ Procedure HwExceptionReport()
   Print("   PC=") : PutHex16(ExceptionPc())
   Print(" FAR=") : PutHex16(ExceptionFar())
   Print(" SP=") : PutHex16(ExceptionSp()) : PrintNl()
+  HwExceptionSayWhere()
   StopRecordRestart()
 EndProcedure
 

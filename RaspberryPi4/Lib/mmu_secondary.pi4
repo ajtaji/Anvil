@@ -5,21 +5,28 @@
 ;  includes it for the explicit, bounded `coretest` acceptance path; boot does
 ;  not activate it and no general scheduler enters it.
 ;
-;  The primary getters are valid only under the pinned EL3 entry contract. The raw join is a naked,
-;  no-parameter ASM procedure.  It owns no BSS, stack, device, watchdog or
-;  console state and calls nothing.  Register ABI on entry:
+;  A CORE ARRIVES AT LEVEL 3 AND LEAVES THIS FILE AT LEVEL 2. The boot stub
+;  keeps cores 1 to 3 in its waiting loop at level 3; the monitor and the tables
+;  they join are level 2's (el3_rest.pi4). So the join has two halves: what
+;  needs level 3 or was proven there (the cold checks, SMPEN, the private L1),
+;  then the step down, then level 2's translation registers.
 ;
-;    x19 expected EL (must be 3)    x20 TTBR0_EL3
-;    x21 TCR of that EL             x22 MAIR of that EL
-;    x23 complete live SCTLR        x0..x18 scratch
+;  The primary getters are valid only at level 2. The raw join is a naked,
+;  no-parameter ASM procedure.  It owns no BSS, device, watchdog or console
+;  state, needs a valid SP and calls the step down alone.  Register ABI on entry:
 ;
-;  It proves EL3, CPUECTLR_EL1.SMPEN and an as-found SCTLR with M, C and I all
-;  clear. Set/way invalidation is restricted to the core-private L1 data
+;    x19 the level to join (must be 2)  x20 TTBR0_EL2
+;    x21 TCR_EL2                        x22 MAIR_EL2
+;    x23 complete live SCTLR_EL2        x0..x18 and x28 scratch
+;
+;  It proves EL3, CPUECTLR_EL1.SMPEN and an as-found SCTLR_EL3 with M, C and I
+;  all clear. Set/way invalidation is restricted to the core-private L1 data
 ;  cache: the A72 cluster L2 is shared with the live primary and must never be
 ;  selected here. It returns x0=1 only after invalidating private cold L1,
-;  installing the EL3 translation registers, invalidating the EL3 TLB and the
-;  I-cache, enabling the recorded SCTLR, and reading every register back.
-;  x19..x30 are preserved (x30 is the incoming BL return address). The
+;  stepping down, installing the EL2 translation registers, invalidating the
+;  EL2 TLB and the I-cache, enabling the recorded SCTLR, and reading every
+;  register back.
+;  x19..x27, x29 and x30 are preserved (x30 is the incoming BL return address). The
 ;  private-L1 walk is independently derived from
 ;  the architected CSSELR_EL1/CCSIDR_EL1/DC ISW fields and the Cortex-A72 cache
 ;  topology in Arm TRM 100095 r0p3; no existing U-Boot-derived source is reused.
@@ -30,21 +37,23 @@
 ;  cache coherency, TLB maintenance or system-register behaviour on silicon.
 ; ======================================================================
 
+XIncludeFile "RaspberryPi4/Lib/el3_rest.pi4"
+
 Procedure.i MmuSecondaryTtbr0()
   ASM
-    mrs  x0, ttbr0_el3
+    mrs  x0, ttbr0_el2
   EndASM
 EndProcedure
 
 Procedure.i MmuSecondaryTcr()
   ASM
-    mrs  x0, tcr_el3
+    mrs  x0, tcr_el2
   EndASM
 EndProcedure
 
 Procedure.i MmuSecondaryMair()
   ASM
-    mrs  x0, mair_el3
+    mrs  x0, mair_el2
   EndASM
 EndProcedure
 
@@ -56,7 +65,7 @@ ProcedureNaked MmuSecondaryJoinRaw()
     lsr  x9, x9, #2
     cmp  x9, #3
     b.ne mmuSecJoinFail
-    cmp  x19, #3
+    cmp  x19, #2
     b.ne mmuSecJoinFail
 
     ; A cold record that does not request M, C and I together cannot join the
@@ -124,27 +133,36 @@ mmuSecJoinInvSet:
     dsb  sy
     isb
     ic   iallu
+    dsb  sy
+    isb
 
-    tlbi alle3
+    ; THE STEP DOWN. From the next instruction but one this core is at level 2,
+    ; on the same stack, with the level-2 registers el3_rest.pi4 writes. Level 3
+    ; never had its MMU or a cache on here, so nothing of it is left in either.
+    mov  x28, x30
+    bl   el3RestDropHere
+    mov  x30, x28
+
+    tlbi alle2
     dsb  sy
     isb
-    msr  ttbr0_el3, x20
-    msr  tcr_el3, x21
-    msr  mair_el3, x22
+    msr  ttbr0_el2, x20
+    msr  tcr_el2, x21
+    msr  mair_el2, x22
     dsb  sy
     isb
-    msr  sctlr_el3, x23
+    msr  sctlr_el2, x23
     isb
-    mrs  x9, ttbr0_el3
+    mrs  x9, ttbr0_el2
     cmp  x9, x20
     b.ne mmuSecJoinFail
-    mrs  x9, tcr_el3
+    mrs  x9, tcr_el2
     cmp  x9, x21
     b.ne mmuSecJoinFail
-    mrs  x9, mair_el3
+    mrs  x9, mair_el2
     cmp  x9, x22
     b.ne mmuSecJoinFail
-    mrs  x9, sctlr_el3
+    mrs  x9, sctlr_el2
     cmp  x9, x23
     b.ne mmuSecJoinFail
 

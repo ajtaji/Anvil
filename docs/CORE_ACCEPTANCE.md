@@ -3,6 +3,11 @@
 Status: **passed on Pi 4 silicon in Anvil builds 98 and 99**. This command is a bounded
 acceptance instrument, not a general SMP scheduler.
 
+**The levels have changed since.** The monitor and its workers run at EL2; a core still
+arrives from the boot stub's loop at EL3, is brought down in the join, and goes back to a
+loop at EL3 when it is released ([`design/rings_a64.md`](design/rings_a64.md)). Where this
+note says EL3 of the primary, of a worker or of a register, it records what was run then.
+
 ## Commands
 
 | Command | Action |

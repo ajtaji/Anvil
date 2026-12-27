@@ -65,7 +65,8 @@ Boards/RaspberryPi4/sdcard/
 ```
 
 **The images.** The card package includes both the Pi 4 monitor and the custom
-EL3 entry stub. The stub is required: Anvil refuses to run below EL3. Check the
+EL3 entry stub. The stub is required: Anvil is entered at EL3, keeps a small part of
+its own there and runs its monitor at EL2. Check the
 package hashes before copying it:
 
 ```sh
@@ -264,7 +265,7 @@ python3 tools/a64/el3_runtime_emitted_check.py --compiler /path/to/PureMetalForg
 ```
 
 This produces `build/pi4/armstub8.bin`. It is selected by the released Pi 4
-card configuration and required because stock-stub EL2 is refused. It is not
+card configuration and required because Anvil's own part at EL3 needs it. It is not
 part of `all`. Build 98 and the checked stub passed a witnessed
 physical power cycle on Pi 4: EL3 entry, the secure timer, controlled fault,
 USB/storage and DMA/V3D display all passed. The final cleanup build 99 then

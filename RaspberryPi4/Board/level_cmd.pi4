@@ -1,0 +1,80 @@
+; SPDX-License-Identifier: MIT
+; level_cmd.pi4 - `level`: which exception level each core runs at, and what is above it.
+;
+; Every number is read when it is asked for, from this core's registers or from what the
+; other core wrote down when it came in. It works at the prompt and beside a program
+; (console_core.pi4), so it writes nothing that another core reads.
+;
+; Include after exceptions.pbi, interrupts.pi4 and core_service_cmd.pi4.
+
+; `el3test`. After `coretest` cores 1 to 3 stay with the monitor, and with them the interrupt
+; controller and the watchdog, which this test needs. They wait for work and have none, so they are
+; sent home first, as `run` does before it enters a program.
+Procedure CmdOwnLevelTest()
+  If CoreAcceptOwnsSecondaries() <> 0
+    PrintN("Cores 1 to 3 are with the monitor since `coretest`. They go back to their waiting loop first.")
+    If CacheSecondariesHome(1) = 0
+      PrintN("!! They did not go back, so nothing was tested. `coretest status` has the reason.")
+      ProcedureReturn
+    EndIf
+  EndIf
+  CmdEl3Accept()
+EndProcedure
+
+Procedure levelCore(core.i)
+  Define row.i
+  Print("  core ") : PrintDec(core) : Print("    ")
+  If core = ExceptionCore()
+    Print("level ") : PrintDec(MmuEl()) : PrintN(", read from the processor: it answers this command.")
+    ProcedureReturn
+  EndIf
+  If core = 0
+    Print("level ") : PrintDec(ExceptionEl()) : PrintN(", the monitor's main core: it has the program.")
+    ProcedureReturn
+  EndIf
+  row = CoreRawRowAddr(core)
+  If core_raw_released[core] <> 0 And PeekI(row + #CORE_RAW_R_STATE * 8) = #CORE_RAW_STATE_READY
+    Print("level ") : PrintDec((PeekI(row + #CORE_RAW_R_EL * 8) >> 2) & 3)
+    If core_svc_active[core] <> 0
+      Print(", and it ") : UartWriteStr(CoreServiceWords(core)) : PrintN(".")
+    Else
+      PrintN(", waiting for a part of a calculation.")
+    EndIf
+    ProcedureReturn
+  EndIf
+  If El3RestThere() <> 0 Or MmuAtEl3() <> 0
+    PrintN("level 3, in the waiting loop it was started in. It is brought in when it is needed.")
+  Else
+    PrintN("in the waiting loop of a boot stub that is not Anvil's, and not used.")
+  EndIf
+EndProcedure
+
+Procedure CmdLevel()
+  Define core.i
+  SkipSpace()
+  If gLine[gPos] <> 0
+    PrintN("? level takes no arguments.")
+    ProcedureReturn
+  EndIf
+  PrintN("EXCEPTION LEVELS")
+  For core = 0 To 3 : levelCore(core) : Next
+  Print("  program   level ") : PrintDec(ExceptionEl())
+  PrintN(", the monitor's own. Nothing keeps a program out of the monitor's memory.")
+  If El3RestThere() <> 0
+    PrintN("  above     level 3 holds one page of Anvil's code and no more. It started this core at level 2,")
+    PrintN("            starts the others there and takes them back, answers for the registers only")
+    PrintN("            level 3 can read, and hands a fault of its own down to be reported.")
+    Print("            Its vectors are at ") : PutAddr(El3RestSays(#EL3_SAYS_VBAR))
+    Print(", SCR_EL3 = $") : PutHex8(El3RestSays(#EL3_SAYS_SCR))
+    Print(", CPUECTLR_EL1 = $") : PutHex16(El3RestSays(#EL3_SAYS_CPUECTLR)) : PrintNl()
+    If el3_rest_left = 0
+      PrintN("            It belongs to the monitor that started this one: this one was entered at level 2.")
+    EndIf
+  ElseIf MmuAtEl3() <> 0
+    PrintN("  above     nothing: level 3 is the highest there is, and the monitor is at it.")
+    MonStepDownSay()
+  Else
+    PrintN("  above     the firmware's own boot stub, and nothing of Anvil's. The other cores need")
+    PrintN("            Anvil's: put armstub8.bin and its line in CONFIG.TXT on the boot medium.")
+  EndIf
+EndProcedure

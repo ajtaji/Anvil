@@ -13,7 +13,7 @@ Procedure CoreServiceSayWhy()
     Case #CORE_SVC_ERR_ARG
       PrintN("the service's procedure, its stop procedure or the seconds are not valid.")
     Case #CORE_SVC_ERR_CONTEXT
-      PrintN("services are handled from core 0 at EL3, interrupts masked, caches on.")
+      PrintN("services are handled from core 0 at exception level 2, interrupts masked, caches on.")
     Case #CORE_SVC_ERR_BOARD
       PrintN("this board offers no resident owner for its other cores.")
     Case #CORE_SVC_ERR_RUNNING

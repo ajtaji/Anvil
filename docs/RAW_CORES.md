@@ -10,6 +10,11 @@ cores cannot safely execute general generated procedures at the same time.
 There is no `CoreStart(callback, argument)` promise, forced preemption,
 interrupt delivery, scheduler, or generic callback in this milestone.
 
+**The levels have changed since.** The monitor and its workers run at EL2; a core still
+arrives from the boot stub's loop at EL3, is brought down in the join, and goes back to a
+loop at EL3 when it is released ([`design/rings_a64.md`](design/rings_a64.md)). Where this
+note says EL3 of the primary, of a worker or of a register, it records what was run then.
+
 ## Source boundary
 
 `RaspberryPi4/Lib/mmu_secondary.pi4` owns the secondary-specific translation

@@ -170,16 +170,18 @@ Anvil refuses that entry level; this is not a supported boot arrangement.
 
 **With the Pi 4 firmware stub installed**, its AArch64 `armstub8.bin`
 runs first at EL3, sets up the Pi 4 machine state and enters that monitor
-at EL3. The Pi 3 uses a separate stub: it starts at EL3, configures the
+at EL3. The monitor then steps down to EL2 by itself, on every core it uses, and
+leaves one page of its own code at EL3: that page starts the other cores and
+takes them back (`level`, chapter 4). The Pi 3 uses a separate stub: it starts at EL3, configures the
 BCM2837 timer and SMP state, parks the other cores, and branches to its
 complete `kernel8.img` while remaining at EL3. It passes the firmware DTB in
-x0. Both supported Pi boot paths keep Anvil at EL3.
+x0, and its monitor stays there.
 
 **A payload is entered at the same level Anvil is running at.** Anvil
 does not change the level to enter you and you must not change it either.
 
-@TRAP **Never hard-code the exception level in a payload.** Anvil requires
-EL3 on every supported monitor. A payload should still use the service table
+@TRAP **Never hard-code the exception level in a payload.** It is 2 on the Pi 4 and
+3 on the Pi 3, and it has changed before. Use the service table
 for hardware services instead of taking ownership of board registers.
 
 @NOTE The Pi 4 stub remains a separate boot artifact; the Pi 3 `pi3`

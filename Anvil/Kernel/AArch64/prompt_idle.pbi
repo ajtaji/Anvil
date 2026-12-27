@@ -1,5 +1,15 @@
 ; AArch64 counter-event idle mechanism selected by the board composition.
-; Existing clock, EL3, readback and watchdog qualification requirements remain.
+; Existing clock, level, readback and watchdog qualification requirements remain.
+
+; THE LEVELS THE WAIT IS QUALIFIED AT. 3 everywhere. On the Raspberry Pi 4 the
+; monitor runs at 2 (RaspberryPi4/Lib/el3_rest.pi4) and at 3 in a start that could not
+; step down; the wait is measured at every start there, whichever it is.
+Procedure.i AnvilIdleLevelOk()
+  CompilerIf #PMF_CHIP = 2711
+  If HwIdEl() = 2 : ProcedureReturn 1 : EndIf
+  CompilerEndIf
+  ProcedureReturn Bool(HwIdEl() = 3)
+EndProcedure
 
 Global anvil_promptWfeReady.i = 0
 Global anvil_promptWfeEnabled.i = 0
@@ -31,7 +41,7 @@ EndProcedure
 
 ; Establish CNTKCTL_EL1's virtual-counter event stream. This does not
 ; claim the stream wakes WFE on this particular board; the board must run
-; its bounded EL3 wake probe and call AnvilSchedulerWfeVerified(1).
+; its bounded wake probe and call AnvilSchedulerWfeVerified(1).
 Procedure.i AnvilSchedulerPrepareWfe()
   Define x0.i
   Define hz.i
@@ -44,7 +54,7 @@ Procedure.i AnvilSchedulerPrepareWfe()
   Define secondCount.i
   Define readback.i
 
-  If HwIdEl() <> 3
+  If AnvilIdleLevelOk() = 0
     ProcedureReturn 0
   EndIf
   hz = AnvilSchedulerCounterHz()
@@ -86,7 +96,7 @@ Procedure.i AnvilSchedulerPrepareWfe()
   ProcedureReturn period
 EndProcedure
 
-; Only call with the board deadman armed. If the configured EL3 event
+; Only call with the board deadman armed. If the configured event
 ; stream does not wake WFE, the hardware watchdog is the external bound.
 ; One unmeasured WFE drains a possibly pending event before the measured wait.
 Procedure.i AnvilSchedulerWakeProbe(samples.i)
@@ -160,7 +170,7 @@ Procedure.i AnvilSchedulerWakeProbeTotalTicks()
 EndProcedure
 
 Procedure AnvilSchedulerWfeVerified(enabled.i)
-  If enabled <> 0 And anvil_promptWfeReady <> 0 And anvil_promptProbePassed <> 0 And HwIdEl() = 3
+  If enabled <> 0 And anvil_promptWfeReady <> 0 And anvil_promptProbePassed <> 0 And AnvilIdleLevelOk() <> 0
     anvil_promptWfeEnabled = 1
   Else
     anvil_promptWfeEnabled = 0
@@ -190,20 +200,23 @@ Procedure.i AnvilSchedulerQualifyPi3Wfe()
   ProcedureReturn anvil_promptWfeEnabled
 EndProcedure
 
-; The BCM2711 EL3/counter path passed deadman-guarded 32-wake silicon
-; probes at both bit 13 and bit 15 with CNTFRQ_EL0 = 54 MHz. Keep the readback and frequency
-; bounds at every boot; a different clock or exception level polls instead.
+; The BCM2711 counter path passed deadman-guarded 32-wake silicon probes at both
+; bit 13 and bit 15 with CNTFRQ_EL0 = 54 MHz, at level 3. The monitor waits at level
+; 2 now, so what was taken over from that proof is measured instead, at every
+; start: four waits of 1.2 ms, each timed, some 10 ms in all. The start's own
+; watchdog stands behind them (board.pi4 calls this inside a step of the start), so
+; an event that never comes is a recorded restart and not a silent board. A wait
+; outside its bounds, another clock or another level polls instead.
 Procedure.i AnvilSchedulerQualifyPi4Wfe()
   anvil_promptWfeReady = 0
   anvil_promptProbePassed = 0
   anvil_promptWfeEnabled = 0
-  If HwIdEl() <> 3 Or AnvilSchedulerCounterHz() <> 54000000
+  If AnvilIdleLevelOk() = 0 Or AnvilSchedulerCounterHz() <> 54000000
     ProcedureReturn 0
   EndIf
-  If AnvilSchedulerPrepareWfe() <= 0
+  If AnvilSchedulerWakeProbe(4) <> 4
     ProcedureReturn 0
   EndIf
-  anvil_promptProbePassed = 1
   AnvilSchedulerWfeVerified(1)
   ProcedureReturn anvil_promptWfeEnabled
 EndProcedure
@@ -212,7 +225,7 @@ Procedure.i HwPromptIdleReady()
   If anvil_promptWfeEnabled = 0 Or anvil_promptWfeReady = 0
     ProcedureReturn 0
   EndIf
-  If HwIdEl() <> 3
+  If AnvilIdleLevelOk() = 0
     ProcedureReturn 0
   EndIf
   ProcedureReturn 1

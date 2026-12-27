@@ -50,7 +50,7 @@ Procedure coreAcceptSayRefused()
 EndProcedure
 Procedure CmdCoreAcceptRun()
   If CoreAcceptRun() <> 0
-    PrintN("coretest PASS: 16 nonce rounds, three resident EL3 workers.")
+    PrintN("coretest PASS: 16 nonce rounds, three resident workers at exception level 2.")
   Else
     PrintN("coretest REFUSED/FAILED; see error and core below.")
     coreAcceptSayRefused()

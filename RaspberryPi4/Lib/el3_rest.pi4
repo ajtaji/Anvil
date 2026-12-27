@@ -1,0 +1,406 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  el3_rest.pi4 - WHAT STAYS AT EXCEPTION LEVEL 3 ON THE RASPBERRY PI 4
+;
+;  Our boot stub (RaspberryPi4/Board/armstub8.asm) enters the monitor at
+;  level 3 and leaves cores 1 to 3 in its waiting loop there. The monitor,
+;  its drivers, its service cores and the programs run at level 2. This file
+;  is the step down and all that is left above it. The whole picture, and why
+;  the level is 2 and not 1, is in docs/design/rings_a64.md.
+;
+;  ITS DUTIES, AND THERE ARE NO OTHERS:
+;    1. El3RestDrop: one core from level 3 to level 2, with every level-2
+;       control register written, not taken as found.
+;    2. SMC "what are you" (#EL3_REST_ASK): the registers level 2 cannot read
+;       (SCR_EL3, VBAR_EL3) and CPUECTLR_EL1, whose SMPEN bit says that the
+;       core takes part in cache coherency.
+;    3. SMC "take this core back" (#EL3_REST_HOME): cores 1 to 3 go back into
+;       a waiting loop at level 3 that is the stub's in all but its place:
+;       SCR_EL3 as the stub left it, MMU and caches off, woken by the
+;       firmware's slot at $D8 + 8 * core. The next monitor, or this one,
+;       releases them as after a cold start.
+;    4. An exception that arrives at level 3 and is no SMC is handed to the
+;       level-2 vectors of the core it happened on, with its ESR, ELR, FAR and
+;       SPSR, so it is reported and recorded as any other fault is.
+;
+;  IT HAS NO STACK, NO VARIABLE, NO DEVICE AND NO CACHE. The MMU and the caches
+;  of level 3 are off, so a load or a store here would go past the caches that
+;  level 2 works through. The one word it reads is the firmware's slot, which
+;  whoever writes it cleans to memory. TPIDR_EL3 is its only scratch.
+;
+;  WHAT IT IS NOT. No PSCI: nothing on this board asks for it. It is no
+;  protection from the monitor: there is no hardware on this chip that keeps
+;  level 2 from writing over these instructions. It is a boundary of duties.
+;
+;  THE OTHER BOARDS. Only the BCM2711 calls it. The Raspberry Pi 5 has the
+;  same board file and stays at level 3 (docs/design/rings_a64.md, "The other
+;  boards").
+;
+;  Registers: Arm Architecture Reference Manual for A-profile, the pages of the
+;  registers named; the level-2 values are the ones U-Boot writes on its way
+;  through that level (arch/arm/include/asm/macro.h, armv8_switch_to_el1_m)
+;  and the stock stub's SCTLR_EL2.
+;
+;  Requires mmu.pi4 before it.
+; ======================================================================
+
+; THE MARK, AND WHY THERE IS ONE. A monitor that another monitor starts is entered at
+; level 2 and has to know whether there is something of ours above it: with it an SMC is
+; answered, without it an SMC is an undefined instruction, and no register that level 2
+; can read tells the two apart. So whoever steps down leaves a mark in memory. It must
+; not outlive a restart into a stub that is not ours, and the one place the firmware writes
+; anew at every start, before anything runs, is the stub's own 512 bytes. The last
+; sixteen of them are padding behind its last instruction ($164), so no core that is
+; still on its way through the stub can come by. The first instruction is looked
+; at as well: it is our stub's and not the stock one's.
+#EL3_REST_MARK_AT = $1F0
+#EL3_REST_MARK    = $3152334C45564E41      ; "ANVEL3R1"
+#EL3_REST_STUB    = $D5034FDF              ; msr daifset, #15: armstub8.asm begins with it
+
+#EL3_REST_ASK     = $C3000000              ; SMC numbers of the kind Arm leaves to the board's maker
+#EL3_REST_HOME    = $C3000001              ; both are written out in the ASM below
+
+; What El3RestSays is asked for.
+#EL3_SAYS_MARK    = 0
+#EL3_SAYS_SCR     = 1
+#EL3_SAYS_VBAR    = 2
+#EL3_SAYS_CPUECTLR = 3
+
+Global el3_rest_left.i                     ; 1: this monitor came in at level 3 and has left it
+Global el3_rest_found.i                    ; 0 not looked yet, 1 there is one, 2 there is none
+
+; ----------------------------------------------------------------------
+;  THE VECTORS. For level 3 the ninth entry, "synchronous, from a lower level
+;  in AArch64", is the SMC's; every other one hands on.
+; ----------------------------------------------------------------------
+ProcedureNaked El3RestCode()
+  ASM
+    b el3RestVectorsEnd
+    .align 2048
+el3RestVectors:
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestCall
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+    b el3RestHandOn
+    .align 128
+
+el3RestCall:
+    msr tpidr_el3, x9
+    mrs x9, esr_el3
+    lsr x9, x9, #26
+    cmp x9, #23                       ; EC $17: an SMC of AArch64
+    b.ne el3RestHandOnSaved
+    ; Level 2 alone is served. A guest at level 1 is told that there is nothing here.
+    mrs x9, spsr_el3
+    and x9, x9, #12
+    cmp x9, #8
+    b.ne el3RestUnknown
+    movz x9, #0xC300, lsl #16
+    cmp x0, x9
+    b.eq el3RestAsk
+    add x9, x9, #1
+    cmp x0, x9
+    b.eq el3RestHome
+el3RestUnknown:
+    movn x0, #0
+    mrs x9, tpidr_el3
+    eret
+
+el3RestAsk:
+    movz x0, #0x4E41                  ; #EL3_REST_MARK
+    movk x0, #0x4556, lsl #16
+    movk x0, #0x334C, lsl #32
+    movk x0, #0x3152, lsl #48
+    mrs x1, scr_el3
+    mrs x2, vbar_el3
+    mrs x3, cpuectlr_el1
+    mrs x9, tpidr_el3
+    eret
+
+    ; The caller has turned its MMU and caches off and written its own L1 back.
+    ; Core 0 is never taken: it has no slot, and the monitor is on it.
+el3RestHome:
+    mrs x9, mpidr_el1
+    and x9, x9, #3
+    cbz x9, el3RestUnknown
+    lsl x9, x9, #3
+    add x13, x9, #216                 ; $D8 + 8 * core
+    movz x9, #0x05B3                  ; SCR_EL3 as armstub8.asm sets it
+    msr scr_el3, x9
+    isb
+    ic iallu
+    dsb sy
+    isb
+    ; Look first and sleep then: whoever fills the slot sends an event after it,
+    ; and an event that came before the WFE ends that WFE at once.
+el3RestWait:
+    ldr x4, [x13]
+    cbnz x4, el3RestReleased
+    wfe
+    b el3RestWait
+el3RestReleased:
+    movz x0, #0
+    movz x1, #0
+    movz x2, #0
+    movz x3, #0
+    br x4
+
+    ; To level 2, as if the exception had been taken there. VBAR_EL2 is good on
+    ; every core that has come down through El3RestDrop: at first it is the
+    ; parking table below, then the monitor's vectors.
+el3RestHandOn:
+    msr tpidr_el3, x9
+el3RestHandOnSaved:
+    mrs x9, esr_el3
+    msr esr_el2, x9
+    mrs x9, far_el3
+    msr far_el2, x9
+    mrs x9, elr_el3
+    msr elr_el2, x9
+    mrs x9, spsr_el3
+    msr spsr_el2, x9
+    ; Bit 3 of the mode is set for levels 2 and 3: "current level, its own SP",
+    ; offset $200. Below that it is "a lower level", $400.
+    tst x9, #8
+    mrs x9, vbar_el2
+    b.eq el3RestHandOnLower
+    add x9, x9, #512
+    b el3RestHandOnGo
+el3RestHandOnLower:
+    add x9, x9, #1024
+el3RestHandOnGo:
+    msr elr_el3, x9
+    movz x9, #0x03C9                  ; EL2h, D A I F masked
+    msr spsr_el3, x9
+    mrs x9, tpidr_el3
+    eret
+
+    ; Level 2 before it has vectors of its own: a fault stands still here instead
+    ; of running whatever lies where an unset VBAR_EL2 points.
+    .align 2048
+el3RestParkVectors:
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+    b el3RestParked
+    .align 128
+el3RestParked:
+    msr daifset, #15
+el3RestParkedOn:
+    wfe
+    b el3RestParkedOn
+el3RestVectorsEnd:
+    ret
+  EndASM
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE STEP DOWN, on the core that executes it. Call it at level 3 with BL,
+;  MMU and caches off and a valid SP: it comes back to its caller at EL2h, on
+;  the same stack, D A I F masked. It uses x9 and nothing else, so the cold
+;  join of a secondary core can keep its record in registers across it.
+;
+;  SCR_EL3 = $531: NS, the two RES1 bits, HCE, RW. Against the stub's $5B3 the
+;  SMC is no longer disabled (bit 7) and a physical IRQ no longer goes to level
+;  3 (bit 1): the monitor's vectors are at level 2 and take it there. FIQ and
+;  SError stay where the stub left them, not routed to level 3.
+;
+;  HCR_EL2 = $80000038: level 1 would be AArch64, and AMO, IMO and FMO send
+;  SError, IRQ and FIQ to level 2. Without IMO an IRQ is never taken there at
+;  all, however the mask stands. No stage 2, no traps.
+; ----------------------------------------------------------------------
+;  Every register of level 2 that decides anything is written. VBAR_EL3 is the parking
+;  table while that goes on and the real one last of all: those vectors hand a fault to
+;  VBAR_EL2, which has to be good by then. A fault on the way stands still, and on core 0
+;  the watchdog ends that (RaspberryPi4/Board/step_down.pi4).
+; ----------------------------------------------------------------------
+ProcedureNaked El3RestPark()
+  ASM
+    adrp x9, el3RestParkVectors
+    add  x9, x9, #:lo12:el3RestParkVectors
+    msr  vbar_el3, x9
+    isb
+    ret
+  EndASM
+EndProcedure
+
+ProcedureNaked El3RestDrop()
+  ASM
+el3RestDropHere:
+    adrp x9, el3RestParkVectors
+    add  x9, x9, #:lo12:el3RestParkVectors
+    msr  vbar_el3, x9
+    isb
+    movz x9, #0x0531
+    msr  scr_el3, x9
+    movz x9, #0
+    msr  cptr_el3, x9                 ; no trap of floating point, or of anything else, to level 3
+    msr  mdcr_el3, x9                 ; nor of the counters of the processor and its debug registers
+    isb
+    adrp x9, el3RestParkVectors
+    add  x9, x9, #:lo12:el3RestParkVectors
+    msr  vbar_el2, x9
+
+    movz x9, #0x0038
+    movk x9, #0x8000, lsl #16
+    msr  hcr_el2, x9
+    movz x9, #0x0830                  ; the stock stub's SCTLR_EL2: RES1 bits, MMU and caches off
+    movk x9, #0x30C5, lsl #16
+    msr  sctlr_el2, x9
+    movz x9, #0x33FF                  ; RES1 bits alone: floating point is not trapped
+    msr  cptr_el2, x9
+    movz x9, #0
+    msr  hstr_el2, x9
+    msr  vttbr_el2, x9
+    msr  cntvoff_el2, x9
+    msr  tpidr_el2, x9
+    msr  cnthp_ctl_el2, x9            ; level 2's own timer: off
+    msr  cntkctl_el1, x9              ; no event stream until the monitor asks for one
+    msr  hacr_el2, x9
+    msr  actlr_el2, x9
+    msr  amair_el2, x9
+    msr  ttbr0_el2, x9                ; the three the MMU's switch writes again before it is on
+    msr  tcr_el2, x9
+    msr  mair_el2, x9
+    movz x9, #0x8000, lsl #16         ; stage 2: the RES1 bit, no table
+    msr  vtcr_el2, x9
+    mrs  x9, pmcr_el0                 ; all event counters are level 2's, nothing is trapped
+    lsr  x9, x9, #11
+    and  x9, x9, #31
+    msr  mdcr_el2, x9
+    movz x9, #3                       ; the counter and the timer are open to level 1
+    msr  cnthctl_el2, x9
+    mrs  x9, midr_el1
+    msr  vpidr_el2, x9
+    mrs  x9, mpidr_el1
+    msr  vmpidr_el2, x9
+
+    mov  x9, sp
+    msr  sp_el2, x9
+    msr  elr_el3, x30
+    movz x9, #0x03C9                  ; EL2h, D A I F masked
+    msr  spsr_el3, x9
+    isb
+    adrp x9, el3RestVectors
+    add  x9, x9, #:lo12:el3RestVectors
+    msr  vbar_el3, x9
+    dsb  sy
+    isb
+    eret
+  EndASM
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  Core 0, once, before anything of the monitor's is set up: its vectors, its
+;  tables and its caches are level 2's from the first. 1 when it has come down.
+;  0, with nothing changed, when it was not at level 3 (a monitor started by
+;  another one is entered at that one's level), or when the MMU or a cache of
+;  level 3 is on: lines written there belong to the secure side and would be
+;  lost to level 2.
+; ----------------------------------------------------------------------
+Declare.i El3RestThere()
+Procedure.i El3RestLeave()
+  If MmuAtEl3() = 0
+    El3RestThere()                         ; look now, before a program has run
+    ProcedureReturn 0
+  EndIf
+  If (MmuSctlrEl3() & #MMU_SCTLR_MCI) <> 0 : ProcedureReturn 0 : EndIf
+  ; WHAT LEVEL 3 MAY HAVE LEFT IN THE CACHES GOES FIRST, and it has to be now: a line has
+  ; the side it was written on in its tag, and set/way operations at level 2 reach the non-secure
+  ; ones alone. After a reset a line of an earlier monitor at level 3 could still stand in the
+  ; level-2 cache and be written over this one's memory later. The caches are off and the other
+  ; cores are in the stub's loop with theirs off, so nothing in there is anybody's. A core
+  ; that comes down later does the same for its own first level (mmu_secondary.pi4), and must not
+  ; for the shared second one: by then that holds this core's data.
+  MmuInvalidateDCacheAll()
+  PokeI(#EL3_REST_MARK_AT, #EL3_REST_MARK)
+  MmuBarrier()
+  El3RestDrop()
+  el3_rest_left = 1 : el3_rest_found = 1
+  ProcedureReturn 1
+EndProcedure
+
+; Is there one below which this monitor runs, its own or that of the monitor
+; that started it? Without one an SMC is an undefined instruction, so this is
+; asked first, always. The mark is read once: a program can write over it, and the
+; monitor has to be able to take its cores back from beside such a program too.
+Procedure.i El3RestThere()
+  If MmuEl() <> 2 : ProcedureReturn 0 : EndIf
+  If el3_rest_found = 0
+    If PeekI(#EL3_REST_MARK_AT) = #EL3_REST_MARK And (PeekL(0) & $FFFFFFFF) = #EL3_REST_STUB : el3_rest_found = 1 : Else : el3_rest_found = 2 : EndIf
+  EndIf
+  ProcedureReturn Bool(el3_rest_found = 1)
+EndProcedure
+
+; The answer of this core's, in registers alone, so two cores can ask at once.
+Procedure.i el3Rest_Ask(which.i)
+  ASM
+    mov  x9, x0
+    movz x0, #0xC300, lsl #16
+    smc  #0
+    cmp  x9, #1
+    csel x0, x1, x0, eq
+    cmp  x9, #2
+    csel x0, x2, x0, eq
+    cmp  x9, #3
+    csel x0, x3, x0, eq
+  EndASM
+EndProcedure
+Procedure.i El3RestSays(which.i)
+  If El3RestThere() = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn el3Rest_Ask(which)
+EndProcedure

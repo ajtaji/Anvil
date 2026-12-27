@@ -548,6 +548,9 @@ Procedure StopRecordBegin()
   stoprec_boot = 0 : stoprec_until = 0 : stoprec_left = 0 : stoprec_quiet = 0
   stoprec_mask = mask : stoprec_row = row
   stoprec_zero = Ticks() : stoprec_seen = stoprec_zero : stoprec_began = stoprec_zero
+  ; It counts already since the step down from level 3 (step_down.pi4). It is this guard's from here on: the first step
+  ; of the start arms it again, or stops it when the start runs unwatched.
+  If stepdown_dog <> 0 : stoprec_dog = 1 : stoprec_fed = stoprec_zero : EndIf
   CompilerIf #PMF_CHIP = 2711
     stoprec_booting = 1
     TimerSetAlive(@MonGuardBootAlive)
@@ -649,6 +652,13 @@ Procedure.i MonBootStep(n.i)
   PokeI(#STOPREC_LIVE + 24, stoprec_dog)
   MonTrailFlushAt(#STOPREC_LIVE)
   ProcedureReturn 1
+EndProcedure
+
+; Did the start before this one, or one in the same row, end in step n? For a part of a step that can be left
+; out alone, where the step cannot.
+Procedure.i MonBootStruck(n.i)
+  If stoprec_ready = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn Bool(PeekA(#STOPREC_START + #START_STRIKE + n) <> 0)
 EndProcedure
 
 ; The prompt is there: the start is over, and the guard of the prompt takes its place.
@@ -847,6 +857,7 @@ Procedure CmdLastStart()
   Print("This start, number ") : PrintDec(MonPhaseBoots()) : Print(" since the power came on, build ") : PrintDec(#ANVIL_BUILD)
   Print(": ") : PrintDec(PeekI(#STOPREC_START + #START_UP_MS)) : PrintN(" ms to the prompt.")
   stoprec_SaySteps(#STOPREC_START + #START_STEPS)
+  MonStepDownSay()
   If stoprec_left <> 0
     PrintN("   Steps were left out: twice in a row the start had ended in them. reset tries them again.")
   EndIf
@@ -894,6 +905,7 @@ Procedure StopRecordTell()
     If stoprec_row >= #BOOT_ROW_MAX
       Print("!! This start ran without the watchdog: the chip had ended ") : PrintDec(stoprec_row) : PrintN(" starts in a row.")
     EndIf
+    MonStepDownSay()
     StopRecordSayCut()
     UartMessageEnd()
   EndIf

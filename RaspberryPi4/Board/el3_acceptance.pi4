@@ -1,4 +1,7 @@
-; Explicit in-house EL3 acceptance only. Never called during boot.
+; Explicit in-house acceptance of the monitor's own exception level: its timer's
+; interrupt and one controlled fault. That level is 2 on the Pi 4 and 3 where the
+; monitor stays there; the names here are from when it was 3 everywhere. Never
+; called during boot.
 ; Requires exceptions.pbi, interrupts.pi4, safety.pi4 and Scheduler/timer_el3.pbi.
 ; No board service or printing is called while IRQs are unmasked.
 XIncludeFile "RaspberryPi4/Lib/acceptance_lease.pi4"
@@ -18,6 +21,33 @@ Global e3_fault_esr.i
 Global e3_fault_el.i
 Global e3_fault_slot.i
 Global e3_fault_old_vbar.i
+; WHY A TEST WAS REFUSED (-2). Nothing has been changed then: no timer armed, no register of the
+; controller written. An interrupt that did not arrive is another answer, -4.
+#E3_REFUSED_DOG   = 1          ; a deadman is counting, and the test needs the watchdog
+#E3_REFUSED_LEASE = 2          ; somebody holds the interrupt controller and the watchdog
+#E3_REFUSED_LINE  = 3          ; an interrupt line is enabled, in service or has a handler
+Global e3_refused.i
+Procedure.i e3Refuse(why.i)
+  e3_refused = why
+  ProcedureReturn -2
+EndProcedure
+Procedure E3SayRefused()
+  Select e3_refused
+    Case #E3_REFUSED_DOG
+      PrintN("   A deadman is counting, and the test needs the watchdog for itself.")
+    Case #E3_REFUSED_LEASE
+      Print("   The interrupt controller and the watchdog are held")
+      If accept_gic_owner = #ACCEPT_OWNER_CORE Or accept_watchdog_owner = #ACCEPT_OWNER_CORE
+        PrintN(" for cores 1 to 3 (`coretest status`).")
+      Else
+        PrintN(" by an earlier el3test that could not put everything back.")
+      EndIf
+      PrintN("   Only a restart frees them now.")
+    Case #E3_REFUSED_LINE
+      PrintN("   An interrupt line is enabled or in service, or has a handler, and is not this test's.")
+      Print("   Enabled, lines 0 to 31: $") : PutHex8(PeekL(#IG_D + $100)) : Print(", in service: $") : PutHex8(PeekL(#IG_D + $300)) : PrintNl()
+  EndSelect
+EndProcedure
 
 Procedure.i E3AcceptIrq()
   Protected result.i
@@ -40,28 +70,36 @@ EndProcedure
 ; only an explicit operator command after checking recovery is available.
 Procedure CmdEl3Accept()
   Protected result.i
-  PrintN("EL3 acceptance starts a bounded timer test, then one controlled BRK.")
+  Print("Exception level ") : PrintDec(InterruptLevel())
+  PrintN(": a bounded test of its timer, then one controlled BRK.")
   result = E3AcceptTimer()
+  If result = -2
+    PrintN("!! The timer test was refused with code -2, before it changed anything. This says nothing about the timer.")
+    E3SayRefused()
+    ProcedureReturn
+  EndIf
   If result <> 1
-    Print("EL3 timer acceptance failed or refused with code ") : PrintDec(result)
-    PrintN(". Check EL3, the primary-core vector/controller lease and timer state; no fault test was started.")
+    Print("The timer test failed with code ") : PrintDec(result)
+    PrintN(". Check the level (`level`), the primary-core vector/controller lease and timer state; no fault test was started.")
     If result = -4
       Print("  irq count=") : PrintDec(e3_irq_count)
       Print(" spurious=") : PrintDec(e3_irq_spurious)
       Print(" bad=") : PrintDec(e3_irq_bad)
-      Print(" CNTPS_CTL=") : PutAddr(e3_timer_control)
+      Print(" timer control=") : PutAddr(e3_timer_control)
       Print(" DAIF=") : PutAddr(e3_timer_daif)
       Print(" HPPIR=") : PrintDec(e3_timer_hppir) : PrintN("")
-      Print("  INTID29 enabled=") : PrintDec(e3_timer_enabled)
+      Print("  INTID ") : PrintDec(AtIntid()) : Print(" enabled=") : PrintDec(e3_timer_enabled)
       Print(" pending=") : PrintDec(e3_timer_pending)
       Print(" active=") : PrintDec(e3_timer_active) : PrintN("")
     EndIf
     ProcedureReturn
   EndIf
-  PrintN("EL3 timer accepted one IRQ with its source stopped; the observation window ended and ownership was restored.")
+  Print("The timer of level ") : PrintDec(InterruptLevel())
+  PrintN(" delivered one IRQ and was stopped; the observation window ended and ownership was restored.")
   result = E3AcceptFault()
+  If result = -2 : E3SayRefused() : EndIf
   If result <> 1
-    Print("EL3 controlled-fault acceptance failed or refused with code ") : PrintDec(result)
+    Print("The controlled-fault test failed or was refused with code ") : PrintDec(result)
     PrintN(". Check the saved vector lease and the diagnostic record before retrying.")
     ProcedureReturn
   EndIf
@@ -95,7 +133,7 @@ EndProcedure
 ; control, so an enabled or active line must be refused before its first write.
 ; A disabled level-sensitive device may quite legitimately be pending while the
 ; monitor polls it (USB, network and display do this on the Pi 4); pending by
-; itself owns no delivery path and is preserved.  The timer's own INTID29 is
+; itself owns no delivery path and is preserved.  The timer's own INTID is
 ; checked independently by InterruptClaim.  The shared acceptance leases prove
 ; that released secondary cores are not running another acceptance owner;
 ; banked SGI/PPI state on another PE cannot be discovered by primary reads.
@@ -145,19 +183,19 @@ Procedure.i E3AcceptTimer()
   Protected watchdogOwned.i
   If AtEnvironment() = 0 Or ExceptionActive() <> 0 : ProcedureReturn -1 : EndIf
   If E3StackMode() <> 1 : ProcedureReturn -1 : EndIf
-  If ExceptionEl() <> 3 Or ExceptionVbar() <> InterruptVbar() : ProcedureReturn -1 : EndIf
-  If SafetyWatchdogRunning() <> 0 : ProcedureReturn -2 : EndIf
+  If ExceptionEl() <> InterruptLevel() Or ExceptionVbar() <> InterruptVbar() : ProcedureReturn -1 : EndIf
+  If SafetyWatchdogRunning() <> 0 : ProcedureReturn e3Refuse(#E3_REFUSED_DOG) : EndIf
   hz = E3Frequency()
   If hz < 1000 Or hz > 1000000000 : ProcedureReturn -1 : EndIf
   If AcceptLeaseAcquire(#ACCEPT_OWNER_EL3, #ACCEPT_LEASE_GIC | #ACCEPT_LEASE_WATCHDOG) = 0
-    ProcedureReturn -2
+    ProcedureReturn e3Refuse(#E3_REFUSED_LEASE)
   EndIf
   leased = 1
   owned = 0
   watchdogOwned = 0
   If E3GicCanBorrow(ExceptionVbar()) = 0
     If AcceptLeaseRelease(#ACCEPT_OWNER_EL3, #ACCEPT_LEASE_GIC | #ACCEPT_LEASE_WATCHDOG) = 0 : ProcedureReturn -5 : EndIf
-    ProcedureReturn -2
+    ProcedureReturn e3Refuse(#E3_REFUSED_LINE)
   EndIf
   ; From the first possible controller/timer mutation until every saved byte is
   ; restored, a failed acceptance command must have a hardware recovery path.
@@ -183,7 +221,7 @@ Procedure.i E3AcceptTimer()
     SafetyWatchdogStop()
     watchdogOwned = 0
     If AcceptLeaseRelease(#ACCEPT_OWNER_EL3, #ACCEPT_LEASE_GIC | #ACCEPT_LEASE_WATCHDOG) = 0 : ProcedureReturn -5 : EndIf
-    ProcedureReturn -2
+    ProcedureReturn e3Refuse(#E3_REFUSED_LINE)
   EndIf
   oldHandler = exception_irq_handler
   result = -3
@@ -203,9 +241,9 @@ Procedure.i E3AcceptTimer()
         Next
         e3_timer_control = AtControl()
         e3_timer_daif = InterruptMask()
-        e3_timer_enabled = (PeekL(#IG_D + $100) >> 29) & 1
-        e3_timer_pending = (PeekL(#IG_D + $200) >> 29) & 1
-        e3_timer_active = (PeekL(#IG_D + $300) >> 29) & 1
+        e3_timer_enabled = (PeekL(#IG_D + $100) >> AtIntid()) & 1
+        e3_timer_pending = (PeekL(#IG_D + $200) >> AtIntid()) & 1
+        e3_timer_active = (PeekL(#IG_D + $300) >> AtIntid()) & 1
         e3_timer_hppir = PeekL(#IG_C + $18) & 1023
         If InterruptStop() = 0
           ; A failed mask/context transition is a failed restoration step.
@@ -289,22 +327,43 @@ e3_fault_sync:
     ldr x1, [x0]
     cmp x1, #1
     b.ne e3_fault_park
+    ; x5 is the level all through: 8 for level 2, 12 for level 3.
+    mrs x5, currentel
+    cmp x5, #12
+    b.eq e3_fault_esr3
+    mrs x1, esr_el2
+    b e3_fault_have_esr
+e3_fault_esr3:
     mrs x1, esr_el3
+e3_fault_have_esr:
     movz x2, #0x531
     movk x2, #0xF200, lsl #16
     cmp x1, x2
     b.ne e3_fault_park
+    cmp x5, #12
+    b.eq e3_fault_elr3
+    mrs x2, elr_el2
+    b e3_fault_have_elr
+e3_fault_elr3:
     mrs x2, elr_el3
+e3_fault_have_elr:
     adr x3, e3_fault_site
     cmp x2, x3
     b.ne e3_fault_park
+    cmp x5, #12
+    b.eq e3_fault_spsr3
+    mrs x3, spsr_el2
+    b e3_fault_have_spsr
+e3_fault_spsr3:
     mrs x3, spsr_el3
+e3_fault_have_spsr:
     ; Only prove the AArch64 mode and interrupt masks this test owns.  Other
     ; implemented PSTATE fields are preserved by ERET and are deliberately not
     ; assumed zero merely because this Cortex/gate model does not expose them.
     movz x4, #0x03DF
     and x3, x3, x4
-    movz x4, #0x03CD
+    movz x4, #0x03C1                  ; the masks and "its own SP"; the level is CurrentEL's own two bits
+    orr x4, x4, x5
     cmp x3, x4
     b.ne e3_fault_park
     str xzr, [x0]
@@ -328,7 +387,13 @@ e3_fault_sync:
     movz x1, #1
     str x1, [x0]
     add x2, x2, #4
+    cmp x5, #12
+    b.eq e3_fault_back3
+    msr elr_el2, x2
+    b e3_fault_back
+e3_fault_back3:
     msr elr_el3, x2
+e3_fault_back:
     ldp x4, x5, [sp], #16
     ldp x2, x3, [sp], #16
     ldp x0, x1, [sp], #16
@@ -342,20 +407,40 @@ EndProcedure
 
 ProcedureNaked E3FaultTrigger()
   ASM
+    mrs x2, currentel
+    cmp x2, #12
+    b.eq e3_fault_save3
+    mrs x0, vbar_el2
+    b e3_fault_saved
+e3_fault_save3:
     mrs x0, vbar_el3
+e3_fault_saved:
     adrp x1, global_e3_fault_old_vbar
     add x1, x1, #:lo12:global_e3_fault_old_vbar
     str x0, [x1]
     adr x0, e3_fault_vectors
+    cmp x2, #12
+    b.eq e3_fault_set3
+    msr vbar_el2, x0
+    b e3_fault_set
+e3_fault_set3:
     msr vbar_el3, x0
+e3_fault_set:
     isb
-    ; Normalize NZCV; the handler masks the SPSR witness to AArch64 EL3h+DAIF.
+    ; Normalize NZCV; the handler masks the SPSR witness to this level's mode+DAIF.
     msr nzcv, xzr
 e3_fault_site:
     brk #0x531
     adrp x1, global_e3_fault_old_vbar
     add x1, x1, #:lo12:global_e3_fault_old_vbar
     ldr x0, [x1]
+    mrs x2, currentel
+    cmp x2, #12
+    b.eq e3_fault_restore3
+    msr vbar_el2, x0
+    isb
+    ret
+e3_fault_restore3:
     msr vbar_el3, x0
     isb
     ret
@@ -366,11 +451,11 @@ Procedure.i E3AcceptFault()
   Protected result.i
   If AtEnvironment() = 0 Or ExceptionActive() <> 0 : ProcedureReturn -1 : EndIf
   If E3StackMode() <> 1 : ProcedureReturn -1 : EndIf
-  If ExceptionEl() <> 3 Or ExceptionVbar() <> InterruptVbar() : ProcedureReturn -1 : EndIf
-  If SafetyWatchdogRunning() <> 0 : ProcedureReturn -2 : EndIf
-  If E3GicCanBorrow(ExceptionVbar()) = 0 : ProcedureReturn -2 : EndIf
+  If ExceptionEl() <> InterruptLevel() Or ExceptionVbar() <> InterruptVbar() : ProcedureReturn -1 : EndIf
+  If SafetyWatchdogRunning() <> 0 : ProcedureReturn e3Refuse(#E3_REFUSED_DOG) : EndIf
+  If E3GicCanBorrow(ExceptionVbar()) = 0 : ProcedureReturn e3Refuse(#E3_REFUSED_LINE) : EndIf
   If AcceptLeaseAcquire(#ACCEPT_OWNER_EL3, #ACCEPT_LEASE_GIC | #ACCEPT_LEASE_WATCHDOG) = 0
-    ProcedureReturn -2
+    ProcedureReturn e3Refuse(#E3_REFUSED_LEASE)
   EndIf
   e3_fault_count = 0 : e3_fault_pc = 0 : e3_fault_esr = 0
   e3_fault_el = 0 : e3_fault_slot = 0
@@ -383,7 +468,7 @@ Procedure.i E3AcceptFault()
   E3FaultTrigger()
   If InterruptVbar() <> ExceptionVbar() : ProcedureReturn -5 : EndIf
   If InterruptMask() <> 960 : ProcedureReturn -5 : EndIf
-  If e3_fault_armed <> 0 Or e3_fault_count <> 1 Or e3_fault_el <> 3 Or e3_fault_slot <> 4 Or e3_fault_esr <> $F2000531
+  If e3_fault_armed <> 0 Or e3_fault_count <> 1 Or e3_fault_el <> InterruptLevel() Or e3_fault_slot <> 4 Or e3_fault_esr <> $F2000531
     ProcedureReturn -4
   EndIf
   SafetyWatchdogStop()

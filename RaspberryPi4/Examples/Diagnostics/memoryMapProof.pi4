@@ -4,23 +4,44 @@
 ; memoryMapProofCheck.py to walk and to hold against its own idea of the board. (The
 ; monitor switches the map off while a program runs, but leaves it where it is.)
 ; The report at $06800000: +0 "MMAP", +28 its size, +32 how many level-2 tables,
-; +64 TTBR0, +72 TCR, +80 MAIR (all _EL3), +128 the 64 level-1 entries,
+; +64 TTBR0, +72 TCR, +80 MAIR (of the level it runs at), +128 the 64 level-1 entries,
 ; +640 for each level-2 table its level-1 slot; the tables from +4096 on.
 EnableExplicit
 #MMP_REPORT = $06800000
 Procedure.i mmpTtbr()
   Asm
+    mrs x9, currentel
+    cmp x9, #12
+    b.eq mmp_ttbr0_3
+    mrs x0, ttbr0_el2
+    b mmp_ttbr0
+mmp_ttbr0_3:
     mrs x0, ttbr0_el3
+mmp_ttbr0:
   EndAsm
 EndProcedure
 Procedure.i mmpTcr()
   Asm
+    mrs x9, currentel
+    cmp x9, #12
+    b.eq mmp_tcr_3
+    mrs x0, tcr_el2
+    b mmp_tcr
+mmp_tcr_3:
     mrs x0, tcr_el3
+mmp_tcr:
   EndAsm
 EndProcedure
 Procedure.i mmpMair()
   Asm
+    mrs x9, currentel
+    cmp x9, #12
+    b.eq mmp_mair_3
+    mrs x0, mair_el2
+    b mmp_mair
+mmp_mair_3:
     mrs x0, mair_el3
+mmp_mair:
   EndAsm
 EndProcedure
 Procedure.i Main()

@@ -1,0 +1,82 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  step_down.pi4 - THE STEP FROM LEVEL 3 TO LEVEL 2 AT THE START, SO THAT IT
+;                  CANNOT KEEP THE BOARD FROM STARTING.
+;
+;  It comes before the exception vectors, the serial port and the record of the
+;  start, so nobody would see it fail. Two things stand behind it instead:
+;
+;  * THE WATCHDOG, armed before anything else is done. A start that stops
+;    anywhere before its first recorded step is ended after 15 seconds.
+;  * A COUNT, in the page that outlives a restart: up by one before the step, and
+;    gone when the start has got to its first recorded step (MonBootStep has a count of
+;    its own from there on). Two in a row that did not get there, and the third start stays at
+;    level 3, where builds 99 to 611 ran. It says so, and the start after it tries again.
+;
+;  AT LEVEL 3 THE MONITOR IS WHOLE BUT FOR ITS OTHER CORES: its tables, vectors, timer,
+;  interrupt controller and idle wait ask the processor for the level and take
+;  that one's registers. Cores 1 to 3 join at level 2 alone, so they stay in their loop:
+;  a program has no console beside it and draws on its own core.
+;
+;  The count is in the page's fourth cache line, which nothing else uses. It is written with the caches
+;  off, straight to memory. A power cut wipes it.
+;
+;  Include after memmap.pi4, safety.pi4, guard_steps.pi4 and mmu_secondary.pi4,
+;  before stoprecord.pi4.
+; ======================================================================
+#STEPDOWN_AT    = #MON_PHASE_LO + 192
+#STEPDOWN_MAGIC = $414E565354455000    ; "ANVSTEP", and the count in the last byte
+#STEPDOWN_MAX   = 2
+
+#STEPDOWN_DONE    = 0                  ; at level 2, or never at level 3
+#STEPDOWN_STRUCK  = 1                  ; left out: it ended the start twice
+#STEPDOWN_REFUSED = 2                  ; the MMU or a cache of level 3 was on
+Global stepdown_why.i
+Global stepdown_dog.i                  ; 1: the watchdog counts since before the record of the start
+
+Procedure.i stepdown_Strikes()
+  Define v.i
+  v = PeekI(#STEPDOWN_AT)
+  If (v & $FFFFFFFFFFFFFF00) <> #STEPDOWN_MAGIC : ProcedureReturn 0 : EndIf
+  ProcedureReturn v & 255
+EndProcedure
+
+; Nothing here needs more than the registers of the watchdog and plain memory.
+Procedure MonStepDown()
+  Define n.i
+  If MmuAtEl3() = 0
+    El3RestLeave()                     ; entered at level 2 by another monitor: it only looks what is above
+    ProcedureReturn
+  EndIf
+  El3RestPark()
+  safety_WdogArm(SafetyWatchdogTicks(#GUARD_SECONDS))
+  stepdown_dog = 1
+  n = stepdown_Strikes()
+  If n >= #STEPDOWN_MAX
+    stepdown_why = #STEPDOWN_STRUCK
+    ProcedureReturn
+  EndIf
+  PokeI(#STEPDOWN_AT, #STEPDOWN_MAGIC + n + 1)
+  MmuBarrier()
+  If El3RestLeave() = 0 : stepdown_why = #STEPDOWN_REFUSED : EndIf
+EndProcedure
+
+; The start has come to its first recorded step.
+Procedure MonStepDownOver()
+  PokeI(#STEPDOWN_AT, 0)
+  MonTrailFlushAt(#STEPDOWN_AT)
+  MmuBarrier()
+EndProcedure
+
+; Why this start is at level 3, in the start's text, the messages, `last start` and `level`. Nothing when it is not.
+Procedure MonStepDownSay()
+  If stepdown_why = #STEPDOWN_STRUCK
+    PrintN("!! This start stayed at exception level 3: twice in a row the board had stopped while it")
+    PrintN("   stepped down to level 2, before it could record anything, and was restarted. A program has")
+    PrintN("   no console beside it and draws on its own core. The next start tries the step again.")
+  ElseIf stepdown_why = #STEPDOWN_REFUSED
+    PrintN("!! This start stayed at exception level 3: the monitor was entered there with the MMU or a")
+    PrintN("   cache on, and stepping down would lose what they hold. A program has no console beside")
+    PrintN("   it and draws on its own core.")
+  EndIf
+EndProcedure

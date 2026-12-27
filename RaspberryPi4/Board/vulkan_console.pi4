@@ -1117,7 +1117,7 @@ Procedure avcGpuWaitIdle()
   If anvil_promptWfeEnabled = 0 Or anvil_promptWfeReady = 0
     ProcedureReturn
   EndIf
-  If MmuEl() <> 3
+  If AnvilIdleLevelOk() = 0
     ProcedureReturn
   EndIf
   CompilerIf #CAP_PWM = 1

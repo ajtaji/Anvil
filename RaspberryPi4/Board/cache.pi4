@@ -368,7 +368,7 @@ Procedure.i CacheSecondariesHome(say.i)
   ; Asked here, because the reclaim latches a wrong context as a fault and
   ; this one is the caller's: the cores themselves are well.
   If CoreAcceptContext() = 0
-    If say <> 0 : PrintN("!! the other cores are taken back from core 0 at EL3, interrupts masked, caches on.") : EndIf
+    If say <> 0 : PrintN("!! the other cores are taken back from core 0 at exception level 2, interrupts masked, caches on.") : EndIf
     ProcedureReturn 0
   EndIf
   If CoreServiceQuiesce(#CORE_SVC_QUIESCE_S) = 0

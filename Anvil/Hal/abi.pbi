@@ -868,7 +868,7 @@ Procedure.i SvcParallelAnswer(r.i)
       gSvcDetail = "count must be 1 to 4, entry must be a non-zero word-aligned address, and argsStride must not be negative"
       ProcedureReturn #SVC_EARG
     Case #CORE_PAR_ERR_CONTEXT
-      gSvcDetail = "a parallel run may only be started from the core the payload was entered on, at EL3, with interrupts masked"
+      gSvcDetail = "a parallel run may only be started from the core the payload was entered on, at the monitor's own exception level, with interrupts masked"
       ProcedureReturn #SVC_EPERM
     Case #CORE_PAR_ERR_BUSY
       gSvcDetail = "fewer cores are free than partitions were asked for: the monitor's console may live on one while a program runs and the drawing of its frames on another, so ask slot 184 for the number first"

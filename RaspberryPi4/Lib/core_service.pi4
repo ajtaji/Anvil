@@ -72,7 +72,7 @@ CompilerEndIf
 #CORE_SVC_ERR_NONE        = 0
 #CORE_SVC_ERR_CORE        = -1    ; not core 2 or core 3
 #CORE_SVC_ERR_ARG         = -2    ; entry, callback or bound out of range
-#CORE_SVC_ERR_CONTEXT     = -3    ; not core 0, EL3, interrupts masked, caches on
+#CORE_SVC_ERR_CONTEXT     = -3    ; not core 0, EL2 above our own EL3 part, interrupts masked, caches on
 #CORE_SVC_ERR_BOARD       = -4    ; this part offers no resident job owner
 #CORE_SVC_ERR_RUNNING     = -5    ; the core already carries a service
 #CORE_SVC_ERR_ORDER       = -6    ; core 2 asked for while core 3 is free

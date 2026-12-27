@@ -263,8 +263,8 @@ SVC_EARG     (-102)  count must be 1 to 4, entry must be a non-zero
                      word-aligned address, and argsStride must not be
                      negative
 SVC_EPERM    (-106)  a parallel run may only be started from the core
-                     the payload was entered on, at EL3, with interrupts
-                     masked
+                     the payload was entered on, at the monitor's own
+                     exception level, with interrupts masked
 SVC_EBUSY    (-103)  the secondary cores could not be started because
                      something else already holds them, or fewer cores
                      are free than partitions were asked for
@@ -330,6 +330,9 @@ coretest started=1 stopped=0 runs=1 nonce=16 error=0 core=0
   core=2 ready=2 request=16 ack=16 result=25236842 status=1
   core=3 ready=2 request=16 ack=16 result=25306203 status=1
 @ENDFRAG
+
+Since the monitor runs at level 2 the first line ends in "three resident workers
+at exception level 2."; the rest is the same.
 
 `request` and `ack` matching at 16 is the proof: every nonce was asked
 for and every one was acknowledged, with no refusal and no timeout.

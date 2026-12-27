@@ -1,4 +1,6 @@
-; Resident-only BCM2711 EL3 coherent-job acceptance owner.
+; Resident-only BCM2711 coherent-job acceptance owner. The monitor and these
+; workers run at EL2; a core comes from the boot stub's loop at EL3 and goes back
+; into one there (el3_rest.pi4).
 ; Include after board memmap + mmu + mmu_secondary, INSTEAD OF core_worker.
 ; The fixed secondary code and all rows must remain resident until restart.
 #CORE_RAW_RESIDENT_JOBS = 1
@@ -184,12 +186,9 @@ Procedure.i coreAcceptHz()
 EndProcedure
 
 Procedure.i coreAcceptSmpen()
-  ; Caller must have proved EL3 before this implementation-defined read.
-  ASM
-    mrs x0, cpuectlr_el1
-    movz x9, #64
-    and x0, x0, x9
-  EndASM
+  ; An implementation-defined register, and whether level 2 may read it is not
+  ; ours to assume: level 3 reads it for us.
+  ProcedureReturn El3RestSays(#EL3_SAYS_CPUECTLR) & 64
 EndProcedure
 
 Procedure.i coreAcceptAcquire()
@@ -218,7 +217,7 @@ EndProcedure
 Procedure.i CoreAcceptContext()
   If acceptLeaseCore() <> 0 : ProcedureReturn 0 : EndIf
   If (acceptLeaseDaif() & $3C0) <> $3C0 : ProcedureReturn 0 : EndIf
-  If MmuEl() <> 3 : ProcedureReturn 0 : EndIf
+  If MmuEl() <> 2 Or El3RestThere() = 0 : ProcedureReturn 0 : EndIf
   If (MmuSctlr() & #MMU_SCTLR_MCI) <> #MMU_SCTLR_MCI : ProcedureReturn 0 : EndIf
   If coreAcceptSmpen() = 0 : ProcedureReturn 0 : EndIf
   If coreAcceptHz() < 1 Or coreAcceptHz() > 1000000000 : ProcedureReturn 0 : EndIf
@@ -288,7 +287,7 @@ Procedure.i CoreAcceptStart()
     If coreAcceptWait(core, #CORE_RAW_STATE_READY, 1) = 0
       ProcedureReturn coreAcceptFail(-6, core)
     EndIf
-    If CoreRawResult(core, #CORE_RAW_R_CORE) <> core Or CoreRawResult(core, #CORE_RAW_R_CONTEXT) <> CoreAcceptRow(core) Or CoreRawResult(core, #CORE_RAW_R_EL) <> 12 Or CoreRawResult(core, #CORE_RAW_R_SP) <> HwCoreRawStackBase(core) + HwCoreRawStackBytes(core)
+    If CoreRawResult(core, #CORE_RAW_R_CORE) <> core Or CoreRawResult(core, #CORE_RAW_R_CONTEXT) <> CoreAcceptRow(core) Or CoreRawResult(core, #CORE_RAW_R_EL) <> 8 Or CoreRawResult(core, #CORE_RAW_R_SP) <> HwCoreRawStackBase(core) + HwCoreRawStackBytes(core)
       ProcedureReturn coreAcceptFail(-7, core)
     EndIf
   Next
@@ -375,13 +374,13 @@ EndProcedure
 ; ----------------------------------------------------------------------
 ;  A WORKER'S TRANSLATION REGIME BELONGS TO WHOEVER WAS PRIMARY WHEN IT
 ;  WAS STARTED, and that is the whole reason this procedure exists.
-;  CoreRawPrepare records the live TTBR0_EL3, TCR_EL3, MAIR_EL3 and
-;  SCTLR_EL3, and a payload that turns its own MMU on builds its tables
+;  CoreRawPrepare records the live TTBR0_EL2, TCR_EL2, MAIR_EL2 and
+;  SCTLR_EL2, and a payload that turns its own MMU on builds its tables
 ;  in its OWN memory. A worker parked in this monitor's WFE loop
 ;  therefore has valid CODE and borrowed TABLES: load the next payload
 ;  over the last one's window and three cores walk overwritten
 ;  descriptors, translate to arbitrary physical addresses and execute
-;  whatever is there, at EL3 - after a TLB eviction, so intermittently
+;  whatever is there, at EL2 - after a TLB eviction, so intermittently
 ;  and silently. That is the failure this project refuses to ship, and
 ;  it is why keeping the workers across a payload was never an option.
 ;
@@ -879,8 +878,9 @@ coreAcceptSecondaryCall:
     ;      MmuDisableCachedFlushed is one inline block. LEVEL 0 ONLY: the
     ;      A72's level 1 is the cluster-shared L2 that holds the live
     ;      primary's dirty data and a secondary must never enumerate it.
-    ;   4. PARK. The loop below is the armstub's `secondary_spin` written
-    ;      out again - WFE, read the slot, branch when it is non-zero.
+    ;   4. PARK, AT LEVEL 3. An SMC hands the core back to el3_rest.pi4,
+    ;      whose loop is the armstub's `secondary_spin` written out again:
+    ;      read the slot, branch when it is non-zero, WFE otherwise.
     ;      With M clear the PC and that load are physical, so this core
     ;      now walks no page tables at all and does not care what the
     ;      next payload does to DRAM. CoreRawSecondary re-derives
@@ -903,11 +903,11 @@ coreAcceptSecondaryRelease:
     stlr x3, [x9]
     dsb sy
     sev
-    ; --- M, C, I off, at EL3 ------------------------------------------
-    mrs x9, sctlr_el3
+    ; --- M, C, I off, at EL2 ------------------------------------------
+    mrs x9, sctlr_el2
     movn x10, #4101
     and x9, x9, x10
-    msr sctlr_el3, x9
+    msr sctlr_el2, x9
     dsb sy
     isb
     ; --- clean+invalidate this core's private L1 by set/way ------------
@@ -950,19 +950,16 @@ coreAcceptRelSet:
     dsb sy
     isb
     ic iallu
-    tlbi alle3
+    tlbi alle2
     dsb sy
     isb
-    ; --- the firmware's own spin state, re-created --------------------
-coreAcceptSecondarySpin:
-    wfe
-    ldr x4, [x13]
-    cbz x4, coreAcceptSecondarySpin
-    movz x0, #0
-    movz x1, #0
-    movz x2, #0
-    movz x3, #0
-    br x4
+    ; --- the firmware's own spin state, re-created at level 3 ---------
+    ; #EL3_REST_HOME. It does not come back; if it ever did, there would be
+    ; nothing here for this core to do, and standing still is what is left.
+    movz x0, #0xC300, lsl #16
+    add x0, x0, #1
+    smc #0
+    b coreAcceptSecondaryPark
 coreAcceptSecondaryBad:
     movz x8, #3
     b coreAcceptSecondaryParkAck

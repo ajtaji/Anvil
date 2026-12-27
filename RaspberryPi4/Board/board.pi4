@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 611        ; pmf:build
+#ANVIL_BUILD = 612        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1223,8 +1223,8 @@ StackAddress $8000000
 ;  constant, and inventing one would be a language change nobody asked
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
-#ANVIL_BUILD_DATE = 20261226   ; pmf:builddate
-#ANVIL_BUILD_TIME = 235440     ; pmf:buildtime
+#ANVIL_BUILD_DATE = 20261227   ; pmf:builddate
+#ANVIL_BUILD_TIME = 090327     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -2069,6 +2069,7 @@ XIncludeFile "Anvil/Core/addrsafe.pbi"
 ; it.
 XIncludeFile "Anvil/Core/shotarm.pbi"
 XIncludeFile "RaspberryPi4/Board/runrecord.pi4"
+XIncludeFile "RaspberryPi4/Board/step_down.pi4"
 XIncludeFile "RaspberryPi4/Board/stoprecord.pi4"
 XIncludeFile "RaspberryPi4/Board/deployed.pi4"            ; what a restart keeps of being deployed
 XIncludeFile "RaspberryPi4/Board/cache.pi4"
@@ -2489,10 +2490,11 @@ XIncludeFile "Anvil/Core/help.pbi"
 XIncludeFile "RaspberryPi4/Board/boot.pi4"
 XIncludeFile "Anvil/Kernel/exceptions.pbi"
 XIncludeFile "RaspberryPi4/Lib/interrupts.pi4"
-; Explicit only: neither the secure timer nor its controlled-fault acceptance
+; Explicit only: neither the timer's nor the controlled-fault acceptance
 ; runs during boot.  `el3test` below is the sole production entry point.
 XIncludeFile "Anvil/Kernel/Scheduler/timer_el3.pbi"
 XIncludeFile "RaspberryPi4/Board/el3_acceptance.pi4"
+XIncludeFile "RaspberryPi4/Board/level_cmd.pi4"
 XIncludeFile "RaspberryPi4/Board/exception_support.pi4"
 
 CompilerIf #PMF_CHIP = 2712
@@ -2986,6 +2988,8 @@ Procedure.i HwCommandDispatch(c.i)
     ElseIf WordIs("map") <> 0
       CmdMap()
 
+    ElseIf WordIs("level") <> 0
+      CmdLevel()
     ElseIf WordIs("info") <> 0 Or WordIs("board") <> 0 Or LetterIs(105) <> 0   ; i
       CmdInfo()
 
@@ -3101,7 +3105,7 @@ Procedure.i HwCommandDispatch(c.i)
       If gLine[gPos] <> 0
         PrintN("? el3test takes no arguments; nothing was tested.")
       Else
-        CmdEl3Accept()
+        CmdOwnLevelTest()
       EndIf
 
     ; Resident multicore acceptance has an intentionally small grammar.
@@ -3218,8 +3222,9 @@ Procedure.i HwCommandDispatch(c.i)
       PrintN("  reset                the hard way: it ends the program at once, as a power cut")
       PrintN("                       does, and says so when that cuts off a file being written")
       PrintNl()
-      PrintN("PI 4 EL3 ACCEPTANCE")
-      PrintN("  el3test              one bounded secure-timer IRQ, then one controlled BRK")
+      PrintN("EXCEPTION LEVELS AND THE OTHER CORES")
+      PrintN("  level                which exception level each core runs at, and what is above it")
+      PrintN("  el3test              one IRQ of the monitor's own level's timer, then one controlled BRK")
       PrintN("  coretest status      resident secondary-core ownership and last result")
       PrintN("  coretest run         16 coherent job rounds on cores 1, 2 and 3")
       PrintN("  coretest service     a long job on core 3 beside a parallel run, then stopped")
@@ -3300,6 +3305,15 @@ Procedure Main()
   EndASM
   CompilerEndIf
 
+  ; DOWN TO LEVEL 2, AND FIRST OF ALL. The boot stub enters at level 3; what stays there is
+  ; RaspberryPi4/Lib/el3_rest.pi4 and nothing else. It is done before the vectors, the tables and
+  ; the caches, so that every one of them is level 2's from the first and nothing has to be moved.
+  ; A monitor that another one has started is entered at level 2 already, and this does nothing.
+  ; The watchdog and a count stand behind it: step_down.pi4.
+  CompilerIf #PMF_CHIP = 2711
+    MonStepDown()
+  CompilerEndIf
+
   ; ADOPT the port, do not initialise it. uart.pi4 offers both calls and
   ; the wrong one here would disable the PL011, reprogram it and flush
   ; whatever the loader had queued - see the header.
@@ -3358,6 +3372,9 @@ Procedure Main()
     PrintN("   Processor exception vectors could not be installed. Check the")
     PrintN("   primary-core EL2/EL3 boot configuration before using this image.")
   EndIf
+  CompilerIf #PMF_CHIP = 2711
+    MonStepDownSay()
+  CompilerEndIf
   HwInterruptPrepare()
   If gInterruptReady = 0
     PrintN("!! The interrupt controller was not prepared; IRQs remain masked.")
@@ -3388,6 +3405,9 @@ Procedure Main()
   ; IT IS NOT FATAL IF IT FAILS. A board running at 600 MHz is slow, not
   ; broken, and refusing to boot the monitor over it would turn a
   ; performance question into a dead board with no console.
+  CompilerIf #PMF_CHIP = 2711
+    MonStepDownOver()
+  CompilerEndIf
   If MonBootStep(#BOOTSTEP_CLOCK) <> 0
     If ClockInit() = 0
       PrintN("!! the ARM clock could not be raised - running at the firmware's")
@@ -3684,7 +3704,12 @@ Procedure Main()
   MonBootStep(#BOOTSTEP_REST)
 
   CompilerIf #PMF_CHIP = 2711
-  If AnvilSchedulerQualifyPi4Wfe() <> 0
+  ; The wait is tried under the watchdog, and an event that never comes ends the start here. This step
+  ; cannot be left out, but the trial can: after one start that ended in it the prompt polls.
+  If MonBootStruck(#BOOTSTEP_REST) <> 0
+    PrintN("!! Core 0 idle wait: not tried in this start, because the one before ended in its last step.")
+    PrintN("   The prompt polls instead. The next start tries it again.")
+  ElseIf AnvilSchedulerQualifyPi4Wfe() <> 0
     PrintN("Core 0 idle wait: counter-event WFE enabled; CPU usage sampling active.")
   Else
     PrintN("Core 0 idle wait: unavailable; prompt remains on cooperative polling.")

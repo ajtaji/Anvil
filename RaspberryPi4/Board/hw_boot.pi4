@@ -116,6 +116,21 @@ Procedure HwBootToEl1(entry.i, dtb.i)
   ;  shape to transcribe (RaspberryPi4/Reference/v2025.01_transition.S).
   ;  Design and cost are in the vault note for the EL3 work.
   ; ------------------------------------------------------------------
+  ; NOR WITH THE OTHER CORES AT LEVEL 3. Since the monitor steps down to level 2
+  ; itself (RaspberryPi4/Lib/el3_rest.pi4) the handover below would do for core 0.
+  ; Cores 1 to 3 wait at level 3, though, and a kernel that releases them through
+  ; the firmware's slots expects them at level 2, as the stock stub leaves them: its
+  ; entry code would run on registers of the wrong level, on three cores nobody can
+  ; stop. They have to be brought down into a waiting loop the kernel's own memory
+  ; map keeps, first. Until that is written this refuses, as it did at level 3.
+  If El3RestThere() <> 0
+    PrintN("!! booti cannot hand this machine over: cores 1 to 3 wait at exception level 3,")
+    PrintN("   where Anvil's boot stub keeps them, and a kernel that starts them expects")
+    PrintN("   level 2. Nothing has been touched: the network and the caches are as they were.")
+    PrintN("   To boot a kernel today, remove the armstub line from CONFIG.TXT and reset.")
+    PrintN("   Anvil then has no part at level 3, and no program is served by the other cores.")
+    ProcedureReturn
+  EndIf
   If MmuAtEl3() <> 0
     PrintN("!! booti cannot hand this machine over: the monitor is running at")
     PrintN("   exception level 3 and this handover is an EL2-to-EL1 one. It sets")

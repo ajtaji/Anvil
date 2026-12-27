@@ -145,6 +145,22 @@ refused to run at all - correctly, having computed nothing - the day the
 monitor started booting at EL3 through the firmware stub. The refusal
 was right. The check was wrong. Ask.
 
+@SECTION The Pi 4's monitor runs at level 2: what that changes for you
+
+Nothing, and here is why. A payload is entered at the monitor's own level. That was 3
+and is 2. The registers of level 2 are the ones the compiler's start-up writes when your
+program uses `.f`, and Anvil's libraries for the MMU, the exceptions and the interrupt
+controller read the level and choose. The service table, the placement, the caches, the
+deadman and the way back are the same. You need not build anything again.
+
+Two kinds of program do notice. One that names a register of level 3 (`sctlr_el3`,
+`vbar_el3`, `scr_el3`, the secure timer `cntps_...`) without asking `CurrentEL` first
+stops there with an exception. And one that brings Anvil's own `core_accept.pi4` with it, to
+start the other cores by itself, has to be built again; `SvcParallelRun` does not.
+
+@NOTE A program built with `EnableUnprivilegedMode` is for level 0. This monitor
+cannot start one there yet: it would run it at level 2 like any other.
+
 @SECTION Turn the caches on, if you build no tables yourself
 
 A payload starts in the bare world: MMU off, caches off. That is right for
@@ -923,7 +939,7 @@ parsing can yield too. The worker preserves the handshake call stack and
 owns shared crypto scratch exclusively; Close cancels and reaps it. Existing
 certificate, hostname, signature and Finished checks remain required.
 
-The cooperative backend currently requires AArch64 EL3; unavailable backends
+The cooperative backend requires AArch64 EL3 or EL2; unavailable backends
 run synchronously. Its roughly 2 ms scheduling target does not bound individual
 storage or crypto calls, or multi-service HTTP steps. Open only allocates a
 handle. Check State and Close failed handles; RESOLVING includes trust/entropy

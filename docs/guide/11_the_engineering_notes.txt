@@ -103,6 +103,9 @@ EL3_ACCEPTANCE_COMMAND.md  el3test: an opt-in silicon diagnostic that is
                         never run during boot.
 EL3_DESK_STATUS.md      The desk-gate status.
 EL3_STARTUP_REVIEW.md   The startup review, desk-only.
+design/rings_a64.md     Which level runs what on the 64-bit Arm boards, why the
+                        Pi 4's kernel is at level 2, the stages to programs at
+                        level 0, and what stays at level 3.
 @ENDFRAG
 
 @SECTION Driver modules

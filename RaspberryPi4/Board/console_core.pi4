@@ -721,6 +721,7 @@ Procedure monTable()
   monRow("reset reboot r", 0, #MCC_RUN)
   monRow("messages", 0, #MCC_RUN)
   monRow("map", 0, #MCC_RUN)
+  monRow("level", "", #MCC_RUN)
   monRow("last", "run stop start", #MCC_RUN)
   monRow("trail", 0, #MCC_RUN)
   monRow("vkstat", 0, #MCC_RUN)
@@ -1082,14 +1083,29 @@ Procedure monPause()
   Wend
 EndProcedure
 
+; Of the level this core runs at: 2, and 3 on a board that stays there (el3_rest.pi4).
 Procedure.i monVectors()
   ASM
+    mrs x9, currentel
+    cmp x9, #12
+    b.eq mon_vectors_read3
+    mrs x0, vbar_el2
+    b mon_vectors_read
+mon_vectors_read3:
     mrs x0, vbar_el3
+mon_vectors_read:
   EndASM
 EndProcedure
 Procedure monSetVectors(base.i)
   ASM
+    mrs x9, currentel
+    cmp x9, #12
+    b.eq mon_vectors_write3
+    msr vbar_el2, x0
+    b mon_vectors_written
+mon_vectors_write3:
     msr vbar_el3, x0
+mon_vectors_written:
     isb
   EndASM
 EndProcedure

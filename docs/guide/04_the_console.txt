@@ -1872,7 +1872,8 @@ mmc info / read / write
 fan ...            the PWM fan and the part's temperature
 mod ...            driver modules - chapter 9
 screen ... / screenshot / shot ...
-el3test            one bounded secure-timer interrupt, then one BRK
+level              which exception level each core runs at
+el3test            one interrupt of the level's own timer, then one BRK
 coretest run|stop|status     chapter 7
 @ENDFRAG
 
@@ -1883,10 +1884,38 @@ and `net recv` port numbers are **decimal**, because that is how those
 things are written on a schematic, in a datasheet and in a socket. When
 in doubt, `help` states the base for each command.
 
+`el3test` needs the interrupt controller and the watchdog for itself. After `coretest`
+cores 1 to 3 hold both, so it sends them back to their waiting loop first and says so.
+When it is refused all the same, code -2 comes with the reason, and nothing was tested.
+
 @NOTE `el3test` and `coretest` are explicit diagnostics and are never
 boot actions. There is no automatic start and no payload form of either.
 After `coretest run`, restart before changing cache policy or entering a
 payload - chapter 7 explains exactly why.
+
+@SECTION level, and what runs above the monitor
+
+The processor has four levels of rights, 0 to 3. On the Raspberry Pi 4 the monitor
+and every program run at level 2, on all four cores. Level 3 holds one page of the
+monitor's own code. That page starts cores 1 to 3 at level 2 and takes them back
+into their waiting loop, reads the few registers only level 3 can read, and hands a fault
+of its own down to be reported like any other.
+
+`level` prints it for this moment, at the prompt and beside a running program:
+one line a core, one for the program, and what is above. A core that nobody needs
+stands at level 3 in the loop it was started in.
+
+@NOTE This is a border of duties and protects nothing yet: a program has every right the
+monitor has. `docs/design/rings_a64.md` has the stages that change that, and which is
+the first one to keep a program out of the monitor's memory.
+
+The step from level 3 to level 2 is the first thing a start does. The watchdog stands behind
+it. When the board stops there twice in a row, the third start stays at level 3 and says so in its text,
+in `messages`, `last start` and `level`. Everything works there but the other cores: a program has no
+console beside it and draws on its own core. The start after that tries the step again.
+
+A report of a processor exception now ends with the core, the level the fault was taken
+at and the level it came from.
 
 @SECTION info, and how much memory this board has
 
