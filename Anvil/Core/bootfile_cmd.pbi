@@ -590,5 +590,5 @@ Procedure CmdBoot()
     PrintN("!! boot expects one storage path. Quote paths that contain spaces.")
     ProcedureReturn
   EndIf
-  PmfBootFile(@gName[0])
+  PmfRunFile(@gName[0])
 EndProcedure

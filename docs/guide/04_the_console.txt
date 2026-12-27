@@ -1475,17 +1475,23 @@ memory                       the program's memory too, to look at, but not
                              the registers of a device
 net  wifi  tcp status        what they show, not what they change
 settings  time  deadman  cache  coretest      what they show
+ls  cat  rm  mkdir  rmdir  rename             the files on the boot medium
+putfile  getfile             a file from your computer, or to it
+save                         the program's memory to a file, with its length said
+settings save  saveenv       write SETTINGS.TXT
+console while-running on|off for the next program, and saved
 pr  screenshot  shot  sr     the program's screen
 stop                         ask the program to end: the clean way
 reset                        end everything: the hard way
 @ENDFRAG
 
-Everything else is refused, and the refusal says why: `run`, `boot`, `get`
-and the loaders would put another program over the one that runs; `write`,
-`fill` and `copy` write into memory it may be using; `ls`, `cat`, `load` and
-`save` need the boot medium, and `info`, `gpio`, `i2c` and `screen` a device,
-that are the program's now; `ping`, `https` and the checksums would keep the
-program's own network calls waiting for too long. The name of a program typed on
+Everything else is refused, and the refusal says why: `run`, `boot` and
+`programs` would put another program over the one that runs; `load`,
+`receive`, `get` and `net recv` fill memory it may be using, and so do `write`,
+`fill` and `copy`; `usb`, `mmc`, `font` and `mod` need USB, the card reader or the
+fonts, and `info`, `gpio`, `i2c` and `screen` a device, that are the program's now;
+`settings set` would change what the program and the radio stand on; `ping`, `https`,
+`put` and the checksums would keep the program's own network calls waiting for too long. The name of a program typed on
 its own is refused as well. `console` on its own prints the list.
 
 What a command prints goes to the host that typed it. It is not drawn on the
@@ -1513,8 +1519,8 @@ wants to keep a frame itself (`SvcScreenCapture`) is told that it could not. A
 program that makes no service call for three seconds cannot be photographed, and
 the command says so.
 
-@NOTE What waits until the program has ended, because it needs the boot medium: the
-radio's incidents go to WIFILOG.TXT, a new network key goes to SETTINGS.TXT, and
+@NOTE What waits until the program has ended, because it is the radio's own work and nobody
+stands by to ask the program's core for it: the radio's incidents go to WIFILOG.TXT, a new network key goes to SETTINGS.TXT, and
 a radio that has to be started from cold is started. A radio that only lost its
 access point joins again meanwhile, as at the prompt.
 
@@ -1572,8 +1578,126 @@ console while-running on      open again
 Closed is what every board did before: while a program runs every host is
 answered `BUSY`, and nothing can be typed, photographed or stopped from
 outside. It is the setting `console.running`. A value that is neither `on` nor
-`off` counts as off, and `console` says so. It is changed at the prompt, not
-beside a program. It is no lock for a board that goes out: that is `deploy`, next.
+`off` counts as off, and `console` says so. Beside a program it can be changed too,
+and counts for the next one. It is no lock for a board that goes out: that is `deploy`, next.
+
+@SECTION The files while a program runs
+
+The boot medium stays the program's: its core has the USB controller, the
+filesystem and every open file. The console asks that core for one step at a time, and
+the step is done between two calls the program makes. So the commands are the ones you
+know, they say what they say at the prompt, and the program's own open files and folder
+listings are where they were when the step is over.
+
+A step is to take 7 milliseconds at most, well under a refresh of the screen, and what is
+done in one goes by that. It is one of these: find a file or folder by its path; read or list
+for 4 milliseconds and one piece more; write one piece of data; or one other thing a change needs,
+a sector of the FAT, the free count, an entry in a folder, or a flush of the device. How large a
+piece of data is, 4 to 32 KiB, goes by how long the last ones took on this medium: smaller at once,
+larger again slowly. After each step the program has its core for at least three times as long
+as the step took.
+
+A stick keeps a write for a tenth of a second or more now and then, while it moves its flash about. The
+program does not wait for that: what a step writes is left with the stick after 2 milliseconds, the
+program goes on, and its next calls look whether it is done. The console hears that the step is
+done only then. `console` lists each kind of step with its longest and how many took longer than
+they should, and says of the two longest what they were, how much of it the stick had, and in which call
+of the program they were done:
+
+@FRAG
+  Files: <n> steps done on the program's core. A step is to take 7000 us at most;
+  <n> took longer, the longest <n> us (<what it was>).
+    writing data: <n>, the longest <n> us, longer than that <n>
+    claiming clusters: <n>, the longest <n> us, longer than that <n>
+    flushing the device: <n>, the longest <n> us, longer than that <n>
+  The two longest:
+    <n> us: writing data, <n> bytes; <n> us of it in the medium's driver; begun at SvcFrameBegin.
+    <n> us: claiming clusters; <n> us of it in the medium's driver; begun at a drawing request, number <n>.
+  Left with the medium while the program went on: <n>; the longest was done after <n> us (writing data).
+  Since the board started the USB stick was reset <n> times and <n> commands were repeated.
+  <n> refused or failed, <n> taken back because the program came to no door.
+@ENDFRAG
+
+The time of a step is what the program lost by it, later looks included.
+
+@NOTE The program still waits for a read the stick is slow with; for a step that has to read behind its own
+write, as making a folder or a write into another part of the FAT does; when it uses files itself while the stick is
+at such a write, because its own request comes behind; and on exFAT, where a change is one step
+altogether. After a USB error the reset of the stick and the second try are waited for as well: a tenth of
+a second at least, and several seconds when the stick no longer answers.
+
+When the stick fails at something it had taken, the command says so with the stick's reason, the change is given up,
+and nothing more is changed on that volume until it is mounted again. Check it on a computer then.
+
+To put a file on the medium, or to fetch one, from your computer:
+
+@FRAG
+python tools/anvil_file.py <board> put new_map.bin 2:/maps/new_map.bin
+python tools/anvil_file.py <board> get 2:/logs/today.txt today.txt
+@ENDFRAG
+
+They use `putfile` and `getfile`, which need no place in the board's memory and work at the
+prompt as well. `putfile` writes to free space, reads that back from the medium, compares its
+checksum with your file's, and then gives the name its new content in a single write. Until
+that moment the file is the old one, and it stays so when the transfer breaks, the
+checksum is wrong, the program opens the file meanwhile, or the program saves a file of its own
+and needs the space: the program goes first. While it reads back the board says that it is at work, and
+the tool waits for it, half an hour at most. `save` and `settings save` beside a program work the
+same way, reading back included. `save` copies memory the program may be changing at that
+moment, and what it checks is the copy.
+
+@NOTE The bytes of a file are never typing. Every datagram of a transfer begins with a zero byte,
+and the console types no datagram that has a zero or an `FF` in it. So what a host still sends
+when a transfer has failed is answered with "stop" and thrown away, at the prompt too. The
+push of an image into memory over the network has the same since this monitor. The serial line has no datagrams: when `receive` times out, what is
+owed of the image is thrown away until the line has been quiet for a second time as long.
+
+What is refused, each with its own sentence:
+
+@FRAG
+a file the program has open               not removed, renamed or written
+the file the running program came from    the same; stop the program first
+the files the board starts from           the same, and nothing new is made under such a name:
+                                          KERNEL*, CONFIG.*, START*.ELF, FIXUP*.DAT, *.DTB, the
+                                          overlays folder, ARMSTUB*.BIN, ANVIL*.IMG, BRCM* and the
+                                          like, in the root of partition 1
+a folder with the running program's file  not renamed
+a name with ~ and a number in it          not changed: it can be the short form of another name
+a folder the program is listing           not removed
+any folder, while the program has a file open     not renamed: it finds its files again
+                                          by their paths
+another partition than the mounted one    while the program has a file or folder open there.
+                                          One partition is mounted at a time
+on exFAT, a file of more than 32768 bytes     not written, and what would give back more than 256
+                                          clusters is not removed or replaced
+a FAT volume that does not say how much is free     not changed: counting takes seconds
+a FAT volume where a change has failed    not removed from or written to in steps, until
+                                          the board has been restarted
+no medium mounted yet                     none is brought up: that takes seconds
+@ENDFRAG
+
+@TRAP A program that comes to no door cannot be asked. After three seconds the command says so, the
+request is taken back, and nothing of it is done later:
+
+@FRAG
+!! rm did not complete.
+   The medium said: the program has come to no door for 3 seconds: it has drawn no frame and made no service call at which its core could look at the files. The request was taken back. Try again, or ask the program to end with stop
+@ENDFRAG
+
+Chapter 5 says which calls are doors.
+
+While a long write or removal is going on a FAT volume is marked as being changed. When the
+program ends in the middle of one, the monitor gives the space back as it comes home, and the mark
+goes. `reset` takes two seconds at most to do the same first, and says that a file was cut off if
+that was not enough. A power cut in the middle leaves the old file or the new one, never a
+mixture, and a file that was not there is not there or is whole. The space can be lost, and the
+free space be told too low, never too high, until the volume is checked on a computer, which the mark asks
+for, and the board goes on writing to it meanwhile.
+
+An exFAT volume is different: once it is marked and the power goes, the monitor writes nothing more
+to it until a computer has checked it. So nothing is left half done there between two steps, and
+what one step cannot finish is refused beside a program. `putfile` has that limit at the prompt too; there,
+`net recv` and `save` take a file of any length.
 
 @SECTION Deploying a board
 

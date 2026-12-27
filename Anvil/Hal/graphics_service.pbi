@@ -30,9 +30,10 @@ Procedure gsrNobody()
 EndProcedure
 Global gsrKnock.i
 Global *gsrDoor=@gsrNobody
+Global gsrWhere.i=0,gsrWhereOp.i=-1     ; which door it is, for the one who answers: a sentence's words, and a drawing request's number
 Procedure.i GraphicsServiceCall(op.i,context.i,request.i,bytes.i)
   Protected rc.i
-  If gsrKnock<>0 : gsrDoor() : EndIf
+  If gsrKnock<>0 : gsrWhere="a drawing request" : gsrWhereOp=op : gsrDoor() : EndIf
   If gsrBusy<>0 : ProcedureReturn #NEON_SERVICE_ERR_BUSY : EndIf
   If op<>#NEON_SERVICE_QUERY And gsrScope<>1 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
   gsrBusy=1 : rc=gsrDispatch(op,context,request,bytes) : gsrBusy=0

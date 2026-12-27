@@ -32,13 +32,15 @@
 ;                  and its sentence come back. The program waits (monAsk, monServe). What
 ;                  the program's pointers name is copied by the program's core, into and out of
 ;                  buffers of the monitor's: core 3 follows no pointer of a program
-;    THE KNOCK     something of core 0's that the console wants: a copy of the screen.
-;                  Core 0 does it at its next service call (monKnock, monDoor)
+;    THE KNOCK     something of core 0's that the console wants: a copy of the screen, or one
+;                  step of a file. Core 0 does it at the program's next service call that is a door
+;                  (monKnock, monFileCross; monDoor)
 ;    THE TEXT      what core 0 prints for the network or for the message log, a ring
 ;                  (uart.pi4, UartCrossPut)
 ;
 ;  WHAT HAS NOT BEEN MADE FIT FOR TWO CORES IS NOT DONE ON TWO. A command that needs
-;  a part core 0 owns is refused by name (the table below). The radio's incidents,
+;  a part core 0 owns is refused by name (the table below), but for the files, which it asks for
+;  in steps (Anvil/Storage/hwfile_beside.pbi has who owns what of them, and what a step is). The radio's incidents,
 ;  a new key and the radio's cold start wait for the boot medium
 ;  (Anvil/Core/storage_owner.pbi). TLS, and a satellite receiver on the network, work
 ;  on one core only, so the first of these brings the network back to core 0 for as
@@ -124,12 +126,8 @@ EndProcedure
 #MON_KNOCK_HOLD = 2                    ; hand over the picture that is there
 Global Dim gMonKnock.i[32]             ; [0] number, [1] what; [16] answered, [17] 1 if it was done
 
-; On core 0, between two requests of the program's.
-Procedure monDoor()
+Procedure monDoorPicture()
   Define n.i, ok.i
-  If gsrKnock = 0 Or UartOnConsoleCore() <> 0 : ProcedureReturn : EndIf
-  ; Taken down first: a knock that comes after this load is there at the next call.
-  AnvilStore(@gsrKnock, 0)
   n = AnvilLoad(@gMonKnock[0])
   If n = gMonKnock[16] : ProcedureReturn : EndIf
   ok = 1
@@ -140,6 +138,141 @@ Procedure monDoor()
   gMonReading = ok
   gMonKnock[17] = ok
   AnvilStore(@gMonKnock[16], n)
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  A STEP OF A FILE, the same way round: core 3 asks and core 0 does it. What a step is, and what goes over with it,
+;  is Anvil/Storage/hwfile_beside.pbi's; this is only how it gets across.
+;
+;  THE STATE IS THE CLAIM, as for the program's requests below. Core 3 writes the step and then ASKED. Core 0 takes it by
+;  turning ASKED into TAKEN, and core 3 that has waited too long takes it back by turning ASKED into WITHDRAWN: one of the
+;  two succeeds. So nothing is left pending by a program that does not come to a door, and no answer can come late
+;  into the next request. Each has a number all the same, which goes over and comes back: a wrong one is a defect, and said.
+;
+;  A step that was taken is waited for: the stick has its own time limits. It may take several doors: what the medium is left with
+;  is looked after at each until it is done, and then the step is answered (gHwbHalf). If core 0 has not answered after
+;  #MON_FILE_TAKEN_S it hangs in there, or comes to no door; its buffers may still be written, and nothing more is asked of it
+;  until it has answered or the program has ended (gMonFileStuck).
+;
+;  THE PROGRAM HAS ITS CORE FOR THREE TIMES AS LONG as the last step took before the next one is asked for.
+; ----------------------------------------------------------------------
+#MON_FILE_ASKED     = 1
+#MON_FILE_TAKEN     = 2
+#MON_FILE_ANSWERED  = 3
+#MON_FILE_WITHDRAWN = 4
+#MON_FILE_TAKEN_S   = 30
+#MON_FILE_SHARE     = 3
+Global Dim gMonFile.i[32]              ; [0] state, [1] number, [2] step, [3], [4] its two values; [16] the number answered
+Global gMonFileNumber.i, gMonFileStuck.i, gMonFileFree.i
+Global gMonFileLate.i, gMonFileNo.i    ; taken back because nobody came to the door; refused, or failed
+
+; On core 0.
+Procedure monDoorFile()
+  Define state.i
+  state = AnvilLoad(@gMonFile[0])
+  If state <> #MON_FILE_ASKED And gHwbHalf = 0 : ProcedureReturn : EndIf
+  ; Not inside a use of the files that is going on, whoever has called the door there: the knock stays up, and the
+  ; next door is a better one (hwfile_beside.pbi, A STEP IS NEVER INSIDE).
+  If gHwbIn <> 0 Or gStorageIo <> 0 Or StorageWriting() <> 0
+    AnvilStore(@gsrKnock, 1)
+    ProcedureReturn
+  EndIf
+  ; WHAT THE MEDIUM HAS BEEN LEFT WITH IS LOOKED AFTER FIRST, WHOEVER ASKED FOR IT: the network may have come home meanwhile, and the
+  ; console that asked with it (monFileForget). Then there is nobody to answer.
+  If gHwbHalf <> 0
+    If HwFileBesideMore() <> 0
+      AnvilStore(@gsrKnock, 1)
+      ProcedureReturn
+    EndIf
+  EndIf
+  If state = #MON_FILE_ASKED
+    If AnvilSwapIf(@gMonFile[0], #MON_FILE_ASKED, #MON_FILE_TAKEN) = 0 : ProcedureReturn : EndIf   ; taken back
+    gHwbWhere = gsrWhere : gHwbWhereOp = gsrWhereOp
+    HwFileBesideStep(gMonFile[2], gMonFile[3], gMonFile[4], 1)
+    If gHwbHalf <> 0
+      AnvilStore(@gsrKnock, 1)           ; the medium is at it still: the next door looks again, and then it is answered
+      ProcedureReturn
+    EndIf
+  ElseIf state <> #MON_FILE_TAKEN
+    ProcedureReturn
+  EndIf
+  gMonFile[16] = gMonFile[1]
+  AnvilStore(@gMonFile[0], #MON_FILE_ANSWERED)
+EndProcedure
+
+; On core 0, between two requests of the program's (abi.pbi, SvcDoor; graphics_service.pbi). A
+; parallel run of the program's may call a slot on another core: that is no door.
+Procedure monDoor()
+  If gsrKnock = 0 Or AnvilCore() <> 0 : ProcedureReturn : EndIf
+  ; Taken down first: a knock that comes after this load is there at the next call.
+  AnvilStore(@gsrKnock, 0)
+  monDoorPicture()
+  monDoorFile()
+EndProcedure
+
+Procedure monFileForget()
+  gMonFile[0] = 0
+  gMonFileStuck = 0
+  gMonFileFree = 0
+EndProcedure
+Procedure.i monFileNo(*why)
+  gHwFileAwayErr = #HW_FILE_IO
+  gHwFileAwayText = *why
+  ProcedureReturn 0
+EndProcedure
+
+; On core 3, one step (hwfile_beside.pbi, gHwbCross): 1 when it was answered. The program's own requests are
+; answered meanwhile, or two cores would wait for each other.
+Procedure.i monFileCross(op.i, a.i, b.i)
+  Define t0.i, state.i, limit.i
+  ; One that nobody waited for any longer has been answered since: nothing hangs.
+  If gMonFileStuck <> 0 And AnvilLoad(@gMonFile[0]) = #MON_FILE_ANSWERED : gMonFileStuck = 0 : EndIf
+  If gMonFileStuck <> 0
+    ProcedureReturn monFileNo("the program's core has taken a request for a file and not finished it yet, so it is asked for no other until it has, or until the program has ended")
+  EndIf
+  If gMonServing <> 0
+    ProcedureReturn monFileNo("the program is waiting for this core, which cannot wait for the program at the same time. This is a defect worth reporting")
+  EndIf
+  While Ticks() < gMonFileFree And AnvilLoad(@gMonEnd) = 0
+    monServe()
+  Wend
+  gMonFileNumber = gMonFileNumber + 1
+  gMonFile[1] = gMonFileNumber
+  gMonFile[2] = op : gMonFile[3] = a : gMonFile[4] = b
+  AnvilStore(@gMonFile[0], #MON_FILE_ASKED)
+  AnvilStore(@gsrKnock, 1)
+  t0 = Ticks()
+  limit = TickHz() / 1000 * #MON_KNOCK_MS
+  If gHwbWaitMs <> 0 : limit = TickHz() / 1000 * gHwbWaitMs : EndIf
+  Repeat
+    state = AnvilLoad(@gMonFile[0])
+    If state = #MON_FILE_ANSWERED : Break : EndIf
+    monServe()
+    If AnvilLoad(@gMonEnd) <> 0
+      ; Core 0 waits for this core now, or has stopped. A step it was in the middle of, it has finished or never will.
+      AnvilSwapIf(@gMonFile[0], #MON_FILE_ASKED, #MON_FILE_WITHDRAWN)
+      gMonFileStuck = 1
+      ProcedureReturn monFileNo("the program is ending, or has taken the network to its own core, so this was cut off")
+    EndIf
+    If Ticks() - t0 > limit
+      If state = #MON_FILE_ASKED
+        If AnvilSwapIf(@gMonFile[0], #MON_FILE_ASKED, #MON_FILE_WITHDRAWN) <> 0
+          gMonFileLate = gMonFileLate + 1
+          ProcedureReturn monFileNo("the program has come to no door for 3 seconds: it has drawn no frame and made no service call at which its core could look at the files. The request was taken back. Try again, or ask the program to end with stop")
+        EndIf
+      ElseIf Ticks() - t0 > limit + TickHz() * #MON_FILE_TAKEN_S
+        gMonFileStuck = 1
+        gMonFileLate = gMonFileLate + 1
+        ProcedureReturn monFileNo("the program's core took the request and has not finished it for 30 seconds: the medium does not answer, or the program has come to no door since. Nothing more is asked of it until it has finished or the program has ended")
+      EndIf
+    EndIf
+  ForEver
+  gMonFileFree = Ticks() + gHwbAns[6] * #MON_FILE_SHARE
+  If gMonFile[16] <> gMonFileNumber
+    ProcedureReturn monFileNo("the answer belongs to another request. This is a defect worth reporting")
+  EndIf
+  If gHwbAns[0] = #HWB_FAILED : gMonFileNo = gMonFileNo + 1 : EndIf
+  ProcedureReturn 1
 EndProcedure
 
 ; A KNOCK THAT NOBODY WAITED FOR IS STILL ANSWERED, at the program's next service call, and the
@@ -153,7 +286,7 @@ Procedure monKnockLeft()
   AnvilStore(@gMonReading, 0)
 EndProcedure
 Procedure monKnockForget()
-  gsrKnock = 0
+  gsrKnock = Bool(gHwbHalf <> 0)         ; what the medium has been left with is nobody's request (monDoorFile)
   gMonReading = 0
   gMonKnock[0] = 0 : gMonKnock[16] = 0
   gMonLeft = 0
@@ -224,6 +357,7 @@ Procedure.i monAsk1(slot.i, a.i, b.i, c.i, d.i)
   t0 = Ticks()
   seconds = #MON_ASK_SECONDS
   While AnvilLoad(@gMonAsk[0]) <> #MON_ANSWERED
+    gsrWhere = "a request the program had for the monitor's network" : gsrWhereOp = -1
     monDoor()                          ; it may be waiting for this core
     SafetyWatchdogPet()                ; the wait is the monitor's and has its own end
     If uart_consoleDead <> 0
@@ -432,7 +566,7 @@ EndProcedure
 Procedure.i monAnswer(slot.i, a.i, b.i, c.i, d.i)
   Select slot
     Case #SVC_ASK_FAILS_ZERO    : ProcedureReturn svcFailsZero()
-    Case #SVC_ASK_SETTINGS_TEXT : ProcedureReturn SettingsSaveMake()
+    Case #SVC_ASK_SETTINGS_TEXT : ProcedureReturn SettingsSaveMakeAsked()
     Case 17 : ProcedureReturn SvcUtc(a)
     Case 18 : ProcedureReturn SvcClockProvenance()
     Case 19 : ProcedureReturn SvcClockUncertaintyMs()
@@ -554,13 +688,15 @@ EndProcedure
 #MCC_KEPT    = 4                       ; the handler reads the kept picture
 #MCC_SHOT    = 5                       ; shot: now, or one of the two before
 #MCC_MEMORY  = 6                       ; memory, but not a device's registers
+#MCC_SAVE    = 7                       ; save: the same of what it reads, and with a length
 #MCC_ENTER   = 10                      ; and from here on refused, each with its reason
 #MCC_WRITE   = 11
 #MCC_MEDIUM  = 12
 #MCC_DEVICE  = 13
 #MCC_LONG    = 14
 #MCC_CHANGE  = 15
-#MCC_ROWS    = 48
+#MCC_STAGE   = 16
+#MCC_ROWS    = 64
 Global Dim gMonWords.i[#MCC_ROWS]
 Global Dim gMonSubs.i[#MCC_ROWS]
 Global Dim gMonClass.i[#MCC_ROWS]
@@ -592,22 +728,34 @@ Procedure monTable()
   monRow("net", "show stats counters", #MCC_RUN)
   monRow("wifi", "show status ip addr bus transport link health eapol", #MCC_RUN)
   monRow("tcp", "status", #MCC_RUN)
-  monRow("settings", "show", #MCC_RUN)
+  monRow("settings", "show save", #MCC_RUN)
+  monRow("saveenv", "", #MCC_RUN)
   monRow("time", "show status", #MCC_RUN)
   monRow("deadman d", "", #MCC_RUN)
   monRow("cache", "status", #MCC_RUN)
   monRow("coretest", "status", #MCC_RUN)
   monRow("shot", "now status header arm disarm off", #MCC_SHOT)
   monRow("sr", 0, #MCC_KEPT)
+  ; The files, asked of the program's core in steps (Anvil/Storage/hwfile_beside.pbi).
+  monRow("ls dir fatls", 0, #MCC_RUN)
+  monRow("cat", 0, #MCC_RUN)
+  monRow("rm del", 0, #MCC_RUN)
+  monRow("mkdir", 0, #MCC_RUN)
+  monRow("rmdir", 0, #MCC_RUN)
+  monRow("rename mv", 0, #MCC_RUN)
+  monRow("getfile", 0, #MCC_RUN)
+  monRow("putfile", 0, #MCC_RUN)
+  monRow("save", 0, #MCC_SAVE)
   monRow("pr", 0, #MCC_PR)
   monRow("screenshot p", 0, #MCC_P)
 
-  monRow("run go g boot booti bootm autoboot a programs receive b wb srecord loads l get", 0, #MCC_ENTER)
+  monRow("run go g boot booti bootm autoboot a programs", 0, #MCC_ENTER)
+  monRow("load fatload mount f receive b wb srecord loads l get", 0, #MCC_STAGE)
   monRow("write poke w fill mw copy cp mm nm mtest force base", 0, #MCC_WRITE)
-  monRow("mount load fatload f save mkdir rmdir rm del rename mv fatls ls dir cat put mmc usb mod font", 0, #MCC_MEDIUM)
+  monRow("mmc usb mod font", 0, #MCC_MEDIUM)
   monRow("info board i baud clock c screen s dsi touch mouse bt gnss i2c spi gpio fan mmio el3test", 0, #MCC_DEVICE)
-  monRow("ping dns dhcp http https tls crypto crc32 checksum sha1sum sha256sum compare cmp readback sleep", 0, #MCC_LONG)
-  monRow("setenv saveenv env printenv setexpr deploy", 0, #MCC_CHANGE)
+  monRow("ping dns dhcp http https tls crypto crc32 checksum sha1sum sha256sum compare cmp readback sleep put", 0, #MCC_LONG)
+  monRow("setenv env printenv setexpr deploy", 0, #MCC_CHANGE)
 EndProcedure
 
 ; Is the word of `n` letters at `at` in the line one of those in *list? They are
@@ -678,7 +826,10 @@ Procedure monRefuse(class.i)
     Case #MCC_WRITE
       PrintN(" is refused while a program runs: it writes into memory the program may be using.")
     Case #MCC_MEDIUM
-      PrintN(" is refused while a program runs: the boot medium, USB and the fonts are the program's.")
+      PrintN(" is refused while a program runs: USB, the card reader, the fonts and the modules are the program's.")
+    Case #MCC_STAGE
+      PrintN(" is refused while a program runs: it fills memory the program may be using. getfile and")
+      PrintN("   putfile move a file without a place in memory, and cat prints one.")
     Case #MCC_DEVICE
       PrintN(" is refused while a program runs: the device it asks is the program's.")
     Case #MCC_LONG
@@ -701,6 +852,11 @@ Procedure monRefuseSub(row.i)
     Print(", or with one of: ") : UartWriteStr(*s)
   EndIf
   PrintN(".")
+  If monInList("settings", gWordAt, gWordLen) <> 0
+    PrintN("   A setting is changed at the prompt or by the program: the radio and the program stand on them.")
+  ElseIf monInList("net", gWordAt, gWordLen) <> 0
+    PrintN("   net recv fills memory the program may be using; putfile puts a file on the boot medium.")
+  EndIf
   monSayNothingDone()
 EndProcedure
 
@@ -793,6 +949,36 @@ Procedure monMemory(c.i)
   If HwCommandDispatch(c) = 0 : AnvilCommandUnknown() : EndIf
 EndProcedure
 
+; `save` writes memory to a file: what `memory` may look at, and with its length said, because the length
+; decides what is looked at. The words are taken as the command takes them; what it refuses itself is left to it.
+Procedure monSave(c.i)
+  Define at.i, lo.i, n.i, over.i
+  at = gPos
+  If ParseStoragePath() > 0
+    lo = ParseHex()
+    If gParseOk <> 0
+      n = ParseHex()
+      If gParseOk = 0
+        gMonRefused = gMonRefused + 1
+        PrintN("!! beside a program save needs its length: save <name> <address> <length>, both in")
+        PrintN("   hexadecimal.")
+        monSayNothingDone()
+        ProcedureReturn
+      EndIf
+      If n > 0
+        over = monOverlaps(lo, lo + n - 1, #MMU_PERIPH_BASE, $FFFFFFFF)
+        If over = 0 : over = monOverlaps(lo, lo + n - 1, #PI_PCIE_WINDOW_LO, #PI_PCIE_WINDOW_HI) : EndIf
+        If over <> 0
+          monRefuse(#MCC_DEVICE)
+          ProcedureReturn
+        EndIf
+      EndIf
+    EndIf
+  EndIf
+  gPos = at
+  If HwCommandDispatch(c) = 0 : AnvilCommandUnknown() : EndIf
+EndProcedure
+
 ; A finished line, as the prompt does it: AnvilCommandStep, with the table before the
 ; dispatcher.
 Procedure monCommand()
@@ -819,6 +1005,7 @@ Procedure monCommand()
         Case #MCC_KEPT : monKept(c)
         Case #MCC_SHOT : monShot(c)
         Case #MCC_MEMORY : monMemory(c)
+        Case #MCC_SAVE : monSave(c)
         Default
           If HwCommandDispatch(c) = 0 : AnvilCommandUnknown() : EndIf
       EndSelect
@@ -975,6 +1162,7 @@ EndProcedure
 Procedure MonConsoleJoined(core.i)
   If uart_consoleCore = 0 Or core <> uart_consoleCore : ProcedureReturn : EndIf
   monKnockForget()
+  monFileForget()
   monStackLook()
   uart_consoleCore = 0
   gSvcOwner = 0
@@ -1022,8 +1210,11 @@ Procedure MonConsoleStart()
   If AnvilPromptPumpPresent() = 0 : AnvilPromptPumpBind(@BoardPromptPump) : EndIf
   If anvilConsoleMsgBound = 0 : MessagesStart() : EndIf
   HwMemoryBytes()                      ; asked of the firmware once, and its mailbox is this core's
-  For i = 0 To 31 : gMonAsk[i] = 0 : gMonKnock[i] = 0 : Next
+  For i = 0 To 31 : gMonAsk[i] = 0 : gMonKnock[i] = 0 : gMonFile[i] = 0 : Next
   monKnockForget()
+  monFileForget()
+  HwFileBesideCountsZero()
+  gMonFileLate = 0 : gMonFileNo = 0
   gMonServing = 0
   gMonRounds = 0 : gMonCommands = 0 : gMonRefused = 0 : gMonAsked = 0
   gMonEvents = AnvilSchedulerReadControl()
@@ -1085,13 +1276,48 @@ Procedure monListRunning()
   Next
 EndProcedure
 
+Procedure monSayWorst(k.i)
+  If gHwbWorst[k + 1] = 0 : ProcedureReturn : EndIf
+  Print("    ") : PrintDec(gHwbWorst[k + 1]) : Print(" us: ") : UartWriteStr(HwFileBesideKind(gHwbWorst[k]))
+  If gHwbWorst[k + 2] > 0 : Print(", ") : PrintDec(gHwbWorst[k + 2]) : Print(" bytes") : EndIf
+  Print("; ") : PrintDec(gHwbWorst[k + 3]) : Print(" us of it in the medium's driver; begun at ")
+  If gHwbWorst[k + 4] <> 0 : UartWriteStr(gHwbWorst[k + 4]) : Else : Print("no door that is known") : EndIf
+  If gHwbWorst[k + 5] >= 0 : Print(", number ") : PrintDec(gHwbWorst[k + 5]) : EndIf
+  PrintN(".")
+EndProcedure
 Procedure monSayCounts()
+  Define i.i
   If UartOnConsoleCore() <> 0 : monStackLook() : EndIf
   Print("rounds ") : PrintDec(gMonRounds) : Print(", commands ") : PrintDec(gMonCommands)
   Print(", refused ") : PrintDec(gMonRefused) : Print(", requests of the program answered ")
   PrintDec(gMonAsked) : PrintN(".")
   Print("  Characters of the program's that found no room on the way here: ") : PrintDec(uart_crossLost)
   PrintN(".")
+  Print("  Files: ") : PrintDec(gHwbSteps) : Print(" steps done on the program's core. A step is to take ")
+  PrintDec(#HWB_TARGET_US) : PrintN(" us at most;")
+  Print("  ") : PrintDec(gHwbOver) : Print(" took longer, the longest ") : PrintDec(gHwbLongest)
+  Print(" us (") : UartWriteStr(HwFileBesideKind(gHwbLongestOp)) : PrintN(").")
+  For i = 0 To #HWK_KINDS - 1
+    If gHwbKindSteps[i] > 0
+      Print("    ") : UartWriteStr(HwFileBesideKind(i)) : Print(": ") : PrintDec(gHwbKindSteps[i])
+      Print(", the longest ") : PrintDec(gHwbKindLongest[i]) : Print(" us, longer than that ") : PrintDec(gHwbKindOver[i]) : PrintNl()
+    EndIf
+  Next
+  If gHwbWorst[1] <> 0
+    PrintN("  The two longest:")
+    monSayWorst(0)
+    monSayWorst(#HWB_WORST_WORDS)
+  EndIf
+  Print("  Left with the medium while the program went on: ") : PrintDec(gHwbLeft)
+  If gHwbLeft > 0
+    Print("; the longest was done after ") : PrintDec(gHwbLeftLongest) : Print(" us (")
+    UartWriteStr(HwFileBesideKind(gHwbLeftKind)) : Print(")")
+  EndIf
+  PrintN(".")
+  Print("  Since the board started the USB stick was reset ") : PrintDec(MscResets())
+  Print(" times and ") : PrintDec(MscRepeats()) : PrintN(" commands were repeated.")
+  Print("  ") : PrintDec(gMonFileNo) : Print(" refused or failed, ") : PrintDec(gMonFileLate)
+  PrintN(" taken back because the program came to no door.")
   Print("  The deepest its stack has been since the board started: ") : PrintDec(gMonStackUsed)
   Print(" of ") : PrintDec(CoreServiceStackSize()) : PrintN(" bytes.")
   CompilerIf Defined(ANVIL_DRAW_CORE, #PB_Constant)
@@ -1157,12 +1383,6 @@ Procedure CmdConsole()
   PrintN("!! this board keeps no core for its console, so there is nothing to turn on or off.")
   ProcedureReturn
   CompilerEndIf
-  If UartOnConsoleCore() <> 0
-    PrintN("!! console while-running is changed at the prompt and not beside a program: it is")
-    PrintN("   saved to the boot medium, and the program may be in the middle of a file.")
-    monSayNothingDone()
-    ProcedureReturn
-  EndIf
   If open <> 0 : v = SettingsSet(MonConsoleKey(), "on") : Else : v = SettingsSet(MonConsoleKey(), "off") : EndIf
   If v = 0
     PrintN("!! the settings store would not take it, so nothing was changed.")
@@ -1191,6 +1411,10 @@ Procedure MonConsoleInstall()
   SvcEnterBind(@MonConsoleForget)
   StorageOwnerBind(@UartOnConsoleCore)
   gsrDoor = @monDoor
+  gHwFileAway = @HwFileBesideAsk
+  gHwbCross = @monFileCross
+  gSvcFilesDone = @HwFileBesideEnd
+  gStorageSettle = @HwFileBesideSettle
   gCachePayloadUp = @MonCoresStart
   NetConsoleSetWaitHook(@MonConsoleWait)
   CompilerEndIf

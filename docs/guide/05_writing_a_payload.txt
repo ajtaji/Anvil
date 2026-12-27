@@ -172,7 +172,7 @@ and its console live on core 3 beside your program (chapter 4, "The console whil
 a program runs"), unless that is turned off. You take no lock and call nothing
 differently. The slots for the network, the clock, the settings, the random
 numbers and SHA-256 hand your request to that core and wait for its answer; all
-others work on your core as before. Five consequences are yours to know:
+others work on your core as before. Six consequences are yours to know:
 
 - Such a call takes some microseconds more than it did, and longer when core 3 is
   in the middle of something: a round of the network's work is about a tenth of a
@@ -187,9 +187,47 @@ others work on your core as before. Five consequences are yours to know:
 - `SvcNetService` answers 0 at once: the network, and your connections, are moved
   on without it. Call it all the same, for the boards and the settings where they
   are not.
+- The console may want something your core has: a copy of the screen, or one step of
+  a file (`ls`, `rm`, a file put on the medium; chapter 4). It gets it at a door, which is
+  the next section. One step is to take 7 milliseconds at most; a single command for which the
+  stick itself takes longer is the exception (chapter 4).
 - The first `SvcTlsOpen` brings the network back to your core, and the console
   closes for as long as your program runs. From then on `SvcNetService` is what
   moves the network, as it always was.
+
+@SECTION Come to a door
+
+What the console wants of your core is done inside a call you make, before that call does its
+own work. These calls are doors:
+
+@FRAG
+slot 6           SvcPet
+slot 188         SvcStopAsked
+slot 38          the graphics service: every request, so every frame of the UI kit
+slot 39          the input service
+slot 40          SvcTouchPoll
+SvcFrameBegin    the older drawing calls
+48 49 51 54      SvcStorageUp, SvcFileOpen, SvcFileReadAt, SvcFileWriteAll
+192 194 196 197  SvcFileHOpen, SvcFileHReadAt, SvcDirHOpen, SvcDirHNext
+SvcDirOpen, SvcDirNext
+and every call that waits for core 3: network, clock, settings, random numbers, SHA-256
+@ENDFRAG
+
+A clock read (`SvcTicks`, `SvcUptimeUs`), a pin or a serial port is no door, and neither is a call from
+another core in a parallel run. A program without a screen that looks at
+`SvcStopAsked` once a round is reachable, and that is all it takes. One that computes for more
+than three seconds without a door cannot be photographed or asked for a file in that time; the
+console says so and takes the request back.
+
+You need not do anything for your own files. The file you have open, your handles, a
+folder you are in the middle of and what `SvcFileErrText` says are as you left them after a
+door. The console does not remove, rename or write a file you have open. It may change any
+other, so a file you open later can be a newer one, and a name you have just listed can be gone. Your
+own saves go first: when a file the console is half way through writing has the space one of them needs, it
+is given up. A step runs on your stack and takes no more of it than `SvcFileWriteAll` does, which is under
+5 KB. A
+file you leave open, or a folder you do not list to its end, keeps the console from every other
+partition for as long as you run: close what you are done with.
 
 @SECTION End when you are asked to
 

@@ -60,6 +60,11 @@ MAX_SHOT_PIXELS = 4_194_304
 MAX_SHOT_BYTES = 16_777_216
 
 
+def no_typing(tag):
+    """The echo of a tag, in a form no console can take for four typed characters if it comes too late."""
+    return tag if b"\0" in tag or b"\xff" in tag else tag + b"\0"
+
+
 class ReliableShotError(RuntimeError):
     """The kept capture was absent, stale, malformed or incomplete."""
 
@@ -143,11 +148,11 @@ def grab_kept_reliable(ip, timeout=300, *, console=None, min_seq=None,
         sock.settimeout(1.0)
         sock.sendto(b"sr\r", peer)
         recv = lambda: sock.recvfrom(2048)
-        ack = lambda tag: sock.sendto(tag, peer)
+        ack = lambda tag: sock.sendto(no_typing(tag), peer)
     else:
         console.send("sr")
         recv = lambda: (console._recv_peer(), peer)
-        ack = lambda tag: console._sendto(tag)
+        ack = lambda tag: console._sendto(no_typing(tag))
     header = None
     raw_header = None
     runs = 0
@@ -327,13 +332,13 @@ def grab_reliable(ip, timeout=300):
         if tag == TAG_HDR:
             if len(data) >= 20:
                 hdr = struct.unpack("<IIII", data[4:20])
-            s.sendto(data[:4], (ip, PORT))
+            s.sendto(no_typing(data[:4]), (ip, PORT))
         elif tag == TAG_END:
             if hdr is None:
                 continue
             if len(data) >= 16:
                 end = struct.unpack("<III", data[4:16])
-            s.sendto(data[:4], (ip, PORT))
+            s.sendto(no_typing(data[:4]), (ip, PORT))
             # The board resends END if our ack is lost; stay a moment to
             # re-ack the twins so it finishes cleanly instead of retrying out.
             s.settimeout(0.6)
@@ -344,7 +349,7 @@ def grab_reliable(ip, timeout=300):
                 except socket.timeout:
                     break
                 if len(d2) >= 4 and d2[:4] == data[:4]:
-                    s.sendto(d2[:4], (ip, PORT))
+                    s.sendto(no_typing(d2[:4]), (ip, PORT))
             break
         else:
             # A chunk - but only once the header has framed the stream;
@@ -352,7 +357,7 @@ def grab_reliable(ip, timeout=300):
             if hdr is None:
                 continue
             chunks[tag] = data[4:]
-            s.sendto(data[:4], (ip, PORT))
+            s.sendto(no_typing(data[:4]), (ip, PORT))
             now = time.time()
             if now - last_report > 5:
                 print("   %7d bytes, acked ..." % sum(len(v) for v in chunks.values()))

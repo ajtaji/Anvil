@@ -3731,6 +3731,200 @@ Procedure.i ExFatFlush()
   ProcedureReturn 1
 EndProcedure
 
+; ----------------------------------------------------------------------
+;  A NEW CONTENT IN ONE CALL AFTER ANOTHER: claimed and written (ExFatLooseWrite), looked at (ExFatLooseRead), given to
+;  the open file in one change of its entry set (ExFatLooseSwap), and what the file had given back (ExFatLooseFree). It is
+;  THE LOOSE CHAIN of fat32.pbi with one difference that decides how it may be used: ALL OF IT HAS TO HAPPEN BEFORE THIS CORE
+;  DOES ANYTHING ELSE. A volume whose power goes while its dirty mark is set takes no more changes from this driver
+;  until a computer has checked it (#EXFAT_E_DIRTY), and nothing here can take the lost clusters back by itself. So no chain
+;  ever waits here between two steps of a console's (Anvil/Storage/hwfile_beside.pbi), and the mark is set for as long
+;  as in any other write.
+; ----------------------------------------------------------------------
+Global exfat_looseFirst.i, exfat_looseFlags.i, exfat_looseBytes.i
+
+; The volume's own fold (its up-case table), for whoever has to compare a name as this driver does. -1: it would not read.
+Procedure.i ExFatFoldUnit(c.i)
+  ProcedureReturn exfat_Upper(c)
+EndProcedure
+
+; May a change begin at all? Every refusal of exfat_BeginMutation, and nothing written.
+Procedure.i ExFatLooseCheck(total.i)
+  If exfat_mountHandle<>0 Or exfat_mountRunning<>0 : exfat_Fail(#EXFAT_E_BUSY) : ProcedureReturn 0 : EndIf
+  If exfat_mounted = 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_NOT_MOUNTED)
+  EndIf
+  If *exfat_writer = 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_NO_WRITER)
+  EndIf
+  If exfat_texfat <> 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_TEXFAT)
+  EndIf
+  If exfat_mediaFailure <> 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_MEDIA_FAILURE)
+  EndIf
+  If exfat_inheritedDirty <> 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_DIRTY)
+  EndIf
+  If total < 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_LENGTH)
+  EndIf
+  If exfat_freeClusters >= 0 And exfat_freeClusters < (total + exfat_bytesPerCluster - 1) / exfat_bytesPerCluster
+    ProcedureReturn exfat_Fail(#EXFAT_E_NO_SPACE)
+  EndIf
+  exfat_error = #EXFAT_OK
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i ExFatLooseWrite(*src, count.i)
+  Define ok.i
+  Define allocation.i
+  If ExFatLooseCheck(0) = 0 Or exfat_BeginMutation() = 0
+    ProcedureReturn 0
+  EndIf
+  ok = exfat_EnsureClusters(exfat_looseFirst, #EXFAT_STREAM_ALLOC_POSSIBLE, exfat_looseBytes, exfat_looseBytes + count, 0)
+  If ok <> 0
+    exfat_looseFirst = exfat_growFirst
+    exfat_looseFlags = exfat_growFlags
+    allocation = ((exfat_looseBytes + count + exfat_bytesPerCluster - 1) / exfat_bytesPerCluster) * exfat_bytesPerCluster
+    ok = exfat_StreamWriteFixed(exfat_looseFirst, exfat_looseFlags, allocation, exfat_looseBytes, *src, count)
+    exfat_looseBytes = exfat_looseBytes + count     ; claimed, written or not: what is given back goes by this
+  EndIf
+  If exfat_FlushMeta() = 0
+    ok = 0
+  EndIf
+  ProcedureReturn ok
+EndProcedure
+
+Procedure.i ExFatLooseSwap()
+  Define first.i
+  Define flags.i
+  Define length.i
+  If exfat_open = 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_NO_FILE)
+  EndIf
+  If (exfat_fileAttr & #EXFAT_ATTR_READ_ONLY) <> 0
+    ProcedureReturn exfat_Fail(#EXFAT_E_READ_ONLY)
+  EndIf
+  If exfat_BeginMutation() = 0 Or exfat_FlushMeta() = 0
+    ProcedureReturn 0
+  EndIf
+  If *exfat_flusher <> 0
+    If exfat_flusher() = 0
+      ProcedureReturn exfat_Fail(#EXFAT_E_FLUSH)
+    EndIf
+  EndIf
+  first = exfat_fileFirst
+  flags = exfat_fileFlags
+  length = exfat_fileLength
+  exfat_fileFirst = exfat_looseFirst
+  exfat_fileFlags = exfat_looseFlags
+  exfat_fileLength = exfat_looseBytes
+  exfat_fileValid = exfat_looseBytes
+  exfat_looseFirst = 0
+  exfat_looseBytes = 0
+  exfat_open = 0
+  If exfat_UpdateOpen() = 0
+    exfat_ioFailed = 1                 ; which of the two the entry names is not known: neither is given back,
+    ProcedureReturn 0                  ; and the volume stays marked for a check
+  EndIf
+  exfat_looseFirst = first
+  exfat_looseFlags = flags
+  exfat_looseBytes = length
+  exfat_error = #EXFAT_OK
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i ExFatLooseRead(offset.i, *dst, n.i)
+  If n > exfat_looseBytes - offset
+    n = exfat_looseBytes - offset
+  EndIf
+  If offset < 0 Or n <= 0
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn exfat_StreamRead(exfat_looseFirst, exfat_looseFlags, exfat_looseBytes, offset, *dst, n)
+EndProcedure
+
+; At most `most` clusters: 1 there is more, 0 it is all given back, -1 it failed, and what is left is lost.
+Procedure.i exfat_LooseFree(most.i)
+  Define current.i
+  Define nxt.i
+  Define count.i
+  Define i.i
+  Define used.i
+  If ExFatLooseCheck(0) = 0 Or exfat_BeginMutation() = 0
+    ProcedureReturn -1
+  EndIf
+  current = exfat_looseFirst
+  count = (exfat_looseBytes + exfat_bytesPerCluster - 1) / exfat_bytesPerCluster
+  exfat_looseFirst = 0
+  exfat_looseBytes = 0
+  If current = 0 Or count = 0
+    ProcedureReturn 0
+  EndIf
+  i = 0
+  While i < count And i < most
+    used = exfat_BitmapGet(current)    ; refuses a cluster the volume has not got
+    If used < 0
+      ProcedureReturn -1
+    EndIf
+    If used = 0
+      exfat_Fail(#EXFAT_E_BITMAP)
+      ProcedureReturn -1
+    EndIf
+    If (exfat_looseFlags & #EXFAT_STREAM_NO_FAT_CHAIN) <> 0
+      nxt = current + 1
+    Else
+      nxt = exfat_FatEntry(current)
+      If nxt < 0
+        ProcedureReturn -1
+      EndIf
+    EndIf
+    If exfat_SetFatEntry(current, 0) = 0 Or exfat_BitmapSet(current, 0) = 0
+      ProcedureReturn -1
+    EndIf
+    current = nxt
+    i = i + 1
+  Wend
+  If exfat_FlushMeta() = 0
+    ProcedureReturn -1
+  EndIf
+  If i >= count
+    ProcedureReturn 0
+  EndIf
+  exfat_looseFirst = current
+  exfat_looseBytes = (count - i) * exfat_bytesPerCluster
+  ProcedureReturn 1
+EndProcedure
+Procedure.i ExFatLooseFree(most.i)
+  Define r.i
+  r = exfat_LooseFree(most)
+  If r < 0 And exfat_looseFirst = 0
+    exfat_ioFailed = 1                 ; its clusters are lost, and the volume stays marked for a check
+  EndIf
+  ProcedureReturn r
+EndProcedure
+
+; The open file and the listing, put aside and taken back: see THE CURSORS PUT ASIDE in fat32.pbi.
+#EXFAT_CURSOR_WORDS = 20
+Procedure ExFatCursorKeep(*r)
+  PokeI(*r, exfat_open) : PokeI(*r + 8, exfat_fileFirst) : PokeI(*r + 16, exfat_fileLength) : PokeI(*r + 24, exfat_fileValid)
+  PokeI(*r + 32, exfat_filePos) : PokeI(*r + 40, exfat_fileFlags) : PokeI(*r + 48, exfat_fileAttr)
+  PokeI(*r + 56, exfat_fileParent) : PokeI(*r + 64, exfat_fileParentFlags) : PokeI(*r + 72, exfat_fileParentLength)
+  PokeI(*r + 80, exfat_fileSetIndex) : PokeI(*r + 88, exfat_fileSecondaries) : PokeI(*r + 96, exfat_fileNameLength)
+  PokeI(*r + 104, exfat_dirFirst) : PokeI(*r + 112, exfat_dirFlags) : PokeI(*r + 120, exfat_dirLength)
+  PokeI(*r + 128, exfat_dirIndex) : PokeI(*r + 136, exfat_dirEnd) : PokeI(*r + 144, exfat_dirLimit)
+  PokeI(*r + 152, exfat_error)
+EndProcedure
+Procedure ExFatCursorBack(*r)
+  exfat_open = PeekI(*r) : exfat_fileFirst = PeekI(*r + 8) : exfat_fileLength = PeekI(*r + 16) : exfat_fileValid = PeekI(*r + 24)
+  exfat_filePos = PeekI(*r + 32) : exfat_fileFlags = PeekI(*r + 40) : exfat_fileAttr = PeekI(*r + 48)
+  exfat_fileParent = PeekI(*r + 56) : exfat_fileParentFlags = PeekI(*r + 64) : exfat_fileParentLength = PeekI(*r + 72)
+  exfat_fileSetIndex = PeekI(*r + 80) : exfat_fileSecondaries = PeekI(*r + 88) : exfat_fileNameLength = PeekI(*r + 96)
+  exfat_dirFirst = PeekI(*r + 104) : exfat_dirFlags = PeekI(*r + 112) : exfat_dirLength = PeekI(*r + 120)
+  exfat_dirIndex = PeekI(*r + 128) : exfat_dirEnd = PeekI(*r + 136) : exfat_dirLimit = PeekI(*r + 144)
+  exfat_error = PeekI(*r + 152)
+EndProcedure
+
 Procedure.i ExFatUnmount()
   If exfat_mountHandle<>0 Or exfat_mountRunning<>0 : exfat_Fail(#EXFAT_E_BUSY) : ProcedureReturn 0 : EndIf
   If exfat_open <> 0

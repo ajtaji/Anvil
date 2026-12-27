@@ -839,10 +839,32 @@ Procedure.i MscReady()      : ProcedureReturn msc_ready   : EndProcedure
 ;
 ;  Returns 1, or 0 with MscError() set.
 ; ----------------------------------------------------------------------
+; Writes nobody waits for: what there is of them, and why they stand up here. MscBehindWrite and the rest are below, under WRITES
+; NOBODY WAITS FOR.
+#MSC_BEHIND_MOST   = 14
+#MSC_BEHIND_BYTES  = 65536
+Global Dim msc_bLba.i[#MSC_BEHIND_MOST]
+Global Dim msc_bBlocks.i[#MSC_BEHIND_MOST]     ; 0 is a flush
+Global msc_bFirst.i, msc_bWaiting.i     ; which is the oldest, and how many there are
+Global msc_bPhase.i                     ; of the oldest: 0 not begun, 1 its wrapper is on the way, 2 its data, 3 its status
+Global msc_bAttentions.i                ; how often the oldest one was answered with UNIT ATTENTION
+Global msc_bFailed.i, msc_bWhy.i, msc_bRepeats.i
+Global msc_bBroken.i                    ; a recovery failed: what was on the pipes may be there still, so nothing goes out before one succeeds
+
+; The rest is dropped, and the reason is kept for MscBehindFailed.
+Procedure msc_BehindGiveUp(*why)
+  msc_bWaiting = 0 : msc_bPhase = 0 : msc_bAttentions = 0
+  msc_bFailed = 1
+  msc_bWhy = *why
+EndProcedure
+
 Procedure.i MscInit()
   Define tries.i
   Define t0.i
 
+  ; What was left for a device that has gone, or for a controller that has been started again, is not done.
+  If msc_bWaiting > 0 : msc_BehindGiveUp("the USB stick was started again before it had done what was written, so that was given up") : EndIf
+  msc_bBroken = 0
   msc_ready = 0
   msc_blocks = 0
   msc_blockSz = 0
@@ -1321,6 +1343,229 @@ Procedure.i MscFlush()
   EndIf
   msc_err = #MSC_ERR_FAILED
   ProcedureReturn 0
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  WRITES NOBODY WAITS FOR. MscWriteBlocks comes back when the device has
+;  said how it went, and a stick that is moving its flash about says so after
+;  a hundred milliseconds and more, now and then. Where a program is drawing
+;  on the same core that is too long. MscBehindWrite and MscBehindFlush take a
+;  copy and come back; MscBehindLook carries on what was taken, from step to
+;  step of the conversation, whenever it is called.
+;
+;    THE ORDER IS THE ORDER THEY CAME IN: one command at a time, each with its
+;    wrapper, its data and its status, as msc_Exchange has it. The next one
+;    starts when the one before has said that it went well.
+;    NOTHING OVERTAKES THEM. Whoever wants the device otherwise calls
+;    MscBehindSettle first, which waits. The board's block reader, writer and
+;    flush do (storage.pi4), and the raw block reads (hw_usb.pi4).
+;    ONE THAT FAILS gets what msc_Command gives it. When the two ends are out of
+;    step: the recovery, and the same command again, waited for. When the device
+;    says no: it is asked why, once, because it forgets that with the answer.
+;    UNIT ATTENTION is asked again; "no such command" to a flush is an absent
+;    flush and no failed one (MscFlush); EVERYTHING ELSE HAS FAILED. A device
+;    may report the loss of an earlier write from its cache on the next flush,
+;    and only there, so a flush is never simply asked twice.
+;    WHEN IT HAS FAILED the rest is dropped, and MscBehindFailed says so once.
+;    WHEN THE RECOVERY FAILS nothing is sent behind it: the transfer that was
+;    lost may be on the ring still, and the next wrapper would go out as its
+;    data. MscBehindSafe tries the recovery again before anything else goes out.
+;
+;  The copies are in the pool's bounce buffer, which only a command that is
+;  waited for uses otherwise. Each has 64 KiB of its own, on a boundary of
+;  64 KiB, so it is one TRB.
+; ----------------------------------------------------------------------
+
+Procedure.i msc_BehindAt(slot.i)
+  ProcedureReturn ((msc_Bounce() + #MSC_BEHIND_BYTES - 1) & ~(#MSC_BEHIND_BYTES - 1)) + slot * #MSC_BEHIND_BYTES
+EndProcedure
+; The oldest one's command wrapper goes out.
+Procedure.i msc_BehindBegin()
+  Define i.i, at.i
+  at = msc_Cbw()
+  msc_tag = msc_tag + 1
+  For i = 0 To #MSC_CBW_BYTES - 1 : PokeA(at + i, 0) : Next
+  msc_PutLe32(at, 0, #MSC_CBW_SIG)
+  msc_PutLe32(at, 4, msc_tag)
+  msc_PutLe32(at, 8, msc_bBlocks[msc_bFirst] * #MSC_BLOCK_BYTES)
+  PokeA(at + 14, 10)
+  If msc_bBlocks[msc_bFirst] = 0
+    PokeA(at + 15, #SCSI_SYNC_CACHE10)
+  Else
+    PokeA(at + 15, #SCSI_WRITE10)
+    msc_PutBe32(at, 17, msc_bLba[msc_bFirst])
+    PokeA(at + 22, (msc_bBlocks[msc_bFirst] >> 8) & $FF)
+    PokeA(at + 23, msc_bBlocks[msc_bFirst] & $FF)
+  EndIf
+  msc_bPhase = 1
+  ProcedureReturn XhciBulkStart(0, at, #MSC_CBW_BYTES)
+EndProcedure
+; The oldest one is done.
+Procedure msc_BehindDone()
+  msc_bFirst = (msc_bFirst + 1) % #MSC_BEHIND_MOST
+  msc_bWaiting = msc_bWaiting - 1
+  msc_bPhase = 0 : msc_bAttentions = 0
+EndProcedure
+; It was answered with status 1: why?
+Procedure msc_BehindRefused()
+  msc_needReset = 0
+  msc_senseValid = 0
+  If msc_Sense() = 0
+    If msc_needReset <> 0
+      If msc_ResetRecovery() = 0 : msc_bBroken = 1 : EndIf
+    EndIf
+    msc_BehindGiveUp("the USB stick refused what was written and did not say why, so it was given up. Check the volume on a computer")
+    ProcedureReturn
+  EndIf
+  Select msc_senseKey
+    Case #SCSI_SENSE_UNIT_ATTENTION
+      If msc_bAttentions < #MSC_UA_TRIES
+        msc_bAttentions = msc_bAttentions + 1
+        msc_bRepeats = msc_bRepeats + 1
+        msc_bPhase = 0
+        ProcedureReturn
+      EndIf
+      msc_BehindGiveUp("the USB stick kept reporting that it had been changed or started again, so what was written was given up. Check the volume on a computer")
+    Case #SCSI_SENSE_ILLEGAL_REQUEST
+      If msc_bBlocks[msc_bFirst] = 0 And (msc_senseAsc = #SCSI_ASC_INVALID_OPCODE Or msc_senseAsc = #SCSI_ASC_INVALID_CDB_FIELD)
+        msc_BehindDone()
+        ProcedureReturn
+      EndIf
+      msc_BehindGiveUp("the USB stick does not know the command it was given, so what was written was given up. Check the volume on a computer")
+    Case 3
+      msc_BehindGiveUp("the USB stick reports an error of its own memory, and something written before may be lost with it. Check the volume on a computer; the stick may be failing")
+    Case 4
+      msc_BehindGiveUp("the USB stick reports a fault of its hardware, and something written before may be lost with it. Check the volume on a computer; the stick may be failing")
+    Case 7
+      msc_BehindGiveUp("the USB stick is write protected, so what was written was given up")
+    Default
+      msc_BehindGiveUp("the USB stick reports an error with what was written, so it was given up. Check the volume on a computer")
+  EndSelect
+EndProcedure
+; One look at the oldest one: 0 it is still on its way, 1 something has come of it, -1 the two ends are out of step.
+Procedure.i msc_BehindStep()
+  Define n.i, len.i
+  If msc_bPhase = 0
+    If msc_BehindBegin() = 0 : ProcedureReturn -1 : EndIf
+    ProcedureReturn 1
+  EndIf
+  n = XhciBulkLook()
+  If n = -2 : ProcedureReturn 0 : EndIf
+  len = msc_bBlocks[msc_bFirst] * #MSC_BLOCK_BYTES
+  If msc_bPhase = 1 And len > 0
+    If n <> #MSC_CBW_BYTES : ProcedureReturn -1 : EndIf
+    msc_bPhase = 2
+    If XhciBulkStart(0, msc_BehindAt(msc_bFirst), len) = 0 : ProcedureReturn -1 : EndIf
+    ProcedureReturn 1
+  EndIf
+  If msc_bPhase < 3
+    If msc_bPhase = 1 : len = #MSC_CBW_BYTES : EndIf
+    If n <> len : ProcedureReturn -1 : EndIf
+    msc_bPhase = 3
+    If XhciBulkStart(1, msc_Csw(), 64) = 0 : ProcedureReturn -1 : EndIf
+    ProcedureReturn 1
+  EndIf
+  If n < #MSC_CSW_BYTES : ProcedureReturn -1 : EndIf
+  If msc_GetLe32(msc_Csw(), 0) <> #MSC_CSW_SIG Or msc_GetLe32(msc_Csw(), 4) <> msc_tag
+    ProcedureReturn -1
+  EndIf
+  n = PeekA(msc_Csw() + 12)
+  If n > 1 : ProcedureReturn -1 : EndIf
+  If n = 1
+    msc_BehindRefused()
+  ElseIf msc_bBlocks[msc_bFirst] <> 0 And msc_GetLe32(msc_Csw(), 8) <> 0
+    msc_BehindGiveUp("the USB stick took less than was written, so it was given up. Check the volume on a computer")
+  Else
+    msc_BehindDone()
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+; Out of step: the recovery, and the oldest one again, waited for.
+Procedure msc_BehindAgain()
+  Define ok.i
+  msc_bPhase = 0
+  If msc_ResetRecovery() = 0
+    msc_bBroken = 1
+    msc_BehindGiveUp("the USB stick stopped answering in the middle of a write, and its reset failed too. Plug it in again, or restart the board, and check the volume on a computer")
+    ProcedureReturn
+  EndIf
+  msc_bRepeats = msc_bRepeats + 1
+  If msc_bBlocks[msc_bFirst] = 0
+    ok = MscFlush()
+  Else
+    ok = MscWriteBlocks(msc_bLba[msc_bFirst], msc_bBlocks[msc_bFirst], msc_BehindAt(msc_bFirst))
+  EndIf
+  If ok = 0
+    If msc_err = #MSC_ERR_RESET : msc_bBroken = 1 : EndIf
+    msc_BehindGiveUp("the USB stick stopped answering in the middle of a write, and failed at it again after its reset. Check the volume on a computer")
+    ProcedureReturn
+  EndIf
+  msc_BehindDone()
+EndProcedure
+
+; Carry on. It stays `first` microseconds for something to happen, and `next` each time something has; 0 is one look.
+; 1 as long as there is something left.
+Procedure.i MscBehindLook(first.i, next_.i)
+  Define r.i, stay.i
+  stay = XhciWaitMark() + xh_hz / 1000 * first / 1000
+  While msc_bWaiting > 0
+    r = msc_BehindStep()
+    If r < 0 : msc_BehindAgain() : EndIf
+    If r = 0
+      If XhciWaitMark() >= stay : Break : EndIf
+    ElseIf XhciWaitMark() + xh_hz / 1000 * next_ / 1000 > stay
+      stay = XhciWaitMark() + xh_hz / 1000 * next_ / 1000
+    EndIf
+  Wend
+  ProcedureReturn Bool(msc_bWaiting > 0)
+EndProcedure
+; All of it, waited for. Every phase has its own time limit, so this ends.
+Procedure MscBehindSettle()
+  While msc_bWaiting > 0
+    MscBehindLook(1000, 1000)
+  Wend
+EndProcedure
+; May something else go out? 1, also when a recovery that had failed succeeds now.
+Procedure.i MscBehindSafe()
+  If msc_bBroken = 0 : ProcedureReturn 1 : EndIf
+  If msc_ResetRecovery() = 0 : ProcedureReturn msc_Fail(#MSC_ERR_RESET) : EndIf
+  msc_bBroken = 0
+  ProcedureReturn 1
+EndProcedure
+Procedure.i MscBehindWhy() : ProcedureReturn msc_bWhy : EndProcedure
+; 1 once when one was given up.
+Procedure.i MscBehindFailed()
+  Define was.i
+  was = msc_bFailed
+  msc_bFailed = 0
+  ProcedureReturn was
+EndProcedure
+Procedure.i MscBehindBusy() : ProcedureReturn Bool(msc_bWaiting > 0) : EndProcedure
+Procedure.i MscResets()     : ProcedureReturn msc_resets : EndProcedure
+Procedure.i MscRepeats()    : ProcedureReturn msc_bRepeats + msc_uaRetries : EndProcedure
+; Taken: 1. 0 when it has to be done the other way: there is no room, or it is too long for one piece.
+Procedure.i MscBehindWrite(lba.i, count.i, *buf)
+  Define slot.i
+  If msc_ready = 0 Or msc_bFailed <> 0 Or msc_bBroken <> 0 Or msc_bWaiting >= #MSC_BEHIND_MOST Or *buf = 0 Or count < 1 Or count * #MSC_BLOCK_BYTES > #MSC_BEHIND_BYTES
+    ProcedureReturn 0
+  EndIf
+  If lba < 0 Or lba >= msc_blocks Or count > msc_blocks - lba
+    ProcedureReturn 0
+  EndIf
+  slot = (msc_bFirst + msc_bWaiting) % #MSC_BEHIND_MOST
+  msc_Copy(msc_BehindAt(slot), *buf, count * #MSC_BLOCK_BYTES)
+  msc_bLba[slot] = lba
+  msc_bBlocks[slot] = count
+  msc_bWaiting = msc_bWaiting + 1
+  ProcedureReturn 1
+EndProcedure
+Procedure.i MscBehindFlush()
+  If msc_ready = 0 Or msc_bFailed <> 0 Or msc_bBroken <> 0 Or msc_bWaiting >= #MSC_BEHIND_MOST
+    ProcedureReturn 0
+  EndIf
+  msc_bBlocks[(msc_bFirst + msc_bWaiting) % #MSC_BEHIND_MOST] = 0
+  msc_bWaiting = msc_bWaiting + 1
+  ProcedureReturn 1
 EndProcedure
 
 ; ----------------------------------------------------------------------

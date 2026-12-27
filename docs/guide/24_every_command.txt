@@ -1018,9 +1018,21 @@ TCP BY HAND
   tcp keepalive <s>    ask a silent peer after that many seconds; 0 is off
   tcp drop <n>         a test: lose every nth segment on purpose; 0 is off
 
+FILES WITHOUT A PLACE IN MEMORY
+  putfile <path> <length> <crc32>      a file from the network console's host onto
+                       the medium. Hex. It gets its new content when all of it is
+                       there and the checksum agrees, and is the old one until then.
+                       tools/anvil_file.py put is the other end
+  getfile <path> [<from> [<length>]]   a file, or a part of it, to whoever types this:
+                       base64, then the count and a crc32. Hex, 40000 at a time at
+                       most. tools/anvil_file.py get puts the parts together
+
 WHILE A PROGRAM RUNS
   console              is this console open then, and which commands run
   console while-running on|off   open it or close it, saved in the settings
+  ls cat rm mkdir rmdir rename save, putfile and getfile   work beside a program
+                       too: its core does them, a step at a time, between two of
+                       its calls. A file the program has open is not changed
   stop                 ask the program that runs to end: the clean way. It puts its
                        work away and returns, when it looks for being asked
   reset                the hard way: it ends the program at once, as a power cut

@@ -1240,6 +1240,8 @@ XIncludeFile "Anvil/Storage/partition.pbi"
 #FAT_ERR_UTF8         = 59  ; the name is not valid UTF-8
 #FAT_ERR_IS_ROOT      = 60  ; the path names the root, which has no entry
 #FAT_ERR_FLUSH        = 61  ; the device flusher refused
+#FAT_ERR_FAILED_VOLUME = 65 ; a change on it has failed since it was mounted
+#FAT_ERR_LOOSE = 64   ; a loose chain that is given up
 #FAT_ERR_FRAGMENTED   = 62  ; FatExtentOf was asked for a file whose data is
                             ; not one unbroken run of clusters. Not a fault in
                             ; the volume: most files are fragmented and that is
@@ -1505,6 +1507,37 @@ Global fat_settle.i                     ; 1 while FatReplace writes: see fat_Wri
 Global fat_wNewClus.i
 Global fat_wNewPrev.i
 
+; A LOOSE CHAIN: clusters that are claimed and that no directory entry names. See the section of
+; that name in front of FatFlush. At most one at a time.
+Global fat_looseKeep.i                  ; 1 while FatDelete is to leave the chain to it
+Global fat_looseGive.i                  ; 1 while FatCreate is to make the file with it
+Global fat_looseOn.i                    ; 1 from the step that marks the volume to the one that marks it clean again
+Global fat_looseFirst.i, fat_looseLast.i    ; the chain, 0 when there is none, and its last cluster
+Global fat_looseBytes.i                 ; how much of it is written
+Global fat_looseNeed.i, fat_looseHave.i ; clusters it is to have, and has
+Global fat_looseJoin.i                  ; the first of a run that is claimed and not yet joined to fat_looseLast; 0 none
+Global fat_looseJoinLast.i
+Global fat_looseCur.i                   ; the cluster the last written byte is in
+Global fat_looseReadAt.i, fat_looseReadCur.i   ; how far it has been read back, and in which cluster that is
+Global fat_looseOwed.i                  ; clusters that are free on the medium and not in fat_freeCount: kept for it, or given back
+Global fat_looseLoud.i                  ; 1: something of the chain's was written since the device was last flushed
+Global fat_looseNamed.i                 ; 1: an entry on the medium may still name it, until the device has been flushed
+Global fat_looseEnding.i                ; 1: FatLooseFinish has begun, and nothing else is done with the chain
+Global fat_loosePhase.i                 ; how far its end has come (FatLooseFinish)
+Global fat_looseScan.i                  ; entries looked at since the last free one
+; WHOSE CLUSTERS THEY ARE: the volume it was begun on, by where it starts, how long it is and its serial number.
+Global fat_loosePart.i, fat_looseSecs.i, fat_looseSerial.i
+Global fat_looseClean.i                 ; 1: the volume was marked clean before the chain was begun
+Procedure FatLooseForget()
+  fat_looseOn    = 0
+  fat_looseFirst = 0
+  fat_looseJoin  = 0
+  fat_looseBytes = 0
+  fat_looseOwed  = 0
+  fat_looseEnding = 0
+EndProcedure
+Global fat_looseFailed.i                ; a change of somebody's failed meanwhile, and a mount has forgotten it since
+
 Global fat_wrHundredths.i = 0
 
 ; Where a moved entry came from.
@@ -1515,6 +1548,8 @@ Global fat_oldRunN.i
 Global Dim fat_oldRunLba.i[#FAT_SET_MAX]
 Global Dim fat_oldRunOff.i[#FAT_SET_MAX]
 
+Global fat_volSerial.i
+Global fat_fsinfoWas.i = -2             ; the free count FSInfo has on the medium; -2 when that is not known
 Global fat_ioFailed.i = 0   ; a read or write failed while a change was under way
 
 ; The caller's clock, if it has one. See "TIMESTAMPS" in the header.
@@ -2199,6 +2234,7 @@ Procedure.i fat_ReadFsInfo(fsiSec.i)
 
   fat_fsinfoLba   = -1
   fat_fsinfoOk    = 0
+  fat_fsinfoWas   = -2
   fat_freeCount   = -1
   fat_nextFree    = 0
   fat_freeScanned = 0
@@ -2249,6 +2285,7 @@ Procedure.i fat_ReadFsInfo(fsiSec.i)
   Else
     fat_freeCount = -1
   EndIf
+  fat_fsinfoWas = fat_freeCount
   If nf <> #FAT_FSI_UNKNOWN And nf >= 2 And nf <= (fat_clusterCount + 1)
     fat_nextFree = nf
   Else
@@ -2290,6 +2327,7 @@ Procedure.i fat_WriteFsInfo()
     v = fat_nextFree
   EndIf
   fat_PutU32(@fat_secBuf[0], #FAT_FSI_NXT_FREE, v)
+  fat_fsinfoWas = fat_freeCount
   ProcedureReturn fat_WriteSecBuf(fat_fsinfoLba)
 EndProcedure
 
@@ -2383,6 +2421,13 @@ Procedure.i fat_ScanFree()
     Wend
   Wend
 
+  ; What a loose chain has set aside or given back is counted when that has ended (THE LOOSE CHAIN).
+  If fat_looseOn <> 0 And fat_loosePart = fat_partLba
+    free = free - fat_looseOwed
+    If free < 0
+      free = 0
+    EndIf
+  EndIf
   fat_freeCount   = free
   fat_nextFree    = first        ; 0 when the volume is completely full
   fat_freeScanned = 1
@@ -2627,6 +2672,7 @@ EndProcedure
 ; ======================================================================
 
 Procedure FatSetRangeReader(addr.i)
+  FatLooseForget()                     ; what was begun was begun on the medium that goes
   *fat_reader    = addr
   fat_mounted    = 0
   fat_open       = 0
@@ -2677,6 +2723,7 @@ Procedure.i FatMount(partition.i)
   ; directory entry that existed on some other disk.
   fat_fsinfoLba   = -1
   fat_fsinfoOk    = 0
+  fat_fsinfoWas   = -2
   fat_freeCount   = -1
   fat_nextFree    = 0
   fat_freeScanned = 0
@@ -2685,6 +2732,10 @@ Procedure.i FatMount(partition.i)
   fat_fLba        = -1
   fat_fOff        = -1
   fat_lsEnd       = 1
+  ; What failed on the volume that goes is what a loose chain there must still know of.
+  If fat_looseOn <> 0 And (fat_ioFailed <> 0 Or fat_changeBegun <> 0)
+    fat_looseFailed = 1
+  EndIf
   fat_changeBegun = 0
   fat_wasClean    = 0
   fat_ioFailed    = 0
@@ -2747,6 +2798,12 @@ Procedure.i FatMount(partition.i)
   ; produces sector numbers.
   If (spc & (spc - 1)) <> 0
     ProcedureReturn fat_Fail(#FAT_ERR_SPC)
+  EndIf
+  ; [FATGEN] BS_VolID: behind the FAT32 part of the boot sector, or where that part would begin.
+  If fat_U16(*bs, #FAT_BPB_FATSZ16) = 0
+    fat_volSerial = fat_U32(*bs, 67)
+  Else
+    fat_volSerial = fat_U32(*bs, 39)
   EndIf
   fat_secPerClus   = spc
   fat_clusterBytes = spc * #FAT_SECTOR_SIZE
@@ -5097,6 +5154,695 @@ Procedure.i FatReplace(*src, len.i)
   ProcedureReturn fat_WriteFsInfo()
 EndProcedure
 
+; ----------------------------------------------------------------------
+;  THE LOOSE CHAIN - FatReplace and FatDelete in steps.
+;
+;  A long file cannot be written or given back in one go where somebody waits for this core
+;  (Anvil/Storage/hwfile_beside.pbi). So the work is done in steps, and between two of them the volume is whole and
+;  belongs to whoever calls next. EACH STEP ASKS THE MEDIUM FOR ONE THING. What takes long on a stick is not the data: it is a
+;  single sector written somewhere else, a FAT sector in each copy, FSInfo, an entry, above all with a read between two of
+;  them, and the flush. So none of these is done with the data, and each as seldom as the order below allows:
+;
+;    FatLooseMark     the dirty bit is set                                   FAT sector 0, once
+;    FatLooseBegin    room for the file is set aside in the free count       FSInfo, once, and a FatLooseSync behind it
+;    FatLooseClaim    a run of its clusters is claimed, all in one sector    one FAT sector for up to 128 clusters,
+;                     of the FAT, or joined to those before                  and one more to join them
+;    FatLooseWrite    data into claimed clusters                             the data, and nothing else
+;    FatLooseRead     data back
+;    FatLooseSync     the device's cache                                     a flush, before the entry is changed
+;    FatLooseSwap     the open file's entry gets the chain, and what the     the entry's sector
+;                     file had is the loose chain now
+;    FatLooseCreate   a new file's entry, with the chain in it               the entry's sector, or two
+;    FatLooseRemove   the entry goes, and its chain is the loose chain       the same
+;    FatLooseFinish   what is left, one thing at a time: a flush, when an    a flush
+;                     entry named the chain; the chain given back, as        a FAT sector for up to 128 clusters
+;                     much as one sector of the FAT has; a flush; the        a flush; FSInfo, once
+;                     free count; the dirty bit as it was; a flush           FAT sector 0, once, and a flush
+;
+;  THE RULE HOLDS AT EVERY STEP: no entry points at a cluster the FAT calls free. The data and its chain are
+;  flushed before an entry names them, and an entry that named clusters is flushed before one of them is given back. When
+;  the power goes between two steps, or inside one, the file is the old one or the new one; a file that was not there is not there
+;  or is whole. What the chain had is lost clusters, and FSInfo's free count is too low by what was set aside, never too
+;  high: it is lowered and flushed before the first cluster is claimed, and raised behind the flush of those given back,
+;  so that holds for a device that writes in any order between two flushes. (For the chain. What a program's own changes
+;  write is in the order of FatReplace.) So the volume says so: its dirty bit is set in the first step and stays set until the last. Between two steps
+;  no change is under way in this driver (fat_changeBegun is 0), so the volume is anybody's: a change of the program's
+;  finds the dirty bit set and leaves it so, a read that fails is only a read that failed, and another partition can
+;  be mounted. The step before the last marks the volume clean if it was so before the first.
+;
+;  THE CHAIN IS GIVEN UP, and never touched again, when it cannot be known to be ours any more: the volume mounted
+;  there has another serial number or length, or a change on it has failed (FatLooseDrop). The volume
+;  keeps its dirty bit then, for a computer to find the lost clusters.
+; ----------------------------------------------------------------------
+; The fold names are compared with, for whoever has to compare one as this driver does.
+Procedure.i FatFoldUnit(c.i)
+  ProcedureReturn fat_Fold(c)
+EndProcedure
+Procedure FatLooseDrop()
+  FatLooseForget()
+  fat_looseClean  = 0
+  fat_looseFailed = 0
+EndProcedure
+Procedure.i FatLooseIsOn()
+  ProcedureReturn fat_looseOn
+EndProcedure
+; Would the next change have to read the whole FAT first, to count what is free?
+Procedure.i FatFreeUnknown()
+  ProcedureReturn Bool(fat_freeScanned = 0 And fat_freeCount < 0)
+EndProcedure
+
+; May a step be made here?
+Procedure.i fat_LooseMay()
+  If fat_mounted = 0
+    ProcedureReturn fat_Fail(#FAT_ERR_NOT_MOUNTED)
+  EndIf
+  If *fat_writer = 0
+    ProcedureReturn fat_Fail(#FAT_ERR_NO_WRITER)
+  EndIf
+  fat_err = #FAT_ERR_NONE
+  If fat_looseOn = 0
+    ; NOT ON A VOLUME ON WHICH A CHANGE HAS FAILED. That is remembered until it is mounted again, and the
+    ; second step would give up the first one's chain for it: a removal would lose all of the file's space and call it done.
+    If fat_ioFailed <> 0
+      ProcedureReturn fat_Fail(#FAT_ERR_FAILED_VOLUME)
+    EndIf
+    ProcedureReturn 1
+  EndIf
+  If fat_loosePart <> fat_partLba Or fat_looseSecs <> fat_totSecs Or fat_looseSerial <> fat_volSerial Or fat_ioFailed <> 0 Or fat_looseFailed <> 0
+    FatLooseDrop()
+    ProcedureReturn fat_Fail(#FAT_ERR_LOOSE)
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+; The same for every step behind the first, and for those that add to the chain or use it.
+Procedure.i fat_LooseThere()
+  If fat_LooseMay() = 0
+    ProcedureReturn 0
+  EndIf
+  fat_looseLoud = 1                    ; as far as anybody knows here
+  If fat_looseOn = 0
+    ProcedureReturn fat_Fail(#FAT_ERR_LOOSE)
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i fat_LooseGoesOn()
+  If fat_LooseThere() = 0
+    ProcedureReturn 0
+  EndIf
+  If fat_looseEnding <> 0
+    ProcedureReturn fat_Fail(#FAT_ERR_LOOSE)
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; A change that the driver made by itself in between, a name made or taken away, rests: FatLooseFinish ends it.
+Procedure FatLoosePark()
+  If fat_looseOn <> 0 And fat_changeBegun <> 0
+    fat_looseLoud = 1
+    If fat_ioFailed = 0
+      fat_changeBegun = 0
+    EndIf
+  EndIf
+EndProcedure
+
+; Something that had been written for the chain, and had been answered with 1, has failed since. What of it is on the medium is
+; not known: the chain is given up, the caches are not believed, and the volume keeps its mark until somebody has checked it.
+Procedure FatLooseLate()
+  FatLooseDrop()
+  fat_ioFailed    = 1
+  fat_fatDirty    = 0
+  fat_fatBufLba   = -1
+  fat_secLba      = -1
+EndProcedure
+
+Procedure.i FatLooseMark()
+  If fat_LooseMay() = 0
+    ProcedureReturn 0
+  EndIf
+  If fat_looseOn <> 0
+    ProcedureReturn Bool(fat_looseEnding = 0 Or fat_Fail(#FAT_ERR_LOOSE) <> 0)
+  EndIf
+  If fat_BeginChange() = 0
+    ProcedureReturn 0
+  EndIf
+  FatLooseForget()
+  fat_loosePart   = fat_partLba
+  fat_looseSecs   = fat_totSecs
+  fat_looseSerial = fat_volSerial
+  fat_looseClean  = fat_wasClean
+  fat_looseFailed = 0
+  fat_looseNamed  = 0
+  fat_looseNeed   = 0
+  fat_looseHave   = 0
+  fat_loosePhase  = 0
+  fat_looseOn     = 1
+  fat_wasClean    = 0                  ; it is not clean again before the end
+  FatLoosePark()
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i FatLooseCheck(total.i)
+  Define need.i
+  If fat_LooseMay() = 0
+    ProcedureReturn 0
+  EndIf
+  If total < 0 Or total > #FAT_MAX_FILE_BYTES
+    ProcedureReturn fat_Fail(#FAT_ERR_FILE_4G)
+  EndIf
+  need = (total + fat_clusterBytes - 1) / fat_clusterBytes
+  If fat_freeCount >= 0 And fat_freeCount < need
+    ProcedureReturn fat_Fail(#FAT_ERR_NO_SPACE)
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i FatLooseBegin(total.i)
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn 0
+  EndIf
+  If fat_EnsureFreeInfo() = 0
+    ProcedureReturn 0
+  EndIf
+  If FatLooseCheck(total) = 0
+    ProcedureReturn 0
+  EndIf
+  fat_looseFirst  = 0
+  fat_looseLast   = 0
+  fat_looseCur    = 0
+  fat_looseReadAt = 0
+  fat_looseReadCur = 0
+  fat_looseHave   = 0
+  fat_looseScan   = 0
+  fat_looseNeed   = (total + fat_clusterBytes - 1) / fat_clusterBytes
+  If fat_looseNeed = 0
+    ProcedureReturn 1
+  EndIf
+  ; Too low on the medium from here on, if the power goes; too high would let a volume that is full pass for one with room.
+  fat_freeCount = fat_freeCount - fat_looseNeed
+  fat_looseOwed = fat_looseNeed
+  ProcedureReturn fat_WriteFsInfo()
+EndProcedure
+
+; 1 when the next `n` bytes have their clusters, 0 when FatLooseClaim has to come first.
+Procedure.i FatLooseRoom(n.i)
+  ProcedureReturn Bool(fat_looseJoin = 0 And fat_looseBytes + n <= fat_looseHave * fat_clusterBytes)
+EndProcedure
+; Which sector of the FAT has a cluster's entry, or on FAT12 the beginning of it.
+Procedure.i fat_EntrySector(cl.i)
+  If fat_type = 32
+    ProcedureReturn cl * 4 / #FAT_SECTOR_SIZE
+  EndIf
+  If fat_type = 16
+    ProcedureReturn cl * 2 / #FAT_SECTOR_SIZE
+  EndIf
+  ProcedureReturn (cl + cl / 2) / #FAT_SECTOR_SIZE
+EndProcedure
+; A claim that failed after an entry was changed: what of the run is on the medium is not known, and nobody has it
+; in a chain. So the chain is given up at the next step, and the volume keeps its mark and the lower count.
+Procedure.i fat_LooseClaimFailed(changed.i)
+  If changed <> 0
+    fat_looseFailed = 1
+  EndIf
+  ProcedureReturn 0
+EndProcedure
+; One thing towards more clusters: 1, or 0 with the reason.
+Procedure.i FatLooseClaim()
+  Define cl.i
+  Define v.i
+  Define n.i
+  Define first.i
+  Define last.i
+  Define lba.i
+  Define sectors.i
+  Define changed.i
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn 0
+  EndIf
+  If fat_looseJoin <> 0
+    If fat_SetEntry(fat_looseLast, fat_looseJoin) = 0 Or fat_FlushFat() = 0
+      ; Not joined, and both parts are still known; but half an entry of FAT12 may be written.
+      ProcedureReturn fat_LooseClaimFailed(Bool(fat_type = 12))
+    EndIf
+    fat_looseLast = fat_looseJoinLast
+    fat_looseJoin = 0
+    ProcedureReturn 1
+  EndIf
+  If fat_looseHave >= fat_looseNeed
+    ProcedureReturn fat_Fail(#FAT_ERR_BAD_LEN)
+  EndIf
+  cl = fat_nextFree
+  lba = -1
+  n = 0
+  first = 0
+  last = 0
+  sectors = 0
+  changed = 0
+  While fat_looseHave + n < fat_looseNeed And n < 128
+    If cl < 2 Or cl > fat_clusterCount + 1
+      cl = 2
+    EndIf
+    ; A run ends with its sector of the FAT, and that is known before the next one is read: reading it would write the
+    ; run, and could then fail, with the run in nobody's hands.
+    If n > 0
+      If fat_EntrySector(cl) <> fat_EntrySector(first)
+        Break
+      EndIf
+    EndIf
+    v = fat_NextCluster(cl)
+    If fat_err <> #FAT_ERR_NONE
+      ProcedureReturn fat_LooseClaimFailed(changed)
+    EndIf
+    If fat_fatBufLba <> lba
+      ; Another sector of the FAT. A full stretch of the volume is looked through a part at a time. With a run in hand
+      ; it is an entry of FAT12 that lies across two, and the run ends in front of it.
+      sectors = sectors + 1
+      If n > 0 Or sectors > 16
+        Break
+      EndIf
+      lba = fat_fatBufLba
+    EndIf
+    If v = #FAT_CLUS_FREE
+      changed = 1
+      If fat_SetEntry(cl, #FAT_CLUS_EOC_W) = 0
+        ProcedureReturn fat_LooseClaimFailed(changed)
+      EndIf
+      If last <> 0
+        If fat_SetEntry(last, cl) = 0
+          ProcedureReturn fat_LooseClaimFailed(changed)
+        EndIf
+      Else
+        first = cl
+      EndIf
+      last = cl
+      n = n + 1
+      fat_looseScan = 0
+    Else
+      fat_looseScan = fat_looseScan + 1
+      If fat_looseScan > fat_clusterCount
+        If n > 0
+          Break                        ; the run first; the next step finds none and says so
+        EndIf
+        ProcedureReturn fat_Fail(#FAT_ERR_NO_SPACE)
+      EndIf
+    EndIf
+    cl = cl + 1
+  Wend
+  If fat_FlushFat() = 0
+    ProcedureReturn fat_LooseClaimFailed(changed)
+  EndIf
+  fat_nextFree = cl
+  If fat_nextFree > fat_clusterCount + 1
+    fat_nextFree = 2
+  EndIf
+  If n = 0
+    ProcedureReturn 1
+  EndIf
+  fat_looseHave = fat_looseHave + n
+  fat_looseOwed = fat_looseOwed - n
+  If fat_looseFirst = 0
+    fat_looseFirst = first
+    fat_looseLast  = last
+  Else
+    fat_looseJoin     = first
+    fat_looseJoinLast = last
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+
+; Data into what is claimed. Every piece but the last is whole sectors. No sector is read, and none but its own written.
+Procedure.i FatLooseWrite(*src, len.i)
+  Define at.i
+  Define done.i
+  Define cl.i
+  Define sec.i
+  Define run.i
+  Define i.i
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn 0
+  EndIf
+  If *src = 0 Or len < 1 Or (fat_looseBytes % #FAT_SECTOR_SIZE) <> 0 Or FatLooseRoom(len) = 0
+    ProcedureReturn fat_Fail(#FAT_ERR_BAD_LEN)
+  EndIf
+  cl = fat_looseCur
+  If cl = 0
+    cl = fat_looseFirst
+  EndIf
+  done = 0
+  While done < len
+    at = fat_looseBytes + done
+    If at > 0 And (at % fat_clusterBytes) = 0
+      cl = fat_NextCluster(cl)
+      If fat_err <> #FAT_ERR_NONE
+        ProcedureReturn 0
+      EndIf
+    EndIf
+    If fat_ClusterValid(cl) = 0
+      ProcedureReturn fat_Fail(#FAT_ERR_BADCLUS)
+    EndIf
+    sec = (at % fat_clusterBytes) / #FAT_SECTOR_SIZE
+    If len - done >= #FAT_SECTOR_SIZE
+      run = fat_RunSectors(cl, sec, (len - done) / #FAT_SECTOR_SIZE)
+      If run < 1
+        ProcedureReturn 0
+      EndIf
+      i = fat_ClusterLba(cl) + sec
+      If fat_secLba >= i And fat_secLba < i + run
+        fat_secLba = -1
+      EndIf
+      If fat_WriteDataRun(i, run, *src + done) = 0
+        ProcedureReturn 0
+      EndIf
+      cl = cl + (sec + run - 1) / fat_secPerClus     ; the run went through clusters that follow one another
+      done = done + run * #FAT_SECTOR_SIZE
+    Else
+      ; The file's last, short sector. Behind the end are zeros and not somebody's old bytes.
+      fat_secLba = -1
+      i = 0
+      While i < #FAT_SECTOR_SIZE
+        fat_secBuf[i] = 0
+        If done + i < len
+          fat_secBuf[i] = PeekA(*src + done + i)
+        EndIf
+        i = i + 1
+      Wend
+      If fat_WriteDataRun(fat_ClusterLba(cl) + sec, 1, @fat_secBuf[0]) = 0
+        ProcedureReturn 0
+      EndIf
+      done = len
+    EndIf
+  Wend
+  fat_looseBytes = fat_looseBytes + len
+  fat_looseCur   = cl
+  ProcedureReturn 1
+EndProcedure
+
+; What has been written into it, read from the medium: `n` bytes from `offset`, or -1. From where the last one ended it
+; goes on without looking for the place.
+Procedure.i FatLooseRead(offset.i, *dst, n.i)
+  Define done.i
+  Define at.i
+  Define sec.i
+  Define cl.i
+  Define run.i
+  Define i.i
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn -1
+  EndIf
+  If offset < 0 Or (offset % #FAT_SECTOR_SIZE) <> 0 Or offset > fat_looseBytes
+    fat_Fail(#FAT_ERR_BAD_LEN)
+    ProcedureReturn -1
+  EndIf
+  If n > fat_looseBytes - offset
+    n = fat_looseBytes - offset
+  EndIf
+  If offset <> fat_looseReadAt Or fat_looseReadCur = 0
+    fat_looseReadCur = fat_looseFirst
+    i = 0
+    While i < (offset - 1) / fat_clusterBytes
+      fat_looseReadCur = fat_NextCluster(fat_looseReadCur)
+      If fat_err <> #FAT_ERR_NONE
+        fat_looseReadCur = 0
+        ProcedureReturn -1
+      EndIf
+      i = i + 1
+    Wend
+  EndIf
+  cl = fat_looseReadCur
+  fat_looseReadCur = 0
+  done = 0
+  While done < n
+    at = offset + done
+    If at > 0 And (at % fat_clusterBytes) = 0
+      cl = fat_NextCluster(cl)
+      If fat_err <> #FAT_ERR_NONE
+        ProcedureReturn -1
+      EndIf
+    EndIf
+    If fat_ClusterValid(cl) = 0
+      fat_Fail(#FAT_ERR_BADCLUS)
+      ProcedureReturn -1
+    EndIf
+    sec = (at % fat_clusterBytes) / #FAT_SECTOR_SIZE
+    If n - done >= #FAT_SECTOR_SIZE
+      run = fat_RunSectors(cl, sec, (n - done) / #FAT_SECTOR_SIZE)
+      If run < 1
+        ProcedureReturn -1
+      EndIf
+      If fat_ReadRun(fat_ClusterLba(cl) + sec, run, *dst + done) = 0
+        ProcedureReturn -1
+      EndIf
+      cl = cl + (sec + run - 1) / fat_secPerClus
+      done = done + run * #FAT_SECTOR_SIZE
+    Else
+      If fat_ReadSec(fat_ClusterLba(cl) + sec) = 0
+        ProcedureReturn -1
+      EndIf
+      i = 0
+      While done < n
+        PokeA(*dst + done, fat_secBuf[i])
+        i = i + 1
+        done = done + 1
+      Wend
+    EndIf
+  Wend
+  fat_looseReadCur = cl
+  fat_looseReadAt  = offset + n
+  ProcedureReturn n
+EndProcedure
+
+; The device's cache. Without it nothing says in what order a stick writes what it was given.
+Procedure.i FatLooseSync()
+  If fat_LooseThere() = 0
+    ProcedureReturn 0
+  EndIf
+  If *fat_flusher <> 0
+    If fat_flusher() = 0
+      fat_ioFailed = 1                 ; what of all this is on the medium is not known
+      ProcedureReturn fat_Fail(#FAT_ERR_FLUSH)
+    EndIf
+  EndIf
+  fat_looseNamed = 0
+  fat_looseLoud  = 0
+  ProcedureReturn 1
+EndProcedure
+
+; Behind a FatLooseSync, both of the next two.
+Procedure.i FatLooseSwap()
+  Define first.i
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn 0
+  EndIf
+  If fat_open = 0
+    ProcedureReturn fat_Fail(#FAT_ERR_NO_FILE)
+  EndIf
+  If (fat_attr & #FAT_ATTR_READ_ONLY) <> 0
+    ProcedureReturn fat_Fail(#FAT_ERR_READ_ONLY)
+  EndIf
+  first = fat_firstClus
+  If fat_UpdateDirEntry(fat_looseBytes, fat_looseFirst) = 0
+    If fat_ioFailed <> 0
+      FatLooseDrop()                   ; which of the two the entry names is not known: neither is given back
+    EndIf
+    ProcedureReturn 0
+  EndIf
+  fat_looseFirst = first
+  fat_looseNamed = 1
+  FatClose()
+  ProcedureReturn 1
+EndProcedure
+Procedure.i FatLooseCreate(*path)
+  Define done.i
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn 0
+  EndIf
+  fat_looseGive = 1
+  done = FatCreate(*path)
+  fat_looseGive = 0
+  FatLoosePark()
+  ProcedureReturn done
+EndProcedure
+
+Procedure.i FatLooseRemove(*path)
+  Define done.i
+  If fat_LooseGoesOn() = 0
+    ProcedureReturn 0
+  EndIf
+  fat_looseFirst = 0
+  fat_looseKeep = 1
+  done = FatDelete(*path)
+  fat_looseKeep = 0
+  fat_looseNamed = 1
+  FatLoosePark()
+  ProcedureReturn done
+EndProcedure
+
+; What of the chain has its entries in one sector of the FAT: 1, or 0 when it failed.
+Procedure.i fat_LooseFree()
+  Define cl.i
+  Define nxt.i
+  Define n.i
+  Define lba.i
+  cl  = fat_looseFirst
+  lba = -1
+  n   = 0
+  While cl <> #FAT_CLUS_FREE And cl < #FAT_CLUS_EOC And cl <> #FAT_CLUS_BAD
+    If fat_ClusterValid(cl) = 0
+      ; Not a chain any more. What was changed in the buffer is not written: whoever disarms the writer drops it
+      ; (FatSetRangeWriter), and what is left stays claimed, for a check to find.
+      ProcedureReturn fat_Fail(#FAT_ERR_BADCLUS)
+    EndIf
+    If n > 0
+      If fat_EntrySector(cl) <> fat_EntrySector(fat_looseFirst)
+        Break
+      EndIf
+    EndIf
+    nxt = fat_NextCluster(cl)
+    If fat_err <> #FAT_ERR_NONE
+      ProcedureReturn 0
+    EndIf
+    If fat_fatBufLba <> lba
+      If n > 0
+        Break
+      EndIf
+      lba = fat_fatBufLba
+    EndIf
+    If fat_SetEntry(cl, #FAT_CLUS_FREE) = 0
+      ProcedureReturn 0
+    EndIf
+    If fat_nextFree < 2 Or cl < fat_nextFree
+      fat_nextFree = cl
+    EndIf
+    n = n + 1
+    If nxt = cl Or n > #FAT_SECTOR_SIZE
+      ProcedureReturn fat_Fail(#FAT_ERR_CHAINLOOP)
+    EndIf
+    cl = nxt
+  Wend
+  If fat_FlushFat() = 0
+    ProcedureReturn 0
+  EndIf
+  fat_looseOwed = fat_looseOwed + n
+  If cl = #FAT_CLUS_FREE Or cl >= #FAT_CLUS_EOC Or cl = #FAT_CLUS_BAD
+    cl = 0
+  EndIf
+  fat_looseFirst = cl
+  ProcedureReturn 1
+EndProcedure
+
+; Which of the last four comes next, when the chain is gone: 0 a flush, 1 the count, 2 the mark, 3 a flush. The first two only when
+; there is something for them.
+Procedure.i FatLooseNextPhase(loud.i)
+  Define phase.i
+  phase = fat_loosePhase
+  If phase = 0 And loud = 0
+    phase = 1
+  EndIf
+  If phase = 1 And fat_looseOwed = 0 And fat_fsinfoWas = fat_freeCount
+    phase = 2
+  EndIf
+  ProcedureReturn phase
+EndProcedure
+; The next thing on the way to the end. 1 there is more, 0 that was the last, -1 it failed or cannot go on: what is left of
+; the chain is lost clusters then, the volume stays marked, and nobody tries it again.
+Procedure.i FatLooseFinish()
+  Define ok.i
+  Define loud.i
+  loud = fat_looseLoud
+  If fat_LooseThere() = 0
+    FatLooseDrop()
+    ProcedureReturn -1
+  EndIf
+  fat_looseEnding = 1
+  ok = 1
+  If fat_looseFirst <> 0 Or fat_looseJoin <> 0
+    If fat_looseNamed <> 0
+      ok = FatLooseSync()
+    ElseIf fat_looseFirst <> 0
+      ok = fat_LooseFree()
+    Else
+      fat_looseFirst = fat_looseJoin   ; a run that was never joined
+      fat_looseJoin  = 0
+      ok = fat_LooseFree()
+    EndIf
+  Else
+    ; THE COUNT GOES UP AND THE MARK GOES OFF only when what they speak of is on the medium. Between the two there is
+    ; no flush: a device that turns them round leaves, at the worst, a clean volume whose count is too low.
+    fat_loosePhase = FatLooseNextPhase(loud)
+    Select fat_loosePhase
+      Case 0
+        ok = FatLooseSync()
+      Case 1
+        If fat_freeCount >= 0
+          fat_freeCount = fat_freeCount + fat_looseOwed
+        EndIf
+        fat_looseOwed = 0
+        ok = fat_WriteFsInfo()
+      Case 2
+        If fat_looseClean <> 0
+          ok = fat_SetCleanBit(1)
+        EndIf
+      Default
+        If FatLooseSync() <> 0
+          FatLooseForget()
+          ProcedureReturn 0
+        EndIf
+        ok = 0
+    EndSelect
+    fat_loosePhase = fat_loosePhase + 1
+  EndIf
+  If ok = 0
+    FatLooseDrop()
+    ProcedureReturn -1
+  EndIf
+  ProcedureReturn 1
+EndProcedure
+; What FatLooseFinish will do next: 5 the dirty bit, 6 the count, 8 a flush, 10 clusters.
+Procedure.i FatLooseNext()
+  If fat_looseFirst <> 0 Or fat_looseJoin <> 0
+    If fat_looseNamed <> 0
+      ProcedureReturn 8
+    EndIf
+    ProcedureReturn 10
+  EndIf
+  Select FatLooseNextPhase(fat_looseLoud)
+    Case 1 : ProcedureReturn 6
+    Case 2 : ProcedureReturn 5
+  EndSelect
+  ProcedureReturn 8
+EndProcedure
+; Has it still something of the volume's?
+Procedure.i FatLooseHolds()
+  ProcedureReturn Bool(fat_looseOn <> 0 And (fat_looseFirst <> 0 Or fat_looseJoin <> 0 Or fat_looseOwed <> 0))
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  THE CURSORS PUT ASIDE. This driver has one open file and one listing, and where two users take turns on
+;  one core (Anvil/Storage/hwfile_beside.pbi) each keeps its own copy of them: twenty words. Everything else
+;  here is a cache of the medium, or lives for one call.
+; ----------------------------------------------------------------------
+#FAT_CURSOR_WORDS = 20
+Procedure FatCursorKeep(*r)
+  Define i.i
+  For i = 0 To #FAT_NAME_LEN - 1 : PokeA(*r + 144 + i, fat_entName[i]) : Next
+  PokeI(*r, fat_open) : PokeI(*r + 8, fat_fileSize) : PokeI(*r + 16, fat_firstClus) : PokeI(*r + 24, fat_curClus)
+  PokeI(*r + 32, fat_pos) : PokeI(*r + 40, fat_fileSteps) : PokeI(*r + 48, fat_attr)
+  PokeI(*r + 56, fat_entLba) : PokeI(*r + 64, fat_entOff)
+  PokeI(*r + 72, fat_lsFirstClus) : PokeI(*r + 80, fat_lsClus) : PokeI(*r + 88, fat_lsSec) : PokeI(*r + 96, fat_lsEnt)
+  PokeI(*r + 104, fat_lsSteps) : PokeI(*r + 112, fat_lsCount) : PokeI(*r + 120, fat_lsEnd)
+  PokeI(*r + 128, fat_err)
+  PokeI(*r + 136, 0)
+EndProcedure
+Procedure FatCursorBack(*r)
+  Define i.i
+  For i = 0 To #FAT_NAME_LEN - 1 : fat_entName[i] = PeekA(*r + 144 + i) : Next
+  fat_open = PeekI(*r) : fat_fileSize = PeekI(*r + 8) : fat_firstClus = PeekI(*r + 16) : fat_curClus = PeekI(*r + 24)
+  fat_pos = PeekI(*r + 32) : fat_fileSteps = PeekI(*r + 40) : fat_attr = PeekI(*r + 48)
+  fat_entLba = PeekI(*r + 56) : fat_entOff = PeekI(*r + 64)
+  fat_lsFirstClus = PeekI(*r + 72) : fat_lsClus = PeekI(*r + 80) : fat_lsSec = PeekI(*r + 88) : fat_lsEnt = PeekI(*r + 96)
+  fat_lsSteps = PeekI(*r + 104) : fat_lsCount = PeekI(*r + 112) : fat_lsEnd = PeekI(*r + 120)
+  fat_err = PeekI(*r + 128)
+EndProcedure
+
 Procedure.i FatFlush()
   If fat_mounted = 0
     ProcedureReturn fat_Fail(#FAT_ERR_NOT_MOUNTED)
@@ -5810,10 +6556,20 @@ Procedure.i FatCreate(*name)
   If fat_FindRun(fat_parentClus, count) = 0
     ProcedureReturn 0
   EndIf
-  fat_NewShortEntry(@fat_fEnt[0], #FAT_ATTR_ARCHIVE, 0, 0)
+  If fat_looseGive <> 0
+    ; Whole from its first moment: the entry is written once, with the content that is there already.
+    fat_NewShortEntry(@fat_fEnt[0], #FAT_ATTR_ARCHIVE, fat_looseFirst, fat_looseBytes)
+  Else
+    fat_NewShortEntry(@fat_fEnt[0], #FAT_ATTR_ARCHIVE, 0, 0)
+  EndIf
   fat_BuildSet(@fat_fEnt[0])
   If fat_PlaceSet() = 0
     ProcedureReturn 0
+  EndIf
+  If fat_looseGive <> 0
+    fat_looseFirst = 0
+    fat_open       = 0
+    ProcedureReturn fat_FlushFat()
   EndIf
 
   fat_entLba = fat_rLba[fat_setN - 1]
@@ -6010,7 +6766,10 @@ Procedure.i FatDelete(*name)
     ProcedureReturn 0
   EndIf
   ; 2. THE CHAIN.
-  If first <> 0
+  If fat_looseKeep <> 0
+    fat_looseFirst = first
+    ProcedureReturn fat_FlushFat()     ; nothing is free yet, so there is nothing to count
+  ElseIf first <> 0
     If fat_FreeChain(first) = 0
       ProcedureReturn 0
     EndIf
@@ -6900,6 +7659,10 @@ Procedure.i FatErrorText()
       ProcedureReturn "fat: that path is the root folder, which cannot be opened as a file, created, removed or renamed"
     Case #FAT_ERR_FLUSH
       ProcedureReturn "fat: the storage device did not confirm its writes were committed - keep power on and check the medium"
+    Case #FAT_ERR_FAILED_VOLUME
+      ProcedureReturn "fat: reading or writing failed in the middle of an earlier change of this volume, so no change is made on it in steps. Restart the board, and check the volume on a computer"
+    Case #FAT_ERR_LOOSE
+      ProcedureReturn "fat: the volume has changed or failed since this write was begun, so it was given up and the file is what it was"
     Case #FAT_ERR_FILE_TOO_BIG
       ProcedureReturn "fat: the entry's size needs more clusters than the volume has - the entry is corrupt"
   EndSelect

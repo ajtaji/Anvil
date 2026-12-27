@@ -1376,3 +1376,29 @@ EndProcedure
 ;  Anvil/Core/sha256.pbi: the algorithm is a file, the command is a file,
 ;  and the command is the disposable half.
 ; ======================================================================
+
+; ----------------------------------------------------------------------
+;  THE FILE THE RUNNING PROGRAM CAME FROM, as its path was given; empty at the
+;  prompt and for a program that came another way. A console beside the program
+;  does not let anybody change that file (Anvil/Storage/hwfile_beside.pbi).
+; ----------------------------------------------------------------------
+Global Dim gPmfRunFile.a[1024]
+Global gPmfAutoRuns.i                  ; 1 while the automatic boot is at work: then it is gPmfName (bootfile_cmd.pbi)
+Procedure PmfRunFrom(*name)
+  Define i.i
+  i = 0
+  If *name <> 0
+    While i < 1023 And PeekA(*name + i) <> 0
+      gPmfRunFile[i] = PeekA(*name + i)
+      i = i + 1
+    Wend
+  EndIf
+  gPmfRunFile[i] = 0
+EndProcedure
+Procedure.i PmfRunFile(*name)
+  Define entered.i
+  PmfRunFrom(*name)
+  entered = PmfBootFile(*name)
+  PmfRunFrom(0)
+  ProcedureReturn entered
+EndProcedure

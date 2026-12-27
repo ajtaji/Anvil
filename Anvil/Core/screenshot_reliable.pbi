@@ -29,7 +29,9 @@ Procedure.i picr_SendWait(tag.i, len.i)
     NetConsoleSendPeer(@gPicrBuf[0], 4 + len)
     plen = NetConsolePollUdp(#PICR_ACK_MS)
     While plen >= 0
-      If plen = 4
+      ; The echo of the tag. A host puts a 0 behind one that has no 0 and no $FF in it, so that
+      ; one that comes too late is no typing (netconsole.pbi, A FILE'S BYTES ARE NEVER TYPING).
+      If plen = 4 Or plen = 5
         got = PeekN(NetUdpRxData()) & $FFFFFFFF
         If got = (tag & $FFFFFFFF)
           ProcedureReturn 1

@@ -1502,6 +1502,8 @@ Global Dim xh_ringCycle.i[#XHCI_RING_N]  ; the Producer Cycle State
 ; the serial pipe's state (THE SERIAL PIPE, end of file)
 Global xh_serSlot.i, xh_serDciIn.i, xh_serDciOut.i, xh_serMpsIn.i, xh_serMpsOut.i
 Global xh_serBuf.i, xh_serOutBuf.i, xh_serPend.i, xh_serTrb.i, xh_serDone.i, xh_serComp.i, xh_serResid.i
+; The one bulk transfer nobody waits for (XhciBulkStart): its TRB, and its completion, kept by xh_SerTake.
+Global xh_bgBuf.i, xh_bgTrb.i, xh_bgDone.i, xh_bgComp.i, xh_bgResid.i, xh_bgLen.i, xh_bgIn.i, xh_bgUntil.i
 Global xh_serHead.i, xh_serTail.i, xh_serLost.i, xh_serXfers.i, xh_serErrs.i, xh_serStalls.i, xh_serBytes.i
 Global xh_serStrip.i                ; bytes a chip puts at the head of every packet (FTDI: 2), taken out
 Global Dim xh_serRing.a[#XHCI_SER_RING]
@@ -3158,6 +3160,7 @@ Procedure.i xh_MemInit()
   xh_RingReset(#XHCI_RING_BULK_OUT)
   xh_RingReset(#XHCI_RING_BULK_IN)
   xh_mscSlot = 0
+  xh_bgTrb = 0 : xh_bgDone = 0         ; a transfer of XhciBulkStart's was on the rings before these
 
   ; ---- the event ring. NO LINK TRB: xhci-ring.c's last_trb() treats
   ; the event ring as a plain array and wraps on the segment boundary,
@@ -3422,10 +3425,11 @@ EndProcedure
 ; ----------------------------------------------------------------------
 
 ; 1 when the event (type ty, fields f0..f3) is the serial pipe's reading
-; transfer completing - its result is kept and the caller drops the event.
+; transfer completing, or that of the bulk transfer nobody waits for
+; (XhciBulkStart) - its result is kept and the caller drops the event.
 Procedure.i xh_SerTake(ty.i, f0.i, f1.i, f2.i)
   Define trb.i
-  If ty <> #XHCI_TRB_TRANSFER Or xh_serPend = 0 Or xh_serTrb = 0
+  If ty <> #XHCI_TRB_TRANSFER Or (xh_bgTrb = 0 And (xh_serPend = 0 Or xh_serTrb = 0))
     ProcedureReturn 0
   EndIf
 CompilerIf #PMF_CHIP = 2712
@@ -3433,7 +3437,13 @@ CompilerIf #PMF_CHIP = 2712
 CompilerElse
   trb = (f1 << 32) | (f0 & $FFFFFFFF)
 CompilerEndIf
-  If trb <> xh_serTrb
+  If xh_bgTrb <> 0 And trb = xh_bgTrb
+    xh_bgComp = (f2 >> 24) & $FF
+    xh_bgResid = f2 & $FFFFFF
+    xh_bgDone = 1
+    ProcedureReturn 1
+  EndIf
+  If xh_serPend = 0 Or xh_serTrb = 0 Or trb <> xh_serTrb
     ProcedureReturn 0
   EndIf
   xh_serComp = (f2 >> 24) & $FF
@@ -6341,6 +6351,81 @@ Procedure.i XhciBulkIn(*buf, len.i)
   XhciAccountWait(#XHCI_W_BULK, t0)
   XhciAccountBulkBytes(n)
   ProcedureReturn n
+EndProcedure
+
+; ----------------------------------------------------------------------
+; XhciBulkStart / XhciBulkLook - one bulk transfer that nobody waits for.
+;
+; A stick may keep a write for a tenth of a second and more while it moves
+; its flash about, and XhciBulkOut waits for it. Start puts the transfer on
+; the ring and comes back; Look, now and then, says how it went: the bytes
+; moved, -1 when it failed or its time is over, -2 as long as it is on its
+; way. Its event is taken out of the stream wherever events are read
+; (xh_SerTake), so a mouse or a keyboard may be asked meanwhile. There is one
+; of these at a time, on the storage device's pipes, and NOTHING ELSE may go
+; to those pipes before it is over (usbmsc.pi4 sees to it). The buffer is one
+; TRB's: it starts on a cache line, ends on one or has the rest of its last
+; line to itself, and does not cross 64 KiB.
+; ----------------------------------------------------------------------
+Procedure.i XhciBulkStart(in.i, *buf, len.i)
+  Define ring.i, dci.i, f3.i
+  If xh_mscSlot = 0 Or xh_bgTrb <> 0
+    ProcedureReturn xh_Fail(#XHCI_ERR_NO_EPS)
+  EndIf
+  If *buf = 0 Or len < 1 Or (*buf & (#XHCI_ALIGN - 1)) <> 0 Or (*buf & (#XHCI_TRB_BUF - 1)) + len > #XHCI_TRB_BUF
+    ProcedureReturn xh_Fail(#XHCI_ERR_ARG)
+  EndIf
+  If PcieDmaOk(*buf, len) = 0
+    ProcedureReturn xh_Fail(#XHCI_ERR_DMA_RANGE)
+  EndIf
+  ring = #XHCI_RING_BULK_OUT : dci = xh_dciOut
+  If in <> 0
+    ring = #XHCI_RING_BULK_IN : dci = xh_dciIn
+  EndIf
+  xh_Clean(*buf, len)
+  xh_RingRoom(ring, 1)
+  xh_bgBuf = *buf : xh_bgLen = len : xh_bgIn = in : xh_bgDone = 0
+  xh_bgUntil = xh_Deadline(xh_BulkMs(len))
+  f3 = #XHCI_TRB_ISP | #XHCI_TRB_IOC | (#XHCI_TRB_NORMAL << 10)
+CompilerIf #PMF_CHIP = 2712
+  xh_bgTrb = xh_QueueTrb(ring, xh_Dma(*buf) & $FFFFFFFF, (xh_Dma(*buf) >> 32) & $FFFFFFFF, len, f3)
+CompilerElse
+  xh_bgTrb = xh_QueueTrb(ring, *buf & $FFFFFFFF, (*buf >> 32) & $FFFFFFFF, len, f3)
+CompilerEndIf
+  xh_Doorbell(xh_mscSlot, dci)
+  ProcedureReturn 1
+EndProcedure
+
+Procedure.i XhciBulkLook()
+  Define ring.i, dci.i
+  If xh_bgTrb = 0
+    ProcedureReturn -1
+  EndIf
+  If xh_bgDone = 0
+    xh_DrainEvents()
+  EndIf
+  If xh_bgDone = 0
+    If xh_Expired(xh_bgUntil) = 0
+      ProcedureReturn -2
+    EndIf
+    ; What is still on the ring goes with the reset recovery that follows (XhciBulkReconfigure).
+    xh_bgTrb = 0
+    ProcedureReturn xh_Fail(#XHCI_ERR_EVT_TIMEOUT) - 1
+  EndIf
+  xh_bgTrb = 0 : xh_bgDone = 0
+  If xh_bgComp = #XHCI_COMP_SUCCESS Or xh_bgComp = #XHCI_COMP_SHORT_TX
+    If xh_bgIn <> 0 : xh_Inval(xh_bgBuf, xh_bgLen) : EndIf
+    XhciAccountBulkBytes(xh_bgLen - xh_bgResid)
+    ProcedureReturn xh_bgLen - xh_bgResid
+  EndIf
+  ring = #XHCI_RING_BULK_OUT : dci = xh_dciOut
+  If xh_bgIn <> 0
+    ring = #XHCI_RING_BULK_IN : dci = xh_dciIn
+  EndIf
+  If xh_bgComp = #XHCI_COMP_STALL Or xh_EpStateAt(xh_mscSlot, dci) = #XHCI_EP_STATE_HALTED
+    xh_ClearHalt(xh_mscSlot, ring, dci)
+  EndIf
+  ProcedureReturn xh_Fail(#XHCI_ERR_XFER) - 1
 EndProcedure
 
 ; ----------------------------------------------------------------------

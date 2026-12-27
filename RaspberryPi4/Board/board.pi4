@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 610        ; pmf:build
+#ANVIL_BUILD = 611        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261226   ; pmf:builddate
-#ANVIL_BUILD_TIME = 222316     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 235440     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -2666,6 +2666,8 @@ EndProcedure
 
 XIncludeFile "Anvil/Core/command_loop.pbi"
 ; The console on a core of its own while a program runs, and `console` and `stop`.
+XIncludeFile "Anvil/Storage/hwfile_beside.pbi"      ; the files for the console beside a program, a step at a time
+XIncludeFile "Anvil/Core/file_transfer_cmd.pbi"     ; putfile and getfile
 XIncludeFile "RaspberryPi4/Board/console_core.pi4"
 Declare.i HwCommandLoopHook(phase.i)
 CompilerIf #ANVIL_DEPLOY = 1
@@ -2947,6 +2949,13 @@ Procedure.i HwCommandDispatch(c.i)
     ElseIf WordIs("stop") <> 0
       CmdStop()
 
+    ; A file straight onto the medium, or off it, without a place in memory.
+    ElseIf WordIs("putfile") <> 0
+      CmdPutFile()
+
+    ElseIf WordIs("getfile") <> 0
+      CmdGetFile()
+
     ; Close the board for good (Anvil/Core/deployed.pbi).
     ElseIf WordIs("deploy") <> 0
       CmdDeploy()
@@ -3189,9 +3198,21 @@ Procedure.i HwCommandDispatch(c.i)
       PrintN("  tcp keepalive <s>    ask a silent peer after that many seconds; 0 is off")
       PrintN("  tcp drop <n>         a test: lose every nth segment on purpose; 0 is off")
       PrintNl()
+      PrintN("FILES WITHOUT A PLACE IN MEMORY")
+      PrintN("  putfile <path> <length> <crc32>      a file from the network console's host onto")
+      PrintN("                       the medium. Hex. It gets its new content when all of it is")
+      PrintN("                       there and the checksum agrees, and is the old one until then.")
+      PrintN("                       tools/anvil_file.py put is the other end")
+      PrintN("  getfile <path> [<from> [<length>]]   a file, or a part of it, to whoever types this:")
+      PrintN("                       base64, then the count and a crc32. Hex, 40000 at a time at")
+      PrintN("                       most. tools/anvil_file.py get puts the parts together")
+      PrintNl()
       PrintN("WHILE A PROGRAM RUNS")
       PrintN("  console              is this console open then, and which commands run")
       PrintN("  console while-running on|off   open it or close it, saved in the settings")
+      PrintN("  ls cat rm mkdir rmdir rename save, putfile and getfile   work beside a program")
+      PrintN("                       too: its core does them, a step at a time, between two of")
+      PrintN("                       its calls. A file the program has open is not changed")
       PrintN("  stop                 ask the program that runs to end: the clean way. It puts its")
       PrintN("                       work away and returns, when it looks for being asked")
       PrintN("  reset                the hard way: it ends the program at once, as a power cut")
@@ -3642,7 +3663,9 @@ Procedure Main()
   If AnvilDeployed() = 0
     If MonBootStep(#BOOTSTEP_WAIT) <> 0
       BootWait()
+      gPmfAutoRuns = 1
       BootFileWait()
+      gPmfAutoRuns = 0
     EndIf
   EndIf
 

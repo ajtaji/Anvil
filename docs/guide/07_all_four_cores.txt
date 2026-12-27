@@ -97,7 +97,10 @@ and two cores more are yours: 3 with a screen and 4 without.
 There is no lock in this and nothing you have to call. Each part of the monitor
 belongs to one core; when another one needs something of it, it asks, through a
 queue. Your program's requests to the graphics service are such a queue:
-chapter 26 has what that means for a program that draws.
+chapter 26 has what that means for a program that draws. It goes the other way
+as well: the files, USB and the copy of your screen are your core's, and when the console
+wants one of them your core does it, a step at a time, at the next service call of yours that
+is a door (chapter 5). Nothing of that happens on your other cores.
 
 If one of these two cores stops, at a processor exception or by hanging, your
 program goes on and its requests to that core are refused. When it returns, the

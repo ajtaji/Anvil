@@ -70,6 +70,7 @@ CompilerEndIf
 #FS_E_ALLOCATION_UNSUPPORTED = 8 ; allocation ownership walk requires FAT32
 #FS_E_MOUNT_HANDLE = 9          ; stale or foreign staged mount handle
 #FS_E_TABLE_READ = 7            ; sector 0 would not read
+#FS_E_STEPS = 10                ; a change in steps, on a volume that has none
 
 Global fs_kind.i
 Global fs_error.i
@@ -808,6 +809,7 @@ Procedure.i FsErrorText()
       Case #FS_E_BUSY : ProcedureReturn "volume error 5: an open file, pending mount or exhausted mount handles prevents this filesystem operation"
       Case #FS_E_NO_READER : ProcedureReturn "volume error 6: no block reader is installed, so no partition can be mounted; bring the storage medium up first"
       Case #FS_E_ALLOCATION_UNSUPPORTED : ProcedureReturn "volume error 8: bounded allocation ownership checks require a FAT32 volume; this format has no verified allocation walker"
+      Case #FS_E_STEPS : ProcedureReturn "volume error 10: no FAT or exFAT volume is mounted there, and no other kind can be changed in steps"
       Case #FS_E_TABLE_READ : ProcedureReturn "volume error 7: sector 0, which holds the partition table, would not read; check that the medium is still connected"
     EndSelect
     ProcedureReturn "volume error: an unknown internal refusal; record the number and stop using the medium"
@@ -1194,4 +1196,273 @@ Procedure.i FsTableStart(partition.i)
     ProcedureReturn 0
   EndIf
   ProcedureReturn exfat_U32(@fs_table[0], $1BE + (partition - 1) * 16 + 8) & $FFFFFFFF
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  TWO USERS OF ONE FILE LAYER, taking turns on one core (Anvil/Storage/hwfile_beside.pbi).
+;
+;  What a user has between two calls is the open file with its place in it, the listing with its place, and
+;  what the last failure said. That is the cursor, and each user keeps its own: FsCursorKeep puts the live one
+;  into a record, FsCursorBack makes a record the live one. A record belongs to the partition that was mounted
+;  when it was made; FsCursorBusy says whether it would miss that partition.
+; ----------------------------------------------------------------------
+#FS_CURSOR_AT_FAT   = 4
+#FS_CURSOR_AT_EXFAT = #FS_CURSOR_AT_FAT + #FAT_CURSOR_WORDS
+#FS_CURSOR_AT_EXT   = #FS_CURSOR_AT_EXFAT + #EXFAT_CURSOR_WORDS
+#FS_CURSOR_WORDS    = #FS_CURSOR_AT_EXT + 80
+Procedure FsCursorKeep(*r)
+  PokeI(*r, fs_partition) : PokeI(*r + 8, fs_error) : PokeI(*r + 16, fs_errorKind) : PokeI(*r + 24, 0)
+  FatCursorKeep(*r + #FS_CURSOR_AT_FAT * 8)
+  ExFatCursorKeep(*r + #FS_CURSOR_AT_EXFAT * 8)
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  ExtCursorKeep(*r + #FS_CURSOR_AT_EXT * 8)
+  CompilerEndIf
+EndProcedure
+Procedure FsCursorBack(*r)
+  fs_error = PeekI(*r + 8) : fs_errorKind = PeekI(*r + 16)
+  FatCursorBack(*r + #FS_CURSOR_AT_FAT * 8)
+  ExFatCursorBack(*r + #FS_CURSOR_AT_EXFAT * 8)
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  ExtCursorBack(*r + #FS_CURSOR_AT_EXT * 8)
+  CompilerEndIf
+EndProcedure
+; No file and no listing: what a user has who has just come.
+Procedure FsCursorNone()
+  fat_open = 0 : fat_lsEnd = 1
+  exfat_open = 0 : exfat_dirEnd = 1
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  ext_open = 0 : ext_dirOpen = 0
+  CompilerEndIf
+EndProcedure
+; Is the live cursor in the middle of a listing? One that was left before its end counts until the next is
+; opened: nothing tells the two apart.
+Procedure.i FsListing()
+  If fs_kind = #FS_FAT : ProcedureReturn Bool(fat_lsEnd = 0) : EndIf
+  If fs_kind = #FS_EXFAT : ProcedureReturn Bool(exfat_dirEnd = 0) : EndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ext_dirOpen : EndIf
+  CompilerEndIf
+  ProcedureReturn 0
+EndProcedure
+; WHICH FILE IS OPEN, and which folder is being listed: a number that is another one for every other file of the
+; volume, and the same however the path was written. A FAT file is its directory entry, because an empty one has no
+; cluster; an exFAT file is its folder and its place there; a folder is its first cluster.
+Procedure.i FsFileIs()
+  If fs_kind = #FS_FAT : ProcedureReturn fat_entLba * 16 + fat_entOff / 32 + 1 : EndIf
+  If fs_kind = #FS_EXFAT : ProcedureReturn (exfat_fileParent << 24) + exfat_fileSetIndex + 1 : EndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtFileIs() : EndIf
+  CompilerEndIf
+  ProcedureReturn 0
+EndProcedure
+; Where its content begins: another number when the file has been written anew.
+Procedure.i FsFileStart()
+  If fs_kind = #FS_FAT : ProcedureReturn fat_firstClus : EndIf
+  If fs_kind = #FS_EXFAT : ProcedureReturn exfat_fileFirst : EndIf
+  ProcedureReturn FsFileIs()
+EndProcedure
+Procedure.i FsListingIs()
+  If fs_kind = #FS_FAT : ProcedureReturn fat_lsFirstClus : EndIf
+  If fs_kind = #FS_EXFAT : ProcedureReturn exfat_dirFirst : EndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtDirIs() : EndIf
+  CompilerEndIf
+  ProcedureReturn 0
+EndProcedure
+
+; ONE FOLD, THE DRIVER'S. What the mounted volume takes for the same letter as `c`, a UTF-16 unit; -1 when its table
+; would not read. A Linux volume tells every letter from every other.
+Procedure.i FsFold(c.i)
+  If fs_kind = #FS_FAT : ProcedureReturn FatFoldUnit(c) : EndIf
+  If fs_kind = #FS_EXFAT : ProcedureReturn ExFatFoldUnit(c) : EndIf
+  ProcedureReturn c
+EndProcedure
+
+; How long the listed folder is, where its format says so.
+Procedure.i FsListingBytes()
+  If fs_kind = #FS_EXFAT : ProcedureReturn exfat_dirLength : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+; ----------------------------------------------------------------------
+;  A CHANGE IN STEPS: the loose chain of fat32.pbi, which says what it is, what each step asks of the medium and why
+;  the order is safe. These find the driver and keep the partition it is on.
+;
+;  ONLY A FAT VOLUME IS LEFT WITH ONE between two steps. On exFAT everything from the first write to the last cluster given back is one
+;  step (FsLooseAtOnce), because a cut in between would end every write to that volume; see exfat.pbi. There the
+;  order is FsLooseBegin, FsLooseWrite, FsLooseRead, FsLooseSwap, FsLooseFree, and the others are not for it.
+; ----------------------------------------------------------------------
+Global fs_loosePartition.i             ; 0: there is none
+Procedure.i FsLoosePartition()
+  ProcedureReturn fs_loosePartition
+EndProcedure
+Procedure.i FsLooseAtOnce()
+  ProcedureReturn Bool(fs_kind = #FS_EXFAT)
+EndProcedure
+; What it holds; -1 when it is on its way back, or gone.
+Procedure.i FsLooseBytes()
+  If fs_kind = #FS_FAT
+    If fs_loosePartition = 0 Or fat_looseEnding <> 0 : ProcedureReturn -1 : EndIf
+    ProcedureReturn fat_looseBytes
+  EndIf
+  If fs_loosePartition = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn exfat_looseBytes
+EndProcedure
+Procedure fs_LooseLook()
+  fs_loosePartition = 0
+  If fs_kind = #FS_FAT And FatLooseIsOn() <> 0 : fs_loosePartition = fs_partition : EndIf
+  If fs_kind = #FS_EXFAT And exfat_looseFirst <> 0 : fs_loosePartition = fs_partition : EndIf
+EndProcedure
+Procedure.i fs_LooseVolume()
+  If FsMountPending() <> 0 : ProcedureReturn fs_Fail(#FS_E_BUSY) : EndIf
+  fs_Begin()
+  If fs_loosePartition <> 0 And fs_loosePartition <> fs_partition : ProcedureReturn fs_Fail(#FS_E_BUSY) : EndIf
+  If fs_kind = #FS_FAT Or fs_kind = #FS_EXFAT : ProcedureReturn 1 : EndIf
+  CompilerIf Defined(ANVIL_LINUX_FS, #PB_Constant)
+  If fs_kind = #FS_EXT : ProcedureReturn ExtRefuseWrite() : EndIf
+  CompilerEndIf
+  ProcedureReturn fs_Fail(#FS_E_STEPS)
+EndProcedure
+Procedure.i fs_LooseFat()
+  If fs_LooseVolume() = 0 : ProcedureReturn 0 : EndIf
+  If fs_kind <> #FS_FAT : ProcedureReturn fs_Fail(#FS_E_STEPS) : EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i FsLooseMark()
+  Define ok.i
+  If fs_LooseFat() = 0 : ProcedureReturn 0 : EndIf
+  ok = FatLooseMark()
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+Procedure.i FsLooseBegin(total.i)
+  Define ok.i
+  If fs_LooseVolume() = 0 : ProcedureReturn 0 : EndIf
+  If fs_kind = #FS_FAT
+    ok = FatLooseBegin(total)
+    fs_LooseLook()
+    ProcedureReturn ok
+  EndIf
+  exfat_looseFirst = 0 : exfat_looseBytes = 0 : exfat_looseFlags = #EXFAT_STREAM_ALLOC_POSSIBLE
+  ProcedureReturn ExFatLooseCheck(total)
+EndProcedure
+; Would that many bytes be taken? Nothing is written.
+Procedure.i FsLooseCheck(total.i)
+  If fs_LooseVolume() = 0 : ProcedureReturn 0 : EndIf
+  If fs_kind = #FS_FAT : ProcedureReturn FatLooseCheck(total) : EndIf
+  ProcedureReturn ExFatLooseCheck(total)
+EndProcedure
+Procedure.i FsLooseRoom(n.i)
+  If fs_kind = #FS_FAT : ProcedureReturn FatLooseRoom(n) : EndIf
+  ProcedureReturn 1
+EndProcedure
+Procedure.i FsLooseClaim()
+  Define ok.i
+  If fs_LooseFat() = 0 : ProcedureReturn 0 : EndIf
+  ok = FatLooseClaim()
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+Procedure.i FsLooseWrite(*src, count.i)
+  Define ok.i
+  If fs_LooseVolume() = 0 : ProcedureReturn 0 : EndIf
+  If fs_kind = #FS_FAT : ok = FatLooseWrite(*src, count) : Else : ok = ExFatLooseWrite(*src, count) : EndIf
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+Procedure.i FsLooseRead(offset.i, *dst, n.i)
+  If fs_LooseVolume() = 0 : ProcedureReturn -1 : EndIf
+  If fs_kind = #FS_FAT : ProcedureReturn FatLooseRead(offset, *dst, n) : EndIf
+  ProcedureReturn ExFatLooseRead(offset, *dst, n)
+EndProcedure
+Procedure.i FsLooseSync()
+  Define ok.i
+  If fs_LooseFat() = 0 : ProcedureReturn 0 : EndIf
+  ok = FatLooseSync()
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+; The open file's content is the loose chain from here on, and the loose chain is what the file had.
+Procedure.i FsLooseSwap()
+  Define ok.i
+  If fs_LooseVolume() = 0 : ProcedureReturn 0 : EndIf
+  If fs_kind = #FS_FAT : ok = FatLooseSwap() : Else : ok = ExFatLooseSwap() : EndIf
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+Procedure.i FsLooseCreate(*path)
+  Define ok.i
+  If fs_Volume(*path) = 0 : ProcedureReturn 0 : EndIf
+  If fs_LooseFat() = 0 : ProcedureReturn 0 : EndIf
+  If fs_SplitPath(*path) = 0 : ProcedureReturn 0 : EndIf
+  ok = FatLooseCreate(fs_rest)
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+Procedure.i FsLooseRemove(*path)
+  Define ok.i
+  If fs_Volume(*path) = 0 : ProcedureReturn 0 : EndIf
+  If fs_LooseFat() = 0 : ProcedureReturn 0 : EndIf
+  If fs_SplitPath(*path) = 0 : ProcedureReturn 0 : EndIf
+  ok = FatLooseRemove(fs_rest)
+  fs_LooseLook()
+  ProcedureReturn ok
+EndProcedure
+; Behind an FsRename or an FsMkdir between FsLooseMark and FsLooseFinish.
+; What had been written for a chain, and had been answered with 1, has failed since. THE CHAIN'S VOLUME IS NOT ALWAYS THE MOUNTED ONE:
+; the first read of a mount is what waits for the writes before it, and nothing is mounted then. Only FAT has such writes.
+Procedure FsLooseLate()
+  FatLooseLate()
+  fs_loosePartition = 0
+EndProcedure
+Procedure FsLoosePark()
+  If fs_kind = #FS_FAT : FatLoosePark() : EndIf
+EndProcedure
+; What that will be, as a kind of step (Anvil/Storage/hwfile_beside.pbi, #HWK_COUNT and on).
+Procedure.i FsLooseNext()
+  If fs_kind <> #FS_FAT : ProcedureReturn 10 : EndIf
+  ProcedureReturn FatLooseNext()
+EndProcedure
+; The next thing on the way to the end: 1 there is more, 0 that was the last, -1 it failed: what was left
+; is lost space, nobody touches it again, and the volume stays marked for a check.
+Procedure.i FsLooseFinish()
+  Define r.i
+  If fs_loosePartition = 0 : ProcedureReturn 0 : EndIf
+  If fs_LooseFat() = 0 : ProcedureReturn -1 : EndIf
+  r = FatLooseFinish()
+  fs_LooseLook()
+  ProcedureReturn r
+EndProcedure
+; exFAT: all of it, 1 or 0.
+Procedure.i FsLooseFree()
+  Define r.i
+  If fs_loosePartition = 0 Or fs_kind <> #FS_EXFAT : ProcedureReturn 1 : EndIf
+  If fs_LooseVolume() = 0 : ProcedureReturn 0 : EndIf
+  r = ExFatLooseFree($7FFFFFFF)
+  exfat_looseFirst = 0 : exfat_looseBytes = 0
+  fs_LooseLook()
+  ProcedureReturn Bool(r = 0)
+EndProcedure
+; THE CHAIN YIELDS. Whoever is about to write `n` bytes in one go wants room for them beside what the file has now
+; (FatReplace); where the chain is what stands in the way it is given back first, all of it, and whoever was
+; writing it finds it gone. The writer is armed.
+Procedure FsLooseYield(n.i)
+  If fs_loosePartition = 0 Or fs_loosePartition <> fs_partition Or fs_kind <> #FS_FAT : ProcedureReturn : EndIf
+  If fat_freeCount >= n / fat_clusterBytes + 65 : ProcedureReturn : EndIf
+  While FatLooseHolds() <> 0
+    If FsLooseFinish() <= 0 : Break : EndIf
+  Wend
+EndProcedure
+; Would a change have to count the volume's free space first? On a big FAT volume that takes seconds.
+Procedure.i FsFreeUnknown()
+  ProcedureReturn Bool(fs_kind = #FS_FAT And FatFreeUnknown() <> 0)
+EndProcedure
+Procedure.i FsMountedPartition()
+  If fs_kind = #FS_NONE : ProcedureReturn 0 : EndIf
+  ProcedureReturn fs_partition
+EndProcedure
+; The partition a path names, 0 when it names none there is.
+Procedure.i FsPathPartition(*path)
+  If fs_SplitPath(*path) = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn fs_pathPartition
 EndProcedure

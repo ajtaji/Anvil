@@ -267,6 +267,10 @@ Procedure CmdSettingsSave()
   Print("Saved ")
   PrintDec(SettingsCount())
   PrintN(" settings to SETTINGS.TXT on the boot medium.")
+  If SettingsDirty() <> 0
+    PrintN("!! the running program changed them again while they were written, five times over, so the")
+    PrintN("   file has not got the last change. Type settings save again.")
+  EndIf
   PrintN("  The whole file was rewritten from the table, so any comments you had")
   PrintN("  typed into it by hand are gone. The banner at the top is rewritten")
   PrintN("  every save and explains the file to whoever opens it next.")

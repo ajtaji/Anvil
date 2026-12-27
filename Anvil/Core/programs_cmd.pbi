@@ -291,6 +291,6 @@ Procedure.i ProgramsTryRun()
   EndIf
   path = gPrgCand[gPrgIndex[0]]
   Print("Running ") : UartWriteStr(path) : PrintNl()
-  PmfBootFile(path)
+  PmfRunFile(path)
   ProcedureReturn 1
 EndProcedure

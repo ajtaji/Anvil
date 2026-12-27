@@ -1243,6 +1243,31 @@ Procedure.i ExtDirSize()
   ProcedureReturn PeekI(ext_Node(#EXT_WALK) + #EXT_NODE_SIZE)
 EndProcedure
 
+; The open file and the listing, put aside and taken back: see THE CURSORS PUT ASIDE in fat32.pbi.
+#EXT_CURSOR_WORDS = 5 + 2 * #EXT_NODE_BYTES / 8
+Procedure ExtCursorKeep(*r)
+  Define i.i
+  PokeI(*r, ext_open) : PokeI(*r + 8, ext_pos) : PokeI(*r + 16, ext_dirOpen) : PokeI(*r + 24, ext_dirPos) : PokeI(*r + 32, ext_error)
+  For i = 0 To 2 * #EXT_NODE_BYTES / 8 - 1
+    PokeI(*r + 40 + i * 8, PeekI(@ext_nodes[0] + i * 8))      ; #EXT_FILE and #EXT_DIR, which lie first
+  Next
+EndProcedure
+Procedure ExtCursorBack(*r)
+  Define i.i
+  ext_open = PeekI(*r) : ext_pos = PeekI(*r + 8) : ext_dirOpen = PeekI(*r + 16) : ext_dirPos = PeekI(*r + 24) : ext_error = PeekI(*r + 32)
+  For i = 0 To 2 * #EXT_NODE_BYTES / 8 - 1
+    PokeI(@ext_nodes[0] + i * 8, PeekI(*r + 40 + i * 8))
+  Next
+EndProcedure
+
+; Which file is open and which folder is listed, by the inode.
+Procedure.i ExtFileIs()
+  ProcedureReturn PeekI(ext_Node(#EXT_FILE) + #EXT_NODE_INO)
+EndProcedure
+Procedure.i ExtDirIs()
+  ProcedureReturn PeekI(ext_Node(#EXT_DIR) + #EXT_NODE_INO)
+EndProcedure
+
 Procedure.i ExtBytesPerCluster()
   ProcedureReturn ext_blockSize
 EndProcedure

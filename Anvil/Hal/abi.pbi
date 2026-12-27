@@ -661,9 +661,25 @@ Procedure.i SvcRequireCap(cap.i, *name, *reason)
   ProcedureReturn 0
 EndProcedure
 
+;  ----------------------------------------------------------------
+;   THE DOOR. Where a console lives on a core of its own it may want
+;   something this core has: a copy of the screen, one step of a file
+;   (gsrKnock, Anvil/Hal/graphics_service.pbi). It is served between two
+;   calls of the program, never in the middle of one, so this stands first
+;   in the slots a program without a screen calls anyway: the deadman, the
+;   files, the input. A clock read stays a clock read and is no door.
+;  ----------------------------------------------------------------
+Procedure SvcDoor(*where)
+  If gsrKnock <> 0
+    gsrWhere = *where : gsrWhereOp = -1
+    gsrDoor()
+  EndIf
+EndProcedure
+
 ; Slot 6. PET THE DEADMAN. The payload's own loop calls this; Anvil never
 ; pets it on the payload's behalf. See the entry contract above.
 Procedure SvcPet()
+  SvcDoor("SvcPet")
   HwPet()
 EndProcedure
 
@@ -734,7 +750,7 @@ Procedure.i svcFailsZero()
   ProcedureReturn SettingsSet(SvcKeyFails(), "0")
 EndProcedure
 Procedure.i svcSettingsWrite()
-  If SvcAway() <> 0 : ProcedureReturn SettingsSaveText(SvcAsk(#SVC_ASK_SETTINGS_TEXT, 0, 0, 0, 0)) : EndIf
+  If SvcAway() <> 0 : ProcedureReturn SettingsSaveAsked(SvcAsk(#SVC_ASK_SETTINGS_TEXT, 0, 0, 0, 0)) : EndIf
   ProcedureReturn SettingsSave()
 EndProcedure
 
@@ -979,7 +995,7 @@ Global gSvcStopAsked.i
 Global gSvcStopLooks.i
 Procedure.i SvcStopAsked()
   gSvcStopLooks = gSvcStopLooks + 1
-  If gsrKnock <> 0 : gsrDoor() : EndIf             ; a program without graphics is asked here
+  SvcDoor("SvcStopAsked")
   ProcedureReturn gSvcStopAsked
 EndProcedure
 ; A program is about to be entered: nobody has asked it anything yet, and the board
@@ -1199,6 +1215,7 @@ EndProcedure
 ; Slot39. The provider and its lifetime owner remain in the kernel.
 Procedure.i SvcNativeInput(op.i,context.i,request.i,bytes.i)
   Define rc.i
+  SvcDoor("SvcNativeInput")
   If InputServiceAvailable()=0
     gSvcDetail="this Anvil has no registered native input provider"
     ProcedureReturn #SVC_ENOSYS
@@ -1361,6 +1378,7 @@ EndProcedure
 ; silent re-entry, because the frame cost measured across a nested pair
 ; would be the inner frame's and would be reported as the outer one's.
 Procedure.i SvcFrameBegin()
+  SvcDoor("SvcFrameBegin")
   If gSvcFrameOpen <> 0
     gSvcDetail = "a frame is already open; end it before beginning another"
     ProcedureReturn #SVC_ESTATE
@@ -1587,6 +1605,7 @@ CompilerEndIf
 CompilerIf #CAP_TOUCH = 1
 
 Procedure.i SvcTouchPoll(*ev)
+  SvcDoor("SvcTouchPoll")
   Define r.i
   If SvcRequireCap(#CAP_TOUCH, "touch", "this board has no touch surface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
@@ -1661,6 +1680,7 @@ EndProcedure
 CompilerElse
 
 Procedure.i SvcTouchPoll(*ev)
+  SvcDoor("SvcTouchPoll")
   If SvcRequireCap(#CAP_TOUCH, "touch", "this board has no touch surface Anvil can reach") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1701,6 +1721,7 @@ CompilerEndIf
 Global gSvcFhCurrent.i
 
 Procedure.i SvcStorageUp()
+  SvcDoor("SvcStorageUp")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1708,6 +1729,7 @@ Procedure.i SvcStorageUp()
 EndProcedure
 
 Procedure.i SvcFileOpen(*name)
+  SvcDoor("SvcFileOpen")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1727,6 +1749,7 @@ Procedure.i SvcFileSize()
 EndProcedure
 
 Procedure.i SvcFileReadAt(off.i, dst.i, n.i)
+  SvcDoor("SvcFileReadAt")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1751,6 +1774,7 @@ Procedure.i SvcFileWritable()
 EndProcedure
 
 Procedure.i SvcFileWriteAll(*name, src.i, n.i)
+  SvcDoor("SvcFileWriteAll")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1838,6 +1862,7 @@ Global Dim gSvcFhSize.i[#SVC_FILEH_MAX]
 
 Procedure.i SvcFileHOpen(*name)
   Define h.i, i.i, c.i, size.i
+  SvcDoor("SvcFileHOpen")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1893,6 +1918,7 @@ Procedure.i SvcFileHSize(h.i)
 EndProcedure
 
 Procedure.i SvcFileHReadAt(h.i, off.i, dst.i, n.i)
+  SvcDoor("SvcFileHReadAt")
   If h < 1 Or h > #SVC_FILEH_MAX Or dst = 0 Or off < 0 Or n < 0
     gSvcDetail = "not a file handle, a zero destination, or a negative offset or count"
     ProcedureReturn #SVC_EARG
@@ -1946,6 +1972,7 @@ EndProcedure
 ; bytes. LIKE THE OTHER DIRECTORY SLOTS IT MOVES THE ENGINE: an open handle reads
 ; again on its next read (gSvcFhCurrent is cleared).
 Procedure.i SvcDirHOpen(*path)
+  SvcDoor("SvcDirHOpen")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1964,6 +1991,7 @@ EndProcedure
 
 Procedure.i SvcDirHNext(*name, cap.i)
   Define r.i
+  SvcDoor("SvcDirHNext")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -1996,6 +2024,10 @@ EndProcedure
 ; open on this one: a payload that came back holding a file on partition 2
 ; left the monitor unable to list, load from or save to partition 1 until
 ; something else closed it. Found on the board, build 248.
+; A board whose console can use the files beside a program puts away what that has left (gSvcFilesDone).
+Procedure SvcFilesNobody()
+EndProcedure
+Global *gSvcFilesDone = @SvcFilesNobody
 Procedure SvcFileHReset()
   Define i.i
   HwFileClose()
@@ -2003,6 +2035,7 @@ Procedure SvcFileHReset()
     gSvcFhUsed[i] = 0
   Next
   gSvcFhCurrent = 0
+  gSvcFilesDone()                      ; behind them: a handle still up would keep it from another partition
 EndProcedure
 
 Procedure.i SvcFileErrText()
@@ -2017,6 +2050,7 @@ Procedure.i SvcFileCanList()
 EndProcedure
 
 Procedure.i SvcDirOpen()
+  SvcDoor("SvcDirOpen")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf
@@ -2028,6 +2062,7 @@ EndProcedure
 ; space-padded, no dot stored - which is #HW_DIR_NAME_LEN and the shape
 ; hal.pi4 defines. Returns 1 when a name was written, 0 at the end.
 Procedure.i SvcDirNext(*name11)
+  SvcDoor("SvcDirNext")
   If SvcRequireCap(#CAP_STORAGE, "storage", "this board offers Anvil no medium to read files from") = 0
     ProcedureReturn #SVC_ENOCAP
   EndIf

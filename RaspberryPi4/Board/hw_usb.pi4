@@ -773,6 +773,8 @@ Procedure.i HwUsbReadBlock(lba.i, *buf)
   If XhciBulkReady() = 0
     ProcedureReturn 0
   EndIf
+  MscBehindSettle()                    ; what is still on its way to the device goes first
+  If MscBehindSafe() = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn MscReadBlock(lba, *buf)
 EndProcedure
 
@@ -783,6 +785,8 @@ Procedure.i HwUsbReadBlocks(lba.i, count.i, *buf)
   If XhciBulkReady() = 0
     ProcedureReturn 0
   EndIf
+  MscBehindSettle()
+  If MscBehindSafe() = 0 : ProcedureReturn 0 : EndIf
   ProcedureReturn MscReadBlocks(lba, count, *buf)
 EndProcedure
 

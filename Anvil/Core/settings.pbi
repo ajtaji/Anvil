@@ -789,6 +789,7 @@ Global set_err.i     = #SET_ERR_NONE
 CompilerEndIf
 Global set_errLine.i = 0     ; which line of the file, counting from 1
 Global set_fatErr.i  = 0     ; fat.pi4's code, when set_err = #SET_ERR_FAT
+Global set_edits.i           ; goes up with every change of the table: a text knows which table it is of
 Global set_dirty.i   = 0     ; 1 when the table differs from the file
 Global set_dupes.i   = 0     ; keys the last parse saw more than once
 
@@ -1323,7 +1324,7 @@ Procedure.i SettingsSet(*key, *value)
 
   n = set_Len(*value)
   set_CopyZ(@set_vals[0] + (idx * #SET_VAL_STRIDE), *value, n)
-  set_dirty = 1
+  set_dirty = 1 : set_edits = set_edits + 1
   If same = 0 And set_WifiSelectionKey(@set_wantKey[0]) <> 0
     set_WifiChanged()
   EndIf
@@ -1515,7 +1516,7 @@ Procedure.i SettingsRemove(*key)
   Wend
 
   set_count = set_count - 1
-  set_dirty = 1
+  set_dirty = 1 : set_edits = set_edits + 1
   If wifiChanged <> 0 : set_WifiChanged() : EndIf
   ProcedureReturn 1
 EndProcedure
@@ -2138,7 +2139,9 @@ EndProcedure
 ; (Anvil/Hal/abi.pbi, svcSettingsWrite): the table's owner makes the text, and
 ; whoever has the medium writes it.
 ; The length of the text, or a negative number with set_err saying why there is none.
-Procedure.i SettingsSaveMake()
+; INTO THE BUFFER OF WHOEVER WANTS IT, and never by way of another's: while one text is on its way to the medium the
+; other user may have its own made. `*madeOf` is told which table the text is of.
+Procedure.i set_SaveMake(*to, *madeOf)
   Define n.i
 
   set_err = #SET_ERR_NONE
@@ -2151,15 +2154,27 @@ Procedure.i SettingsSaveMake()
     ProcedureReturn -1
   EndIf
 
-  n = SettingsSerialise(@set_text[0], #SET_TEXT_MAX)
+  PokeI(*madeOf, set_edits)
+  n = SettingsSerialise(*to, #SET_TEXT_MAX)
   If n < 0
     ProcedureReturn -1           ; SettingsSerialise set the code
   EndIf
   ProcedureReturn n
 EndProcedure
 
-; The text of `n` bytes that SettingsSaveMake left, into the file. 1 on success.
-Procedure.i SettingsSaveText(n.i)
+Global set_madeOf.i, set_madeAsked.i
+; For the table's own core: the prompt's, or the console's beside a program (settings save, saveenv, console).
+Procedure.i SettingsSaveMake()
+  ProcedureReturn set_SaveMake(@set_text[0], @set_madeOf)
+EndProcedure
+; For a core that asks: the program's (abi.pbi, svcSettingsWrite).
+Global Dim set_textAsked.a[#SET_TEXT_MAX]
+Procedure.i SettingsSaveMakeAsked()
+  ProcedureReturn set_SaveMake(@set_textAsked[0], @set_madeAsked)
+EndProcedure
+
+; A text of `n` bytes that one of the two made, into the file. 1 on success.
+Procedure.i SettingsSaveText(*text, n.i, madeOf.i)
   If n < 0 : ProcedureReturn 0 : EndIf
 
   If HwFileWritable() = 0
@@ -2175,17 +2190,34 @@ Procedure.i SettingsSaveText(n.i)
   ; not mount; on the Q it is a delete-then-create, because UEFI's
   ; Open(CREATE) does not truncate and a shorter write would otherwise
   ; leave the tail of the previous file behind.
-  If HwFileWriteAll(SettingsFileName(), @set_text[0], n) = 0
+  If HwFileWriteAll(SettingsFileName(), *text, n) = 0
     ProcedureReturn set_FailFat()
   EndIf
 
-  set_dirty = 0
+  ; Changed since: the file has not got that, or has lost it again if the other user had saved it meanwhile.
+  If madeOf = set_edits : set_dirty = 0 : Else : set_dirty = 1 : EndIf
   set_loadState = 1
   ProcedureReturn 1
 EndProcedure
 
+Procedure.i SettingsSaveAsked(n.i)
+  ProcedureReturn SettingsSaveText(@set_textAsked[0], n, set_madeAsked)
+EndProcedure
+
 Procedure.i SettingsSave()
-  ProcedureReturn SettingsSaveText(SettingsSaveMake())
+  Define n.i
+  Define tries.i
+  ; Beside a program the text waits at the program's doors, and the program may change the table and save it before this
+  ; one is in place. So a text that is out of date by then is made again and written over it. A program that changes
+  ; a setting every time ends that after five, and the table says that it is not all in the file.
+  Repeat
+    n = SettingsSaveMake()
+    If SettingsSaveText(@set_text[0], n, set_madeOf) = 0
+      ProcedureReturn 0
+    EndIf
+    tries = tries + 1
+  Until set_madeOf = set_edits Or tries >= 5
+  ProcedureReturn 1
 EndProcedure
 
 Procedure.i SettingsLoadState()
@@ -2199,7 +2231,7 @@ EndProcedure
 Procedure SettingsDiscardLoad()
   If set_loadState = 2
     set_loadState = 1
-    set_dirty = 1
+    set_dirty = 1 : set_edits = set_edits + 1
   EndIf
   set_err = #SET_ERR_NONE
   set_errLine = 0

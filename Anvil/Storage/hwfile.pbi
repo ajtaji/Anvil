@@ -160,7 +160,40 @@ Global gHwFileMounted.i
 ; #FAT_ERR_NO_WRITER if it somehow did not.
 Global gHwFileWriter.i
 
+; ----------------------------------------------------------------------
+;  ON A CORE THAT HAS NOT THE MEDIUM (StorageElsewhere) every call below that
+;  touches it is asked of the core that has, through gHwFileAway: the operation,
+;  two paths or addresses and a number, and the answer is the call's own. The
+;  board binds it (Anvil/Storage/hwfile_beside.pbi); where nobody has, the call is
+;  refused. So a command says the same and does the same on either core, and
+;  nothing here is touched by two: what such a call leaves behind, its error and
+;  its sentence, is in the two words of the asking core.
+; ----------------------------------------------------------------------
+#HWF_ASK_OPEN    = 1
+#HWF_ASK_SIZE    = 2
+#HWF_ASK_READ    = 3
+#HWF_ASK_CLOSE   = 4
+#HWF_ASK_WRITE   = 5
+#HWF_ASK_REMOVE  = 6
+#HWF_ASK_RMDIR   = 7
+#HWF_ASK_RENAME  = 8
+#HWF_ASK_MKDIR   = 9
+#HWF_ASK_LIST    = 10
+#HWF_ASK_NEXT    = 11
+#HWF_ASK_NAME    = 12
+#HWF_ASK_ISDIR   = 13
+#HWF_ASK_DIRSIZE = 14
+Global gHwFileAwayErr.i, gHwFileAwayText.i
+Procedure.i HwFileNobody(op.i, a.i, b.i, n.i)
+  gHwFileAwayErr = #HW_FILE_IO
+  gHwFileAwayText = "the storage medium belongs to another core now, and nobody asks it for this one"
+  If op = #HWF_ASK_READ Or op = #HWF_ASK_NEXT : ProcedureReturn -1 : EndIf
+  ProcedureReturn 0
+EndProcedure
+Global *gHwFileAway = @HwFileNobody
+
 Procedure.i HwFileLastError()
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAwayErr : EndIf
   ProcedureReturn gHwFileErr
 EndProcedure
 
@@ -260,6 +293,7 @@ Procedure.i HwFilePrepareCancel(handle.i)
 EndProcedure
 
 Procedure.i HwFileOpen(*name)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_OPEN, *name, 0, 0) : EndIf
   gHwFileErr = #HW_FILE_OK
   gHwFileFsText = 0
   gHwFileOpen = 0
@@ -283,6 +317,7 @@ Procedure.i HwFileOpen(*name)
 EndProcedure
 
 Procedure.i HwFileSize()
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_SIZE, 0, 0, 0) : EndIf
   If gHwFileOpen = 0
     gHwFileErr = #HW_FILE_NOTOPEN
     ProcedureReturn 0
@@ -310,6 +345,7 @@ EndProcedure
 Procedure.i HwFileReadAt(off.i, dst.i, n.i)
   Define got.i
   Define canContinue.i
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_READ, off, dst, n) : EndIf
   If gHwFileOpen = 0
     gHwFileReadCont = 0
     gHwFileErr = #HW_FILE_NOTOPEN
@@ -345,6 +381,10 @@ Procedure.i HwFileReadAt(off.i, dst.i, n.i)
 EndProcedure
 
 Procedure HwFileClose()
+  If StorageElsewhere() <> 0
+    gHwFileAway(#HWF_ASK_CLOSE, 0, 0, 0)
+    ProcedureReturn
+  EndIf
   gHwFileReadCont = 0
   If gHwFileOpen <> 0
     FsClose()
@@ -368,6 +408,10 @@ EndProcedure
 ;  which is the truthful answer to the question actually asked.
 ; ----------------------------------------------------------------------
 Procedure.i HwFileWritable()
+  If StorageElsewhere() <> 0 And gHwFileWritable = 0
+    gHwFileAwayErr = #HW_FILE_READONLY
+    gHwFileAwayText = "no writable storage medium is mounted"
+  EndIf
   ProcedureReturn gHwFileWritable
 EndProcedure
 
@@ -403,27 +447,38 @@ EndProcedure
 ;  field marked not valid: a time restored from the medium at boot is a
 ;  lower bound, not a time (Anvil/Core/wallclock.pbi, THE FLOOR).
 ; ----------------------------------------------------------------------
-Procedure hwfile_Stamp()
+; IN TWO HALVES, because the clock and the medium may belong to two cores: the clock's owner fills
+; the five words, and whoever changes the medium hands them on.
+Procedure hwfile_StampOf(*w)
   Define date.i
   Define time.i
   Define hundredths.i
   Define now.i
+  PokeI(*w + 8, 0) : PokeI(*w + 16, 0) : PokeI(*w + 24, 0) : PokeI(*w + 32, 0)
   If WallClockTrusted() = 0
-    FsSetTimestamp($0021, 0, 0, 0, 0)
+    PokeI(*w, $0021)
     ProcedureReturn
   EndIf
   now = WallClockNow()
   date = WallClockFatDate()
   time = WallClockFatTime()
   If date = 0 Or now < 0
-    FsSetTimestamp($0021, 0, 0, 0, 0)
+    PokeI(*w, $0021)
     ProcedureReturn
   EndIf
   ; WallClockFatTime just filled the broken-down fields, so the second is
   ; the one in `time`: the 10 ms field carries the odd second and the
   ; hundredths of this one.
   hundredths = (WallClockSecond() % 2) * 100 + (WallClockMicros() / 10000)
-  FsSetTimestamp(date, time, hundredths, WallClockOffsetAt(now), 1)
+  PokeI(*w, date) : PokeI(*w + 8, time) : PokeI(*w + 16, hundredths) : PokeI(*w + 24, WallClockOffsetAt(now)) : PokeI(*w + 32, 1)
+EndProcedure
+Procedure hwfile_StampSet(*w)
+  FsSetTimestamp(PeekI(*w), PeekI(*w + 8), PeekI(*w + 16), PeekI(*w + 24), PeekI(*w + 32))
+EndProcedure
+Global Dim hwfile_stampWords.i[5]
+Procedure hwfile_Stamp()
+  hwfile_StampOf(@hwfile_stampWords[0])
+  hwfile_StampSet(@hwfile_stampWords[0])
 EndProcedure
 
 ; A change that failed still puts the volume away: each driver keeps its
@@ -473,6 +528,7 @@ Procedure.i hwfile_WriteAll(*name, src.i, n.i)
       FsSetRangeWriter(0)                     ; DISARM - open failed
       ProcedureReturn 0
     EndIf
+    FsLooseYield(n)                           ; a console's half-written file gives way to this one
     If FsCreate(*name) = 0
       gHwFileErr = hwfile_MapFat()
       hwfile_SettleAfterFailure()
@@ -480,6 +536,8 @@ Procedure.i hwfile_WriteAll(*name, src.i, n.i)
       ProcedureReturn 0
     EndIf
     ; FatCreate leaves it open. No second FatOpen.
+  Else
+    FsLooseYield(n)
   EndIf
 
   If FsOverwrite(src, n) = 0
@@ -502,7 +560,9 @@ EndProcedure
 ; However it went, the change is over when it comes back.
 Procedure.i HwFileWriteAll(*name, src.i, n.i)
   Define done.i
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_WRITE, *name, src, n) : EndIf
   done = hwfile_WriteAll(*name, src, n)
+  StorageLooseMark(FsLoosePartition())
   StorageWriteMark(0)
   ProcedureReturn done
 EndProcedure
@@ -558,6 +618,7 @@ Procedure.i hwfile_FinishChange(done.i)
 EndProcedure
 
 Procedure.i HwFileRemove(*path)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_REMOVE, *path, 0, 0) : EndIf
   If hwfile_ArmForChange(*path) = 0
     ProcedureReturn 0
   EndIf
@@ -568,6 +629,7 @@ Procedure.i HwFileRemove(*path)
 EndProcedure
 
 Procedure.i HwFileRename(*oldPath, *newPath)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_RENAME, *oldPath, *newPath, 0) : EndIf
   If *newPath = 0
     gHwFileErr = #HW_FILE_BADNAME
     ProcedureReturn 0
@@ -582,6 +644,7 @@ Procedure.i HwFileRename(*oldPath, *newPath)
 EndProcedure
 
 Procedure.i HwDirCreate(*path)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_MKDIR, *path, 0, 0) : EndIf
   If hwfile_ArmForChange(*path) = 0
     ProcedureReturn 0
   EndIf
@@ -594,6 +657,7 @@ EndProcedure
 ; Remove an EMPTY folder, and refuse a file: `rmdir` cannot take a file by
 ; mistake the way `rm` of a mistyped folder name could.
 Procedure.i HwDirRemove(*path)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_RMDIR, *path, 0, 0) : EndIf
   If hwfile_ArmForChange(*path) = 0
     ProcedureReturn 0
   EndIf
@@ -620,6 +684,10 @@ EndProcedure
 ;  from the argument type and would print the address in decimal.
 ; ----------------------------------------------------------------------
 Procedure.i HwFileErrorText()
+  If StorageElsewhere() <> 0
+    If gHwFileAwayErr = #HW_FILE_OK Or gHwFileAwayText = 0 : ProcedureReturn "nothing went wrong" : EndIf
+    ProcedureReturn gHwFileAwayText
+  EndIf
   If gHwFileErr = #HW_FILE_OK
     ProcedureReturn "nothing went wrong"
   EndIf
@@ -679,6 +747,7 @@ Procedure.i HwFileCanList()
 EndProcedure
 
 Procedure.i HwDirOpen(*path)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_LIST, *path, 0, 0) : EndIf
   If gHwFileMounted = 0
     gHwFileErr = #HW_FILE_NOMEDIUM
     ProcedureReturn 0
@@ -700,6 +769,7 @@ EndProcedure
 ; The three-way answer is fat.pi4's and the core renders all three.
 Procedure.i HwDirNext()
   Define r.i
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_NEXT, 0, 0, 0) : EndIf
   r = FsDirNext()
   If r = -1
     gHwFileErr = hwfile_MapFat()
@@ -712,6 +782,10 @@ EndProcedure
 Procedure HwDirName(*d)
   ; Compatibility ABI: an exFAT long name cannot fit in this legacy 11-byte
   ; slot, so callers which need names use HwDirNameUtf8 below.
+  If StorageElsewhere() <> 0
+    PokeI(*d, 0) : PokeW(*d + 8, 0) : PokeA(*d + 10, 0)
+    ProcedureReturn
+  EndIf
   If FsType() = #FS_FAT
     FatDirName(*d)
   Else
@@ -720,13 +794,16 @@ Procedure HwDirName(*d)
 EndProcedure
 
 Procedure.i HwDirNameUtf8(*d, capacity.i)
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_NAME, *d, 0, capacity) : EndIf
   ProcedureReturn FsDirNameUtf8(*d, capacity)
 EndProcedure
 
 Procedure.i HwDirIsDir()
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_ISDIR, 0, 0, 0) : EndIf
   ProcedureReturn FsDirIsDir()
 EndProcedure
 
 Procedure.i HwDirSize()
+  If StorageElsewhere() <> 0 : ProcedureReturn gHwFileAway(#HWF_ASK_DIRSIZE, 0, 0, 0) : EndIf
   ProcedureReturn FsDirSize()
 EndProcedure

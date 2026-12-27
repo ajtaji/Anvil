@@ -314,30 +314,99 @@ EndProcedure
 ;  medium away. Partition 1's own refusal is printed before the others are
 ;  tried, because it is the one a path with no N: would have used.
 ; A block read or written is a sign of life for the guard (stoprecord.pi4): a long copy is no hang.
+; What a console's step has left to the stick (MscBehindWrite) comes first, always. 0 when one of those was given up: then the
+; filesystem has been told, and what is asked for now is not done either, because what is on the medium is not known.
+; 0 when one was given up since the last look.
+Procedure.i StorUsbNotLate()
+  If MscBehindFailed() = 0 : ProcedureReturn 1 : EndIf
+  gStorageLate = 1
+  gStorageLateText = MscBehindWhy()
+  FsLooseLate()
+  ProcedureReturn 0
+EndProcedure
+Procedure.i StorUsbSettle()
+  Define t0.i
+  If MscBehindBusy() <> 0
+    t0 = Ticks()
+    MscBehindSettle()
+    gStorageLost = gStorageLost + Ticks() - t0
+  EndIf
+  If StorUsbNotLate() = 0 : ProcedureReturn 0 : EndIf
+  ProcedureReturn MscBehindSafe()
+EndProcedure
+; The same without waiting for all of it (storage_owner.pbi, WHAT THE MEDIUM IS LEFT WITH).
+Procedure.i StorUsbLook(first.i, next_.i)
+  Define busy.i
+  StorageIoMark(1)
+  busy = MscBehindLook(first, next_)
+  If busy = 0 : StorUsbNotLate() : EndIf
+  StorageIoMark(0)
+  ProcedureReturn busy
+EndProcedure
 Procedure.i StorUsbRead(lba.i, count.i, *buf)
+  Define ok.i
   MonGuardAlive()
-  ProcedureReturn MscReadBlocks(lba, count, *buf)
+  StorageIoMark(1)
+  ok = StorUsbSettle()
+  If ok <> 0 : ok = MscReadBlocks(lba, count, *buf) : EndIf
+  StorageIoMark(0)
+  ProcedureReturn ok
 EndProcedure
 Procedure.i StorUsbWrite(lba.i, count.i, *buf)
+  Define ok.i
   MonGuardAlive()
-  ProcedureReturn MscWriteBlocks(lba, count, *buf)
+  StorageIoMark(1)
+  If gStorageBehind <> 0 : ok = MscBehindWrite(lba, count, *buf) : EndIf
+  If ok = 0
+    ok = StorUsbSettle()
+    If ok <> 0 : ok = MscWriteBlocks(lba, count, *buf) : EndIf
+  EndIf
+  StorageIoMark(0)
+  ProcedureReturn ok
+EndProcedure
+Procedure.i StorUsbFlush()
+  Define ok.i
+  StorageIoMark(1)
+  If gStorageBehind <> 0 : ok = MscBehindFlush() : EndIf
+  If ok = 0
+    ok = StorUsbSettle()
+    If ok <> 0 : ok = MscFlush() : EndIf
+  EndIf
+  StorageIoMark(0)
+  ProcedureReturn ok
 EndProcedure
 Procedure.i StorSdRead(lba.i, count.i, *buf)
+  Define ok.i
   MonGuardAlive()
-  ProcedureReturn SdReadBlocks(lba, count, *buf)
+  StorageIoMark(1)
+  ok = SdReadBlocks(lba, count, *buf)
+  StorageIoMark(0)
+  ProcedureReturn ok
 EndProcedure
 CompilerIf #PMF_CHIP = 2712
 Procedure.i StorSdWrite(lba.i, count.i, *buf)
+  Define ok.i
   MonGuardAlive()
-  ProcedureReturn SdWriteBlocks(lba, count, *buf)
+  StorageIoMark(1)
+  ok = SdWriteBlocks(lba, count, *buf)
+  StorageIoMark(0)
+  ProcedureReturn ok
 EndProcedure
 Procedure.i StorNvmeRead(lba.i, count.i, *buf)
+  Define ok.i
   MonGuardAlive()
-  ProcedureReturn NvmeReadBlocks(lba, count, *buf)
+  StorageIoMark(1)
+  ok = NvmeReadBlocks(lba, count, *buf)
+  StorageIoMark(0)
+  ProcedureReturn ok
 EndProcedure
 Procedure.i StorNvmeWrite(lba.i, count.i, *buf)
+  Define ok.i
   MonGuardAlive()
-  ProcedureReturn NvmeWriteBlocks(lba, count, *buf)
+  StorageIoMark(1)
+  ok = NvmeWriteBlocks(lba, count, *buf)
+  StorageIoMark(0)
+  ProcedureReturn ok
 EndProcedure
 CompilerEndIf
 
@@ -504,7 +573,8 @@ Procedure.i StorageUp()
     gHwFileMounted  = 1
     gHwFileWriter   = @StorUsbWrite  ; the medium that mounted names its
                                        ; own writer - see hwfile.pbi
-    FsSetBlockFlusher(@MscFlush)       ; SYNCHRONIZE CACHE before the dirty
+    gStorageLook = @StorUsbLook
+    FsSetBlockFlusher(@StorUsbFlush)       ; SYNCHRONIZE CACHE before the dirty
                                        ; mark is cleared - see MscFlush
     Print("Mounted the USB stick, which calls itself ")
     UartWriteStr(MscVendor())
@@ -589,6 +659,14 @@ EndProcedure
 ;  sentence here would either repeat it or contradict it.
 ; ======================================================================
 Procedure.i HwStorageUp()
+  ; Beside a program the medium is its core's (Anvil/Storage/hwfile_beside.pbi), and bringing one up is
+  ; seconds of USB work that nobody can cut into steps.
+  If StorageElsewhere() <> 0
+    If gFatUp <> 0 : ProcedureReturn 1 : EndIf
+    PrintN("!! no storage medium is mounted, and it is not brought up while a program runs: that")
+    PrintN("   would hold the program up for seconds. It is done at the prompt, or by the program.")
+    ProcedureReturn 0
+  EndIf
   ProcedureReturn StorageUp()
 EndProcedure
 

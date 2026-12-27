@@ -51,6 +51,9 @@ EndProcedure
 ;  survives, which is the point.
 ; ----------------------------------------------------------------------
 Procedure HwReboot()
+  ; The program asks for this one, and a file of the console's may be half written beside it.
+  StorageSettle(2000)
+  If StorageUnfinished() <> 0 : StopRecordCut() : EndIf
   UartDrain()
   SafetyToFirmware()
 EndProcedure

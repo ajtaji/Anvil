@@ -752,6 +752,82 @@ Procedure.i NetConsoleWriteBulk(*p, n.i)
 EndProcedure
 
 ; ----------------------------------------------------------------------
+;  A FILE'S BYTES ARE NEVER TYPING. A host that pushes a file sends it to this port, where a command that is
+;  receiving takes each datagram whole (NetConsolePollUdp). When that command has ended and the host has not noticed yet,
+;  its next datagram arrives at the prompt, and until 2026-12-26 its bytes were typed there: the content of a file, run as
+;  commands. So the two are told apart by what they are and not by when they come:
+;
+;    A TRANSFER'S DATAGRAM begins with 0, 'A', 'N', 'V'. Then four bytes that name the transfer, the CRC-32 its
+;    command gave, and four with the offset, all little-endian, and the file's bytes. An offset of $FFFFFFFF is the
+;    end, $FFFFFFFE says that the host has given up.
+;    and the board says "still at work" the same way, with how far it is for the offset.
+;    TYPING has no 0 and no $FF in it: no key and no UTF-8 text sends either. A datagram that has one is not typed,
+;    not even the rest of it. That is every transfer's datagram, and every one of the older kind too,
+;    which began with its offset: wb refuses one from 16 MB on, so its fourth byte is 0, and its end is four $FF.
+;
+;  A transfer's datagram that no command is waiting for is answered here, whoever sent it and whoever has the console,
+;  and it takes no ownership: with the verdict, when it is of the transfer that ended last, from the same host and port,
+;  and the verdict was lost on the way; otherwise with "it is not in place", which tells the host to stop.
+; ----------------------------------------------------------------------
+XIncludeFile "Anvil/Core/transfer_words.pbi"
+Global gConXferId.i, gConXferWord.i       ; the transfer that ended last, and its verdict; 0 none
+Global gConXferIp.i, gConXferPort.i       ; and whose it was
+Global gConNotTyped.i                     ; datagrams that were no typing and that no command was waiting for
+Procedure.i NetConsoleXferFrame(pd.i, n.i)
+  If n < #NETCON_XFER_HEAD
+    ProcedureReturn 0
+  EndIf
+  ProcedureReturn Bool(PeekA(pd) = 0 And PeekA(pd + 1) = 65 And PeekA(pd + 2) = 78 And PeekA(pd + 3) = 86)
+EndProcedure
+Procedure.i netcon_LE32(p.i)
+  ProcedureReturn PeekA(p) | (PeekA(p + 1) << 8) | (PeekA(p + 2) << 16) | (PeekA(p + 3) << 24)
+EndProcedure
+Procedure.i NetConsoleXferId(pd.i)
+  ProcedureReturn netcon_LE32(pd + 4)
+EndProcedure
+Procedure.i NetConsoleXferOffset(pd.i)
+  ProcedureReturn netcon_LE32(pd + 8)
+EndProcedure
+Procedure NetConsoleXferEnded(id.i, word.i)
+  gConXferId = id & $FFFFFFFF
+  gConXferWord = word
+  gConXferIp = gConPeerIp
+  gConXferPort = gConPeerPort
+EndProcedure
+; A command has said that it takes one now. The same bytes, for another file, have the same id, so what became of
+; the last is forgotten here.
+Procedure NetConsoleXferBegun()
+  gConXferWord = 0
+EndProcedure
+Procedure.i netcon_IsTyping(pd.i, n.i)
+  Define i.i
+  Define c.i
+  i = 0
+  While i < n
+    c = PeekA(pd + i)
+    If c = 0 Or c = $FF
+      ProcedureReturn 0
+    EndIf
+    i = i + 1
+  Wend
+  ProcedureReturn 1
+EndProcedure
+Procedure netcon_AnswerXfer(*frame, kind.i, id.i)
+  Define fn.i
+  Define word.i
+  word = #NETCON_XFER_BAD
+  If gConXferWord <> 0 And id = gConXferId And NetUdpRxFrom() = gConXferIp And NetUdpRxPort() = gConXferPort
+    word = gConXferWord
+  EndIf
+  gConBusy[0] = word & $FF : gConBusy[1] = (word >> 8) & $FF
+  gConBusy[2] = (word >> 16) & $FF : gConBusy[3] = (word >> 24) & $FF
+  fn = netcon_BuildUdpTo(@gConBusy[0], 4, kind, NetRxTo(), NetUdpRxFrom(), NetUdpRxPort(), *frame + 6)
+  If fn > 0
+    HwLinkSend(kind, @gConTx[0], fn, 100)
+  EndIf
+EndProcedure
+
+; ----------------------------------------------------------------------
 ;  NetConsoleTakeUdp - is this datagram the console's? 1 if it took it.
 ;
 ;  Called ONLY after NetInput has returned #NET_IN_UDP for the frame at
@@ -794,6 +870,15 @@ Procedure.i NetConsoleTakeUdp(*frame, kind.i)
     EndIf
     ProcedureReturn 1
   EndIf
+  plen = NetUdpRxLen()
+  pd = NetUdpRxData()
+  If netcon_IsTyping(pd, plen) = 0
+    gConNotTyped = gConNotTyped + 1
+    If NetConsoleXferFrame(pd, plen) <> 0
+      netcon_AnswerXfer(*frame, kind, NetConsoleXferId(pd))
+    EndIf
+    ProcedureReturn 1
+  EndIf
   If gConOwner = #NETCON_OWNER_NET
     If netcon_PeerMatches(*frame, kind) = 0
       If netcon_OwnerLapsed() <> 0
@@ -815,8 +900,6 @@ Procedure.i NetConsoleTakeUdp(*frame, kind.i)
     ProcedureReturn 1
   EndIf
   gConOwnerLastMs = millis()
-  plen = NetUdpRxLen()
-  pd = NetUdpRxData()
   For i = 0 To plen - 1
     netcon_InPush(PeekA(pd + i))
   Next

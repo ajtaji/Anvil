@@ -194,6 +194,14 @@ Procedure CmdBlock()
   PrintNl()
 
   If aborted <> 0
+    ; WHAT THE HOST STILL SENDS IS NOT TYPING. A serial line has no datagrams to tell the two apart, so what is owed
+    ; of the image is taken and thrown away until the line has been quiet for as long as RxByte waits, a
+    ; second time. A host that is silent for longer than both and then goes on is typed at the prompt; the tools
+    ; here never pause (tools/anvil.py, block).
+    n = len - i
+    While n > 0 And RxByte() >= 0
+      n = n - 1
+    Wend
     ; A dead wire mid-transfer. Same contract as the S-record loader:
     ; report honestly, leave a live prompt, and block g. The bytes that
     ; DID arrive are still in memory - deliberately, because dumping
@@ -278,7 +286,11 @@ EndProcedure
 ;
 ;      pmf> wb <addr-hex> <len-hex> <crc32-hex>
 ;      board:  rdy
-;      host:   datagrams, each [4-byte LE offset][payload], to port 5555
+;      host:   datagrams, each [0 'A' 'N' 'V'][4-byte LE crc32][4-byte LE offset][payload], to
+;              port 5555 (Anvil/Core/netconsole.pbi, A FILE'S BYTES ARE NEVER TYPING). The board says
+;              that it knows them with "rdy framed"; a host that sees "rdy" alone, from an
+;              older monitor, sends [4-byte LE offset][payload], which is still taken here
+;              below 16 MB
 ;      board:  a 4-byte LE echo of the offset after each one it stored
 ;      host:   one datagram whose offset field is four $FF bytes - the end
 ;      board:  4 bytes - $F0F0F0F0 if the whole-image CRC agreed,
@@ -308,8 +320,12 @@ EndProcedure
 
 CompilerIf #ANVIL_WIFI_OTA = 1
 
-#OTA_OK  = $F0F0F0F0          ; board -> host: received and verified
-#OTA_BAD = $E1E1E1E1          ; board -> host: received but CRC disagreed
+XIncludeFile "Anvil/Core/transfer_words.pbi"
+#OTA_OK  = #NETCON_XFER_OK    ; board -> host: received and verified
+#OTA_BAD = #NETCON_XFER_BAD   ; board -> host: it is not in place, stop sending
+; How long the board waits for the host's next datagram. The hosts give up after 12 seconds
+; without an answer and say so, well before this.
+#XFER_QUIET_MS = 20000
 
 Global Dim gOtaMsg.a[4]       ; the 4-byte reply is built here
 
@@ -338,6 +354,7 @@ Procedure CmdWirelessBlock()
   Define i.i
   Define crc.i
   Define aborted.i
+  Define framed.i
 
   addr = ParseHex()
   If gParseOk = 0
@@ -415,12 +432,13 @@ Procedure CmdWirelessBlock()
 
   ; "rdy" is the promise, exactly as b makes it. Push it to the peer now,
   ; before the wait, so the host knows to start sending.
-  PrintN("rdy")
+  NetConsoleXferBegun()
+  PrintN("rdy framed")
   NetConsoleFlush()
 
   aborted = 0
   Repeat
-    plen = NetConsolePollUdp(4000)
+    plen = NetConsolePollUdp(#XFER_QUIET_MS)
     If plen < 0
       aborted = 1                     ; the host went quiet mid-transfer
       Break
@@ -429,13 +447,31 @@ Procedure CmdWirelessBlock()
       Continue                        ; too short to carry an offset; ignore
     EndIf
     pd = NetUdpRxData()
-    ; The end marker is four $FF bytes in the offset field - tested byte by
-    ; byte so no 32-vs-64-bit sign question can turn a real end into a miss.
-    If PeekA(pd) = $FF And PeekA(pd + 1) = $FF And PeekA(pd + 2) = $FF And PeekA(pd + 3) = $FF
+    ; Compared as 32 bits that were read unsigned, so no sign question can turn a real end into a miss.
+    framed = NetConsoleXferFrame(pd, plen)
+    If framed <> 0
+      If NetConsoleXferId(pd) <> (want & $FFFFFFFF)
+        Continue                      ; of an earlier transfer
+      EndIf
+      off = NetConsoleXferOffset(pd)
+      pd = pd + #NETCON_XFER_HEAD
+      dlen = plen - #NETCON_XFER_HEAD
+      If off = #NETCON_XFER_GIVEN_UP
+        aborted = 1
+        Break
+      EndIf
+    Else
+      off = PeekA(pd) | (PeekA(pd + 1) << 8) | (PeekA(pd + 2) << 16) | (PeekA(pd + 3) << 24)
+      pd = pd + 4
+      dlen = plen - 4
+      If off <> #NETCON_XFER_END And off >= $1000000
+        aborted = 2                   ; at the prompt such a one could be taken for typing
+        Break
+      EndIf
+    EndIf
+    If off = #NETCON_XFER_END
       Break
     EndIf
-    off = PeekA(pd) | (PeekA(pd + 1) << 8) | (PeekA(pd + 2) << 16) | (PeekA(pd + 3) << 24)
-    dlen = plen - 4
     ; A chunk that would land outside the declared image is a protocol
     ; fault, not something to clamp and carry on from - stop and report.
     If off + dlen > len
@@ -444,7 +480,7 @@ Procedure CmdWirelessBlock()
     EndIf
     i = 0
     While i < dlen
-      PokeB(addr + off + i, PeekA(pd + 4 + i))
+      PokeB(addr + off + i, PeekA(pd + i))
       i = i + 1
     Wend
     ota_Reply(off)                    ; ack: the offset just stored
@@ -453,6 +489,13 @@ Procedure CmdWirelessBlock()
   PrintNl()
 
   If aborted <> 0
+    ; The host is told, now and by the console for whatever it still sends.
+    NetConsoleXferEnded(want, #OTA_BAD)
+    ota_Reply(#OTA_BAD)
+    If aborted = 2
+      PrintN("!! this host sends its datagrams in the older form, which is taken below 16 MB only.")
+      PrintN("   Send it with this monitor's own tools/anvil_wifi_update.py, or with net recv.")
+    EndIf
     PrintN("!! the over-the-air transfer stopped before the end marker. What")
     PrintN("   arrived is only part of an image, so run is blocked until one")
     PrintN("   loads cleanly. Send it again.")
@@ -466,6 +509,7 @@ Procedure CmdWirelessBlock()
 
   crc = Crc32(addr, len)
   If crc <> want
+    NetConsoleXferEnded(want, #OTA_BAD)
     ota_Reply(#OTA_BAD)
     Print("!! all ")
     PrintDec(len)
@@ -482,6 +526,7 @@ Procedure CmdWirelessBlock()
   EndIf
 
   CacheFlushRange(gLoLo, gHiHi)
+  NetConsoleXferEnded(want, #OTA_OK)
   ota_Reply(#OTA_OK)
 
   Print("Received all ")

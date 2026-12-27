@@ -114,6 +114,10 @@ def send_image(s, ip, img, stage):
         print("the board did not answer 'rdy' to wb:")
         print(" ", reply.strip() or "(nothing)")
         return False
+    # A MONITOR THAT SAYS "rdy framed" takes datagrams its console can never mistake for typing, and answers BAD to
+    # any that come after the transfer has ended (Anvil/Core/netconsole.pbi). An older one says "rdy" and gets the older form.
+    framed = "rdy framed" in reply
+    head = (lambda o: b"\0ANV" + struct.pack("<II", crc, o)) if framed else (lambda o: struct.pack("<I", o))
     print("board ready; sending %d bytes in %d-byte datagrams ..."
           % (n, CHUNK_DATA))
 
@@ -122,9 +126,9 @@ def send_image(s, ip, img, stage):
     t0 = time.monotonic()
     while off < n:
         chunk = img[off:off + CHUNK_DATA]
-        pkt = struct.pack("<I", off) + chunk
+        pkt = head(off) + chunk
         acked = False
-        for _ in range(8):                       # resend until acked
+        for _ in range(24 if framed else 8):     # resend until acked; 12 s at most, and the board waits 20
             s.sendto(pkt, (ip, PORT))
             try:
                 data, _ = s.recvfrom(64)
@@ -133,7 +137,13 @@ def send_image(s, ip, img, stage):
             if len(data) == 4 and struct.unpack("<I", data)[0] == off:
                 acked = True
                 break
+            if framed and len(data) == 4 and struct.unpack("<I", data)[0] == RESULT_BAD:
+                print("\nthe board stopped the transfer at offset %d; nothing more is sent." % off)
+                return False
         if not acked:
+            if framed:
+                for _ in range(3):
+                    s.sendto(head(0xFFFFFFFE), (ip, PORT))       # given up
             print("\nno ack for the datagram at offset %d after 8 tries - "
                   "the link went quiet." % off)
             return False
@@ -157,7 +167,7 @@ def send_image(s, ip, img, stage):
     while time.time() < deadline:
         now = time.time()
         if now - last_end > 1.5:
-            s.sendto(struct.pack("<I", END), (ip, PORT))
+            s.sendto(head(END), (ip, PORT))
             last_end = now
         try:
             data, _ = s.recvfrom(64)

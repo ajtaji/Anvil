@@ -1,0 +1,155 @@
+; SPDX-License-Identifier: MIT
+; ======================================================================
+;  pi4FilesBeside.pi4 - A PROGRAM THAT USES THE FILES WHILE THE CONSOLE DOES.
+;
+;  DIAGNOSTIC. Does not ship. Anvil/Storage/hwfile_beside.pbi lets the console beside a program list, read, write and
+;  remove files, with the program's core doing each step. This is the program for that: it goes through a file of its
+;  own by a handle and compares every byte, writes another one again and again and reads it back, and says at the end
+;  whether anything was ever wrong and how long its longest round took.
+;
+;    PureMetalForge.exe --compile RaspberryPi4/Examples/Diagnostics/pi4FilesBeside.pi4 -t pi4 -o filesbeside.img
+;      --load-addr 0x00A00000 --stack-addr 0x05F00000 --entry-returns --wants-services
+;
+;  FBKEEP.BIN   200,000 bytes, written once and open all the time: rm, save and putfile of it are refused
+;  FBWORK.BIN    65,536 bytes, written anew every tenth round
+;  FBREPORT.TXT  written after `stop`: rounds, comparisons, errors, the longest round in microseconds without and with
+;                a write of its own. cat FBREPORT.TXT prints it
+;
+;  settings set test.files silent   makes it the program that comes to no door: it turns the caches on, makes no
+;                service call for 20 seconds, and then goes on as above. settings remove test.files undoes it
+; ======================================================================
+#SLOT_PET      = 6
+#SLOT_UPTIME   = 11
+#SLOT_UP       = 48
+#SLOT_OPEN     = 49
+#SLOT_READ     = 51
+#SLOT_CLOSE    = 52
+#SLOT_WRITEALL = 54
+#SLOT_SETTING  = 64
+#SLOT_CACHES   = 187
+#SLOT_STOP     = 188
+#SLOT_HOPEN    = 192
+#SLOT_HREAD    = 194
+#SLOT_HCLOSE   = 195
+
+#FB_KEEP  = 200000
+#FB_WORK  = 65536
+#FB_PIECE = 4096
+#FB_ROUND_US = 16000
+
+Global gTable.i
+Global *fbPet, *fbUptime, *fbUp, *fbOpen, *fbRead, *fbClose, *fbWriteAll, *fbSetting, *fbCaches, *fbStop, *fbHOpen, *fbHRead, *fbHClose
+Global Dim fbKeep.a[#FB_KEEP]
+Global Dim fbWork.a[#FB_WORK]
+Global Dim fbBack.a[#FB_WORK]
+Global Dim fbText.a[512]
+Global fbTextN.i
+
+Procedure CaptureX0()
+  ASM
+    adrp x1, global_gtable
+    add  x1, x1, #:lo12:global_gtable
+    str  x0, [x1]
+  EndASM
+EndProcedure
+Procedure.i Slot(n.i)
+  ProcedureReturn PeekI(gTable + 16 + n * 8)
+EndProcedure
+
+Procedure Say(*s)
+  While PeekA(*s) <> 0
+    fbText[fbTextN] = PeekA(*s) : fbTextN = fbTextN + 1
+    *s = *s + 1
+  Wend
+EndProcedure
+Procedure SayNumber(v.i)
+  Define d.i
+  d = 1
+  While v / d >= 10 : d = d * 10 : Wend
+  While d > 0
+    fbText[fbTextN] = 48 + (v / d) % 10 : fbTextN = fbTextN + 1
+    d = d / 10
+  Wend
+EndProcedure
+Procedure SayLine(*s, v.i)
+  Say(*s) : SayNumber(v)
+  fbText[fbTextN] = 13 : fbText[fbTextN + 1] = 10 : fbTextN = fbTextN + 2
+EndProcedure
+
+Procedure.i Main()
+  Define i.i, h.i, at.i, n.i, round.i, errors.i, compared.i, writes.i, t0.i, us.i, plain.i, writing.i, longest.i, r.i
+  CaptureX0()
+  If gTable = 0 : ProcedureReturn 1 : EndIf
+  fbPet = Slot(#SLOT_PET) : fbUptime = Slot(#SLOT_UPTIME) : fbUp = Slot(#SLOT_UP) : fbOpen = Slot(#SLOT_OPEN)
+  fbRead = Slot(#SLOT_READ) : fbClose = Slot(#SLOT_CLOSE) : fbWriteAll = Slot(#SLOT_WRITEALL)
+  fbSetting = Slot(#SLOT_SETTING) : fbCaches = Slot(#SLOT_CACHES) : fbStop = Slot(#SLOT_STOP)
+  fbHOpen = Slot(#SLOT_HOPEN) : fbHRead = Slot(#SLOT_HREAD) : fbHClose = Slot(#SLOT_HCLOSE)
+
+  If fbCaches(1) <> 0 : ProcedureReturn 2 : EndIf
+  fbPet()
+  fbBack[0] = 0
+  r = fbSetting("test.files", @fbBack[0], 16)
+  If r > 0 And fbBack[0] = 115         ; s, for silent
+    t0 = fbUptime()
+    While fbUptime() - t0 < 20000000 : Wend     ; the uptime is a clock read and no door
+  EndIf
+
+  If fbUp() <= 0 : ProcedureReturn 3 : EndIf
+  For i = 0 To #FB_KEEP - 1 : fbKeep[i] = (i * 7 + (i >> 8)) & $FF : Next
+  If fbWriteAll("FBKEEP.BIN", @fbKeep[0], #FB_KEEP) <> 1 : ProcedureReturn 4 : EndIf
+  h = fbHOpen("FBKEEP.BIN")
+  If h < 1 : ProcedureReturn 5 : EndIf
+
+  While fbStop() = 0
+    t0 = fbUptime()
+    round = round + 1
+    n = #FB_KEEP - at
+    If n > #FB_PIECE : n = #FB_PIECE : EndIf
+    If fbHRead(h, at, @fbBack[0], n) <> n
+      errors = errors + 1
+    Else
+      For i = 0 To n - 1
+        If fbBack[i] <> fbKeep[at + i] : errors = errors + 1 : Break : EndIf
+      Next
+    EndIf
+    compared = compared + n
+    at = at + n
+    If at >= #FB_KEEP : at = 0 : EndIf
+    writing = Bool(round % 10 = 0)
+    If writing <> 0
+      For i = 0 To #FB_WORK - 1 : fbWork[i] = (i + round) & $FF : Next
+      If fbWriteAll("FBWORK.BIN", @fbWork[0], #FB_WORK) <> 1 : errors = errors + 1 : EndIf
+      writes = writes + 1
+      If fbOpen("FBWORK.BIN") <> 1
+        errors = errors + 1
+      Else
+        If fbRead(0, @fbBack[0], #FB_WORK) <> #FB_WORK
+          errors = errors + 1
+        Else
+          For i = 0 To #FB_WORK - 1
+            If fbBack[i] <> fbWork[i] : errors = errors + 1 : Break : EndIf
+          Next
+        EndIf
+        fbClose()
+      EndIf
+    EndIf
+    fbPet()
+    us = fbUptime() - t0
+    If writing <> 0
+      If us > longest : longest = us : EndIf
+    ElseIf us > plain
+      plain = us
+    EndIf
+    While fbUptime() - t0 < #FB_ROUND_US : Wend
+  Wend
+
+  fbHClose(h)
+  SayLine("rounds ", round)
+  SayLine("bytes of FBKEEP.BIN compared ", compared)
+  SayLine("times FBWORK.BIN was written and read back ", writes)
+  SayLine("errors ", errors)
+  SayLine("longest round without a write, us ", plain)
+  SayLine("longest round with a write, us ", longest)
+  fbWriteAll("FBREPORT.TXT", @fbText[0], fbTextN)
+  ProcedureReturn errors
+EndProcedure

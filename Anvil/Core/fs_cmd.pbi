@@ -423,6 +423,17 @@ Procedure CmdSave()
   UartDrain()
 
   If HwFileWriteAll(@gName[0], a, n) = 0
+    CompilerIf Defined(ANVIL_CONSOLE_CORE, #PB_Constant)
+    ; Beside a program the bytes went to free space first (Anvil/Storage/hwfile_beside.pbi).
+    If StorageElsewhere() <> 0
+      PrintN("!! the write did not finish. The file is whole: the old one, or the new one if only")
+      PrintN("   the last flush failed.")
+      Print("   The medium said: ")
+      UartWriteStr(HwFileErrorText())
+      PrintNl()
+      ProcedureReturn
+    EndIf
+    CompilerEndIf
     PrintN("!! the write did not finish. THE FILE MAY NOW BE PART OLD AND PART NEW.")
     PrintN("   Write it again before resetting the board, or it will try to boot")
     PrintN("   half of one image and half of another. No other file on the medium")

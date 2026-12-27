@@ -160,8 +160,10 @@ Procedure CmdReset()
   PrintN("Resetting the board now. The firmware reloads this monitor from the boot")
   PrintN("medium and it starts again in a few seconds. Nothing in memory survives.")
   ; It may be typed beside a program (Board/console_core.pi4), whose core may be in the middle of
-  ; a file. That is allowed, and it is said, here and after the restart.
-  If StorageWriting() <> 0
+  ; a file. That is allowed, and it is said, here and after the restart. A file of the console's that is half
+  ; written is given back first, for two seconds at most; what is left then is said as well.
+  StorageSettle(2000)
+  If StorageUnfinished() <> 0
     StopRecordCut()
     PrintN("!! A file was being written just now, and this reset cuts it off, as a power cut would.")
   EndIf
