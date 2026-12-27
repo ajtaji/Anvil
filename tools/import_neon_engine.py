@@ -20,7 +20,7 @@ Anvil's graphics and input services. Everything else is the engine's text, uncha
 - a piece of a text is taken by its bytes, as the engine's places in a text are bytes here (nahPiece).
 
 The engine's own gallery comes along as RaspberryPi4/Examples/UiGallery/ui_gallery.pi4: its screens and its loop are
-the engine's text, and only the window around them is Anvil's. The World page waits for fonts with its letters.
+the engine's text, and only the window around them and the way the avatar's picture is kept are Anvil's. The World page waits for fonts with its letters.
 
 A change of the UI itself belongs into the engine; then run this again.
 """
@@ -145,12 +145,31 @@ def copies(texts):
     return '; SPDX-License-Identifier: MIT\n; Written by tools/import_neon_engine.py: the copies of structures the engine makes with CopyStructure.\n' + ''.join(made)
 
 
+# The engine's gallery works its avatar's picture out and makes an OpenGL texture of it. The same picture, kept by Anvil.
+AVATAR = '''Global Dim AvatarPixels.a[64 * 64 * 4]
+Procedure GalleryAvatar()
+  Protected x.i, y.i, at.i, fx.f, fy.f, ring.f
+  For y = 0 To 63
+    For x = 0 To 63
+      fx = x / 63.0 : fy = y / 63.0
+      ring = 0.5 + 0.5 * Sin(Sqr((fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5)) * 18.0)
+      AvatarPixels[at] = Int((0.20 + 0.65 * fx) * 255.0) : AvatarPixels[at + 1] = Int((0.35 + 0.55 * fy) * 255.0)
+      AvatarPixels[at + 2] = Int((0.55 + 0.40 * ring) * 255.0) : AvatarPixels[at + 3] = 255
+      at + 4
+    Next
+  Next
+  AvatarTex = NeonApp_Picture(@AvatarPixels[0], 64, 64)
+EndProcedure
+
+'''
+
+
 def gallery(engine, commit):
     """The engine's FlutterGallery as a program for the board."""
     s = (engine / 'examples/FlutterGallery.pb').read_text(encoding='utf-8-sig').replace('\r\n', '\n')
     a, b, c = s.index('#FG_W = 1280'), s.index('; --- Window setup ---'), s.index('  ; Top Material AppBar')
     head, loop = s[a:b], s[c:s.index('  NeonF_OverlayEnd()\n', c)]
-    head = cut(head, 'Procedure CreateProceduralAvatarTex()', 'Procedure ApplyTheme()', '', 'the picture of an avatar')
+    head = cut(head, 'Procedure CreateProceduralAvatarTex()', 'Procedure ApplyTheme()', AVATAR, 'the picture of an avatar')
     head = without_systems(head.replace('CompilerIf #PB_Compiler_OS = #PB_OS_Windows\n  Global WordReader.s = "Ctrl + Windows + Enter starts and stops Narrator."\nCompilerElse\n'
                                         '  Global WordReader.s = "Super + Alt + S starts and stops Orca."\nCompilerEndIf\n', ''))
     head = cut(head, '; Screen 8 states (Languages)', '; Screen 6 states (Charts)', '', "the World page's words")
@@ -193,6 +212,7 @@ XIncludeFile "Anvil/Graphics/Engine/anvil_ui.pbi"
 Procedure GalleryStart()
 %s
   FaceNames = "Lato" : FaceTxt\\s = "Lato" : FaceCaret = 4
+  GalleryAvatar()
 EndProcedure
 
 Procedure.i Main(services.i)

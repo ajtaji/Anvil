@@ -71,6 +71,7 @@ Procedure.i avsClose()
   For i=0 To #NEON_SERVICE_MAX_SPRITES-1 : avsSpriteHandle[i]=0 : Next
   avsBatch=0
   avsParticleReady=0 : avsParticleCount=0
+  For i=0 To #NEON_SERVICE_MAX_PICTURES-1 : avsPicture[i]=0 : Next      ; they have gone with the chrome
   avsContext = 0 : avsFrame = 0 : avsFontCount = 0 : avsError = 0
   ProcedureReturn 0
 EndProcedure
@@ -338,6 +339,116 @@ Procedure.i avsShapesRequest(request.i,bytes.i)
 EndProcedure
 CompilerEndIf
 
+CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+; GLASS AND PICTURES (neon_vk_glass.pbi). avsFrame is 1 while what is behind a glass is drawn, as in a frame, and 3
+; between that and the frame's Begin: the recording is open, and nothing that wants it closed is answered.
+Procedure.i avsPictureIndex(handle.i)
+  Define i.i
+  If handle<1 : ProcedureReturn -1 : EndIf
+  For i=0 To #NEON_SERVICE_MAX_PICTURES-1 : If avsPicture[i]=handle : ProcedureReturn i : EndIf : Next
+  ProcedureReturn -1
+EndProcedure
+Procedure.i avsGlassRequest(op.i,request.i,bytes.i)
+  Define *begin.NeonServiceGlassBeginRequest,*blur.NeonServiceGlassBlurRequest,*draw.NeonServiceGlassDrawRequest
+  Define *load.NeonServicePictureLoadRequest,*handle.NeonServiceSpriteHandleRequest,*picture.NeonServicePictureDrawRequest
+  Define rc.i,i.i,needed.i
+  Select op
+    Case #NEON_SERVICE_GLASS_BEGIN
+      If avsFrame<>0 And avsFrame<>3 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,SizeOf(NeonServiceGlassBeginRequest))=0 Or avsFloats(request+24,3)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      *begin=request
+      If *begin\scale<>1 And *begin\scale<>2 And *begin\scale<>4 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If *begin\width<*begin\scale Or *begin\height<*begin\scale Or *begin\width>#NEON_SERVICE_TARGET_DIMENSION Or *begin\height>#NEON_SERVICE_TARGET_DIMENSION : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If *begin\width % *begin\scale Or *begin\height % *begin\scale : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If avsFrame=0
+        rc=1
+        CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
+        If avsPending<>0 And avsAsked=0 And NeonVkTargetsBound()=0      ; as for #NEON_SERVICE_BEGIN: the chip still draws the frame before
+          rc=NeonVkChromeOpenOver()
+          If rc<>0 : rc=avsChipFree() : If rc<>0 : ProcedureReturn rc : EndIf : rc=1 : EndIf
+        EndIf
+        CompilerEndIf
+        If rc<>0 : rc=NeonVkChromeOpen() : If rc<>0 : ProcedureReturn rc : EndIf : EndIf
+      EndIf
+      rc=NeonVkGlassBegin(*begin\width,*begin\height,*begin\scale,*begin\r,*begin\g,*begin\b)
+      If rc=0 : avsFrame=1 : Else : avsFrame=2 : EndIf
+      ProcedureReturn rc
+    Case #NEON_SERVICE_GLASS_END
+      If avsFrame<>1 Or NeonVkGlassCapturing()=0 Or avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,0)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      rc=NeonVkGlassEnd()
+      If rc=0 : avsFrame=3 : Else : avsFrame=2 : EndIf
+      ProcedureReturn rc
+    Case #NEON_SERVICE_GLASS_BLUR
+      If avsFrame<>3 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,SizeOf(NeonServiceGlassBlurRequest))=0 Or avsFloats(request+48,1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      *blur=request
+      If *blur\slot<0 Or *blur\slot>=#NEON_SERVICE_MAX_GLASS Or *blur\x<0 Or *blur\y<0 Or *blur\w<1 Or *blur\h<1 Or (*blur\work<>1 And *blur\work<>2 And *blur\work<>4) Or *blur\sigma<=0.0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If *blur\x>#NEON_SERVICE_TARGET_DIMENSION Or *blur\y>#NEON_SERVICE_TARGET_DIMENSION Or *blur\w>#NEON_SERVICE_TARGET_DIMENSION Or *blur\h>#NEON_SERVICE_TARGET_DIMENSION : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      ProcedureReturn NeonVkGlassBlur(*blur\slot,*blur\x,*blur\y,*blur\w,*blur\h,*blur\work,*blur\sigma)
+    Case #NEON_SERVICE_GLASS_DRAW
+      If avsFrame<>1 Or avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,SizeOf(NeonServiceGlassDrawRequest))=0 Or avsFloats(request+8,38)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      *draw=request
+      If *draw\slot<0 Or *draw\slot>=#NEON_SERVICE_MAX_GLASS Or *draw\canvasW<1.0 Or *draw\canvasH<1.0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      ProcedureReturn NeonVkGlassDraw(@*draw\shape[0],*draw\slot,*draw\x,*draw\y,*draw\w,*draw\h,*draw\canvasW,*draw\canvasH)
+    Case #NEON_SERVICE_PICTURE_LOAD
+      If avsFrame<>0 Or NeonVkTargetsBound()<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,SizeOf(NeonServicePictureLoadRequest))=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      *load=request
+      If *load\pixels<1 Or *load\width<1 Or *load\height<1 Or *load\width>#NEON_SERVICE_MAX_PICTURE_DIM Or *load\height>#NEON_SERVICE_MAX_PICTURE_DIM Or (*load\bgra<>0 And *load\bgra<>1) : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      needed=*load\width * *load\height * 4
+      If *load\sourceBytes<needed Or *load\pixels+needed-1<*load\pixels : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      If avsMay(*load\pixels,*load\pixels+needed-1)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      While i<#NEON_SERVICE_MAX_PICTURES And avsPicture[i]<>0 : i=i+1 : Wend
+      If i=#NEON_SERVICE_MAX_PICTURES Or avsPictureClock>=$7FFFFFFF : ProcedureReturn #NEON_SERVICE_ERR_CAPACITY : EndIf
+      rc=NeonVkPictureLoad(i,*load\pixels,*load\width,*load\height,*load\bgra)
+      If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
+      If rc<>0 : ProcedureReturn rc : EndIf
+      avsPictureClock=avsPictureClock+1 : avsPicture[i]=avsPictureClock
+      ProcedureReturn avsPictureClock
+    Case #NEON_SERVICE_PICTURE_FREE
+      If avsFrame<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,SizeOf(NeonServiceSpriteHandleRequest))=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      *handle=request : i=avsPictureIndex(*handle\handle) : If i<0 : ProcedureReturn #NEON_SERVICE_ERR_STALE : EndIf
+      rc=NeonVkPictureFree(i) : If rc=0 : avsPicture[i]=0 : EndIf
+      ProcedureReturn rc
+    Case #NEON_SERVICE_PICTURE_DRAW
+      If avsFrame<>1 Or avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsRecord(request,bytes,SizeOf(NeonServicePictureDrawRequest))=0 Or avsFloats(request+8,34)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      *picture=request : i=avsPictureIndex(*picture\handle) : If i<0 : ProcedureReturn #NEON_SERVICE_ERR_STALE : EndIf
+      If *picture\canvasW<1.0 Or *picture\canvasH<1.0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+      ProcedureReturn NeonVkPictureDraw(@*picture\shape[0],i,*picture\canvasW,*picture\canvasH)
+  EndSelect
+  ProcedureReturn #NEON_SERVICE_ERR_ARGS
+EndProcedure
+; A target's picture that lies behind a glass: the rectangle is in the canvas's units, the capture's texels are larger.
+Global avsFlip.NeonServiceTargetFlipRequest
+Procedure.i avsFlipSmall(request.i,bytes.i)
+  Define *from.NeonServiceTargetFlipRequest=request,scale.i=NeonVkGlassScale(),i.i
+  If scale=1 Or avsRecord(request,bytes,SizeOf(NeonServiceTargetFlipRequest))=0 : ProcedureReturn request : EndIf
+  For i=0 To SizeOf(NeonServiceTargetFlipRequest)-8 Step 8 : PokeI(@avsFlip+i,PeekI(request+i)) : Next
+  avsFlip\x=*from\x/scale : avsFlip\y=*from\y/scale
+  avsFlip\w=(*from\w+scale-1)/scale : avsFlip\h=(*from\h+scale-1)/scale
+  ProcedureReturn @avsFlip
+EndProcedure
+; Is a recording open whose frame has not begun? The canvas a target belongs to knows nothing of it.
+Procedure.i avsGlassOpen()
+  ProcedureReturn NeonVkChromePrelude()
+EndProcedure
+; Each a whole word, so whichever core answers may read them.
+Procedure.i avsGlassInfo(context.i,*info.NeonServiceGlassInfo,bytes.i)
+  Define unit.i=TickHz()/1000000
+  If context=0 Or context<>avsContext : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+  If avsRecord(*info,bytes,SizeOf(NeonServiceGlassInfo))=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+  If unit<1 : unit=1 : EndIf
+  *info\panels=nvgLast[0] : *info\captures=nvgLast[1] : *info\passes=nvgLast[2] : *info\micros=avsGlassLast/unit
+  *info\panelsAll=nvgAll[0] : *info\capturesAll=nvgAll[1] : *info\passesAll=nvgAll[2] : *info\microsAll=avsGlassAll/unit
+  *info\pictures=nvgPictures
+  ProcedureReturn 0
+EndProcedure
+CompilerEndIf
+
 Procedure avsEndProfile(start.i,afterGpu.i,result.i)
   Define finish.i,total.i,gpu.i,other.i
   finish=Ticks() : total=finish-start : gpu=afterGpu-start
@@ -465,13 +576,14 @@ Procedure.i avsMakeWay(op.i)
     Case #NEON_SERVICE_TARGET_BIND
       If avsFrame <> 0 : ProcedureReturn avsAllShown() : EndIf              ; it hands over what the window has so far
       ProcedureReturn avsChipFree()
-    Case #NEON_SERVICE_BEGIN
+    Case #NEON_SERVICE_BEGIN, #NEON_SERVICE_GLASS_BEGIN
       If avsFrame = 0 And NeonVkTargetsBound() = 0 And NeonVkChromeOverlapReady() <> 0 : ProcedureReturn 0 : EndIf
+      If avsFrame = 3 And NeonVkChromeDrawCount() <= #NVC_OVERLAP_DRAWS : ProcedureReturn 0 : EndIf      ; its recording is open: the glass came first
       ProcedureReturn avsChipFree()
     Case #NEON_SERVICE_ABORT, #NEON_SERVICE_CAMERA : ProcedureReturn 0
   EndSelect
   ; A request inside a frame goes into the frame's own memory. A frame of very many draws takes the tables of both.
-  If avsFrame = 1 And NeonVkChromeDrawCount() <= #NVC_OVERLAP_DRAWS : ProcedureReturn 0 : EndIf
+  If (avsFrame = 1 Or avsFrame = 3) And NeonVkChromeDrawCount() <= #NVC_OVERLAP_DRAWS : ProcedureReturn 0 : EndIf
   ProcedureReturn avsChipFree()
 EndProcedure
 CompilerEndIf
@@ -525,7 +637,7 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
   If op = #NEON_SERVICE_QUERY
     If context <> 0 Or avsRecord(request, bytes, SizeOf(NeonServiceApi)) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
     *api = request
-    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_DRAWING_MINOR
+    *api\magic = #NEON_SERVICE_MAGIC : *api\major = #NEON_SERVICE_MAJOR : *api\minor = #NEON_SERVICE_GLASS_MINOR
     *api\bytes = SizeOf(NeonServiceApi) : *api\flags = AvsSurfaceFlags()
     *api\maxFonts = 32 : *api\dispatch = @GraphicsServiceCall
     ProcedureReturn 0
@@ -547,6 +659,10 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     rc=NeonVkTargetsOpen(avsContext)
     If rc=0 : rc=AvsSurfaceStart() : EndIf
     If rc = 0 : rc = NeonVkPortCanvas(avsLogicalW, avsLogicalH, avsLogicalW, avsLogicalH) : EndIf
+    avsGlassTicks = 0 : avsGlassLast = 0 : avsGlassAll = 0
+    CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+    NeonVkGlassCountNew()
+    CompilerEndIf
     If rc = 0
       avsReady = 1 : avsError = 0
       *surface\logicalW = avsLogicalW : *surface\logicalH = avsLogicalH
@@ -599,6 +715,29 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
     avsLater = PeekI(request)
     avsError = 0 : ProcedureReturn 0
   EndIf
+  If op>=#NEON_SERVICE_GLASS_BEGIN And op<=#NEON_SERVICE_PICTURE_DRAW
+    rc=#NEON_SERVICE_ERR_ABI
+    CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+    rc=avsGlassRequest(op,request,bytes)
+    If op=#NEON_SERVICE_PICTURE_LOAD And rc>0 : avsError=0 : ProcedureReturn rc : EndIf
+    CompilerEndIf
+    If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
+    avsError=rc : ProcedureReturn rc
+  EndIf
+  CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+  If NeonVkGlassCapturing()<>0
+    ; What is drawn belongs to a picture of its own: no frame ends here, no target changes, and the CRT's pass covers a window.
+    If op=#NEON_SERVICE_END Or op=#NEON_SERVICE_TARGET_BIND Or op=#NEON_SERVICE_TARGET_RETRO_DRAW Or op=#NEON_SERVICE_CAMERA : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+    If op=#NEON_SERVICE_TARGET_DRAW_FLIPPED : request=avsFlipSmall(request,bytes) : EndIf
+  EndIf
+  If op=#NEON_SERVICE_ABORT And avsGlassOpen()<>0
+    If avsRecord(request,bytes,0)=0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
+    rc=NeonVkChromeAbort()
+    If rc=0 : NeonVkPortSpriteFrameRetired() : avsBatch=0 : avsFrame=0 : Else : avsFrame=2 : EndIf
+    If rc>0 : rc=#NEON_SERVICE_ERR_PROVIDER : EndIf
+    avsError=rc : ProcedureReturn rc
+  EndIf
+  CompilerEndIf
   If op=#NEON_SERVICE_TARGET_DRAW_FLIPPED And (AvsSurfaceFlags() & #NEON_SERVICE_TARGET_FLIP)=0 : ProcedureReturn #NEON_SERVICE_ERR_ABI : EndIf
   If (op>=#NEON_SERVICE_TARGET_CREATE And op<=#NEON_SERVICE_TARGET_LIMITS) Or op=#NEON_SERVICE_TARGET_RETRO_PREPARE Or op=#NEON_SERVICE_TARGET_RETRO_DRAW Or op=#NEON_SERVICE_TARGET_DRAW_FLIPPED
     If (op=#NEON_SERVICE_TARGET_BIND Or op=#NEON_SERVICE_TARGET_UNBIND) And avsBatch<>0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
@@ -735,12 +874,12 @@ Procedure.i avsDispatch(op.i, context.i, request.i, bytes.i)
       rc=NeonVkTargetsFrameBeginLoad()
       If rc=0 : avsFrame=1 : EndIf
     Case #NEON_SERVICE_BEGIN
-      If avsFrame <> 0 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
+      If avsFrame <> 0 And avsFrame <> 3 : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
       If avsRecord(request, bytes, 16) = 0 Or avsFloats(request, 4) = 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf
       If NeonVkTargetsBound()<>0 : rc=NeonVkTargetsFrameBegin(request)
       Else
         CompilerIf Defined(AVS_OVERLAP, #PB_Constant)
-        If avsPending <> 0 And avsAsked = 0      ; the chip draws the frame before: avsMakeWay has let this one begin
+        If avsPending <> 0 And avsAsked = 0 And avsFrame = 0      ; the chip draws the frame before: avsMakeWay has let this one begin
           rc = NeonVkChromeBeginOver(request)
           If rc <> 0                             ; no memory for a second one: one after the other, then
             rc = avsChipFree() : If rc <> 0 : ProcedureReturn rc : EndIf
@@ -846,7 +985,24 @@ EndProcedure
 Procedure.i VulkanNeonServiceDispatch(op.i, context.i, request.i, bytes.i)
   Define rc.i
   If op = #NEON_SERVICE_OPEN : avsRefused = 0 : avsRefusedOp = 0 : avsRefusedRc = 0 : avsRefusedFrame = 0 : EndIf
+  CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+  If op = #NEON_SERVICE_GLASS_INFO : ProcedureReturn avsGlassInfo(context, request, bytes) : EndIf
+  ; The time glass takes: its requests, everything that is drawn for it, and at the end of the frame its passes.
+  Define t0.i, waited.i, passes.i
+  If (op >= #NEON_SERVICE_GLASS_BEGIN And op <= #NEON_SERVICE_GLASS_DRAW) Or NeonVkGlassCapturing() <> 0 : t0 = Ticks() : waited = avsWaitTicks : EndIf
+  If op = #NEON_SERVICE_END : passes = avkEarlierUs : EndIf
+  CompilerEndIf
   rc = avsDispatch(op, context, request, bytes)
+  CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+  If t0 <> 0 : avsGlassTicks = avsGlassTicks + Ticks() - t0 - (avsWaitTicks - waited) : EndIf
+  If op = #NEON_SERVICE_END
+    avsGlassTicks = avsGlassTicks + (avkEarlierUs - passes) * (TickHz() / 1000000)
+    If NeonVkTargetsBound() = 0
+      avsGlassLast = avsGlassTicks : avsGlassAll = avsGlassAll + avsGlassTicks : avsGlassTicks = 0
+      NeonVkGlassFrameDone()
+    EndIf
+  EndIf
+  CompilerEndIf
   If rc < 0 And op <> #NEON_SERVICE_QUERY And op <> #NEON_SERVICE_ERROR : avsNoteRefused(op, rc) : EndIf
   ProcedureReturn rc
 EndProcedure

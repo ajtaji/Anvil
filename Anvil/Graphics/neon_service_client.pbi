@@ -151,7 +151,7 @@ EndProcedure
 Procedure.i NeonServiceBegin(r.f,g.f,b.f,a.f)
   Protected request.NeonServiceColour,rc.i
   If nscCallBusy<>0 : ProcedureReturn nscFail(#NEON_SERVICE_ERR_BUSY) : EndIf
-  If nscReady=0 Or nscFrame<>0 : ProcedureReturn nscFail(#NEON_SERVICE_ERR_STATE) : EndIf
+  If nscReady=0 Or (nscFrame<>0 And nscFrame<>3) : ProcedureReturn nscFail(#NEON_SERVICE_ERR_STATE) : EndIf      ; 3: its glass has been made (neon_service_glass.pbi)
   request\r=r : request\g=g : request\b=b : request\a=a
   rc=nscInvoke(#NEON_SERVICE_BEGIN,@request,SizeOf(NeonServiceColour))
   If rc=0 : nscFrame=1 : EndIf

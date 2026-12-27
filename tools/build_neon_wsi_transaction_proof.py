@@ -13,7 +13,7 @@ def main():
     root=Path(__file__).resolve().parents[1];out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     layout=state_proof_layout(a.target);assert 64+16*len(expected_records())<=4096
     chrome=(root/'Anvil/Graphics/Vulkan/neon_vk_chrome.pbi').read_text(encoding='utf8')
-    production='\n\n'.join(procedure_body(chrome,name) for name in ['nvcFail','nvcBeginPass','NeonVkChromeBegin'])
+    production='\n\n'.join(procedure_body(chrome,name) for name in ['nvcFail','nvcOpen','nvcPassState','nvcBeginPass','NeonVkChromeBegin'])
     # The framebuffer has its own proof; here every one is good, so that admission alone decides.
     production=production.replace('AnvilVkFramebufferTargetCheck(','nwtTargetCheck(')
     calls=set(re.findall(r'\b(\w+)\s*\(',production))

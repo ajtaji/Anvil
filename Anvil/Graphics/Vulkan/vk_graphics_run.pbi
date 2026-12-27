@@ -392,9 +392,10 @@ Procedure.i avkPassBareSamples(*sub.AvkPassSub, o.i)
   Wend
   ProcedureReturn 0
 EndProcedure
+Global avkEarlierPasses.i, avkEarlierUs.i   ; render passes that another of the same recording followed, and the microseconds until each was done
 ; One layer of a subpass as a job. *more says whether another follows.
 Procedure.i avkFlightPass(d.i, op.i, *more)
-  Define p.i = avkPassOf(avkDraw[op]\pass), f.i = avkFrameOf(avkDraw[op]\framebuffer), o.i = avkOpNext[op], k.i, rc.i, last.i, draws.i, clears.i, first.i, job.AnvilVkBackendPass, *sub.AvkPassSub, values.i, at.i, own.AvkPassSub, idle.i, place.i, coming.i, which.i, parts.i, open.i, whole.i = avkFlightQuery, counting.i
+  Define p.i = avkPassOf(avkDraw[op]\pass), f.i = avkFrameOf(avkDraw[op]\framebuffer), o.i = avkOpNext[op], k.i, rc.i, last.i, draws.i, clears.i, first.i, job.AnvilVkBackendPass, *sub.AvkPassSub, values.i, at.i, own.AvkPassSub, idle.i, place.i, coming.i, which.i, parts.i, open.i, whole.i = avkFlightQuery, counting.i, earlier.i
   While k < avkPassSubNow
     Select avkOpKind[o]
       Case #ANVIL_VK_OP_NEXT : k = k + 1 : parts = avkDraw[o]\own : which = which + 1 - parts
@@ -414,6 +415,13 @@ Procedure.i avkFlightPass(d.i, op.i, *more)
   If avkOpKind[o] = #ANVIL_VK_OP_NEXT : If avkDraw[o]\own : parts = parts | 2 : EndIf : EndIf
   avkPassParts = parts : k = job\uncounted : clears = avkPassTargets(op, p, f, which, @job) : job\uncounted = Bool(k Or open Or whole)
   k = avkPassBareSamples(*sub, first) : If k : job\samples = k : EndIf
+  ; Another render pass comes later in this recording: this one is waited for here, also where a pass is otherwise left
+  ; to the chip (avkV3dAsync). So when vkQueueSubmit returns only the last one is on its way, and the lists of all of
+  ; them have been written from the recording, not at some later look at a fence.
+  If avkOpKind[o] = #ANVIL_VK_OP_PASS_END
+    k = avkOpNext[o] : While k And avkOpKind[k] <> #ANVIL_VK_OP_PASS : k = avkOpNext[k] : Wend
+    If k : job\wait = 1 : avkEarlierPasses = avkEarlierPasses + 1 : earlier = avkBackendTicksUs() + 1 : EndIf
+  EndIf
   k = avkPassLayerNow + 1 : If own\views : If own\views >> k = 0 : k = 0 : EndIf : ElseIf k >= avkFrames[f]\layers : k = 0 : EndIf : coming = k
   k = Bool(coming Or avkOpKind[o] = #ANVIL_VK_OP_NEXT) : PokeI(*more, k)
   If draws = 0 And job\needed = 0 : avkPassGoOn(coming, k) : ProcedureReturn #ANVIL_VK_JOB_DONE : EndIf
@@ -448,6 +456,7 @@ Procedure.i avkFlightPass(d.i, op.i, *more)
   If rc = #VK_SUCCESS
     avkRunSpan(avkPassZero, avkPassTop - avkPassZero)
     rc = avkBackendPassClose(@avkRunRange[0], avkRunRanges, avkPassStored)
+    If earlier : avkEarlierUs = avkEarlierUs + avkBackendTicksUs() + 1 - earlier : EndIf
     If rc = #ANVIL_VK_JOB_DONE And (parts & 2) = 0 : If avkPassLater(d, op, p, *sub, 0) = 0 : rc = -1 : EndIf : EndIf
     If rc = #ANVIL_VK_JOB_DONE Or rc = #ANVIL_VK_JOB_PENDING : avkPassGoOn(coming, PeekI(*more)) : ProcedureReturn rc : EndIf
     avkPassSubNow = 0 : avkPassLayerNow = 0

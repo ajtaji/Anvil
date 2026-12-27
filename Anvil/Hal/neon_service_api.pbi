@@ -346,6 +346,72 @@ EndStructure
 ; whole refreshes of the panel, whatever the program's own clock says of the moment it was let go. 0: not known (another
 ; core does not draw, the panel's refresh is not known, or there have been no two frames yet), so go by a clock. No record.
 #NEON_SERVICE_FRAME_STEP = 57
+; GLASS THAT BLURS WHAT IS BEHIND IT (minor 19), before the frame it is seen in:
+;   #NEON_SERVICE_GLASS_BEGIN  outside a frame. What is drawn from here on goes into a picture of width by height units
+;                              of the canvas, filled with r, g, b, whose texels are `scale` units wide: 1, 2 or 4, and
+;                              both sizes are multiples of it. Draw what lies behind the glass, from the picture's corner
+;   #NEON_SERVICE_GLASS_END    that is all of it. The next frame has not begun yet
+;   #NEON_SERVICE_GLASS_BLUR   the part x, y, w, h of it, blurred, becomes glass number `slot`, 0 to 11. sigma is the
+;                              standard deviation of the blur's bell curve in units, `work` how many units a texel of the
+;                              blur is wide: 1, 2 or 4, not less than scale, and x, y, w and h are multiples of it. One
+;                              picture may give several pieces of glass, and there may be several pictures
+;   #NEON_SERVICE_BEGIN        begins the frame that all of this belongs to: the graphics chip does it in one go. So
+;                              between the first GLASS_BEGIN and BEGIN only these three, #NEON_SERVICE_ABORT, CLOSE and
+;                              the measuring of text are answered. With a target bound it is that target's frame
+;   #NEON_SERVICE_GLASS_DRAW   in a frame, or in a later picture: the glass itself, a record of a shape. Its first color
+;                              is the tint, whose alpha says how much of it lies over the blur; its radii, its size and
+;                              its clip are the shape's; its kind is not looked at. x, y, w and h say where on this canvas
+;                              the part lies that was given to GLASS_BLUR
+; A glass keeps its blur until it is made anew or the service is closed.
+#NEON_SERVICE_GLASS = 1048576
+#NEON_SERVICE_GLASS_MINOR = 19
+#NEON_SERVICE_MAX_GLASS = 12
+#NEON_SERVICE_GLASS_BEGIN = 58
+#NEON_SERVICE_GLASS_END = 59
+#NEON_SERVICE_GLASS_BLUR = 60
+#NEON_SERVICE_GLASS_DRAW = 61
+Structure NeonServiceGlassBeginRequest Align #PB_Structure_AlignC
+  width.i : height.i : scale.i
+  r.f : g.f : b.f : reserved.l
+EndStructure
+Structure NeonServiceGlassBlurRequest Align #PB_Structure_AlignC
+  slot.i : x.i : y.i : w.i : h.i : work.i
+  sigma.f : reserved.l
+EndStructure
+Structure NeonServiceGlassDrawRequest Align #PB_Structure_AlignC
+  slot.i
+  x.f : y.f : w.f : h.f
+  canvasW.f : canvasH.f
+  shape.f[32]
+EndStructure
+; PICTURES THAT ARE KEPT (minor 19), sixteen at a time and up to 1024 a side: handed over once, outside a frame, and drawn
+; as often as wanted, in a circle. The answer of #NEON_SERVICE_PICTURE_LOAD is the picture's number, 1 or more. The
+; pixels are four bytes each, red, green, blue and alpha, or blue first where bgra is 1; the first row is the top one.
+; They are the program's again when the request is answered. A picture is drawn smooth at any size. The record of
+; PICTURE_DRAW is a disc's: its first color is what the picture is multiplied by.
+#NEON_SERVICE_PICTURES = 2097152
+#NEON_SERVICE_MAX_PICTURES = 16
+#NEON_SERVICE_MAX_PICTURE_DIM = 1024
+#NEON_SERVICE_PICTURE_LOAD = 62
+#NEON_SERVICE_PICTURE_FREE = 63
+#NEON_SERVICE_PICTURE_DRAW = 64
+Structure NeonServicePictureLoadRequest Align #PB_Structure_AlignC
+  pixels.i : sourceBytes.i : width.i : height.i : bgra.i
+EndStructure
+Structure NeonServicePictureDrawRequest Align #PB_Structure_AlignC
+  handle.i
+  canvasW.f : canvasH.f
+  shape.f[32]
+EndStructure
+; What the glass came to: of the last whole frame of the window, then since the program opened the service. May be asked
+; at any time. Panels drawn, pictures of what is behind them, passes of the graphics chip for both, and the microseconds
+; the core that draws spent on it, the wait for those passes included.
+#NEON_SERVICE_GLASS_INFO = 65
+Structure NeonServiceGlassInfo Align #PB_Structure_AlignC
+  panels.i : captures.i : passes.i : micros.i
+  panelsAll.i : capturesAll.i : passesAll.i : microsAll.i
+  pictures.i                           ; pictures kept now
+EndStructure
 #NEON_SERVICE_SHAPE_BYTES = 128
 #NEON_SERVICE_MAX_SHAPES = 4096
 Structure NeonServiceShapesRequest Align #PB_Structure_AlignC

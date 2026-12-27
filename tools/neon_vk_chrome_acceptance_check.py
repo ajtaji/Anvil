@@ -372,7 +372,7 @@ def source_gate(text: str) -> int:
         raise AssertionError("bitmap text ignores the configured NeonFontSetup bold face")
     checks += 1
     # Begin and End are their public names; the work is in what they share with a section and a finished frame.
-    bodies["NeonVkChromeBegin"] += "\n" + procedure_body(text, "nvcBeginPass")
+    bodies["NeonVkChromeBegin"] += "\n" + procedure_body(text, "nvcBeginPass") + "\n" + procedure_body(text, "nvcOpen")
     bodies["NeonVkChromeEnd"] += "\n" + procedure_body(text, "nvcEndSection") + "\n" + procedure_body(text, "nvcFramePublish")
     batch_begin = bodies["NeonVkChromeBoxBatchBegin"]
     batch_end = bodies["NeonVkChromeBoxBatchEnd"]

@@ -65,6 +65,8 @@ Global nvsFull.i                                               ; the buffer of t
 ; The shape that is being cut: where its own coordinates lie on the canvas, the cuts across and down, pixels a canvas unit.
 Global nvsX.f, nvsY.f, nvsKX.f, nvsKY.f, nvsL.f, nvsT.f, nvsPxX.f, nvsPxY.f
 Global Dim nvsU.f[6], Dim nvsV.f[8]
+Global nvsWideX.f = 1.0, nvsWideY.f = 1.0                      ; how many times the target is as wide and as high as what is drawn into it (neon_vk_glass.pbi)
+Global Dim nvsPlace.f[8]                                       ; the canvas to the clip's -1 to 1, the panel's rotation in it: the vertex shader's push constants
 Global Dim nvsCover.f[12], nvsCovers.i                         ; what the next shape hides for certain: rectangles on the canvas
 
 Procedure NeonVkShapesSwap()
@@ -160,15 +162,15 @@ Procedure.i nvsWhat(*at)
   ProcedureReturn what
 EndProcedure
 
-Procedure.i nvsMakePipeline(what.i)
+; A pipeline whose instances are shapes, with the fragment shader at *code.
+Procedure.i nvsPipelineOf(*code, bytes.i, layout.i, blend.i, *out)
   Define smci.VkShaderModuleCreateInfo, Dim stages.VkPipelineShaderStageCreateInfo[2], bind.VkVertexInputBindingDescription, Dim attrs.VkVertexInputAttributeDescription[8]
   Define vi.VkPipelineVertexInputStateCreateInfo, ia.VkPipelineInputAssemblyStateCreateInfo, vpstate.VkPipelineViewportStateCreateInfo, rs.VkPipelineRasterizationStateCreateInfo
   Define ms.VkPipelineMultisampleStateCreateInfo, cba.VkPipelineColorBlendAttachmentState, cb.VkPipelineColorBlendStateCreateInfo, dyn.VkPipelineDynamicStateCreateInfo, Dim dynStates.l[2]
   Define gp.VkGraphicsPipelineCreateInfo, vs.i, fs.i, rc.i, k.i
   smci\sType = #VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
   smci\pCode = ?nvsVertex : smci\codeSize = #NVS_VERTEX_BYTES : rc = vkCreateShaderModule(nvcDevice, @smci, 0, @vs)
-  k = what : If what = #NVS_OPAQUE : k = #NVS_BOX : EndIf
-  If rc = #VK_SUCCESS : smci\pCode = ?nvsFragments + PeekL(?nvsTable + k * 8) : smci\codeSize = PeekL(?nvsTable + k * 8 + 4) : rc = vkCreateShaderModule(nvcDevice, @smci, 0, @fs) : EndIf
+  If rc = #VK_SUCCESS : smci\pCode = *code : smci\codeSize = bytes : rc = vkCreateShaderModule(nvcDevice, @smci, 0, @fs) : EndIf
   If rc = #VK_SUCCESS
     For k = 0 To 1 : stages[k]\sType = #VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO : stages[k]\pName = "main" : Next
     stages[0]\stage = #VK_SHADER_STAGE_VERTEX_BIT : stages[0]\module = vs : stages[1]\stage = #VK_SHADER_STAGE_FRAGMENT_BIT : stages[1]\module = fs
@@ -181,18 +183,23 @@ Procedure.i nvsMakePipeline(what.i)
     dyn\sType = #VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO : dyn\dynamicStateCount = 2 : dyn\pDynamicStates = @dynStates[0]
     rs\sType = #VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO : rs\polygonMode = #VK_POLYGON_MODE_FILL : rs\cullMode = #VK_CULL_MODE_NONE : rs\frontFace = #VK_FRONT_FACE_COUNTER_CLOCKWISE : rs\lineWidth = 1.0
     ms\sType = #VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO : ms\rasterizationSamples = #VK_SAMPLE_COUNT_1_BIT
-    cba\blendEnable = #VK_TRUE : If what = #NVS_OPAQUE : cba\blendEnable = #VK_FALSE : EndIf
+    cba\blendEnable = #VK_TRUE : If blend = 0 : cba\blendEnable = #VK_FALSE : EndIf
     cba\srcColorBlendFactor = #VK_BLEND_FACTOR_SRC_ALPHA : cba\dstColorBlendFactor = #VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : cba\colorBlendOp = #VK_BLEND_OP_ADD
     cba\srcAlphaBlendFactor = #VK_BLEND_FACTOR_ONE : cba\dstAlphaBlendFactor = #VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : cba\alphaBlendOp = #VK_BLEND_OP_ADD
     cba\colorWriteMask = #VK_COLOR_COMPONENT_R_BIT | #VK_COLOR_COMPONENT_G_BIT | #VK_COLOR_COMPONENT_B_BIT | #VK_COLOR_COMPONENT_A_BIT
     cb\sType = #VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO : cb\attachmentCount = 1 : cb\pAttachments = @cba
     gp\sType = #VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO : gp\stageCount = 2 : gp\pStages = @stages[0] : gp\pVertexInputState = @vi : gp\pInputAssemblyState = @ia : gp\pViewportState = @vpstate
-    gp\pRasterizationState = @rs : gp\pMultisampleState = @ms : gp\pColorBlendState = @cb : gp\pDynamicState = @dyn : gp\layout = nvsLayout : gp\renderPass = nvcRenderPass : gp\basePipelineIndex = -1
-    rc = vkCreateGraphicsPipelines(nvcDevice, 0, 1, @gp, 0, @nvsPipelines[what])
+    gp\pRasterizationState = @rs : gp\pMultisampleState = @ms : gp\pColorBlendState = @cb : gp\pDynamicState = @dyn : gp\layout = layout : gp\renderPass = nvcRenderPass : gp\basePipelineIndex = -1
+    rc = vkCreateGraphicsPipelines(nvcDevice, 0, 1, @gp, 0, *out)
   EndIf
   If vs : vkDestroyShaderModule(nvcDevice, vs, 0) : EndIf
   If fs : vkDestroyShaderModule(nvcDevice, fs, 0) : EndIf
   ProcedureReturn rc
+EndProcedure
+Procedure.i nvsMakePipeline(what.i)
+  Define k.i = what
+  If what = #NVS_OPAQUE : k = #NVS_BOX : EndIf
+  ProcedureReturn nvsPipelineOf(?nvsFragments + PeekL(?nvsTable + k * 8), PeekL(?nvsTable + k * 8 + 4), nvsLayout, Bool(what <> #NVS_OPAQUE), @nvsPipelines[what])
 EndProcedure
 
 Procedure.i nvsBufferMake()
@@ -296,12 +303,9 @@ Procedure nvsOnCanvas(u0.f, v0.f, u1.f, v1.f, *out)
   nvsPut(*out, nvsLess(xa, xb)) : nvsPut(*out + 4, nvsLess(ya, yb)) : nvsPut(*out + 8, nvsMore(xa, xb)) : nvsPut(*out + 12, nvsMore(ya, yb))
 EndProcedure
 
-; A piece of the shape at *rec, from u0, v0 to u1, v1 of its own coordinates, for the program `what`.
-; The caller has seen to the room.
-Procedure nvsPieceOut(*rec.nvsShape, what.i, u0.f, v0.f, u1.f, v1.f)
-  Define *into.nvsShape, k.i, xa.f, xb.f, ya.f, yb.f, w.f, h.f
-  If u1 <= u0 Or v1 <= v0 Or nvsOut >= #NVS_STAGE : ProcedureReturn : EndIf
-  *into = @nvsStage[nvsOut * #NEON_SERVICE_SHAPE_BYTES]
+; A piece of the shape at *rec, from u0, v0 to u1, v1 of its own coordinates, written to *into.
+Procedure nvsPieceAt(*rec.nvsShape, *into.nvsShape, u0.f, v0.f, u1.f, v1.f)
+  Define k.i, xa.f, xb.f, ya.f, yb.f, w.f, h.f
   For k = 0 To 15 : PokeQ(*into + k * 8, PeekQ(*rec + k * 8)) : Next
   xa = nvsX + (u0 - nvsL) * nvsKX : xb = nvsX + (u1 - nvsL) * nvsKX
   ya = nvsY + (v0 - nvsT) * nvsKY : yb = nvsY + (v1 - nvsT) * nvsKY
@@ -315,8 +319,15 @@ Procedure nvsPieceOut(*rec.nvsShape, what.i, u0.f, v0.f, u1.f, v1.f)
   Else
     h = ya - yb : *into\y = yb : *into\h = h : *into\t = v1 : *into\b = v0
   EndIf
+EndProcedure
+; The same onto the stage, for the program `what`. The caller has seen to the room.
+Procedure nvsPieceOut(*rec.nvsShape, what.i, u0.f, v0.f, u1.f, v1.f)
+  Define *into.nvsShape
+  If u1 <= u0 Or v1 <= v0 Or nvsOut >= #NVS_STAGE : ProcedureReturn : EndIf
+  *into = @nvsStage[nvsOut * #NEON_SERVICE_SHAPE_BYTES]
+  nvsPieceAt(*rec, *into, u0, v0, u1, v1)
   nvsPiece[nvsOut] = what : nvsOut = nvsOut + 1
-  nvsNowCount[what] = nvsNowCount[what] + 1 : nvsNowArea[what] = nvsNowArea[what] + Int(w * h * nvsPxX * nvsPxY)
+  nvsNowCount[what] = nvsNowCount[what] + 1 : nvsNowArea[what] = nvsNowArea[what] + Int(*into\w * *into\h * nvsPxX * nvsPxY)
 EndProcedure
 
 ; The shape at *rec as it came, in one piece.
@@ -429,20 +440,52 @@ Procedure.i nvsFlush()
   ProcedureReturn 0
 EndProcedure
 
+; The first of a frame's shapes finds the buffer empty.
+Procedure nvsFrameNew()
+  Define k.i
+  If nvsFrame = nvcFrameNumber : ProcedureReturn : EndIf
+  nvsFrame = nvcFrameNumber : nvsUsed = 0
+  For k = 0 To #NVS_PROGRAMS - 1
+    nvsSeenCount[k] = nvsNowCount[k] : nvsSeenArea[k] = nvsNowArea[k] : nvsNowCount[k] = 0 : nvsNowArea[k] = 0
+  Next
+  nvsSeenDraws = nvsNowDraws : nvsNowDraws = 0 : nvsSeenShapes = nvsNowShapes : nvsNowShapes = 0
+  nvsSeenHidden = nvsNowHidden : nvsNowHidden = 0
+EndProcedure
+
+; What draws of shapes on a canvas canvasW by canvasH need, with the pipelines of `layout`; nvsStateBack behind them.
+Procedure.i nvsStateFor(canvasW.f, canvasH.f, layout.i)
+  Define rc.i, k.i, buffer.i, offset.q, sx.f, sy.f
+  sx = 2.0 / (canvasW * nvsWideX) : sy = 2.0 / (canvasH * nvsWideY)      ; to -1 .. 1, then turned as the panel is
+  nvsPxX = sx * nvcWidth * 0.5 : nvsPxY = sy * nvcHeight * 0.5
+  nvsCellsX = (nvcWidth + #NVS_CELL - 1) / #NVS_CELL : nvsCellsY = (nvcHeight + #NVS_CELL - 1) / #NVS_CELL
+  ; the chrome's state for the clip; its color and picture are not ours
+  rc = nvcDrawState(0, 0, nvcPipelineLayout) : If rc <> 0 : ProcedureReturn rc : EndIf
+  For k = 0 To 7 : nvsPlace[k] = 0.0 : Next
+  Select nvcRotation
+    Case 90  : nvsPlace[1] = 0.0 - sy : nvsPlace[2] = 1.0 : nvsPlace[4] = sx : nvsPlace[6] = -1.0
+    Case 180 : nvsPlace[0] = 0.0 - sx : nvsPlace[2] = 1.0 : nvsPlace[5] = 0.0 - sy : nvsPlace[6] = 1.0
+    Case 270 : nvsPlace[1] = sy : nvsPlace[2] = -1.0 : nvsPlace[4] = 0.0 - sx : nvsPlace[6] = 1.0
+    Default  : nvsPlace[0] = sx : nvsPlace[2] = -1.0 : nvsPlace[5] = sy : nvsPlace[6] = -1.0
+  EndSelect
+  buffer = nvsBuffer : offset = 0
+  vkCmdBindVertexBuffers(nvcCommand, 0, 1, @buffer, @offset)
+  vkCmdPushConstants(nvcCommand, layout, #VK_SHADER_STAGE_VERTEX_BIT, 0, 32, @nvsPlace[0])
+  ProcedureReturn 0
+EndProcedure
+Procedure nvsStateBack()
+  Define buffer.i = nvcVertexBuffer, offset.q
+  vkCmdBindVertexBuffers(nvcCommand, 0, 1, @buffer, @offset)
+  vkCmdBindPipeline(nvcCommand, #VK_PIPELINE_BIND_POINT_GRAPHICS, nvcPipeline)
+  nvcStateTintValid = 0 : nvcStateSetValid = 0                 ; the other layout ends both
+EndProcedure
+
 ; count shapes at *data, on a canvas canvasW by canvasH that fills the frame.
 Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
-  Define rc.i, buffer.i, offset.q, k.i, first.i, what.i, base.i, flat.i, cut.i, *rec.nvsShape, two.q, bad.i, none.i, sx.f, sy.f, blur.f, Dim place.f[8]
+  Define rc.i, k.i, first.i, what.i, base.i, flat.i, cut.i, *rec.nvsShape, two.q, bad.i, none.i, blur.f
   If nvcInFrame = 0 Or canvasW <= 0.0 Or canvasH <= 0.0 : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
   If count <= 0 : ProcedureReturn 0 : EndIf
   rc = nvsReady() : If rc <> 0 : ProcedureReturn rc : EndIf
-  If nvsFrame <> nvcFrameNumber
-    nvsFrame = nvcFrameNumber : nvsUsed = 0
-    For k = 0 To #NVS_PROGRAMS - 1
-      nvsSeenCount[k] = nvsNowCount[k] : nvsSeenArea[k] = nvsNowArea[k] : nvsNowCount[k] = 0 : nvsNowArea[k] = 0
-    Next
-    nvsSeenDraws = nvsNowDraws : nvsNowDraws = 0 : nvsSeenShapes = nvsNowShapes : nvsNowShapes = 0
-    nvsSeenHidden = nvsNowHidden : nvsNowHidden = 0
-  EndIf
+  nvsFrameNew()
   If nvsUsed + count > #NVS_MAX : ProcedureReturn #NEON_VK_CHROME_ERR_CAPACITY : EndIf
   If nvcWidth < 1 Or nvcHeight < 1 Or nvcWidth > #NVS_GRID * #NVS_CELL Or nvcHeight > #NVS_GRID * #NVS_CELL : ProcedureReturn #NEON_VK_CHROME_ERR_STATE : EndIf
   For k = 0 To count * #NEON_SERVICE_SHAPE_BYTES / 8 - 1        ; two numbers at a time; one that is none is refused, not drawn
@@ -456,20 +499,7 @@ Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
     nvsNoneRuns = nvsNoneRuns + 1 : nvsNoneShape = none / 32 : nvsNoneNumber = none % 32 : nvsNoneOf = count
     ProcedureReturn #NEON_VK_CHROME_ERR_ARGS
   EndIf
-  sx = 2.0 / canvasW : sy = 2.0 / canvasH                       ; to -1 .. 1, then turned as the panel is
-  nvsPxX = sx * nvcWidth * 0.5 : nvsPxY = sy * nvcHeight * 0.5
-  nvsCellsX = (nvcWidth + #NVS_CELL - 1) / #NVS_CELL : nvsCellsY = (nvcHeight + #NVS_CELL - 1) / #NVS_CELL
-  ; the chrome's state for the clip; its color and picture are not ours
-  rc = nvcDrawState(0, 0, nvcPipelineLayout) : If rc <> 0 : ProcedureReturn rc : EndIf
-  Select nvcRotation
-    Case 90  : place[1] = 0.0 - sy : place[2] = 1.0 : place[4] = sx : place[6] = -1.0
-    Case 180 : place[0] = 0.0 - sx : place[2] = 1.0 : place[5] = 0.0 - sy : place[6] = 1.0
-    Case 270 : place[1] = sy : place[2] = -1.0 : place[4] = 0.0 - sx : place[6] = 1.0
-    Default  : place[0] = sx : place[2] = -1.0 : place[5] = sy : place[6] = -1.0
-  EndSelect
-  buffer = nvsBuffer : offset = 0
-  vkCmdBindVertexBuffers(nvcCommand, 0, 1, @buffer, @offset)
-  vkCmdPushConstants(nvcCommand, nvsLayout, #VK_SHADER_STAGE_VERTEX_BIT, 0, 32, @place[0])
+  rc = nvsStateFor(canvasW, canvasH, nvsLayout) : If rc <> 0 : ProcedureReturn rc : EndIf
   ; every shape is staged, the big ones in pieces, in the order of the list; a full stage is drawn and begun again
   nvsOut = 0 : nvsFull = 0 : nvsNowShapes = nvsNowShapes + count
   For k = 0 To count - 1
@@ -517,9 +547,6 @@ Procedure.i NeonVkShapesDraw(*data, count.i, canvasW.f, canvasH.f)
     EndIf
   Next
   rc = nvsFlush() : If rc <> 0 : ProcedureReturn rc : EndIf
-  buffer = nvcVertexBuffer
-  vkCmdBindVertexBuffers(nvcCommand, 0, 1, @buffer, @offset)
-  vkCmdBindPipeline(nvcCommand, #VK_PIPELINE_BIND_POINT_GRAPHICS, nvcPipeline)
-  nvcStateTintValid = 0 : nvcStateSetValid = 0                 ; the other layout ends both
+  nvsStateBack()
   ProcedureReturn 0
 EndProcedure

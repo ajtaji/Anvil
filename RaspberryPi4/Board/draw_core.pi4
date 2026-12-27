@@ -417,6 +417,12 @@ Procedure drawFind(op.i, request.i, bytes.i)
           drawFindBlock(request, 8, PeekI(request + 24) * PeekI(request + 32) * 4, 0, 1)
         EndIf
       EndIf
+    Case #NEON_SERVICE_PICTURE_LOAD
+      If bytes = SizeOf(NeonServicePictureLoadRequest)
+        If PeekI(request + 16) > 0 And PeekI(request + 16) <= #NEON_SERVICE_MAX_PICTURE_DIM And PeekI(request + 24) > 0 And PeekI(request + 24) <= #NEON_SERVICE_MAX_PICTURE_DIM
+          drawFindBlock(request, 0, PeekI(request + 16) * PeekI(request + 24) * 4, 0, 1)
+        EndIf
+      EndIf
     Case #NEON_SERVICE_FONT_CARET_POINT, #NEON_SERVICE_FONT_CARET_HIT, #NEON_SERVICE_FONT_TEXT_X, #NEON_SERVICE_FONT_TEXT_COLUMN
       If bytes = SizeOf(NeonServiceFontCaretRequest)
         n = PeekI(request + 16)
@@ -581,6 +587,7 @@ Procedure.i drawMaySend(op.i)
     Case #NEON_SERVICE_BOX_MAPPED, #NEON_SERVICE_POLYGON_MAPPED, #NEON_SERVICE_TEXT_MAPPED, #NEON_SERVICE_STATIC_LINES, #NEON_SERVICE_SHAPES_DRAW : ProcedureReturn 1
     Case #NEON_SERVICE_TARGET_BIND, #NEON_SERVICE_TARGET_UNBIND, #NEON_SERVICE_TARGET_BEGIN_LOAD, #NEON_SERVICE_TARGET_DRAW, #NEON_SERVICE_TARGET_DRAW_FLIPPED : ProcedureReturn 1
     Case #NEON_SERVICE_TARGET_RETRO_PREPARE, #NEON_SERVICE_TARGET_RETRO_DRAW : ProcedureReturn 1
+    Case #NEON_SERVICE_GLASS_BEGIN, #NEON_SERVICE_GLASS_END, #NEON_SERVICE_GLASS_BLUR, #NEON_SERVICE_GLASS_DRAW, #NEON_SERVICE_PICTURE_DRAW : ProcedureReturn 1
   EndSelect
   ProcedureReturn 0
 EndProcedure
@@ -749,6 +756,7 @@ EndProcedure
 Procedure.i DrawDispatch(op.i, context.i, request.i, bytes.i)
   Define rc.i, font.i
   If op = #NEON_SERVICE_DRAWING_INFO : ProcedureReturn drawInfo(context, request, bytes) : EndIf
+  If op = #NEON_SERVICE_GLASS_INFO : ProcedureReturn avsGlassInfo(context, request, bytes) : EndIf      ; counters the drawing core writes, each a whole word
   If op = #NEON_SERVICE_FRAME_STEP
     If context = 0 Or context <> avsContext : ProcedureReturn #NEON_SERVICE_ERR_STATE : EndIf
     If request <> 0 Or bytes <> 0 : ProcedureReturn #NEON_SERVICE_ERR_ARGS : EndIf

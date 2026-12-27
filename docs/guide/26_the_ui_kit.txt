@@ -195,6 +195,111 @@ the mirrors over took.
 It needs monitor build 605. On an older monitor nothing is mirrored and
 `NeonApp_ErrorText()` says that this Anvil's graphics service has no mirror.
 
+@SECTION Frosted glass
+
+`NeonF_GlassCard(x, y, w, h, radius, blur, tint)` is a card of glass. What you
+have drawn before it in the frame shows through, blurred; what you draw after
+it lies on it. `blur` is how strong the blur is, 0.25 to 4, and 1 when you
+leave it out. `tint` is how much of the theme's surface colour lies over it,
+0 to 0.95.
+
+Whether glass blurs, and how, is one variable. Set it whenever you like; it
+counts for the glass you draw after it.
+
+@FRAG
+NeonApp_GlassQuality = #NEONAPP_GLASS_TINT
+    no blur: the tint alone, as if through clear coloured glass
+NeonApp_GlassQuality = #NEONAPP_GLASS_FAST
+    the blur, from what is behind drawn at half its size. This is what you
+    get when you set nothing.
+NeonApp_GlassQuality = #NEONAPP_GLASS_FULL
+    the blur, from what is behind drawn at its full size and then made
+    smaller. Thin lines and small letters behind the glass keep their
+    weight. Behind plain areas and large shapes you see no difference.
+@ENDFRAG
+
+On the PC the engine copies the screen behind the glass and looks at 13
+places of the copy for every pixel. Here the kit draws what touches the glass
+once more, into a small picture, and the graphics chip blurs that with a
+bell curve as wide as the PC's 13 places are spread: 3.62 pixels of standard
+deviation for a strength of 1. So a glass has the same softness as on the PC.
+It is smoother, since 13 places show a sharp edge behind the glass as a small
+staircase. Near its own edge the glass shows the pixels at the edge again and
+not what lies outside, on both.
+
+What it costs. Nothing waits between two frames for it: the blur is done by
+the graphics chip in front of the frame, as a part of it, so the next frame is
+still built while the chip draws this one. Measured on the Raspberry Pi 4
+with the gallery's glass (286 x 148): 1.5 milliseconds of the core that draws,
+in every frame, most of it waiting for the chip, and the page keeps its sixty
+frames a second. With `#NEONAPP_GLASS_FULL` it is 2.8, and still sixty. `vkstat` and
+`NeonApp_GlassInfo` say what it is. The time grows with the size of the glass
+and with how much is drawn behind it.
+
+- Glass over glass works. The upper one blurs the lower one too.
+- Several cards that lie beside each other share the picture of what is
+  behind them, when nothing that was drawn between them belongs to one and
+  not to the other. You need not do anything for it. Draw them one after
+  another, close together and with the same strength.
+- Twelve in a frame blur. A thirteenth shows its tint.
+- Glass in a mirror is mirrored with the rest.
+
+`NeonApp_Glasses` and `NeonApp_GlassCaptures` say how many blurred in the
+last frame and how many pictures of what is behind them it took.
+`NeonApp_GlassInfo(@info)` fills in a `NeonServiceGlassInfo` with what Anvil
+counted: panels, captures, passes of the chip and microseconds of the core that
+draws, for the last frame that is through and for all of them.
+
+An Anvil whose graphics cannot do it shows the tint, and so does an older
+one. It is no error, and your program has nothing to ask: `NeonApp_GlassInfo`
+answers `#False` there.
+
+`Anvil/Graphics/Engine/Tests/ui_glass_gate.pbi` draws known edges behind
+glass, and `tools/ui_glass_check.py` measures in its picture how wide each
+blur is, whether it is even, the tint, and that nothing beside the glass
+changed.
+
+@SECTION Avatars and their pictures
+
+`NeonF_Avatar(x, y, radius, "NA", picture)` draws a round picture, or the
+letters when `picture` is 0. On the PC the last number is an OpenGL texture.
+Here you hand the picture's pixels to Anvil once and get a number for them:
+
+@FRAG
+Global Dim face.a[64 * 64 * 4]         ; red, green, blue, alpha, the top row first
+Global faceId.l
+
+  ; once, after NeonApp_Open
+  faceId = NeonApp_Picture(@face[0], 64, 64)
+  ; in every frame
+  NeonF_Avatar(100.0, 100.0, 28.0, "NA", faceId, #NEONF_BADGE_SUCCESS)
+@ENDFRAG
+
+Where the pixels come from is yours to choose:
+
+- Work them out, as the gallery does with its avatar.
+- Compile them into your program, as data.
+- Read a file from the boot medium with the file service (chapter 5) and
+  unpack it: a PNG with `NeonPngDecode` (`Anvil/Graphics/neon_png_decode.pbi`),
+  a BMP with `NeonSpriteDecodeMemory` (`Anvil/Graphics/neon_sprite_decode.pbi`).
+
+A picture is at most 1024 pixels a side, and Anvil keeps sixteen of them. It
+also makes every smaller size of it down to a single pixel, so a large photo in
+a small circle is smooth and does not flicker when it moves. The circle's edge
+is as soft as every other edge of the kit. A picture that is not square is
+squeezed into the circle: cut it square first.
+
+`NeonApp_Picture(@pixels, w, h, #True)` takes blue, green, red, alpha.
+`NeonApp_PictureFree(id)` gives one back; closing the screen gives back all.
+Your own pixels are yours again as soon as `NeonApp_Picture` is back.
+
+`NeonApp_Picture` answers 0 when it could not keep the picture, and
+`NeonApp_ErrorText()` says why. It also answers 0, without an error, where
+Anvil keeps no pictures: on another board or an older monitor. Give the avatar
+its letters as well and hand the number on as it is; the engine then shows the
+letters by itself. A number that is none, or one you have given back, shows the
+empty disc.
+
 @SECTION The gallery
 
 `RaspberryPi4/Examples/UiGallery/ui_gallery.pi4` is the engine's own gallery:
@@ -205,9 +310,10 @@ find out how a widget is called. The three dots at the top right have Quit.
 
 - The font is the board's Lato, and the small built-in font where the kit asks
   for one with letters of equal width. There is no bold and no italic face yet.
-- Frosted glass shows its tint without the blur and an avatar shows its
-  letters instead of a picture: these read a picture back, which the service
-  does not do yet.
+- Frosted glass is blurred another way and is as soft as on the PC; on a board
+  other than the Raspberry Pi 4 it shows its tint alone (see "Frosted glass").
+- An avatar's picture is handed to Anvil and not to OpenGL (see "Avatars and
+  their pictures").
 - The mirror is made another way than on the PC and shows the same picture
   (see "The mirror").
 - Text is not cut at the round corners of a clip, only at its rectangle.
@@ -280,8 +386,8 @@ for the display, `NeonApp_ShapeMicros`, `NeonApp_TextMicros` and
 texts' are what handing them over took, and `NeonApp_EndMicros` is the wait for
 the display. `NeonApp_ShapeCount`, `NeonApp_Runs`, `NeonApp_TextCount`
 and `NeonApp_TextRuns` say how much there was to draw and in how many runs.
-`NeonApp_NetMicros` (the network's turn) and `NeonApp_MirrorMicros` are taken
-always.
+`NeonApp_NetMicros` (the network's turn), `NeonApp_MirrorMicros` and
+`NeonApp_GlassMicros` (what handing over the glass took) are taken always.
 At the prompt, `vkstat` says what Anvil did with the last program's frames.
 Chapter 23 has what was measured, under "A program's frames at sixty a
 second".

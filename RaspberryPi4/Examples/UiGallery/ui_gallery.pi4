@@ -91,6 +91,21 @@ Global RichDemo.s = "<h>Text of several styles</h>" + #LF$ +
 Global BinA.s = "Nothing yet", BinB.s = "Nothing yet", FilesGot.s = "Drop files from your desktop here"
 Global AutoCount.i = 3
 
+Global Dim AvatarPixels.a[64 * 64 * 4]
+Procedure GalleryAvatar()
+  Protected x.i, y.i, at.i, fx.f, fy.f, ring.f
+  For y = 0 To 63
+    For x = 0 To 63
+      fx = x / 63.0 : fy = y / 63.0
+      ring = 0.5 + 0.5 * Sin(Sqr((fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5)) * 18.0)
+      AvatarPixels[at] = Int((0.20 + 0.65 * fx) * 255.0) : AvatarPixels[at + 1] = Int((0.35 + 0.55 * fy) * 255.0)
+      AvatarPixels[at + 2] = Int((0.55 + 0.40 * ring) * 255.0) : AvatarPixels[at + 3] = 255
+      at + 4
+    Next
+  Next
+  AvatarTex = NeonApp_Picture(@AvatarPixels[0], 64, 64)
+EndProcedure
+
 Procedure ApplyTheme()
   If DarkMode = LastDark And SeedChoice = LastSeed And Not UseCustomSeed : ProcedureReturn : EndIf
   LastDark = DarkMode : LastSeed = SeedChoice
@@ -571,6 +586,7 @@ Procedure GalleryStart()
   Next
   For FillI = 0 To 4 : ChShare(FillI) = ValF(StringField("8|8|4|2.5|1.5", FillI + 1, "|")) : Next
   FaceNames = "Lato" : FaceTxt\s = "Lato" : FaceCaret = 4
+  GalleryAvatar()
 EndProcedure
 
 Procedure.i Main(services.i)

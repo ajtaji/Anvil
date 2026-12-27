@@ -38,6 +38,10 @@ Procedure avsRequestName(op.i)
   If op = #NEON_SERVICE_SCISSOR_SET Or op = #NEON_SERVICE_SCISSOR_CLEAR : Print(" (a clip)") : EndIf
   If op = #NEON_SERVICE_SPRITE_DRAW Or op = #NEON_SERVICE_SPRITE_UPLOAD : Print(" (a sprite)") : EndIf
   If op = #NEON_SERVICE_SHAPES_DRAW : Print(" (a run of shapes)") : EndIf
+  If op = #NEON_SERVICE_GLASS_BEGIN Or op = #NEON_SERVICE_GLASS_END : Print(" (what is behind a glass)") : EndIf
+  If op = #NEON_SERVICE_GLASS_BLUR : Print(" (a glass's blur)") : EndIf
+  If op = #NEON_SERVICE_GLASS_DRAW : Print(" (a glass)") : EndIf
+  If op = #NEON_SERVICE_PICTURE_LOAD Or op = #NEON_SERVICE_PICTURE_DRAW : Print(" (a picture)") : EndIf
   If op = #NEON_SERVICE_SHOW : Print(" (showing the last frame)") : EndIf
 EndProcedure
 
@@ -55,6 +59,12 @@ Procedure AnvilVkResidentEndReport(hz.i)
     Print(", result ") : PrintDec(avsEndWorstRc) : PrintNl()
     avsEndProfileLine(1,@avsEndWorst[0])
   EndIf
+  CompilerIf Defined(NEON_VK_GLASS, #PB_Constant)
+  Print("  glass, last frame: ") : PrintDec(nvgLast[0]) : Print(" panels, ") : PrintDec(nvgLast[1]) : Print(" captures of what is behind, ")
+  PrintDec(nvgLast[2]) : Print(" passes, ") : PrintDec(avsGlassLast / (hz / 1000000 + Bool(hz < 1000000))) : PrintN(" microseconds of the core that draws")
+  Print("  glass, all frames: ") : PrintDec(nvgAll[0]) : Print(" panels, ") : PrintDec(nvgAll[1]) : Print(" captures, ")
+  PrintDec(nvgAll[2]) : Print(" passes; pictures kept now ") : PrintDec(nvgPictures) : PrintNl()
+  CompilerEndIf
   CompilerIf Defined(NEON_VK_SHAPES, #PB_Constant)
   NeonVkShapesReport()
   CompilerEndIf

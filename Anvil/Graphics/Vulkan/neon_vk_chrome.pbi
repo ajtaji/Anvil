@@ -222,6 +222,13 @@ Procedure.i nvcNoShapesToMake()
 EndProcedure
 Global nvcShapesSwap.i = @nvcNoShapes  ; and what changes their buffer when the frames change places: nvcSetsSwap
 Global nvcShapesSecond.i = @nvcNoShapesToMake      ; and gives the second set one, if the first has one
+; PASSES BEFORE THE FRAME'S OWN. The recording of a frame may be opened before its pass begins, and small passes
+; of its own recorded into it: the glass of neon_vk_glass.pbi blurs so what the frame then draws. All of it is one
+; submission, so nothing waits for the graphics unit in between.
+Global nvcPrelude.i                    ; the recording is open and none of its passes is; the frame's own comes later
+Global nvcLent.i                       ; the geometry of the target is another picture's for a while
+Global nvcGlassGone.i = @nvcNoShapes   ; frees what the glass has, with the chrome's own
+Global nvcGlassLeft.i = @nvcNoShapes   ; the recording is dropped: the target's geometry goes back
 Procedure nvcDrawStateInvalidate()
   nvcStateScissorValid=0 : nvcStateSetValid=0 : nvcStateTintValid=0
 EndProcedure
@@ -2290,14 +2297,9 @@ Procedure.i NeonVkChromeCreate(physicalDevice.i, device.i, queue.i, commandPool.
   ProcedureReturn NeonVkChromeCreateWithCapacities(physicalDevice, device, queue, commandPool, renderPass, framebuffer, width, height, maxQuads, maxQuads)
 EndProcedure
 
-Procedure.i nvcBeginPass(*clearValue,renderPass.i)
+; The recording of a frame: the checks, the vertex memory, an empty command buffer. No pass yet.
+Procedure.i nvcOpen(renderPass.i)
   Define bi.VkCommandBufferBeginInfo
-  Define rpbi.VkRenderPassBeginInfo
-  Define viewport.VkViewport
-  Define Dim clear.l[4]
-  Define setHandle.i
-  Define bufferHandle.i
-  Define offset.q
   Define rc.i
 
   If nvcReady = 0 Or nvcInFrame <> 0 Or nvcFramePending <> 0 Or nvcFrameAbortable <> 0 Or nvcExternalProducerQuarantined <> 0 Or nvcGridBatchActive <> 0 Or nvdPresentPending() <> 0 Or nvcImageSpritePendingImage <> 0
@@ -2320,14 +2322,8 @@ Procedure.i nvcBeginPass(*clearValue,renderPass.i)
   EndIf
   rc = nvcAtlasRefresh()
   If rc <> #NEON_VK_CHROME_OK : ProcedureReturn nvcFail(rc) : EndIf
-  clear[0] = 0 : clear[1] = 0 : clear[2] = 0 : clear[3] = 0
-  If *clearValue <> 0
-    clear[0] = PeekL(*clearValue + 0) : clear[1] = PeekL(*clearValue + 4)
-    clear[2] = PeekL(*clearValue + 8) : clear[3] = PeekL(*clearValue + 12)
-  EndIf
   rc = vkMapMemory(nvcDevice, nvcVertexMemory, 0, #VK_WHOLE_SIZE, 0, @nvcMapped)
   If rc <> #VK_SUCCESS : ProcedureReturn nvcFail(rc) : EndIf
-  nvcDrawStateInvalidate()
   rc = vkResetCommandBuffer(nvcCommand, 0)
   bi\sType = #VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
   bi\flags = #VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
@@ -2336,12 +2332,23 @@ Procedure.i nvcBeginPass(*clearValue,renderPass.i)
     vkUnmapMemory(nvcDevice, nvcVertexMemory) : nvcMapped = 0
     ProcedureReturn nvcFail(rc)
   EndIf
+  nvcVertices = 0 : nvcExternalVertices = 0 : nvcDrawCount = 0
+  nvcBudgetReset()
+  nvcFrameAbortable = 1 : nvcError = 0 : nvcFrameNumber = nvcFrameNumber + 1
+  nvcSubmitStage = 0 : nvcSubmitRc = #VK_SUCCESS
+  nvcAtlasRasterCountAtFrame = AnvilTrueTypeRasterCount()
+  nvcAtlasUploadAtFrame = nvcAtlasUploadCount
+  nvcOutlineResetFrame()
+  ProcedureReturn #VK_SUCCESS
+EndProcedure
 
-  rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
-  rpbi\renderPass = renderPass : rpbi\framebuffer = nvcFramebuffer
-  rpbi\renderArea\extent\width = nvcPhysicalW : rpbi\renderArea\extent\height = nvcPhysicalH
-  rpbi\clearValueCount = 1 : rpbi\pClearValues = @clear[0]
-  vkCmdBeginRenderPass(nvcCommand, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+; A pass has just begun over the whole of the target: the state every draw of the chrome starts from.
+Procedure nvcPassState()
+  Define viewport.VkViewport
+  Define setHandle.i
+  Define bufferHandle.i
+  Define offset.q
+  nvcDrawStateInvalidate()
   ; VkViewport stores IEEE-754 bit words; keep zero offsets literal without
   ; asking the monitor frontend to enable its optional floating-point syntax.
   PokeL(@viewport\x, 0) : PokeL(@viewport\y, 0)
@@ -2356,15 +2363,34 @@ Procedure.i nvcBeginPass(*clearValue,renderPass.i)
   vkCmdBindVertexBuffers(nvcCommand, 0, 1, @bufferHandle, @offset)
   setHandle = nvcDescriptorSet
   vkCmdBindDescriptorSets(nvcCommand, #VK_PIPELINE_BIND_POINT_GRAPHICS, nvcPipelineLayout, 0, 1, @setHandle, 0, 0)
-  nvcVertices = 0 : nvcExternalVertices = 0 : nvcDrawCount = 0
-  nvcBudgetReset()
-  nvcInFrame = 1 : nvcFrameAbortable = 1 : nvcError = 0 : nvcFrameNumber = nvcFrameNumber + 1
-  nvcSubmitStage = 0 : nvcSubmitRc = #VK_SUCCESS
-  nvcAtlasRasterCountAtFrame = AnvilTrueTypeRasterCount()
-  nvcAtlasUploadAtFrame = nvcAtlasUploadCount
+  nvcInFrame = 1
   nvcPathKind = #NVC_PATH_NONE : nvcPathCount = 0 : nvcPathError = 0
-  nvcOutlineResetFrame()
   NeonVkChromeScissorClear()
+EndProcedure
+
+; The frame's own pass. The recording is opened for it unless passes before it have done that.
+Procedure.i nvcBeginPass(*clearValue,renderPass.i)
+  Define rpbi.VkRenderPassBeginInfo
+  Define Dim clear.l[4]
+  Define rc.i
+  If nvcPrelude = 0
+    rc = nvcOpen(renderPass)
+    If rc <> #VK_SUCCESS : ProcedureReturn rc : EndIf
+  ElseIf nvcInFrame <> 0 Or nvcLent <> 0
+    ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
+  EndIf
+  nvcPrelude = 0
+  clear[0] = 0 : clear[1] = 0 : clear[2] = 0 : clear[3] = 0
+  If *clearValue <> 0
+    clear[0] = PeekL(*clearValue + 0) : clear[1] = PeekL(*clearValue + 4)
+    clear[2] = PeekL(*clearValue + 8) : clear[3] = PeekL(*clearValue + 12)
+  EndIf
+  rpbi\sType = #VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
+  rpbi\renderPass = renderPass : rpbi\framebuffer = nvcFramebuffer
+  rpbi\renderArea\extent\width = nvcPhysicalW : rpbi\renderArea\extent\height = nvcPhysicalH
+  rpbi\clearValueCount = 1 : rpbi\pClearValues = @clear[0]
+  vkCmdBeginRenderPass(nvcCommand, @rpbi, #VK_SUBPASS_CONTENTS_INLINE)
+  nvcPassState()
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 
@@ -2382,6 +2408,17 @@ Procedure.i NeonVkChromeBeginLoad()
 EndProcedure
 Procedure.i NeonVkChromeBegin(*clearValue)
   ProcedureReturn nvcBeginPass(*clearValue,nvcRenderPass)
+EndProcedure
+; Opens the recording of the next frame for passes before its own; Begin goes on in it. Again: nothing happens.
+Procedure.i NeonVkChromeOpen()
+  Define rc.i
+  If nvcPrelude <> 0 : ProcedureReturn #VK_SUCCESS : EndIf
+  rc = nvcOpen(nvcRenderPass)
+  If rc = #VK_SUCCESS : nvcPrelude = 1 : EndIf
+  ProcedureReturn rc
+EndProcedure
+Procedure.i NeonVkChromePrelude()
+  ProcedureReturn nvcPrelude
 EndProcedure
 
 ; The other set of what a frame needs (TWO FRAMES IN HAND, above).
@@ -2444,7 +2481,8 @@ Procedure.i NeonVkChromeOverlapReady()
   If nvcDrawCount > #NVC_OVERLAP_DRAWS Or AnvilVkDrawRoom() < nvcMaxQuads : ProcedureReturn 0 : EndIf
   ProcedureReturn 1
 EndProcedure
-Procedure.i NeonVkChromeBeginOver(*clearValue)
+; NeonVkChromeOpen for a frame that is recorded while the one before it is drawn.
+Procedure.i NeonVkChromeOpenOver()
   Define rc.i
   If NeonVkChromeOverlapReady() = 0 : ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE) : EndIf
   nvcSetsSwap()
@@ -2453,14 +2491,20 @@ Procedure.i NeonVkChromeBeginOver(*clearValue)
   ; When the memory is not there, there is no second frame in hand from now on.
   rc = nvcOutlineSecond()
   If rc = #VK_SUCCESS : rc = nvcShapesSecond() : EndIf
-  If rc <> #VK_SUCCESS : nvcOverlap = 0 : Else : rc = nvcBeginPass(*clearValue, nvcRenderPass) : EndIf
+  If rc <> #VK_SUCCESS : nvcOverlap = 0 : Else : rc = nvcOpen(nvcRenderPass) : EndIf
   If rc <> #VK_SUCCESS                   ; nothing was begun: the frame that is drawn is the one in hand again
     nvcSetsSwap()
     nvcFramePending = 1 : nvcOtherPending = 0
     ProcedureReturn rc
   EndIf
-  nvcOverlapN = nvcOverlapN + 1
+  nvcOverlapN = nvcOverlapN + 1 : nvcPrelude = 1
   ProcedureReturn #VK_SUCCESS
+EndProcedure
+Procedure.i NeonVkChromeBeginOver(*clearValue)
+  Define rc.i
+  rc = NeonVkChromeOpenOver()
+  If rc = #VK_SUCCESS : rc = nvcBeginPass(*clearValue, nvcRenderPass) : EndIf
+  ProcedureReturn rc
 EndProcedure
 
 ; Place the current frame's normalized drawing coordinates in one physical
@@ -2501,6 +2545,8 @@ Global nvcClipTabBaseX.i, nvcClipTabBaseY.i
 
 Procedure.i nvcClipXBits2(x2.i)
   Define k.i, other.i, old.i
+  ; A lent geometry has no table of its own: it would push out one of the two that stay.
+  If nvcLent <> 0 : ProcedureReturn GraphicsF32RatioBits(x2 - nvcPhysicalW, nvcPhysicalW) : EndIf
   If nvcClipTabW <> nvcPhysicalW
     other = #NVC_CLIP_TAB_HALF * 2 - nvcClipTabBaseX
     If nvcClipTabOtherW <> nvcPhysicalW
@@ -2520,6 +2566,7 @@ EndProcedure
 
 Procedure.i nvcClipYBits2(y2.i)
   Define k.i, other.i, old.i
+  If nvcLent <> 0 : ProcedureReturn GraphicsF32RatioBits(y2 - nvcPhysicalH, nvcPhysicalH) : EndIf
   If nvcClipTabH <> nvcPhysicalH
     other = #NVC_CLIP_TAB_HALF * 2 - nvcClipTabBaseY
     If nvcClipTabOtherH <> nvcPhysicalH
@@ -4051,10 +4098,10 @@ EndProcedure
 ; What is kept belongs to one target, one turning of it and one filling of the atlas (nvcTKWorld): when any
 ; of them is another, everything is dropped. A full store drops everything too.
 #NVC_TK_ENTRIES = 1024                 ; a power of two
-#NVC_TK_KEYS    = 12
+#NVC_TK_KEYS    = 13
 #NVC_TK_POOL    = 2097152              ; bytes: 14,500 letters
 #NVC_TK_MOST    = 1048576              ; a text with more than this is not kept
-Global Dim nvcTKKey.i[#NVC_TK_ENTRIES * #NVC_TK_KEYS]   ; layout + 1 (0: empty), its number, x, y, flags, space, target, camera, zoom
+Global Dim nvcTKKey.i[#NVC_TK_ENTRIES * #NVC_TK_KEYS]   ; layout + 1 (0: empty), its number, x, y, flags, space, target, camera, zoom, the picture it is drawn into
 Global Dim nvcTKAt.i[#NVC_TK_ENTRIES], Dim nvcTKVisible.i[#NVC_TK_ENTRIES], Dim nvcTKGlyphs.i[#NVC_TK_ENTRIES]
 Global Dim nvcTKBox.i[#NVC_TK_ENTRIES * 4]
 Global Dim nvcTKPool.a[#NVC_TK_POOL]
@@ -4069,11 +4116,10 @@ EndProcedure
 
 ; What the kept corners depend on besides the text and its place. Changed: nothing kept is true any more.
 Procedure nvcTKWorld()
-  If nvcTKSeen[0] = nvcTTCacheEpoch + 1 And nvcTKSeen[1] = nvcRotation And nvcTKSeen[2] = nvcLogicalW And nvcTKSeen[3] = nvcLogicalH And nvcTKSeen[4] = nvcPhysicalW And nvcTKSeen[5] = nvcPhysicalH And nvcTKSeen[6] = nvcAtlasW And nvcTKSeen[7] = nvcAtlasH
+  If nvcTKSeen[0] = nvcTTCacheEpoch + 1 And nvcTKSeen[6] = nvcAtlasW And nvcTKSeen[7] = nvcAtlasH
     ProcedureReturn
   EndIf
-  nvcTKSeen[0] = nvcTTCacheEpoch + 1 : nvcTKSeen[1] = nvcRotation : nvcTKSeen[2] = nvcLogicalW : nvcTKSeen[3] = nvcLogicalH
-  nvcTKSeen[4] = nvcPhysicalW : nvcTKSeen[5] = nvcPhysicalH : nvcTKSeen[6] = nvcAtlasW : nvcTKSeen[7] = nvcAtlasH
+  nvcTKSeen[0] = nvcTTCacheEpoch + 1 : nvcTKSeen[6] = nvcAtlasW : nvcTKSeen[7] = nvcAtlasH
   nvcTKDrop()
 EndProcedure
 
@@ -4092,6 +4138,9 @@ Procedure.i nvcTKFind(laid.i, xQ16.i, yQ16.i, mapped.i, spaceW.i, spaceH.i, targ
   nvcTKWant[4] = Bool(mapped <> 0) + Bool(ignoreCamera <> 0) * 2 + Bool(snapToPixel <> 0) * 4
   nvcTKWant[5] = spaceW : nvcTKWant[6] = spaceH : nvcTKWant[7] = targetW : nvcTKWant[8] = targetH
   nvcTKWant[9] = cameraXQ16 : nvcTKWant[10] = cameraYQ16 : nvcTKWant[11] = zoomQ16
+  ; Which way up the target is and how big, whose clip coordinates the corners are. It is part of what is asked for,
+  ; and not a reason to drop everything: a frame with a mirror or with glass goes through several sizes.
+  nvcTKWant[12] = nvcRotation / 90 + (nvcLogicalW << 4) + (nvcLogicalH << 32)
   e = nvcTKPlace(laid, xQ16, yQ16)
   For way = 0 To 3
     If nvcTKKey[e * #NVC_TK_KEYS] = 0 : Break : EndIf
@@ -4639,7 +4688,7 @@ Declare.i nvcFramePublish()
 
 Procedure.i nvcEndSection(publish.i)
   Define rc.i
-  If nvcReady = 0 Or nvcInFrame = 0 Or nvcRetainedBatchActive <> 0 Or nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0
+  If nvcReady = 0 Or nvcInFrame = 0 Or nvcLent <> 0 Or nvcRetainedBatchActive <> 0 Or nvcGridBatchActive <> 0 Or nvcBoxBatchActive <> 0
     ProcedureReturn nvcFail(#NEON_VK_CHROME_ERR_STATE)
   EndIf
   ; CLEAR and LOAD sections both support zero draws. A transparent dummy
@@ -4930,7 +4979,8 @@ Procedure.i NeonVkChromeAbort()
   If nvcMapped <> 0
     vkUnmapMemory(nvcDevice, nvcVertexMemory) : nvcMapped = 0
   EndIf
-  nvcInFrame = 0 : nvcFrameAbortable = 0
+  nvcInFrame = 0 : nvcFrameAbortable = 0 : nvcPrelude = 0
+  nvcGlassLeft()
   nvcVertices = 0 : nvcExternalVertices = 0 : nvcDrawCount = 0
   nvcBudgetReset()
   nvcGridBatchActive = 0 : nvcBoxBatchActive = 0
@@ -4989,6 +5039,7 @@ Procedure.i NeonVkChromeDestroyChecked()
     If nvcContinuationPass<>0 : vkDestroyRenderPass(nvcDevice,nvcContinuationPass,0) : EndIf
     nvcContinuationPass=0 : nvcSuspended=0
     nvcOutlineRelease()
+    nvcGlassGone()
     nvcShapesGone()
     nvcOtherRelease()
     nvcLineStreamRelease()
@@ -5064,7 +5115,7 @@ Procedure.i NeonVkChromeDestroyChecked()
   ; This runs only after successful idle and resource release.
   ; Nor does it inherit NeonVkChromeAsync: its owner may be one that publishes at End.
   nvcFramePending = 0 : nvcSubmitNoWait = 0 : nvcAsync = 0
-  nvcOtherPending = 0 : nvcOverlap = 0
+  nvcOtherPending = 0 : nvcOverlap = 0 : nvcPrelude = 0 : nvcLent = 0
   ProcedureReturn #VK_SUCCESS
 EndProcedure
 

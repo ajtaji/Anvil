@@ -318,6 +318,7 @@ gallery of the Neon Arcade Display Engine
 (https://github.com/ajtaji/Neon-Arcade-Dispay-Engine), brought over by
 `tools/import_neon_engine.py`, which names the commit in every file's head.
 `Anvil/Graphics/Vulkan/Shaders/neon_shapes.frag` and `.vert` are translations
-of the shaders in its `GlUIFlutter.pbi`. MIT, copyright (c) 2026 Neon Arcade
+of the shaders in its `GlUIFlutter.pbi`, and `neon_glass.frag` beside them has
+its round picture and its tint, with a blur of Anvil's own. MIT, copyright (c) 2026 Neon Arcade
 Display Engine contributors; the license text is
 `licenses/Neon-Arcade-MIT.txt`.

@@ -85,6 +85,9 @@ Procedure vkUnmapMemory(device.i, memory.i)
   nvcTestUnmapCount = nvcTestUnmapCount + 1
 EndProcedure
 
+Global nvcPrelude.i
+Procedure nvcGlassLeft()
+EndProcedure
 Procedure nvcOutlineResetFrame()
   nvcTestOutlineResets = nvcTestOutlineResets + 1
 EndProcedure
@@ -178,7 +181,7 @@ def main() -> int:
     source += "\n\n" + procedure_body(particles, "NeonVkChromeParticlesDrawExternal")
     if "nvcExternalProducerAttached <> 0 Or nvcExternalProducerQuarantined <> 0" not in procedure_body(chrome, "NeonVkChromeDestroyChecked"):
         raise AssertionError("Destroy lacks the external producer ownership guard")
-    for name in ("nvcBeginPass", "NeonVkChromeRebind"):
+    for name in ("nvcOpen", "NeonVkChromeRebind"):
         if "nvcExternalProducerQuarantined <> 0" not in procedure_body(chrome, name):
             raise AssertionError(f"{name} lacks the CSD quarantine guard")
     if "nvcExternalProducerQuarantined <> 0" not in procedure_body(particles, "nvcParticlesPrepareValidated"):

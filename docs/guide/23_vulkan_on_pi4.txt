@@ -2345,6 +2345,107 @@ screen while its last frame was on its way: the frame was finished and stood
 ready to be shown, and closing a target refuses while a frame of the window's
 stands so (-21342). Close takes that frame off now, since it is not shown.
 
+@SECTION Glass: small passes in front of a frame
+
+Glass that blurs what is behind it could be made of targets, like the
+mirror. But a target's picture is a frame of its own. It cannot begin before
+the graphics chip has done the frame before, the drawing core waits for it, and
+then it waits again for the copy that is sampled. So recording and drawing no
+longer overlap, and a page that needs 10 milliseconds of the drawing core and 9
+of the chip does not fit into a refresh of 16.65 any more.
+
+So the glass has requests of its own, new in version 1.19 of the service and
+offered where `#NEON_SERVICE_GLASS` (1048576) is among its flags. What they
+record goes into the command buffer of the frame that follows, in front of
+its render pass. It is one submission.
+
+@FRAG
+58  NeonServiceGlassBegin(w, h, scale, r, g, b)
+        outside a frame. What you draw from here on goes into a picture of
+        w by h units, filled with that colour, a texel of which is 1, 2 or 4
+        units wide.
+59  NeonServiceGlassEnd()
+        that is all that lies behind.
+60  NeonServiceGlassBlur(slot, x, y, w, h, work, sigma)
+        this part of it, blurred, is glass number slot, 0 to 11. sigma is the
+        standard deviation of the bell curve in units; a texel of the blur is
+        work units wide, 1, 2 or 4. Any number of these for one picture.
+ 3  NeonServiceBegin(r, g, b, a)
+        begins the frame.
+61  NeonServiceGlassDraw(slot, @shape, x, y, w, h, canvasW, canvasH)
+        in the frame, or in a later picture: the glass. shape is the record
+        of a shape; its first colour is the tint and how much of it. x, y, w
+        and h say where on the canvas lies what GlassBlur was given.
+65  NeonServiceGlassCounts(@info)
+        at any time: panels, captures, passes and microseconds.
+@ENDFRAG
+
+Between the first 58 and the 3 the service answers only these requests, Abort,
+Close and the measuring of text; anything else is refused with -21503. With a
+target bound the passes belong to the target's frame. On the drawing core
+these requests are sent and not waited for, and a refusal is told late, as for
+every request of a frame.
+
+What the chip does for one glass, in `Anvil/Graphics/Vulkan/neon_vk_glass.pbi`:
+
+- The capture: what is behind, drawn at 1/scale of its size. Shapes find
+  their edges by arithmetic and are smooth at any size. Letters are sampled at
+  the nearest texel; behind a blur over a hundred texels that does not show.
+- A pass that halves it, or two, when work is larger than scale.
+- A pass across and a pass down through a bell curve of 17 texels, in 9 reads
+  each. The curve is made narrower by what the smaller size and the enlarging
+  already blur, so what comes out is as wide as sigma says.
+- In the frame, the glass. Its inside is drawn by a program that reads the
+  picture once, puts the tint over it and does not blend; only the rim works
+  out a distance.
+
+The programs are `Shaders/neon_glass.frag`, built with those of the shapes by
+`tools/build_neon_shapes_shader.py`. The pictures only grow, in steps of 64
+texels; one that has become too small is freed two frames later, when no frame
+can use it.
+
+Two things in the driver changed with it. Of a submission with several
+render passes, `vkQueueSubmit` now waits for all but the last, also where a
+frame is otherwise left to the chip: when it is back, only the last pass is on
+its way. And the kept corners of a text belong to the size of the picture they
+were made for. Until now a change of size dropped all of them, so a frame
+with a mirror worked out every letter of the page anew.
+
+`vkstat` has these lines:
+
+@FRAG
+glass, last frame: N panels, N captures of what is behind, N passes, N
+    microseconds of the core that draws
+glass, all frames: N panels, N captures, N passes; pictures kept now N
+@ENDFRAG
+
+A panel is counted every time it is drawn, also into what lies behind another
+glass or in a mirror. The microseconds include the wait for the passes.
+
+Only the Raspberry Pi 4 offers it; the other boards refuse the request by its
+capability, and the kit shows the tint there.
+
+@SECTION Pictures that are kept
+
+`#NEON_SERVICE_PICTURES` (2097152), also version 1.19:
+
+@FRAG
+62  NeonServicePictureLoad(@pixels, width, height, bgra)
+        outside a frame. The answer is the picture's number, 0 when it could
+        not be kept (NeonServiceError()).
+63  NeonServicePictureFree(number)
+64  NeonServicePictureDraw(number, @shape, canvasW, canvasH)
+        in a frame: the picture in the disc the shape's record describes, its
+        first colour multiplied into it.
+@ENDFRAG
+
+There are sixteen, up to 1024 texels a side, apart from the sixteen sprites
+and targets. A picture is copied to the chip's memory once, with all its
+smaller sizes, each texel the mean of four of the size above it weighted by how
+much they show. It is sampled with linear filtering within a size and between
+two sizes. The first row is the top one. The program's memory is read only
+during the call.
+
 @SECTION Preserving a completed offscreen target
 
 NeonServiceTargetBeginLoad() begins another drawing section without clearing

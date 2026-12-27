@@ -25,6 +25,7 @@
 #NAH_TEXT_BYTES = 262144
 #NAH_LINE = 0 : #NAH_SHAPE = 1 : #NAH_TEXT = 2 : #NAH_CLIP = 3 : #NAH_FREE = 4
 #NAH_MIRROR = 5 : #NAH_MIRROR_TEXT = 6                         ; a picture of the frame so far, or of one text, the other way round
+#NAH_GLASS = 7 : #NAH_PICTURE = 8                              ; a glass, count is its number; a picture in a circle, count is what the service calls it. first: the shape
 
 Structure nahItem Align #PB_Structure_AlignC
   kind.l : count.l                     ; shapes: how many, from first on
@@ -274,13 +275,111 @@ Procedure.b NeonF_HostFit(Gadget.i, DesignW.f = 0.0, DesignH.f = 0.0)
   ProcedureReturn #False
 EndProcedure
 
-; --- pictures: not here yet --------------------------------------------
-; An avatar's picture and glass that blurs what is behind it read a picture back. Until the service can, an avatar
-; shows its letters and glass its tint.
-Procedure nfDrawTexturedCircle(CX.f, CY.f, Radius.f, TexID.l, R.f = 1.0, G.f = 1.0, B.f = 1.0, A.f = 1.0) : EndProcedure
+; --- pictures ----------------------------------------------------------
+; The engine's texture is here a number Anvil gave for a picture it keeps. A program has no OpenGL to make a
+; texture with; it has the pixels, and hands them over once:
+;   id = NeonApp_Picture(@pixels, width, height)       four bytes a pixel, red, green, blue, alpha, the top row first
+;   NeonF_Avatar(x, y, radius, "NA", id)               as often as wanted
+; Where the pixels come from is the program's business: worked out, compiled in, or read from a file through Anvil's
+; file service and unpacked by Anvil/Graphics/neon_png_decode.pbi or neon_sprite_decode.pbi. NeonApp_Picture answers 0 when this
+; Anvil keeps no pictures, and with 0 the engine shows the avatar's letters. A number that is none, or no
+; more, shows the disc the letters would stand on.
+Global Dim nahKept.i[#NEON_SERVICE_MAX_PICTURES]
+Procedure.i nahKeptAt(id.i)
+  Protected k.i
+  If id > 0
+    For k = 0 To #NEON_SERVICE_MAX_PICTURES - 1 : If nahKept[k] = id : ProcedureReturn k : EndIf : Next
+  EndIf
+  ProcedureReturn -1
+EndProcedure
+; Up to sixteen pictures, at most 1024 pixels a side. BlueFirst: the bytes are blue, green, red, alpha. 0: there is none.
+Procedure.l NeonApp_Picture(*Pixels, Width.i, Height.i, BlueFirst.b = #False)
+  Protected id.i, k.i
+  If NeonServiceOffers(#NEON_SERVICE_PICTURES) = 0 : ProcedureReturn 0 : EndIf
+  While k < #NEON_SERVICE_MAX_PICTURES And nahKept[k] <> 0 : k + 1 : Wend
+  If k = #NEON_SERVICE_MAX_PICTURES : nahFail(#NEON_SERVICE_ERR_CAPACITY, "more pictures than sixteen") : ProcedureReturn 0 : EndIf
+  id = NeonServicePictureLoad(*Pixels, Width, Height, Bool(BlueFirst))
+  If id = 0 : nahFail(NeonServiceError(), "keeping a picture") : ProcedureReturn 0 : EndIf
+  nahKept[k] = id
+  ProcedureReturn id
+EndProcedure
+; Gives a picture back. A frame that shows it has to have been ended, and closing the screen gives back all of them.
+Procedure NeonApp_PictureFree(ID.l)
+  Protected k.i = nahKeptAt(ID)
+  If k < 0 : ProcedureReturn : EndIf
+  nahKept[k] = 0 : nahFail(NeonServicePictureFree(ID), "giving a picture back")
+EndProcedure
+
+; The next nfDrawQuad makes an entry of its own, of this kind; nahOwnDone behind it says what its count is.
+Procedure nahOwnDone(k.i, count.i)
+  If nahItems <> k + 2 : nahItems = k : ProcedureReturn : EndIf             ; there was no room for its shape
+  nahItem[k]\first = nahItem[k + 1]\first : nahItem[k]\count = count : nahItems = k + 1
+EndProcedure
+Procedure nfDrawTexturedCircle(CX.f, CY.f, Radius.f, TexID.l, R.f = 1.0, G.f = 1.0, B.f = 1.0, A.f = 1.0)
+  Protected k.i, pad.f = Radius + 2.0
+  If Radius <= 0.0 : ProcedureReturn : EndIf
+  If nahKeptAt(TexID) < 0 : NeonF_Circle(CX, CY, Radius, NeonF_Theme\PrimaryContR, NeonF_Theme\PrimaryContG, NeonF_Theme\PrimaryContB, A) : ProcedureReturn : EndIf
+  k = nahNew(#NAH_PICTURE) : If k < 0 : ProcedureReturn : EndIf
+  nfDrawQuad(CX - pad, CY - pad, pad * 2.0, pad * 2.0, CX, CY, 6, Radius, Radius, 0.0, 0.0, 0.0, 0.0, R, G, B, A, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+  nahOwnDone(k, TexID)
+EndProcedure
+
+; --- glass -------------------------------------------------------------
+; On the PC the engine copies what the screen shows behind the glass and reads the copy at 13 places a pixel. A
+; program here has no screen to copy from, but the list of what it has drawn. So what lies behind a glass is drawn
+; once more, only what touches it and into a picture of half its size, and Anvil blurs that picture in the graphics
+; chip and draws the glass from it (Anvil/Graphics/Vulkan/neon_vk_glass.pbi). The curve is as wide as the PC's 13
+; places are spread, but smooth, where those show the edges behind the glass 13 times. Two pieces of glass share one
+; picture of what is behind them when nothing was drawn between them that would be missing from it, or be in it by mistake.
+;
+; HOW GOOD, AND WHAT IT COSTS: NeonApp_GlassQuality, which may be changed at any time.
+#NEONAPP_GLASS_TINT = 0                ; no blur: the tint alone, four shapes and nothing else
+#NEONAPP_GLASS_FAST = 1                ; what is behind is drawn at half its size; a very narrow blur (a strength below 0.55) at its own
+#NEONAPP_GLASS_FULL = 2                ; drawn at its own size and then made smaller: thin lines and letters behind it keep their weight
+Global NeonApp_GlassQuality.i = #NEONAPP_GLASS_FAST
+; Twelve in a frame; one more shows its tint. On an Anvil that has no glass all of them do.
+Global nahGlassAsked.b, nahGlassThere.b, nahGlasses.i
+Global Dim nahGlassItem.i[#NEON_SERVICE_MAX_GLASS], Dim nahGlassMade.b[#NEON_SERVICE_MAX_GLASS]
+Global Dim nahGlassX.i[#NEON_SERVICE_MAX_GLASS], Dim nahGlassY.i[#NEON_SERVICE_MAX_GLASS], Dim nahGlassW.i[#NEON_SERVICE_MAX_GLASS], Dim nahGlassH.i[#NEON_SERVICE_MAX_GLASS]   ; what is blurred, in the frame's pixels
+Global Dim nahGlassScale.i[#NEON_SERVICE_MAX_GLASS], Dim nahGlassWork.i[#NEON_SERVICE_MAX_GLASS], Dim nahGlassSigma.f[#NEON_SERVICE_MAX_GLASS]
+Global nahGroupFrom.i = -1, nahGroupTo.i   ; what is being sent is what lies behind these
+Global NeonApp_Glasses.i, NeonApp_GlassCaptures.i, NeonApp_GlassMicros.i     ; of the last frame; the microseconds are what handing it over took
+
+; A number for a glass over this part of the canvas, or -1: it shows its tint.
+Procedure.i nahGlassFor(X.f, Y.f, W.f, H.f, Strength.f)
+  Protected j.i = nahGlasses, sx.f, sy.f, sigma.f, work.i = 4, scale.i = 2, right.i, bottom.i
+  If NeonApp_GlassQuality <> #NEONAPP_GLASS_FAST And NeonApp_GlassQuality <> #NEONAPP_GLASS_FULL : ProcedureReturn -1 : EndIf
+  If nahGlassAsked = #False : nahGlassAsked = #True : nahGlassThere = Bool(NeonServiceOffers(#NEON_SERVICE_GLASS)) : EndIf
+  If nahGlassThere = #False Or j >= #NEON_SERVICE_MAX_GLASS Or Util_BaseWidth <= 0.0 Or Util_BaseHeight <= 0.0 : ProcedureReturn -1 : EndIf
+  ; the PC's 13 places, with their weights, have the standard deviation of 1.6463 times their step, which is 2.2 pixels
+  sigma = nfClamp(Strength, 0.25, 4.0) * 3.6219
+  If NeonApp_GlassQuality = #NEONAPP_GLASS_FULL
+    scale = 1 : If sigma < 4.0 : work = 1 : ElseIf sigma < 8.0 : work = 2 : EndIf
+  Else
+    If sigma < 2.0 : work = 1 : scale = 1 : ElseIf sigma < 6.5 : work = 2 : EndIf
+  EndIf
+  ; Its pixels, out to whole texels of the blur, counted from the corner of the frame: glass that moves over a picture
+  ; that stands still finds the same texels again.
+  sx = Util_WinWidth / Util_BaseWidth : sy = Util_WinHeight / Util_BaseHeight
+  nahGlassX[j] = Int(nfClamp(X * sx, 0.0, Util_WinWidth)) / work * work : nahGlassY[j] = Int(nfClamp(Y * sy, 0.0, Util_WinHeight)) / work * work
+  right = (Int(nfClamp((X + W) * sx + 0.999, 0.0, Util_WinWidth)) + work - 1) / work * work
+  bottom = (Int(nfClamp((Y + H) * sy + 0.999, 0.0, Util_WinHeight)) + work - 1) / work * work
+  nahGlassW[j] = right - nahGlassX[j] : nahGlassH[j] = bottom - nahGlassY[j]
+  If nahGlassW[j] < 2 Or nahGlassH[j] < 2 Or nahGlassW[j] > #NEON_SERVICE_TARGET_DIMENSION Or nahGlassH[j] > #NEON_SERVICE_TARGET_DIMENSION : ProcedureReturn -1 : EndIf
+  nahGlassWork[j] = work : nahGlassScale[j] = scale : nahGlassSigma[j] = sigma : nahGlassMade[j] = #False
+  ProcedureReturn j
+EndProcedure
 Procedure nfDrawGlassQuad(X.f, Y.f, W.f, H.f, Radius.f, BlurStrength.f, TintR.f, TintG.f, TintB.f, TintA.f)
-  Protected rad.f = nfClamp(Radius, 0.0, nfMin(W, H) * 0.5)
+  Protected j.i, k.i, rad.f = nfClamp(Radius, 0.0, nfMin(W, H) * 0.5)
   If W <= 0.0 Or H <= 0.0 : ProcedureReturn : EndIf
+  j = nahGlassFor(nbX(X, W), Y, W, H, BlurStrength)
+  If j >= 0
+    k = nahNew(#NAH_GLASS) : If k < 0 : ProcedureReturn : EndIf
+    nfDrawQuad(X - 1.0, Y - 1.0, W + 2.0, H + 2.0, X + W * 0.5, Y + H * 0.5, 9, W * 0.5, H * 0.5, rad, rad, rad, rad, TintR, TintG, TintB, TintA, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    nahOwnDone(k, j)
+    If nahItems = k + 1 : nahGlassItem[j] = k : nahGlasses + 1 : EndIf
+    ProcedureReturn
+  EndIf
   nfDrawQuad(X - 1.0, Y - 1.0, W + 2.0, H + 2.0, X + W * 0.5, Y + H * 0.5, 0, W * 0.5, H * 0.5, rad, rad, rad, rad, TintR, TintG, TintB, TintA, TintR, TintG, TintB, TintA, 0.0, 0.0, 0.0, 0.0)
 EndProcedure
 ; THE MIRROR. On the PC the engine copies the part of the screen that is to be mirrored and draws the copy the
@@ -449,6 +548,8 @@ Procedure.b NeonApp_Open(Services.i, Scale.f = 1.0, DesignW.f = 0.0, DesignH.f =
   nahMicros = PeekI(Services + 16 + 11 * 8) : nahPet = PeekI(Services + 16 + 6 * 8)
   For k = 0 To #NAH_MIRRORS - 1 : nahPicture[k] = 0 : Next
   nahMirrorAsked = #False : nahPictures = 0
+  nahGlassAsked = #False : nahGlasses = 0 : nahGroupFrom = -1
+  For k = 0 To #NEON_SERVICE_MAX_PICTURES - 1 : nahKept[k] = 0 : Next
   nahNetOn = #False
   If (PeekL(Services + 8) & $FFFFFFFF) >= 5 And (PeekL(Services + 12) & $FFFFFFFF) > 85
     nahNet = PeekI(Services + 16 + 85 * 8) : nahNetOn = #True
@@ -498,6 +599,14 @@ Procedure.b NeonApp_Drawing(*info.NeonServiceDrawingInfo)
   ProcedureReturn Bool(NeonServiceDrawing(*info) = 0)
 EndProcedure
 
+; What Anvil counted of the glass, NeonServiceGlassInfo in Anvil/Hal/neon_service_api.pbi: panels, pictures of what is
+; behind them, passes of the graphics chip and microseconds of the core that draws, for the last frame that is through
+; and for all of them, and how many pictures are kept. #False on an Anvil that has no glass.
+Procedure.b NeonApp_GlassInfo(*info.NeonServiceGlassInfo)
+  If NeonServiceOffers(#NEON_SERVICE_GLASS) = 0 : ProcedureReturn #False : EndIf
+  ProcedureReturn Bool(NeonServiceGlassCounts(*info) = 0)
+EndProcedure
+
 Procedure NeonApp_Close()
   If nahInput : AnvilInputClose() : nahInput = 0 : EndIf
   nahFail(NeonServiceClose(), "closing the screen")
@@ -523,7 +632,7 @@ Procedure.f NeonApp_FrameBegin()
       nahFeed(@nahEvent)
     Next
   EndIf
-  nahShapes = 0 : nahItems = 0 : nahTextAt = 0 : nahPictures = 0
+  nahShapes = 0 : nahItems = 0 : nahTextAt = 0 : nahPictures = 0 : nahGlasses = 0
   nahBackR = NeonF_Theme\SurfaceR : nahBackG = NeonF_Theme\SurfaceG : nahBackB = NeonF_Theme\SurfaceB
   NeonF_HostFrame(dt)
   ProcedureReturn dt
@@ -556,6 +665,19 @@ Procedure.b nahJoin(part.i, kind.i, left.f, top.f, wide.f, high.f, cell.f)
   ProcedureReturn #True
 EndProcedure
 
+; A glass, or a picture in a circle: the entry's shape, moved with the pass.
+Procedure.i nahOwnOut(part.i)
+  Protected n.i, j.i = nahItem[part]\count, rc.i, sx.f = Util_WinWidth / Util_BaseWidth, sy.f = Util_WinHeight / Util_BaseHeight, Dim one.f[32]
+  For n = 0 To 15 : PokeQ(@one[0] + n * 8, PeekQ(@nahShape[nahItem[part]\first * 32] + n * 8)) : Next
+  one[0] = one[0] - nahPassX : one[1] = one[1] - nahPassY : one[24] = one[24] - nahPassX : one[25] = one[25] - nahPassY
+  If nahItem[part]\kind = #NAH_GLASS
+    rc = NeonServiceGlassDraw(j, @one[0], nahGlassX[j] / sx - nahPassX, nahGlassY[j] / sy - nahPassY, nahGlassW[j] / sx, nahGlassH[j] / sy, nahPassW, nahPassH)
+    ProcedureReturn nahFail(rc, "drawing a glass")
+  EndIf
+  If nahKeptAt(j) < 0 : ProcedureReturn 0 : EndIf                          ; given back since
+  ProcedureReturn nahFail(NeonServicePictureDraw(j, @one[0], nahPassW, nahPassH), "drawing a picture")
+EndProcedure
+
 ; The runs that are gathered, to the monitor: each run of shapes a request, each text a call.
 Procedure.i nahRunsOut()
   Protected k.i, j.i, n.i, rc.i, part.i, at.i, sent.i, many.i, request.NeonServiceShapesRequest, t.i, was.i
@@ -583,6 +705,10 @@ Procedure.i nahRunsOut()
         Wend
         If rc <> 0 : ProcedureReturn nahFail(rc, "drawing shapes") : EndIf
         If NeonApp_Timing : t = nahMicros() : NeonApp_ShapeMicros + t - was : EndIf
+      ElseIf nahRunKind[j] < 0
+        For k = 0 To nahRunCount[j] - 1
+          If nahOwnOut(-1 - nahOrder[at + k]) : ProcedureReturn nahError : EndIf
+        Next
       Else
         For k = 0 To nahRunCount[j] - 1
           part = -1 - nahOrder[at + k]
@@ -599,6 +725,24 @@ Procedure.i nahRunsOut()
   nahParts = 0 : nahRuns = 0
   For k = 0 To #NAH_GRID * #NAH_GRID - 1 : nahCell[k] = 0 : Next
   ProcedureReturn 0
+EndProcedure
+
+; Does this part of the canvas touch glass j, whose pixels are nahGlassX and so on?
+Procedure.b nahGlassTouched(j.i, x.f, y.f, w.f, h.f)
+  Protected sx.f = Util_WinWidth / Util_BaseWidth, sy.f = Util_WinHeight / Util_BaseHeight
+  ProcedureReturn Bool(x * sx < nahGlassX[j] + nahGlassW[j] And y * sy < nahGlassY[j] + nahGlassH[j] And (x + w) * sx > nahGlassX[j] And (y + h) * sy > nahGlassY[j])
+EndProcedure
+; Does entry k, or the part of it that lies here, belong into the picture of what is behind the glass nahGroupFrom to
+; nahGroupTo? When it touches one that was drawn after it, and none that was drawn before.
+Procedure.b nahBehind(k.i, x.f, y.f, w.f, h.f)
+  Protected j.i, yes.b
+  For j = nahGroupFrom To nahGroupTo
+    If nahGlassTouched(j, x, y, w, h)
+      If nahGlassItem[j] <= k : ProcedureReturn #False : EndIf
+      yes = #True
+    EndIf
+  Next
+  ProcedureReturn yes
 EndProcedure
 
 ; The entries of the frame's list from first up to last, into what is being recorded: the frame, or the picture
@@ -618,6 +762,7 @@ Procedure.i nahPass(first.i, last.i)
           *p = @nahShape[i * 32] : x = PeekF(*p) : y = PeekF(*p + 4) : w = PeekF(*p + 8) : h = PeekF(*p + 12)
           in = #True
           If nahPassOn : in = Bool(x < right And y < bottom And x + w > nahPassX And y + h > nahPassY) : EndIf
+          If in And nahGroupFrom >= 0 : in = nahBehind(k, x, y, w, h) : EndIf
           If in
             If nahJoin(i, 0, x - nahPassX, y - nahPassY, w, h, cell) = #False
               If nahRunsOut() : ProcedureReturn nahError : EndIf
@@ -629,9 +774,22 @@ Procedure.i nahPass(first.i, last.i)
         x = nahItem[k]\x : y = nahItem[k]\y : w = nahItem[k]\w : h = nahItem[k]\h
         in = #True                      ; a letter may reach past its line: a line's height to spare on every side
         If nahPassOn : in = Bool(x - h < right And y - h < bottom And x + w + h > nahPassX And y + h + h > nahPassY) : EndIf
+        If in And nahGroupFrom >= 0 : in = nahBehind(k, x - h, y - h, w + h + h, h + h + h) : EndIf
         If in
           ; texts of one font and one color are a kind: the monitor draws them in one state
           kind = 1 + ((nahItem[k]\font & $FFFF) << 32) + (Int(nahItem[k]\r * 255.0) << 24) + (Int(nahItem[k]\g * 255.0) << 16) + (Int(nahItem[k]\b * 255.0) << 8) + Int(nahItem[k]\a * 255.0)
+          If nahJoin(-1 - k, kind, x - nahPassX, y - nahPassY, w, h, cell) = #False
+            If nahRunsOut() : ProcedureReturn nahError : EndIf
+            nahJoin(-1 - k, kind, x - nahPassX, y - nahPassY, w, h, cell)
+          EndIf
+        EndIf
+      Case #NAH_GLASS, #NAH_PICTURE
+        *p = @nahShape[nahItem[k]\first * 32] : x = PeekF(*p) : y = PeekF(*p + 4) : w = PeekF(*p + 8) : h = PeekF(*p + 12)
+        in = #True
+        If nahPassOn : in = Bool(x < right And y < bottom And x + w > nahPassX And y + h > nahPassY) : EndIf
+        If in And nahGroupFrom >= 0 : in = nahBehind(k, x, y, w, h) : EndIf
+        If in
+          kind = -1 - k : If nahItem[k]\kind = #NAH_PICTURE : kind = -(1 << 40) - nahItem[k]\count : EndIf      ; the same picture several times is a kind
           If nahJoin(-1 - k, kind, x - nahPassX, y - nahPassY, w, h, cell) = #False
             If nahRunsOut() : ProcedureReturn nahError : EndIf
             nahJoin(-1 - k, kind, x - nahPassX, y - nahPassY, w, h, cell)
@@ -645,6 +803,9 @@ Procedure.i nahPass(first.i, last.i)
         ; the picture that was made of it before the frame began, with its ends changed over
         If nahRunsOut() : ProcedureReturn nahError : EndIf
         j = nahItem[k]\count
+        If nahGroupFrom >= 0
+          If nahBehind(k, nahPicX[j] * Util_BaseWidth / Util_WinWidth, nahPicY[j] * Util_BaseHeight / Util_WinHeight, nahPicW[j] * Util_BaseWidth / Util_WinWidth, nahPicH[j] * Util_BaseHeight / Util_WinHeight) = #False : Continue : EndIf
+        EndIf
         rc = NeonServiceTargetDrawFlipped(nahPicture[j], nahPicX[j] - nahPassPX, nahPicY[j] - nahPassPY, nahPicW[j], nahPicH[j], nahPicFlip[j] & 1, (nahPicFlip[j] >> 1) & 1)
         If rc <> 0 : ProcedureReturn nahFail(rc, "drawing a mirror's picture") : EndIf
     EndSelect
@@ -652,10 +813,89 @@ Procedure.i nahPass(first.i, last.i)
   ProcedureReturn nahRunsOut()
 EndProcedure
 
+; What is being sent is the frame again, not a picture of a part of it.
+Procedure nahWhole()
+  nahPassOn = #False : nahPassX = 0.0 : nahPassY = 0.0 : nahPassPX = 0 : nahPassPY = 0 : nahPassW = Util_BaseWidth : nahPassH = Util_BaseHeight
+EndProcedure
+
+; Can glass j share the picture that is made for the glass from first to last, which were drawn before it? Not when
+; something between them lies behind j and over one of those: one picture cannot have it and not have it.
+Procedure.b nahShares(first.i, last.i, j.i)
+  Protected k.i, i.i, *p, x.f, y.f, w.f, h.f, a.i, from.i, upTo.i
+  For k = nahGlassItem[first] To nahGlassItem[j] - 1
+    from = 0 : upTo = 0
+    Select nahItem[k]\kind
+      Case #NAH_SHAPE : from = nahItem[k]\first : upTo = from + nahItem[k]\count - 1
+      Case #NAH_GLASS, #NAH_PICTURE : from = nahItem[k]\first : upTo = from
+      Case #NAH_TEXT
+        h = nahItem[k]\h : x = nahItem[k]\x - h : y = nahItem[k]\y - h : w = nahItem[k]\w + h + h : h = h + h + h
+      Case #NAH_MIRROR, #NAH_MIRROR_TEXT
+        a = nahItem[k]\count
+        x = nahPicX[a] * Util_BaseWidth / Util_WinWidth : y = nahPicY[a] * Util_BaseHeight / Util_WinHeight
+        w = nahPicW[a] * Util_BaseWidth / Util_WinWidth : h = nahPicH[a] * Util_BaseHeight / Util_WinHeight
+      Default : Continue
+    EndSelect
+    For i = from To upTo
+      If nahItem[k]\kind = #NAH_SHAPE Or nahItem[k]\kind = #NAH_GLASS Or nahItem[k]\kind = #NAH_PICTURE
+        *p = @nahShape[i * 32] : x = PeekF(*p) : y = PeekF(*p + 4) : w = PeekF(*p + 8) : h = PeekF(*p + 12)
+      EndIf
+      If nahGlassTouched(j, x, y, w, h)
+        For a = first To last
+          If nahGlassItem[a] <= k And nahGlassTouched(a, x, y, w, h) : ProcedureReturn #False : EndIf
+        Next
+      EndIf
+    Next
+  Next
+  ProcedureReturn #True
+EndProcedure
+
+; The blur of every glass in the list before entry `last` that has none yet, in front of the frame that begins next.
+; 0, or what went wrong (it is kept).
+Procedure.i nahGlassMake(last.i)
+  Protected g.i, m.i, j.i, rc.i, left.i, top.i, right.i, bottom.i, l2.i, t2.i, r2.i, b2.i, area.i
+  While g < nahGlasses
+    If nahGlassItem[g] >= last : Break : EndIf
+    If nahGlassMade[g] : g + 1 : Continue : EndIf
+    left = nahGlassX[g] : top = nahGlassY[g] : right = left + nahGlassW[g] : bottom = top + nahGlassH[g]
+    area = nahGlassW[g] * nahGlassH[g]
+    m = g : j = g + 1
+    While j < nahGlasses
+      If nahGlassItem[j] >= last Or nahGlassMade[j] Or nahGlassScale[j] <> nahGlassScale[g] Or nahGlassWork[j] <> nahGlassWork[g] : Break : EndIf
+      l2 = left : t2 = top : r2 = right : b2 = bottom
+      If nahGlassX[j] < l2 : l2 = nahGlassX[j] : EndIf
+      If nahGlassY[j] < t2 : t2 = nahGlassY[j] : EndIf
+      If nahGlassX[j] + nahGlassW[j] > r2 : r2 = nahGlassX[j] + nahGlassW[j] : EndIf
+      If nahGlassY[j] + nahGlassH[j] > b2 : b2 = nahGlassY[j] + nahGlassH[j] : EndIf
+      area + nahGlassW[j] * nahGlassH[j]
+      If (r2 - l2) * (b2 - t2) * 2 > area * 3 : Break : EndIf               ; too much between them: two small pictures cost less
+      If nahShares(g, m, j) = #False : Break : EndIf
+      left = l2 : top = t2 : right = r2 : bottom = b2 : m = j : j + 1
+    Wend
+    rc = NeonServiceGlassBegin(right - left, bottom - top, nahGlassScale[g], nahBackR, nahBackG, nahBackB)
+    If rc <> 0 : ProcedureReturn nahFail(rc, "beginning what is behind a glass") : EndIf
+    nahPassOn = #True : nahPassPX = left : nahPassPY = top
+    nahPassX = left * Util_BaseWidth / Util_WinWidth : nahPassY = top * Util_BaseHeight / Util_WinHeight
+    nahPassW = (right - left) * Util_BaseWidth / Util_WinWidth : nahPassH = (bottom - top) * Util_BaseHeight / Util_WinHeight
+    nahGroupFrom = g : nahGroupTo = m
+    rc = nahPass(0, nahGlassItem[m])
+    nahGroupFrom = -1 : nahWhole()
+    If rc <> 0 : ProcedureReturn rc : EndIf
+    rc = NeonServiceGlassEnd() : If rc <> 0 : ProcedureReturn nahFail(rc, "ending what is behind a glass") : EndIf
+    NeonApp_GlassCaptures + 1
+    For j = g To m
+      rc = NeonServiceGlassBlur(j, nahGlassX[j] - left, nahGlassY[j] - top, nahGlassW[j], nahGlassH[j], nahGlassWork[j], nahGlassSigma[j])
+      If rc <> 0 : ProcedureReturn nahFail(rc, "blurring what is behind a glass") : EndIf
+      nahGlassMade[j] = #True
+    Next
+    g = m + 1
+  Wend
+  ProcedureReturn 0
+EndProcedure
+
 ; The picture a mirror of this frame shows: for a mirror the frame as it stood before it, for a mirrored text
 ; the text alone. 0, or what went wrong (it is kept).
 Procedure.i nahPictureMake(j.i)
-  Protected k.i = nahPicItem[j], rc.i, ended.i, sx.f = Util_WinWidth / Util_BaseWidth, sy.f = Util_WinHeight / Util_BaseHeight
+  Protected k.i = nahPicItem[j], i.i, rc.i, ended.i, sx.f = Util_WinWidth / Util_BaseWidth, sy.f = Util_WinHeight / Util_BaseHeight
   If nahPicture[j] = 0
     nahPicture[j] = NeonServiceTargetCreate(nahPicW[j], nahPicH[j], 0)
     If nahPicture[j] = 0 : ProcedureReturn nahFail(NeonServiceError(), "making a mirror's picture") : EndIf
@@ -666,9 +906,16 @@ Procedure.i nahPictureMake(j.i)
     nahPictureW[j] = nahPicW[j] : nahPictureH[j] = nahPicH[j]
   EndIf
   rc = NeonServiceTargetBind(nahPicture[j]) : If rc <> 0 : ProcedureReturn nahFail(rc, "turning to a mirror's picture") : EndIf
+  If nahItem[k]\kind = #NAH_MIRROR
+    ; glass that is seen in the mirror is blurred before the mirror's frame, not before the window's
+    For i = 0 To nahGlasses - 1
+      If nahGlassItem[i] < k And nahGlassTouched(i, nahPicX[j] / sx, nahPicY[j] / sy, nahPicW[j] / sx, nahPicH[j] / sy) : rc = nahGlassMake(k) : Break : EndIf
+    Next
+  EndIf
   nahPassOn = #True : nahPassPX = nahPicX[j] : nahPassPY = nahPicY[j]
   nahPassX = nahPicX[j] / sx : nahPassY = nahPicY[j] / sy : nahPassW = nahPicW[j] / sx : nahPassH = nahPicH[j] / sy
-  If nahItem[k]\kind = #NAH_MIRROR
+  If rc <> 0                           ; its glass could not be made: nothing is begun
+  ElseIf nahItem[k]\kind = #NAH_MIRROR
     rc = NeonServiceBegin(nahBackR, nahBackG, nahBackB, 1.0)
     If rc = 0 : rc = nahPass(0, k) : Else : nahFail(rc, "beginning a mirror's picture") : EndIf
   Else
@@ -685,7 +932,7 @@ Procedure.i nahPictureMake(j.i)
     NeonServiceAbort()
   EndIf
   ended = NeonServiceTargetUnbind(nahPicture[j])
-  nahPassOn = #False : nahPassX = 0.0 : nahPassY = 0.0 : nahPassPX = 0 : nahPassPY = 0 : nahPassW = Util_BaseWidth : nahPassH = Util_BaseHeight
+  nahWhole()
   If rc = 0 And ended <> 0 : rc = nahFail(ended, "turning back from a mirror's picture") : EndIf
   ProcedureReturn rc
 EndProcedure
@@ -693,7 +940,8 @@ EndProcedure
 Procedure.i nahSend()
   Protected j.i, rc.i, t.i, was.i
   NeonApp_Runs = 0 : NeonApp_TextRuns = 0 : NeonApp_TextCount = 0 : NeonApp_ShapeMicros = 0 : NeonApp_TextMicros = 0 : NeonApp_MirrorMicros = 0
-  nahPassOn = #False : nahPassX = 0.0 : nahPassY = 0.0 : nahPassPX = 0 : nahPassPY = 0 : nahPassW = Util_BaseWidth : nahPassH = Util_BaseHeight
+  NeonApp_Glasses = nahGlasses : NeonApp_GlassCaptures = 0 : NeonApp_GlassMicros = 0
+  nahWhole()
   If nahPictures > 0
     ; the mirrors' pictures first, each in a frame of its own, in the order the mirrors were asked for: one that
     ; lies in another's rectangle is ready when that one is drawn
@@ -702,6 +950,11 @@ Procedure.i nahSend()
       If nahPictureMake(j) : ProcedureReturn nahError : EndIf
     Next
     NeonApp_MirrorMicros = nahMicros() - was
+  EndIf
+  If nahGlasses > 0
+    was = nahMicros()
+    If nahGlassMake(nahItems) : NeonServiceAbort() : ProcedureReturn nahError : EndIf
+    NeonApp_GlassMicros = nahMicros() - was
   EndIf
   If NeonApp_Timing : was = nahMicros() : EndIf
   rc = NeonServiceBegin(nahBackR, nahBackG, nahBackB, 1.0) : If rc <> 0 : ProcedureReturn nahFail(rc, "beginning the frame") : EndIf

@@ -1215,7 +1215,7 @@ StackAddress $8000000
 ;      #ANVIL_BUILD = 1        ; pmf:build off
 ;  The IDE's Compiler > Build Number... window writes that word for you.
 ; ======================================================================
-#ANVIL_BUILD = 609        ; pmf:build
+#ANVIL_BUILD = 610        ; pmf:build
 
 ;  The two optional siblings, written by the same successful build. They
 ;  are INTEGERS because `#NAME = <literal>` takes a number and nothing
@@ -1224,7 +1224,7 @@ StackAddress $8000000
 ;  for. YYYYMMDD and HHMMSS read correctly as decimal numbers anyway, and
 ;  CmdVersion() prints them with their separators put back.
 #ANVIL_BUILD_DATE = 20261226   ; pmf:builddate
-#ANVIL_BUILD_TIME = 194347     ; pmf:buildtime
+#ANVIL_BUILD_TIME = 222316     ; pmf:buildtime
 
 ; ======================================================================
 ;  THE LIBRARIES. A library never includes a library - the main file
@@ -2182,6 +2182,7 @@ XIncludeFile "Anvil/Graphics/Vulkan/vk_backend_select.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_chrome.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_port.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_shapes.pbi"
+XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_glass.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_sprite_port.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_font_port.pbi"
 XIncludeFile "Anvil/Graphics/Vulkan/neon_vk_prepared_lifecycle.pbi"

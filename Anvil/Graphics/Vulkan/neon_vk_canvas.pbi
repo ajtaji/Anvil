@@ -259,7 +259,8 @@ Procedure.i ncvBegin(*c.NeonVkCanvas,clear.i,preserve.i)
   If ncvValid(*c)=0 : ProcedureReturn #NEON_CANVAS_ERR_ARGS : EndIf
   If ncvSlot(*c)=0 Or (*c\phase<>#NEON_VK_CANVAS_IDLE And *c\phase<>#NEON_VK_CANVAS_SELECTED) : ProcedureReturn ncvFail(*c,#NEON_CANVAS_ERR_STATE) : EndIf
   If ncvSelectedOwner<>0 And ncvSelectedOwner<>*c : ProcedureReturn ncvFail(*c,#NEON_CANVAS_ERR_STATE) : EndIf
-  If NeonVkChromeFrameAbortable()<>0 Or NeonVkChromeFramePending()<>0 Or NeonVkChromePresentPending()<>0 : ProcedureReturn ncvFail(*c,#NEON_CANVAS_ERR_STATE) : EndIf
+  ; A recording that is open already has passes in it that come before this frame's own, and Begin goes on in it.
+  If (NeonVkChromeFrameAbortable()<>0 And (preserve<>0 Or NeonVkChromePrelude()=0)) Or NeonVkChromeFramePending()<>0 Or NeonVkChromePresentPending()<>0 : ProcedureReturn ncvFail(*c,#NEON_CANVAS_ERR_STATE) : EndIf
   If preserve<>0
     If *c\hasFrame=0 : ProcedureReturn ncvFail(*c,#NEON_CANVAS_ERR_STATE) : EndIf
   Else

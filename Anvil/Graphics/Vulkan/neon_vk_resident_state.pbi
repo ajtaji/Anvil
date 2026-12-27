@@ -16,6 +16,8 @@ Global avsPending.i, avsPendingTicks.i, avsLaterFrames.i     ; a frame that is s
 Global avsOverlap.i                                          ; 1: a frame may be recorded while the one before is drawn
 Global avsAsked.i, avsPendingAt.i, avsFenceAt.i, avsWaitTicks.i  ; the pending frame waits for the panel only; when it was handed over, when it was drawn; time spent waiting
 Global avsLent.i, avsLentLo.i, avsLentHi.i                   ; 1: what a request may point at has been looked at already, and is this
+Global avsGlassTicks.i, avsGlassLast.i, avsGlassAll.i        ; what glass took: of the frame in hand, the last whole one, all of them
+Global Dim avsPicture.i[#NEON_SERVICE_MAX_PICTURES], avsPictureClock.i  ; the numbers of the pictures that are kept
 Global avsLater.i                                            ; 1: the program has asked for it (#NEON_SERVICE_LATER_SET)
 ; What the program that has the screen was refused: how many requests, and the first of them - which request,
 ; on which frame, with what answer. A program that stops for a refusal hands back a number; this says of what.
