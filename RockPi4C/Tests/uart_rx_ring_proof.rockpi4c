@@ -43,7 +43,7 @@ EndProcedure
 
 ProcedureNaked RxProofWait()
   ASM
-    .long $D50320BF ; SEVL
+    sevl
     wfe
     wfe
     ret

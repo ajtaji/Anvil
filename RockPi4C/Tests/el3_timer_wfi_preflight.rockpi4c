@@ -38,14 +38,14 @@ EndProcedure
 
 ProcedureNaked.i WfiPreflightSre3()
   ASM
-    .long $D53ECCA0 ; MRS X0, ICC_SRE_EL3
+    .word $D53ECCA0 ; MRS X0, ICC_SRE_EL3
     ret
   ENDASM
 EndProcedure
 
 ProcedureNaked.i WfiPreflightSre1()
   ASM
-    .long $D538CCA0 ; MRS X0, ICC_SRE_EL1
+    .word $D538CCA0 ; MRS X0, ICC_SRE_EL1
     ret
   ENDASM
 EndProcedure

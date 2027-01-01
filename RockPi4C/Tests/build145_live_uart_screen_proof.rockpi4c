@@ -39,7 +39,7 @@ EndProcedure
 
 ProcedureNaked LiveWait()
   ASM
-    .long $D50320BF ; SEVL
+    sevl
     wfe
     wfe
     ret

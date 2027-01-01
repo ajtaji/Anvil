@@ -31,7 +31,7 @@ EndProcedure
 ; These functions do not enable the event source or unmask interrupts.
 ProcedureNaked.i A64CounterWaitEventSample()
   ASM
-    .long $D50320BF ; SEVL
+    sevl
     wfe
     wfe
     isb
@@ -44,7 +44,7 @@ ProcedureNaked.i A64CounterWaitEventTicks()
   ASM
     isb
     mrs x9, cntpct_el0
-    .long $D50320BF ; SEVL
+    sevl
     wfe
     wfe
     isb
